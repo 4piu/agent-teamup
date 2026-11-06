@@ -21,7 +21,7 @@ test("a failed preference write stays tab-local and shows one accessible notice"
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText("Theme is not saved in this browser");
   await expect(notice).not.toContainText("QuotaExceededError");
-  expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
+  expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
 
   await dialog.getByRole("radio", {name:"Dark", exact:true}).check();
   await expect(notice).toHaveCount(1);

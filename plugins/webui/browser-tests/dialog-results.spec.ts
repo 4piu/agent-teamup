@@ -181,7 +181,7 @@ test("P6 R-46: repeated model failures retain exact text and narrow error geomet
       const retry = await dialog.getByRole("button", {name:"Change model",exact:true}).boundingBox(), cancel = await dialog.getByRole("button", {name:"Cancel",exact:true}).boundingBox();
       expect(retry && cancel, `${colorScheme} ${width}px`).toBeTruthy();
       expect(Math.abs((retry!.y+retry!.height/2)-(cancel!.y+cancel!.height/2)), `${colorScheme} ${width}px`).toBeLessThan(4);
-      expect((await new AxeBuilder({page}).include(".ui-dialog").analyze()).violations).toEqual([]);
+      expect((await new AxeBuilder({page}).include(".ui-dialog").options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
 
     }
   }
@@ -211,7 +211,7 @@ for (const colorScheme of ["light","dark"] as const) for (const width of [undefi
     test.skip(width===320 && info.project.name!=="phone", "320px captured once in phone project");
     await page.emulateMedia({colorScheme}); if(width) await page.setViewportSize({width,height:760});
     const shoot = async (dialog:Locator, name:string) => {
-      expect((await new AxeBuilder({page}).include(".ui-dialog").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations,name).toEqual([]);
+      expect((await new AxeBuilder({page}).include(".ui-dialog").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations,name).toEqual([]);
       await dialog.screenshot({path:info.outputPath(`${name}-${colorScheme}-${width??info.project.name}.png`)});
       await page.screenshot({path:info.outputPath(`${name}-${colorScheme}-${width??info.project.name}-full.png`)});
     };

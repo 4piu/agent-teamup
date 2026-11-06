@@ -25,7 +25,7 @@ test("the read-only restart line reloads with accessible responsive states",asyn
  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"on"}}});
  panel=await reopen(page);await readonlyRestart(panel,"Restart all unpaused agents");
  for(const theme of ["light","dark"] as const){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);}
- expect((await new AxeBuilder({page}).include(".settings-panel").analyze()).violations).toEqual([]);
+ expect((await new AxeBuilder({page}).include(".settings-panel").options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
 });
 
 test("external restart config, absent policy and a literal unknown value are explicit",async({page,request})=>{

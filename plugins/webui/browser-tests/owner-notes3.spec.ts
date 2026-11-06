@@ -187,7 +187,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.getByRole("textbox", {name: "Message"}).fill("no recipient");
     await page.keyboard.press("Control+Enter");
     await expect(page.getByText("Choose who this message is for.")).toBeVisible();
-    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
     expect(results.violations).toEqual([]);
   });
 }

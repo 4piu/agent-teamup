@@ -101,7 +101,7 @@ for (const theme of ["light", "dark"] as const) for (const source of ["message",
     await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
     await expect(viewer.getByLabel("Image zoom", {exact: true})).toHaveText("125%");
     await page.keyboard.press("Tab"); await expect(viewer.getByRole("button", {name: "Fit", exact: true})).toBeFocused();
-    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(viewer).toHaveCount(0); await expect(opener).toBeFocused();
     if (source !== "message") await expect(page.locator(".details-panel")).toBeVisible();

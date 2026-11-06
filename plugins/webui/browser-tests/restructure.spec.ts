@@ -92,7 +92,7 @@ test("P6 R-46a: Conversation remains accessible while loading, empty and failed"
 let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let fail=false;
  const {hosts}=await(await request.get(`${mock}/test/room/api/v1/hosts`)).json();hosts[0].report.adapters[0].candidates=[];await request.post(`${mock}/test/hosts`,{data:{hosts}});
  await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),async route=>{await held;if(fail)return route.abort("failed");await route.continue();});
- try{let dialog=await add(page, "add_existing");await expect(select(dialog,"Conversation").locator("option")).toHaveText(["Loading…"]);const before=(await field(dialog,"Name").boundingBox())!.y;release();await expect(select(dialog,"Conversation").locator("option")).toHaveText(["No conversations to add"]);expect(Math.abs((await field(dialog,"Name").boundingBox())!.y-before)).toBeLessThanOrEqual(1);expect((await new AxeBuilder({page}).include('dialog[open]').analyze()).violations).toEqual([]);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();fail=true;dialog=await add(page, "add_existing");await expect(dialog.getByRole("status")).toHaveText("Couldn't load the agent choices. Trying again…");expect((await new AxeBuilder({page}).include('dialog[open]').analyze()).violations).toEqual([]);}finally{release();}
+ try{let dialog=await add(page, "add_existing");await expect(select(dialog,"Conversation").locator("option")).toHaveText(["Loading…"]);const before=(await field(dialog,"Name").boundingBox())!.y;release();await expect(select(dialog,"Conversation").locator("option")).toHaveText(["No conversations to add"]);expect(Math.abs((await field(dialog,"Name").boundingBox())!.y-before)).toBeLessThanOrEqual(1);expect((await new AxeBuilder({page}).include('dialog[open]').options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();fail=true;dialog=await add(page, "add_existing");await expect(dialog.getByRole("status")).toHaveText("Couldn't load the agent choices. Trying again…");expect((await new AxeBuilder({page}).include('dialog[open]').options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);}finally{release();}
 });
 
 ;
@@ -274,13 +274,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await loadDemo(page);
     await openMenu(page, "opencode-worker a1b2c3");
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
     // An open menu is modal (Base UI's default): Escape closes it, and only then is the page behind it reachable.
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await page.getByRole("button", {name: "Add agent"}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
     await expect(page.getByRole("dialog", {name: "Create agent"})).toBeVisible();
-    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
   });
 }
 

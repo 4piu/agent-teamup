@@ -184,7 +184,7 @@ test(`expanded messages and direct actions have no axe violations in the ${color
     await message.evaluate((element) => element.scrollIntoView({block: "start"}));
     await message.getByRole("button", {name: "Show more"}).click();
     await (await actionControl(page, message, "Copy text")).focus();
-    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
     expect(results.violations).toEqual([]);
   });
 }

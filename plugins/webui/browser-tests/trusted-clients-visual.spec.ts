@@ -25,7 +25,7 @@ for(const theme of ["light","dark"]as const)test(`trusted browser default empty 
  // latest real grant. No synthetic rows or compatibility trust are inserted.
  await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await settings(page);
  await expect(page.locator(".trusted-browser-list > li")).toHaveCount(141);const last=page.locator(".trusted-browser-list > li").last();await last.scrollIntoViewIfNeeded();await expect(last.getByRole("textbox",{name:/^Name for /})).toBeVisible();
- expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);expect((await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze()).violations).toEqual([]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);expect((await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa","wcag21aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
  await page.screenshot({path:info.outputPath(`trusted-many-narrow-${theme}.png`)});
  const input=last.getByRole("textbox");await input.focus();await input.fill("Keyboard rename");await input.press("Enter");await expect(last.getByRole("textbox",{name:"Name for Keyboard rename",exact:true})).toHaveValue("Keyboard rename");
  await last.getByRole("button",{name:"Revoke Keyboard rename",exact:true}).click();await expect(page.getByRole("dialog",{name:"Revoke Keyboard rename?",exact:true})).toBeVisible();await page.screenshot({path:info.outputPath(`trusted-revoke-${theme}.png`)});

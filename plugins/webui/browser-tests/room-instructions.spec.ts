@@ -65,7 +65,7 @@ for(const theme of ["light","dark"]){
   await save(page).click();await expect(editor(page).getByRole("alert")).toContainText("Changed elsewhere");
   await expect(draft(page)).toHaveValue("Mine");await expect(editor(page)).toContainText("Changed elsewhere. Your edit is kept. Reload to see the new value.");await fit(page);
   await page.screenshot({path:info.outputPath("conflict-frame.png")});
-  const violations=(await new AxeBuilder({page}).include(".room-policy-editor").analyze()).violations;expect(violations).toEqual([]);
+  const violations=(await new AxeBuilder({page}).include(".room-policy-editor").options({resultTypes: ["violations"]}).analyze()).violations;expect(violations).toEqual([]);
   expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
   await expect(editor(page).getByRole("button",{name:/^(Keep mine|Use theirs)$/})).toHaveCount(0);await editor(page).getByRole("button",{name:"Reload",exact:true}).click();await expect(page.locator(".room-policy")).toContainText("Revision 2");await expect(draft(page)).toHaveValue("Current authoritative state");
   await expect(save(page)).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);

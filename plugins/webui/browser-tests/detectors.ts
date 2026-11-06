@@ -98,7 +98,7 @@ export async function pageFindings(page: Page, scope = "body"): Promise<Finding[
 
 /** The axe detectors: contrast, and the target-size rule. */
 export async function axeFindings(page: Page, scope = "body"): Promise<Finding[]> {
-  const result = await new AxeBuilder({page}).include(scope).withRules(["color-contrast", "target-size"]).analyze();
+  const result = await new AxeBuilder({page}).include(scope).withRules(["color-contrast", "target-size"]).options({resultTypes: ["violations"]}).analyze();
   return result.violations.flatMap((violation) => violation.nodes.map((node) => ({
     detector: (violation.id === "color-contrast" ? "contrast" : "small-target") as DetectorName,
     selector: String(node.target.at(-1)), text: (node.html.match(/>([^<]{1,60})</)?.[1] ?? "").trim(), note: node.failureSummary?.split("\n").at(-1)?.trim() ?? violation.help})));

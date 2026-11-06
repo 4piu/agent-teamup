@@ -6,7 +6,7 @@ const tags=["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"];
 test.beforeEach(async({page})=>{await page.goto(url);await expect(page.getByRole("heading",{name:"Web UI primitives"})).toBeVisible();});
 
 test("primitives are keyboard accessible in light and dark",async({page},info)=>{
- for(const theme of ["light","dark"]){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.waitForTimeout(50);expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);await page.screenshot({path:info.outputPath(`ui-primitives-${theme}-${page.viewportSize()!.width}.png`),fullPage:true});}
+ for(const theme of ["light","dark"]){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);await page.waitForTimeout(50);expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);await page.screenshot({path:info.outputPath(`ui-primitives-${theme}-${page.viewportSize()!.width}.png`),fullPage:true});}
  await page.locator("#ui-popover").focus();await page.keyboard.press("Enter");await expect(page.getByRole("dialog",{name:"Helpful details"})).toBeVisible();
  await page.keyboard.press("Escape");await expect(page.locator("#ui-popover")).toBeFocused();
  await page.locator("#ui-menu").focus();await page.keyboard.press("ArrowDown");await expect(page.getByRole("menu")).toBeVisible();

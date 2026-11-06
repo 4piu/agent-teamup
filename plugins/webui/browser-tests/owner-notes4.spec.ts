@@ -407,17 +407,17 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.getByRole("textbox", {name: "Message", exact: true}).fill("Needs a recipient");
     await page.keyboard.press("Control+Enter");
     await expect(page.locator("#recipient-error.error-balloon")).toBeVisible();
-    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
     await page.getByRole("button", {name: "Edit channel", exact: true}).click();
-    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
     await page.keyboard.press("Escape");
     await members(page);
     await page.getByRole("button", {name: "Add agent", exact: true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
     await expect(page.getByRole("dialog", {name: "Create agent", exact: true}).getByRole("combobox", {name: "Template", exact: true})).toHaveValue("claude");
-    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
     await page.getByRole("dialog", {name: "Create agent", exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
     const details = await editCodex(page);
     await expect(details.getByRole("group", {name: "Picture", exact: true})).toBeVisible();
-    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
   });
 }

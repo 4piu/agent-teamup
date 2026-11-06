@@ -52,7 +52,7 @@ for (const theme of ["light", "dark"] as const) for (const state of ["plain", "h
     expect(await article.evaluate(element => ({hovered: element.matches(":hover"), focused: element.matches(":focus-within")})))
       .toEqual({hovered: state === "hovered", focused: state === "focused"});
     await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined))));
-    const result = await new AxeBuilder({page}).include('[data-message-id="msg_reactions"] .reaction-error').withRules(["color-contrast"]).analyze();
+    const result = await new AxeBuilder({page}).include('[data-message-id="msg_reactions"] .reaction-error').withRules(["color-contrast"]).options({resultTypes: ["violations", "incomplete"]}).analyze();
     await info.attach("reaction-error-contrast.json", {body: JSON.stringify(result, null, 2), contentType: "application/json"});
     expect(result.incomplete, "axe must evaluate the failure text and buttons").toEqual([]);
     expect(result.violations.filter(value => value.impact === "serious" || value.impact === "critical")).toEqual([]);
@@ -87,7 +87,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
       if (width === 390 && ["chips", "pending", "error", "archived"].includes(name)) await page.waitForTimeout(220); // the 180ms drawer transition
       // A Button's colours transition on a theme change; axe must read the settled colours, not the ones in between.
       await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined))));
-      if (colorScheme === "light" && width === 1280) expect((await new AxeBuilder({page}).include(axeTarget).analyze()).violations, name).toEqual([]);
+      if (colorScheme === "light" && width === 1280) expect((await new AxeBuilder({page}).include(axeTarget).options({resultTypes: ["violations"]}).analyze()).violations, name).toEqual([]);
 
     }
   };

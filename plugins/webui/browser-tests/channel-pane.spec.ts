@@ -143,7 +143,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(box.y + box.height).toBeLessThanOrEqual((await page.locator(".composer").boundingBox())!.y);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
     await page.screenshot({path: testInfo.outputPath("disconnect-warning.png")});
   });
 }

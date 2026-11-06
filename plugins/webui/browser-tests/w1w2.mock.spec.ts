@@ -29,7 +29,7 @@ for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered 
   await expect(panel).toContainText("Edit templates.json to change these."); await expect(panel).toContainText("Example"); await expect(panel).toContainText('"adapter"');
   await expect(panel).toContainText(configDocument.problems[0]);
   const forbidden: string[] = []; page.on("request", r => {if (r.method() === "PUT" && /config\/(templates|plugins)/.test(r.url())) forbidden.push(r.url());});
-  await fit(panel); expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+  await fit(panel); expect((await new AxeBuilder({page}).include('[role="dialog"]').options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
    expect(forbidden).toEqual([]);
 });
 test("W1-7 R-7: stored milliseconds stay 90000", async ({page}) => {

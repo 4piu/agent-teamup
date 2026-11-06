@@ -151,6 +151,6 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme});
     await load(page);
     await reply(page);
-    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
   });
 }

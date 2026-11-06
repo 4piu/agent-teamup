@@ -147,7 +147,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const shot = async (name: string) => { await page.waitForTimeout(250);  };
     let dialog = await open(page, 1);
     await expectGeometry(page, "top");
-    expect((await new AxeBuilder({page}).withTags(tags).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(tags).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
     await shot("top");
     await dialog.getByRole("group", {name: "Emoji categories"}).getByRole("button", {name: "Flags"}).click();
     await shot("category-jump");

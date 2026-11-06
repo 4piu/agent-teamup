@@ -201,7 +201,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await forYou(page);
     await expect(page.locator("#messages-heading")).toBeFocused();
     expect(await page.locator(".for-you").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
 
     const first = rows(page).first().getByRole("button");
     await first.focus();

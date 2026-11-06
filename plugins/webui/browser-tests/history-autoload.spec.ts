@@ -276,7 +276,7 @@ for (const theme of ["light", "dark"]) {
     await expect(error).toBeVisible();
     await expect(close).toBeVisible();
     expect(calls).toBe(2);
-    const result = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    const result = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
     expect(result.violations).toEqual([]);
     failed = false;
     await page.getByRole("button", {name: "Retry", exact: true}).click();
@@ -292,7 +292,7 @@ for (const theme of ["light", "dark"]) {
     const choice = await settings(page); await expect(choice).toBeChecked();
     await choice.focus(); await page.keyboard.press("Space"); await expect(choice).not.toBeChecked();
 
-    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).options({resultTypes: ["violations"]}).analyze();
     expect(results.violations).toEqual([]);
   });
 }
