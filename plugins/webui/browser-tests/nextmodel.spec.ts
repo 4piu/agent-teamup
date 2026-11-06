@@ -21,10 +21,16 @@ for (const adapter of ["claude-stream-json", "codex-app-server", "opencode-servi
     await expect(dialog).toContainText("Applies from its next turn. The task it's working on now finishes on its current model.");
     await dialog.getByRole("combobox", {name:"Model", exact:true}).selectOption("model-no-levels");
     const pending = {...p6Command("change_model", {model:"model-no-levels", effort:null}), member_id:member};
+    let admitted = false;
+    await page.route(url => url.pathname.endsWith("/workers/open-commands"), route => route.fulfill({json:{items:admitted ? [{command:pending, member_name:name}] : [], has_more:false}}));
     await page.route(url => url.pathname.endsWith(`/workers/${member}/commands`), async route => {
       if (route.request().method() === "POST") {
         expect(route.request().postDataJSON()).toMatchObject({kind:"change_model", args:pending.args});
-        return route.fulfill({status:201, json:pending});
+        admitted = true;
+        await route.fulfill({status:201, json:pending});
+        const hinted = await page.request.post(`${mock}/test/p6-event`, {data:{event_type:"worker.command", resource_type:"member", resource_id:member, correlation_id:pending.command_id}});
+        expect(hinted.ok()).toBe(true);
+        return;
       }
       return route.fulfill({json:{items:[pending], has_more:false}});
     });

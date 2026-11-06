@@ -21,7 +21,7 @@ test("P6 R-27/R-36: confirmed model wins over connector runtime and a pending re
     await expect(fact(page, card, "Model")).toContainText("confirmed/model · high");
     await expect(fact(page, card, "Model")).not.toContainText("connector/stale-model");
     await expect(fact(page, card, "Model")).not.toContainText("requested/model");
-    await expect(card.getByText("Changing model…", { exact: true })).toBeVisible();
+    await expect(card.getByText("Model changes to requested/model · low after this turn", { exact: true })).toBeVisible();
     await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, model: "confirmed/next-model", effort: null } } });
     await expect(fact(page, card, "Model")).toContainText("confirmed/next-model");
     await expect(fact(page, card, "Model")).not.toContainText("high");

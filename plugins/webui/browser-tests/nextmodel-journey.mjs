@@ -50,6 +50,9 @@ try {
   const command = await response.json();
   assert.equal(command.state,'pending');
   await expect(dialog).toHaveCount(0);
+  // Command publication expands the row and moves its avatar. Wait for that
+  // required UI state before positioning the pointer over the avatar.
+  await expect(row.getByText(`Model changes to ${pair(model, effort)} after this turn`, {exact:true})).toBeVisible();
   const trigger = row.locator('.member-avatar-button');
   if (viewport === 'phone') await trigger.click(); else {await page.mouse.move(0,0);await trigger.hover();}
   const card = page.locator('.member-card, .member-sheet');
@@ -59,6 +62,9 @@ try {
   await expect(card.getByText(`Model changes to ${pair(model, effort)} after this turn`, {exact:true})).toBeVisible();
   await expect(card).not.toContainText('Waiting for the host');
   await expect(card).not.toContainText('Changing model…');
+  // Keep a desktop hover card engaged while the pending line disappears at
+  // commit and the row shrinks; a stationary pointer on the avatar would leave it.
+  if (viewport !== 'phone') await card.hover();
   signal('submitted', {command_id:command.command_id});
   // Go reads the native record while the turn remains held, then releases it.
   await waitSignal('released');
