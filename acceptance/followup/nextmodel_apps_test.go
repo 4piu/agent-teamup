@@ -301,13 +301,23 @@ func nmHeldJourney(t *testing.T, r *p62Room, provider *nmProvider, member, next 
 	if got := r.command(member, c.CommandID); got.State != "pending" {
 		t.Fatalf("NEXTMODEL_PRODUCT_FAILURE: the change stays pending while the turn is open, got %+v", got)
 	}
+	letAt := time.Now()
 	provider.let()
 	if got := r.waitCmd(member, c.CommandID, 90*time.Second); got.State != "done" {
 		t.Fatalf("NEXTMODEL_PRODUCT_FAILURE: the change ends done after the turn's end, got %+v", got)
 	}
 	r.waitIdle(member, 60*time.Second)
-	if n := len(provider.requests()) - before; n != 1 {
-		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: the change started no turn of its own: %d requests since the held one began", n)
+	// An app may send more than one request for the held turn (OpenCode adds a title
+	// request); all of them begin before the release. A turn the change started would
+	// send a request after it.
+	var late []nmRequest
+	for _, q := range provider.requests()[before:] {
+		if time.UnixMilli(q.AtMs).After(letAt) {
+			late = append(late, q)
+		}
+	}
+	if len(late) != 0 {
+		t.Errorf("NEXTMODEL_PRODUCT_FAILURE: the change started a turn of its own: requests after the release: %+v", late)
 	}
 	after := len(provider.requests())
 	r.f.post(r.person, r.channel, member, "nextmodel plain", nil)
