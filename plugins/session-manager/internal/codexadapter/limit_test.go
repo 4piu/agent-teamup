@@ -136,6 +136,22 @@ func TestUsageLimitRefusalIsLimitedWithReadResetRequestAndFrames(t *testing.T) {
 	}
 }
 
+func TestUsageNotAllowedUsesTheLatestResetOfAllWindows(t *testing.T) {
+	no := false
+	read := codex.RateLimitsRead{OrdinaryUsageAllowed: &no, Windows: []codex.RuntimeLimitWindow{
+		window("codex", "primary", 300, 99, at(1793940000)),
+		window("codex", "secondary", 10080, 40, at(1794500000)),
+	}}
+	h := startHarness(t, read, nil)
+	h.send("turn/started", startedParams())
+	h.next()
+	h.send("turn/completed", completedParams("failed", refusedError()))
+	h.next() // Limits
+	if got := h.next(); got.Kind != adapter.Limited || !got.ResetAt.Equal(time.Unix(1794500000, 0)) {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestUsageLimitResetIsZeroWithoutAFullWindowOrWithAFailedRead(t *testing.T) {
 	cases := map[string]struct {
 		read    codex.RateLimitsRead

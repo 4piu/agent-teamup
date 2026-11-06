@@ -423,10 +423,17 @@ func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(ada
 	if err != nil {
 		event.TraceNote = "the account usage read failed: " + err.Error()
 	} else {
-		for _, w := range read.Windows {
-			if w.UsedPercent == 100 && w.ResetsAt != nil && w.ResetsAt.After(event.ResetAt) {
-				event.ResetAt = *w.ResetsAt
+		latest := func(full bool) {
+			for _, w := range read.Windows {
+				if (full || w.UsedPercent == 100) && w.ResetsAt != nil && w.ResetsAt.After(event.ResetAt) {
+					event.ResetAt = *w.ResetsAt
+				}
 			}
+		}
+		latest(false)
+		if event.ResetAt.IsZero() && read.OrdinaryUsageAllowed != nil && !*read.OrdinaryUsageAllowed {
+			// The app says usage isn't allowed: a rounded 99 is still a refusal (X-2).
+			latest(true)
 		}
 		if len(read.Windows) > 0 {
 			publish(adapter.Event{Kind: adapter.Limits, Windows: buckets.replace(read.Windows)})
