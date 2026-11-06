@@ -86,6 +86,14 @@ func main() {
 		os.Exit(93)
 	}
 	g := &gate{dir: dir, proxy: httputil.NewSingleHostReverseProxy(target)}
+	// AUTORESUME2: the event stream's execution frames are recorded as they pass, so a
+	// case reads the error type OpenCode reported and the frame's own time.
+	g.proxy.ModifyResponse = func(r *http.Response) error {
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "text/event-stream") {
+			r.Body = &sseTap{ReadCloser: r.Body, g: g}
+		}
+		return nil
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		kill()
@@ -162,4 +170,28 @@ func (g *gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	g.proxy.ServeHTTP(w, r)
+}
+
+// sseTap passes an event stream through and records its execution frames.
+type sseTap struct {
+	io.ReadCloser
+	g   *gate
+	buf []byte
+}
+
+func (s *sseTap) Read(p []byte) (int, error) {
+	n, err := s.ReadCloser.Read(p)
+	s.buf = append(s.buf, p[:n]...)
+	for {
+		i := bytes.IndexByte(s.buf, '\n')
+		if i < 0 {
+			break
+		}
+		line := string(s.buf[:i])
+		s.buf = s.buf[i+1:]
+		if rest, ok := strings.CutPrefix(line, "data:"); ok && (strings.Contains(rest, "session.execution.") || strings.Contains(rest, "session.step.failed")) {
+			s.g.record("sse_frame", map[string]any{"frame": strings.TrimSpace(rest)})
+		}
+	}
+	return n, err
 }

@@ -547,21 +547,35 @@ func TestAutoresume2A2CodexReadFails(t *testing.T) {
 		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: resumes_at %v is %s from the refusal plus 60 s, want within 3 s", w.ResumesAt, d)
 	}
 	trace := filepath.Join(r.f.teamup(), "logs", "plugins", "teamup.session-manager.trace")
-	var notes []string
+	var notes, limitedTurns []string
 	if raw, err := os.ReadFile(trace); err == nil {
 		for _, l := range strings.Split(string(raw), "\n") {
-			if strings.Contains(l, " turn_note ") {
+			switch {
+			case strings.Contains(l, " "+m+" turn_note "):
 				notes = append(notes, l)
+			case strings.Contains(l, " "+m+" limited_turn "):
+				limitedTurns = append(limitedTurns, l)
 			}
 		}
 	}
+	// The oracle is identity (Alice): a turn_note line for this worker and this turn's
+	// request ID, mentioning the read. The turn's request ID is the one on its limited_turn lines.
 	found := false
 	for _, l := range notes {
-		low := strings.ToLower(l)
-		found = found || strings.Contains(low, "read")
+		_, doc, _ := strings.Cut(l, " turn_note ")
+		var n struct {
+			Request string `json:"request_id"`
+			Note    string `json:"note"`
+		}
+		if json.Unmarshal([]byte(doc), &n) != nil || n.Request == "" || !strings.Contains(strings.ToLower(n.Note), "read") {
+			continue
+		}
+		for _, lt := range limitedTurns {
+			found = found || strings.Contains(lt, `"request_id":"`+n.Request+`"`)
+		}
 	}
 	if !found {
-		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the host trace carries no turn_note naming the failed account read: %v", notes)
+		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: the host trace carries no turn_note for %s and this turn's request ID that mentions the failed read: notes %v, limited turns %d", m, notes, len(limitedTurns))
 	}
 }
 
@@ -661,16 +675,48 @@ func a2OpenCodeRefusal(t *testing.T, kind string) {
 	stop := r.a2Watch(m)
 	r.a2Mail(m, "a2-a4 the trigger mail")
 	r.f.waitFor(60*time.Second, func() bool { return !provider.firstRefused().IsZero() }, "the app refusing the trigger turn")
-	w, _ := r.a2WaitLimited(m, 4*time.Minute)
-	refused := provider.lastRefused()
+	// The refusal must reach the adapter as session.execution.failed with the type the
+	// case is named for (Alice: if 2.2.5 reports another type, the frame goes to her).
+	var failed struct {
+		Created int64 `json:"created"`
+		Data    struct {
+			Error struct {
+				Type         string `json:"type"`
+				RetryAfterMs int64  `json:"retryAfterMs"`
+			} `json:"error"`
+		} `json:"data"`
+	}
+	var frame string
+	r.f.waitFor(4*time.Minute, func() bool {
+		for _, rec := range gateRecords(r.wrapper) {
+			if rec.str("event") == "sse_frame" && strings.Contains(rec.str("frame"), `"type":"session.execution.failed"`) {
+				frame = rec.str("frame")
+				return json.Unmarshal([]byte(frame), &failed) == nil
+			}
+		}
+		return false
+	}, "fixture precondition: OpenCode reporting session.execution.failed")
+	if failed.Data.Error.Type != "provider."+kind {
+		t.Fatalf("fixture precondition: OpenCode 2.2.5 reports error.type %q for the %s refusal, want provider.%s; verbatim frame for Alice: %s", failed.Data.Error.Type, kind, kind, frame)
+	}
+	failedAt := time.UnixMilli(failed.Created)
 	if kind == "rate-limit" {
 		provider.refuse("", time.Time{}, "") // free from now on
+		wantReset = func(time.Time) time.Time {
+			return failedAt.Add(time.Duration(failed.Data.Error.RetryAfterMs) * time.Millisecond)
+		}
 	}
+	w, _ := r.a2WaitLimited(m, 30*time.Second)
+	refused := provider.lastRefused()
 	if w.State != "limited" || w.ResumesAt == nil {
 		t.Fatalf("AUTORESUME2_PRODUCT_FAILURE: OpenCode %s: worker record %+v, want limited with resumes_at", kind, w)
 	}
-	if d := w.resumes().Sub(wantReset(refused)); d < -3*time.Second || d > 3*time.Second {
-		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: OpenCode %s: resumes_at %v is %s from the expected %v, want within 3 s", kind, w.ResumesAt, d, wantReset(refused))
+	tolerance := 3 * time.Second
+	if kind == "rate-limit" {
+		tolerance = time.Second // zero would land at the 60 s interval (Alice)
+	}
+	if d := w.resumes().Sub(wantReset(refused)); d < -tolerance || d > tolerance {
+		t.Errorf("AUTORESUME2_PRODUCT_FAILURE: OpenCode %s: resumes_at %v is %s from the expected %v, want within %s", kind, w.ResumesAt, d, wantReset(refused), tolerance)
 	}
 	seen := stop()
 	for _, s := range seen {
