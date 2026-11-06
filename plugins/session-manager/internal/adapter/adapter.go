@@ -64,9 +64,9 @@ type Event struct {
 	ResetAt time.Time
 	// Windows is the full current set for Limits, replacing the last one.
 	Windows []LimitWindow
-	// RawFrames are a Limited turn's stream frames as the app wrote them, from
-	// that turn's start to its result, in order: at most 256 KiB in all, the
-	// oldest dropped first beyond that.
+	// RawFrames are the app's stream frames after the previous result (or
+	// from process start) through this Limited turn's result, in order: at
+	// most 256 KiB in all, the oldest dropped first beyond that.
 	RawFrames []json.RawMessage
 }
 
