@@ -103,6 +103,9 @@ function parseEvent<T>(event: MessageEvent<string>): T {
 interface DurableDocument {sequence: number; event_type?: string; resource_type?: string; resource_id?: string; resource_revision?: number; correlation_id?: string}
 const serviceStateEvents: ReadonlySet<string> = new Set(["service.resource.updated", "service.resources.reset", "service.runtime.updated"]);
 
+/** A mark-as-read request: the summary's through_sequence, in one channel or (absent) in all. */
+export interface MarkRequest { through: number; channelID?: string }
+
 export class RoomController {
   private state: RoomView = {connection: "connecting", messages: [], hasMore: false, loadingOlder: false};
   private readonly listeners = new Set<(state: RoomView) => void>();
@@ -1663,35 +1666,26 @@ export class RoomController {
     }
   }
 
-  /** R-9: marks a channel's unread messages read, up to the last unread summary read. Idempotent, so Try again resends it. */
-  async markChannelRead(channelID: string): Promise<void> {
-    await this.sendSeenThrough(channelID);
+  /**
+   * R-9, R-10: a mark-as-read action captures its request once, from the current unread summary when the person starts it.
+   * The controller keeps nothing: the action holds the request and resends it on Try again; a new action captures afresh.
+   */
+  captureMarkRequest(channelID?: string): MarkRequest {
+    const through = this.state.inbox?.throughSequence;
+    if (through === undefined) throw new Error("The unread messages haven't loaded yet.");
+    return channelID === undefined ? {through} : {through, channelID};
   }
 
-  /** R-10: marks every unread message read. Throws on failure so the dialog can show it. */
-  async markEverythingRead(): Promise<void> {
-    await this.sendSeenThrough(undefined);
-  }
-
-  /** A failed request keeps its cutoff, by channel ("" for everything), so Try again sends the same request (R-9, R-10). */
-  private readonly failedMarks = new Map<string, number>();
-
-  /** The failed request is dropped: the next action captures the current summary. */
-  forgetMarkRead(channelID?: string): void { this.failedMarks.delete(channelID ?? ""); }
-
-  private async sendSeenThrough(channelID: string | undefined): Promise<void> {
-    const memberID = this.state.snapshot?.caller.member_id, key = channelID ?? "";
-    const through = this.failedMarks.get(key) ?? this.state.inbox?.throughSequence;
-    if (!memberID || through === undefined) throw new Error("The unread messages haven't loaded yet.");
-    const body: {through_sequence: number; channel_id?: string} = {through_sequence: through};
-    if (channelID !== undefined) body.channel_id = channelID;
-    try {
-      await this.transport.fetchJSON<{seen: number}>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:seen-through`, {
-        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
-      });
-    } catch (error) { this.failedMarks.set(key, through); throw error; }
-    this.failedMarks.delete(key);
-    this.markLoadedRead(memberID, through, channelID);
+  /** Sends a captured request (idempotent). Throws on failure so its action can show it. */
+  async sendMarkRequest(request: MarkRequest): Promise<void> {
+    const memberID = this.state.snapshot?.caller.member_id;
+    if (!memberID) throw new Error("The unread messages haven't loaded yet.");
+    const body: {through_sequence: number; channel_id?: string} = {through_sequence: request.through};
+    if (request.channelID !== undefined) body.channel_id = request.channelID;
+    await this.transport.fetchJSON<{seen: number}>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:seen-through`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+    });
+    this.markLoadedRead(memberID, request.through, request.channelID);
     this.scheduleUnreadRead();
   }
 

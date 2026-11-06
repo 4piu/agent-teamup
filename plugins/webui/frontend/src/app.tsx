@@ -235,7 +235,7 @@ export function App({controller, browserAccess}: AppProps) {
     reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: unreadByID});
   preserveComposerLayout.current = scroll.preserveLayout;
   const historyScroll = useHistoryOnScroll();
-  const channelRead = useChannelMarkRead(id => controller.markChannelRead(id), id => controller.forgetMarkRead(id));
+  const channelRead = useChannelMarkRead(id => controller.captureMarkRequest(id), request => controller.sendMarkRequest(request));
   const [markEverything, setMarkEverything] = useState(false);
   const [readStatus, setReadStatus] = useState("");
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
@@ -883,7 +883,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (channelDialog) closeChannelDialog();
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
-	{markEverything && <MarkEverythingDialog inbox={room.inbox} send={() => controller.markEverythingRead()} onClose={() => { controller.forgetMarkRead(); setMarkEverything(false); }} />}
+	{markEverything && <MarkEverythingDialog inbox={room.inbox} capture={() => controller.captureMarkRequest()} send={request => controller.sendMarkRequest(request)} onClose={() => setMarkEverything(false)} />}
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} order={channelOrder.menuOrder(channelDialog.channelID)} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} opened={channelCreated} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}

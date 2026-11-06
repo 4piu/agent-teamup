@@ -1755,37 +1755,25 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     transport.responses=[snapshot(5),history()];
     transport.inboxResponses=[{through_sequence:7,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]}];
     const controller=new RoomController(transport);await controller.start();await settle();
-    await controller.markChannelRead("chn_global");
-    await controller.markEverythingRead();
+    await controller.sendMarkRequest(controller.captureMarkRequest("chn_global"));
+    await controller.sendMarkRequest(controller.captureMarkRequest());
     const sent=transport.calls.filter(c=>c.path.endsWith("/inbox:seen-through"));
     expect(sent.map(c=>[c.init?.method,JSON.parse(String(c.init?.body))])).toEqual([["POST",{through_sequence:7,channel_id:"chn_global"}],["POST",{through_sequence:7}]]);
   });
 
-  it("READSCROLL R-9 a refused mark-as-read throws so the page can show it and send the same request again", async () => {
-    const transport=new FakeTransport();
-    transport.responses=[snapshot(5),history()];
-    transport.inboxResponses=[{through_sequence:7,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]}];
-    transport.seenThroughResponses=[new Error("refused")];
-    const controller=new RoomController(transport);await controller.start();await settle();
-    await expect(controller.markChannelRead("chn_global")).rejects.toThrow("refused");
-    await controller.markChannelRead("chn_global");
-    const bodies=transport.calls.filter(c=>c.path.endsWith("/inbox:seen-through")).map(c=>String(c.init?.body));
-    expect(bodies).toHaveLength(2);expect(bodies[0]).toBe(bodies[1]);
-  });
-
-  it("READSCROLL R-9 Try again sends the failed request's cutoff, not the newer summary's; forgetting it takes the newer one", async () => {
+  it("READSCROLL R-9 a captured request keeps its cutoff for Try again; a new action captures the current summary", async () => {
     const transport=new FakeTransport();
     transport.responses=[snapshot(5),history()];
     const summary=(through:number)=>({through_sequence:through,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]});
     transport.inboxResponses=[summary(7)];
-    transport.seenThroughResponses=[new Error("lost")];
+    transport.seenThroughResponses=[new Error("refused")];
     const controller=new RoomController(transport);await controller.start();await settle();
-    await expect(controller.markChannelRead("chn_global")).rejects.toThrow("lost");
+    const first=controller.captureMarkRequest("chn_global");
+    await expect(controller.sendMarkRequest(first)).rejects.toThrow("refused");
     transport.inboxResponses=[summary(8)];
     await controller.refreshInbox();
-    await controller.markChannelRead("chn_global");
-    controller.forgetMarkRead("chn_global");
-    await controller.markChannelRead("chn_global");
+    await controller.sendMarkRequest(first);
+    await controller.sendMarkRequest(controller.captureMarkRequest("chn_global"));
     const through=transport.calls.filter(c=>c.path.endsWith("/inbox:seen-through")).map(c=>(JSON.parse(String(c.init?.body)) as {through_sequence:number}).through_sequence);
     expect(through).toEqual([7,7,8]);
   });
