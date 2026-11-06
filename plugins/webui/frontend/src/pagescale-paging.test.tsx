@@ -31,7 +31,7 @@ it.each(["involving","mentions"] as const)("PAGESCALE %s keeps older pages and s
   expect(host.querySelector("li")!.textContent).toBe("m62");expect(host.querySelector("li:last-child")!.textContent).toBe("m1");
 });
 
-it("PAGESCALE forward auto-paging requires downward intent and allows only one page until the gesture ends",async()=>{
+it("READSCROLL R-8 a person's scroll within one scroller height of an end loads that end; a programmatic scroll never does",async()=>{
   const loadNewer=vi.fn(),loadOlder=vi.fn();
   const controller={current:()=>({selectedChannelID:"c"}),loadNewer,loadOlder} as unknown as RoomController;
   function View(){const ref=useRef<HTMLElement|null>(null),auto=useHistoryAutoload(ref,controller,true,"c");return <section ref={ref} onScroll={auto.onScroll}/>;}
@@ -39,14 +39,20 @@ it("PAGESCALE forward auto-paging requires downward intent and allows only one p
   const element=host.querySelector("section")!;
   Object.defineProperties(element,{scrollHeight:{value:2000},clientHeight:{value:400}});
   const scroll=async(top:number)=>act(async()=>{element.scrollTop=top;element.dispatchEvent(new Event("scroll"));});
-  await scroll(1550);expect(loadNewer).not.toHaveBeenCalled();
-  await scroll(1400);
-  element.dispatchEvent(new WheelEvent("wheel",{deltaY:50}));await scroll(1550);expect(loadNewer).toHaveBeenCalledOnce();
-  // Momentum wheel events remain part of that gesture until native scrollend.
-  element.dispatchEvent(new WheelEvent("wheel",{deltaY:30}));await scroll(1580);expect(loadNewer).toHaveBeenCalledOnce();
-  element.dispatchEvent(new Event("scrollend"));await scroll(1400);
-  element.dispatchEvent(new WheelEvent("wheel",{deltaY:50}));await scroll(1550);expect(loadNewer).toHaveBeenCalledTimes(2);
-  expect(loadOlder).not.toHaveBeenCalled();
+  await scroll(1000);
+  // No gesture: a programmatic scroll into range loads nothing.
+  await scroll(1500);expect(loadNewer).not.toHaveBeenCalled();
+  await scroll(1000);
+  // Out of range: 600 px from the end is beyond one scroller height.
+  element.dispatchEvent(new WheelEvent("wheel",{deltaY:50}));await scroll(1050);expect(loadNewer).not.toHaveBeenCalled();
+  // Within 400 px of the end: one page, and a further scroll toward it may ask for the next.
+  await scroll(1300);expect(loadNewer).toHaveBeenCalledOnce();
+  await scroll(1350);expect(loadNewer).toHaveBeenCalledTimes(2);
+  element.dispatchEvent(new Event("scrollend"));await scroll(1500);expect(loadNewer).toHaveBeenCalledTimes(2);
+  // The older end is loaded the same way, within one height of the top.
+  await scroll(800);
+  element.dispatchEvent(new WheelEvent("wheel",{deltaY:-50}));await scroll(700);expect(loadOlder).not.toHaveBeenCalled();
+  await scroll(350);expect(loadOlder).toHaveBeenCalledOnce();
 });
 
 

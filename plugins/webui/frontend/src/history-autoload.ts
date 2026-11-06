@@ -1,10 +1,9 @@
 import {useEffect, useLayoutEffect, useRef} from "react";
 import type {RoomController} from "./state";
 
-// Decision: default-on optional paging needs an upward browsing gesture.
-// Serves: uninterrupted older-history browsing. Evidence: the existing cursor
-// and prepend anchor already bound pages. Alternative: a visible sentinel
-// alone eagerly crawls short/hidden views; button-only interrupts browsing.
+// Decision: a person's scroll within one scroller height of an end loads one page there (READSCROLL R-8).
+// Serves: uninterrupted browsing in both directions. Evidence: Zulip loads when the pointer nears an end.
+// Alternative: a visible sentinel alone eagerly crawls short or hidden views; a 64 px edge loads too late for a fast reader.
 // Cost: local preference, input/scroll guard and retained paging-error state.
 export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, controller: RoomController,
   enabled: boolean, channelID: string | undefined): {onScroll: () => void} {
@@ -12,7 +11,6 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
   current.current = {enabled, channelID};
   const intent = useRef<"older"|"newer"|false>(false);
   const gesture = useRef<"older"|"newer"|false>(false);
-  const consumed = useRef(false);
   const lastTop = useRef(0);
   const binding = useRef<{element: HTMLElement; dispose: () => void}>(undefined);
   const scope = useRef({enabled, channelID});
@@ -20,7 +18,7 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
   useLayoutEffect(() => {
     const element = ref.current;
     if (scope.current.channelID !== channelID || scope.current.enabled !== enabled) {
-      intent.current = false; gesture.current = false; consumed.current = false;
+      intent.current = false; gesture.current = false;
       lastTop.current = element?.scrollTop ?? 0;
       scope.current = {enabled, channelID};
     }
@@ -30,11 +28,11 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
     intent.current = false;
     if (!element) return;
     lastTop.current = element.scrollTop;
-    const reset = () => { intent.current = false; gesture.current = false; consumed.current = false; };
+    const reset = () => { intent.current = false; gesture.current = false; };
     reset();
     const arm = (direction:"older"|"newer"="older") => {
-      if (gesture.current !== direction) { gesture.current = direction; consumed.current = false; }
-      if (!consumed.current) intent.current = direction;
+      gesture.current = direction;
+      intent.current = direction;
     };
     const wheel = (event: WheelEvent) => { if(event.deltaY<0)arm("older");else if(event.deltaY>0)arm("newer"); };
     const key = (event: KeyboardEvent) => {
@@ -97,12 +95,11 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
     const room = controller.current();
     if (browsing === "older" && upward && current.current.enabled && current.current.channelID &&
       current.current.channelID === room.selectedChannelID && !document.hidden &&
-      element.scrollHeight > element.clientHeight && element.scrollTop <= 64) {
-      intent.current = false; consumed.current = true;
+      element.scrollHeight > element.clientHeight && element.scrollTop <= element.clientHeight) {
       void controller.loadOlder(true);
     } else if(browsing==="newer"&&downward&&current.current.enabled&&current.current.channelID===room.selectedChannelID&&!document.hidden&&
-      element.scrollHeight>element.clientHeight&&element.scrollHeight-element.clientHeight-element.scrollTop<=64) {
-      intent.current=false;consumed.current=true;void controller.loadNewer(true);
+      element.scrollHeight>element.clientHeight&&element.scrollHeight-element.clientHeight-element.scrollTop<=element.clientHeight) {
+      void controller.loadNewer(true);
     }
   }};
 }

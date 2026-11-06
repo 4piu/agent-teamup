@@ -63,6 +63,7 @@ class FakeTransport implements RoomTransport {
   messageReads = new Map<string, unknown[]>();
   memberReads = new Map<string, unknown[]>();
   seenResponses: unknown[] = [];
+  seenThroughResponses: unknown[] = [];
   activityResponses: unknown[] = [];
   async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     this.requests.push(path);
@@ -83,6 +84,7 @@ class FakeTransport implements RoomTransport {
     if (/^\/api\/v1\/members\/[^/]+\/inbox:seen$/.test(path)) {
       return next(this.seenResponses, () => ({items: (JSON.parse(String(init?.body)) as {ids: string[]}).ids.map((id) => ({id, state: "seen", seen_at: "2026-01-01T00:00:09Z"}))}));
     }
+    if (/^\/api\/v1\/members\/[^/]+\/inbox:seen-through$/.test(path)) return next(this.seenThroughResponses, () => ({seen: 0}));
     if (this.memberReads.has(path)) return next(this.memberReads.get(path)!, () => undefined);
     if (path === "/api/v1/session:use") return next(this.activityResponses, () => undefined);
     const messageRead = /^\/api\/v1\/messages\/([^/?]+)$/.exec(path);
@@ -189,7 +191,7 @@ describe("PAGESCALE bounded conversations and incremental inbox", () => {
     expect(controller.current()).toMatchObject({hasNewer:true});
     transport.responses.push(range(361, 400));
     await controller.loadNewer();
-    expect(transport.requests.at(-1)).toBe("/api/v1/messages?channel_id=chn_global&after_sequence=360&limit=40");
+    expect(transport.requests.at(-1)).toBe("/api/v1/messages?channel_id=chn_global&after_sequence=360&limit=100");
     expect(controller.current().messages.map(m => m.accepted_sequence)).toEqual(range(101,400).messages.map(m => m.accepted_sequence));
     expect(controller.current()).toMatchObject({hasNewer:false});
     controller.stop();
@@ -650,7 +652,7 @@ describe("RoomController synchronization", () => {
     await controller.selectChannel("chn_build");
     expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=12&limit=40");
     await controller.loadOlder();
-    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=6&limit=40");
+    expect(transport.requests).toContain("/api/v1/messages?channel_id=chn_build&at_or_before_sequence=6&limit=100");
     expect(controller.current().hasMore).toBe(false);
   });
 
@@ -1748,13 +1750,36 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
   });
 
+  it("READSCROLL R-9, R-10 mark-as-read sends the summary's through_sequence with or without a channel", async () => {
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(5),history()];
+    transport.inboxResponses=[{through_sequence:7,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]}];
+    const controller=new RoomController(transport);await controller.start();await settle();
+    await controller.markChannelRead("chn_global");
+    await controller.markEverythingRead();
+    const sent=transport.calls.filter(c=>c.path.endsWith("/inbox:seen-through"));
+    expect(sent.map(c=>[c.init?.method,JSON.parse(String(c.init?.body))])).toEqual([["POST",{through_sequence:7,channel_id:"chn_global"}],["POST",{through_sequence:7}]]);
+  });
+
+  it("READSCROLL R-9 a refused mark-as-read throws so the page can show it and send the same request again", async () => {
+    const transport=new FakeTransport();
+    transport.responses=[snapshot(5),history()];
+    transport.inboxResponses=[{through_sequence:7,total:1,urgent:0,channels:[{channel_id:"chn_global",unread:1,first_unread_message_id:"msg_2",first_unread_sequence:2}]}];
+    transport.seenThroughResponses=[new Error("refused")];
+    const controller=new RoomController(transport);await controller.start();await settle();
+    await expect(controller.markChannelRead("chn_global")).rejects.toThrow("refused");
+    await controller.markChannelRead("chn_global");
+    const bodies=transport.calls.filter(c=>c.path.endsWith("/inbox:seen-through")).map(c=>String(c.init?.body));
+    expect(bodies).toHaveLength(2);expect(bodies[0]).toBe(bodies[1]);
+  });
+
   it("shows the unread badges and first-unread targets from the unread summary, in one read", async () => {
     const transport=new FakeTransport();
     transport.responses=[snapshot(5),history()];
     transport.inboxResponses=[inbox({messages:[tracked("msg_2",2,[["mem_human","unseen"]]),tracked("msg_3",3,[["mem_human","unseen"]],"chn_build"),tracked("msg_5",5,[["mem_human","unseen"]],"chn_build")]})];
     const controller=new RoomController(transport);await controller.start();await settle();
     expect(transport.requests.filter(r=>r.includes("/unread")||r.includes("/inbox"))).toEqual(["/api/v1/members/mem_human/unread"]);
-    expect(controller.current().inbox).toEqual({unreadTotal:3,unreadPriority:0,byChannel:{chn_global:1,chn_build:2},
+    expect(controller.current().inbox).toEqual({throughSequence:0,unreadTotal:3,unreadPriority:0,byChannel:{chn_global:1,chn_build:2},
       firstUnread:{chn_global:{id:"msg_2",sequence:2},chn_build:{id:"msg_3",sequence:3}}});
   });
 

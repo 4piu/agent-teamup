@@ -11,7 +11,9 @@ import {openFailureText} from "./open-failure";
 import {usePersonalWindow} from "./personal-window";
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
-export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel}: {
+export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel, unread, onMarkAll}: {
+  /** Unread messages anywhere (R-10): the header offers `Mark all as read` while there are some. */
+  unread?: number; onMarkAll?: () => void;
   /** Moves when the room announced new messages the open channel may not hold (AT-134): this list reads again. */
   feed?: number;
   /** The newest message sequence the feed has seen; a re-read goes up to it, as the snapshot may be older. */
@@ -37,7 +39,8 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   const memberID = snapshot.caller.member_id;
 
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
-    <header className="list-page-header"><div><h2>For you</h2><p>Messages you sent, received, or that directly reply to yours, across all channels.</p></div></header>
+    <header className="list-page-header"><div><h2>For you</h2><p>Messages you sent, received, or that directly reply to yours, across all channels.</p></div>
+      {(unread ?? 0) > 0 && <Button variant="ghost" type="button" onClick={onMarkAll}>Mark all as read</Button>}</header>
     <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
     {goneNotice && <p role="alert" className="field-note">This message isn't available.</p>}
     {error && <Alert tone="error" title="Couldn’t load messages for you" detail={error} action={{label:"Retry",onClick:()=>void run(false)}} />}

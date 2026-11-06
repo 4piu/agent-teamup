@@ -386,6 +386,8 @@ export interface SeenResponse {
 }
 /** The human's own unseen receipts and per-channel message counts. */
 export interface InboxView {
+  /** The unread summary's through_sequence: what a mark-as-read request covers. */
+  throughSequence?: number;
   unreadTotal: number;
   unreadPriority: number;
   byChannel: Record<string, number>;

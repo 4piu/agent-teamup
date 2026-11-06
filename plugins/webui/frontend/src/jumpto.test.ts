@@ -13,19 +13,19 @@ async function started(channels: Record<string, ReturnType<typeof range>>) {
 const ids = (controller: RoomController) => controller.current().messages.map(m => m.accepted_sequence);
 
 describe("opening a message outside the window (B-1, B-4)", () => {
-  it("reads the target and two pages of 20, whatever the depth, and shows one window", async () => {
+  it("reads the target, the 60 up to it and the 100 after it, whatever the depth, and shows one window", async () => {
     const {room, controller} = await started({[channelA]: range(1, 6500)});
     const mark = room.requests.length;
-    expect(await controller.openAround("msg_chn_a_30")).toBe(true);
+    expect(await controller.openAround("msg_chn_a_100")).toBe(true);
     const reads = room.since(mark);
     expect(reads).toHaveLength(3);
-    expect(reads.filter(path => path === "/api/v1/messages/msg_chn_a_30")).toHaveLength(1);
-    expect(reads.some(path => /at_or_before_sequence=30&.*limit=20|limit=20&.*at_or_before_sequence=30/.test(path) || (path.includes("at_or_before_sequence=30") && path.includes("limit=20")))).toBe(true);
-    expect(reads.some(path => path.includes("after_sequence=30") && path.includes("limit=20"))).toBe(true);
+    expect(reads.filter(path => path === "/api/v1/messages/msg_chn_a_100")).toHaveLength(1);
+    expect(reads.some(path => path.includes("at_or_before_sequence=100") && path.includes("limit=60"))).toBe(true);
+    expect(reads.some(path => path.includes("after_sequence=100") && path.includes("limit=100"))).toBe(true);
     const shown = ids(controller);
-    expect(shown).toEqual(Array.from({length: 40}, (_, index) => 11 + index));
+    expect(shown).toEqual(Array.from({length: 160}, (_, index) => 41 + index));
     expect(controller.current().hasMore).toBe(true);
-    expect(controller.current().olderCursor).toBe(10);
+    expect(controller.current().olderCursor).toBe(40);
     expect(controller.current().hasNewer).toBe(true);
     controller.stop();
   });
@@ -54,7 +54,7 @@ describe("opening a message outside the window (B-1, B-4)", () => {
     expect(room.since(mark)).toHaveLength(3);
     expect(room.since(mark).some(path => path.includes("channel_id=chn_b"))).toBe(true);
     expect(controller.current().selectedChannelID).toBe(channelB);
-    expect(ids(controller)).toEqual(Array.from({length: 40}, (_, index) => 1081 + index));
+    expect(ids(controller)).toEqual(Array.from({length: 160}, (_, index) => 1041 + index));
     expect(flashes).toEqual([]);
     controller.stop();
   });
@@ -64,10 +64,9 @@ describe("after the jump (B-2)", () => {
   it("Load newer appends in order with no gap or duplicate, and Jump to latest shows the latest page", async () => {
     const {room, controller} = await started({[channelA]: range(1, 300)});
     await controller.openAround("msg_chn_a_30");
-    for (let step = 0; step < 3; step++) await controller.loadNewer();
+    await controller.loadNewer();
     const shown = ids(controller);
-    expect(shown).toEqual(Array.from({length: shown.length}, (_, index) => 11 + index));
-    expect(shown.at(-1)).toBe(170);
+    expect(shown).toEqual(Array.from({length: 230}, (_, index) => 1 + index));
     expect(shown.length).toBeLessThanOrEqual(300);
     await controller.jumpToLatest();
     expect(ids(controller).at(-1)).toBe(300);

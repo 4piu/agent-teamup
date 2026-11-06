@@ -9,16 +9,9 @@ const row = (message: Message, extra: Partial<Parameters<typeof MessageRow>[0]> 
   continued={false} time="10:00" fullTime="10:00" receipts={null} composeLocked={false} onReply={() => undefined} {...extra} />);
 const mail: Message = {...base, id: "msg_mail", sender_label: "Teamup", regarding_message_id: "msg_original"};
 
-describe("W5-3 the end marker", () => {
-  it("sits after the body and attachments and before reactions and the footer, unique to its message", () => {
-    const markup = row(base, {attachments: <i className="attachments" />, reactions: <i className="reactions" />, receipts: <i className="receipts" />});
-    const marker = '<span class="seen-marker" aria-hidden="true" data-seen-id="msg_1"></span>';
-    expect(markup).toContain(marker);
-    expect(markup.match(/seen-marker/g)).toHaveLength(1);
-    expect(markup).not.toContain("data-message-id");
-    expect(markup.indexOf('class="attachments"')).toBeLessThan(markup.indexOf(marker));
-    expect(markup.indexOf(marker)).toBeLessThan(markup.indexOf('class="reactions"'));
-    expect(markup.indexOf('class="reactions"')).toBeLessThan(markup.indexOf("<footer>"));
+describe("READSCROLL the row carries no end marker", () => {
+  it("renders none: a message is read by scrolling past it", () => {
+    expect(row(base)).not.toContain("seen-marker");
   });
 });
 

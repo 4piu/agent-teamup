@@ -12,6 +12,7 @@ interface Props {
   receipts: {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void};
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
+  markReadOnScroll: {enabled: boolean; set: (enabled: boolean) => void};
   projectAction?: React.ReactNode;
   configuration?: React.ReactNode;
   roomInstructions?: React.ReactNode;
@@ -20,7 +21,7 @@ interface Props {
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, projectAction, configuration, roomInstructions, agentsAfterRestart, notifications}: Props) {
+export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, markReadOnScroll, projectAction, configuration, roomInstructions, agentsAfterRestart, notifications}: Props) {
   return <div className="webui-settings">
     {projectAction}
     {configuration}
@@ -48,7 +49,8 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
       <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label="The people I last wrote to in that channel" />
     </FormRow>
     <FormRow label="Message display">
-      <Checkbox checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} label="Load older messages on scroll" />
+      <Checkbox checked={markReadOnScroll.enabled} onChange={(event) => markReadOnScroll.set(event.target.checked)} label="Mark messages as read on scroll" />
+      <Checkbox checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} label="Load more messages on scroll" />
       <Checkbox checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} label="Show read and seen receipts" />
       <Checkbox checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} label="Hide my own read and seen receipts" />
     </FormRow>

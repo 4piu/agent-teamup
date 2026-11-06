@@ -58,7 +58,7 @@ describe("P-2 unread counts come from the summary", () => {
     const {room, controller} = await started({[channelA]: range(1, 10), [channelB]: range(1, 10, channelB)}, summary);
     expect(room.count(/\/unread$/)).toBe(1);
     expect(room.count(/\/inbox\?/)).toBe(0);
-    expect(controller.current().inbox).toEqual({unreadTotal: 3, unreadPriority: 1, byChannel: {[channelA]: 1, [channelB]: 2},
+    expect(controller.current().inbox).toEqual({throughSequence: 9, unreadTotal: 3, unreadPriority: 1, byChannel: {[channelA]: 1, [channelB]: 2},
       firstUnread: {[channelA]: {id: "msg_chn_a_2", sequence: 2}, [channelB]: {id: "msg_chn_b_5", sequence: 5}}});
     controller.stop();
   });

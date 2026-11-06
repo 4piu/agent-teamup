@@ -15,8 +15,12 @@ export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
 export const messageWindowLimit = 300;
-const historyPageSize = 40;
-const jumpPageSize = 20;
+/** READSCROLL R-7: a page of older or newer messages, and the messages after an open's target. */
+const historyPageSize = 100;
+/** The latest page a channel opens at, as before. */
+const latestPageSize = 40;
+/** An open reads this many messages up to and including its target. */
+const openOlderSize = 60;
 const unreadIntervalMilliseconds = 1000;
 const shownEventLimit = 40;
 const heldQuietMilliseconds = 250;
@@ -427,9 +431,9 @@ export class RoomController {
 
   /** The messages up to a sequence and those after it, read together. */
   private async readAround(channel: string, sequence: number): Promise<{older: MessagePage; later: MessagePage}> {
-    const newer = new URLSearchParams({channel_id: channel, after_sequence: String(sequence), limit: String(jumpPageSize)});
+    const newer = new URLSearchParams({channel_id: channel, after_sequence: String(sequence), limit: String(historyPageSize)});
     const [older, later] = await Promise.all([
-      this.fetchHistory(channel, sequence, jumpPageSize),
+      this.fetchHistory(channel, sequence, openOlderSize),
       this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${newer}`)
     ]);
     if (!Array.isArray(later.messages) || later.messages.some(m => m.channel_id !== channel || m.accepted_sequence <= sequence)) throw new Error("The room returned an invalid newer page.");
@@ -492,7 +496,7 @@ export class RoomController {
 
   private async readOlder(selectedChannelID: string, olderCursor: number, request: number, stillCurrent: () => boolean): Promise<void> {
     try {
-      const page = await this.fetchHistory(selectedChannelID, olderCursor);
+      const page = await this.fetchHistory(selectedChannelID, olderCursor, historyPageSize);
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
       this.pagingError = undefined;
@@ -1025,7 +1029,7 @@ export class RoomController {
       attachmentRevision: (this.state.attachmentRevision ?? 0) + 1});
   }
 
-  private async fetchHistory(channelID: string, atOrBefore: number, limit = historyPageSize): Promise<MessagePage> {
+  private async fetchHistory(channelID: string, atOrBefore: number, limit = latestPageSize): Promise<MessagePage> {
     const query = new URLSearchParams({
       channel_id: channelID,
       at_or_before_sequence: String(atOrBefore),
@@ -1611,7 +1615,7 @@ export class RoomController {
       const summary = await this.transport.fetchJSON<UnreadSummary>(`/api/v1/members/${encodeURIComponent(memberID)}/unread`);
       if (this.stopped) return;
       if (typeof summary !== "object" || summary === null || !Array.isArray(summary.channels) || !Number.isSafeInteger(summary.total) || !Number.isSafeInteger(summary.urgent)) throw new Error("The room returned an invalid unread summary.");
-      const inbox: InboxView = {unreadTotal: summary.total, unreadPriority: summary.urgent, byChannel: {}, firstUnread: {}};
+      const inbox: InboxView = {throughSequence: summary.through_sequence, unreadTotal: summary.total, unreadPriority: summary.urgent, byChannel: {}, firstUnread: {}};
       for (const item of summary.channels) {
         inbox.byChannel[item.channel_id] = item.unread;
         inbox.firstUnread![item.channel_id] = {id: item.first_unread_message_id, sequence: item.first_unread_sequence};
@@ -1659,6 +1663,36 @@ export class RoomController {
         if (readMarkRefused(error)) this.showReadMarks(failureText(error));
       }
     }
+  }
+
+  /** R-9: marks a channel's unread messages read, up to the last unread summary read. Idempotent, so Try again resends it. */
+  async markChannelRead(channelID: string): Promise<void> {
+    await this.sendSeenThrough(channelID);
+  }
+
+  /** R-10: marks every unread message read. Throws on failure so the dialog can show it. */
+  async markEverythingRead(): Promise<void> {
+    await this.sendSeenThrough(undefined);
+  }
+
+  private async sendSeenThrough(channelID: string | undefined): Promise<void> {
+    const memberID = this.state.snapshot?.caller.member_id, through = this.state.inbox?.throughSequence;
+    if (!memberID || through === undefined) throw new Error("The unread messages haven't loaded yet.");
+    const body: {through_sequence: number; channel_id?: string} = {through_sequence: through};
+    if (channelID !== undefined) body.channel_id = channelID;
+    await this.transport.fetchJSON<{seen: number}>(`/api/v1/members/${encodeURIComponent(memberID)}/inbox:seen-through`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+    });
+    this.markLoadedRead(memberID, through, channelID);
+    this.scheduleUnreadRead();
+  }
+
+  /** The loaded messages the room just marked Seen show as read at once; the room's events and the summary confirm. */
+  private markLoadedRead(memberID: string, through: number, channelID: string | undefined): void {
+    const now = new Date().toISOString();
+    this.patch({messages: this.state.messages.map(message => message.accepted_sequence > through || channelID !== undefined && message.channel_id !== channelID
+      || !Array.isArray(message.read_state) ? message
+      : {...message, read_state: message.read_state.map(entry => entry.member_id === memberID ? {...entry, seen_at: entry.seen_at ?? now} : entry)})});
   }
 
   /** W5-11: after a reconnect, sends the unsaved read marks again without showing "Trying again…". */

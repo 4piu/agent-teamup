@@ -36,7 +36,7 @@ import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, At
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications, bellView} from "./notifications";
-import {lastRecipients, rememberRecipients, sendKeyAction, useBrowserStorage, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll} from "./preferences";
+import {lastRecipients, rememberRecipients, sendKeyAction, useBrowserStorage, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll, useMarkReadOnScroll} from "./preferences";
 import {useAccent} from "./accent";
 import {useTheme} from "./theme";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
@@ -45,11 +45,12 @@ import {PanelResizer, usePanelWidths} from "./resizer";
 import "./tokens.css";
 import "./accent-presets.css";
 import "./styles.css";
-import {Badge, Button, Input, Menu, NoticeStack, OverflowActions, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
+import {Badge, Button, Input, Menu, NoticeStack, OverflowActions, OverflowActionsView, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
-import {useSeenTracker} from "./seen-tracker";
+import {useReadOnScroll} from "./read-on-scroll";
+import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
@@ -227,13 +228,44 @@ export function App({controller, browserAccess}: AppProps) {
       historyFocus.current = undefined;
     } else if (!room.loadingOlder) historyFocus.current = undefined;
   });
-  // Seen (W5-3): a message is Seen only after its end has been in view for 1 s in a visible, focused tab.
+  // Seen (R-1 to R-5): a message is Seen once it is scrolled past, or at the bottom of the channel, while the tab is attended.
   const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
-  useSeenTracker({scroller: scroll.scrollerRef, enabled: !crossView && Boolean(snapshot?.caller.member_id), channelID: selected?.id,
-    isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: unreadByID});
+  const markReadOnScroll = useMarkReadOnScroll();
+  useReadOnScroll({scroller: scroll.scrollerRef, active: !crossView && Boolean(snapshot?.caller.member_id), enabled: markReadOnScroll.enabled, channelID: selected?.id,
+    reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: unreadByID});
   preserveComposerLayout.current = scroll.preserveLayout;
   const historyScroll = useHistoryOnScroll();
+  const channelRead = useChannelMarkRead(id => controller.markChannelRead(id));
+  const [markEverything, setMarkEverything] = useState(false);
+  const [readStatus, setReadStatus] = useState("");
   const historyAutoload = useHistoryAutoload(scroll.scrollerRef, controller, historyScroll.enabled, crossView ? undefined : selected?.id);
+  // R-11, R-12: the next channel with unread messages, in sidebar order, after the open one (from the top on a personal view).
+  const unreadCounts = room.inbox?.byChannel ?? {};
+  const nextUnreadID = nextUnreadChannel(channelOrder.sorted(channels).map(channel => channel.id), unreadCounts, crossView ? undefined : selected?.id);
+  const nextUnread = nextUnreadID ? channels.find(channel => channel.id === nextUnreadID) : undefined;
+  const nextUnreadName = nextUnread ? (nextUnread.kind === "private_mail" ? "Teamup" : nextUnread.global ? "# global" : `# ${nextUnread.name}`) : "";
+  const openUnreadChannel = (channelID: string) => {
+    draftVersion.current++; messageNavigation.current++; setView("channel"); setChannelsOpen(false);
+    void openChannel(channelID).then(() => { if (document.activeElement === document.body) scroll.scrollerRef.current?.focus(); });
+  };
+  const nextKey = useRef({target: nextUnreadID, open: openUnreadChannel});
+  nextKey.current = {target: nextUnreadID, open: openUnreadChannel};
+  useEffect(() => {
+    let clear: number | undefined;
+    const press = (event: KeyboardEvent) => {
+      if (event.key !== "n" && event.key !== "N" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.isContentEditable || target?.closest("input, textarea, select, dialog[open], [role='dialog'], [role='menu']")) return;
+      if (document.querySelector("dialog[open], [role='menu']")) return;
+      event.preventDefault();
+      if (nextKey.current.target) { nextKey.current.open(nextKey.current.target); return; }
+      setReadStatus("No unread channels.");
+      window.clearTimeout(clear);
+      clear = window.setTimeout(() => setReadStatus(""), 5000);
+    };
+    window.addEventListener("keydown", press);
+    return () => { window.removeEventListener("keydown", press); window.clearTimeout(clear); };
+  }, []);
   // The notices at the top of the main content: in the page flow, never over the composer or the messages (contract UI-2 §5).
   const connectionNotice: StackNotice[] = room.connection === "lost" && !room.blocked
     ? [{key: "connection-lost", tone: "warning", title: lostStreamText}] : [];
@@ -254,7 +286,12 @@ export function App({controller, browserAccess}: AppProps) {
   useEffect(() => {
     if (unreadError && room.unreadEntry?.id !== unreadError.entry.id) setUnreadError(undefined);
   }, [room.unreadEntry, unreadError]);
-  const openChannel = (channelID: string, retryInitialRead = false) => {
+  const openChannel = (channelID: string, retryInitialRead = false): Promise<void> => {
+    // R-6: a channel with unread messages opens around its first unread, at the top; the capture is made first.
+    if (!retryInitialRead && controller.current().selectedChannelID !== channelID) {
+      controller.enterUnreadChannel(channelID);
+      if (controller.current().unreadEntry?.channelID === channelID) return jumpUnread(channelID);
+    }
     const promise = controller.selectChannel(channelID, retryInitialRead);
     channelOpening.current = {id: channelID, promise};
     return promise;
@@ -296,7 +333,7 @@ export function App({controller, browserAccess}: AppProps) {
               }
               requestAnimationFrame(reveal); return;
             }
-            article.scrollIntoView({block: "center"});
+            article.scrollIntoView({block: "start"});
             article.focus({preventScroll: true});
             // Record the reveal before a pending ack can publish a layout;
             // native scroll delivery may arrive after that update.
@@ -649,6 +686,7 @@ export function App({controller, browserAccess}: AppProps) {
             onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
           <ChannelRowEdit name={channel.name} current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
+            unread={(room.inbox?.byChannel[channel.id] ?? 0) > 0} marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id} onMarkRead={() => void channelRead.run(channel.id)}
             onEdit={(opener) => { setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
       </ul>}
@@ -677,8 +715,10 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
 
       <NoticeStack notices={notices} />
+      <ChannelMarkReadNotice state={channelRead.state} label={channelLabel(channelRead.state?.channelID ?? "")} retry={() => void channelRead.run(channelRead.state!.channelID)} dismiss={channelRead.dismiss} />
+      <p className="visually-hidden" role="status" aria-live="polite">{readStatus}</p>
       {view !== "channel" && unreadErrorBar}
-      {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
+      {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} unread={room.inbox?.unreadTotal ?? 0} onMarkAll={() => setMarkEverything(true)} />
         : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionListRevision} controller={controller} store={questionStore} memberByID={memberByID}
           open={openSearchResult} openMessage={(messageID, channelID) => openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} /> : <>
@@ -721,6 +761,9 @@ export function App({controller, browserAccess}: AppProps) {
         </Button>{controller.newerError&&room.connection==="connected"&&!controller.newerErrorHidden&&<span className="error" role="alert" title={controller.newerError}>
           Couldn't load newer messages.<IconButton icon="close" label="Dismiss newer history error" onClick={()=>controller.dismissNewerError()}/>
         </span>}</div>}
+        {nextUnread && !crossView && selected && !room.hasNewer && scroll.atBottom && (unreadCounts[selected.id] ?? 0) === 0 &&
+          <div className="next-unread"><Button variant="outline" type="button" aria-label={`Next unread channel: ${nextUnreadName} · ${unreadCounts[nextUnread.id]} unread`}
+            onClick={() => openUnreadChannel(nextUnread.id)}>Next unread channel: {nextUnreadName}</Button></div>}
       </section>
       {/* Shown whenever the reader is above the latest message, with the
           count of new ones that arrived meanwhile. */}
@@ -840,6 +883,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (channelDialog) closeChannelDialog();
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
+	{markEverything && <MarkEverythingDialog inbox={room.inbox} send={() => controller.markEverythingRead()} onClose={() => setMarkEverything(false)} />}
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} order={channelOrder.menuOrder(channelDialog.channelID)} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} opened={channelCreated} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}
@@ -849,7 +893,7 @@ export function App({controller, browserAccess}: AppProps) {
           webui={<WebUISettings notifications={notifications} agentsAfterRestart={controller.agentsAfterRestart}
             configuration={<ConfigSettings store={controller.configSettings} focusKey={configFocus ? "display_name" : undefined} focusRequest={configFocus}
               roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} />}
-            theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll}
+            theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll}
             projectAction={<ProjectNameSettings store={controller.project} onChange={() => setConfigFocus(value => value + 1)} />} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
   {removal.dialog}
@@ -1001,12 +1045,19 @@ export function ReceiptList({rows, memberByID}: {rows: {id: string; label: Recip
  * A channel row's edit control (contract UI-2 §6). With a pointer it is the pencil on hover. On touch only the current row keeps a
  * pencil; every other row reaches Edit (or About, for a member who cannot edit) through its overflow button.
  */
-function ChannelRowEdit({name, current, administrator, onEdit}: {name: string; current: boolean; administrator: boolean; onEdit: (opener: HTMLElement | undefined) => void}) {
+function ChannelRowEdit({name, current, administrator, unread, marking, onEdit, onMarkRead}: {name: string; current: boolean; administrator: boolean; unread: boolean; marking: boolean;
+  onEdit: (opener: HTMLElement | undefined) => void; onMarkRead: () => void}) {
   const touch = useHoverNone();
+  const narrow = useNarrow();
   const pencil = <IconButton className="channel-edit" icon="edit" label={administrator ? `Edit # ${name}` : `About # ${name}`} aria-haspopup="dialog" onClick={(event) => onEdit(event.currentTarget)} />;
-  if (touch && current) return pencil;
-  return <OverflowActions label={`Actions for # ${name}`} items={[{id: "edit", label: administrator ? "Edit channel" : "Channel details", icon: "edit"}]}
-    onSelect={() => onEdit(document.activeElement instanceof HTMLElement ? document.activeElement : undefined)}>{pencil}</OverflowActions>;
+  if (touch && current && !unread) return pencil;
+  // R-9: `Mark all as read` is in the row menu while the channel has unread messages (MB-7); a pointer device gets the menu beside the pencil then.
+  const items = [{id: "edit", label: administrator ? "Edit channel" : "Channel details", icon: "edit" as const},
+    ...(unread ? [{id: "read", label: "Mark all as read", disabled: marking}] : [])];
+  const choose = (id: string) => { if (id === "read") onMarkRead(); else onEdit(document.activeElement instanceof HTMLElement ? document.activeElement : undefined); };
+  const menu = <OverflowActionsView touch narrow={narrow} label={`Actions for # ${name}`} items={items} onSelect={choose} />;
+  if (touch) return menu;
+  return <>{pencil}{unread && menu}</>;
 }
 
 /** Ordinary read/write notices wait until the live connection is restored. */

@@ -80,6 +80,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .load-older { display: block; margin: 0 auto var(--space-4); border: 1px solid var(--border); border-radius: 999px; padding: var(--space-2) var(--space-4); background: var(--card); color: inherit; cursor: pointer; }
 .load-older:disabled { cursor: wait; opacity: .65; }
 .history-paging { display: flex; align-items: center; justify-content: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.next-unread { display: flex; justify-content: center; padding: var(--space-4) 0 var(--space-2); }
+.next-unread .ui-button { max-width: 100%; }
 .history-paging .load-older { margin: 0; flex-shrink: 0; }
 .history-paging .error { font-size: var(--text-xs); min-width: 0; display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .history-paging .error .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: var(--space-0_5); flex: none; }
@@ -221,7 +223,6 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .receipt-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .receipt-when { color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; }
 .receipt-list:has(> li:nth-child(9)) { max-height: 16rem; overflow-y: auto; }
-.seen-marker { display: block; height: 1px; }
 .regarding-link.ui-button { justify-self: start; min-height: 1.5rem; padding: 0 var(--space-2); font-size: var(--text-xs); }
 .regarding-gone { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 .composer-closed { flex: 0 0 auto; margin: 0; border-top: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); padding: var(--space-2_5) var(--gutter); font-size: var(--text-sm); }
@@ -509,6 +510,7 @@ button.danger:disabled { opacity: .6; }
 .channel-edit { flex: none; opacity: 0; background: transparent; min-width: 1.75rem; min-height: 1.75rem; padding: var(--space-1); border-radius: var(--radius-sm); }
 .channel-edit .icon { width: .9rem; height: .9rem; }
 .channel-row:hover .channel-edit, .channel-row:focus-within .channel-edit, .channel-row[data-current="true"] .channel-edit { opacity: 1; }
+.channel-row .ui-overflow-trigger { flex: none; }
 @media (hover: none) { .channel-edit { opacity: 1; } .channel-row .ui-overflow-trigger { flex: none; } }
 .field-note { color: var(--muted-foreground); font-size: var(--text-xs); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }

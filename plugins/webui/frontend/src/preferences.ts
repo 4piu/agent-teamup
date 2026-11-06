@@ -8,6 +8,10 @@ export function useHistoryOnScroll(): {enabled: boolean; set: (enabled: boolean)
   const [enabled, set] = usePreference("history-on-scroll"); return {enabled, set};
 }
 
+export function useMarkReadOnScroll(): {enabled: boolean; set: (enabled: boolean) => void} {
+  const [enabled, set] = usePreference("mark-read-on-scroll"); return {enabled, set};
+}
+
 // Decision: a browser-local two-choice shortcut, retaining the existing
 // default. Serves: the owner's send-key preference. Evidence: Ctrl/⌘+Enter
 // was hard-coded. Alternative: arbitrary key capture adds conflicts and

@@ -177,9 +177,8 @@ describe("room shell", () => {
     expect(markup).not.toContain('class="composer"');
     expect(markup).toMatch(/<p class="composer-closed" role="note">Messages from Teamup can(&#x27;|')t be answered\.<\/p>/);
     expect(markup).toContain('aria-label="Jump to first unread in Teamup: 1 unread messages"');
-    // The mail links to the message it is about, and its end carries the Seen marker.
+    // The mail links to the message it is about.
     expect(markup).toContain("Open the message");
-    expect(markup).toContain('<span class="seen-marker" aria-hidden="true" data-seen-id="msg_mail">');
   });
 
   it("flags a member card only for a differing connector build", () => {
