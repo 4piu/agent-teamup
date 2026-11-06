@@ -80,8 +80,9 @@ func displayPairingCode(code string) string {
 
 // startPairingLocked opens the first window at startup.
 func (launcher *launcher) startPairingLocked(now time.Time) {
-	launcher.pairing = pairingState{windowStart: now, windowEnd: now.Add(launcher.options.PairingWindow), codeExpiresAt: now.Add(launcher.options.PairingWindow)}
+	launcher.pairing = pairingState{windowStart: now, windowEnd: now.Add(launcher.options.PairingWindow)}
 	launcher.pairing.code, _ = newPairingCode(launcher.options.Entropy)
+	launcher.pairing.codeExpiresAt = launcher.options.Now().Add(launcher.options.PairingWindow)
 }
 
 // advancePairingLocked independently advances the fixed failure window and
@@ -98,7 +99,7 @@ func (launcher *launcher) advancePairingLocked(now time.Time) bool {
 	}
 	if !now.Before(launcher.pairing.codeExpiresAt) {
 		launcher.pairing.code, _ = newPairingCode(launcher.options.Entropy)
-		launcher.pairing.codeExpiresAt = now.Add(window)
+		launcher.pairing.codeExpiresAt = launcher.options.Now().Add(window)
 		changed = true
 	}
 	return changed
@@ -237,7 +238,9 @@ func (launcher *launcher) pairBrowser(writer http.ResponseWriter, request *http.
 		return
 	}
 	launcher.pairing.code = successor
-	launcher.pairing.codeExpiresAt = now.Add(launcher.options.PairingWindow)
+	// The successor is issued only after trust persistence succeeds. Time
+	// waiting for entropy or a concurrent config writer is not its lifetime.
+	launcher.pairing.codeExpiresAt = launcher.options.Now().Add(launcher.options.PairingWindow)
 	launcher.authMu.Unlock()
 	launcher.printPairingStatus(true)
 	launcher.setBrowserCookie(writer, client.ID+"."+credential, browserCookieMaxAge)
