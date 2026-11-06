@@ -59,3 +59,17 @@ func (a *Actor) advanceDismissal(ctx context.Context) error {
 	}
 	return nil
 }
+
+// Include commands fetched by the host before it dispatches them, as well as
+// commands already waiting in this actor. Their requested option owns cleanup.
+func (a *Actor) removeCommandKnown() bool {
+	if a.pendingRemove || (a.operation != nil && a.operation.Kind == "remove") {
+		return true
+	}
+	for _, c := range a.queue {
+		if c.Kind == "remove" {
+			return true
+		}
+	}
+	return false
+}

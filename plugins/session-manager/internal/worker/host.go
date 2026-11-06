@@ -194,14 +194,18 @@ func (h *Host) fetch(ctx context.Context, connected bool) error {
 		return err
 	}
 	pending := map[string]bool{}
+	removals := map[string]bool{}
 	for _, c := range commands {
 		pending[c.ID] = true
+		if c.Kind == "remove" {
+			removals[c.MemberID] = true
+		}
 	}
 	// Existing operations get one reconnect attempt. New commands from this
 	// list then run once; they do not get an immediate second attempt when a
 	// room answer is lost during their first send.
 	for _, id := range h.memberIDs() {
-		receipt, err := h.actors[id].post(ctx, ActorEvent{Connected: connected, PendingList: &PendingList{FetchedAtUS: fetched, IDs: pending}})
+		receipt, err := h.actors[id].post(ctx, ActorEvent{Connected: connected, PendingList: &PendingList{FetchedAtUS: fetched, IDs: pending, RemoveKnown: removals[id]}})
 		if err != nil {
 			log.Printf("Host worker %s failed: %v", id, err)
 			continue

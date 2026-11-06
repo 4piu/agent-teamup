@@ -125,6 +125,7 @@ type ConnectorState struct {
 	SubState              string
 }
 type PendingList struct {
+	RemoveKnown bool
 	FetchedAtUS int64
 	IDs         map[string]bool
 }
@@ -177,6 +178,7 @@ type Actor struct {
 	backgroundError error
 	appEvents       <-chan adapter.Event
 	reportRemoved   bool
+	pendingRemove   bool
 	modelDeadline   time.Time
 	// A busy worker's validated model change is deliberately volatile and
 	// outside both the command queue and the operation journal (NEXTMODEL).
@@ -291,7 +293,7 @@ func cloneActorEvent(event ActorEvent) ActorEvent {
 		event.Command = &c
 	}
 	if event.PendingList != nil {
-		p := PendingList{FetchedAtUS: event.PendingList.FetchedAtUS, IDs: map[string]bool{}}
+		p := PendingList{FetchedAtUS: event.PendingList.FetchedAtUS, IDs: map[string]bool{}, RemoveKnown: event.PendingList.RemoveKnown}
 		for k, v := range event.PendingList.IDs {
 			p.IDs[k] = v
 		}
@@ -430,6 +432,9 @@ func (a *Actor) run(ctx context.Context) {
 	}
 }
 func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
+	if e.PendingList != nil {
+		a.pendingRemove = e.PendingList.RemoveKnown
+	}
 	if a.reportRemoved && a.worker.State == "removed" && a.operation == nil {
 		return nil
 	}
@@ -446,7 +451,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	// failed resume must not prevent the startup report for this worker.
 	if e.Connected {
 		a.report(ctx)
-		if a.reportRemoved && a.worker.State != "removed" {
+		if a.reportRemoved && a.worker.State != "removed" && !a.removeCommandKnown() {
 			if err := a.beginDismissal(ctx); err != nil {
 				return err
 			}
@@ -454,7 +459,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 		}
 	}
 	err := a.handleEvent(ctx, e)
-	if a.reportRemoved && a.worker.State != "removed" {
+	if a.reportRemoved && a.worker.State != "removed" && !a.removeCommandKnown() {
 		if cleanupErr := a.beginDismissal(ctx); cleanupErr != nil {
 			return errors.Join(err, cleanupErr)
 		}
@@ -671,7 +676,7 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 			return err
 		}
 	}
-	if a.reportRemoved {
+	if a.reportRemoved && !a.removeCommandKnown() {
 		return nil
 	}
 	if e.RecoveryTick && a.worker.RunSwitch == "run" && a.worker.State == "recovering" && (a.operation == nil || a.resumeAfterJoin) {
@@ -701,7 +706,7 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 		a.waitingConnect = false
 	}
 	for {
-		if a.reportRemoved {
+		if a.reportRemoved && !a.removeCommandKnown() {
 			return nil
 		}
 		if a.operation == nil {
