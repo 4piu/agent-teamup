@@ -150,7 +150,6 @@ test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and
     browser = await chromium.launch({headless: false, env: {...process.env, DISPLAY: `:${number}`}});
     const options = info.project.use;
     const context = await browser.newContext({viewport: options.viewport, isMobile: options.isMobile, hasTouch: options.hasTouch});
-    await context.tracing.start({screenshots: true, snapshots: true, sources: true});
     const page = await context.newPage(); const c = await f.seed('background', 0, 0); await f.open(page); await channel(page, c.name);
     const firstSession = await context.newCDPSession(page); await firstSession.send('Emulation.setFocusEmulationEnabled', {enabled: false});
     const other = await context.newPage(); const otherSession = await context.newCDPSession(other); await otherSession.send('Emulation.setFocusEmulationEnabled', {enabled: false});
@@ -166,7 +165,6 @@ test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and
       expect(writes[0] - start, 'no one-second dwell on return').toBeLessThan(1000); await expect.poll(() => f.count(c.id)).toBe(0);
     } finally {
       await page.screenshot({path: info.outputPath('focus-return.png')});
-      await context.tracing.stop({path: info.outputPath('focus-trace.zip')});
       await context.close();
     }
   } finally {
