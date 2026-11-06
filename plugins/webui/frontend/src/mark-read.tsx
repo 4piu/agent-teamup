@@ -14,6 +14,15 @@ export function nextUnreadChannel(order: string[], unread: Record<string, number
   return undefined;
 }
 
+/**
+ * R-12: a dialog or menu is open. The menus keep their popups mounted while closed (under a `hidden` positioner, still `role=menu`), so a menu counts
+ * only while it is visible.
+ */
+export function overlayOpen(root: ParentNode = document): boolean {
+  if (root.querySelector("dialog[open]")) return true;
+  return [...root.querySelectorAll<HTMLElement>("[role='menu']")].some(element => !element.closest?.("[hidden]") && (element.checkVisibility?.() ?? true));
+}
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** The dialog body of R-10. */

@@ -50,7 +50,7 @@ import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
 import {useReadOnScroll} from "./read-on-scroll";
-import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, useChannelMarkRead} from "./mark-read";
+import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
@@ -256,7 +256,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (event.key !== "n" && event.key !== "N" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       const target = event.target as HTMLElement | null;
       if (target?.isContentEditable || target?.closest("input, textarea, select, dialog[open], [role='dialog'], [role='menu']")) return;
-      if (document.querySelector("dialog[open], [role='menu']")) return;
+      if (overlayOpen()) return;
       event.preventDefault();
       if (nextKey.current.target) { nextKey.current.open(nextKey.current.target); return; }
       setReadStatus("No unread channels.");
