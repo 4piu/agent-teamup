@@ -80,7 +80,7 @@ func (a *Actor) reportOutcomes(ctx context.Context) error {
 			a.reportOutcome(ctx, o)
 		}
 	}
-	return nil
+	return a.finishAcknowledgedModelResult(ctx)
 }
 
 func reportStoredOutcome(ctx context.Context, store *HostStore, room HostRoom, o outcomeRecord, now func() time.Time) error {

@@ -19,6 +19,9 @@ import (
 // the operation finishes or must await a connector/connect event. Native calls
 // are bracketed by durable pending/done writes, not speculative state.
 func (a *Actor) advance(ctx context.Context) (bool, error) {
+	if a.awaitingModelResult {
+		return true, nil
+	}
 	if a.operation.Phase == "undo" {
 		return false, a.undo(ctx)
 	}
@@ -52,7 +55,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 				_, err := a.post(ctx, ActorEvent{LimitResume: true})
 				return false, err
 			}
-			return false, nil
+			return a.operation != nil, nil
 		}
 		index = len(op.Steps)
 		op.Steps = append(op.Steps, journalStep{Step: steps[index], Status: "pending"})
