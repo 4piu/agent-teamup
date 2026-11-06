@@ -3,6 +3,7 @@
 package followup
 
 import (
+	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -166,4 +167,53 @@ func nmPageOrder(t *testing.T, f *fixture, owner, member, command string) {
 		t.Fatalf("command completed after idle report: %s > %s", c.Finished, m.Worker.Reported)
 	}
 	t.Logf("command %s done %s <= idle report %s", command, c.Finished, m.Worker.Reported)
+}
+
+// Observe the command state in the same transaction as every post-release idle
+// write. A later heartbeat cannot hide an earlier idle published while pending.
+// These audit objects exist only in this disposable scratch room.
+func nmAuditIdle(t *testing.T, f *fixture, member, command string) func() {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.teamup(), "data/room.sqlite3")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	statements := []string{
+		`CREATE TABLE nm_page_idle_audit (seq INTEGER PRIMARY KEY, member TEXT, command TEXT, outcome TEXT, reported INTEGER)`,
+		`CREATE TRIGGER nm_page_idle_update AFTER UPDATE ON worker_reports WHEN NEW.state='running' AND NEW.sub_state='idle' BEGIN INSERT INTO nm_page_idle_audit(member,command,outcome,reported) SELECT NEW.member_id,command_id,state,NEW.reported_at_us FROM worker_commands WHERE member_id=NEW.member_id AND kind='change_model'; END`,
+	}
+	for _, statement := range statements {
+		if _, err = db.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return func() {
+		t.Helper()
+		rows, err := db.Query(`SELECT outcome,reported FROM nm_page_idle_audit WHERE member=? AND command=? ORDER BY seq`, member, command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var observations []map[string]any
+		for rows.Next() {
+			var state string
+			var at int64
+			if err := rows.Scan(&state, &at); err != nil {
+				t.Fatal(err)
+			}
+			observations = append(observations, map[string]any{"state": state, "reported_at_us": at})
+			if state != "done" {
+				t.Errorf("idle report published while command %s was %s", command, state)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if len(observations) == 0 {
+			t.Error("no idle report observed after release")
+		}
+		raw, _ := json.Marshal(observations)
+		os.WriteFile(filepath.Join(f.root, "nm-idle-order.json"), raw, 0600)
+	}
 }

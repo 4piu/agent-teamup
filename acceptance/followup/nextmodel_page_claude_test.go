@@ -22,9 +22,11 @@ func TestNextmodelPageClaude(t *testing.T) {
 			if len(r.switches()) != 0 || len(r.turnsOf("start")) != beforeTurns || r.frameCount() != beforeFrames {
 				t.Fatal("change wrote to or woke held app")
 			}
+			checkOrder := nmAuditIdle(t, r.f, r.member, c)
 			r.release("release-" + r.member)
 			signal("released")
 			wait("applied")
+			checkOrder()
 			nmPageOrder(t, r.f, r.owner, r.member, c)
 			ends := r.turnsOf("end")
 			if len(ends) == 0 || ends[len(ends)-1].Model != "sonnet" {

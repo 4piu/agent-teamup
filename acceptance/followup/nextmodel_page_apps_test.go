@@ -27,9 +27,11 @@ func nmPageApp(t *testing.T, r *p62Room, p *nmProvider, member, name, oldModel, 
 	if n := len(p.requests()) - before; n != 1 {
 		t.Fatalf("change woke app: %d requests", n)
 	}
+	checkOrder := nmAuditIdle(t, r.f, member, c)
 	p.let()
 	signal("released")
 	wait("applied")
+	checkOrder()
 	nmPageOrder(t, r.f, r.owner, member, c)
 	if n := len(p.requests()) - before; n != 1 {
 		t.Fatalf("change started its own turn: %d requests", n)
