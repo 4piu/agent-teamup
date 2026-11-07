@@ -1,49 +1,76 @@
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {AgentsAfterRestartControl, AgentsAfterRestartStore} from "./agents-after-restart";
+import {AgentsAfterRestartControl, AgentsAfterRestartStore, changedElsewhereText} from "./agents-after-restart";
 import {HTTPError, type RoomTransport} from "./transport";
 import {serverText} from "./failure";
 
-const change = "Change it in plugins/teamup.session-manager.json.";
-const document = (plugin: unknown) => ({entries: [], plugins: {"teamup.session-manager": plugin}});
+const document = (plugin: unknown, revision = "r1") => ({revision, entries: [], plugins: {"teamup.session-manager": plugin}});
+const policy = (value: unknown, revision?: string) => document({restart_policy: {default: value}}, revision);
 const transport = (answers: unknown[]) => ({fetchJSON: vi.fn(async () => {
   const answer = answers.shift(); if (answer instanceof Error) throw answer; return answer;
 })}) as unknown as RoomTransport;
 const markup = (store: AgentsAfterRestartStore) => renderToStaticMarkup(createElement(AgentsAfterRestartControl, {store}));
-const line = (store: AgentsAfterRestartStore) => markup(store).replace(/<[^>]*>/g, "").replaceAll("&quot;", '"').replaceAll("&#x27;", "'");
+const text = (store: AgentsAfterRestartStore) => markup(store).replace(/<[^>]*>/g, "").replaceAll("&quot;", '"').replaceAll("&#x27;", "'");
 
-describe("read-only host restart policy", () => {
+describe("the agents-after-restart select (S-2)", () => {
   it.each([
-    ["off", "Keep agents stopped"],
     ["last_state", "Restart agents that were running"],
-    ["on", "Restart all unpaused agents"]
-  ])("shows the current label for %s with no write control", async (value, label) => {
-    const wire = transport([document({restart_policy: {default: value}})]);
-    const store = new AgentsAfterRestartStore(wire); await store.load();
-    expect(line(store)).toBe(`Managed agentsAfter the server restarts${label}. ${change}`);
-    expect(markup(store)).not.toMatch(/radiogroup|type="radio"|\(default\)/);
-    expect("save" in store).toBe(false);
-    expect(wire.fetchJSON).toHaveBeenCalledExactlyOnceWith("/api/v1/config");
+    ["on", "Start all agents"],
+    ["off", "Leave all agents stopped"]
+  ])("shows %s selected among the three choices", async (value, label) => {
+    const store = new AgentsAfterRestartStore(transport([policy(value)])); await store.load();
+    const html = markup(store);
+    expect(html).toMatch(new RegExp(`<option value="${value}" selected="">${label}</option>`));
+    expect(text(store)).toContain("Restart agents that were runningStart all agentsLeave all agents stopped");
   });
-  it.each([{}, {plugins: {}}, document({}), document({restart_policy: {}}), document({restart_policy: "fast"}), document({restart_policy: null})])("shows absence without guessing a default for %j", async (config) => {
+  it("saves a choice at once with the revision read, then shows the value read back", async () => {
+    const wire = transport([policy("last_state", "r1"), {}, policy("off", "r2")]);
+    const store = new AgentsAfterRestartStore(wire); await store.load();
+    await store.save("off");
+    expect(wire.fetchJSON).toHaveBeenNthCalledWith(2, "/api/v1/config/plugins/teamup.session-manager", expect.objectContaining({method: "PUT",
+      body: JSON.stringify({expected_revision: "r1", values: {restart_policy: {default: "off"}}})}));
+    expect(store.current()).toMatchObject({kind: "value", value: "off", revision: "r2", saving: false});
+    expect(markup(store)).toMatch(/<option value="off" selected="">/);
+  });
+  it("is disabled while saving", async () => {
+    let finish!: (value: unknown) => void;
+    const answers: unknown[] = [policy("on")];
+    const wire = {fetchJSON: vi.fn(async () => answers.length ? answers.shift() : new Promise((resolve) => { finish = resolve; }))} as unknown as RoomTransport;
+    const store = new AgentsAfterRestartStore(wire); await store.load();
+    const saving = store.save("off");
+    expect(markup(store)).toMatch(/<select[^>]*disabled=""/);
+    finish({}); answers.push(policy("off", "r2"));
+    await saving.catch(() => undefined);
+  });
+  it.each([{}, {plugins: {}}, document({}), document({restart_policy: {}}), document({restart_policy: null})])("shows an unset value without guessing a default for %j", async (config) => {
     const store = new AgentsAfterRestartStore(transport([config])); await store.load();
-    expect(line(store)).toBe(`Managed agentsAfter the server restartsNot set. ${change}`);
+    expect(markup(store)).toContain('<option value="" disabled="" selected="">Not set</option>');
   });
-  it.each([
-    ["fast", '"fast"'], [17, "17"], [null, "null"], [false, "false"], [{mode: "fast"}, '{"mode":"fast"}']
-  ])("renders literal JSON %j without an edit action", async (value, literal) => {
-    const store = new AgentsAfterRestartStore(transport([document({restart_policy: {default: value}})])); await store.load();
-    expect(line(store)).toBe(`Managed agentsAfter the server restarts${literal}. ${change}`);
-    expect(markup(store)).not.toContain("Choose a value to replace it");
+});
+
+describe("save failures (S-3)", () => {
+  it.each(["config_edited", "config_stale"])("a 409 %s reloads the configuration and says the setting changed elsewhere", async (code) => {
+    const store = new AgentsAfterRestartStore(transport([policy("last_state", "r1"), new HTTPError(409, {error: {code}}), policy("on", "r5")]));
+    await store.load(); await store.save("off");
+    expect(store.current()).toMatchObject({kind: "value", value: "on", revision: "r5", notice: {text: changedElsewhereText}});
+    expect(text(store)).toContain("This setting changed elsewhere. It now shows the current value.");
   });
-  it("keeps the read error and retry then recovers to the latest line", async () => {
-    const wire = transport([new HTTPError(500, {}), document({restart_policy: {default: "on"}})]);
-    const store = new AgentsAfterRestartStore(wire); await store.load();
-    expect(line(store)).toContain(`Couldn't load restart behavior${serverText}Retry`);
-    expect(line(store)).not.toContain("Not set");
+  it("a 422 keeps the previous value and shows the first problem line", async () => {
+    const store = new AgentsAfterRestartStore(transport([policy("on"), new HTTPError(422, {error: {code: "config_invalid"}, problems: ["plugins/teamup.session-manager.json: restart_policy: bad", "second"]})]));
+    await store.load(); await store.save("off");
+    expect(store.current()).toMatchObject({value: "on", saving: false, notice: {tone: "error", text: "Couldn't save: plugins/teamup.session-manager.json: restart_policy: bad"}});
+    expect(markup(store)).toMatch(/<option value="on" selected="">/);
+  });
+  it("any other failure shows the error text", async () => {
+    const store = new AgentsAfterRestartStore(transport([policy("on"), new HTTPError(500, {})]));
+    await store.load(); await store.save("off");
+    expect(text(store)).toContain(`Couldn't save: ${serverText}`);
+  });
+  it("keeps the read error and retry, then recovers to the latest value", async () => {
+    const store = new AgentsAfterRestartStore(transport([new HTTPError(500, {}), policy("on")])); await store.load();
+    expect(text(store)).toContain(`Couldn't load restart behavior${serverText}Retry`);
     await store.load();
-    expect(line(store)).toBe(`Managed agentsAfter the server restartsRestart all unpaused agents. ${change}`);
-    expect(wire.fetchJSON).toHaveBeenNthCalledWith(2, "/api/v1/config");
+    expect(markup(store)).toMatch(/<option value="on" selected="">/);
   });
 });

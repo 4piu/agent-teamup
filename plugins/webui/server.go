@@ -1056,6 +1056,8 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 	if method == http.MethodPut {
 		return false, (len(segments) == 2 && segments[0] == "room" && segments[1] == "instructions") ||
 			(len(segments) == 2 && segments[0] == "config" && segments[1] == "settings") ||
+			// Only the session manager's section: the agents-after-restart setting (PAGEPOLISH S-4).
+			(len(segments) == 3 && segments[0] == "config" && segments[1] == "plugins" && segments[2] == "teamup.session-manager") ||
 			(len(segments) == 3 && segments[0] == "members" && segments[2] == "profile") ||
 			(len(segments) == 3 && segments[0] == "channels" && (segments[2] == "cohort" || segments[2] == "instructions")) ||
 			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")

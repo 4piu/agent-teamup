@@ -1,29 +1,47 @@
 import {emojiSections} from "./emoji-data";
+import {LocalValue} from "./local-value";
 
-/** The six emoji pinned first (owner's order), also shown again in their own categories. */
-export const commonEmoji = ["👍", "✅", "👀", "❤️", "😂", "🎉"] as const;
-export const commonName = "Common";
+export type EmojiItem = readonly [emoji: string, name: string];
+export interface PickerSection { name: string; items: readonly EmojiItem[] }
 
-export interface PickerSection { name: string; /** The glyph on its category button. */ glyph: string; items: readonly (readonly [string, string])[] }
+export const recentName = "Recent";
+export const recentLimit = 24;
+/** What a browser with no record starts with. */
+export const recentSeed: readonly string[] = ["👍", "✅", "👀", "❤️", "😂", "🎉"];
 
-const glyphs: Record<string, string> = {
-  [commonName]: "⭐", "Smileys & Emotion": "😀", "People & Body": "🧑", "Animals & Nature": "🐻", "Food & Drink": "🍔", "Travel & Places": "🚗",
-  Activities: "⚽", Objects: "💡", Symbols: "🔣", Flags: "🏁"
-};
-
+const merged = "Smileys & people";
 const byEmoji = new Map(emojiSections.flatMap(([, items]) => items.map((item) => [item[0], item] as const)));
 
-/** Common first, then Unicode's groups in file order. There is no Recent section. */
-export const pickerSections: readonly PickerSection[] = [
-  {name: commonName, glyph: glyphs[commonName], items: commonEmoji.map((emoji) => byEmoji.get(emoji)).filter((item): item is readonly [string, string] => Boolean(item))},
-  ...emojiSections.map(([name, items]) => ({name, glyph: glyphs[name] ?? items[0][0], items}))
-];
+/** Unicode's group name in sentence case; the two face-and-people groups share one name. */
+export function sectionName(group: string): string {
+  if (group === "Smileys & Emotion" || group === "People & Body") return merged;
+  return group.replace(/^(\S+ & )(\S+)$/, (_, head: string, tail: string) => head + tail.toLowerCase());
+}
 
-/** Search by emoji or name, as a flat list in category order (Common's repeats are not listed twice). */
-export function searchEmoji(query: string): readonly (readonly [string, string])[] {
+/**
+ * Unicode's groups in file order, the first two joined as one, keeping only what `drawable` accepts; a section left empty is
+ * dropped. `count` limits it to the first sections (those already checked).
+ */
+export function buildSections(drawable: (emoji: string) => boolean = () => true, count = Infinity): readonly PickerSection[] {
+  const sections: {name: string; items: EmojiItem[]}[] = [];
+  for (const [group, items] of emojiSections) {
+    const name = sectionName(group);
+    if (sectionNames.indexOf(name) >= count) continue;
+    let section = sections.find((candidate) => candidate.name === name);
+    if (!section) { section = {name, items: []}; sections.push(section); }
+    section.items.push(...items.filter(([emoji]) => drawable(emoji)));
+  }
+  return sections.filter((section) => section.items.length > 0);
+}
+
+/** The group names in the order they are checked and shown, before any are filtered. */
+export const sectionNames: readonly string[] = [...new Set(emojiSections.map(([group]) => sectionName(group)))];
+
+/** Substring of the name, case-insensitively, in data order. */
+export function searchEmoji(query: string, drawable: (emoji: string) => boolean = () => true): readonly EmojiItem[] {
   const q = query.trim().toLocaleLowerCase();
   if (!q) return [];
-  return emojiSections.flatMap(([, items]) => items.filter(([emoji, name]) => emoji.includes(q) || name.toLocaleLowerCase().includes(q)));
+  return emojiSections.flatMap(([, items]) => items.filter(([emoji, name]) => name.toLocaleLowerCase().includes(q) && drawable(emoji)));
 }
 
 /** The section in view: the last whose top is at or above the scroll position (plus a little slack), else the first. */
@@ -31,4 +49,26 @@ export function sectionInView(tops: readonly number[], scrollTop: number, slack 
   let current = 0;
   for (let index = 0; index < tops.length; index++) if (tops[index] <= scrollTop + slack) current = index;
   return current;
+}
+
+/**
+ * The emoji last chosen in the picker, newest first, up to 24, kept in this browser. No record starts with the seed;
+ * an emptied record stays empty until the next pick.
+ */
+export class RecentEmoji {
+  constructor(private readonly value: LocalValue = new LocalValue("teamup.webui.emoji-recent")) {}
+  private read(): string[] {
+    const raw = this.value.get();
+    if (raw === null) return [...recentSeed];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.filter((entry): entry is string => typeof entry === "string").slice(0, recentLimit);
+    } catch { /* an unreadable record counts as none */ }
+    return [...recentSeed];
+  }
+  list(drawable: (emoji: string) => boolean = () => true): readonly EmojiItem[] {
+    return this.read().filter(drawable).map((emoji) => byEmoji.get(emoji)).filter((item): item is EmojiItem => Boolean(item));
+  }
+  push(emoji: string): void { this.value.set(JSON.stringify([emoji, ...this.read().filter((entry) => entry !== emoji)].slice(0, recentLimit))); }
+  clear(): void { this.value.set("[]"); }
 }

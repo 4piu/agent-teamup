@@ -1,6 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {composerPriorities, createMessageRequest, priorityAfterSend, priorityExplanation, type PriorityDelays} from "./composition";
+import {composerPriorities, createMessageRequest, priorityAfterSend, priorityExplanation, readLastPriority, rememberPriority, type PriorityDelays} from "./composition";
+import {LocalValue} from "./local-value";
 import {MessageRow} from "./message-row";
 import {PriorityField} from "./priority-field";
 import type {Message} from "./types";
@@ -64,8 +65,9 @@ describe("the composer's priority choice", () => {
 
 describe("the priority after a send", () => {
   it("returns to Normal only after a success on an unchanged draft", () => {
-    expect(priorityAfterSend("low", true, true)).toBe("normal");
+    expect(priorityAfterSend("low", true, true)).toBe("low");
     expect(priorityAfterSend("urgent", true, true)).toBe("normal");
+    expect(priorityAfterSend("urgent", true, true, "low")).toBe("low");
   });
   it("is kept after a failure or a lost response, for an exact retry", () => {
     expect(priorityAfterSend("low", false, true)).toBe("low");
@@ -84,5 +86,22 @@ describe("the priority markers on a message", () => {
     expect(row("normal")).not.toContain("ui-badge");
     // The marker sits inline after the time.
     expect(row("urgent").indexOf("</time>")).toBeLessThan(row("urgent").indexOf("Urgent</span>"));
+  });
+});
+
+describe("the remembered priority (M-2)", () => {
+  const value = () => { const data = new Map<string, string>(); return new LocalValue("p", () => ({getItem: (key) => data.get(key) ?? null, setItem: (key, v) => void data.set(key, v)})); };
+  it("starts at Normal and keeps the last non-urgent choice, never Urgent", () => {
+    const store = value();
+    expect(readLastPriority(store)).toBe("normal");
+    rememberPriority("low", store);
+    expect(readLastPriority(store)).toBe("low");
+    rememberPriority("urgent", store);
+    expect(readLastPriority(store)).toBe("low");
+  });
+  it("keeps it for the page when storage is unavailable", () => {
+    const store = new LocalValue("p", () => undefined);
+    rememberPriority("low", store);
+    expect(readLastPriority(store)).toBe("low");
   });
 });

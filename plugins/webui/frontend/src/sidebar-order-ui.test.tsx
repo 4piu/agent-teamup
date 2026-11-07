@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {chooseMove, DragHandle, DragSession, OrderNotice, PositionInSidebar, reorderItems, useReorder, type Reorder} from "./sidebar-order-ui";
+import {chooseMove, DragHandle, DragSession, OrderNotice, reorderItems, useReorder, type Reorder} from "./sidebar-order-ui";
 import {dropIndex, moveTo, SidebarOrderStore} from "./sidebar-order";
 
 function capture(shown: string[], busy = false, saved: string[] = []) {
@@ -104,15 +104,6 @@ describe("dragging", () => {
 });
 
 describe("controls and notices", () => {
-  it("channel details expose both position controls and keep unavailable moves explainable", () => {
-    const markup = renderToStaticMarkup(<PositionInSidebar order={{up: () => undefined, down: () => undefined, upUnavailable: "It is already first."}} />);
-    expect(markup).toContain("Position in sidebar");
-    expect(markup).toContain(">Move up</button>");
-    expect(markup).toContain(">Move down</button>");
-    expect(markup).toMatch(/<button[^>]*aria-disabled="true"[^>]*>.*Move up<\/button>/);
-    expect(markup).toMatch(/<button[^>]*aria-disabled="false"[^>]*>.*Move down<\/button>/);
-    expect(markup).not.toContain("Reorder # core");
-  });
   it("a notice shows only in the list it belongs to, as an alert that can be dismissed", () => {
     const notice = {kind: "members" as const, text: "The order was changed elsewhere. The current order is shown; repeat your move."};
     expect(renderToStaticMarkup(<OrderNotice notice={notice} kind="channels" dismiss={() => undefined} />)).toBe("");

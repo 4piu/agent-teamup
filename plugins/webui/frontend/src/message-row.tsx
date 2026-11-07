@@ -72,7 +72,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const reactionUI = useMessageReactions(message, reactionController, reactionsArchived);
+  const reactionUI = useMessageReactions(message, reactionController, reactionsArchived, mentionContext && {selfID: mentionContext.selfID, nameOf: (id) => mentionContext.members.get(id)?.display_name});
   const bodyID = useId();
   const actionsAnchor = useRef<HTMLDivElement>(null);
   const [regardingGone, setRegardingGone] = useState(false);
@@ -84,7 +84,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const actionItems: MenuItem[] = [
     {id: "reply", label: "Reply", icon: "reply", disabled: replyLocked, description: refusal},
     {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: replyLocked, description: refusal},
-    ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smile" as const, disabled: reactionUI.pending}] : []),
+    ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smilePlus" as const, disabled: reactionUI.pending}] : []),
     {id: "copy", label: "Copy text", icon: "copy"}];
   const selectAction = (id: string) => {
     if (replyLocked && (id === "reply" || id === "reply-all")) return;

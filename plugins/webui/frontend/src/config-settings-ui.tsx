@@ -16,7 +16,7 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
 
 export function ConfigSettings({store, roomInstructions, focusKey, focusRequest = 0}: {store: ConfigSettingsStore; roomInstructions?: ReactNode; focusKey?: string; focusRequest?: number}) {
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
-  useEffect(()=>{void store.load();void store.loadPlugins();},[store]);
+  useEffect(()=>{void store.load();},[store]);
   const document = view.document;
   const root = useRef<HTMLDivElement>(null);
   useEffect(()=>{if (focusKey && document) root.current?.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(focusKey)}"] input`)?.focus();},[focusKey,focusRequest,!!document]);
@@ -26,14 +26,6 @@ export function ConfigSettings({store, roomInstructions, focusKey, focusRequest 
     {!document && !view.error && <p role="status">Loading…</p>}
     {document && <>
       <FormSection title="Room">{document.entries.map(entry=><ConfigEntryField key={entry.key} entry={entry} document={document} store={store}/>)}{roomInstructions}</FormSection>
-      {view.pluginError && <Alert tone="error" title={view.pluginError} action={{label:"Retry",onClick:()=>void store.loadPlugins()}}/>}
-      {!view.pluginsLoading && Object.entries(document.plugins??{}).map(([id,settings])=><FormSection key={id} title={view.plugins.find(plugin=>plugin.plugin_id===id)?.display_name??id}>
-        <p className="field-note">Edit plugins/{id}.json, then Reload.</p>
-        {Object.entries((settings??{}) as Record<string,unknown>).map(([key,value])=><FormRow key={key} label={key}><code className="config-value">{formatConfigValue(value)}</code></FormRow>)}
-      </FormSection>)}
-      <FormSection title="Worker templates"><p className="field-note">Edit templates.json to change these.</p>
-        {Object.entries((document.templates??{}) as Record<string,unknown>).map(([name,value])=><FormRow key={name} label={name}><pre className="config-value">{JSON.stringify(value,null,2)}</pre></FormRow>)}
-      </FormSection>
     </>}
   </div>;
 }

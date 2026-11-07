@@ -1,14 +1,24 @@
 import {useEffect, useState} from "react";
-import type {RoomTransport} from "./transport";
+import {HTTPError, type RoomTransport} from "./transport";
 import type {ConfigDocument} from "./types";
-import {Alert, FormRow, FormSection} from "./ui";
+import {Alert, FormRow, FormSection, Select} from "./ui";
 import {failureText} from "./failure";
 
 export type AgentsAfterRestartState =
   | {kind: "loading"}
-  | {kind: "value"; value: unknown}
+  | {kind: "value"; value: unknown; revision: string; saving: boolean; notice?: {tone: "info" | "error"; text: string}}
   | {kind: "error"; message: string};
 
+export const restartChoices = [
+  {value: "last_state", label: "Restart agents that were running"},
+  {value: "on", label: "Start all agents"},
+  {value: "off", label: "Leave all agents stopped"},
+] as const;
+export const changedElsewhereText = "This setting changed elsewhere. It now shows the current value.";
+
+const pluginPath = "/api/v1/config/plugins/teamup.session-manager";
+
+/** The room's agents-after-restart setting (PAGEPOLISH S-2, S-3): read from the configuration, saved at once on choosing. */
 export class AgentsAfterRestartStore {
   private state: AgentsAfterRestartState = {kind: "loading"};
   private listeners = new Set<(value: AgentsAfterRestartState) => void>();
@@ -22,30 +32,37 @@ export class AgentsAfterRestartStore {
     this.state = value;
     for (const listener of this.listeners) listener(value);
   }
+  private async read(): Promise<{value: unknown; revision: string}> {
+    const config = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
+    const plugin = config?.plugins?.["teamup.session-manager"];
+    const policy = plugin && typeof plugin === "object" && !Array.isArray(plugin)
+      ? (plugin as Record<string, unknown>).restart_policy : undefined;
+    const value = policy && typeof policy === "object" && !Array.isArray(policy)
+      ? (policy as Record<string, unknown>).default : undefined;
+    return {value, revision: config?.revision};
+  }
   async load() {
     this.set({kind: "loading"});
-    try {
-      const config = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
-      const plugin = config?.plugins?.["teamup.session-manager"];
-      const policy = plugin && typeof plugin === "object" && !Array.isArray(plugin)
-        ? (plugin as Record<string, unknown>).restart_policy : undefined;
-      const value = policy && typeof policy === "object" && !Array.isArray(policy)
-        ? (policy as Record<string, unknown>).default : undefined;
-      this.set({kind: "value", value});
-    } catch (error) {
-      this.set({kind: "error", message: failureText(error)});
-    }
+    try { this.set({kind: "value", ...(await this.read()), saving: false}); }
+    catch (error) { this.set({kind: "error", message: failureText(error)}); }
   }
-}
-
-const storedJSON = (value: unknown) => JSON.stringify(value);
-function policyLabel(value: unknown): string | undefined {
-  switch (value) {
-    case "off": return "Keep agents stopped";
-    case "last_state": return "Restart agents that were running";
-    case "on": return "Restart all unpaused agents";
-    case undefined: return "Not set.";
-    default: return storedJSON(value);
+  async save(choice: string) {
+    const before = this.state;
+    if (before.kind !== "value" || before.saving) return;
+    this.set({...before, saving: true, notice: undefined});
+    try {
+      await this.transport.fetchJSON(pluginPath, {method: "PUT", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({expected_revision: before.revision, values: {restart_policy: {default: choice}}})});
+      this.set({kind: "value", ...(await this.read()), saving: false});
+    } catch (error) {
+      if (error instanceof HTTPError && error.status === 409) {
+        try { this.set({kind: "value", ...(await this.read()), saving: false, notice: {tone: "info", text: changedElsewhereText}}); return; }
+        catch (reread) { this.set({...before, saving: false, notice: {tone: "error", text: `Couldn't save: ${failureText(reread)}`}}); return; }
+      }
+      const problems = error instanceof HTTPError ? (error.document as {problems?: unknown} | undefined)?.problems : undefined;
+      const first = Array.isArray(problems) && typeof problems[0] === "string" ? problems[0] : failureText(error);
+      this.set({...before, saving: false, notice: {tone: "error", text: `Couldn't save: ${first}`}});
+    }
   }
 }
 
@@ -53,9 +70,16 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
   const [state, setState] = useState(() => store.current());
   useEffect(() => store.subscribe(setState), [store]);
   useEffect(() => { void store.load(); }, [store]);
-  return <FormSection title="Managed agents"><FormRow label="After the server restarts">
+  const known = state.kind === "value" && restartChoices.some((choice) => choice.value === state.value);
+  return <FormSection title="Managed agents"><FormRow label="After the server restarts" htmlFor="agents-after-restart">
     {state.kind === "loading" && <p role="status">Loading…</p>}
     {state.kind === "error" && <Alert tone="error" title="Couldn't load restart behavior" detail={state.message} action={{label: "Retry", onClick: () => void store.load()}} />}
-    {state.kind === "value" && <p>{policyLabel(state.value)}{state.value === undefined ? "" : "."} Change it in plugins/teamup.session-manager.json.</p>}
+    {state.kind === "value" && <>
+      <Select id="agents-after-restart" value={known ? String(state.value) : ""} disabled={state.saving} onChange={(event) => void store.save(event.target.value)}>
+        {!known && <option value="" disabled>{state.value === undefined ? "Not set" : JSON.stringify(state.value)}</option>}
+        {restartChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
+      </Select>
+      {state.notice && <p className={state.notice.tone === "error" ? "validation-error" : "field-note"} role={state.notice.tone === "error" ? "alert" : "status"}>{state.notice.text}</p>}
+    </>}
   </FormRow></FormSection>;
 }

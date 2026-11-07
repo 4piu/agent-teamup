@@ -8,7 +8,9 @@ interface Tip { text: string; rect: DOMRect }
  * the page, below the control (above it near the bottom edge) and kept
  * inside the window, so no panel's scrolling can clip it. It shows on hover
  * and on keyboard focus; the control's accessible name already carries the
- * text, so the layer is hidden from assistive technology.
+ * text, so the layer is hidden from assistive technology. A control marked
+ * [data-tooltip-press] also shows it on a touch long press (500 ms), which
+ * stays until the next tap or scroll and swallows that press's click.
  */
 export function TooltipLayer() {
   const [tip, setTip] = useState<Tip>();
@@ -28,11 +30,29 @@ export function TooltipLayer() {
       show(element && element.matches(":focus-visible") ? element : null);
     };
     const hide = () => setTip(undefined);
+    let press: {timer: number; x: number; y: number} | undefined;
+    let swallow = false;
+    const cancelPress = () => { if (press) window.clearTimeout(press.timer); press = undefined; };
+    const pressStart = (event: PointerEvent) => {
+      cancelPress(); swallow = false;
+      const element = event.pointerType === "touch" ? target(event.target) : null;
+      if (!element || !element.dataset.tooltipPress) return;
+      press = {x: event.clientX, y: event.clientY, timer: window.setTimeout(() => { press = undefined; swallow = true; show(element); }, 500)};
+    };
+    const pressMove = (event: PointerEvent) => { if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress(); };
+    const click = (event: MouseEvent) => { if (swallow) { swallow = false; event.preventDefault(); event.stopPropagation(); } };
+    const menu = (event: Event) => { if (target(event.target)?.dataset.tooltipPress) event.preventDefault(); };
     document.addEventListener("pointerover", over);
     document.addEventListener("pointerout", out);
     document.addEventListener("focusin", focus);
     document.addEventListener("focusout", hide);
     document.addEventListener("pointerdown", hide);
+    document.addEventListener("pointerdown", pressStart);
+    document.addEventListener("pointermove", pressMove);
+    document.addEventListener("pointerup", cancelPress);
+    document.addEventListener("pointercancel", cancelPress);
+    document.addEventListener("click", click, true);
+    document.addEventListener("contextmenu", menu);
     window.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
     return () => {
@@ -41,6 +61,13 @@ export function TooltipLayer() {
       document.removeEventListener("focusin", focus);
       document.removeEventListener("focusout", hide);
       document.removeEventListener("pointerdown", hide);
+      document.removeEventListener("pointerdown", pressStart);
+      document.removeEventListener("pointermove", pressMove);
+      document.removeEventListener("pointerup", cancelPress);
+      document.removeEventListener("pointercancel", cancelPress);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("contextmenu", menu);
+      cancelPress();
       window.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);
     };

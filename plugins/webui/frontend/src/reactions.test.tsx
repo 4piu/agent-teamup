@@ -24,7 +24,8 @@ describe("message reactions", () => {
 
   it("keeps archived reactions readable and removes mutation controls", () => {
     const markup = renderToStaticMarkup(<MessageReactions message={message} controller={{} as RoomController} archived />);
-    expect(markup).toContain("See who reacted");
+    expect(markup).not.toContain("See who reacted");
+    expect(markup).toContain('data-tooltip="2 others reacted with 👍"');
     expect(markup).toContain('disabled=""');
     expect(markup).not.toContain('aria-label="Add reaction"');
   });

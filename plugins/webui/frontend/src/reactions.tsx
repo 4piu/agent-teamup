@@ -2,9 +2,10 @@ import {useEffect, useRef, useState} from "react";
 import {EmojiPickerBody} from "./emoji-picker";
 import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
-import {Button, Dialog, Popover, PopoverClose} from "./ui";
-import type {Message, ReactionSummary, ReactionSummaryListPage, Reactor, ReactorPage} from "./types";
+import {Button, Popover} from "./ui";
+import type {Message, ReactionSummary, ReactionSummaryListPage} from "./types";
 import {failureText} from "./failure";
+import {reactionTooltip} from "./reaction-tooltip";
 
 
 export function reactionLabel(item: ReactionSummary): string {
@@ -25,15 +26,55 @@ export function hasReactionRow(message: Message, failed = false): boolean {
   return (message.reactions?.items.length ?? 0) > 0 || (message.reactions?.more_emoji ?? 0) > 0 || failed;
 }
 
-export function useMessageReactions(message: Message, controller: RoomController | undefined, archived: boolean) {
-  // The picker is anchored to the button that opened it (Add reaction, or "+N more") and mounted only while open.
+/** Every reaction summary of a message, from its first page on; a page that no longer fits (409) restarts from the first. */
+async function allSummaries(controller: RoomController, messageID: string): Promise<ReactionSummaryListPage> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const first = await controller.reactions(messageID) as ReactionSummaryListPage;
+      const items = [...first.items];
+      let cursor = first.next_cursor;
+      while (cursor) {
+        const page = await controller.reactions(messageID, undefined, cursor) as ReactionSummaryListPage;
+        if (page.sequence !== first.sequence) throw new HTTPError(409);
+        items.push(...page.items); cursor = page.next_cursor;
+      }
+      return {sequence: first.sequence, items, next_cursor: null};
+    } catch (error) {
+      if (!(error instanceof HTTPError && error.status === 409 && attempt < 3)) throw error;
+    }
+  }
+}
+
+export interface ReactionNames { selfID?: string; nameOf: (memberID: string) => string | undefined }
+
+export function useMessageReactions(message: Message, controller: RoomController | undefined, archived: boolean, names?: ReactionNames) {
+  // The picker is anchored to the button that opened it (Add reaction, or the touch menu's) and mounted only while open.
   const [picker, setPicker] = useState<HTMLElement>();
-  const [detail, setDetail] = useState<ReactionSummary>();
   const [pending, setPending] = useState<PendingReaction>();
   const [failed, setFailed] = useState<PendingReaction & {message: string}>();
+  // "+N more" loads the remaining summaries into the row; `expanded` then holds all of them.
+  const [expanded, setExpanded] = useState<ReactionSummary[]>();
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreError, setMoreError] = useState<string>();
   const mutationBusy = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
-  const items = message.reactions?.items ?? [];
+  const items = expanded ?? message.reactions?.items ?? [];
+  const moreEmoji = expanded ? 0 : message.reactions?.more_emoji ?? 0;
+  const sequence = message.reactions?.sequence ?? 0;
+  const loadMore = async () => {
+    if (!controller || moreBusy) return;
+    setMoreBusy(true); setMoreError(undefined);
+    try { setExpanded((await allSummaries(controller, message.id)).items); }
+    catch (error) { setMoreError(failureText(error)); }
+    finally { setMoreBusy(false); }
+  };
+  // A change to an expanded row's reactions loads the full list again.
+  useEffect(() => {
+    if (!expanded || !controller) return;
+    let current = true;
+    void allSummaries(controller, message.id).then((page) => { if (current) setExpanded(page.items); }, () => undefined);
+    return () => { current = false; };
+  }, [sequence]);
   const mutate = async (action: PendingReaction) => {
     if (mutationBusy.current) return;
     mutationBusy.current = true;
@@ -43,7 +84,7 @@ export function useMessageReactions(message: Message, controller: RoomController
     catch (error) { setFailed({...action, message: failureText(error)}); }
     finally { mutationBusy.current = false; setPending(undefined); }
   };
-  // Focus goes back to what opened the picker, or to Add reaction if that button is gone (a "+N more" that disappeared).
+  // Focus goes back to what opened the picker, or to Add reaction if that button is gone.
   const closePicker = () => {
     const from = picker;
     setPicker(undefined);
@@ -51,25 +92,20 @@ export function useMessageReactions(message: Message, controller: RoomController
   };
   const choose = (emoji: string, add: boolean) => void mutate({emoji, add, key: crypto.randomUUID()});
   const row = hasReactionRow(message, Boolean(failed)) ? <div className="message-reactions" aria-label="Reactions">
-      {items.map((item) => <span className="reaction-chip-wrap" key={item.emoji}>
-        <Button variant="outline" type="button" className="reaction-chip" data-own={item.reacted_by_caller} aria-label={reactionLabel(item)} aria-pressed={item.reacted_by_caller}
-          disabled={archived || Boolean(pending)} onClick={() => choose(item.emoji, !item.reacted_by_caller)}>
-          <span aria-hidden="true">{item.emoji}</span> <span>{item.count}</span>
-        </Button>
-        <IconButton className="reaction-detail-button" icon="more" label={`See who reacted ${item.emoji}`} onClick={() => setDetail(item)} />
-      </span>)}
-      {(message.reactions?.more_emoji ?? 0) > 0 && <Button variant="ghost" type="button" className="reaction-more" onClick={(event) => setPicker(event.currentTarget)}>
-        +{message.reactions!.more_emoji} more</Button>}
+      {items.map((item) => <Button key={item.emoji} variant="outline" type="button" className="reaction-chip" data-own={item.reacted_by_caller} aria-label={reactionLabel(item)} aria-pressed={item.reacted_by_caller}
+        data-tooltip={reactionTooltip(item, names?.selfID, names?.nameOf ?? (() => undefined))} data-tooltip-press="true"
+        disabled={archived || Boolean(pending)} onClick={() => choose(item.emoji, !item.reacted_by_caller)}>
+        <span aria-hidden="true">{item.emoji}</span> <span>{item.count}</span>
+      </Button>)}
+      {moreEmoji > 0 && <Button variant="ghost" type="button" className="reaction-more" disabled={moreBusy} onClick={() => void loadMore()}>
+        {moreBusy ? "Loading…" : `+${moreEmoji} more`}</Button>}
+      {moreError && <p className="reaction-error" role="alert">Couldn&apos;t load more reactions.</p>}
       {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
     </div>
     : null;
-  const dialogs = controller && <>
-    {picker && <ReactionPicker message={message} controller={controller} archived={archived} pending={Boolean(pending)} anchor={picker}
-      choose={choose} close={closePicker} showDetail={(item) => {setPicker(undefined); setDetail(item);}} />}
-    {detail && <ReactionDetail messageID={message.id} summary={detail} controller={controller} close={() => setDetail(undefined)} />}
-  </>;
+  const dialogs = controller && picker && <ReactionPicker items={items} archived={archived} pending={Boolean(pending)} anchor={picker} choose={choose} close={closePicker} />;
   return {
-    addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="plus" label="Add reaction"
+    addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="smilePlus" label="Add reaction"
       disabled={Boolean(pending)} onClick={(event) => setPicker(event.currentTarget)} /> : null,
     /** Opens the picker anchored to `anchor` (the touch overflow menu has no Add reaction button of its own). */
     pending: Boolean(pending),
@@ -79,8 +115,8 @@ export function useMessageReactions(message: Message, controller: RoomController
   };
 }
 
-export function MessageReactions({message, controller, archived}: {message: Message; controller: RoomController; archived: boolean}) {
-  const ui = useMessageReactions(message, controller, archived);
+export function MessageReactions({message, controller, archived, names}: {message: Message; controller: RoomController; archived: boolean; names?: ReactionNames}) {
+  const ui = useMessageReactions(message, controller, archived, names);
   return <>
     {ui.addButton}
     {ui.row}
@@ -88,71 +124,12 @@ export function MessageReactions({message, controller, archived}: {message: Mess
   </>;
 }
 
-function ReactionPicker({message, controller, archived, pending, anchor, choose, close, showDetail}: {message: Message; controller: RoomController; archived: boolean;
-  pending: boolean; anchor: HTMLElement; choose: (emoji: string, add: boolean) => void; close: () => void; showDetail: (item: ReactionSummary) => void}) {
-  const [summaries, setSummaries] = useState(message.reactions?.items ?? []);
-  const [summaryCursor, setSummaryCursor] = useState(message.reactions?.next_cursor ?? undefined);
-  const [summarySequence, setSummarySequence] = useState(message.reactions?.sequence ?? 0);
-  const [summaryBusy, setSummaryBusy] = useState(false);
-  const [summaryError, setSummaryError] = useState<string>();
+function ReactionPicker({items, archived, pending, anchor, choose, close}: {items: readonly ReactionSummary[]; archived: boolean;
+  pending: boolean; anchor: HTMLElement; choose: (emoji: string, add: boolean) => void; close: () => void}) {
   const search = useRef<HTMLInputElement>(null);
-  const existing = new Map(summaries.map((item) => [item.emoji, item]));
-  useEffect(() => {
-    if ((message.reactions?.sequence ?? 0) <= summarySequence) return;
-    setSummarySequence(message.reactions!.sequence); setSummaries(message.reactions!.items); setSummaryCursor(message.reactions!.next_cursor ?? undefined);
-  }, [message.reactions?.sequence]);
+  const existing = new Map(items.map((item) => [item.emoji, item]));
   return <Popover label="Reactions" open anchor={anchor} side="bottom" align="end" fallbackAxisSide="none" className="reaction-popover" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
-    <PopoverClose render={<IconButton icon="close" label="Close" className="reaction-popover-close" />} />
-    {summaries.length > 0 && <section><h3>On this message</h3><div className="reaction-dialog-current">
-      {summaries.map((item) => <Button variant="ghost" type="button" key={item.emoji} onClick={() => showDetail(item)}>{item.emoji} {item.count}</Button>)}
-    </div>{summaryCursor && <Button variant="ghost" type="button" disabled={summaryBusy} onClick={() => void (async () => {
-      setSummaryBusy(true); setSummaryError(undefined);
-      try { const page = await controller.reactions(message.id, undefined, summaryCursor) as ReactionSummaryListPage;
-        if (page.sequence !== summarySequence) { const fresh = await controller.reactions(message.id) as ReactionSummaryListPage;
-          setSummarySequence(fresh.sequence); setSummaries(fresh.items); setSummaryCursor(fresh.next_cursor ?? undefined); }
-        else { setSummaries([...summaries, ...page.items]); setSummaryCursor(page.next_cursor ?? undefined); } }
-      catch (cause) {
-        if (cause instanceof HTTPError && cause.status === 409) {
-          try { const page = await controller.reactions(message.id) as ReactionSummaryListPage; setSummarySequence(page.sequence); setSummaries(page.items); setSummaryCursor(page.next_cursor ?? undefined); }
-          catch (restart) { setSummaryError(failureText(restart)); }
-        } else setSummaryError(failureText(cause));
-      } finally { setSummaryBusy(false); }
-    })()}>{summaryBusy ? "Loading…" : "More reactions"}</Button>}
-    {summaryError && <p role="alert">Couldn&apos;t load more reactions.</p>}</section>}
     {archived ? <p>This channel is archived. Reactions are read-only.</p>
       : <EmojiPickerBody searchRef={search} disabled={pending} own={(emoji) => existing.get(emoji)?.reacted_by_caller ?? false} choose={(emoji, own) => {choose(emoji, !own); close();}} />}
   </Popover>;
-}
-
-function ReactionDetail({messageID, summary, controller, close}: {messageID: string; summary: ReactionSummary; controller: RoomController; close: () => void}) {
-  const [members, setMembers] = useState<Reactor[]>([]);
-  const [cursor, setCursor] = useState<string | undefined>();
-  const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const started = useRef(false);
-  const sequence = useRef<number | undefined>(undefined);
-  const load = async (more = false) => {
-    setBusy(true); setError(undefined);
-    try {
-      const page = await controller.reactions(messageID, summary.emoji, more ? cursor : undefined) as ReactorPage;
-      if (more && sequence.current !== page.sequence) { setMembers([]); setCursor(undefined); setLoaded(false); sequence.current = undefined; return void load(false); }
-      sequence.current = page.sequence;
-      setMembers(more ? [...members, ...page.items] : page.items); setCursor(page.next_cursor ?? undefined); setLoaded(true);
-    } catch (cause) {
-      if (cause instanceof HTTPError && cause.status === 409 && more) { setMembers([]); setCursor(undefined); setLoaded(false); return void load(false); }
-      setError(failureText(cause));
-    } finally { setBusy(false); }
-  };
-  useEffect(() => { if (!started.current) { started.current = true; void load(); } }, [messageID, summary.emoji]);
-  return <Dialog open title={`${summary.emoji} reactions`} onClose={close} actions="none" className="reaction-dialog">
-    <div aria-live="polite" aria-busy={busy}>{members.length > 0 && <ul className="reactor-list">{members.map((member) => <li key={member.member_id}>
-      <strong>{member.display_name}</strong>{member.membership !== "active" && <span> ({member.membership})</span>}</li>)}</ul>}
-      {loaded && members.length === 0 && <p>No reactions.</p>}
-      {busy && <p role="status">Loading reactions…</p>}
-      {error && <p role="alert">Couldn&apos;t load reactions. <Button variant="ghost" type="button" onClick={() => void load(false)}>Try again</Button></p>}
-      {cursor && !error && <Button variant="ghost" type="button" disabled={busy} onClick={() => void load(true)}>{busy ? "Loading…" : "More reactors"}</Button>}
-    </div>
-    <div className="dialog-actions"><Button variant="outline" type="button" onClick={close}>Close</Button></div>
-  </Dialog>;
 }

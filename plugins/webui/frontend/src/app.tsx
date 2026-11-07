@@ -7,7 +7,7 @@ import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField, usePriorityDelays} from "./priority-field";
 import {DragHandle, OrderNotice, ReorderActions, useReorder, useSidebarOrder} from "./sidebar-order-ui";
 import {effectiveOrder} from "./sidebar-order";
-import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, teamupRefusal, type ComposerPriority, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, readLastPriority, rememberPriority, teamupRefusal, type ComposerPriority, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
 import type {Channel, Member, Message, MessageCreateRequest, ReadState, RoomView, UnreadEntry} from "./types";
@@ -92,7 +92,7 @@ export function App({controller, browserAccess}: AppProps) {
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [recipients, setRecipients] = useState<string[]>([]);
   const [recipientsAggregate, setRecipientsAggregate] = useState(false);
-  const [priority, setPriority] = useState<ComposerPriority>("normal");
+  const [priority, setPriority] = useState<ComposerPriority>(readLastPriority);
   const [content, setContent] = useState("");
   const [draftMentions,setDraftMentions]=useState<DraftMention[]>([]);
   const [mentionOpen,setMentionOpen]=useState(false),[mentionIndex,setMentionIndex]=useState(0);
@@ -613,7 +613,7 @@ export function App({controller, browserAccess}: AppProps) {
       submittedDraftVersions.current.delete(request.channel_id);
       rememberRecipients(browserStorage, request.channel_id, request.recipient_member_ids);
       const unchanged = draftVersion.current === submittedVersion;
-      setPriority((current) => priorityAfterSend(current, true, unchanged));
+      setPriority((current) => priorityAfterSend(current, true, unchanged, readLastPriority()));
       if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
     } catch (error) {
       if (controller.current().messageSubmissions?.[request.channel_id]?.state !== "uncertain") submittedDraftVersions.current.delete(request.channel_id);
@@ -852,7 +852,7 @@ export function App({controller, browserAccess}: AppProps) {
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
           recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
           onSelect={(ids, everyone) => {markAddressing();setRecipientError(0);setRecipientsAggregate(everyone);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
-        <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { markAddressing(); setPriority(next); }} />
+        <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { markAddressing(); rememberPriority(next); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
           {unavailableRecipients.map((memberID) => <label key={memberID}><Input type="checkbox" disabled={composeLocked} checked onChange={() => { markAddressing(); setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
@@ -929,7 +929,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
 	{markEverything && <MarkEverythingDialog inbox={room.inbox} capture={() => controller.captureMarkRequest()} send={request => controller.sendMarkRequest(request)} onClose={() => setMarkEverything(false)} />}
-	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} order={channelOrder.menuOrder(channelDialog.channelID)} showAttachmentMessage={openAttachmentMessage} />}
+	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} opened={channelCreated} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }}

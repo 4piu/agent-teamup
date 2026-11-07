@@ -1,4 +1,5 @@
 import {compileSchema, draft2020, type JsonSchema} from "json-schema-library";
+import {LocalValue} from "./local-value";
 import type {Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
 export interface ServiceSchema { label: string; schema: Record<string, unknown>; maximum_bytes: number }
@@ -29,13 +30,24 @@ export function priorityExplanation(priority: ComposerPriority, delays?: Priorit
 /** The refusal shown wherever a person could try to answer Teamup (W5-6). */
 export const teamupRefusal = "Messages from Teamup can't be answered.";
 /**
- * The priority after a send settles: back to Normal only when the send
- * succeeded and the draft is still the one that was sent. A failure or a
+ * The priority after a send settles: Urgent applies to one message, so it
+ * returns to the last non-urgent choice only when the send succeeded and the
+ * draft is still the one that was sent; other priorities stay (M-2). A failure or a
  * lost response keeps it for an exact retry, and a draft edited meanwhile
  * keeps its newer state.
  */
-export function priorityAfterSend(priority: ComposerPriority, sent: boolean, draftUnchanged: boolean): ComposerPriority {
-  return sent && draftUnchanged ? "normal" : priority;
+export function priorityAfterSend(priority: ComposerPriority, sent: boolean, draftUnchanged: boolean, lastChoice: ComposerPriority = "normal"): ComposerPriority {
+  return sent && draftUnchanged && priority === "urgent" ? lastChoice : priority;
+}
+const lastPriority = new LocalValue("teamup.webui.priority");
+/** The last priority chosen other than Urgent, kept in this browser; a fresh browser starts at Normal (M-2). */
+export function readLastPriority(value: LocalValue = lastPriority): ComposerPriority {
+  const stored = value.get();
+  return stored === "low" || stored === "normal" ? stored : "normal";
+}
+/** Urgent applies to one message, so it is never remembered. */
+export function rememberPriority(priority: ComposerPriority, value: LocalValue = lastPriority): void {
+  if (priority !== "urgent") value.set(priority);
 }
 const draft2020URI = "https://json-schema.org/draft/2020-12/schema";
 export function validateServiceObject(raw: string, contracts: ServiceSchema[]): ArgumentValidation {

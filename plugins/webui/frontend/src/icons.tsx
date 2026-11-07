@@ -50,7 +50,15 @@ const paths = {
   bolt: <path d="M13 3L5 13h6l-1 8 8-10h-6l1-8z" />,
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
   blocked: <><circle cx="12" cy="12" r="9" /><path d="M5.6 5.6l12.8 12.8" /></>,
-  soundOff: <path d="M4 9h4l5-4v14l-5-4H4V9zM16 9l5 6M21 9l-5 6" />
+  soundOff: <path d="M4 9h4l5-4v14l-5-4H4V9zM16 9l5 6M21 9l-5 6" />,
+  smilePlus: <><path d="M20 12.5A8.5 8.5 0 1111.5 4M8.5 14a4 4 0 006.5 1M9 9.5v.01M14 9.5v.01M18 2.5v6M15 5.5h6" /></>,
+  paw: <><circle cx="6" cy="11" r="1.8" /><circle cx="10" cy="6.5" r="1.8" /><circle cx="14" cy="6.5" r="1.8" /><circle cx="18" cy="11" r="1.8" /><path d="M12 12c-3 0-5.5 3-5.5 5.2 0 1.6 1.4 2.3 2.8 2.3 1 0 1.8-.5 2.7-.5s1.7.5 2.7.5c1.4 0 2.8-.7 2.8-2.3C17.5 15 15 12 12 12z" /></>,
+  food: <path d="M5 8h12v6a5 5 0 01-5 5h-2a5 5 0 01-5-5V8zM17 9h2a2 2 0 010 5h-2M9 3v2M13 3v2" />,
+  ball: <><circle cx="12" cy="12" r="9" /><path d="M12 3v18M3 12h18M5.6 5.6c3 3 3 10.8 0 12.8M18.4 5.6c-3 3-3 10.8 0 12.8" /></>,
+  travel: <path d="M4 15l1.5-5a2 2 0 011.9-1.4h9.2a2 2 0 011.9 1.4L20 15v4h-3v-2H7v2H4v-4zM4 15h16M7.5 12.5v.01M16.5 12.5v.01" />,
+  bulb: <path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0012 3z" />,
+  heart: <path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0112 7.3 4.3 4.3 0 0119.5 10c0 5.4-7.5 10-7.5 10z" />,
+  flag: <path d="M5 21V4M5 4h11l-2 4 2 4H5" />
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

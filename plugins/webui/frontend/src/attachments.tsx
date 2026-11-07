@@ -1,13 +1,12 @@
-import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from "react";
+import {useEffect, useMemo, useRef, useState, type RefObject} from "react";
 import {Icon, IconButton} from "./icons";
 import {useOpenFailure} from "./open-failure";
 import {useBrowserResource} from "./browser-resources";
-import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
+import {AttachmentPager, pageRange, type AttachmentOrder} from "./attachment-pager";
 import {FileDownload, ImageViewer} from "./image-viewer";
-import {ScrollMore} from "./scroll-more";
 import type {RoomController} from "./state";
-import type {Attachment, AttachmentEntry, AttachmentLimits, AttachmentPage, RoomView} from "./types";
-import {Alert, Button, Dialog, FileInput, ListRow, Select, Time} from "./ui";
+import type {Attachment, AttachmentEntry, AttachmentLimits, RoomView} from "./types";
+import {Alert, Button, Dialog, FileInput, Input, ListRow, Select, Time} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
 import {failureText} from "./failure";
 
@@ -177,133 +176,44 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   </>;
 }
 
-/** Rows kept in the list, the rows read on each page, and the least time between two refreshes of an open list (P-5). */
-export const attachmentRowLimit = 300;
-const attachmentPageSize = 50;
-export const attachmentRefreshMilliseconds = 5000;
-
 /**
- * The first page read again joins the loaded rows without losing any that moved past the page boundary. `resume` holds, for
- * rows that ended a page, the cursor that continues after them; past the limit the list is cut back to such a row.
+ * An attachment list as 50-row pages with a search and a sort (PAGEPOLISH A-1 to A-4): the totals line, `<first>–<last> of <total>`
+ * and Previous / Next. The paging state lives in `AttachmentPager`.
  */
-export function mergeFirstAttachmentPage(old: AttachmentPage | undefined, fresh: AttachmentPage, resume: Map<string, string> = new Map(), headDropped = false): AttachmentPage {
-  const lastFresh = fresh.attachments.at(-1);
-  if (lastFresh && fresh.next_cursor) resume.set(lastFresh.id, fresh.next_cursor);
-  if (!old) return fresh;
-  const {rows, keptTail, overlapped} = joinFirstPage(old.attachments, fresh.attachments, item => item.id);
-  // A list scrolled past its start has none of the first page: the reader keeps their place, with the new total.
-  if (headDropped && !overlapped) return {...old, total_count: fresh.total_count, total_bytes: fresh.total_bytes};
-  const merged = {...fresh, attachments: rows, next_cursor: keptTail ? old.next_cursor : fresh.next_cursor};
-  const cut = trimFarEnd(rows, attachmentRowLimit, row => resume.get(row.id));
-  return cut ? {...merged, attachments: cut.rows, next_cursor: cut.cursor ?? null} : merged;
-}
-
 export function AttachmentList({room, controller, channelID, showMessage}: {
   room: RoomView; controller: RoomController; channelID?: string; showMessage: (item: AttachmentEntry) => Promise<boolean | undefined>;
 }) {
   const region = useRef<HTMLElement>(null);
-  const [order, setOrder] = useState<"size" | "newest">("size");
-  const [page, setPage] = useState<AttachmentPage>();
-  const current = useRef<AttachmentPage>(undefined);
-  const latest = useRef(0);
-  const resume = useRef(new Map<string, string>());
-  const headDropped = useRef(false);
-  const reading = useRef(false);
-  const listRef = useRef<HTMLUListElement>(null);
-  const slid = useRef<{scroller: HTMLElement; shift: number}>(undefined);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const read = async (more: boolean) => {
-    const base = current.current;
-    if (more && (!base?.next_cursor || reading.current)) return;
-    // A next page does not cancel a refresh running beside it; only a new list (first read, sort, channel) does.
-    const request = more ? latest.current : ++latest.current;
-    reading.current = true;
-    setBusy(true); setError(undefined);
-    try {
-      const result = await controller.listAttachments(order, channelID, more ? base!.next_cursor ?? undefined : undefined, attachmentPageSize);
-      if (request !== latest.current) return;
-      if (result.next_cursor === (more ? base!.next_cursor : undefined) && result.next_cursor) throw new Error("The room returned an invalid attachment cursor.");
-      // Past the limit the rows already passed drop off the start; changing the sort or refreshing reads them again.
-      const lastRead = result.attachments.at(-1);
-      if (lastRead && result.next_cursor) resume.current.set(lastRead.id, result.next_cursor);
-      // A page read earlier joins what the list holds now (a refresh may have merged a newer first page meanwhile), not the rows
-      // the read started from; the newer totals stay.
-      const held = more ? current.current ?? base! : undefined;
-      const heldIDs = new Set(held?.attachments.map(item => item.id));
-      const all = held ? [...held.attachments, ...result.attachments.filter(item => !heldIDs.has(item.id))] : result.attachments;
-      // The scroll position follows the rows it was on when the passed ones drop off the start.
-      if (!more) headDropped.current = false;
-      if (all.length > attachmentRowLimit) headDropped.current = true;
-      if (all.length > attachmentRowLimit) slid.current = slideShift(listRef.current, all.length - attachmentRowLimit);
-      const totals = held && held !== base ? {total_count: held.total_count, total_bytes: held.total_bytes} : {};
-      const next = {...result, ...totals, attachments: all.slice(-attachmentRowLimit)};
-      current.current = next; setPage(next);
-    } catch (cause) { if (request === latest.current) setError(attachmentFailure(cause)); }
-    finally { if (request === latest.current) { reading.current = false; setBusy(false); } }
-  };
-  // A background refresh reads the first page and the totals only. Its request starts at least five seconds after the previous
-  // refresh's response completed; a trigger that arrives during a refresh or inside those five seconds waits for the end of them (P-5).
-  const refreshed = useRef({endedAt: 0, running: false, pending: false, closed: false, timer: undefined as ReturnType<typeof setTimeout> | undefined, serial: 0});
-  const trigger = () => {
-    const state = refreshed.current;
-    if (state.closed) return;
-    if (state.running) { state.pending = true; return; }
-    const wait = state.endedAt + attachmentRefreshMilliseconds - Date.now();
-    if (wait <= 0) void refreshRef.current();
-    else if (state.timer === undefined) state.timer = setTimeout(() => { state.timer = undefined; trigger(); }, wait);
-  };
-  const refresh = async () => {
-    const state = refreshed.current;
-    // This refresh serves any trigger still waiting on the timer.
-    if (state.timer !== undefined) { clearTimeout(state.timer); state.timer = undefined; }
-    state.running = true;
-    const serial = ++state.serial, request = latest.current;
-    try {
-      const result = await controller.listAttachments(order, channelID, undefined, attachmentPageSize);
-      if (serial !== state.serial || request !== latest.current || !current.current) return;
-      const next = mergeFirstAttachmentPage(current.current, result, resume.current, headDropped.current);
-      current.current = next; setPage(next);
-    } catch (cause) { if (serial === state.serial && request === latest.current) setError(attachmentFailure(cause)); }
-    finally {
-      state.running = false; state.endedAt = Date.now();
-      if (state.pending) { state.pending = false; trigger(); }
-    }
-  };
-  const refreshRef = useRef(refresh); refreshRef.current = refresh;
-  useLayoutEffect(() => { const slide = slid.current; slid.current = undefined; if (slide) slide.scroller.scrollTop -= slide.shift; }, [page]);
-  // A sort or channel change starts a list and drops what the previous one held. A connection change never cancels a read: it
-  // only starts the first read of a list that holds nothing and has none running (a loaded list is merged by the refresh the
-  // reconnect moves).
-  useEffect(() => {
-    current.current = undefined; resume.current.clear(); headDropped.current = false; setPage(undefined);
-    void read(false);
-    return () => { latest.current++; reading.current = false; };
-  }, [order, channelID]);
-  useEffect(() => { if (!current.current && !reading.current) void read(false); }, [room.connection]);
+  const [, setVersion] = useState(0);
+  const [shownError, setShownError] = useState<string>();
+  const pager = useMemo(() => new AttachmentPager((request) => controller.listAttachments(request.order, channelID, request.cursor, request.limit, request.q),
+    () => setVersion((value) => value + 1)), [controller, channelID]);
+  useEffect(() => { void pager.open(); return () => pager.close(); }, [pager]);
+  useEffect(() => { if (pager.state.page === undefined && !pager.state.loading && room.connection === "connected") void pager.open(); }, [room.connection]);
   const seenRevision = useRef(room.attachmentRevision);
   useEffect(() => {
     if (seenRevision.current === room.attachmentRevision) return;
     seenRevision.current = room.attachmentRevision;
-    trigger();
+    void pager.refresh();
   }, [room.attachmentRevision]);
-  useEffect(() => () => { const state = refreshed.current; state.closed = true; if (state.timer !== undefined) clearTimeout(state.timer); state.serial++; }, []);
-  useEffect(() => { if (error) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block:"nearest"})); }, [error]);
-  return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={busy}>
+  const {page, loading, error, order, q, applied} = pager.state;
+  const range = pageRange(pager.state);
+  const failure = error ?? shownError;
+  useEffect(() => { if (failure) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block: "nearest"})); }, [failure]);
+  return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={loading}>
     <div className="attachment-list-heading"><h3>Attachments</h3>
-      <label>Sort <Select value={order} onChange={(event) => { latest.current++; current.current = undefined; resume.current.clear(); setPage(undefined); setOrder(event.target.value as "size" | "newest"); }}>
+      <label>Sort <Select value={order} onChange={(event) => void pager.setOrder(event.target.value as AttachmentOrder)}>
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </Select></label></div>
+    <Input className="attachment-search" type="search" value={q} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} />
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
-    {busy && !page && <p className="empty" role="status">Loading attachments…</p>}
-    {page?.attachments.length === 0 && <p className="empty">No attachments.</p>}
-    <ul className="ui-list" ref={listRef}>{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller} showMessage={async(entry)=>{const shown=await showMessage(entry);if(shown===false)setError("This message isn't available.");return shown;}} removed={() => {
-        const shown = current.current;
-        if (!shown) return;
-        const next = {...shown, attachments: shown.attachments.filter((entry) => entry.id !== item.id)};
-        current.current = next; setPage(next);
-      }} />)}</ul>
-    {error && <Alert tone="error" title={page?"Couldn’t load more files.":"Couldn’t load files."} detail={error} action={{label:"Retry",onClick:()=>void read(false)}} />}
-    {page?.next_cursor && !error && <ScrollMore cursor={page.next_cursor} enabled={!busy} load={() => void read(true)} label={busy ? "Loading more attachments…" : "More attachments"} />}
+    {loading && !page && <p className="empty" role="status">Loading attachments…</p>}
+    {page?.attachments.length === 0 && <p className="empty">{applied ? `No files match "${applied}".` : "No attachments."}</p>}
+    <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller}
+      showMessage={async (entry) => { const shown = await showMessage(entry); if (shown === false) setShownError("This message isn't available."); return shown; }} removed={() => pager.removeRow(item.id)} />)}</ul>
+    {failure && <Alert tone="error" title="Couldn’t load files." detail={failure} action={{label: "Retry", onClick: () => { setShownError(undefined); void (page ? pager.refresh() : pager.open()); }}} />}
+    {page && range && <nav className="attachment-pages" aria-label="Attachment pages"><span className="attachment-range">{range}</span>
+      <Button variant="outline" type="button" disabled={pager.state.index === 0 || loading} onClick={() => void pager.previous()}>Previous</Button>
+      <Button variant="outline" type="button" disabled={!page.next_cursor || loading} onClick={() => void pager.next()}>Next</Button></nav>}
   </section>;
 }

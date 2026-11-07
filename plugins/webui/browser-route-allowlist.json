@@ -5,6 +5,7 @@
     ["GET", "/v1/diagnostics/storage"],
     ["GET", "/v1/config"],
     ["PUT", "/v1/config/settings"],
+    ["PUT", "/v1/config/plugins/teamup.session-manager"],
     ["POST", "/v1/config:reload"],
     ["GET", "/v1/room/instructions"],
     ["PUT", "/v1/room/instructions"],

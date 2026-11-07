@@ -27,11 +27,11 @@ async function setup() {
   await act(async()=>root.render(<ConfigSettings store={store}/>));
   return {store,fetchJSON,set:(value:ConfigDocument)=>{current=value;}};
 }
-it("R-1/R-6/R-7 renders group order, stored values, running hint and read-only plugin/templates", async()=>{
-  await setup();expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","Web UI","Worker templates"]);
+it("S-1 shows the room's settings only: no plugin sections and no worker templates", async()=>{
+  const {fetchJSON}=await setup();expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room"]);
   expect(field().textContent).toContain("Default: 1000");expect(field().textContent).toContain("Applies at next start · running: 1000");
-  expect(host.textContent).toContain("Edit plugins/teamup.webui.json, then Reload.");expect(host.textContent).toContain("Edit templates.json to change these.");
-  expect(host.querySelectorAll("section")[1].querySelector("input")).toBeNull();
+  expect(host.textContent).not.toContain("Edit plugins/");expect(host.textContent).not.toContain("Worker templates");
+  expect(fetchJSON.mock.calls.map(([path])=>path)).not.toContain("/api/v1/plugins");
 });
 it("R-2 keeps confirmed text during delay, serializes saves and shows Saved only after reread", async()=>{
   vi.useFakeTimers();const {fetchJSON,set}=await setup();await edit("timeout_ms","2000");let finish!:(value:unknown)=>void;
@@ -78,25 +78,6 @@ it("R-2 sends a boolean in its native JSON type", async()=>{
   const {fetchJSON}=await setup();await act(async()=>field("flag").querySelector("input")!.click());await save("flag");
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body)).values).toEqual({flag:true});
 });
-it("R-1 waits for plugin titles instead of flashing IDs before the list arrives", async()=>{
-  let finish!:(value:unknown)=>void;
-  const fetchJSON=vi.fn(async(path:string)=>path.endsWith("plugins")?new Promise(resolve=>{finish=resolve;}):doc());
-  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
-  await act(async()=>root.render(<ConfigSettings store={store}/>));
-  expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).not.toContain("teamup.webui");
-  await act(async()=>finish({plugins:[{plugin_id:"teamup.webui",display_name:"Web UI"}]}));
-  expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","Web UI","Worker templates"]);
-});
-
-it("R-1 keeps plugin groups titled by ID beside a plugin-list refusal", async()=>{
-  const fetchJSON=vi.fn(async(path:string)=>{if(path.endsWith("plugins"))throw new HTTPError(500);return doc();});
-  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
-  await act(async()=>root.render(<ConfigSettings store={store}/>));
-  expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","teamup.webui","Worker templates"]);
-  expect(host.textContent).toContain("Edit plugins/teamup.webui.json, then Reload.");
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
-});
-
 it("R-2 presents format_version as a read-only format marker", async()=>{
   const document=doc();document.entries.push({key:"format_version",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"File format; must be 2."});
   const fetchJSON=vi.fn(async(path:string)=>path.endsWith("plugins")?{plugins:[]}:document);

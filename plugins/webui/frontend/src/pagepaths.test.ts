@@ -1,6 +1,5 @@
 import {describe, expect, it} from "vitest";
 import {RoomController} from "./state";
-import {mergeFirstAttachmentPage} from "./attachments";
 import type {AttachmentEntry, AttachmentPage, Message} from "./types";
 import {channelA, channelB, me, message, PathsRoom, range, settle, type UnreadSummary} from "./paths-fixture";
 
@@ -148,51 +147,6 @@ describe("P-4 member, channel and question events do not refresh the page", () =
     expect(room.since(mark).filter(path => path.includes("/question-batches?"))).toHaveLength(1);
     expect(controller.current().questionListRevision).toBe(revision + 1);
     controller.stop();
-  });
-});
-
-describe("P-5 the attachment list", () => {
-  const entry = (index: number): AttachmentEntry => ({id: `att_${index}`, file_name: `f${index}`, media_type: "text/plain", size_bytes: index, sha256: "x", removed: false, message_id: `msg_${index}`, channel_id: channelA, sender_member_id: "mem_other", created_at: "2026-01-01T00:00:00Z"} as unknown as AttachmentEntry);
-  const listing = (from: number, to: number, cursor: string | null): AttachmentPage => ({attachments: Array.from({length: to - from + 1}, (_, index) => entry(from + index)), next_cursor: cursor, total_count: 9000, total_bytes: 9} as unknown as AttachmentPage);
-  it("a list scrolled past its start keeps its rows when the first page shares none", () => {
-    const old = listing(1000, 1299, "deep");
-    const merged = mergeFirstAttachmentPage(old, {...listing(1, 50, "p1"), total_count: 2001}, new Map(), true);
-    expect(merged.attachments).toEqual(old.attachments);
-    expect(merged.next_cursor).toBe("deep");
-    expect(merged.total_count).toBe(2001);
-  });
-  it("rows that moved past the page boundary stay, nothing is listed twice, and the loaded tail keeps its cursor", () => {
-    const merged = mergeFirstAttachmentPage(listing(1, 100, "deep"), {...listing(1, 49, "49"), attachments: [entry(101), ...listing(1, 49, null).attachments]} as AttachmentPage);
-    const idsOf = merged.attachments.map(item => item.id);
-    expect(idsOf).toContain("att_50");
-    expect(new Set(idsOf).size).toBe(idsOf.length);
-    expect(idsOf.slice(0, 3)).toEqual(["att_101", "att_1", "att_2"]);
-    expect(idsOf.at(-1)).toBe("att_100");
-    expect(merged.next_cursor).toBe("deep");
-  });
-  it("a row deleted inside the fresh page's range disappears", () => {
-    const fresh = {...listing(1, 50, "x"), attachments: listing(1, 50, null).attachments.filter(item => item.id !== "att_7")};
-    const merged = mergeFirstAttachmentPage(listing(1, 100, "deep"), fresh as AttachmentPage);
-    expect(merged.attachments.map(item => item.id)).not.toContain("att_7");
-    expect(merged.attachments).toHaveLength(99);
-  });
-  it("past 300 rows the far end drops back to a row the list can continue after, and the deeper rows stay", () => {
-    const resume = new Map<string, string>();
-    for (let n = 50; n <= 300; n += 50) resume.set(`att_${n}`, `c${n}`);
-    const merged = mergeFirstAttachmentPage(listing(1, 300, "c300"), {...listing(1, 49, "c49"), attachments: [entry(301), ...listing(1, 49, null).attachments]} as AttachmentPage, resume);
-    const idsOf = merged.attachments.map(item => item.id);
-    expect(idsOf).toContain("att_50");
-    expect(idsOf).toContain("att_200");
-    expect(new Set(idsOf).size).toBe(idsOf.length);
-    expect(idsOf.length).toBeLessThanOrEqual(300);
-    expect(idsOf.length).toBeGreaterThanOrEqual(250);
-    expect(idsOf.at(-1)).toBe("att_250");
-    expect(merged.next_cursor).toBe("c250");
-  });
-  it("a list that never went deeper takes the fresh page whole, with its totals", () => {
-    const merged = mergeFirstAttachmentPage(listing(1, 50, "a"), {...listing(2, 51, "b"), total_count: 9001});
-    expect(merged.attachments[0].id).toBe("att_2");
-    expect(merged).toMatchObject({next_cursor: "b", total_count: 9001});
   });
 });
 

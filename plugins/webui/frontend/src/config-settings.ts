@@ -1,4 +1,4 @@
-import type {ConfigDocument as ConfigBase, PluginStatus as PluginBase} from "./types";
+import type {ConfigDocument as ConfigBase} from "./types";
 import {HTTPError, type RoomTransport} from "./transport";
 import {failureText, OwnWording} from "./failure";
 
@@ -7,7 +7,6 @@ export interface ConfigEntry {
   start_only: boolean; applies_at_next_start: boolean; meaning: string;
 }
 export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]}
-interface PluginStatus extends PluginBase {display_name?: string}
 
 export const changedElsewhere = "Changed elsewhere. Your edit is kept. Reload to see the new value.";
 export const formatConfigValue = (value: unknown): string => value === null ? "none" : JSON.stringify(value) ?? "none";
@@ -34,9 +33,6 @@ export function configSaveFailure(error: unknown, key: string): ConfigFailure {
 interface View {
   document?: ConfigDocument;
   error?: string;
-  plugins: PluginStatus[];
-  pluginError?: string;
-  pluginsLoading: boolean;
   saving?: string;
   reloading?: boolean;
   reloadText?: string;
@@ -47,7 +43,7 @@ interface View {
 /** One configuration owner. Revisions are opaque; request order, never revision sorting,
  * retires stale reads. A write fences event-driven reads until its answer arrives. */
 export class ConfigSettingsStore {
-  private view: View = {plugins:[],problems:[],pluginsLoading:true,reloadVersion:0};
+  private view: View = {problems:[],reloadVersion:0};
   private listeners = new Set<()=>void>();
   private read = 0;
   private invalidated = false;
@@ -74,10 +70,6 @@ export class ConfigSettingsStore {
       if (request !== this.read) return;
       this.confirmed?.(document);this.publish({document,error:undefined});return document;
     } catch (error) {if (request === this.read) {console.warn("Configuration read failed", error);this.publish({error:failureText(error)});}}
-  }
-  async loadPlugins(): Promise<void> {
-    try {const result = await this.transport.fetchJSON<{plugins:PluginStatus[]}>("/api/v1/plugins");this.publish({plugins:result.plugins,pluginError:undefined,pluginsLoading:false});}
-    catch (error) {this.publish({pluginError:failureText(error),pluginsLoading:false});}
   }
   async save(edit: ConfigEdit): Promise<ConfigDocument> {
     if (this.view.saving || this.view.reloading) throw new OwnWording("Wait for the current change to finish.");

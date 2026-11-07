@@ -168,24 +168,6 @@ export function ReorderActions({label, order, children}: {label: string; order: 
   </>;
 }
 
-/**
- * "Position in sidebar" in a channel's details: Move up and Move down, the single-pointer alternative to dragging a row
- * (WCAG 2.5.7). A move that cannot be made stays visible and says why when chosen.
- */
-export function PositionInSidebar({order}: {order: MenuOrder}) {
-  const [explain, setExplain] = useState<string>();
-  const labelID = useId();
-  const choose = (run: () => void, unavailable?: string) => { if (unavailable) setExplain(unavailable); else { setExplain(undefined); run(); } };
-  return <div className="position-control" role="group" aria-labelledby={labelID}>
-    <span id={labelID} className="position-label">Position in sidebar</span>
-    <div className="position-buttons">
-      <Button variant="outline" type="button" className="secondary" aria-disabled={Boolean(order.upUnavailable)} onClick={() => choose(order.up, order.upUnavailable)}><Icon name="up" />Move up</Button>
-      <Button variant="outline" type="button" className="secondary" aria-disabled={Boolean(order.downUnavailable)} onClick={() => choose(order.down, order.downUnavailable)}><Icon name="down" />Move down</Button>
-    </div>
-    {explain && <p role="alert" className="position-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={() => setExplain(undefined)} /></p>}
-  </div>;
-}
-
 /** A dismissible notice for a failed or conflicting move. */
 export function OrderNotice({notice, kind, dismiss}: {notice?: SidebarNotice; kind: OrderKind; dismiss: () => void}) {
   if (!notice || notice.kind !== kind) return null;
