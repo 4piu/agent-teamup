@@ -1,0 +1,139 @@
+// PAGEPOLISH (AT-303) real-room fixture: one scratch room with its Web UI, built from this checkout, for T-5 to T-9.
+import {execFileSync, spawn, type ChildProcess} from "node:child_process";
+import {appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {request as unixRequest} from "node:http";
+import {tmpdir} from "node:os";
+import {dirname, join, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {expect, type Page} from "@playwright/test";
+import {pairFromTerminal} from "./auth-helpers";
+import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
+
+const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const repositoryRoot = resolve(pluginRoot, "../..");
+
+export type CoreResult<T> = {status: number; body: T};
+
+export class PolishRoom {
+  artifacts = ""; project = ""; manager = ""; launchURL = ""; roomID = "";
+  /** What the Web UI launcher has printed so far (pairing codes), kept in a file so test workers can read it. */
+  get browserOutput(): string { const path = join(this.artifacts, "browser.log"); return existsSync(path) ? readFileSync(path, "utf8") : ""; }
+  private browserProcess?: ChildProcess;
+  private keys = 0;
+
+  /** A test worker's view of the room the global setup started. */
+  static attach(state: {artifacts: string; project: string; manager: string; launchURL: string; roomID: string}): PolishRoom {
+    return Object.assign(new PolishRoom(), state);
+  }
+  state() { return {artifacts: this.artifacts, project: this.project, manager: this.manager, launchURL: this.launchURL, roomID: this.roomID}; }
+
+  private run(command: string, args: string[], cwd: string): string {
+    return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 120_000,
+      env: {...process.env, GOWORK: "off", GOTOOLCHAIN: "local", GOPROXY: "off", GOSUMDB: "off"}});
+  }
+  teamup(...args: string[]): string { return this.run(this.manager, args, this.project); }
+
+  /** Builds the three binaries from this checkout and starts a room and its Web UI in a fresh scratch folder. */
+  async start(): Promise<void> {
+    this.artifacts = mkdtempSync(join(process.env.TEAMUP_POLISH_SCRATCH ?? tmpdir(), "teamup-pagepolish-"));
+    this.project = join(this.artifacts, "project");
+    const bin = join(this.artifacts, "bin"); const bundle = join(this.artifacts, "webui-bundle");
+    mkdirSync(this.project); mkdirSync(bin); mkdirSync(bundle);
+    this.manager = join(bin, "teamup");
+    const core = join(bin, "teamup-core");
+    this.run("go", ["build", "-o", this.manager, "./cmd/teamup"], repositoryRoot);
+    this.run("go", ["build", "-o", core, "./cmd/teamup-core"], repositoryRoot);
+    this.run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], pluginRoot);
+    for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(pluginRoot, name), join(bundle, name));
+    this.teamup("init", this.project); this.teamup("install", core); this.teamup("install", bundle);
+    this.teamup("server", "up", "-d");
+    this.roomID = (JSON.parse(readFileSync(join(this.project, ".teamup", "project.json"), "utf8")) as {project_id: string}).project_id;
+    await this.startWebUI(bin);
+  }
+
+  private async startWebUI(bin: string): Promise<void> {
+    const launchPath = join(this.artifacts, "launch-url");
+    writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
+    this.browserProcess = spawn(this.manager, ["webui"], {cwd: this.project, env: {...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`}, stdio: ["ignore", "pipe", "pipe"]});
+    for (const stream of [this.browserProcess.stdout, this.browserProcess.stderr]) stream?.on("data", (data: Buffer) => appendFileSync(join(this.artifacts, "browser.log"), data));
+    const deadline = Date.now() + 15_000;
+    while (!existsSync(launchPath) || !readFileSync(launchPath, "utf8").trim()) {
+      if (Date.now() > deadline) throw new Error(`the Web UI did not print its address: ${this.browserOutput.slice(-1500)}`);
+      await new Promise(done => setTimeout(done, 50));
+    }
+    this.launchURL = readFileSync(launchPath, "utf8").trim();
+  }
+
+  /** Stops the Web UI and the room by their own handles and removes the scratch folder. */
+  async stop(): Promise<void> {
+    const child = this.browserProcess;
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise<void>(done => child.once("exit", () => done()));
+      child.kill("SIGTERM");
+      await Promise.race([exited, new Promise<void>(done => setTimeout(done, 3000))]);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }
+    if (this.manager && existsSync(join(this.project, ".teamup", "project.json"))) this.teamup("server", "down", "--force");
+    if (this.artifacts.includes("teamup-pagepolish-")) rmSync(this.artifacts, {recursive: true, force: true});
+  }
+
+  /** Room configuration through the CLI, then a restart so start-only settings apply too. */
+  configure(values: Record<string, string>): void {
+    for (const [key, value] of Object.entries(values)) this.teamup("config", "set", key, value);
+    this.teamup("server", "down", "--force"); this.teamup("server", "up", "-d");
+  }
+
+  coreCall<T = Record<string, unknown>>(method: string, path: string, value?: unknown, handle?: string, headers: Record<string, string> = {}): Promise<CoreResult<T>> {
+    const socketPath = `\0teamup-v1-u${process.getuid?.()}-${this.roomID}`;
+    return new Promise((resolveCall, reject) => {
+      const payload = value === undefined ? undefined : JSON.stringify(value);
+      const request = unixRequest({socketPath, agent: false, method, path, headers: {
+        ...(payload ? {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload)} : {}),
+        ...(handle ? {Authorization: `TeamupSession ${handle}`} : {}), ...headers}}, response => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => { const raw = Buffer.concat(chunks).toString("utf8"); resolveCall({status: response.statusCode ?? 0, body: raw ? JSON.parse(raw) as T : {} as T}); });
+      });
+      request.on("error", reject);
+      request.setTimeout(15_000, () => request.destroy(new Error(`core request timed out: ${method} ${path}`)));
+      request.end(payload);
+    });
+  }
+
+  /** Enrolls an agent member and opens its session; the handle acts as that member (reactions). */
+  async agent(displayName: string): Promise<{handle: string; id: string}> {
+    const identity = {connector_protocol: 1, adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture", subject_value: displayName.toLowerCase().replace(/\W+/g, "-"), display_name: displayName};
+    const joined = await this.coreCall<{outcome: string}>("POST", "/v1/sessions/agent:join", {...identity, idempotency_key: `join-${identity.subject_value}`});
+    expect(joined.status, `setup: ${displayName} joins`).toBe(200);
+    const opened = await this.coreCall<{session_handle: string; member: {id: string}}>("POST", "/v1/sessions/agent", identity);
+    expect(opened.status, `setup: ${displayName} session`).toBe(201);
+    return {handle: opened.body.session_handle, id: opened.body.member.id};
+  }
+
+  async react(handle: string, messageID: string, emoji: string): Promise<void> {
+    const response = await this.coreCall("POST", `/v1/messages/${messageID}/reactions`, {emoji}, handle, {"Idempotency-Key": `react-${++this.keys}-${messageID}`});
+    expect(response.status, `setup: reaction ${emoji}`).toBe(200);
+  }
+
+  /** The operator's own session in the room, for reading what the page cannot show. */
+  async operator<T>(call: (handle: string) => Promise<T>): Promise<T> {
+    const opened = await this.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator", {attach_human: false, connector_protocol: 1});
+    expect(opened.status, "setup: operator session").toBe(201);
+    try { return await call(opened.body.session_handle); } finally { await this.coreCall("DELETE", "/v1/session", undefined, opened.body.session_handle); }
+  }
+
+  async pair(page: Page): Promise<void> {
+    await pairFromTerminal(page, this.launchURL, () => this.browserOutput);
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  }
+}
+
+/** Sends one channel message with files, written to the agent so the composer needs no other setup. */
+export async function sendWithFiles(page: Page, recipient: string, text: string, files: Array<{name: string; mimeType: string; buffer: Buffer}>): Promise<void> {
+  await clearDefaultRecipients(page);
+  await chooseRecipient(page, {label: recipient});
+  if (files.length) await page.getByLabel("Choose attachments").setInputFiles(files);
+  await page.getByRole("textbox", {name: "Message", exact: true}).fill(text);
+  await page.getByRole("button", {name: "Send message", exact: true}).click();
+  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+}
