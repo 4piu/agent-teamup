@@ -207,14 +207,14 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
     await page.waitForTimeout(650);
     await expect(tip).toHaveText(/ reacted with 👍$/);
     await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
-    await page.getByRole("textbox", {name: "Message", exact: true}).tap();
+    await page.touchscreen.tap(5, 5); // the next tap anywhere dismisses the tooltip (an archived channel has no composer)
   } else {
     await page.mouse.move(1, 1); await chip(page).hover();
     await expect(tip, "archived: hover says who reacted").toHaveText(/ reacted with 👍$/);
     await page.mouse.move(1, 1);
-    // A real keyboard path: from the composer, Shift+Tab back to the chip (a script focus is not :focus-visible).
-    await page.getByRole("textbox", {name: "Message", exact: true}).focus();
-    for (let step = 0; step < 80 && !(await chip(page).evaluate(element => element === document.activeElement)); step++) await page.keyboard.press("Shift+Tab");
+    // A real keyboard path (a script focus is not :focus-visible): from the search box at the top, Tab forward to the chip.
+    await page.getByRole("combobox", {name: "Search messages"}).focus();
+    for (let step = 0; step < 150 && !(await chip(page).evaluate(element => element === document.activeElement)); step++) await page.keyboard.press("Tab");
     await expect(chip(page), "archived: the chip takes keyboard focus").toBeFocused();
     await expect(tip, "archived: keyboard focus says who reacted").toHaveText(/ reacted with 👍$/);
   }

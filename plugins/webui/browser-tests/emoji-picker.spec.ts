@@ -59,8 +59,8 @@ async function expectGeometry(page: Page, label: string) {
   expect(parts.categories.y).toBeGreaterThan(parts.search.y); expect(parts.body.y).toBeGreaterThan(parts.categories.y); expect(parts.footer.y).toBeGreaterThanOrEqual(parts.body.y + parts.body.height - 0.5);
 }
 
-// Recorded from the container Chromium (first run after this change); a change of fonts or browser re-records it with the reason.
-const MISSING_BOUND = 1000;
+// Recorded from the container Chromium; a change of fonts or browser re-records it, with the reason.
+const MISSING_BOUND = 1; // recorded 2026-11-07: the container Chromium draws all but U+1F9D1 U+200D U+1FA70 of the 1923 base emoji
 test("the picker lists the nine titled sections in full, with no paging, no skin-tone variants and no Common or On this message block", async ({page}, testInfo) => {
   const dialog = await open(page);
   // Recent leads (seeded in a fresh browser) and carries the one Clear all link.
