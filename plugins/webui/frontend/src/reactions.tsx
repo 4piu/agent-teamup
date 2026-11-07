@@ -105,7 +105,7 @@ export function useMessageReactions(message: Message, controller: RoomController
     : null;
   const dialogs = controller && picker && <ReactionPicker items={items} archived={archived} pending={Boolean(pending)} anchor={picker} choose={choose} close={closePicker} />;
   return {
-    addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="smilePlus" label="Add reaction"
+    addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="smileyPlus" label="Add reaction"
       disabled={Boolean(pending)} onClick={(event) => setPicker(event.currentTarget)} /> : null,
     /** Opens the picker anchored to `anchor` (the touch overflow menu has no Add reaction button of its own). */
     pending: Boolean(pending),

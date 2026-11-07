@@ -85,21 +85,21 @@ export function EmojiPickerBody({searchRef, ...pick}: {searchRef: RefObject<HTML
   };
   const leave = () => setPreview(undefined);
   return <>
-    <label className="emoji-search"><Icon name="search" />
+    <label className="emoji-search" data-region="search"><Icon name="search" />
       <Input ref={searchRef} type="search" value={query} autoFocus placeholder="Search emoji" aria-label="Search emoji" onChange={(event) => {
         if (!searching && event.target.value.trim() !== "") savedScroll.current = scroller.current?.scrollTop ?? 0;
         setQuery(event.target.value);
       }} onKeyDown={(event) => {
         if (event.key === "Enter" && searching && matches.length > 0) { event.preventDefault(); inner.choose(matches[0][0], pick.own(matches[0][0])); }
       }} /></label>
-    <div className="emoji-categories" role="group" aria-label="Emoji categories">
+    <div className="emoji-categories" data-region="categories" role="group" aria-label="Emoji categories">
       {all.map((section, index) => <Button variant="ghost" key={section.name} type="button" aria-label={section.name} data-tooltip={section.name}
         aria-current={!searching && index === active ? "true" : undefined} onClick={() => jump(index)}><Icon name={categoryIcons[section.name] ?? "smile"} /></Button>)}
     </div>
-    <div className="emoji-scroller" ref={scroller} onScroll={update} tabIndex={-1} onPointerOver={hover} onFocus={hover} onPointerLeave={leave} onBlur={leave}>
+    <div className="emoji-scroller" data-region="body" ref={scroller} onScroll={update} tabIndex={-1} onPointerOver={hover} onFocus={hover} onPointerLeave={leave} onBlur={leave}>
       {searching ? <EmojiResults matches={matches} {...inner} />
         : <EmojiSections sections={all} ids={ids} refs={refs} {...inner} onClearRecent={() => { recentEmoji.clear(); setRecentVersion((value) => value + 1); }} />}
     </div>
-    <div className="emoji-footer" aria-hidden="true">{preview && <><span className="emoji-preview">{preview.emoji}</span><span className="emoji-preview-name">{preview.name}</span></>}</div>
+    <div className="emoji-footer" data-region="footer" aria-hidden="true">{preview && <><span className="emoji-preview">{preview.emoji}</span><span className="emoji-preview-name">{preview.name}</span></>}</div>
   </>;
 }

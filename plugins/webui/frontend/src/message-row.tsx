@@ -84,7 +84,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   const actionItems: MenuItem[] = [
     {id: "reply", label: "Reply", icon: "reply", disabled: replyLocked, description: refusal},
     {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: replyLocked, description: refusal},
-    ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smilePlus" as const, disabled: reactionUI.pending}] : []),
+    ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smileyPlus" as const, disabled: reactionUI.pending}] : []),
     {id: "copy", label: "Copy text", icon: "copy"}];
   const selectAction = (id: string) => {
     if (replyLocked && (id === "reply" || id === "reply-all")) return;
