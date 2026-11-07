@@ -42,7 +42,7 @@ async function showChannels(page: Page) {
 
 const searchField = (page: Page) => page.getByPlaceholder("Search emoji", {exact: true});
 const pickerOf = (page: Page) => page.locator('[role="dialog"], [role="group"], .emoji-picker').filter({has: searchField(page)}).last();
-const SECTIONS = ["Smileys & people", "Animals & nature", "Food & drink", "Activities", "Travel & places", "Objects", "Symbols", "Flags"];
+const SECTIONS = ["Smileys & people", "Animals & nature", "Food & drink", "Travel & places", "Activities", "Objects", "Symbols", "Flags"];
 
 async function openPicker(page: Page, id: string) {
   await messageAction(page, row(page, id), "Add reaction");
