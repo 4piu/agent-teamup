@@ -49,7 +49,7 @@ import {Badge, Button, Input, Menu, NoticeStack, OverflowActions, OverflowAction
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
-import {openingHold, useReadOnScroll} from "./read-on-scroll";
+import {keyScrolls, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
 import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 
@@ -249,12 +249,13 @@ export function App({controller, browserAccess}: AppProps) {
     const element = scroll.scrollerRef.current;
     if (!element) return;
     const person = () => { scrolledSinceEntry.current = true; readCheck.check(); };
-    const key = (event: KeyboardEvent) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key) && !(event.target instanceof HTMLElement && event.target.closest("input, textarea, select"))) person(); };
+    const key = (event: KeyboardEvent) => { if (keyScrolls(event, event.target instanceof HTMLElement && Boolean(event.target.closest("input, textarea, select")))) person(); };
+    const pointer = (event: PointerEvent) => { if (pointerScrolls({target: event.target, currentTarget: event.currentTarget, offsetX: event.offsetX}, element.clientWidth)) person(); };
     element.addEventListener("wheel", person, {passive: true});
     element.addEventListener("touchmove", person, {passive: true});
-    element.addEventListener("pointerdown", person);
+    element.addEventListener("pointerdown", pointer);
     element.addEventListener("keydown", key);
-    return () => { element.removeEventListener("wheel", person); element.removeEventListener("touchmove", person); element.removeEventListener("pointerdown", person); element.removeEventListener("keydown", key); };
+    return () => { element.removeEventListener("wheel", person); element.removeEventListener("touchmove", person); element.removeEventListener("pointerdown", pointer); element.removeEventListener("keydown", key); };
   }, [selected?.id, crossView]);
   // R-6: an entry captured after the channel opened, before the person scrolled, opens the channel at its first unread.
   useEffect(() => {

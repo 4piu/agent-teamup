@@ -32,6 +32,20 @@ export function openingHold(state: {captured: boolean; jumping: boolean; entryPe
   return state.entryPending && !state.scrolled && !state.jumpStarted;
 }
 
+/**
+ * Whether a pointer press on the scroller is a person's scroll: only on its own scrollbar, never on a message, a link or a button inside it.
+ */
+export function pointerScrolls(event: {target: unknown; currentTarget: unknown; offsetX: number}, clientWidth: number): boolean {
+  return event.target === event.currentTarget && event.offsetX >= clientWidth;
+}
+
+const scrollKeys = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"];
+/** Whether a key press is a person's scroll: a scroll key outside a field, and Space only when the scroller itself holds focus. */
+export function keyScrolls(event: {key: string; target: unknown; currentTarget: unknown}, inField: boolean): boolean {
+  if (inField) return false;
+  return event.key === " " ? event.target === event.currentTarget : scrollKeys.includes(event.key);
+}
+
 /** What the model needs from the browser; injected so the logic runs without a DOM. */
 export interface ReadEnv {
   /** Visible, focused, and no modal dialog open (R-3). */

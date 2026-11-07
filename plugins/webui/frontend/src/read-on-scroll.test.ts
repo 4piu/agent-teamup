@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {ReadOnScroll, openingHold, readDue, type ReadEnv, type ReadView} from "./read-on-scroll";
+import {ReadOnScroll, keyScrolls, openingHold, pointerScrolls, readDue, type ReadEnv, type ReadView} from "./read-on-scroll";
 
 const view = (tops: Array<[string, number, boolean?]>, extra: Partial<ReadView> = {}): ReadView =>
   ({rows: tops.map(([id, top, unread = true]) => ({id, top, unread})), scrollerTop: 100, reachesLatest: false, atBottom: false, ...extra});
@@ -96,5 +96,21 @@ describe("READSCROLL R-6 reading is held only for the opening", () => {
     const h = harness(view([["a", 10], ["b", 60]], {reachesLatest: true, atBottom: true}), {ready: !openingHold(open)});
     h.model.check(); h.frame();
     expect(h.flushed).toEqual([["a", "b"]]);
+  });
+});
+
+describe("READSCROLL R-6 what counts as the person's scroll before a late capture", () => {
+  const scroller = {}, button = {};
+  it("counts a press on the scrollbar, not on a message, a link or a button in the scroller", () => {
+    expect(pointerScrolls({target: scroller, currentTarget: scroller, offsetX: 1010}, 1000)).toBe(true);
+    expect(pointerScrolls({target: scroller, currentTarget: scroller, offsetX: 400}, 1000)).toBe(false);
+    expect(pointerScrolls({target: button, currentTarget: scroller, offsetX: 1010}, 1000)).toBe(false);
+  });
+  it("counts scroll keys outside a field, and Space only when the scroller itself has focus", () => {
+    expect(keyScrolls({key: "PageDown", target: button, currentTarget: scroller}, false)).toBe(true);
+    expect(keyScrolls({key: "ArrowDown", target: scroller, currentTarget: scroller}, true)).toBe(false);
+    expect(keyScrolls({key: " ", target: scroller, currentTarget: scroller}, false)).toBe(true);
+    expect(keyScrolls({key: " ", target: button, currentTarget: scroller}, false)).toBe(false);
+    expect(keyScrolls({key: "a", target: scroller, currentTarget: scroller}, false)).toBe(false);
   });
 });
