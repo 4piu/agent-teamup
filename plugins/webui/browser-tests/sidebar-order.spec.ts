@@ -4,7 +4,7 @@ import {expect, test, type APIRequestContext, type Page} from "@playwright/test"
 import {channelEditControl, openChannelDetails} from "./message-actions";
 
 // The owner's order for the channel and member lists, saved as one revisioned
-// document and shown in every browser. Drag, channel-details and Alt+↑/↓ moves.
+// document and shown in every browser. Drag, the row menu on touch, and Alt+↑/↓ moves.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const demoChannels = ["# global", "# ops", "# p3b-manager", "# reviews", "# webui"];
 
@@ -33,7 +33,8 @@ const memberNames = (page: Page) => memberRows(page).locator(".person-name");
 const channelRow = (page: Page, label: string) => channelRows(page).filter({has: page.locator(".channel-label", {hasText: new RegExp(`^${label}$`)})});
 const memberRow = (page: Page, name: string) => memberRows(page).filter({has: page.locator(".person-name", {hasText: name})});
 const saved = async (request: APIRequestContext) => (await (await request.get(`${mock}/test/sidebar-order`)).json());
-async function channelPosition(page: Page, label: string) {
+/** The channel details panel; it no longer holds the sidebar position (PAGEPOLISH M-3). */
+async function channelDetails(page: Page, label: string) {
   await showChannels(page);
   const row = channelRow(page, label);
   if (!phone(page)) await row.hover();
@@ -41,6 +42,22 @@ async function channelPosition(page: Page, label: string) {
   const dialog = page.getByRole("dialog", {name: label, exact: true});
   await expect(dialog).toBeVisible();
   return {dialog, controls: dialog.getByRole("group", {name: "Position in sidebar"})};
+}
+/**
+ * Moves a channel one place through the controls that remain: on a pointer device, dragging its handle onto its neighbour (the
+ * upper edge puts it before, the lower edge after); on touch, the row menu's Move up / Move down.
+ */
+async function moveChannel(page: Page, label: string, move: "Move up" | "Move down", neighbour: string) {
+  await showChannels(page);
+  if (phone(page)) {
+    await channelRow(page, label).getByRole("button", {name: `Reorder ${label}`}).click();
+    await page.getByRole("dialog", {name: `Reorder ${label}`}).getByRole("button", {name: move, exact: true}).click({force: true});
+    return;
+  }
+  const row = channelRow(page, label), target = channelRow(page, neighbour);
+  await row.hover();
+  const height = (await target.boundingBox())!.height;
+  await row.getByRole("button", {name: `Drag ${label} to reorder`}).dragTo(target, {targetPosition: {x: 40, y: move === "Move up" ? 2 : height - 2}});
 }
 async function closeChannelDetails(page: Page, dialog: ReturnType<Page["getByRole"]>) {
   await dialog.getByRole("button", {name: "Close", exact: true}).click();
@@ -94,19 +111,18 @@ test("Alt+↓ and Alt+↑ move a focused channel row, save at once and announce 
   expect(testInfo.project.name).toBe("desktop");
 });
 
-test("Move up and Move down in channel details and a member's menu", async ({page, request}) => {
+test("a channel moves one place by drag or, on touch, its row menu, and a member by its menu", async ({page, request}) => {
   await load(page);
-  let position = await channelPosition(page, "# webui");
-  await position.controls.getByRole("button", {name: "Move up", exact: true}).click();
-  await closeChannelDetails(page, position.dialog);
+  await moveChannel(page, "# webui", "Move up", "# reviews");
   await showChannels(page);
   await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
   await savedRevision(request, 1, page);
-  // The first row cannot move up, and says so.
-  position = await channelPosition(page, "# global");
-  await position.controls.getByRole("button", {name: "Move up", exact: true}).click({force: true});
-  await expect(position.dialog.getByRole("alert").filter({hasText: "It is already first."})).toBeVisible();
-  await closeChannelDetails(page, position.dialog);
+  // On touch the first row cannot move up, and says so (a drag has no such move).
+  if (phone(page)) {
+    await moveChannel(page, "# global", "Move up", "# ops");
+    await expect(page.getByRole("alert").filter({hasText: "It is already first."})).toBeVisible();
+  }
+  if (phone(page)) await page.keyboard.press("Escape");
   await showMembers(page);
   const before = await memberNames(page).allTextContents();
   const first = memberRow(page, before[0]);
@@ -210,25 +226,19 @@ test("two browsers see the same order, and a stale move gets the current order a
   await showChannels(other);
   await expect(channelNames(other)).toHaveText(demoChannels);
   // The first browser moves a channel.
-  let position = await channelPosition(page, "# webui");
-  await position.controls.getByRole("button", {name: "Move up", exact: true}).click();
-  await closeChannelDetails(page, position.dialog);
+  await moveChannel(page, "# webui", "Move up", "# reviews");
   await showChannels(page);
   await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
   await savedRevision(request, 1, page);
   // The second still shows the old order until it refreshes; its move is stale.
   await expect(channelNames(other)).toHaveText(demoChannels);
-  position = await channelPosition(other, "# ops");
-  await position.controls.getByRole("button", {name: "Move down", exact: true}).click();
-  await closeChannelDetails(other, position.dialog);
+  await moveChannel(other, "# ops", "Move down", "# p3b-manager");
   await showChannels(other);
   await expect(other.getByRole("alert").filter({hasText: "The order was changed elsewhere"})).toBeVisible();
   await expect(channelNames(other)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
   // Nothing was overwritten, and the repeated move succeeds.
   expect((await saved(request)).document.revision).toBe(1);
-  position = await channelPosition(other, "# ops");
-  await position.controls.getByRole("button", {name: "Move down", exact: true}).click();
-  await closeChannelDetails(other, position.dialog);
+  await moveChannel(other, "# ops", "Move down", "# p3b-manager");
   await showChannels(other);
   await expect(channelNames(other)).toHaveText(["# global", "# p3b-manager", "# ops", "# webui", "# reviews"]);
   await savedRevision(request, 2, other);
@@ -239,9 +249,7 @@ test("a failed save puts the previous order back with a notice", async ({page, r
   await load(page);
   await showChannels(page);
   await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
-  const position = await channelPosition(page, "# ops");
-  await position.controls.getByRole("button", {name: "Move down", exact: true}).click();
-  await closeChannelDetails(page, position.dialog);
+  await moveChannel(page, "# ops", "Move down", "# p3b-manager");
   await showChannels(page);
   await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
   await expect(channelNames(page)).toHaveText(demoChannels);
@@ -260,7 +268,7 @@ test("the window gaining focus refreshes the order", async ({browser, page, requ
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`the channel boxes, position controls, member cards and a notice in ${colorScheme}`, async ({page, request}, testInfo) => {
+  test(`the channel boxes, the details panel, member cards and a notice in ${colorScheme}`, async ({page, request}, testInfo) => {
     await page.emulateMedia({colorScheme});
     await load(page);
     await showChannels(page);
@@ -280,16 +288,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(edit).toBeVisible();
     expect(await edit.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);
     await page.screenshot({path: testInfo.outputPath(`channel-box-${colorScheme}-${testInfo.project.name}.png`)});
-    let position = await channelPosition(page, "# ops");
-    await expect(position.controls.getByRole("button", {name: "Move up", exact: true})).toBeVisible();
-    await expect(position.controls.getByRole("button", {name: "Move down", exact: true})).toBeVisible();
+    const details = await channelDetails(page, "# ops");
+    await expect(details.controls, "M-3: no Position in sidebar").toHaveCount(0);
     await page.screenshot({path: testInfo.outputPath(`channel-position-${colorScheme}-${testInfo.project.name}.png`)});
-    await closeChannelDetails(page, position.dialog);
+    await closeChannelDetails(page, details.dialog);
     await showChannels(page);
     await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
-    position = await channelPosition(page, "# ops");
-    await position.controls.getByRole("button", {name: "Move down", exact: true}).click();
-    await closeChannelDetails(page, position.dialog);
+    await moveChannel(page, "# ops", "Move down", "# p3b-manager");
     await showChannels(page);
     await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
     await page.screenshot({path: testInfo.outputPath(`order-notice-${colorScheme}-${testInfo.project.name}.png`)});

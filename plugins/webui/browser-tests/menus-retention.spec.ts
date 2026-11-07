@@ -123,7 +123,7 @@ test("opening the member menu, channel details and status popover raises no CSP 
   await channel.hover();
   await openChannelDetails(page, channel, "# webui");
   const details = page.getByRole("dialog", {name: "# webui", exact: true});
-  await expect(details.getByRole("group", {name: "Position in sidebar"})).toBeVisible();
+  await expect(details).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
   if (phone) await page.getByRole("button", {name: "Channels", exact: true}).click();
