@@ -28,8 +28,8 @@ const mounted: RoomController[] = [];
 afterEach(() => { for (const controller of mounted.splice(0)) controller.stop(); });
 
 /** The unread summary is answered only when `release` is called, so the entry is captured after the channel opened (R-6 late capture). */
-async function start(held: boolean, summary = unreadB) {
-  const room = new PathsRoom({[channelA]: range(1, 40), [channelB]: range(41, 400, channelB)});
+async function start(held: boolean, summary = unreadB, longA = false) {
+  const room = new PathsRoom({[channelA]: longA ? range(1, 300) : range(1, 40), [channelB]: range(41, 400, channelB)});
   let release = () => {};
   if (held) {
     const gate = new Promise<void>(resolve => { release = resolve; });
@@ -47,6 +47,8 @@ async function start(held: boolean, summary = unreadB) {
 }
 const firstUnreadReads = (room: PathsRoom, mark: number) => room.requests.slice(mark).filter(request => request.includes("msg_chn_b_300"));
 const seenWrites = (room: PathsRoom, mark: number) => room.requests.slice(mark).filter(request => /seen/i.test(request));
+/** The window is the channel's latest 100 messages (MB-9), never its oldest page. */
+const latestPage = (controller: RoomController) => { const ids = controller.current().messages.map(message => message.id); return ids.length === 100 && ids[0] === "msg_chn_a_201" && ids.at(-1) === "msg_chn_a_300"; };
 const sidebarChannel = () => [...host.querySelectorAll<HTMLElement>("button")].find(button => /^# b\b/.test(button.textContent?.trim() ?? ""))!;
 
 it("a targeted open on time keeps its target and is never followed by the first-unread open", async () => {
@@ -86,7 +88,7 @@ it("an ordinary channel entry with a late capture still opens at the first unrea
 
 it("a restoration after the open channel was removed keeps the bar and does not open at the first unread", async () => {
   const both = {...unreadB, total: 5, channels: [...unreadB.channels, {channel_id: channelA, unread: 2, first_unread_message_id: "msg_chn_a_20", first_unread_sequence: 20}]};
-  const {room, controller} = await start(false, both);
+  const {room, controller} = await start(false, both, true);
   await act(async () => { sidebarChannel().click(); await settle(60); });
   expect(controller.current().selectedChannelID).toBe(channelB);
   room.channels.delete(channelB);
@@ -95,4 +97,16 @@ it("a restoration after the open channel was removed keeps the bar and does not 
   expect(controller.current().selectedChannelID).toBe(channelA);
   expect(room.requests.slice(mark).filter(request => request.includes("msg_chn_a_20"))).toEqual([]);
   expect(controller.current().unreadEntry).toMatchObject({channelID: channelA, id: "msg_chn_a_20", reached: false});
+  expect(latestPage(controller)).toBe(true);
 });
+
+it("a restoration after the open channel was removed shows the latest page of a channel without unread", async () => {
+  const {room, controller} = await start(false, unreadB, true);
+  await act(async () => { sidebarChannel().click(); await settle(60); });
+  room.channels.delete(channelB);
+  await act(async () => { await controller.refreshAfterActivation(); await settle(80); });
+  expect(controller.current().selectedChannelID).toBe(channelA);
+  expect(controller.current().unreadEntry).toBeUndefined();
+  expect(latestPage(controller)).toBe(true);
+});
+
