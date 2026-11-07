@@ -110,12 +110,14 @@ test("T-5b eight emoji per row and every listed emoji is drawn as one picture", 
     const draw = (text: string) => { context.clearRect(0, 0, 64, 64); context.fillText(text, 0, 8); return {width: context.measureText(text).width, data: Array.from(context.getImageData(0, 0, 64, 64).data).join(",")}; };
     const reference = {tofu: draw("\u{10FFFE}").data, blank: draw(" ").data, one: draw("😀").width};
     const failures: string[] = [];
+    const tone = /[\u{1F3FB}-\u{1F3FF}]/u;
     const dialog = [...document.querySelectorAll('[role="dialog"], [role="group"], .emoji-picker')].filter(element => element.querySelector('input[placeholder="Search emoji"]')).at(-1)!;
     const seen = new Set<string>();
     for (const cell of dialog.querySelectorAll<HTMLElement>("button")) {
       const glyph = (cell.textContent ?? "").trim();
       if (!glyph || seen.has(glyph) || [...glyph].length > 12 || /^[A-Za-z]/.test(glyph)) continue;
       seen.add(glyph);
+      if (tone.test(glyph)) { failures.push(`${glyph} carries a skin-tone modifier (E-1: base emoji only)`); continue; }
       const picture = draw(glyph);
       if (picture.data === reference.tofu || picture.data === reference.blank) failures.push(`${glyph} blank or replacement box`);
       else if (picture.width > reference.one * 1.4) failures.push(`${glyph} falls apart into several pictures`);
@@ -320,6 +322,8 @@ for (const kind of ["Room", "Channel"] as const) {
     expect(requests.filter(search => /q=/i.test(search)).length, "the debounce sends one search, not one per key").toBeLessThanOrEqual(2);
     expect((await names(list)).every(name => /^invoice-/.test(name))).toBe(true);
     await expect(list.getByRole("button", {name: "Next", exact: true})).toBeDisabled();
+    await searchFiles(list).fill("x".repeat(250));
+    expect((await searchFiles(list).inputValue()).length, "A-1: Search files stops at 200 characters").toBe(200);
     await searchFiles(list).fill("zzzz");
     await expect(list.getByText('No files match "zzzz".', {exact: true})).toBeVisible();
     await searchFiles(list).fill("");
