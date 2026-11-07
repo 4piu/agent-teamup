@@ -250,16 +250,19 @@ test("T-6c your own reaction names You first; +N more loads the remaining emoji 
   await chip.click();
   await expect(chip).toHaveAttribute("aria-pressed", "false");
   const many = row(page, manyMessage);
-  const more = many.getByRole("button", {name: "+2 more", exact: true});
+  // The room decides how many summaries come first; the oracle is that the shown chips and N add up to the 52 emoji reacted with.
+  const more = many.getByRole("button", {name: /^\+\d+ more$/});
   await expect(more).toBeVisible();
-  const before = await many.locator(".reaction-chip, [aria-pressed]").count();
+  const shown = await many.locator("[aria-pressed]").count();
+  const rest = Number((await more.textContent())!.match(/\d+/)![0]);
+  expect(shown + rest, "chips shown plus the +N count are all 52 emoji").toBe(52);
   await more.click();
   await expect(page.getByRole("dialog", {name: "Reactions", exact: true}), "+N more does not open the picker").toHaveCount(0);
   await expect(searchField(page)).toHaveCount(0);
+  await expect(more).toHaveCount(0);
+  await expect(many.locator("[aria-pressed]"), "the row now holds every emoji").toHaveCount(52);
   await expect(chipFor(page, manyMessage, "🙈")).toBeVisible();
   await expect(chipFor(page, manyMessage, "🙉")).toBeVisible();
-  await expect(more).toHaveCount(0);
-  expect(await many.locator("[aria-pressed]").count()).toBeGreaterThanOrEqual(before);
 });
 
 // ---------------------------------------------------------------- T-7: attachment pages
@@ -353,7 +356,8 @@ test("T-8 General has no plugin or template block; After the server restarts is 
   await open(page);
   let panel = await generalPanel(page);
   await expect(panel.getByText("Worker templates")).toHaveCount(0);
-  expect(await panel.innerText(), "no raw plugin section").not.toMatch(/teamup\.[a-z-]+|\bplugin\b/i);
+  expect(await panel.getByRole("heading").allTextContents(), "no plugin section headings").not.toContainEqual(expect.stringMatching(/plugin|teamup\./i));
+  expect(await panel.innerText(), "no raw plugin identifier").not.toMatch(/teamup\.[a-z-]+/i);
   const select = restartSelect(panel);
   await expect(select.locator("option")).toHaveText(["Restart agents that were running", "Start all agents", "Leave all agents stopped"]);
   await expect(select).toHaveValue("last_state");

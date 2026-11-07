@@ -6,7 +6,7 @@ and `interfaces/pagepolish.yaml`. Specs: `pagepolish.real.spec.ts` (fixture `pag
 
 Route: a scratch room and its Web UI built from the checkout under test, a real Chromium, desktop 1280 × 900 and phone 390 × 844. The room holds
 twelve messages with 120 attachments (10 each; names `invoice-NNN.pdf` for every sixth, else `notes-NNN.txt`; sizes 100 to 219 bytes), a message
-with reactions from 1, 3 and 6 members (one of the six removed from the room afterwards), and a message with 52 different emoji.
+with reactions from 1, 3 and 6 members (one of the six removed from the room afterwards), and a message with 52 different emoji (chips shown + the `+N more` count must total 52; the room chooses the page size).
 The oracles are the spec's texts and layout sheet; where the spec fixes no inspectable marker the case uses the marker named below.
 
 | Case | Viewport | What the person does | Oracle (the spec rule) |
