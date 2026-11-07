@@ -47,21 +47,21 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
 
   await page.evaluate(() => {
     const box = document.querySelector("#message-scroller") as HTMLElement;
-    const w = window as unknown as {__ob: {footerFrames: Set<number>; scrolls: number}};
+    const w = window as unknown as {__ob: {footerFrames: number[]; scrolls: number}};
     let frame = 0, last = box.scrollTop;
-    w.__ob = {footerFrames: new Set(), scrolls: 0};
+    w.__ob = {footerFrames: [], scrolls: 0};
     const tick = () => { frame++; requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
-    new MutationObserver(() => { w.__ob.footerFrames.add(frame); }).observe(box, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"]});
+    new MutationObserver(() => { w.__ob.footerFrames.push(frame); }).observe(box, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"]});
     box.addEventListener("scroll", () => { if (box.scrollTop !== last) { w.__ob.scrolls++; last = box.scrollTop; } });
   });
   await Promise.all(ids.map(id => request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [p5Receipt("mem_codex", at)]}})));
   for (const id of ids) await expect(receiptsTrigger(row(page, id)), `${id} footer shows Seen`).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who", {timeout: 10_000});
   await page.waitForTimeout(1000);
 
-  const seen = await page.evaluate(() => (window as unknown as {__ob: {footerFrames: Set<number>; scrolls: number}}).__ob);
+  const seen = await page.evaluate(() => (window as unknown as {__ob: {footerFrames: number[]; scrolls: number}}).__ob);
   expect(new Set(reads).size, "one read per distinct shown message (R-36b)").toBe(COUNT);
   expect(reads.length, "no message is read twice").toBe(COUNT);
-  expect(seen.footerFrames.size, "all twenty footers changed in one page update (B-1)").toBe(1);
+  expect(new Set(seen.footerFrames).size, "all twenty footers changed in one page update (B-1)").toBe(1);
   expect(seen.scrolls, "the scroller moved at most once after the reads (MB-10)").toBeLessThanOrEqual(1);
 });
