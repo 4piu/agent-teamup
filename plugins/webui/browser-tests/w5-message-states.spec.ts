@@ -165,10 +165,17 @@ test("W5-T3e READSCROLL R-1: an expanded tall body counts when its top passes, w
   await seed(request, [message("msg_w5_tall", {content: {format: "text/plain", text: "Tall body line\n".repeat(160)}})]);
   const calls = seenRequests(page); await load(page);
   await row(page, "msg_w5_tall").getByRole("button", {name: "Show more", exact: true}).click();
-  await row(page, "msg_w5_tall").evaluate(element => {
-    const scroller = document.querySelector<HTMLElement>("#message-scroller")!;
-    scroller.scrollTop += element.querySelector("article")!.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-  });
+  // A reader at the latest bottom stays pinned there after the body grows, until a person's scroll (R-8's gesture rule).
+  // Place the row's top on the scroller's top edge with real wheel input, not a programmatic scrollTop the pin would undo.
+  const scroller = page.locator("#message-scroller"), box = (await scroller.boundingBox())!;
+  const metrics = () => scroller.evaluate(element => ({top: element.scrollTop, height: element.scrollHeight}));
+  await expect.poll(async () => { const before = await metrics(); await page.waitForTimeout(200); const after = await metrics(); return before.top === after.top && before.height === after.height; }).toBe(true);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -100000);
+  await expect.poll(async () => (await metrics()).top).toBe(0);
+  const offset = async () => (await row(page, "msg_w5_tall").locator("article").boundingBox())!.y - box.y;
+  await page.mouse.wheel(0, Math.round(await offset()));
+  await expect.poll(async () => Math.abs(await offset())).toBeLessThanOrEqual(1);
   expect((await row(page, "msg_w5_tall").boundingBox())!.height).toBeGreaterThan(page.viewportSize()!.height);
   await page.evaluate(() => {Object.defineProperty(document, "hasFocus", {configurable: true, value: () => true}); window.dispatchEvent(new Event("focus"));});
   await page.waitForTimeout(1200); expect(calls.flat()).not.toContain("msg_w5_tall");

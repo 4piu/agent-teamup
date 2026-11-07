@@ -1,4 +1,5 @@
 import {readMessageEnd, settleSeen} from "./seen-helpers";
+import {topAligned} from "./readscroll-fixture";
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
@@ -94,6 +95,7 @@ test("unread summary arriving after the latest page offers its captured older bo
   await expect(draft).toHaveValue("Keep this exact draft");
   expect(await page.locator(".composer-reply").textContent()).toBe(reply);
   expect(await page.locator(".recipient-chips").textContent()).toBe(recipients);
+  await readMessageEnd(page, row(page)); // R-1: unread_3 is Seen when its top passes, not by the jump itself.
   await settleSeen(page);
   await channels(page);
   await page.locator(".channel-button").filter({hasText: "# ops"}).click();
@@ -133,6 +135,8 @@ test("programmatic unread reveal records position before a post-focus ack and de
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await expect(article(page)).toBeInViewport();
   await readMessageEnd(page, row(page));
+  // R-1 also runs on a change to the window; the deferred native scroll is not the only trigger of the ack.
+  await page.evaluate(() => window.dispatchEvent(new Event("resize")));
   await expect.poll(() => ackReady).toBe(true);
   await expect.poll(() => page.evaluate(() => (window as unknown as {__nativeScrolls: number}).__nativeScrolls)).toBeGreaterThan(0);
   const initial = (await article(page).boundingBox())!;
@@ -241,6 +245,7 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await expect(article(page)).toBeFocused();
     await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
     await exactRows(1, 103, false);
+    await readMessageEnd(page, row(page)); // R-1: unread_3 is Seen when its top passes, not by the jump itself.
     await settleSeen(page);
     await channels(page);
     await page.locator(".channel-button").filter({hasText: "# ops"}).click();
@@ -324,7 +329,7 @@ test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repea
   expect(box.y).toBeGreaterThanOrEqual(viewport.y);
   expect(box.x + box.width).toBeLessThanOrEqual(viewport.x + viewport.width);
   expect(box.y + box.height).toBeLessThanOrEqual(viewport.y + viewport.height);
-  expect(Math.abs(box.y + box.height / 2 - viewport.y - viewport.height / 2)).toBeLessThanOrEqual(viewport.height * .25);
+  await topAligned(page, target); // R-6: the first unread sits at the top of the scroller, never centred.
   expect({targetReads, olderReads, newerReads}).toEqual({targetReads: 2, olderReads: 2, newerReads: 2});
   await expect(error).toHaveCount(0); await expect(retry).toHaveCount(0);
 });
