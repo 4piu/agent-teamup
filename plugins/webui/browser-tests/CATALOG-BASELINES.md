@@ -1,6 +1,8 @@
 # Catalog baseline mapping
 
-Changelog: 2026-11-07 — AT-298 READSCROLL retakes 44 dark references (30 desktop-1440, 14 phone-390) from the unchanged screenshot assertions at the composed head; see the AT-298 section at the end.
+Changelog: 2026-11-07 — AT-303 PAGEPOLISH retakes 20 dark references (11 desktop-1440, 9 phone-390) and removes the two `reaction-detail` keys (the dialog is gone); see the AT-303 section at the end.
+
+2026-11-07 — AT-298 READSCROLL retakes 44 dark references (30 desktop-1440, 14 phone-390) from the unchanged screenshot assertions at the composed head; see the AT-298 section at the end.
 
 2026-11-07 — AT-298: the phone `room-long-channel` precondition pins only the pointer (R-6 gives the first unread the reading focus).
 
@@ -127,3 +129,13 @@ What changed in every pair, and nothing else:
 Keys. Desktop-1440: composer-urgent, dialog-add-agent, dialog-add-existing, dialog-change-model, dialog-channel-details, dialog-dismiss-member, dialog-new-channel, dialog-remove-worker, emoji-picker, human-status-popover, member-card-historical, member-card-human-long, member-card-worker, member-menu, reaction-detail, room-eight-recipients, room-global, room-image-attachment, room-long-message, room-message-actions, room-receipts-popover, room-urgent-and-low, roster, search-results, settings-access, settings-attachments, settings-diagnostics, settings-general, settings-plugins, state-disconnected. Phone-390: composer-urgent, emoji-picker, reaction-detail, room-eight-recipients, room-for-you, room-global, room-image-attachment, room-long-message, room-message-actions, room-receipts-popover, room-reply-chain, room-urgent-and-low, search-results, state-disconnected.
 
 Not changed: `room-long-channel` (both viewports) still matches its reference. The phone case's precondition `.message-row:hover, .message-row:focus-within` count 0 became `.message-row:hover` count 0: R-6 gives the first unread the reading focus when the channel opens, so only the pointer can be pinned; the S-3 intent (no pointer over a message) is kept. Evidence: logs/readscroll/final/{catalog-run1.log,catalog-run1-results,sheets}.
+
+## AT-303 PAGEPOLISH (2026-11-07)
+
+Reference: page head 977a262e on tester tip 0bc3fa58, container route. The catalog gave 140 of 160 matching; the 20 below differ and are retaken from the stable actual of the unchanged screenshot assertion (a second run reproduced every difference pixel for pixel, except the picker, which changed with the E-5 fix). The two `reaction-detail` keys (desktop-1440, phone-390) are removed with the surface: R-1 replaced the dialog with a chip tooltip.
+
+| Dark key | Classification |
+|---|---|
+| 18 keys, 10 desktop-1440 and 8 phone-390: room-global, composer-urgent, roster, member-card-worker, member-card-historical, member-card-human-long, dialog-channel-details, dialog-archive-channel, dialog-delete-channel, state-disconnected (desktop); room-global, room-image-attachment, composer-urgent, search-results, dialog-channel-details, dialog-archive-channel, dialog-delete-channel, state-disconnected (phone) | **M-1:** a message row's highlight is inset 2 px (padding 6 to 4, margin 0 to 2). In these scenes the message list scrolls a row's own box to a fixed place, so every row's text sits exactly 2 px higher (measured on room-global desktop: best vertical match at -2 px, residual 0.99 grey levels; row pitch unchanged). The dialogs, cards and states differ only in that background. Alice, 14:03: this reading of M-1 is intended. |
+| desktop-1440 and phone-390 / emoji-picker | **Picker redesign (E-1..E-6, layout sheet):** search field with a magnifier, one row of icon categories, Recent with Clear all, nine titled sections, an empty 48 px footer. At the retake no emoji is drawn as a replacement box (E-5, the colour method); the earlier retake had one hex-digit box in row 2. |
+
