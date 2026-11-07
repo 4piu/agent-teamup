@@ -135,33 +135,42 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   expect(writes[0].key).toBe(writes[1].key); expect(writes[2].key).toBe(writes[3].key); expect(writes[0].key).not.toBe(writes[2].key);
   expect(ledger.messageAdmissions).toBe(0);
 
-  // Keyboard and touch both open the standard picker; the pinned six lead it.
+  // Keyboard and touch both open the standard picker: the nine titled sections, Recent (seeded) first.
   const add = message.getByRole("button", {name: "Add reaction", exact: true});
   if (testInfo.project.name === "phone") await messageAction(page, message, "Add reaction");
   else { await add.focus(); await page.keyboard.press("Enter"); }
-  let dialog = page.getByRole("dialog", {name: "Reactions", exact: true});
+  const dialog = page.getByRole("dialog", {name: "Reactions", exact: true});
   await expect(dialog).toBeVisible();
-  const firstSix = await dialog.locator(".emoji-grid button").evaluateAll((buttons) => buttons.slice(0, 6).map((button) => button.textContent));
-  expect(firstSix).toEqual(["👍", "✅", "👀", "❤️", "😂", "🎉"]);
+  await expect(dialog.getByRole("searchbox", {name: "Search emoji"})).toBeFocused();
+  await expect(dialog.getByRole("heading", {level: 3}).first()).toHaveText("RecentClear all");
   await capture("picker", dialog, ".reaction-popover");
-  await dialog.getByRole("button", {name: "More reactions", exact: true}).click(); // one 409, automatic page-one restart
-  await dialog.getByRole("button", {name: "More reactions", exact: true}).click();
-  await expect(dialog.getByRole("button", {name: "🎉 2", exact: true})).toBeVisible();
-  if (testInfo.project.name === "phone") await dialog.getByRole("button", {name: "Close", exact: true}).tap(); else await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   // Focus returns to what opened the picker: the Add reaction button, or the overflow button on touch.
   await expect(testInfo.project.name === "phone" ? message.getByRole("button", {name: "Message actions", exact: true}) : add).toBeFocused();
 
-  // Reactor paging restarts once after reactions_changed, then reaches all names.
-  const detailButton = message.getByRole("button", {name: "See who reacted 👍", exact: true});
-  if (testInfo.project.name === "phone") await detailButton.tap(); else { await detailButton.focus(); await page.keyboard.press("Enter"); }
-  dialog = page.getByRole("dialog", {name: "👍 reactions", exact: true});
-  await expect(dialog).toContainText("Ada");
-  await capture("detail", dialog, ".reaction-dialog");
-  await dialog.getByRole("button", {name: "More reactors", exact: true}).click(); // one 409, automatic restart
-  await dialog.getByRole("button", {name: "More reactors", exact: true}).click();
-  await expect(dialog.locator(".reactor-list")).toContainText("Dee (dismissed)");
-  if (testInfo.project.name === "phone") await dialog.getByRole("button", {name: "Close", exact: true}).tap(); else await page.keyboard.press("Escape");
+  // "+2 more" loads the remaining chips in place (one 409, automatic page-one restart) and opens nothing.
+  await message.getByRole("button", {name: "+2 more", exact: true}).click();
+  await expect(message.getByRole("button", {name: /^🎉, 2 reactions/})).toBeVisible();
+  await expect(message.getByRole("button", {name: /^😂, 1 reaction/})).toBeVisible();
+  await expect(message.getByRole("button", {name: /more$/})).toHaveCount(0);
+  await expect(page.getByRole("dialog", {name: "Reactions", exact: true})).toHaveCount(0);
+
+  // Who reacted is the chip's tooltip: reactor names and the emoji, never a raw member id.
+  const tip = page.locator(".tooltip-layer");
+  if (testInfo.project.name === "phone") {
+    // A tap toggles; a long press shows who (the finger stays down).
+    const at = (await chip(page).boundingBox())!, x = at.x + at.width / 2, y = at.y + at.height / 2, cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x, y}]});
+    await page.waitForTimeout(650);
+    await expect(tip).toHaveText(/ reacted with 👍$/);
+    await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+  } else { await page.mouse.move(1, 1); await chip(page).hover(); }
+  await expect(tip).toHaveText(/ reacted with 👍$/);
+  await expect(tip).not.toContainText("mem_");
+  await capture("detail", message, '[data-message-id="msg_reactions"]');
+  await expect(page.getByRole("dialog", {name: "👍 reactions", exact: true})).toHaveCount(0);
+  await message.getByRole("button", {name: "See who reacted 👍", exact: true}).count().then((n) => expect(n).toBe(0));
 
   // A held older reaction read may arrive last, but sequence 20 cannot replace 21.
   await request.post(`${mock}/test/reactions-hold-next-message`);
@@ -184,7 +193,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await expect.poll(() => refusedRemovals).toBe(1);
   await expect(message.getByRole("alert")).toContainText("Couldn't remove 👍");
 
-  // Archived channels expose detail, but no add/remove or retained Retry mutation.
+  // Archived channels expose no add/remove or retained Retry mutation.
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   snapshot.channels[0] = {...snapshot.channels[0], status: "archived", archived_at: "2026-10-15T01:00:00Z"};
   snapshot.through_sequence++;
@@ -197,7 +206,6 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
     await expect(page.getByRole("dialog", {name: "Message actions", exact: true}).getByRole("button")).toHaveText(["Reply", "Reply all", "Copy text"]);
     await page.keyboard.press("Escape");
   } else await expect(message.getByRole("button", {name: "Add reaction", exact: true})).toHaveCount(0);
-  await expect(message.getByRole("button", {name: "See who reacted 👍", exact: true})).toBeEnabled();
   await expect(message.getByRole("button", {name: "Retry", exact: true})).toBeDisabled();
   await capture("archived", message, '[data-message-id="msg_reactions"]');
 

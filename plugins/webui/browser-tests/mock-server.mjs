@@ -330,6 +330,8 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     const message = history.find((item) => item.id === message_id);
     if (!message) return json(response, {error: "unknown message"}, 404);
     message.reactions = reactions;
+    // A full row (no "+N more") is the whole list, so a later full read of the summaries agrees with the event.
+    if (!reactions.more_emoji && !reactions.next_cursor) message.all_reactions = structuredClone(reactions.items);
     snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
     const event = {sequence: snapshot.through_sequence, event_type: "message.reactions.updated", resource_type: "message", resource_id: message_id};
     for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);
