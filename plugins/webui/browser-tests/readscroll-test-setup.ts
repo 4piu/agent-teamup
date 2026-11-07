@@ -20,8 +20,9 @@ export async function seedLongDemo(request: APIRequestContext, total = 200, read
 export async function latestBeforeUnread(page: Page) {
   let release!: () => void;
   let latest = new Promise<void>(done => { release = done; });
+  let scrolled = false; // the person scrolls once per page load, before the first summary; later summary reads must not move the page
   page.on('framenavigated', frame => {
-    if (frame === page.mainFrame()) latest = new Promise<void>(done => { release = done; });
+    if (frame === page.mainFrame()) { scrolled = false; latest = new Promise<void>(done => { release = done; }); }
   });
   page.on('response', response => {
     const url = new URL(response.url());
@@ -31,7 +32,7 @@ export async function latestBeforeUnread(page: Page) {
   await page.route(url => url.pathname.endsWith('/api/v1/members/human_self/unread'), async route => {
     // AT-298 ruling: a late capture with no scroll since entering opens at the first unread; the bar is offered only when the
     // person scrolled first. This state is the bar's, so a real wheel scroll precedes the late summary.
-    try { await latest; await personScroll(page); } catch { /* the case ended */ } await route.continue().catch(() => undefined);
+    try { await latest; if (!scrolled) { scrolled = true; await personScroll(page); } } catch { /* the case ended */ } await route.continue().catch(() => undefined);
   });
 }
 

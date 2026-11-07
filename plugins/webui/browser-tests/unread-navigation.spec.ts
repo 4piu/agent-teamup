@@ -53,13 +53,14 @@ test.beforeEach(async ({page, request}) => {
   // existing navigation/retry oracles under that explicitly supported state.
   let releaseLatest!: () => void;
   let latest = new Promise<void>(done => {releaseLatest = done;});
-  page.on("framenavigated", frame => {if (frame === page.mainFrame()) latest = new Promise<void>(done => {releaseLatest = done;});});
+  let scrolled = false; // one person scroll per page load, before the first summary; later summary reads must not move the page
+  page.on("framenavigated", frame => {if (frame === page.mainFrame()) { scrolled = false; latest = new Promise<void>(done => {releaseLatest = done;}); }});
   page.on("response", response => {
     const url = new URL(response.url());
     if (messagesURL(url) && response.request().method() === "GET" && url.searchParams.get("limit") === "100" && !url.searchParams.has("after_sequence")) releaseLatest();
   });
   // AT-298 ruling: only a person's scroll before the late capture offers the bar (otherwise the channel opens at the first unread).
-  await page.route(unreadURL, async route => {try { await latest; await personScroll(page); } catch { /* the case ended */ } await route.continue().catch(() => undefined);});
+  await page.route(unreadURL, async route => {try { await latest; if (!scrolled) { scrolled = true; await personScroll(page); } } catch { /* the case ended */ } await route.continue().catch(() => undefined);});
   await openPaired(page);
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
   await expect(banner(page)).toBeVisible();
