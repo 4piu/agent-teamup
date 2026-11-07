@@ -673,7 +673,7 @@ button.danger:disabled { opacity: .6; }
 .attachment-item a { color: var(--primary); }
 button.attachment-name { min-height: 24px; border: 0; background: none; color: var(--primary); font: inherit; padding: 0; cursor: pointer; }
 .attachment-list-row .attachment-details { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5); min-width: 0; }
-.attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--background); padding-bottom: var(--space-1); }
+.attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--card); padding-bottom: var(--space-1); }
 .attachment-search { position: relative; display: block; margin: var(--space-1_5) 0 0; }
 .attachment-search .icon { position: absolute; left: var(--space-3); top: var(--space-2_5); width: var(--space-4); height: var(--space-4); color: var(--muted-foreground); pointer-events: none; }
 .attachment-search input { box-sizing: border-box; width: 100%; height: var(--space-10); padding: 0 var(--space-3) 0 var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); color: var(--foreground); }
