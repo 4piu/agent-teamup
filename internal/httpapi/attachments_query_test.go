@@ -14,7 +14,7 @@ func TestAttachmentListQueryFiltersBeforePaging(t *testing.T) {
 	names := []struct {
 		name string
 		size int
-	}{{"Report-A.txt", 5}, {"report-b.TXT", 30}, {"ÉCLAIR.png", 10}, {"notes.txt", 20}, {"report-c.txt", 7}}
+	}{{"Report-A.txt", 5}, {"report-b.TXT", 30}, {"ÉCLAIR.png", 10}, {"notes.txt", 20}, {"report-c.txt", 7}, {"ΣΟΦΟΣ.txt", 3}}
 	for index, item := range names {
 		r := sendFiles(f, f.operator, fmt.Sprintf("q-%d", index), "x", testFile{item.name, "", bytes.Repeat([]byte("x"), item.size)})
 		if r.Code != http.StatusCreated {
@@ -65,11 +65,18 @@ func TestAttachmentListQueryFiltersBeforePaging(t *testing.T) {
 	if _, value := list("order=newest&channel_id=" + f.channelID + "&q=notes"); value.TotalCount != 1 {
 		t.Fatalf("channel=%+v", value)
 	}
+	// Simple case folding, not lower-casing: final sigma matches capital sigma.
+	if _, value := list("order=newest&q=" + url.QueryEscape("σοφος")); value.TotalCount != 1 || value.Attachments[0].FileName != "ΣΟΦΟΣ.txt" {
+		t.Fatalf("sigma=%+v", value)
+	}
+	if code, _ := list("order=size&q=%ff"); code != http.StatusBadRequest {
+		t.Fatalf("invalid utf-8: %d", code)
+	}
 	// No match: an empty page with zero totals. Empty q means no filter.
 	if code, value := list("order=size&q=zzz"); code != http.StatusOK || len(value.Attachments) != 0 || value.TotalCount != 0 || value.TotalBytes != "0" || value.NextCursor != nil {
 		t.Fatalf("none=%d %+v", code, value)
 	}
-	if _, value := list("order=size&q="); value.TotalCount != 5 {
+	if _, value := list("order=size&q="); value.TotalCount != 6 {
 		t.Fatalf("empty q=%+v", value)
 	}
 	// A cursor is valid only with the q it was issued for.
