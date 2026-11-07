@@ -234,6 +234,8 @@ export function App({controller, browserAccess}: AppProps) {
   // R-6: until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
   const scrolledSinceEntry = useRef(false);
   const lateJump = useRef<string>(undefined);
+  // An open that targets a given message (For you, search, a reply quote, a notification) is the person's own navigation, not an entry at the first unread.
+  const explicitOpen = useRef(false);
   const entryReady = () => {
     const current = controller.current(), entry = current.unreadEntry;
     const pending = Boolean(entry && entry.channelID === current.selectedChannelID && !entry.reached);
@@ -244,7 +246,7 @@ export function App({controller, browserAccess}: AppProps) {
     [unreadByID, room.entryCaptured, room.unreadEntry?.id, room.unreadEntry?.reached]);
   const readCheck = useReadOnScroll({scroller: scroll.scrollerRef, active: !crossView && Boolean(snapshot?.caller.member_id), enabled: markReadOnScroll.enabled, ready: entryReady, channelID: selected?.id,
     reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: entryState});
-  useEffect(() => { scrolledSinceEntry.current = false; }, [selected?.id]);
+  useEffect(() => { scrolledSinceEntry.current = explicitOpen.current; explicitOpen.current = false; }, [selected?.id]);
   useEffect(() => {
     const element = scroll.scrollerRef.current;
     if (!element) return;
@@ -318,6 +320,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (unreadError && room.unreadEntry?.id !== unreadError.entry.id) setUnreadError(undefined);
   }, [room.unreadEntry, unreadError]);
   const openChannel = (channelID: string, retryInitialRead = false): Promise<void> => {
+    explicitOpen.current = false;
     // R-6: a channel with unread messages opens around its first unread, at the top; the capture is made first.
     if (!retryInitialRead && controller.current().selectedChannelID !== channelID) {
       controller.enterUnreadChannel(channelID);
@@ -328,6 +331,7 @@ export function App({controller, browserAccess}: AppProps) {
     return promise;
   };
   const jumpUnread = (channelID: string): Promise<void> => {
+    explicitOpen.current = false;
     controller.enterUnreadChannel(channelID);
     const entry = controller.current().unreadEntry;
     if (!entry || entry.channelID !== channelID) return Promise.resolve();
@@ -451,7 +455,8 @@ export function App({controller, browserAccess}: AppProps) {
     return shown;
   };
   const showMessage = async (messageID: string, request = ++messageNavigation.current, channelID?: string): Promise<boolean> => {
-    if (!await controller.openAround(messageID, {channelID, stillCurrent: () => request === messageNavigation.current})) return false;
+    explicitOpen.current = true; scrolledSinceEntry.current = true;
+    if (!await controller.openAround(messageID, {channelID, stillCurrent: () => request === messageNavigation.current})) { explicitOpen.current = false; return false; }
     if (request !== messageNavigation.current) return false;
     // The loaded page renders on a later frame under load: wait for the row
     // as long as the message is still in the loaded history.
