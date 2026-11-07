@@ -6,7 +6,6 @@ import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {expect, type Page} from "@playwright/test";
-import {pairFromTerminal} from "./auth-helpers";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -125,8 +124,20 @@ export class PolishRoom {
   }
 
   async pair(page: Page): Promise<void> {
-    await pairFromTerminal(page, this.launchURL, () => this.browserOutput);
-    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+    // The page may render after goto returns: wait for either the pairing box or the connected page before deciding.
+    await page.goto(this.launchURL);
+    const code = page.getByRole("textbox", {name: "Enter code", exact: true});
+    const connection = page.locator(".connection");
+    await code.or(connection).first().waitFor({timeout: 20_000});
+    if (await code.isVisible()) {
+      const codes = [...this.browserOutput.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];
+      if (!codes.length) throw new Error("The Web UI launcher did not print a pairing code.");
+      await code.fill(codes.at(-1)![1]);
+      await page.getByRole("button", {name: "Pair browser", exact: true}).click();
+      await page.getByRole("textbox", {name: "Browser name", exact: true}).fill("Disposable browser");
+      await page.getByRole("button", {name: "Save and continue", exact: true}).click();
+    }
+    await expect(connection).toHaveAttribute("data-state", "connected");
   }
 }
 
