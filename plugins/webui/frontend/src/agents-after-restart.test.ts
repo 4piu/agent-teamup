@@ -70,7 +70,7 @@ describe("save failures (S-3)", () => {
     const store = new AgentsAfterRestartStore(transport([policy("on"), {}, new HTTPError(500, {})]));
     await store.load(); await store.save("off");
     expect(store.current()).toMatchObject({value: "off", saving: false});
-    expect(text(store)).toContain("Saved, but couldn't read it back");
+    expect(store.current()).not.toHaveProperty("notice");
     expect(text(store)).not.toContain("Couldn't save");
   });
   it("any other failure shows the error text", async () => {

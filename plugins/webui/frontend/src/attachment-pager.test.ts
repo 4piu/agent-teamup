@@ -102,4 +102,18 @@ describe("attachment paging (A-1 to A-3)", () => {
     expect(pager.state.index).toBe(1);
     expect(pageRange(pager.state)).toBe("51–100 of 120");
   });
+  it("applies a change made during a Next read once the read settles", async () => {
+    const world = room();
+    const pager = new AttachmentPager(async (request) => {
+      const page = await world.fetch(request);
+      if (request.cursor) world.remove(121);
+      return page;
+    }, () => undefined);
+    await pager.open();
+    const next = pager.next();
+    await pager.refresh();
+    await next;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pager.state.page!.total_count).toBe(121);
+  });
 });

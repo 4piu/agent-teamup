@@ -64,9 +64,9 @@ export class AgentsAfterRestartStore {
       this.set({...before, saving: false, notice: {tone: "error", text: `Couldn't save: ${first}`}});
       return;
     }
-    // The save worked; a failed read-back is not a failed save.
+    // The save worked: the select shows the choice. A failed read-back only leaves the old revision, which the next save's 409 reconciles.
     try { this.set({kind: "value", ...(await this.read()), saving: false}); }
-    catch (reread) { this.set({...before, value: choice, saving: false, notice: {tone: "error", text: `Saved, but couldn't read it back: ${failureText(reread)}`}}); }
+    catch { this.set({...before, value: choice, saving: false}); }
   }
 }
 
