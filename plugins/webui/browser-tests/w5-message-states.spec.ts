@@ -350,6 +350,33 @@ for (const leave of [false, true]) test(`W5-T10 W5-10: late inbox ${leave ? "can
   expect(calls.flat()).not.toContain(target.id);
 });
 
+// Ruling 2 (AT-298): when the person scrolled before the capture arrived, the bar is offered instead of opening there. Nothing is Seen
+// until the capture; reading then resumes (R-1), so the row the person scrolled past may be read afterwards.
+test("W5-T10 W5-10: a person's scroll before the late capture offers the bar and reads nothing before the capture", async ({page, request}) => {
+  const target = message("msg_w5_late_unread", {accepted_sequence: 160});
+  await seed(request, [target, ...Array.from({length: 39}, (_, i) => message(`msg_w5_late_space_${i}`, {
+    accepted_sequence: 161 + i, read_state: [receipt("human_self", at)],
+  }))]);
+  const calls = seenRequests(page);
+  let first = true, answered = false, seenBeforeCapture = -1;
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/unread"), async route => {
+    if (!first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    seenBeforeCapture = calls.flat().length;
+    await route.fulfill({response}); answered = true;
+  });
+  await load(page);
+  await expect(row(page, target.id)).toHaveCount(1);
+  const scroller = page.locator("#message-scroller"), box = (await scroller.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => answered, {timeout: 5000}).toBe(true);
+  await expect(page.getByRole("button", {name: "Jump to first unread: 1 unread message", exact: true})).toBeVisible();
+  expect(seenBeforeCapture).toBe(0);
+});
+
 for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-again", "d-real-outage"] as const)
   test(`W5-T11 W5-11: ${arm} automatically resends only unsaved read marks`, async ({page, request}) => {
     const id = `msg_w5_resend_${arm}`;
