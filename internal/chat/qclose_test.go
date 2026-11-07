@@ -55,7 +55,7 @@ func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 			if _, err := room.repo.WithdrawQuestionBatch(room.ctx, agentActor, withdrawn, "withdraw"); err != nil {
 				t.Fatal(err)
 			}
-			unrelated := ask(ActorFromSession(other.Issued.Session), room.boot.Human.ID, "unrelated", true)
+			unrelated := ask(room.actor, other.Member.ID, "unrelated", true)
 			unchanged := map[string]*QuestionBatchState{}
 			for _, id := range []string{answered, withdrawn, unrelated} {
 				unchanged[id] = get(id).QuestionBatch
@@ -102,6 +102,7 @@ func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 					t.Errorf("unaffected batch %s changed: before=%+v after=%+v", id, before, after)
 				}
 			}
+			assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM message_receipts WHERE message_id=? AND open_reply_by_us IS NOT NULL`, 1, unrelated)
 			var eventCount int
 			if err := room.store.DB().QueryRow(`SELECT count(*) FROM durable_events`).Scan(&eventCount); err != nil {
 				t.Fatal(err)
@@ -111,6 +112,35 @@ func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 				t.Fatalf("replay %s = %v", route, err)
 			}
 			assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events`, eventCount)
+		})
+	}
+}
+
+func TestCutoffLeavesDeletingChannelQuestionsToDeletion(t *testing.T) {
+	for _, phase := range []string{"fenced", "committed"} {
+		t.Run(phase, func(t *testing.T) {
+			room := newQARoom(t)
+			channel, err := room.repo.CreateChannel(room.ctx, room.actor, "deleting", "deleting", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := basicMessageRequest(room.roomFixture, "deleting-question", []string{room.boot.Human.ID})
+			request.ChannelID = channel.ID
+			request.QuestionBatch = sampleBatch(room.boot.Human.ID)
+			sent, err := room.repo.SendMessage(room.ctx, room.askerActor, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phase == "fenced" {
+				room.repo.deletingChannels[channel.ID] = struct{}{}
+			} else if _, err := room.store.DB().Exec(`INSERT INTO channel_deletions(channel_id, started_at_us) VALUES(?,?)`, channel.ID, room.clock.Now().UnixMicro()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := room.repo.DismissMember(room.ctx, room.actor, dismissRequest(room.asker.Member, "cutoff", false)); err != nil {
+				t.Fatal(err)
+			}
+			assertString(t, room.store.DB(), `SELECT state FROM question_batches WHERE message_id=?`, QuestionBatchOpen, sent.Message.ID)
+			assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE event_type='message.question_batch.updated'`, 0)
 		})
 	}
 }

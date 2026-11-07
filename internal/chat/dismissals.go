@@ -348,6 +348,48 @@ WHERE member_id = ?`, member.ID); err != nil {
 	if err := r.faultAfterCutoffStep("deliveries"); err != nil {
 		return DismissalOutcome{}, nil, err
 	}
+	// A final departure closes questions on either side. A deleting channel
+	// owns its remaining batches and events until its purge completes.
+	rows, err := tx.QueryContext(ctx, `SELECT q.message_id, m.channel_id
+FROM question_batches q JOIN messages m ON m.message_id = q.message_id
+WHERE q.state = 'open' AND (m.sender_member_id = ? OR q.answerer_member_id = ?)
+AND NOT EXISTS (SELECT 1 FROM channel_deletions cd WHERE cd.channel_id = m.channel_id)
+ORDER BY q.created_sequence`, member.ID, member.ID)
+	if err != nil {
+		return DismissalOutcome{}, nil, fmt.Errorf("read cutoff questions: %w", err)
+	}
+	var questionIDs []string
+	for rows.Next() {
+		var messageID, channelID string
+		if err := rows.Scan(&messageID, &channelID); err != nil {
+			rows.Close()
+			return DismissalOutcome{}, nil, fmt.Errorf("scan cutoff question: %w", err)
+		}
+		if _, deleting := r.deletingChannels[channelID]; !deleting {
+			questionIDs = append(questionIDs, messageID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return DismissalOutcome{}, nil, fmt.Errorf("read cutoff questions: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return DismissalOutcome{}, nil, fmt.Errorf("close cutoff questions: %w", err)
+	}
+	for _, messageID := range questionIDs {
+		sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil)
+		if err != nil {
+			return DismissalOutcome{}, nil, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE question_batches SET state = 'withdrawn',
+closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id = ? AND state = 'open'`,
+			sequence, member.ID, now, messageID); err != nil {
+			return DismissalOutcome{}, nil, fmt.Errorf("withdraw cutoff question: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE message_receipts SET open_reply_by_us = NULL WHERE message_id = ?`, messageID); err != nil {
+			return DismissalOutcome{}, nil, fmt.Errorf("close cutoff question deadlines: %w", err)
+		}
+	}
 	dismissed, err := getMemberTx(ctx, tx, member.ID, "")
 	if err != nil {
 		return DismissalOutcome{}, nil, err
