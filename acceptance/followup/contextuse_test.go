@@ -27,6 +27,7 @@ package followup
 // Run: go test -tags 'acceptance p62a' -count=1 -timeout 60m -run '^TestContextuse' -v ./acceptance/followup
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -250,15 +251,56 @@ func TestContextuseA3Codex(t *testing.T) {
 
 // ---- OpenCode ---------------------------------------------------------------
 
-// A-3, OpenCode (C-3, C-5, C-6): used 1234 (the provider's input_tokens) of the
-// model's 200000 limit.context after the setup turn, and again after a restart.
+// ocSessionTokens is the OpenCode app's own record of the worker's newest
+// assistant message (one model call): its input tokens, read from the app's
+// database in the fixture's data folder. The session's own tokens column is a
+// cumulative figure and is not the call's.
+func ocSessionTokens(t *testing.T, r *hostfixOC) int64 {
+	t.Helper()
+	data := ""
+	for _, kv := range r.f.env {
+		if v, ok := strings.CutPrefix(kv, "XDG_DATA_HOME="); ok {
+			data = v
+		}
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(data, "opencode", "opencode.db")+"?mode=ro&_pragma=busy_timeout(3000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var data0 string
+	if err := db.QueryRow("SELECT data FROM session_message WHERE type = 'assistant' ORDER BY seq DESC LIMIT 1").Scan(&data0); err != nil {
+		return 0
+	}
+	var message struct {
+		Tokens struct {
+			Input int64 `json:"input"`
+		} `json:"tokens"`
+	}
+	_ = json.Unmarshal([]byte(data0), &message)
+	return message.Tokens.Input
+}
+
+// A-3, OpenCode (C-3, C-5, C-6): the create makes no model call, so the worker
+// takes one message. After that turn the value is the provider's 1234 input
+// tokens (the app's own assistant message says the same) of the model's 200000
+// limit.context, and it is there again after a restart, before any turn.
 func TestContextuseA3OpenCode(t *testing.T) {
 	hostfixOCInput = "1234"
 	defer func() { hostfixOCInput = "1" }()
 	r := hostfixOpenCodeRoom(t)
 	m := r.create("ctx-opencode")
+	if v, ok := r.contextOf(m); ok {
+		t.Fatalf("fixture precondition: no context before the first turn, got %s", v)
+	}
+	r.say(m, "(CTXUSE-OC) one turn")
+	r.f.waitFor(90*time.Second, func() bool { return ocSessionTokens(t, r) > 0 }, "the app records the turn's assistant message")
+	if got := ocSessionTokens(t, r); got != 1234 {
+		t.Fatalf("CONTEXTUSE_SETUP_FAILURE: the app's own assistant message says %d input tokens, the loopback provider reported 1234", got)
+	}
 	want := ctxValue{Used: 1234, Window: ptr(200000)}
-	r.waitContext(t, m, want, 30*time.Second, "C-3 after the setup turn")
+	r.waitContext(t, m, want, 30*time.Second, "C-3 after the turn")
+	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-opencode", want, "after the turn")
 
 	r.restartHost(t, m)
