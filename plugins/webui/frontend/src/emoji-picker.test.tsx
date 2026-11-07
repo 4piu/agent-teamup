@@ -93,27 +93,28 @@ describe("search (E-4)", () => {
 });
 
 describe("the drawable check (E-5)", () => {
-  // A stand-in surface: every code point is one em wide and drawn, except the ones named blank or replacement.
-  const missing = new Uint8ClampedArray([9, 9, 9, 9]);
+  // A stand-in surface: every code point is one em wide and drawn in its own colours, except the ones named blank, or a replacement
+  // box (drawn in the fill colour, each with its own digits).
+  const boxPixels = new Uint8ClampedArray([255, 0, 255, 255, 255, 0, 255, 120]);
   const surface = (blank: string[], box: string[]): Surface => ({
     width: (text) => Array.from(text).length,
-    pixels: (text) => blank.includes(text) ? new Uint8ClampedArray(4) : box.includes(text) ? missing : new Uint8ClampedArray([1, 2, 3, 255]),
+    pixels: (text) => blank.includes(text) ? new Uint8ClampedArray(4) : box.includes(text) ? boxPixels : new Uint8ClampedArray([1, 2, 3, 255]),
   });
   it("drops a blank, a replacement box and a sequence that fell apart", () => {
     const s = surface(["\u{1fae8}"], ["\u{1faf8}"]);
-    expect(drawsAsOne("😀", s, missing)).toBe(true);
-    expect(drawsAsOne("\u{1fae8}", s, missing)).toBe(false);
-    expect(drawsAsOne("\u{1faf8}", s, missing)).toBe(false);
-    expect(drawsAsOne("👩‍🚀", s, missing)).toBe(false);
-    expect(drawsAsOne("❤️", s, missing)).toBe(true);
+    expect(drawsAsOne("😀", s)).toBe(true);
+    expect(drawsAsOne("\u{1fae8}", s)).toBe(false);
+    expect(drawsAsOne("\u{1faf8}", s)).toBe(false);
+    expect(drawsAsOne("👩‍🚀", s)).toBe(false);
+    expect(drawsAsOne("❤️", s)).toBe(true);
   });
   it("a sequence drawn as one picture is kept", () => {
     const joined: Surface = {width: (text) => (text.includes("‍") ? 1 : Array.from(text).length), pixels: () => new Uint8ClampedArray([1, 2, 3, 255])};
-    expect(drawsAsOne("👩‍🚀", joined, missing)).toBe(true);
+    expect(drawsAsOne("👩‍🚀", joined)).toBe(true);
   });
   it("checks section by section in slices and counts the leading sections ready", () => {
     let clock = 0;
-    const checker = new DrawableChecker(surface([], ["\u{10FFFF}"]), () => (clock += 1), () => undefined);
+    const checker = new DrawableChecker(surface([], []), () => (clock += 1), () => undefined);
     expect(checker.ready).toBe(0);
     expect(checker.step(50)).toBe(true);
     expect(checker.ready).toBeLessThan(8);

@@ -4,8 +4,21 @@ import {baseEmoji, sectionName, sectionNames} from "./emoji-sections";
 /** What the check needs from a drawing surface; the page supplies a canvas, tests supply a stand-in. */
 export interface Surface {
   width(text: string): number;
-  /** The drawn text as pixels, or all-zero when nothing is drawn. */
+  /** The text drawn in `fillColor` as RGBA pixels, or all-zero when nothing is drawn. */
   pixels(text: string): Uint8ClampedArray;
+}
+
+/**
+ * The colour text is drawn in for the check: a colour emoji brings its own colours, while a replacement box (with its hex digits) or
+ * a text glyph is drawn in the fill colour.
+ */
+export const fillColor = "#ff00ff";
+const fill = [255, 0, 255];
+const nearFill = (data: Uint8ClampedArray, at: number) => Math.abs(data[at] - fill[0]) < 24 && data[at + 1] < 24 && Math.abs(data[at + 2] - fill[2]) < 24;
+/** True when something is drawn and at least one drawn pixel is not the fill colour. */
+function drawnInOwnColours(data: Uint8ClampedArray): boolean {
+  for (let at = 0; at < data.length; at += 4) if (data[at + 3] > 0 && !nearFill(data, at)) return true;
+  return false;
 }
 
 const joiners = new Set([0x200d, 0xfe0f, 0x20e3]);
@@ -13,11 +26,12 @@ const isTag = (code: number) => code >= 0xe0020 && code <= 0xe007f;
 /** Two or more parts wider than this many times the first part have fallen apart into separate pictures. */
 const splitRatio = 1.5;
 
-/** Whether `surface` draws `emoji` as one picture: not blank, not the replacement box, and a joined sequence not split. */
-export function drawsAsOne(emoji: string, surface: Surface, missing: Uint8ClampedArray): boolean {
-  const drawn = surface.pixels(emoji);
-  if (!drawn.some((byte) => byte !== 0)) return false;
-  if (drawn.length === missing.length && drawn.every((byte, index) => byte === missing[index])) return false;
+/**
+ * Whether `surface` draws `emoji` as one picture: not blank, not a replacement box (drawn in the fill colour, whatever digits it
+ * shows), and a joined sequence not split.
+ */
+export function drawsAsOne(emoji: string, surface: Surface): boolean {
+  if (!drawnInOwnColours(surface.pixels(emoji))) return false;
   const parts = Array.from(emoji).filter((part) => { const code = part.codePointAt(0)!; return !joiners.has(code) && !isTag(code); });
   if (parts.length < 2) return true;
   const first = surface.width(parts[0]);
@@ -33,6 +47,7 @@ export function canvasSurface(): Surface | undefined {
   const context = canvas.getContext("2d", {willReadFrequently: true});
   if (!context) return undefined;
   context.font = "28px sans-serif";
+  context.fillStyle = fillColor;
   context.textBaseline = "top";
   return {
     width: (text) => context.measureText(text).width,
@@ -46,7 +61,6 @@ export function canvasSurface(): Surface | undefined {
  */
 export class DrawableChecker {
   private readonly known = new Map<string, boolean>();
-  private readonly missing: Uint8ClampedArray;
   private readonly queue: {name: string; emoji: string[]}[];
   private index = 0;
   private started = false;
@@ -55,7 +69,6 @@ export class DrawableChecker {
   version = 0;
   constructor(private readonly surface: Surface | undefined, private readonly now: () => number = () => performance.now(),
     private readonly schedule: (run: () => void) => void = (run) => void setTimeout(run, 0)) {
-    this.missing = surface?.pixels("\u{10FFFF}") ?? new Uint8ClampedArray();
     this.queue = sectionNames.map((name) => ({name, emoji: emojiSections.filter(([group]) => sectionName(group) === name).flatMap(([, items]) => items.map(([emoji]) => emoji)).filter(baseEmoji)}));
     if (!surface) this.ready = this.queue.length;
   }
@@ -63,7 +76,7 @@ export class DrawableChecker {
   drawable = (emoji: string): boolean => {
     if (!this.surface) return true;
     let value = this.known.get(emoji);
-    if (value === undefined) { value = drawsAsOne(emoji, this.surface, this.missing); this.known.set(emoji, value); }
+    if (value === undefined) { value = drawsAsOne(emoji, this.surface); this.known.set(emoji, value); }
     return value;
   };
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => void this.listeners.delete(listener); };
