@@ -407,7 +407,11 @@ export class RoomController {
   async openAround(messageID: string, options: {channelID?: string; stillCurrent?: () => boolean} = {}): Promise<boolean> {
     const current = options.stillCurrent ?? (() => true);
     const sameChannel = options.channelID === undefined || options.channelID === this.state.selectedChannelID;
-    if (sameChannel && this.state.messages.some(message => message.id === messageID)) return true;
+    if (sameChannel && this.state.messages.some(message => message.id === messageID)) {
+      // Back from a personal view, the target is already in the window: the channel's unread entry is still captured (R-6).
+      if (this.state.selectedChannelID) this.enterUnreadChannel(this.state.selectedChannelID);
+      return true;
+    }
     const request = this.channelRequest;
     const moved = () => this.stopped || request !== this.channelRequest || !current();
     const target = await this.message(messageID);
@@ -419,7 +423,7 @@ export class RoomController {
     const {older, later} = await this.readAround(channel, sequence);
     if (moved()) return false;
     this.acceptAroundHead(channel, sequence, later, headBeforeRead);
-    if (this.state.selectedChannelID !== channel) this.enterUnreadChannel(channel);
+    this.enterUnreadChannel(channel);
     this.channelRequest++;
     this.following = false;
     this.pagingError = undefined; this.pagingErrorDismissed = false;
