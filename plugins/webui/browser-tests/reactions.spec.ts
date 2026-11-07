@@ -211,8 +211,10 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   } else {
     await page.mouse.move(1, 1); await chip(page).hover();
     await expect(tip, "archived: hover says who reacted").toHaveText(/ reacted with 👍$/);
-    await page.mouse.move(1, 1); await page.keyboard.press("Shift");
-    await chip(page).focus();
+    await page.mouse.move(1, 1);
+    // A real keyboard path: from the composer, Shift+Tab back to the chip (a script focus is not :focus-visible).
+    await page.getByRole("textbox", {name: "Message", exact: true}).focus();
+    for (let step = 0; step < 80 && !(await chip(page).evaluate(element => element === document.activeElement)); step++) await page.keyboard.press("Shift+Tab");
     await expect(chip(page), "archived: the chip takes keyboard focus").toBeFocused();
     await expect(tip, "archived: keyboard focus says who reacted").toHaveText(/ reacted with 👍$/);
   }
