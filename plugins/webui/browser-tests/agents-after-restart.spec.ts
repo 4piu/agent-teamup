@@ -57,7 +57,7 @@ test("a save refused as edited elsewhere reloads the configuration and says so",
  await expect(select).toHaveValue("off");await expect(select).toBeEnabled();
 });
 
-for(const [status,text] of [["422","Couldn't save: plugins/teamup.session-manager.json: restart_policy: not allowed"],["500","Couldn't save: "]] as const){
+for(const [status,text] of [["422","Couldn't save: plugins/teamup.session-manager.json: restart_policy: not allowed"],["500","Couldn't save: fixture save failure"]] as const){
  test(`a restart save refused with ${status} keeps the previous value and says Couldn't save`,async({page,request})=>{
   const panel=await settings(page);const select=restartSelect(panel);
   await request.post(`${mock}/test/at12`,{data:{setting:{save:status}}});

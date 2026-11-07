@@ -200,6 +200,22 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await request.post(`${mock}/test/snapshot`, {data: snapshot});
   await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:snapshot.channels[0].id}});
   await expect(chip(page)).toBeDisabled();
+  // E-7 makes only adding and removing read-only: who reacted (R-1) stays on an archived message.
+  if (testInfo.project.name === "phone") {
+    const at = (await chip(page).boundingBox())!, cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x: at.x + at.width / 2, y: at.y + at.height / 2}]});
+    await page.waitForTimeout(650);
+    await expect(tip).toHaveText(/ reacted with 👍$/);
+    await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
+    await page.getByRole("textbox", {name: "Message", exact: true}).tap();
+  } else {
+    await page.mouse.move(1, 1); await chip(page).hover();
+    await expect(tip, "archived: hover says who reacted").toHaveText(/ reacted with 👍$/);
+    await page.mouse.move(1, 1); await page.keyboard.press("Shift");
+    await chip(page).focus();
+    await expect(chip(page), "archived: the chip takes keyboard focus").toBeFocused();
+    await expect(tip, "archived: keyboard focus says who reacted").toHaveText(/ reacted with 👍$/);
+  }
   if (await touchDevice(page)) {
     // On touch the archived message's sheet offers no Add reaction.
     await message.getByRole("button", {name: "Message actions", exact: true}).click();

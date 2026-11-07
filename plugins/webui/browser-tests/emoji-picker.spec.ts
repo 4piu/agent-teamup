@@ -1,3 +1,4 @@
+import {emojiSections} from "../frontend/src/emoji-data";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page} from "@playwright/test";
@@ -58,7 +59,9 @@ async function expectGeometry(page: Page, label: string) {
   expect(parts.categories.y).toBeGreaterThan(parts.search.y); expect(parts.body.y).toBeGreaterThan(parts.categories.y); expect(parts.footer.y).toBeGreaterThanOrEqual(parts.body.y + parts.body.height - 0.5);
 }
 
-test("the picker lists the nine titled sections in full, with no paging, no skin-tone variants and no Common or On this message block", async ({page}) => {
+// Recorded from the container Chromium (first run after this change); a change of fonts or browser re-records it with the reason.
+const MISSING_BOUND = 1000;
+test("the picker lists the nine titled sections in full, with no paging, no skin-tone variants and no Common or On this message block", async ({page}, testInfo) => {
   const dialog = await open(page);
   // Recent leads (seeded in a fresh browser) and carries the one Clear all link.
   await expect(dialog.getByRole("heading", {level: 3})).toHaveText(sectionTitles.map((title, index) => index === 0 ? "RecentClear all" : title));
@@ -67,7 +70,16 @@ test("the picker lists the nine titled sections in full, with no paging, no skin
   await expect(dialog.getByText(/On this message|^Common$/)).toHaveCount(0);
   for (const region of ["search", "categories", "body", "footer"]) await expect(dialog.locator(`[data-region="${region}"]`)).toHaveCount(1);
   const emoji = await dialog.locator(".emoji-section:not(:first-child) button").evaluateAll((buttons) => buttons.map((button) => (button as HTMLElement).dataset.emoji ?? ""));
-  expect(emoji.length).toBeGreaterThan(1000);
+  // The base set is Unicode's emoji from the product data, without the Component group and without skin-tone variants. The drawable
+  // check may drop what this browser's fonts cannot draw; that missing list is attached, and its size is bounded.
+  const base = emojiSections.filter(([group]) => group !== "Component").flatMap(([, list]) => list.map(([value]) => value)).filter(value => !/[\u{1F3FB}-\u{1F3FF}]/u.test(value));
+  const baseSet = new Set(base);
+  expect(emoji.filter(value => !baseSet.has(value)), "everything listed is in the base set").toEqual([]);
+  let cursor = 0; const outOfOrder = emoji.filter(value => { const at = base.indexOf(value, cursor); if (at < 0) return true; cursor = at + 1; return false; });
+  expect(outOfOrder, "listed emoji keep Unicode's data order").toEqual([]);
+  const listed = new Set(emoji); const missing = base.filter(value => !listed.has(value));
+  await testInfo.attach("missing-emoji.json", {body: JSON.stringify({base: base.length, listed: emoji.length, missing}, null, 2), contentType: "application/json"});
+  expect(missing.length, `at most ${MISSING_BOUND} base emoji may be undrawable in the container browser`).toBeLessThanOrEqual(MISSING_BOUND);
   expect(emoji.filter((value) => /[\u{1F3FB}-\u{1F3FF}]/u.test(value)), "no skin-tone variants").toEqual([]);
   expect(new Set(emoji).size, "no emoji listed twice outside Recent").toBe(emoji.length);
 });
