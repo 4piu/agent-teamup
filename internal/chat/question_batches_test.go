@@ -352,14 +352,16 @@ func TestQuestionBatchDismissals(t *testing.T) {
 			t.Fatal(err)
 		}
 		result, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "submit-dismissed", completeAnswers())
-		if err != nil || result.ReplyStatus != ReplyAskerUnavailable || result.ReplyMessageID != "" || result.State != QuestionBatchAnswered {
+		var closed *QuestionBatchClosedError
+		if !errors.As(err, &closed) || closed.State != QuestionBatchWithdrawn {
 			t.Fatalf("submit to a dismissed asker = %+v, %v", result, err)
 		}
 		assertCount(t, room.store.DB(), "SELECT count(*) FROM messages WHERE reply_to_message_id = '"+id+"'", 0)
 		replay, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "submit-dismissed", completeAnswers())
-		if err != nil || replay.ReplyStatus != ReplyAskerUnavailable || !replay.Replayed {
+		if !errors.As(err, &closed) || closed.State != QuestionBatchWithdrawn {
 			t.Fatalf("replay = %+v, %v", replay, err)
 		}
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM question_batch_requests", 0)
 	})
 	t.Run("dismissed answerer", func(t *testing.T) {
 		room := newQARoom(t)
@@ -373,10 +375,11 @@ func TestQuestionBatchDismissals(t *testing.T) {
 		if _, err := room.repo.SubmitQuestionBatch(room.ctx, ActorFromSession(answerer.Issued.Session), id, "dismissed-submit", completeAnswers()); err == nil {
 			t.Fatal("a dismissed answerer submitted")
 		}
-		if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchOpen {
+		if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchWithdrawn {
 			t.Fatalf("batch = %+v", message.QuestionBatch)
 		}
-		if withdrawn, err := room.repo.WithdrawQuestionBatch(room.ctx, room.actor, id, "withdraw-for-dismissed"); err != nil || withdrawn.State != QuestionBatchWithdrawn {
+		var closed *QuestionBatchClosedError
+		if withdrawn, err := room.repo.WithdrawQuestionBatch(room.ctx, room.actor, id, "withdraw-for-dismissed"); !errors.As(err, &closed) || closed.State != QuestionBatchWithdrawn {
 			t.Fatalf("asker withdraw = %+v, %v", withdrawn, err)
 		}
 	})
@@ -444,10 +447,18 @@ func TestQuestionBatchSizing(t *testing.T) {
 			answers[0].Text = strings.Repeat("y", 900)
 			room.repo.settings.UpdateForTest(func(s *settings.Settings) { s.MaxMessageBytes = 800 })
 			var limit *ErrMessageTooLarge
-			if _, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "big", answers); !errors.As(err, &limit) {
+			_, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, id, "big", answers)
+			wantState := QuestionBatchOpen
+			if dismissed {
+				wantState = QuestionBatchWithdrawn
+				var closed *QuestionBatchClosedError
+				if !errors.As(err, &closed) || closed.State != wantState {
+					t.Fatalf("oversized submit after cutoff = %v", err)
+				}
+			} else if !errors.As(err, &limit) {
 				t.Fatalf("submit = %v", err)
 			}
-			if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != QuestionBatchOpen {
+			if message, _ := room.repo.GetMessageFor(room.ctx, EventViewer{}, id); message.QuestionBatch.State != wantState {
 				t.Fatalf("rolled back batch = %+v", message.QuestionBatch)
 			}
 			assertCount(t, room.store.DB(), "SELECT count(*) FROM question_batch_requests", 0)

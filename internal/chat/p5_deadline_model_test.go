@@ -38,6 +38,7 @@ func TestP5DeadlineModel(t *testing.T) {
 			req := basicMessageRequest(room, "model-request", ids)
 			req.ReplyWithinMS = &within
 			withdrawn := seed%6 == 0
+			closedByCutoff := false
 			if withdrawn {
 				req.QuestionBatch = sampleBatch(ids[0])
 			} else {
@@ -92,6 +93,9 @@ func TestP5DeadlineModel(t *testing.T) {
 						t.Fatal(err)
 					}
 					canReply[id] = false
+					if withdrawn && id == ids[0] {
+						closedByCutoff = true
+					}
 				}
 				if state[id] == "" && !withdrawn {
 					if offline || paused || removed {
@@ -103,7 +107,13 @@ func TestP5DeadlineModel(t *testing.T) {
 				}
 			}
 			if withdrawn {
-				if _, err := room.repo.WithdrawQuestionBatch(room.ctx, ActorFromSession(sender.Issued.Session), sent.Message.ID, "withdraw"); err != nil {
+				_, err := room.repo.WithdrawQuestionBatch(room.ctx, ActorFromSession(sender.Issued.Session), sent.Message.ID, "withdraw")
+				if closedByCutoff {
+					var closed *QuestionBatchClosedError
+					if !errors.As(err, &closed) || closed.State != QuestionBatchWithdrawn {
+						t.Fatalf("withdraw after cutoff = %v", err)
+					}
+				} else if err != nil {
 					t.Fatal(err)
 				}
 			}
