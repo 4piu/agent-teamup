@@ -49,7 +49,7 @@ import {Badge, Button, Input, Menu, NoticeStack, OverflowActions, OverflowAction
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
-import {useReadOnScroll} from "./read-on-scroll";
+import {openingHold, useReadOnScroll} from "./read-on-scroll";
 import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 
@@ -233,10 +233,12 @@ export function App({controller, browserAccess}: AppProps) {
   const markReadOnScroll = useMarkReadOnScroll();
   // R-6: until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
   const scrolledSinceEntry = useRef(false);
+  const lateJump = useRef<string>(undefined);
   const entryReady = () => {
     const current = controller.current(), entry = current.unreadEntry;
-    if (current.entryCaptured === false) return false;
-    return !(entry && entry.channelID === current.selectedChannelID && !entry.reached && !scrolledSinceEntry.current);
+    const pending = Boolean(entry && entry.channelID === current.selectedChannelID && !entry.reached);
+    return !openingHold({captured: current.entryCaptured !== false, jumping: unreadJump.current !== undefined, entryPending: pending,
+      scrolled: scrolledSinceEntry.current, jumpStarted: lateJump.current === entry?.id});
   };
   const entryState = useMemo(() => ({unreadByID, captured: room.entryCaptured, entry: room.unreadEntry?.id, reached: room.unreadEntry?.reached}),
     [unreadByID, room.entryCaptured, room.unreadEntry?.id, room.unreadEntry?.reached]);
@@ -255,7 +257,6 @@ export function App({controller, browserAccess}: AppProps) {
     return () => { element.removeEventListener("wheel", person); element.removeEventListener("touchmove", person); element.removeEventListener("pointerdown", person); element.removeEventListener("keydown", key); };
   }, [selected?.id, crossView]);
   // R-6: an entry captured after the channel opened, before the person scrolled, opens the channel at its first unread.
-  const lateJump = useRef<string>(undefined);
   useEffect(() => {
     const entry = room.unreadEntry;
     if (!entry || crossView || entry.channelID !== selected?.id || entry.reached || scrolledSinceEntry.current || lateJump.current === entry.id) return;
@@ -376,7 +377,7 @@ export function App({controller, browserAccess}: AppProps) {
         if (current()) setUnreadError({entry, message: "Couldn't load unread message.", retry: true, hidden: false});
       }
     };
-    const promise = run().finally(() => { if (unreadJump.current?.promise === promise) unreadJump.current = undefined; });
+    const promise = run().finally(() => { if (unreadJump.current?.promise === promise) unreadJump.current = undefined; readCheck.check(); });
     unreadJump.current = {id: entry.id, channelID, request, promise};
     return promise;
   };

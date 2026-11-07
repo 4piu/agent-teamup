@@ -22,6 +22,16 @@ export function readDue(view: ReadView): string[] {
   return view.rows.filter(row => row.unread && (everything || row.top < view.scrollerTop)).map(row => row.id);
 }
 
+/**
+ * R-6: whether reading is held for the opening. Held before the channel's entry is captured; while a jump to its first unread runs;
+ * and from a late capture until that jump has started (unless the person scrolled first). Never held after the open is over: R-1 and R-2
+ * then apply as written, including to a channel that doesn't overflow.
+ */
+export function openingHold(state: {captured: boolean; jumping: boolean; entryPending: boolean; scrolled: boolean; jumpStarted: boolean}): boolean {
+  if (!state.captured || state.jumping) return true;
+  return state.entryPending && !state.scrolled && !state.jumpStarted;
+}
+
 /** What the model needs from the browser; injected so the logic runs without a DOM. */
 export interface ReadEnv {
   /** Visible, focused, and no modal dialog open (R-3). */

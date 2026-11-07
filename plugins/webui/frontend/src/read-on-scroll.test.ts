@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {ReadOnScroll, readDue, type ReadEnv, type ReadView} from "./read-on-scroll";
+import {ReadOnScroll, openingHold, readDue, type ReadEnv, type ReadView} from "./read-on-scroll";
 
 const view = (tops: Array<[string, number, boolean?]>, extra: Partial<ReadView> = {}): ReadView =>
   ({rows: tops.map(([id, top, unread = true]) => ({id, top, unread})), scrollerTop: 100, reachesLatest: false, atBottom: false, ...extra});
@@ -77,5 +77,24 @@ describe("READSCROLL R-1 to R-5 the model", () => {
     const h = harness(view([["a", 10]]));
     h.model.check(); h.model.dispose(); h.frame(); h.model.attend();
     expect(h.flushed).toEqual([]);
+  });
+});
+
+describe("READSCROLL R-6 reading is held only for the opening", () => {
+  const open = {captured: true, jumping: false, entryPending: false, scrolled: false, jumpStarted: false};
+  it("holds before the entry is captured and while the jump to the first unread runs", () => {
+    expect(openingHold({...open, captured: false})).toBe(true);
+    expect(openingHold({...open, jumping: true})).toBe(true);
+  });
+  it("holds from a late capture until its jump has started, unless the person scrolled first", () => {
+    expect(openingHold({...open, entryPending: true})).toBe(true);
+    expect(openingHold({...open, entryPending: true, jumpStarted: true})).toBe(false);
+    expect(openingHold({...open, entryPending: true, scrolled: true})).toBe(false);
+  });
+  it("never holds after the open: a short channel that doesn't overflow becomes read at once (R-2)", () => {
+    expect(openingHold(open)).toBe(false);
+    const h = harness(view([["a", 10], ["b", 60]], {reachesLatest: true, atBottom: true}), {ready: !openingHold(open)});
+    h.model.check(); h.frame();
+    expect(h.flushed).toEqual([["a", "b"]]);
   });
 });
