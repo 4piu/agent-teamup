@@ -1,6 +1,6 @@
 # Catalog baseline mapping
 
-Changelog: 2026-11-07 — AT-303 PAGEPOLISH retakes 20 dark references (11 desktop-1440, 9 phone-390) and removes the two `reaction-detail` keys (the dialog is gone); see the AT-303 section at the end.
+Changelog: 2026-11-07 — AT-303 PAGEPOLISH retakes 20 dark references (11 desktop-1440, 9 phone-390: 12 M-1, 6 M-3 with A-1, 2 emoji-picker) and removes the two `reaction-detail` keys (the dialog is gone); see the AT-303 section at the end.
 
 2026-11-07 — AT-298 READSCROLL retakes 44 dark references (30 desktop-1440, 14 phone-390) from the unchanged screenshot assertions at the composed head; see the AT-298 section at the end.
 
@@ -136,6 +136,7 @@ Reference: page head 977a262e on tester tip 0bc3fa58, container route. The catal
 
 | Dark key | Classification |
 |---|---|
-| 18 keys, 10 desktop-1440 and 8 phone-390: room-global, composer-urgent, roster, member-card-worker, member-card-historical, member-card-human-long, dialog-channel-details, dialog-archive-channel, dialog-delete-channel, state-disconnected (desktop); room-global, room-image-attachment, composer-urgent, search-results, dialog-channel-details, dialog-archive-channel, dialog-delete-channel, state-disconnected (phone) | **M-1:** a message row's highlight is inset 2 px (padding 6 to 4, margin 0 to 2). In these scenes the message list scrolls a row's own box to a fixed place, so every row's text sits exactly 2 px higher (measured on room-global desktop: best vertical match at -2 px, residual 0.99 grey levels; row pitch unchanged). The dialogs, cards and states differ only in that background. Alice, 14:03: this reading of M-1 is intended. |
+| 12 keys, 7 desktop-1440 and 5 phone-390: room-global, composer-urgent, roster, member-card-worker, member-card-historical, member-card-human-long, state-disconnected (desktop); room-global, room-image-attachment, composer-urgent, search-results, state-disconnected (phone) | **M-1 only:** a message row's highlight is inset 2 px (padding 6 to 4, margin 0 to 2). In these scenes the message list scrolls a row's own box to a fixed place, so every row's text sits exactly 2 px higher (measured on room-global desktop: best vertical match at -2 px, residual 0.99 grey levels; row pitch unchanged). The cards and the state differ only in that background. Alice, 14:03: this reading of M-1 is intended. |
+| 6 keys, over the channel details panel: dialog-channel-details, dialog-archive-channel, dialog-delete-channel on desktop-1440 and phone-390 | **M-3 and A-1 in the panel, plus the M-1 background.** `Position in sidebar` with Move up and Move down is gone (M-3), so the fields above sit about 88 px higher. The attachment list gained `Search files` and the `1–1 of 1` Previous/Next pager (A-1). The message list behind the panel shows the M-1 offset as above. |
 | desktop-1440 and phone-390 / emoji-picker | **Picker redesign (E-1..E-6, layout sheet):** search field with a magnifier, one row of icon categories, Recent with Clear all, nine titled sections, an empty 48 px footer. At the retake no emoji is drawn as a replacement box (E-5, the colour method); the earlier retake had one hex-digit box in row 2. |
 
