@@ -1,11 +1,11 @@
-import {expect,test,type Page,type TestInfo} from "@playwright/test";
+import {expect,test,type Locator,type Page,type TestInfo} from "@playwright/test";
 import {mkdirSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
 import {W6RealRoom} from "./w6-real-fixture";
 const pluginRoot=resolve(dirname(fileURLToPath(import.meta.url)),"..");
-const change="Change it in plugins/teamup.session-manager.json.";
+const restartSelect=(panel:Locator)=>panel.getByRole("combobox",{name:"After the server restarts",exact:true});
 let room:W6RealRoom;
 let reads:Array<{path:string;status:number}>;
 test.beforeEach(async({page},info)=>{
@@ -31,18 +31,17 @@ async function settings(page:Page){
  await page.getByRole("button",{name:"Settings",exact:true}).click();
  const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel).toBeVisible();return panel;
 }
-for(const [value,label] of [["off","Keep agents stopped"],["last_state","Restart agents that were running"],["on","Restart all unpaused agents"]] as const){
- test(`AT219-02 slice: restart policy ${value} has its read-only label and change location`,async({page},info)=>{
+for(const [value,label] of [["off","Leave all agents stopped"],["last_state","Restart agents that were running"],["on","Start all agents"]] as const){
+ test(`AT219-02 slice: restart policy ${value} is shown in the select`,async({page},info)=>{
   info.annotations.push({type:"rerun",description:"Required again when S4 lands (P7 A21)."});
   await setPolicy(value,info);const panel=await settings(page);
-  await expect(panel.getByText(`${label}. ${change}`,{exact:false})).toBeVisible({timeout:5000});
-  await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
+  await expect(restartSelect(panel)).toHaveValue(value,{timeout:5000});
+  await expect(restartSelect(panel).locator("option:checked")).toHaveText(label);
  });
 }
-test("AT219-03 slice: absent restart policy is explicitly Not set",async({page},info)=>{
+test("AT219-03 slice: absent restart policy shows the room's default, Restart agents that were running",async({page},info)=>{
  await setPolicy(undefined,info);const panel=await settings(page);
- await expect(panel.getByText(`Not set. ${change}`,{exact:false})).toBeVisible({timeout:5000});
- await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
+ await expect(restartSelect(panel)).toHaveValue("last_state",{timeout:5000});
 });
 test("AT219-04 slice: config 500 keeps restart read-error and recovers on Retry",async({page},info)=>{
  await setPolicy(undefined,info);let fail=true,hits=0;
@@ -52,6 +51,6 @@ test("AT219-04 slice: config 500 keeps restart read-error and recovers on Retry"
   const error=panel.getByRole("alert").filter({hasText:"Couldn't load restart behavior"});await expect(error).toBeVisible({timeout:5000});
   const retry=error.getByRole("button",{name:"Retry",exact:true});await expect(retry).toBeVisible();expect(hits,"setup: real config-read fault reached").toBeGreaterThan(0);
   fail=false;await retry.click();
-  await expect(panel.getByText(`Not set. ${change}`,{exact:false})).toBeVisible({timeout:5000});await expect(error).toHaveCount(0);
+  await expect(restartSelect(panel)).toHaveValue("last_state",{timeout:5000});await expect(error).toHaveCount(0);
  }finally{await info.attach("at219-config-fault.json",{body:JSON.stringify({status:500,config_reads_injected:hits,recovery_enabled:!fail},null,2),contentType:"application/json"});}
 });

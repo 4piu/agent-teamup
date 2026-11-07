@@ -21,12 +21,13 @@ test.beforeEach(async ({page, request}) => {
 for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered groups and read-only sources (${theme})`, async ({page}, info) => {
   await page.emulateMedia({colorScheme: theme}); await openPaired(page); const panel = await settings(page);
   const headings = await panel.getByRole("heading").allTextContents();
-  const positions = ["Room", "Demo Plugin", "missing.plugin", "Worker templates"].map(h => headings.indexOf(h));
-  expect(positions.every(i => i >= 0)).toBe(true); expect(positions).toEqual([...positions].sort((a,b) => a-b));
+  // S-1: General shows the room group only; plugin sections and Worker templates moved out.
+  expect(headings).toContain("Room");
+  for (const gone of ["Demo Plugin", "missing.plugin", "Worker templates"]) expect(headings).not.toContain(gone);
   const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Default: 90000");
   await expect(entry(panel, "on_demand")).toContainText("Applies at next start · running: false");
-  await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toBeVisible();
-  await expect(panel).toContainText("Edit templates.json to change these."); await expect(panel).toContainText("Example"); await expect(panel).toContainText('"adapter"');
+  await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toHaveCount(0);
+  await expect(panel).not.toContainText("Edit templates.json to change these."); await expect(panel).not.toContainText('"adapter"');
   await expect(panel).toContainText(configDocument.problems[0]);
   const forbidden: string[] = []; page.on("request", r => {if (r.method() === "PUT" && /config\/(templates|plugins)/.test(r.url())) forbidden.push(r.url());});
   await fit(panel); expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include('[role="dialog"]').analyze()).violations).toEqual([]);

@@ -113,6 +113,7 @@ let projectDisplayName = null;
 let formerMemberReads = 0, failFormerMemberReads = 0;
 let failMentionPages = 0;
 let agentsAfterRestart = {mode:"valid",value:"last_state",source:"default"};
+let agentsRestartPuts = [], agentsConfigRevision = 1;
 let commandRequestCount=0;
 const roomStreams = new Set();
 
@@ -408,7 +409,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     reactionCalls = []; reactionOperations = new Map(); reactionLose = {POST: 0, DELETE: 0}; reactionSummaryConflict = false; reactionReactorConflict = false;
     for (const group of heldReactionReads.splice(0)) for (const release of group) release();
     searchCalls = [];
-    agentsAfterRestart={mode:"valid",value:"last_state",source:"default"};
+    agentsAfterRestart={mode:"valid",value:"last_state",source:"default"};agentsRestartPuts=[];agentsConfigRevision=1;
     commandRequestCount=0;
     return json(response, {ok: true});
   }
@@ -433,6 +434,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       workerHint("worker.command", "member", "mem_worker1", `cmd_${String(index + 1).padStart(26, "0")}`);
     return json(response, {ok:true});
   }
+  if (request.method === "GET" && url.pathname === "/test/agents-restart-puts") return json(response, {puts:agentsRestartPuts});
   if (url.pathname === "/test/command-request-count" && request.method === "GET") return json(response,{count:commandRequestCount});
   if (url.pathname === "/test/budget-event" && request.method === "POST") { snapshot={...snapshot,through_sequence:snapshot.through_sequence+1};const event={sequence:snapshot.through_sequence,event_type:"room.settings.updated",resource_type:"room",resource_id:"prj_browser_test"};for(const stream of roomStreams)stream.write(`event: durable.event\ndata: ${JSON.stringify(event)}\n\n`);return json(response,{ok:true}); }
   if (url.pathname === "/test/invalid-durable-event" && request.method === "POST") { for(const stream of roomStreams)stream.write('event: durable.event\ndata: {"sequence":"fixture_secret"}\n\n');return json(response,{ok:true}); }
@@ -606,6 +608,18 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   }
   if (request.method === "GET" && path === "/api/v1/snapshot") return json(response, snapshot);
   if (request.method === "GET" && path === "/api/v1/project") return json(response, snapshot.project);
+  if (request.method === "PUT" && path === "/api/v1/config/plugins/teamup.session-manager") {
+    const input = await body(request);
+    agentsRestartPuts.push(input);
+    const fail = agentsAfterRestart.save;
+    if (fail === "409") { agentsAfterRestart = {...agentsAfterRestart, mode:"valid", value:agentsAfterRestart.elsewhere ?? "on", save:undefined}; agentsConfigRevision++; return json(response, {error:{code:"config_edited",message:"Edited elsewhere."}}, 409); }
+    if (fail === "422") return json(response, {error:{code:"config_invalid"}, problems:["plugins/teamup.session-manager.json: restart_policy: not allowed","second problem"]}, 422);
+    if (fail === "500") return json(response, {error:{code:"internal",message:"fixture save failure"}}, 500);
+    if (input.expected_revision !== `fixture-config-${agentsConfigRevision}`) return json(response, {error:{code:"config_stale"}}, 409);
+    if (agentsAfterRestart.hold) await new Promise((resolve) => setTimeout(resolve, agentsAfterRestart.hold));
+    agentsAfterRestart = {...agentsAfterRestart, mode:"valid", value:input.values?.restart_policy?.default}; agentsConfigRevision++;
+    return json(response, {outcome:"applied", revision:`fixture-config-${agentsConfigRevision}`});
+  }
   if (request.method === "GET" && path === "/api/v1/config") {
     if (agentsAfterRestart.mode === "500") return json(response, {error:{code:"internal",message:"fixture config read failure"}}, 500);
     if (agentsAfterRestart.mode === "unavailable") return json(response, {error:{code:"config_unavailable"}}, 503, {"X-Teamup-Proxy-Admission":"not-sent"});
@@ -617,7 +631,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       plugins["teamup.session-manager"] = {restart_policy:{default:value}};
     }
     return json(response, {
-      revision:"fixture-config-1",
+      revision:`fixture-config-${agentsConfigRevision}`,
       entries:Object.entries({...attachmentLimits,display_name:projectDisplayName}).map(([key,value]) => ({key,saved:value,running:value,default:value,start_only:false,applies_at_next_start:false,meaning:"Fixture attachment limit"})),
       templates:workerRoom?.templates ?? {}, plugins
     });

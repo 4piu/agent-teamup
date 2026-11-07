@@ -3,7 +3,7 @@ import {expect, test, type Page} from "@playwright/test";
 
 // AT-51: the composer offers Low, Normal and Urgent; the selected option's
 // effect is the field's tooltip and accessible description; the priority
-// returns to Normal after a successful send and is kept for an exact retry.
+// is remembered across sends (Urgent applies to one message, then the last non-urgent choice returns) and is kept for an exact retry.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const texts = {
   low: "Agents get it after about 30 minutes, or sooner if other mail goes first; a busy agent gets it when its task ends.",
@@ -52,18 +52,19 @@ test("the priority choice offers Low, Normal and Urgent, defaults to Normal and 
 });
 
 for (const choice of ["low", "urgent"] as const) {
-  test(`a ${choice} message is sent with that priority and the choice returns to Normal`, async ({page, request}) => {
+  test(`a ${choice} message is sent with that priority and ${choice === "low" ? "Low is remembered" : "the composer returns to the last non-urgent choice, Normal"}`, async ({page, request}) => {
     await priority(page).selectOption(choice);
     await page.getByRole("textbox", {name: "Message"}).fill(`One-off ${choice}`);
     await page.getByRole("button", {name: "Send message"}).click();
     await expect.poll(async () => (await lastMessage(request))?.priority).toBe(choice);
     await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
-    await expect(priority(page)).toHaveValue("normal");
-    await expect(page.locator("#priority-explanation")).toHaveText(texts.normal);
+    const after = choice === "low" ? "low" : "normal";
+    await expect(priority(page)).toHaveValue(after);
+    await expect(page.locator("#priority-explanation")).toHaveText(texts[after]);
   });
 }
 
-test("a lost response keeps the priority for the exact retry, and the success then resets it", async ({page, request}) => {
+test("a lost response keeps the priority for the exact retry, and the success then keeps it remembered", async ({page, request}) => {
   await priority(page).selectOption("low");
   await page.getByRole("textbox", {name: "Message"}).fill("Lost reply");
   await request.post(`${mock}/test/lose-next-message-response`);
@@ -72,7 +73,7 @@ test("a lost response keeps the priority for the exact retry, and the success th
   await expect(priority(page)).toHaveValue("low");
   await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
-  await expect(priority(page)).toHaveValue("normal");
+  await expect(priority(page)).toHaveValue("low");
   const attempts = await (await request.get(`${mock}/test/message-attempts`)).json();
   expect(attempts.admissions).toBe(1);
   expect((await lastMessage(request)).priority).toBe("low");
@@ -139,5 +140,6 @@ test("an older send finishing after a channel switch leaves the newer draft's pr
   await expect.poll(async () => (await lastMessage(request))?.content?.text).toBe("New urgent draft");
   const sent = await lastMessage(request);
   expect(sent.priority).toBe("urgent");
-  await expect(priority(page)).toHaveValue("normal");
+  // Urgent applied to that one message; the last non-urgent choice (the old draft's Low) returns.
+  await expect(priority(page)).toHaveValue("low");
 });

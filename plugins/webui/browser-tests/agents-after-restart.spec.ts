@@ -1,51 +1,81 @@
 import AxeBuilder from "@axe-core/playwright";
-import {expect,test,type Page,type Locator} from "@playwright/test";
+import {expect,test,type Page,type Locator,type APIRequestContext} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function settings(page:Page){await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 
-const changeLocation="Change it in plugins/teamup.session-manager.json.";
+const changedText="This setting changed elsewhere. It now shows the current value.";
 async function reopen(page:Page){await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
-async function readonlyRestart(panel:Locator,label:string){
- const group=panel.getByRole("group",{name:"After the server restarts"});
- const stopped=label.endsWith(".")?label:`${label}.`;
- await expect(group.getByText(`${stopped} ${changeLocation}`,{exact:false})).toBeVisible();
- await expect(group.getByRole("radio")).toHaveCount(0);
- await expect(group.getByRole("button")).toHaveCount(0);
- await expect(group).not.toContainText("(default)");
- return group;
-}
+const labels=["Restart agents that were running","Start all agents","Leave all agents stopped"];
+function restartSelect(panel:Locator){return panel.getByRole("combobox",{name:"After the server restarts",exact:true});}
+async function puts(request:APIRequestContext){return (await (await request.get(`${mock}/test/agents-restart-puts`)).json()).puts as Array<{expected_revision:string;values:unknown}>;}
 
-test("the read-only restart line reloads with accessible responsive states",async({page,request},info)=>{
+test("the restart select shows the room's value, reloads, and is accessible",async({page,request})=>{
  let panel=await settings(page);
- await readonlyRestart(panel,"Restart agents that were running");
- // A21 removes saving here. External plugin config is read again on reopen.
+ const select=restartSelect(panel);
+ await expect(select.locator("option")).toHaveText(labels);
+ await expect(select).toHaveValue("last_state");
+ await expect(panel.getByText("plugins/teamup.session-manager.json",{exact:false})).toHaveCount(0);
  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"on"}}});
- panel=await reopen(page);await readonlyRestart(panel,"Restart all unpaused agents");
+ panel=await reopen(page);await expect(restartSelect(panel)).toHaveValue("on");
  for(const theme of ["light","dark"] as const){await page.evaluate(value=>document.documentElement.dataset.theme=value,theme);}
  expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").analyze()).violations).toEqual([]);
 });
 
-test("external restart config, absent policy and a literal unknown value are explicit",async({page,request})=>{
+test("the restart policy value, an absent policy and a literal unknown value are explicit",async({page,request})=>{
  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"off"}}});
- let panel=await settings(page);await readonlyRestart(panel,"Keep agents stopped");
+ let panel=await settings(page);await expect(restartSelect(panel)).toHaveValue("off");
+ // The room runs last_state when the setting is absent.
  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"absent"}}});
- panel=await reopen(page);await readonlyRestart(panel,"Not set.");
- await expect(panel.getByText(`Not set. ${changeLocation}`,{exact:false})).toBeVisible();
+ panel=await reopen(page);await expect(restartSelect(panel)).toHaveValue("last_state");
+ // A value the select does not offer is shown literally, as a disabled placeholder, never as one of the three choices.
  await request.post(`${mock}/test/at12`,{data:{setting:{mode:"valid",value:"fixture-custom-policy"}}});
- panel=await reopen(page);await readonlyRestart(panel,'"fixture-custom-policy"');
+ panel=await reopen(page);const select=restartSelect(panel);
+ await expect(select).toHaveValue("");
+ await expect(select.locator("option:checked")).toHaveText('"fixture-custom-policy"');
+ await expect(select.locator("option")).toHaveText(['"fixture-custom-policy"',...labels]);
 });
+
+test("choosing saves at once with the revision, disables the select while saving and keeps the new value",async({page,request})=>{
+ await request.post(`${mock}/test/at12`,{data:{setting:{hold:600}}});
+ const panel=await settings(page);const select=restartSelect(panel);
+ await select.selectOption("on");
+ await expect(select).toBeDisabled();
+ await expect(select).toBeEnabled();await expect(select).toHaveValue("on");
+ expect(await puts(request)).toEqual([{expected_revision:"fixture-config-1",values:{restart_policy:{default:"on"}}}]);
+ await expect(panel.getByText(/Couldn't save/)).toHaveCount(0);
+ const reopened=await reopen(page);await expect(restartSelect(reopened)).toHaveValue("on");
+});
+
+test("a save refused as edited elsewhere reloads the configuration and says so",async({page,request})=>{
+ const panel=await settings(page);const select=restartSelect(panel);
+ await request.post(`${mock}/test/at12`,{data:{setting:{save:"409",elsewhere:"off"}}});
+ await select.selectOption("on");
+ await expect(panel.getByText(changedText,{exact:true})).toBeVisible();
+ await expect(select).toHaveValue("off");await expect(select).toBeEnabled();
+});
+
+for(const [status,text] of [["422","Couldn't save: plugins/teamup.session-manager.json: restart_policy: not allowed"],["500","Couldn't save: "]] as const){
+ test(`a restart save refused with ${status} keeps the previous value and says Couldn't save`,async({page,request})=>{
+  const panel=await settings(page);const select=restartSelect(panel);
+  await request.post(`${mock}/test/at12`,{data:{setting:{save:status}}});
+  await select.selectOption("off");
+  const notice=panel.getByRole("alert").filter({hasText:"Couldn't save"});
+  await expect(notice).toContainText(text);await expect(notice).not.toContainText("second problem");
+  await expect(select).toHaveValue("last_state");await expect(select).toBeEnabled();
+ });
+}
 
 for(const status of [404,500] as const){
  test(`a restart config read ${status} keeps its read error and recovers on Retry`,async({page,request})=>{
   await request.post(`${mock}/test/at12`,{data:{setting:{mode:String(status)}}});
   const panel=await settings(page);const error=panel.getByRole("alert").filter({hasText:"Couldn't load restart behavior"});
   await expect(error).toBeVisible();const retry=error.getByRole("button",{name:"Retry",exact:true});await expect(retry).toBeVisible();
-  await expect(panel.getByRole("radiogroup",{name:"Managed agents after server restart"})).toHaveCount(0);
+  await expect(restartSelect(panel)).toHaveCount(0);
   await request.post(`${mock}/test/at12`,{data:{setting:{mode:"absent"}}});await retry.click();
-  await readonlyRestart(panel,"Not set.");await expect(error).toHaveCount(0);
+  await expect(restartSelect(panel)).toHaveValue("last_state");await expect(error).toHaveCount(0);
  });
 }
 

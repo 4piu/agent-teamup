@@ -102,7 +102,7 @@ test("A-3 Markdown tables are focusable scroll areas without a region role or na
 });
 
 for (const status of [404, 500] as const) {
-  test(`A-4 a restart setting read ${status} offers Retry, and Retry shows the restart line once the room recovers`, async ({page, request}) => {
+  test(`A-4 a restart setting read ${status} offers Retry, and Retry shows the restart select once the room recovers`, async ({page, request}) => {
     await request.post(`${mock}/test/at12`, {data: {setting: {mode: String(status)}}});
     await ready(page);
     await page.getByRole("button", {name: "Settings", exact: true}).click();
@@ -113,7 +113,7 @@ for (const status of [404, 500] as const) {
     await expect(retry).toBeVisible();
     await request.post(`${mock}/test/at12`, {data: {setting: {mode: "absent"}}});
     await retry.click();
-    await expect(panel.getByRole("group", {name: "After the server restarts"})).toBeVisible();
+    await expect(panel.getByRole("combobox", {name: "After the server restarts", exact: true})).toHaveValue("last_state");
     await expect(error).toHaveCount(0);
   });
 }
