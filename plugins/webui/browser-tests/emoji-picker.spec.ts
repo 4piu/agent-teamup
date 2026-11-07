@@ -59,8 +59,9 @@ async function expectGeometry(page: Page, label: string) {
   expect(parts.categories.y).toBeGreaterThan(parts.search.y); expect(parts.body.y).toBeGreaterThan(parts.categories.y); expect(parts.footer.y).toBeGreaterThanOrEqual(parts.body.y + parts.body.height - 0.5);
 }
 
-// Recorded from the container Chromium; a change of fonts or browser re-records it, with the reason.
-const MISSING_BOUND = 1; // recorded 2026-11-07: the container Chromium draws all but U+1F9D1 U+200D U+1FA70 of the 1923 base emoji
+// Recorded from the container Chromium on 2026-11-07 (Unicode Emoji 18.0 data against the route's fonts): the 17 base emoji it cannot draw as colour pictures.
+// A change of fonts or browser re-records this list, with the reason. Any other emoji missing from the picker is a defect.
+const UNDRAWABLE = ["1F6D8", "1F6D9", "1FA8A", "1FA8B", "1FA8C", "1FA8D", "1FA8E", "1FAC8", "1FACC", "1FACD", "1FADD", "1FAEA", "1FAEB", "1FAEF", "1FAF9", "1FAFA", "1F9D1+200D+1FA70"];
 test("the picker lists the nine titled sections in full, with no paging, no skin-tone variants and no Common or On this message block", async ({page}, testInfo) => {
   const dialog = await open(page);
   // Recent leads (seeded in a fresh browser) and carries the one Clear all link.
@@ -79,7 +80,8 @@ test("the picker lists the nine titled sections in full, with no paging, no skin
   expect(outOfOrder, "listed emoji keep Unicode's data order").toEqual([]);
   const listed = new Set(emoji); const missing = base.filter(value => !listed.has(value));
   await testInfo.attach("missing-emoji.json", {body: JSON.stringify({base: base.length, listed: emoji.length, missing}, null, 2), contentType: "application/json"});
-  expect(missing.length, `at most ${MISSING_BOUND} base emoji may be undrawable in the container browser`).toBeLessThanOrEqual(MISSING_BOUND);
+  const codes = missing.map(value => Array.from(value).map(part => part.codePointAt(0)!.toString(16).toUpperCase()).join("+")).sort();
+  expect(codes, "the base emoji missing from the picker are exactly the ones this browser cannot draw").toEqual([...UNDRAWABLE].sort());
   expect(emoji.filter((value) => /[\u{1F3FB}-\u{1F3FF}]/u.test(value)), "no skin-tone variants").toEqual([]);
   expect(new Set(emoji).size, "no emoji listed twice outside Recent").toBe(emoji.length);
 });
