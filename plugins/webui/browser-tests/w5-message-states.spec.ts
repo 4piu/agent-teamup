@@ -375,6 +375,35 @@ test("W5-T10 W5-10: a person's scroll before the late capture offers the bar and
   await expect.poll(() => answered, {timeout: 5000}).toBe(true);
   await expect(page.getByRole("button", {name: "Jump to first unread: 1 unread message", exact: true})).toBeVisible();
   expect(seenBeforeCapture).toBe(0);
+  // The capture offers the bar and doesn't open there: the target is not at the top of the scroller.
+  const offset = async () => (await row(page, target.id).locator("article").boundingBox())!.y - box.y;
+  expect(Math.abs(await offset())).toBeGreaterThan(40);
+  // Reading resumed (R-1): the row the person scrolled past is Seen.
+  await expect.poll(() => calls.flat()).toContain(target.id);
+});
+
+// A click on a message is not a scroll: the late capture still opens at the first unread (R-6).
+test("W5-T10 W5-10: a click on a message before the late capture still opens at the first unread", async ({page, request}) => {
+  const target = message("msg_w5_late_unread", {accepted_sequence: 160});
+  await seed(request, [target, ...Array.from({length: 39}, (_, i) => message(`msg_w5_late_space_${i}`, {
+    accepted_sequence: 161 + i, read_state: [receipt("human_self", at)],
+  }))]);
+  let first = true, answered = false;
+  await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/unread"), async route => {
+    if (!first) return route.continue();
+    first = false;
+    const response = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    await route.fulfill({response}); answered = true;
+  });
+  const calls = seenRequests(page);
+  await load(page);
+  await expect(row(page, "msg_w5_late_space_30")).toHaveCount(1);
+  await row(page, "msg_w5_late_space_30").locator("article").click();
+  await expect.poll(() => answered, {timeout: 5000}).toBe(true);
+  await topAligned(page, target.id);
+  await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
+  expect(calls.flat()).not.toContain(target.id);
 });
 
 for (const arm of ["a-network-then-save", "b-refused-then-save", "c-refused-again", "d-real-outage"] as const)
