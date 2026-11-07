@@ -1,8 +1,8 @@
 # PAGEPOLISH (AT-303) acceptance cases
 
 Changelog: 2026-11-07 first list (T-5 to T-9). Spec: `dev-notes/implementation/2026-11-07-pagepolish-emoji-reactions-attachments-settings-contract-claude.md`
-and `interfaces/pagepolish.yaml`. Specs: `pagepolish.real.spec.ts` (fixture `pagepolish-fixture.ts`, config
-`playwright.pagepolish.config.ts`). T-1 to T-4 are the developers' unit cases and are not in this file.
+and `interfaces/pagepolish.yaml`. Specs: `pagepolish.real.spec.ts` (fixture `pagepolish-fixture.ts`,
+the default browser config). T-1 to T-4 are the developers' unit cases and are not in this file.
 
 Route: a scratch room and its Web UI built from the checkout under test, a real Chromium, desktop 1280 × 900 and phone 390 × 844. The room holds
 twelve messages with 120 attachments (10 each; names `invoice-NNN.pdf` for every sixth, else `notes-NNN.txt`; sizes 100 to 219 bytes), a message

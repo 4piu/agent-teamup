@@ -1,12 +1,10 @@
 // PAGEPOLISH (AT-303) T-5 to T-9: a real room and Web UI, desktop and phone. Cases: pagepolish-cases.md.
 import {expect, test, type Locator, type Page} from "@playwright/test";
 import {messageAction, touchDevice, openChannelDetails} from "./message-actions";
-import {readFileSync} from "node:fs";
-import {PolishRoom, sendWithFiles} from "./pagepolish-fixture";
+import {AGENT, PolishRoom, seedRoom, sendWithFiles} from "./pagepolish-fixture";
 
 test.skip(process.platform !== "linux", "the real-room gate uses a Linux abstract Unix socket");
 
-const AGENT = "Pat the Peer";
 const FILES = 120;
 
 const EMOJI_REACTED = 54; // distinct emoji on the "Many emoji" message (pagepolish-global-setup.ts)
@@ -23,12 +21,15 @@ async function newestMessageID(page: Page, text: string): Promise<string> {
   return (await article.getAttribute("data-message-id"))!;
 }
 
-test.beforeAll(() => {
-  // The global setup built and seeded the room once for both viewports.
-  const state = JSON.parse(readFileSync(process.env.TEAMUP_POLISH_STATE!, "utf8")) as {room: Parameters<typeof PolishRoom.attach>[0]; reactionMessage: string; manyMessage: string};
-  room = PolishRoom.attach(state.room);
-  reactionMessage = state.reactionMessage; manyMessage = state.manyMessage;
+test.beforeAll(async ({browser}) => {
+  // One real room per worker, seeded once; the default runner supplies prebuilt binaries and a scratch root.
+  test.setTimeout(480_000);
+  room = new PolishRoom();
+  await room.start();
+  ({reactionMessage, manyMessage} = await seedRoom(room, browser));
 });
+test.afterAll(async () => { if (room) await room.stop(); });
+test.describe.configure({timeout: 90_000});
 
 async function open(page: Page) {
   await room.pair(page);

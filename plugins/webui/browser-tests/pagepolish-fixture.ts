@@ -5,7 +5,7 @@ import {request as unixRequest} from "node:http";
 import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {expect, type Page} from "@playwright/test";
+import {expect, type Browser, type Page} from "@playwright/test";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,15 +26,22 @@ export class PolishRoom {
   }
   state() { return {artifacts: this.artifacts, project: this.project, manager: this.manager, launchURL: this.launchURL, roomID: this.roomID}; }
 
+  private environment(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+    const profile = join(this.artifacts, "profile");
+    const home = {HOME: join(profile, "home"), XDG_CONFIG_HOME: join(profile, "config"), XDG_DATA_HOME: join(profile, "data"),
+      XDG_STATE_HOME: join(profile, "state"), XDG_CACHE_HOME: join(profile, "cache"), XDG_RUNTIME_DIR: join(profile, "runtime")};
+    for (const path of Object.values(home)) mkdirSync(path, {recursive: true, mode: 0o700});
+    return {...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("TEAMUP_"))),
+      GOWORK: "off", GOTOOLCHAIN: "local", GOPROXY: "off", GOSUMDB: "off", ...home, ...extra};
+  }
   private run(command: string, args: string[], cwd: string): string {
-    return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 120_000,
-      env: {...process.env, GOWORK: "off", GOTOOLCHAIN: "local", GOPROXY: "off", GOSUMDB: "off"}});
+    return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 120_000, env: this.environment()});
   }
   teamup(...args: string[]): string { return this.run(this.manager, args, this.project); }
 
   /** Builds the three binaries from this checkout and starts a room and its Web UI in a fresh scratch folder. */
   async start(): Promise<void> {
-    const base = process.env.TEAMUP_POLISH_SCRATCH ?? tmpdir();
+    const base = process.env.TEAMUP_W6_SCRATCH_ROOT ?? process.env.TEAMUP_POLISH_SCRATCH ?? tmpdir();
     mkdirSync(base, {recursive: true});
     this.artifacts = mkdtempSync(join(base, "teamup-pagepolish-"));
     this.project = join(this.artifacts, "project");
@@ -42,9 +49,15 @@ export class PolishRoom {
     mkdirSync(this.project); mkdirSync(bin); mkdirSync(bundle);
     this.manager = join(bin, "teamup");
     const core = join(bin, "teamup-core");
-    this.run("go", ["build", "-o", this.manager, "./cmd/teamup"], repositoryRoot);
-    this.run("go", ["build", "-o", core, "./cmd/teamup-core"], repositoryRoot);
-    this.run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], pluginRoot);
+    const prebuilt = process.env.TEAMUP_W6_MANAGER_BIN; // the default runner builds this checkout's binaries once
+    if (prebuilt) {
+      copyFileSync(prebuilt, this.manager); copyFileSync(process.env.TEAMUP_W6_CORE_BIN!, core); copyFileSync(process.env.TEAMUP_W6_WEBUI_BIN!, join(bundle, "teamup-webui"));
+      for (const path of [this.manager, core, join(bundle, "teamup-webui")]) execFileSync("chmod", ["0700", path]);
+    } else {
+      this.run("go", ["build", "-o", this.manager, "./cmd/teamup"], repositoryRoot);
+      this.run("go", ["build", "-o", core, "./cmd/teamup-core"], repositoryRoot);
+      this.run("go", ["build", "-o", join(bundle, "teamup-webui"), "./cmd/teamup-webui"], pluginRoot);
+    }
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(pluginRoot, name), join(bundle, name));
     this.teamup("init", this.project); this.teamup("install", core); this.teamup("install", bundle);
     this.teamup("server", "up", "-d");
@@ -55,7 +68,7 @@ export class PolishRoom {
   private async startWebUI(bin: string): Promise<void> {
     const launchPath = join(this.artifacts, "launch-url");
     writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
-    this.browserProcess = spawn(this.manager, ["webui"], {cwd: this.project, env: {...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`}, stdio: ["ignore", "pipe", "pipe"]});
+    this.browserProcess = spawn(this.manager, ["webui"], {cwd: this.project, env: this.environment({PATH: `${bin}:${process.env.PATH ?? ""}`}), stdio: ["ignore", "pipe", "pipe"]});
     for (const stream of [this.browserProcess.stdout, this.browserProcess.stderr]) stream?.on("data", (data: Buffer) => appendFileSync(join(this.artifacts, "browser.log"), data));
     const deadline = Date.now() + 15_000;
     while (!existsSync(launchPath) || !readFileSync(launchPath, "utf8").trim()) {
@@ -149,4 +162,41 @@ export async function sendWithFiles(page: Page, recipient: string, text: string,
   await page.getByRole("textbox", {name: "Message", exact: true}).fill(text);
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+}
+
+export const AGENT = "Pat the Peer";
+const FILE_BYTES = (i: number) => 100 + i;
+const fileName = (i: number) => (i % 6 === 0 ? `invoice-${String(i).padStart(3, "0")}.pdf` : `notes-${String(i).padStart(3, "0")}.txt`);
+const EMOJI = ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "🙃", "😉", "😊", "😇", "😍", "😘", "😗", "😚", "😙", "😋", "😛", "😜", "😝", "🤑", "🤗", "🤔", "🤐",
+  "😐", "😑", "😶", "😏", "😒", "🙄", "😬", "😌", "😔", "😪", "😴", "😷", "🤒", "🤕", "🤢", "🤧", "😵", "😎", "🤓", "😕", "😟", "🙁", "😮", "😯", "😲", "😳"];
+
+
+/** Seeds the room the cases read: 120 attachments, a message with reactions from 1, 3 and 6 members (one removed since), and a message with 54 emoji. */
+export async function seedRoom(room: PolishRoom, browser: Browser): Promise<{reactionMessage: string; manyMessage: string}> {
+    const pat = await room.agent(AGENT);
+    const [ada, bob, cyd, dee, fay] = await Promise.all(["Ada", "Bob", "Cyd", "Dee", "Fay"].map(name => room.agent(name)));
+    const context = await browser.newContext({viewport: {width: 1280, height: 900}});
+    const page = await context.newPage();
+    await room.pair(page);
+    for (let batch = 0; batch < 12; batch++) {
+      const files = Array.from({length: 10}, (_, k) => { const i = batch * 10 + k; return {name: fileName(i), mimeType: "text/plain", buffer: Buffer.alloc(FILE_BYTES(i), "x")}; });
+      await sendWithFiles(page, AGENT, `Files batch ${batch + 1}`, files);
+    }
+    const idOf = async (text: string) => (await page.locator("[data-message-id]").filter({hasText: text}).last().getAttribute("data-message-id"))!;
+    await sendWithFiles(page, AGENT, "Reaction oracle", []);
+    const reactionMessage = await idOf("Reaction oracle");
+    await room.react(ada.handle, reactionMessage, "👍");
+    for (const member of [ada, bob, cyd]) await room.react(member.handle, reactionMessage, "🎉");
+    for (const member of [ada, bob, cyd, dee, fay, pat]) await room.react(member.handle, reactionMessage, "❤️");
+    await sendWithFiles(page, AGENT, "Many emoji", []);
+    const manyMessage = await idOf("Many emoji");
+    for (const emoji of [...EMOJI, "🙈", "🙉"]) await room.react(ada.handle, manyMessage, emoji);
+    await room.operator(async handle => {
+      const member = await room.coreCall<{revision: number}>("GET", `/v1/members/${fay.id}`, undefined, handle);
+      const dismissed = await room.coreCall("POST", `/v1/members/${fay.id}:dismiss`,
+        {expected_revision: member.body.revision, confirm: true, options: {delete_native_session: false}, idempotency_key: "pagepolish-dismiss-fay"}, handle);
+      expect(dismissed.status, "setup: Fay is removed from the room").toBeLessThan(300);
+    });
+    await context.close();
+    return {reactionMessage, manyMessage};
 }
