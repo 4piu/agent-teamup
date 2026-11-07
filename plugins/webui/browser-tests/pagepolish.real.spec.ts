@@ -83,9 +83,10 @@ test("T-5a the picker has the layout sheet's regions and no blank top, unexplain
   expect(Math.round((await box(firstCells)).width), "36 px cells").toBe(36);
   const recentCells = await picker.locator("[data-emoji], button[aria-label]").evaluateAll((cells: Element[]) => cells.map(cell => Math.round(cell.getBoundingClientRect().top)));
   expect(recentCells.length).toBeGreaterThan(0);
-  const scroll = await picker.evaluate(element => [...element.querySelectorAll<HTMLElement>("*")].filter(child => child.scrollHeight > child.clientHeight + 1 && ["auto", "scroll"].includes(getComputedStyle(child).overflowY)).length);
-  expect(scroll, "exactly one region scrolls: the body").toBe(1);
-  expect(Math.round((await box(picker.getByTestId("emoji-footer").or(picker.locator(".emoji-footer, [data-region='footer']")).first())).height), "footer 48 px").toBe(48);
+  const scrolling = await picker.evaluate(element => [...element.querySelectorAll<HTMLElement>("*")].filter(child => child.scrollHeight > child.clientHeight + 1 && ["auto", "scroll"].includes(getComputedStyle(child).overflowY)).map(child => child.closest("[data-region]")?.getAttribute("data-region") ?? child.className));
+  expect(scrolling, "exactly one region scrolls: the body").toEqual(["body"]);
+  for (const region of ["search", "categories", "body", "footer"]) await expect(picker.locator(`[data-region="${region}"]`)).toHaveCount(1);
+  expect(Math.round((await box(picker.locator('[data-region="footer"]'))).height), "footer 48 px").toBe(48);
   await info.attach("picker.png", {body: await picker.screenshot(), contentType: "image/png"});
 });
 
@@ -133,7 +134,7 @@ test("T-5b eight emoji per row and every listed emoji is drawn as one picture", 
 test("T-5c the category underline follows scrolling, a category jumps, and searching clears it", async ({page}) => {
   await open(page);
   const picker = await openPicker(page, reactionMessage);
-  const current = picker.locator('[aria-current="true"]');
+  const current = picker.locator('[data-region="categories"] [aria-current="true"]');
   await picker.getByRole("button", {name: "Flags", exact: true}).click();
   const body = picker.getByRole("heading", {name: "Flags", exact: true});
   await expect.poll(async () => Math.abs((await box(body)).y - ((await box(picker.getByRole("button", {name: "Flags", exact: true}))).y + (await box(picker.getByRole("button", {name: "Flags", exact: true}))).height + 12))).toBeLessThan(80);
@@ -156,7 +157,7 @@ test("T-5d the footer previews the emoji under the pointer; search is a substrin
   if (!touch) {
     const cell = picker.getByRole("heading", {name: "Smileys & people", exact: true}).locator("xpath=following::button[1]");
     await cell.hover();
-    const footer = picker.locator(".emoji-footer, [data-region='footer']").first();
+    const footer = picker.locator('[data-region="footer"]');
     const label = (await cell.getAttribute("aria-label")) ?? "";
     await expect(footer).toContainText((await cell.textContent())!.trim());
     expect(label.length, "the cell is named").toBeGreaterThan(0);
@@ -428,7 +429,6 @@ test("T-9c channel details no longer offer Position in sidebar; the add-reaction
   const message = row(page, reactionMessage);
   await message.hover();
   const add = message.getByRole("button", {name: "Add reaction", exact: true});
-  await expect(add.locator("svg circle"), "a smiley face").not.toHaveCount(0);
-  await expect(add.locator("svg path, svg line")).not.toHaveCount(0);
+  await expect(add.locator('[data-icon="smiley-plus"]'), "the smiley-with-plus icon").toHaveCount(1);
   await info.attach("add-reaction.png", {body: await add.screenshot(), contentType: "image/png"});
 });

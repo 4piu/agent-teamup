@@ -24,10 +24,9 @@ The oracles are the spec's texts and layout sheet; where the spec fixes no inspe
 | T-8 | desktop | Settings › General | No `Worker templates` or plugin text; select `After the server restarts` with three options showing `Restart agents that were running`; choosing `Leave all agents stopped` saves with a 200 and `teamup config show` reports `off`, also after a reload; a value changed behind the page → `This setting changed elsewhere. It now shows the current value.` and the file's value; the original value is restored (S-1 to S-4) |
 | T-9a | desktop | Clicks one message, hovers the next | Both highlighted; 4 px between the two boxes (M-1) |
 | T-9b | desktop | Sends Low, reloads, sends, sends Urgent, sends | Fresh browser at Normal; Low remembered across reload; after Urgent the composer shows Low again (M-2) |
-| T-9c | desktop | Opens channel details; hovers a message | No `Position in sidebar`, `Move up`, `Move down`; the add-reaction button's icon holds a circle (smiley) and further strokes (M-3, E-8) |
+| T-9c | desktop | Opens channel details; hovers a message | No `Position in sidebar`, `Move up`, `Move down`; the add-reaction icon is `data-icon="smiley-plus"` (M-3, E-8) |
 
 Not covered here, by the table in AGENTS §5: the failure arms of S-3 other than 409 (a 422 cannot be reached from the page with a fixed select; it is a unit case
 at the seam), the touch menu item's icon (E-8, covered by the same icon in the unit tests), the Esc/E-7 archived-channel text (unchanged code).
 
-Open points for the design PM (one batch): see the handoff message; the cases use `aria-current="true"` for the current category, a footer with class
-`emoji-footer` or `data-region="footer"`, heading roles for section titles, and an `svg circle` inside the add-reaction button as the smiley marker.
+Markers (Alice, 2026-11-07, spec ce691fd): `aria-current="true"` on the current category; `data-region` = `search`/`categories`/`body`/`footer`; section titles are level-3 headings; the add-reaction icon carries `data-icon="smiley-plus"`.
