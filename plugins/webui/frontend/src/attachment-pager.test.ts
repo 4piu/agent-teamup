@@ -91,4 +91,15 @@ describe("attachment paging (A-1 to A-3)", () => {
     await first;
     expect(ids(pager)).toEqual(["att_9"]);
   });
+  it("a change reported during a Next read does not swallow the Next", async () => {
+    const world = room();
+    const pager = new AttachmentPager(world.fetch, () => undefined);
+    await pager.open();
+    const next = pager.next();
+    const refreshing = pager.refresh();
+    await next; await refreshing;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pager.state.index).toBe(1);
+    expect(pageRange(pager.state)).toBe("51–100 of 120");
+  });
 });

@@ -90,3 +90,8 @@ export class DrawableChecker {
 }
 
 export const pageDrawable = new DrawableChecker(canvasSurface());
+// The check runs once per page load, when the page is idle, so it is done before the picker is first opened.
+if (typeof window !== "undefined") {
+  const idle = (window as {requestIdleCallback?: (run: () => void, options?: {timeout: number}) => void}).requestIdleCallback;
+  if (idle) idle.call(window, () => pageDrawable.start(), {timeout: 2000}); else setTimeout(() => pageDrawable.start(), 500);
+}

@@ -39,7 +39,8 @@ describe("Recent (E-2)", () => {
     expect(store.list().map(([emoji]) => emoji).slice(0, 3)).toEqual(["👍", "🙏", "✅"]);
     const many = emojiSections[0][1].slice(0, 40).map(([emoji]) => emoji);
     for (const emoji of many) store.push(emoji);
-    expect(store.list()).toHaveLength(recentLimit);
+    expect(store.list()).toHaveLength(24);
+    expect(recentLimit).toBe(24);
     expect(store.list()[0][0]).toBe(many.at(-1));
   });
   it("Clear all empties it until the next pick", () => {
@@ -56,6 +57,11 @@ describe("Recent (E-2)", () => {
     const broken = new RecentEmoji(new LocalValue("k", () => ({getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); }})));
     broken.push("🙏");
     expect(broken.list()[0][0]).toBe("🙏");
+  });
+  it("keeps the value for the page when a write to storage fails", () => {
+    const store = new RecentEmoji(new LocalValue("k", () => ({getItem: () => null, setItem: () => { throw new Error("quota"); }})));
+    store.push("🙏"); store.push("🎉");
+    expect(store.list().map(([emoji]) => emoji).slice(0, 2)).toEqual(["🎉", "🙏"]);
   });
   it("keeps only emoji the browser draws", () => {
     expect(recent().list((emoji) => emoji !== "👍").map(([emoji]) => emoji)).not.toContain("👍");

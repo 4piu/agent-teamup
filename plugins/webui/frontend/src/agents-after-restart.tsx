@@ -54,7 +54,6 @@ export class AgentsAfterRestartStore {
     try {
       await this.transport.fetchJSON(pluginPath, {method: "PUT", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({expected_revision: before.revision, values: {restart_policy: {default: choice}}})});
-      this.set({kind: "value", ...(await this.read()), saving: false});
     } catch (error) {
       if (error instanceof HTTPError && error.status === 409) {
         try { this.set({kind: "value", ...(await this.read()), saving: false, notice: {tone: "info", text: changedElsewhereText}}); return; }
@@ -63,7 +62,11 @@ export class AgentsAfterRestartStore {
       const problems = error instanceof HTTPError ? (error.document as {problems?: unknown} | undefined)?.problems : undefined;
       const first = Array.isArray(problems) && typeof problems[0] === "string" ? problems[0] : failureText(error);
       this.set({...before, saving: false, notice: {tone: "error", text: `Couldn't save: ${first}`}});
+      return;
     }
+    // The save worked; a failed read-back is not a failed save.
+    try { this.set({kind: "value", ...(await this.read()), saving: false}); }
+    catch (reread) { this.set({...before, value: choice, saving: false, notice: {tone: "error", text: `Saved, but couldn't read it back: ${failureText(reread)}`}}); }
   }
 }
 

@@ -53,6 +53,8 @@ export class AttachmentPager {
     } catch (cause) {
       if (request === this.serial) this.set({loading: false, error: cause instanceof Error ? cause.message : String(cause)});
     }
+    // A change reported while a page was being read is read again once it settles.
+    if (!quiet && this.pending && !this.running) { this.pending = false; void this.refresh(); }
   }
 
   open(): Promise<void> { this.cursors = [undefined]; return this.read(0); }
@@ -72,7 +74,7 @@ export class AttachmentPager {
   /** The room reported a change: read the open page again, one read at a time. */
   async refresh(): Promise<void> {
     if (this.closed || !this.state.page) return;
-    if (this.running) { this.pending = true; return; }
+    if (this.running || this.state.loading) { this.pending = true; return; }
     this.running = true;
     try { await this.read(this.state.index, true); }
     finally { this.running = false; if (this.pending) { this.pending = false; void this.refresh(); } }

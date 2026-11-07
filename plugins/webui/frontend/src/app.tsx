@@ -635,7 +635,7 @@ export function App({controller, browserAccess}: AppProps) {
       rememberRecipients(browserStorage, message.channel_id, message.recipient_member_ids);
       if (submittedVersion !== undefined && submittedVersion === draftEditVersion.current) {
         const next = defaultRecipients(selected?.id);
-        setPriority("normal"); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined);
+        setPriority((current) => priorityAfterSend(current, true, true, readLastPriority())); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined);
         setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
       }
     } catch (error) { setComposeError(failureText(error)); }

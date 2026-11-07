@@ -66,6 +66,13 @@ describe("save failures (S-3)", () => {
     expect(store.current()).toMatchObject({value: "on", saving: false, notice: {tone: "error", text: "Couldn't save: plugins/teamup.session-manager.json: restart_policy: bad"}});
     expect(markup(store)).toMatch(/<option value="on" selected="">/);
   });
+  it("a save that worked is not reported as failed when the read-back fails", async () => {
+    const store = new AgentsAfterRestartStore(transport([policy("on"), {}, new HTTPError(500, {})]));
+    await store.load(); await store.save("off");
+    expect(store.current()).toMatchObject({value: "off", saving: false});
+    expect(text(store)).toContain("Saved, but couldn't read it back");
+    expect(text(store)).not.toContain("Couldn't save");
+  });
   it("any other failure shows the error text", async () => {
     const store = new AgentsAfterRestartStore(transport([policy("on"), new HTTPError(500, {})]));
     await store.load(); await store.save("off");
