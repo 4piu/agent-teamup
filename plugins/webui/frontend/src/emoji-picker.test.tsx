@@ -13,7 +13,7 @@ const recent = (storage: ReturnType<typeof memoryStorage> | undefined = memorySt
 describe("the picker's sections (E-1)", () => {
   const sections = buildSections();
   it("joins faces and people, drops nothing else, in Unicode's order and sentence case", () => {
-    expect(sections.map((section) => section.name)).toEqual(["Smileys & people", "Animals & nature", "Food & drink", "Activities", "Travel & places", "Objects", "Symbols", "Flags"]);
+    expect(sections.map((section) => section.name)).toEqual(["Smileys & people", "Animals & nature", "Food & drink", "Travel & places", "Activities", "Objects", "Symbols", "Flags"]);
     const joined = emojiSections.filter(([group]) => group === "Smileys & Emotion" || group === "People & Body").flatMap(([, items]) => items);
     expect(sections[0].items).toEqual(joined);
     expect(sections.reduce((total, section) => total + section.items.length, 0)).toBe(3963);
