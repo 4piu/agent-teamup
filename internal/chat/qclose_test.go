@@ -43,8 +43,9 @@ func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 				}
 				return message
 			}
+			other := mustAttachAgent(t, room, "unrelated")
 			asked := ask(agentActor, room.boot.Human.ID, "asked", false)
-			deadline := ask(agentActor, room.boot.Human.ID, "deadline", true)
+			deadline := ask(agentActor, other.Member.ID, "deadline", true)
 			addressed := ask(room.actor, agent.Member.ID, "addressed", true)
 			answered := ask(agentActor, room.boot.Human.ID, "answered", false)
 			if _, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, answered, "answer", completeAnswers()); err != nil {
@@ -54,7 +55,6 @@ func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 			if _, err := room.repo.WithdrawQuestionBatch(room.ctx, agentActor, withdrawn, "withdraw"); err != nil {
 				t.Fatal(err)
 			}
-			other := mustAttachAgent(t, room, "unrelated")
 			unrelated := ask(ActorFromSession(other.Issued.Session), room.boot.Human.ID, "unrelated", true)
 			unchanged := map[string]*QuestionBatchState{}
 			for _, id := range []string{answered, withdrawn, unrelated} {
@@ -113,8 +113,9 @@ func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 
 func TestCutoffQuestionWithdrawalRollsBack(t *testing.T) {
 	room := newQARoom(t)
-	request := basicMessageRequest(room.roomFixture, "rollback-question", []string{room.boot.Human.ID})
-	request.QuestionBatch = sampleBatch(room.boot.Human.ID)
+	answerer := mustAttachAgent(t, room.roomFixture, "rollback-answerer")
+	request := basicMessageRequest(room.roomFixture, "rollback-question", []string{answerer.Member.ID})
+	request.QuestionBatch = sampleBatch(answerer.Member.ID)
 	within := int64(60000)
 	request.ReplyWithinMS = &within
 	sent, err := room.repo.SendMessage(room.ctx, room.askerActor, request)
