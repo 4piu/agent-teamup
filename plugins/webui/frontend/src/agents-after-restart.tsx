@@ -79,7 +79,7 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
     {state.kind === "loading" && <p role="status">Loading…</p>}
     {state.kind === "error" && <Alert tone="error" title="Couldn't load restart behavior" detail={state.message} action={{label: "Retry", onClick: () => void store.load()}} />}
     {state.kind === "value" && <>
-      <Select id="agents-after-restart" value={known ? String(state.value) : ""} disabled={state.saving} onChange={(event) => void store.save(event.target.value)}>
+      <Select id="agents-after-restart" className="restart-select" value={known ? String(state.value) : ""} disabled={state.saving} onChange={(event) => void store.save(event.target.value)}>
         {!known && <option value="" disabled>{state.value === undefined ? "Not set" : JSON.stringify(state.value)}</option>}
         {restartChoices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
       </Select>

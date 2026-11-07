@@ -14,9 +14,17 @@ describe("the picker's sections (E-1)", () => {
   const sections = buildSections();
   it("joins faces and people, drops nothing else, in Unicode's order and sentence case", () => {
     expect(sections.map((section) => section.name)).toEqual(["Smileys & people", "Animals & nature", "Food & drink", "Travel & places", "Activities", "Objects", "Symbols", "Flags"]);
-    const joined = emojiSections.filter(([group]) => group === "Smileys & Emotion" || group === "People & Body").flatMap(([, items]) => items);
+    const joined = emojiSections.filter(([group]) => group === "Smileys & Emotion" || group === "People & Body").flatMap(([, items]) => items).filter(([emoji]) => !/[\u{1F3FB}-\u{1F3FF}]/u.test(emoji));
     expect(sections[0].items).toEqual(joined);
-    expect(sections.reduce((total, section) => total + section.items.length, 0)).toBe(3963);
+  });
+  it("lists no skin-tone variant, in sections, search or Recent", () => {
+    const tone = /[\u{1F3FB}-\u{1F3FF}]/u;
+    expect(sections.flatMap((section) => section.items).some(([emoji]) => tone.test(emoji))).toBe(false);
+    expect(sections.flatMap((section) => section.items).some(([emoji]) => emoji === "👍")).toBe(true);
+    expect(searchEmoji("thumbs up").map(([emoji]) => emoji)).toEqual(["👍"]);
+    const store = recent();
+    store.push("👍🏽");
+    expect(store.list().map(([emoji]) => emoji)).not.toContain("👍🏽");
   });
   it("has no Common section and no Component group", () => {
     expect(sections.map((section) => section.name)).not.toContain("Common");

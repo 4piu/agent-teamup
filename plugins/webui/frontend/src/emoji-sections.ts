@@ -10,6 +10,9 @@ export const recentLimit = 24;
 export const recentSeed: readonly string[] = ["👍", "✅", "👀", "❤️", "😂", "🎉"];
 
 const merged = "Smileys & people";
+/** A skin-tone modifier (U+1F3FB..U+1F3FF) makes a variant; the picker lists base emoji only. */
+const toneVariant = /[\u{1F3FB}-\u{1F3FF}]/u;
+export const baseEmoji = (emoji: string) => !toneVariant.test(emoji);
 const byEmoji = new Map(emojiSections.flatMap(([, items]) => items.map((item) => [item[0], item] as const)));
 
 /** Unicode's group name in sentence case; the two face-and-people groups share one name. */
@@ -29,7 +32,7 @@ export function buildSections(drawable: (emoji: string) => boolean = () => true,
     if (sectionNames.indexOf(name) >= count) continue;
     let section = sections.find((candidate) => candidate.name === name);
     if (!section) { section = {name, items: []}; sections.push(section); }
-    section.items.push(...items.filter(([emoji]) => drawable(emoji)));
+    section.items.push(...items.filter(([emoji]) => baseEmoji(emoji) && drawable(emoji)));
   }
   return sections.filter((section) => section.items.length > 0).sort((a, b) => sectionNames.indexOf(a.name) - sectionNames.indexOf(b.name));
 }
@@ -41,7 +44,7 @@ export const sectionNames: readonly string[] = ["Smileys & people", "Animals & n
 export function searchEmoji(query: string, drawable: (emoji: string) => boolean = () => true): readonly EmojiItem[] {
   const q = query.trim().toLocaleLowerCase();
   if (!q) return [];
-  return emojiSections.flatMap(([, items]) => items.filter(([emoji, name]) => name.toLocaleLowerCase().includes(q) && drawable(emoji)));
+  return emojiSections.flatMap(([, items]) => items.filter(([emoji, name]) => name.toLocaleLowerCase().includes(q) && baseEmoji(emoji) && drawable(emoji)));
 }
 
 /** The section in view: the last whose top is at or above the scroll position (plus a little slack), else the first. */
@@ -67,7 +70,7 @@ export class RecentEmoji {
     return [...recentSeed];
   }
   list(drawable: (emoji: string) => boolean = () => true): readonly EmojiItem[] {
-    return this.read().filter(drawable).map((emoji) => byEmoji.get(emoji)).filter((item): item is EmojiItem => Boolean(item));
+    return this.read().filter((emoji) => baseEmoji(emoji) && drawable(emoji)).map((emoji) => byEmoji.get(emoji)).filter((item): item is EmojiItem => Boolean(item));
   }
   push(emoji: string): void { this.value.set(JSON.stringify([emoji, ...this.read().filter((entry) => entry !== emoji)].slice(0, recentLimit))); }
   clear(): void { this.value.set("[]"); }

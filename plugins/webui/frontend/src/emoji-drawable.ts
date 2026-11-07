@@ -1,5 +1,5 @@
 import {emojiSections} from "./emoji-data";
-import {sectionName, sectionNames} from "./emoji-sections";
+import {baseEmoji, sectionName, sectionNames} from "./emoji-sections";
 
 /** What the check needs from a drawing surface; the page supplies a canvas, tests supply a stand-in. */
 export interface Surface {
@@ -56,7 +56,7 @@ export class DrawableChecker {
   constructor(private readonly surface: Surface | undefined, private readonly now: () => number = () => performance.now(),
     private readonly schedule: (run: () => void) => void = (run) => void setTimeout(run, 0)) {
     this.missing = surface?.pixels("\u{10FFFF}") ?? new Uint8ClampedArray();
-    this.queue = sectionNames.map((name) => ({name, emoji: emojiSections.filter(([group]) => sectionName(group) === name).flatMap(([, items]) => items.map(([emoji]) => emoji))}));
+    this.queue = sectionNames.map((name) => ({name, emoji: emojiSections.filter(([group]) => sectionName(group) === name).flatMap(([, items]) => items.map(([emoji]) => emoji)).filter(baseEmoji)}));
     if (!surface) this.ready = this.queue.length;
   }
   get finished(): boolean { return this.ready >= this.queue.length; }

@@ -198,14 +198,22 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   }, [room.attachmentRevision]);
   const {page, loading, error, order, q, applied} = pager.state;
   const range = pageRange(pager.state);
+  // A new page starts at its first row.
+  const shownIndex = useRef(pager.state.index);
+  useEffect(() => {
+    if (shownIndex.current === pager.state.index) return;
+    shownIndex.current = pager.state.index;
+    region.current?.scrollIntoView({block: "start"});
+  }, [pager.state.index]);
   const failure = error ?? shownError;
   useEffect(() => { if (failure) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block: "nearest"})); }, [failure]);
   return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={loading}>
-    <div className="attachment-list-heading"><h3>Attachments</h3>
+    <div className="attachment-list-head"><div className="attachment-list-heading"><h3>Attachments</h3>
       <label>Sort <Select value={order} onChange={(event) => void pager.setOrder(event.target.value as AttachmentOrder)}>
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </Select></label></div>
-    <Input className="attachment-search" type="search" value={q} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} />
+    <label className="attachment-search"><Icon name="search" />
+      <Input type="search" value={q} maxLength={200} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} /></label></div>
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
     {loading && !page && <p className="empty" role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p className="empty">{applied ? `No files match "${applied}".` : "No attachments."}</p>}
