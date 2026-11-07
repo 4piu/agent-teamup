@@ -22,7 +22,8 @@ package followup
 // `teamup members` shows the worker's model, "idle" and the same percentage, and
 // after a host restart Codex and OpenCode show the value again before any turn
 // while Claude and Copilot show none. The page card's Context fact (one
-// screenshot per app) is taken in the acceptance run, not here.
+// screenshot per app) is taken when CTX_SHOTS names a folder, with CTX_PLAYWRIGHT
+// naming @playwright/test/index.mjs.
 //
 // Run: go test -tags 'acceptance p62a' -count=1 -timeout 60m -run '^TestContextuse' -v ./acceptance/followup
 
@@ -31,9 +32,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -191,6 +195,7 @@ func TestContextuseA3ClaudeCode(t *testing.T) {
 	r.waitContext(t, m, want, 15*time.Second, "C-1 after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-claude", want, "after the turn")
+	ctxCard(t, r, "ctx-claude", want)
 
 	r.restartHost(t, m)
 	time.Sleep(5 * time.Second)
@@ -243,6 +248,7 @@ func TestContextuseA3Codex(t *testing.T) {
 	t.Logf("the app's frame: %s", want)
 	r.waitContext(t, m, want, 15*time.Second, "C-2 after the onboarding turn")
 	r.checkRow(t, m, "ctx-codex", want, "after the turn")
+	ctxCard(t, r, "ctx-codex", want)
 
 	r.restartHost(t, m)
 	r.waitContext(t, m, want, 30*time.Second, "C-2 after a restart, before any turn")
@@ -302,6 +308,7 @@ func TestContextuseA3OpenCode(t *testing.T) {
 	r.waitContext(t, m, want, 30*time.Second, "C-3 after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-opencode", want, "after the turn")
+	ctxCard(t, r.p62Room, "ctx-opencode", want)
 
 	r.restartHost(t, m)
 	r.waitContext(t, m, want, 30*time.Second, "C-3 after a restart, before any turn")
@@ -346,10 +353,106 @@ func TestContextuseA3Copilot(t *testing.T) {
 	r.waitContext(t, m, want, 15*time.Second, "C-4 after the turn")
 	r.waitIdle(m, 30*time.Second)
 	r.checkRow(t, m, "ctx-copilot", want, "after the turn")
+	ctxCard(t, r.p62Room, "ctx-copilot", want)
 
 	r.restartHost(t, m)
 	time.Sleep(5 * time.Second)
 	if v, ok := r.contextOf(m); ok {
 		t.Errorf("C-5 after a restart, before any turn: worker.context = %s, want null", v)
+	}
+}
+
+// ---- The page's card -------------------------------------------------------
+
+// ctxCard opens the worker's card in the scratch Web UI and records its Context
+// fact and a screenshot, when CTX_SHOTS names a folder. The fact must read
+// "<used> of <window> tokens (<percent>%)" with the same percentage as the row.
+func ctxCard(t *testing.T, r *p62Room, name string, want ctxValue) {
+	t.Helper()
+	dir := os.Getenv("CTX_SHOTS")
+	if dir == "" {
+		return
+	}
+	f := r.f
+	bundle := filepath.Join(f.root, "ctx-web-bundle")
+	if err := os.MkdirAll(bundle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.goBuild("plugins/webui", filepath.Join(bundle, "teamup-webui"), "./cmd/teamup-webui")
+	for _, file := range []string{"manifest.json", "THIRD_PARTY_NOTICES.txt"} {
+		raw, err := os.ReadFile(filepath.Join(f.repoRoot(), "plugins/webui", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(bundle, file), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := filepath.Join(f.root, "teamup-entry")
+	if err := execIn(f, entry, "install", bundle); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(f.root, "ctx-browser-bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	urlFile := filepath.Join(f.root, "ctx-browser-url")
+	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+urlFile+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	launcher := exec.Command(entry, "webui")
+	launcher.Dir = f.project
+	launcher.Env = append(append([]string{}, f.env...), "PATH="+bin+":"+os.Getenv("PATH"))
+	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var terminal lockedLauncherLog
+	launcher.Stdout, launcher.Stderr = &terminal, &terminal
+	if err := launcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-launcher.Process.Pid, syscall.SIGTERM); _ = launcher.Wait() })
+	f.waitFor(20*time.Second, func() bool {
+		raw, e := os.ReadFile(urlFile)
+		return e == nil && len(raw) > 0 && pairingPattern.MatchString(terminal.String())
+	}, "scratch Web UI launch")
+	rawURL, _ := os.ReadFile(urlFile)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	shot := filepath.Join(dir, name+"-card.png")
+	out := filepath.Join(f.root, name+"-card.json")
+	request, _ := json.Marshal(map[string]any{"url": strings.TrimSpace(string(rawURL)), "name": name, "shot": shot, "out": out})
+	requestPath := filepath.Join(f.root, name+"-card-request.json")
+	if err := os.WriteFile(requestPath, request, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	playwright := os.Getenv("CTX_PLAYWRIGHT")
+	if playwright == "" {
+		t.Fatalf("CONTEXTUSE_SETUP_FAILURE: CTX_PLAYWRIGHT names @playwright/test/index.mjs")
+	}
+	node := exec.Command("node", filepath.Join(f.repoRoot(), "acceptance/followup/contextuse-card.mjs"), requestPath)
+	node.Dir = f.project
+	cache := os.Getenv("PLAYWRIGHT_BROWSERS_PATH")
+	if cache == "" {
+		home, _ := os.UserHomeDir()
+		cache = filepath.Join(home, ".cache/ms-playwright")
+	}
+	node.Env = append(append([]string{}, f.env...), "CTX_CODE="+pairingPattern.FindString(terminal.String()), "CTX_PLAYWRIGHT="+playwright, "PLAYWRIGHT_BROWSERS_PATH="+cache)
+	if combined, err := node.CombinedOutput(); err != nil {
+		t.Errorf("the card script failed: %v\n%s", err, combined)
+	}
+	raw, _ := os.ReadFile(out)
+	var got struct {
+		Context string `json:"context"`
+		Error   string `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &got)
+	t.Logf("the %s card: Context = %q (screenshot %s)", name, got.Context, shot)
+	if got.Error != "" {
+		t.Errorf("the card of %s: %s", name, got.Error)
+		return
+	}
+	pct := strings.TrimSuffix(want.percent(), "%")
+	if !regexp.MustCompile(`^.+ of .+ tokens \(` + pct + `%\)$`).MatchString(got.Context) {
+		t.Errorf("the card of %s shows Context %q, want \"<used> of <window> tokens (%s%%)\"", name, got.Context, pct)
 	}
 }
