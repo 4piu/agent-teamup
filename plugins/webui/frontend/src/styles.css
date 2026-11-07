@@ -513,8 +513,8 @@ button.danger:disabled { opacity: .6; }
 .channel-row .ui-overflow-trigger { flex: none; }
 .channel-menu { display: contents; }
 /* A pointer device's row keeps its old height and layout: the trigger takes no room until the row is hovered or holds focus. */
-.channel-row .channel-menu .ui-overflow-trigger.ui-button[data-size=icon] { width: 0; min-width: 0; height: 1.75rem; padding: 0; margin: 0; border: 0; overflow: hidden; opacity: 0; }
-.channel-row:hover .channel-menu .ui-overflow-trigger.ui-button[data-size=icon], .channel-row:focus-within .channel-menu .ui-overflow-trigger.ui-button[data-size=icon] { width: 1.75rem; min-width: 1.75rem; opacity: 1; }
+.channel-row .channel-menu .ui-overflow-trigger.ui-button[data-size=icon] { width: 0; min-width: 0; height: 1.5rem; min-height: 0; padding: 0; margin: 0; border: 0; overflow: hidden; opacity: 0; }
+.channel-row:hover .channel-menu .ui-overflow-trigger.ui-button[data-size=icon], .channel-row:focus-within .channel-menu .ui-overflow-trigger.ui-button[data-size=icon] { width: 1.5rem; min-width: 1.5rem; opacity: 1; }
 @media (hover: none) { .channel-edit { opacity: 1; } .channel-row .ui-overflow-trigger { flex: none; } }
 .field-note { color: var(--muted-foreground); font-size: var(--text-xs); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }
