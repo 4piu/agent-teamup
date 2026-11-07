@@ -66,7 +66,7 @@ export class AgentsAfterRestartStore {
     }
     // The save worked: the select shows the choice. A failed read-back only leaves the old revision, which the next save's 409 reconciles.
     try { this.set({kind: "value", ...(await this.read()), saving: false}); }
-    catch { this.set({...before, value: choice, saving: false}); }
+    catch { this.set({...before, value: choice, saving: false, notice: undefined}); }
   }
 }
 
