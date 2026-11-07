@@ -20,11 +20,11 @@ describe("READSCROLL R-1, R-2 which messages are read", () => {
   });
 });
 
-function harness(initial: ReadView, flags: {attending?: boolean; enabled?: boolean} = {}) {
-  const state = {view: initial, attending: flags.attending ?? true, enabled: flags.enabled ?? true};
+function harness(initial: ReadView, flags: {attending?: boolean; enabled?: boolean; ready?: boolean} = {}) {
+  const state = {view: initial, attending: flags.attending ?? true, enabled: flags.enabled ?? true, ready: flags.ready ?? true};
   const frames: Array<() => void> = [];
   const flushed: string[][] = [];
-  const env: ReadEnv = {attending: () => state.attending, enabled: () => state.enabled, view: () => state.view,
+  const env: ReadEnv = {attending: () => state.attending, enabled: () => state.enabled, ready: () => state.ready, view: () => state.view,
     nextFrame: callback => frames.push(callback) - 1, cancelFrame: handle => { frames[handle as number] = () => undefined; }};
   const model = new ReadOnScroll(env, ids => flushed.push(ids));
   const frame = () => { const run = frames.splice(0); for (const callback of run) callback(); };
@@ -56,6 +56,14 @@ describe("READSCROLL R-1 to R-5 the model", () => {
     const h = harness(view([["a", 10]], {reachesLatest: true, atBottom: true}), {enabled: false});
     h.model.check(); h.frame(); h.model.attend();
     expect(h.flushed).toEqual([]);
+  });
+  it("reads nothing until the channel's entry is captured and its opening is over, then reads what was waiting (R-6)", () => {
+    const h = harness(view([["a", 300]], {reachesLatest: true, atBottom: true}), {ready: false});
+    h.model.check(); h.frame();
+    expect(h.flushed).toEqual([]);
+    h.state.ready = true;
+    h.model.check(); h.frame();
+    expect(h.flushed).toEqual([["a"]]);
   });
   it("reads a live arrival at the bottom only once attended", () => {
     const h = harness(view([["a", 300, false]], {reachesLatest: true, atBottom: true}), {attending: false});

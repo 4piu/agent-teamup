@@ -147,7 +147,6 @@ export function MessageRow({message, senderName, recipientNames, continued, time
         {regardingOpen.failed && <p className="regarding-gone">{regardingOpen.retry}</p>}</>)}
     {questions}
     {attachments}
-    {/* The end of the message for the Seen tracker; a folded message has none until it is expanded (W5-3). */}
     {reactions ?? reactionUI.row}
     {receipts && <footer>{receipts}</footer>}
     {reactionUI.dialogs}

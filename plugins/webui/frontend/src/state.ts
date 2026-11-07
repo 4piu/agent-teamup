@@ -333,7 +333,7 @@ export class RoomController {
     if (this.unreadEntryChannel === channelID) return;
     this.unreadEntryChannel = channelID;
     this.unreadEntryCaptured = false;
-    this.patch({unreadEntry: undefined});
+    this.patch({unreadEntry: undefined, entryCaptured: false});
     this.captureUnreadEntry(channelID);
   }
 
@@ -343,7 +343,7 @@ export class RoomController {
     this.unreadEntryCaptured = true;
     const target = this.state.inbox.firstUnread?.[channelID];
     const count = this.state.inbox.byChannel[channelID] ?? 0;
-    if (target && count > 0) this.patch({unreadEntry: {channelID, ...target, count, reached: false}});
+    this.patch(target && count > 0 ? {entryCaptured: true, unreadEntry: {channelID, ...target, count, reached: false}} : {entryCaptured: true});
   }
 
   reachUnreadEntry(id: string): void {
@@ -354,7 +354,7 @@ export class RoomController {
   clearUnreadEntry(leave = false): void {
     if (leave) { this.unreadEntryChannel = undefined; this.unreadEntryCaptured = false; this.unreadChannelActive = false; }
     else this.unreadEntryCaptured = true;
-    this.patch({unreadEntry: undefined});
+    this.patch({unreadEntry: undefined, entryCaptured: this.unreadEntryCaptured});
   }
 
   /**
@@ -1644,7 +1644,7 @@ export class RoomController {
       if (!this.state.inbox) await (this.inboxRead ?? this.refreshInbox());
       if (request !== this.channelRequest || this.unreadEntryChannel !== channelID) return;
       this.captureUnreadEntry(channelID);
-      if (!this.state.inbox) this.unreadEntryCaptured = true;
+      if (!this.state.inbox) { this.unreadEntryCaptured = true; this.patch({entryCaptured: true}); }
     }
     const memberID = this.state.snapshot?.caller.member_id;
     if (!memberID) return;

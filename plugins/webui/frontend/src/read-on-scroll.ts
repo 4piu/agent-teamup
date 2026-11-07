@@ -28,6 +28,8 @@ export interface ReadEnv {
   attending(): boolean;
   /** The `Mark messages as read on scroll` setting (R-5). */
   enabled(): boolean;
+  /** The channel's unread entry is captured and the opening is over: reading may begin (R-6). */
+  ready(): boolean;
   view(): ReadView | undefined;
   nextFrame(callback: () => void): unknown;
   cancelFrame(handle: unknown): void;
@@ -60,7 +62,7 @@ export class ReadOnScroll {
   }
 
   private run(): void {
-    if (this.disposed || !this.env.enabled() || !this.env.attending()) return;
+    if (this.disposed || !this.env.enabled() || !this.env.ready() || !this.env.attending()) return;
     const view = this.env.view();
     if (!view) return;
     const unread = new Set(view.rows.filter(row => row.unread).map(row => row.id));
@@ -82,7 +84,7 @@ export const documentAttending = (): boolean =>
  * One model per channel view: created with the scroller, replaced when the channel changes, never in a cross view.
  * `reachesLatest` is false while newer messages remain unloaded.
  */
-export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement | null>; active: boolean; enabled: boolean; channelID: string | undefined;
+export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement | null>; active: boolean; enabled: boolean; ready?: () => boolean; channelID: string | undefined;
   reachesLatest: boolean; isUnread: (id: string) => boolean; onSeen: (ids: string[]) => void; messages: unknown}): {check: () => void} {
   const latest = useRef(options);
   latest.current = options;
@@ -102,7 +104,7 @@ export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement 
         atBottom: root.scrollHeight - root.clientHeight - root.scrollTop <= bottomSlack};
     };
     const next = new ReadOnScroll({
-      attending: documentAttending, enabled: () => latest.current.enabled, view,
+      attending: documentAttending, enabled: () => latest.current.enabled, ready: () => latest.current.ready?.() ?? true, view,
       nextFrame: callback => window.requestAnimationFrame(callback), cancelFrame: handle => window.cancelAnimationFrame(handle as number),
     }, ids => latest.current.onSeen(ids));
     model.current = next;

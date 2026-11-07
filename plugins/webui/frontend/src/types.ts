@@ -430,6 +430,8 @@ export interface RoomView {
   messageChange?: MessageChange;
   inbox?: InboxView;
   unreadEntry?: UnreadEntry;
+  /** False from entering a channel until its unread entry is captured from the unread summary; nothing in it is Seen before (R-1, R-2). */
+  entryCaptured?: boolean;
   channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: string};
   olderCursor?: number;
   hasMore: boolean;

@@ -231,8 +231,37 @@ export function App({controller, browserAccess}: AppProps) {
   // Seen (R-1 to R-5): a message is Seen once it is scrolled past, or at the bottom of the channel, while the tab is attended.
   const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
   const markReadOnScroll = useMarkReadOnScroll();
-  useReadOnScroll({scroller: scroll.scrollerRef, active: !crossView && Boolean(snapshot?.caller.member_id), enabled: markReadOnScroll.enabled, channelID: selected?.id,
-    reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: unreadByID});
+  // R-6: until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
+  const scrolledSinceEntry = useRef(false);
+  const entryReady = () => {
+    const current = controller.current(), entry = current.unreadEntry;
+    if (current.entryCaptured === false) return false;
+    return !(entry && entry.channelID === current.selectedChannelID && !entry.reached && !scrolledSinceEntry.current);
+  };
+  const entryState = useMemo(() => ({unreadByID, captured: room.entryCaptured, entry: room.unreadEntry?.id, reached: room.unreadEntry?.reached}),
+    [unreadByID, room.entryCaptured, room.unreadEntry?.id, room.unreadEntry?.reached]);
+  const readCheck = useReadOnScroll({scroller: scroll.scrollerRef, active: !crossView && Boolean(snapshot?.caller.member_id), enabled: markReadOnScroll.enabled, ready: entryReady, channelID: selected?.id,
+    reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: entryState});
+  useEffect(() => { scrolledSinceEntry.current = false; }, [selected?.id]);
+  useEffect(() => {
+    const element = scroll.scrollerRef.current;
+    if (!element) return;
+    const person = () => { scrolledSinceEntry.current = true; readCheck.check(); };
+    const key = (event: KeyboardEvent) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key) && !(event.target instanceof HTMLElement && event.target.closest("input, textarea, select"))) person(); };
+    element.addEventListener("wheel", person, {passive: true});
+    element.addEventListener("touchmove", person, {passive: true});
+    element.addEventListener("pointerdown", person);
+    element.addEventListener("keydown", key);
+    return () => { element.removeEventListener("wheel", person); element.removeEventListener("touchmove", person); element.removeEventListener("pointerdown", person); element.removeEventListener("keydown", key); };
+  }, [selected?.id, crossView]);
+  // R-6: an entry captured after the channel opened, before the person scrolled, opens the channel at its first unread.
+  const lateJump = useRef<string>(undefined);
+  useEffect(() => {
+    const entry = room.unreadEntry;
+    if (!entry || crossView || entry.channelID !== selected?.id || entry.reached || scrolledSinceEntry.current || lateJump.current === entry.id) return;
+    lateJump.current = entry.id;
+    void jumpUnread(entry.channelID);
+  }, [room.unreadEntry?.id, room.entryCaptured, selected?.id, crossView]);
   preserveComposerLayout.current = scroll.preserveLayout;
   const historyScroll = useHistoryOnScroll();
   const channelRead = useChannelMarkRead(id => controller.captureMarkRequest(id), request => controller.sendMarkRequest(request));
@@ -686,7 +715,7 @@ export function App({controller, browserAccess}: AppProps) {
             onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
           <ChannelRowEdit name={channel.name} current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
-            unread={(room.inbox?.byChannel[channel.id] ?? 0) > 0} marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id} onMarkRead={() => void channelRead.start(channel.id)}
+            unread={(room.inbox?.byChannel[channel.id] ?? 0) > 0} marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id} onMarkRead={() => { if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); } void channelRead.start(channel.id); }}
             onEdit={(opener) => { setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }} />
         </li>)}
       </ul>}
