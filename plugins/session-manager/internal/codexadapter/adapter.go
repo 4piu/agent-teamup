@@ -343,16 +343,16 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			if header.ThreadID != "" && header.ThreadID != thread {
 				continue
 			}
+			if event.Method == "turn/started" {
+				trace.reset()
+			}
+			trace.add(event)
 			if event.Method == "thread/tokenUsage/updated" && header.ThreadID == thread {
 				if usage, ok := codexContext(event.Params); ok {
 					publish(adapter.Event{Kind: adapter.Context, Context: usage})
 				}
 				continue
 			}
-			if event.Method == "turn/started" {
-				trace.reset()
-			}
-			trace.add(event)
 			if event.Method == "item/started" {
 				// Codex took a landed prompt into a turn (host.md §8). Other
 				// items, and user messages Teamup didn't land, carry no clientId we sent.

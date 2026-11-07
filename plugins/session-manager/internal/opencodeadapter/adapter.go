@@ -52,6 +52,7 @@ type Adapter struct {
 	mu                      sync.Mutex
 	busy                    bool
 	contextWindow           *int64
+	contextWindows          map[string]*int64
 	// landings maps an inbox message ID to the landing's request ID until a
 	// turn takes it (guarded by mu).
 	landings map[string]string
@@ -256,24 +257,22 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if workerModel == "" && session.Model != nil {
 		workerModel = session.Model.ProviderID + "/" + session.Model.ID
 	}
-	var contextWindow *int64
-	provider, _, _ := strings.Cut(l.Model, "/")
-	if l.Model == "" && session.Model != nil {
-		provider = session.Model.ProviderID
+	models, err := n.ListModels(ctx)
+	if err != nil {
+		return nil, err
 	}
+	contextWindows := make(map[string]*int64, len(models))
+	for _, m := range models {
+		contextWindows[m.Model] = m.ContextWindow
+	}
+	provider, _, _ := strings.Cut(workerModel, "/")
 	if provider != "" {
-		models, e := n.ListModels(ctx)
-		if e != nil {
-			return nil, e
-		}
 		found := false
 		for _, m := range models {
-			if m.Model == workerModel {
-				contextWindow = m.ContextWindow
-			}
 			p, _, _ := strings.Cut(m.Model, "/")
 			if p == provider {
 				found = true
+				break
 			}
 		}
 		if !found {
@@ -290,8 +289,13 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if l.Model != "" {
 		wanted := modelRef(l.Model, l.Effort)
 		if session.Model == nil || *session.Model != wanted {
-			if _, err = n.SwitchModel(ctx, l.Subject.Value, wanted); err != nil {
-				return nil, err
+			confirmed, switchErr := n.SwitchModel(ctx, l.Subject.Value, wanted)
+			if switchErr != nil {
+				return nil, switchErr
+			}
+			workerModel = ""
+			if confirmed.Model != nil {
+				workerModel = confirmed.Model.ProviderID + "/" + confirmed.Model.ID
 			}
 		}
 	}
@@ -303,7 +307,8 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	var once sync.Once
 	// Hold the observation lock until the active snapshot and its initial event have been published.
 	a.mu.Lock()
-	a.contextWindow = contextWindow
+	a.contextWindows = contextWindows
+	a.contextWindow = contextWindows[workerModel]
 	go func() {
 		watchDone <- n.WatchExecutions(watchCtx, func() { once.Do(func() { close(ready) }) }, func(e opencode.ExecutionEvent) {
 			if e.SessionID != l.Subject.Value {
@@ -359,7 +364,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}
 	publish(adapter.Event{Kind: kind})
 	if len(page.Records) > 0 {
-		if usage := openCodeMessageContext(page.Records[0], contextWindow); usage != nil {
+		if usage := openCodeMessageContext(page.Records[0], a.contextWindow); usage != nil {
 			publish(adapter.Event{Kind: adapter.Context, Context: usage})
 		}
 	}
@@ -474,7 +479,10 @@ func (a *Adapter) SetModel(ctx context.Context, s adapter.Subject, m string, e a
 	if !a.running() {
 		return errors.New("OpenCode is not running.")
 	}
-	_, err := a.native.SwitchModel(ctx, s.Value, modelRef(m, e))
+	confirmed, err := a.native.SwitchModel(ctx, s.Value, modelRef(m, e))
+	if err == nil {
+		a.selectContextModel(confirmed.Model)
+	}
 	return err
 }
 func (a *Adapter) ReadModel(ctx context.Context, s adapter.Subject) (string, adapter.Effort, error) {
@@ -485,6 +493,7 @@ func (a *Adapter) ReadModel(ctx context.Context, s adapter.Subject) (string, ada
 	if err != nil {
 		return "", nil, err
 	}
+	a.selectContextModel(v.Model)
 	if v.Model == nil {
 		return "", nil, nil
 	}

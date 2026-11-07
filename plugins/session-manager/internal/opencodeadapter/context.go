@@ -3,6 +3,7 @@ package opencodeadapter
 import (
 	"encoding/json"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"math"
 )
 
@@ -48,4 +49,15 @@ func openCodeStepContext(raw json.RawMessage, window *int64) *adapter.ContextUsa
 		return nil
 	}
 	return frame.Data.Tokens.usage(window)
+}
+
+// The launch catalog is immutable for this process. Model changes select
+// only a confirmed model's entry; an absent entry/window is unknown.
+func (a *Adapter) selectContextModel(model *opencode.ModelRef) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.contextWindow = nil
+	if model != nil {
+		a.contextWindow = a.contextWindows[model.ProviderID+"/"+model.ID]
+	}
 }
