@@ -20,9 +20,10 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 test("O-4 twenty Seen events inside one batch update every footer in one page update and move the scroller at most once", async ({page, request}) => {
   test.setTimeout(60_000);
   for (const [i, id] of ids.entries()) {
-    const sent = await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 500 + i, sender_member_id: "human_self", channel_id: "chn_global",
+    const snap = await (await request.get(`${mock}/test/snapshot`)).json();
+    const sent = await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: snap.through_sequence + 1, sender_member_id: "human_self", channel_id: "chn_global",
       recipient_member_ids: ["mem_codex"], content: {format: "text/markdown", text: `short ${i + 1}`}, priority: "normal", reply_to_message_id: null,
-      created_at: `2026-11-07T09:${String(10 + i).padStart(2, "0")}:00Z`, attachments: [], read_state: [p5Receipt("mem_codex")]}});
+      created_at: new Date().toISOString(), attachments: [], read_state: [p5Receipt("mem_codex")]}});
     expect(sent.ok(), "setup: message appended").toBe(true);
   }
   // Each read answers a little later than the one before, as on a loaded room, so a page that applies
