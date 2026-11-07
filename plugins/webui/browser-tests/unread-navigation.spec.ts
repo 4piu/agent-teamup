@@ -135,7 +135,7 @@ test("programmatic unread reveal records position before a post-focus ack and de
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await expect(article(page)).toBeInViewport();
   await readMessageEnd(page, row(page));
-  // R-1 also runs on a change to the window; the deferred native scroll is not the only trigger of the ack.
+  // The page also re-checks on a viewport resize (read-on-scroll.ts, not named by R-1): it triggers the ack while the native scroll is deferred.
   await page.evaluate(() => window.dispatchEvent(new Event("resize")));
   await expect.poll(() => ackReady).toBe(true);
   await expect.poll(() => page.evaluate(() => (window as unknown as {__nativeScrolls: number}).__nativeScrolls)).toBeGreaterThan(0);
