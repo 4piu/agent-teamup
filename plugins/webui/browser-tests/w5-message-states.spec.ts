@@ -370,6 +370,7 @@ test("W5-T10 W5-10: a person's scroll before the late capture offers the bar and
   await load(page);
   await expect(row(page, target.id)).toHaveCount(1);
   const scroller = page.locator("#message-scroller"), box = (await scroller.boundingBox())!;
+  expect(answered, "set-up: the summary must still be held when the person scrolls").toBe(false);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -300);
   await expect.poll(() => answered, {timeout: 5000}).toBe(true);
@@ -399,6 +400,7 @@ test("W5-T10 W5-10: a click on a message before the late capture still opens at 
   const calls = seenRequests(page);
   await load(page);
   await expect(row(page, "msg_w5_late_space_30")).toHaveCount(1);
+  expect(answered, "set-up: the summary must still be held when the person clicks").toBe(false);
   await row(page, "msg_w5_late_space_30").locator("article").click();
   await expect.poll(() => answered, {timeout: 5000}).toBe(true);
   await topAligned(page, target.id);
