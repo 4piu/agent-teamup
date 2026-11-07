@@ -3,7 +3,7 @@ const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import {touchDevice} from "./message-actions";
-import {latestBeforeUnread, seedLongDemo} from "./readscroll-test-setup";
+import {latestBeforeUnread, seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
 import {topAligned} from "./readscroll-fixture";
 
 // Phase 6 of the Web UI polish plan: a keyboard-only walk of the whole page
@@ -42,6 +42,7 @@ async function focusedStop(page: Page): Promise<Stop | null> {
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  await seedDemoRead(request); // nothing unread unless a case seeds its own: the demo opens at its latest message
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
@@ -123,6 +124,8 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
 
 test("landscape focus keeps the captured unread action in place even after the live badge clears", async ({page, request}, info) => {
   await page.setViewportSize({width: 640, height: 360});
+  // This case is about the captured unread entry: restore the demo's own unread and offer the bar (a scroll precedes the late summary).
+  await request.post(`${mock}/test/seed-demo`); await latestBeforeUnread(page);
   // Use one receipt source for the legacy page inbox and the new unread summary.
   await request.post(`${mock}/test/derived-inbox`, {data:{on:true}});
   // P-2: capture the same initial unread summary as the page, before presentation Seen.

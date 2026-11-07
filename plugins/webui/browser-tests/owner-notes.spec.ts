@@ -6,7 +6,7 @@ import {expect, test, type Page} from "@playwright/test";
 import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
 import {actionControl, touchDevice} from "./message-actions";
-import {latestBeforeUnread, seedLongDemo} from "./readscroll-test-setup";
+import {latestBeforeUnread, seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
 // tooltips, a floating connection notice, a plain composer with a recipient
@@ -27,6 +27,7 @@ async function openPeople(page: Page) {
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  await seedDemoRead(request); // nothing unread unless a case seeds its own: the demo opens at its latest message
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 

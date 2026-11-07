@@ -1,5 +1,6 @@
 import {readMessageEnd, settleSeen} from "./seen-helpers";
 import {topAligned} from "./readscroll-fixture";
+import {personScroll} from "./readscroll-test-setup";
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
@@ -57,7 +58,8 @@ test.beforeEach(async ({page, request}) => {
     const url = new URL(response.url());
     if (messagesURL(url) && response.request().method() === "GET" && url.searchParams.get("limit") === "100" && !url.searchParams.has("after_sequence")) releaseLatest();
   });
-  await page.route(unreadURL, async route => {await latest; await route.continue();});
+  // AT-298 ruling: only a person's scroll before the late capture offers the bar (otherwise the channel opens at the first unread).
+  await page.route(unreadURL, async route => {try { await latest; await personScroll(page); } catch { /* the case ended */ } await route.continue().catch(() => undefined);});
   await openPaired(page);
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
   await expect(banner(page)).toBeVisible();
@@ -379,6 +381,7 @@ test("initial delayed inbox still captures the older target before any presentat
   await page.reload();
   await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
   expect(acknowledgments).toBe(0);
+  await personScroll(page); // AT-298: only a person's scroll before the late capture offers the bar
   release();
   await expect(banner(page)).toBeVisible();
   await banner(page).click();

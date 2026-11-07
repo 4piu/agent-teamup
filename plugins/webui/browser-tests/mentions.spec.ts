@@ -1,3 +1,4 @@
+import {seedDemoRead} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
@@ -8,6 +9,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  await seedDemoRead(request); // the page opens at the latest; sending from a first-unread open reads the channel (R-2)
 });
 
 async function ready(page: Page) {

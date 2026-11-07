@@ -3,7 +3,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {actionControl, messageAction} from "./message-actions";
-import {latestBeforeUnread, seedLongDemo} from "./readscroll-test-setup";
+import {seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
 
 // Phase 1 of the Web UI polish plan: a fixed-height shell whose regions scroll
 // on their own, on the seeded demo room (80 messages, two long ones).
@@ -23,6 +23,7 @@ const atBottom = async (page: Page) => { const m = await scrollMetrics(page); re
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  await seedDemoRead(request); // nothing unread: these cases open at the latest message
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
@@ -99,7 +100,7 @@ test("the conversation opens at the latest message", async ({page}) => {
 
 test("loading older messages keeps the reader's place", async ({page, request}) => {
   // R-7: the latest page is 100, so seed 200 to leave an older page to load.
-  await seedLongDemo(request); await latestBeforeUnread(page);
+  await seedLongDemo(request, 200, true);
   await loadDemo(page);
   await scroller(page).evaluate((element) => { element.scrollTop = 0; });
   await scroller(page).dispatchEvent("scroll");
@@ -183,7 +184,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("after Load older, a live arrival keeps the older message being read, its place and focus", async ({page, request}) => {
   // R-7: the latest page is 100, so seed 200 to leave an older page to load.
-  await seedLongDemo(request); await latestBeforeUnread(page);
+  await seedLongDemo(request, 200, true);
   await loadDemo(page);
   await scroller(page).evaluate((element) => { element.scrollTop = 0; });
   await scroller(page).dispatchEvent("scroll");

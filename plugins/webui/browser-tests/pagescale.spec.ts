@@ -1,3 +1,4 @@
+import {readToLatest} from "./readscroll-test-setup";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {arrive, expectConnected, mock, paint, readLog, rows, scroller, seedBusyRoom, type Seeded} from "./pagescale-helpers";
@@ -39,9 +40,9 @@ async function loadOlderUntil(page: Page, wanted: () => ReturnType<Page["locator
   throw new Error("setup: the wanted message never came from Load older messages");
 }
 
-async function open(page: Page, request: APIRequestContext, total: number) {
+async function open(page: Page, request: APIRequestContext, total: number, read = false) {
   const room = await seedBusyRoom(request);
-  await bulk(request, room, total);
+  await bulk(request, room, total, read ? {unseen_for_human: [], clear: true} : {});
   await openPaired(page);
   await expectConnected(page);
   await expect(rows(page).first()).toBeVisible();
@@ -79,7 +80,7 @@ test("A-3 320 messages, scrolled up to the 10th, then 30 live arrivals: the read
 
 test("A-4 Jump to latest from A-3's position, and the person's own send 600 messages back, show the latest at the bottom", async ({page, request}) => {
   test.setTimeout(180_000);
-  const room = await open(page, request, 1000);
+  const room = await open(page, request, 1000, true);
   await request.post(`${mock}/test/persist-sends`, {data: {on: true}});
   await loadOlderUntil(page, () => rowOf(page, 300));
   await rowOf(page, 300).scrollIntoViewIfNeeded();
@@ -186,6 +187,8 @@ test("A-6 2000 unread over 4 channels, then arrivals, Seen here, Seen elsewhere 
     await expect.poll(() => page.evaluate(() => document.activeElement?.closest("li[data-message-id]")?.getAttribute("data-message-id")),
       {message: `the first unread of # ${name} is ${id} (PS-6)`, timeout: 20_000}).toBe(id);
   }
-  const sawSeen = (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((c: {path: string}) => c.path.endsWith("inbox:seen"));
-  expect(sawSeen.length, "setup: this page wrote Seen for messages it showed").toBeGreaterThan(0);
+  // R-1: opening at a first unread does not read it; the page writes Seen when the person scrolls past a message.
+  await readToLatest(page);
+  await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((c: {path: string}) => c.path.endsWith("inbox:seen")).length,
+    {message: "setup: this page wrote Seen for messages it showed"}).toBeGreaterThan(0);
 });

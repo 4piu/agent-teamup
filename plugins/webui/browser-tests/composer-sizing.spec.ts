@@ -1,3 +1,4 @@
+import {readToLatest} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "@playwright/test";
@@ -95,6 +96,7 @@ test.beforeEach(async ({page, request}, testInfo) => {
   page.on("requestfailed", request => { pending.delete(request); summaryReads.delete(request); });
   await openPaired(page);
   await expect(input(page)).toBeVisible();
+  await readToLatest(page); // R-2: the demo opens at its first unread; reading to the latest produces the initial Seen this set-up observes
   await settleSeen(page);
   await expect.poll(async () => {
     await paint(page);
