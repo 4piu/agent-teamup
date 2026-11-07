@@ -94,7 +94,7 @@ export function useMessageReactions(message: Message, controller: RoomController
   const row = hasReactionRow(message, Boolean(failed)) ? <div className="message-reactions" aria-label="Reactions">
       {items.map((item) => <Button key={item.emoji} variant="outline" type="button" className="reaction-chip" data-own={item.reacted_by_caller} aria-label={reactionLabel(item)} aria-pressed={item.reacted_by_caller}
         data-tooltip={reactionTooltip(item, names?.selfID, names?.nameOf ?? (() => undefined))} data-tooltip-press="true"
-        disabled={archived || Boolean(pending)} onClick={() => choose(item.emoji, !item.reacted_by_caller)}>
+        disabled={Boolean(pending)} aria-disabled={archived || undefined} onClick={() => { if (!archived) choose(item.emoji, !item.reacted_by_caller); }}>
         <span aria-hidden="true">{item.emoji}</span> <span>{item.count}</span>
       </Button>)}
       {moreEmoji > 0 && <Button variant="ghost" type="button" className="reaction-more" disabled={moreBusy} onClick={() => void loadMore()}>
