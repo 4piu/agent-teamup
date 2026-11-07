@@ -31,11 +31,11 @@ export function buildSections(drawable: (emoji: string) => boolean = () => true,
     if (!section) { section = {name, items: []}; sections.push(section); }
     section.items.push(...items.filter(([emoji]) => drawable(emoji)));
   }
-  return sections.filter((section) => section.items.length > 0);
+  return sections.filter((section) => section.items.length > 0).sort((a, b) => sectionNames.indexOf(a.name) - sectionNames.indexOf(b.name));
 }
 
-/** The group names in the order they are checked and shown, before any are filtered. */
-export const sectionNames: readonly string[] = [...new Set(emojiSections.map(([group]) => sectionName(group)))];
+/** The sections in the order they are checked and shown (the layout sheet's): Activities before Travel & places. */
+export const sectionNames: readonly string[] = ["Smileys & people", "Animals & nature", "Food & drink", "Activities", "Travel & places", "Objects", "Symbols", "Flags"];
 
 /** Substring of the name, case-insensitively, in data order. */
 export function searchEmoji(query: string, drawable: (emoji: string) => boolean = () => true): readonly EmojiItem[] {

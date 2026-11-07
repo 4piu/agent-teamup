@@ -89,11 +89,10 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 /* Compact message rows (polish phase 2). */
 .message-row { padding: var(--space-1_5) var(--space-2_5); border-radius: var(--radius-md); }
 /* The highlight is inset 2px top and bottom so two highlighted neighbours never touch (PAGEPOLISH M-1). */
-.message-row { isolation: isolate; }
-.message-row::before { content: ""; position: absolute; inset: 2px 0; z-index: calc(var(--z-base) - 1); border-radius: var(--radius-md); background: transparent; }
-.message-row:hover::before, .message-row:focus-within::before { background: var(--accent); }
+.message-row { margin-block: var(--space-0_5); padding-block: calc(var(--space-1_5) - var(--space-0_5)); }
+.message-row:hover, .message-row:focus-within { background: var(--accent); }
 .message-row time { color: var(--muted-foreground); font-size: var(--text-xs); }
-.message-row[data-continued="true"] { padding-top: var(--space-0_5); }
+.message-row[data-continued="true"] { padding-top: 0; }
 .message-row[data-continued="true"] .sender, .message-row[data-continued="true"] time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .actions-toggle { opacity: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--foreground); padding: 0 var(--space-2); line-height: 1.5; cursor: pointer; }
 .message-row:hover .actions-toggle, .message-row:focus-within .actions-toggle, .actions-toggle[aria-expanded="true"] { opacity: 1; }
@@ -108,7 +107,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .reaction-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5); color: var(--reaction-error-ink); font-size: var(--text-xs); margin: var(--space-1) 0 0; }
 .reaction-error button { color: inherit; }
 /* The emoji picker (PAGEPOLISH layout sheet): pinned search and category row, one scrolling body, pinned footer. */
-.reaction-popover { position: relative; display: flex; flex-direction: column; width: min(352px, calc(100vw - var(--space-4))); height: min(420px, 70dvh, var(--available-height, 420px)); overflow: hidden; padding: 0; }
+.reaction-popover { position: relative; display: flex; flex-direction: column; width: min(352px, calc(100vw - var(--space-4))); height: min(420px, 70dvh, var(--available-height, 420px)); overflow: hidden; padding: 0; border: 0; outline: 1px solid var(--border); }
 .reaction-popover > * { flex: none; }
 .reaction-popover > p { margin: var(--space-3); }
 .emoji-search { position: relative; display: block; height: 40px; margin: var(--space-3) var(--space-3) 0; }
@@ -121,6 +120,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .emoji-categories button[aria-current="true"] { border-bottom-color: var(--primary); color: var(--primary-ink); }
 .reaction-popover > .emoji-scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; position: relative; padding: 0 var(--space-3); }
 .emoji-section h3 { position: sticky; top: 0; z-index: var(--z-base); display: flex; justify-content: space-between; align-items: center; margin: 0; padding: var(--space-1_5) 0 var(--space-1); background: var(--popover); color: var(--muted-foreground); font-size: var(--text-sm); }
+.emoji-section:last-child { min-height: 18rem; }
 .emoji-clear { height: auto; min-height: 0; padding: 0; font-size: var(--text-xs); color: var(--primary-ink); }
 .emoji-empty { margin: var(--space-3) 0; color: var(--muted-foreground); }
 .emoji-grid { display: grid; grid-template-columns: repeat(8, 36px); justify-content: space-between; list-style: none; margin: 0; padding: 0; }
@@ -390,7 +390,7 @@ button.danger:disabled { opacity: .6; }
 .message-row[data-continued="true"] .recipient-address { display: none; }
 .message-row .recipient-address { display: flex; gap: var(--space-1); min-width: 0; }
 .message-row .reply-deadline { flex: none; white-space: nowrap; }
-.message-row[data-highlight="true"]::before { background: var(--primary-soft); transition: background var(--duration-slow); }
+.message-row[data-highlight="true"] { background: var(--primary-soft); transition: background var(--duration-slow); }
 .actions-anchor { position: relative; flex: none; grid-column: 2; grid-row: 1; }
 .actions-toggle { opacity: 0; min-width: 1.75rem; min-height: 1.75rem; }
 .actions-anchor > [role="status"] { position: absolute; z-index: calc(var(--z-base) + 6); top: calc(100% + var(--space-1)); right: 0; max-width: min(18rem, calc(100vw - var(--space-4)));

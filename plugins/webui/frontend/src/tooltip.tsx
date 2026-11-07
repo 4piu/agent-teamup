@@ -14,6 +14,8 @@ interface Tip { text: string; rect: DOMRect }
  */
 export function TooltipLayer() {
   const [tip, setTip] = useState<Tip>();
+  const tipShown = useRef(false);
+  tipShown.current = Boolean(tip);
   const box = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{left: number; top: number}>();
 
@@ -24,6 +26,8 @@ export function TooltipLayer() {
       setTip(element && text ? {text, rect: element.getBoundingClientRect()} : undefined);
     };
     const over = (event: PointerEvent) => { if (event.pointerType !== "touch") show(target(event.target)); };
+    // A tooltip hidden by a press comes back on the next move over the control.
+    const move = (event: PointerEvent) => { if (event.pointerType !== "touch" && !tipShown.current) show(target(event.target)); };
     const out = (event: PointerEvent) => { if (!target(event.relatedTarget)) setTip(undefined); };
     const focus = (event: FocusEvent) => {
       const element = target(event.target);
@@ -43,6 +47,7 @@ export function TooltipLayer() {
     const click = (event: MouseEvent) => { if (swallow) { swallow = false; event.preventDefault(); event.stopPropagation(); } };
     const menu = (event: Event) => { if (target(event.target)?.dataset.tooltipPress) event.preventDefault(); };
     document.addEventListener("pointerover", over);
+    document.addEventListener("pointermove", move);
     document.addEventListener("pointerout", out);
     document.addEventListener("focusin", focus);
     document.addEventListener("focusout", hide);
@@ -57,6 +62,7 @@ export function TooltipLayer() {
     window.addEventListener("resize", hide);
     return () => {
       document.removeEventListener("pointerover", over);
+      document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerout", out);
       document.removeEventListener("focusin", focus);
       document.removeEventListener("focusout", hide);

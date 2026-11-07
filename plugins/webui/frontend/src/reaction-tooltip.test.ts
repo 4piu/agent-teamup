@@ -16,6 +16,11 @@ describe("who reacted (R-2)", () => {
     expect(reactionTooltip(chip(["mem_a", "mem_me"]), "mem_me", nameOf)).toBe("You and Alice reacted with 👍");
     expect(reactionTooltip(chip(["mem_a", "mem_b", "mem_me"]), "mem_me", nameOf)).toBe("You, Alice and Bob reacted with 👍");
   });
+  it("leads with You when you reacted but are beyond the listed members", () => {
+    const item = {...chip(["mem_a", "mem_b", "mem_c"], 3), reacted_by_caller: true};
+    expect(reactionTooltip(item, "mem_me", nameOf)).toBe("You, Alice, Bob, Carol and 2 others reacted with 👍");
+    expect(reactionTooltip({...item, more_members: 1}, "mem_me", nameOf)).toBe("You, Alice, Bob and Carol reacted with 👍");
+  });
   it("counts the rest as others", () => {
     expect(reactionTooltip(chip(["mem_a", "mem_b", "mem_c"], 3), "mem_me", nameOf)).toBe("Alice, Bob, Carol and 3 others reacted with 👍");
     expect(reactionTooltip(chip(["mem_a", "mem_b", "mem_c"], 1), "mem_me", nameOf)).toBe("Alice, Bob, Carol and 1 other reacted with 👍");

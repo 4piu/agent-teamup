@@ -15,7 +15,7 @@ const categoryIcons: Record<string, IconName> = {
 
 function EmojiButton({item: [emoji, name], ...pick}: {item: EmojiItem} & EmojiChoice) {
   const own = pick.own(emoji);
-  return <li><Button variant="ghost" type="button" aria-label={`${name}; ${own ? "remove your reaction" : "add reaction"}`} aria-pressed={own} disabled={pick.disabled}
+  return <li><Button variant="ghost" type="button" aria-label={name} aria-pressed={own} disabled={pick.disabled}
     data-emoji={emoji} data-name={name} onClick={() => pick.choose(emoji, own)}>{emoji}</Button></li>;
 }
 
