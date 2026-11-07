@@ -640,17 +640,20 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     const order = url.searchParams.get("order"), channel = url.searchParams.get("channel_id") ?? "";
     const limit = Number(url.searchParams.get("limit") ?? 50);
     if (!["size", "newest"].includes(order) || limit < 1 || limit > 100) return json(response, {error: {code: "invalid_request"}}, 400);
-    const rows = [...attachmentFiles.values()].filter((item) => !item.removed && (!channel || item.channel_id === channel));
+    const q = url.searchParams.get("q") ?? "";
+    if ([...q].length > 200) return json(response, {error: {code: "invalid_request"}}, 400);
+    const needle = q.toLowerCase();
+    const rows = [...attachmentFiles.values()].filter((item) => !item.removed && (!channel || item.channel_id === channel) && (!needle || item.file_name.toLowerCase().includes(needle)));
     const key = (item) => order === "size" ? item.size_bytes : item.accepted_sequence;
     rows.sort((a, b) => key(b) - key(a) || b.id.localeCompare(a.id));
     let cursor;
     try { if (url.searchParams.has("cursor")) cursor = JSON.parse(Buffer.from(url.searchParams.get("cursor"), "base64url")); }
     catch { return json(response, {error: {code: "invalid_request"}}, 400); }
-    if (cursor && (cursor.order !== order || cursor.channel !== channel)) return json(response, {error: {code: "invalid_request"}}, 400);
+    if (cursor && (cursor.order !== order || cursor.channel !== channel || (cursor.q ?? "") !== q)) return json(response, {error: {code: "invalid_request"}}, 400);
     const eligible = cursor ? rows.filter((item) => key(item) < cursor.key || key(item) === cursor.key && item.id < cursor.id) : rows;
     const picked = eligible.slice(0, limit), last = picked.at(-1);
     return json(response, {attachments: picked.map(({bytes, ...entry}) => entry), total_bytes: rows.reduce((total, item) => total + BigInt(item.size_bytes), 0n).toString(),
-      total_count: rows.length, next_cursor: eligible.length > picked.length ? Buffer.from(JSON.stringify({order, channel, key: key(last), id: last.id})).toString("base64url") : null});
+      total_count: rows.length, next_cursor: eligible.length > picked.length ? Buffer.from(JSON.stringify({order, channel, q, key: key(last), id: last.id})).toString("base64url") : null});
   }
   if (path.startsWith("/api/v1/attachments/")) {
     const item = attachmentFiles.get(decodeURIComponent(path.split("/").at(-1)));

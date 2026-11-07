@@ -187,7 +187,7 @@ test("draft URLs stay stable on additions and release on removal or admitted sen
   await expect.poll(() => page.evaluate(() => (window as Window & {released?: string[]}).released)).toEqual([firstURL, secondURL]);
 });
 
-test("file auto-paging stops on failure and retries explicitly without losing rows", async ({page, request}, info) => {
+test("a failed file page read stops, keeps the rows and retries explicitly", async ({page, request}, info) => {
   const entries = Array.from({length: 55}, (_, index) => ({id: `att_more_${index}`, file_name: `file-${index}.log`, media_type: "text/plain",
     size_bytes: 1000 - index, sha256: "a".repeat(64), removed: false, message_id: "msg_077", channel_id: "chn_global", sender_member_id: "mem_codex",
     created_at: "2026-10-13T20:00:00Z", accepted_sequence: 100 + index, base64: "bG9n"}));
@@ -204,18 +204,24 @@ test("file auto-paging stops on failure and retries explicitly without losing ro
   await page.getByRole("tab", {name: "Attachments", exact: true}).click();
   const list = page.getByRole("region", {name: "Room attachments", exact: true});
   await expect(list.locator(".attachment-item")).toHaveCount(50);
-  await list.evaluate((element) => { const panel = element.closest(".settings-body")!; panel.scrollTop = panel.scrollHeight; });
+  await expect(list.getByText("1–50 of 55", {exact: true})).toBeVisible();
+  const before = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
+  await page.waitForTimeout(350); expect(continuations, "no scrolling load: nothing reads the next page until Next is pressed").toBe(0);
+  await list.getByRole("button", {name: "Next", exact: true}).click();
   await expect.poll(() => continuations).toBe(1);
-  await expect(list.getByRole("alert")).toContainText("Couldn’t load more files.");
+  await expect(list.getByRole("alert")).toContainText("Couldn’t load files.");
   await expect(list.getByRole("button", {name: "Retry", exact: true})).toBeInViewport();
-  const last = (await list.locator(".attachment-item").last().boundingBox())!;
-  expect(last.y + last.height).toBeLessThanOrEqual((await list.getByRole("alert").boundingBox())!.y);
-  await page.waitForTimeout(350); expect(continuations).toBe(1);
+  await expect(list.getByText("1–50 of 55", {exact: true}), "the shown rows stay").toBeVisible();
+  expect(await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")))).toEqual(before);
+  await page.waitForTimeout(350); expect(continuations, "a failure is not retried on its own").toBe(1);
 
   fail = false; await list.getByRole("button", {name: "Retry", exact: true}).click();
   await expect(list).not.toHaveAttribute("aria-busy", "true");
-  await list.evaluate((element) => { const panel = element.closest(".settings-body")!; panel.scrollTop = panel.scrollHeight; });
-  await expect(list.locator(".attachment-item")).toHaveCount(55);
-  const ids = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
-  expect(new Set(ids).size).toBe(55);
+  await expect(list.getByRole("alert")).toHaveCount(0);
+  expect(await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")))).toEqual(before);
+  await list.getByRole("button", {name: "Next", exact: true}).click();
+  await expect(list.getByText("51–55 of 55", {exact: true})).toBeVisible();
+  const second = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
+  expect(second).toHaveLength(5);
+  expect(new Set([...before, ...second]).size).toBe(55);
 });
