@@ -249,12 +249,12 @@ func (server *Server) listAttachments(writer http.ResponseWriter, request *http.
 		writeError(writer, mapError(chat.ErrForbidden))
 		return
 	}
-	if err := validateQuery(request, "order", "channel_id", "limit", "cursor"); err != nil {
+	if err := validateQuery(request, "order", "channel_id", "limit", "cursor", "q"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
 	query := request.URL.Query()
-	filter := chat.AttachmentFilter{Viewer: viewerFromSession(caller), Order: query.Get("order"), ChannelID: query.Get("channel_id"), Cursor: query.Get("cursor")}
+	filter := chat.AttachmentFilter{Viewer: viewerFromSession(caller), Order: query.Get("order"), ChannelID: query.Get("channel_id"), Cursor: query.Get("cursor"), Query: query.Get("q")}
 	if value := query.Get("limit"); value != "" {
 		limit, err := strconv.Atoi(value)
 		if err != nil {

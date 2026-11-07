@@ -426,7 +426,13 @@ type AttachmentFilter struct {
 	ChannelID string
 	Limit     int
 	Cursor    string
+	// Query keeps files whose name contains it, ignoring case (Unicode simple
+	// case folding). Empty keeps every file.
+	Query string
 }
+
+// MaxAttachmentQueryChars bounds AttachmentFilter.Query, in characters.
+const MaxAttachmentQueryChars = 200
 
 // AttachmentPage is one page of the file list. Totals cover every current
 // row the filter selects, read with the page.
@@ -440,6 +446,7 @@ type AttachmentPage struct {
 type attachmentCursor struct {
 	Order     string `json:"o"`
 	ChannelID string `json:"c,omitempty"`
+	Query     string `json:"q,omitempty"`
 	Key       int64  `json:"k"`
 	ID        string `json:"i"`
 }
@@ -461,6 +468,9 @@ func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilte
 	if filter.Limit < 1 || filter.Limit > maxHistoryLimit {
 		return AttachmentPage{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidRequest, maxHistoryLimit)
 	}
+	if utf8.RuneCountInString(filter.Query) > MaxAttachmentQueryChars {
+		return AttachmentPage{}, fmt.Errorf("%w: q must be at most %d characters", ErrInvalidRequest, MaxAttachmentQueryChars)
+	}
 	var cursor *attachmentCursor
 	if filter.Cursor != "" {
 		decoded, err := base64.RawURLEncoding.DecodeString(filter.Cursor)
@@ -468,8 +478,8 @@ func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilte
 		if err != nil || json.Unmarshal(decoded, &value) != nil || identity.Validate(value.ID, "att") != nil {
 			return AttachmentPage{}, fmt.Errorf("%w: invalid cursor", ErrInvalidRequest)
 		}
-		if value.Order != filter.Order || value.ChannelID != filter.ChannelID {
-			return AttachmentPage{}, fmt.Errorf("%w: the cursor belongs to a different order or channel", ErrInvalidRequest)
+		if value.Order != filter.Order || value.ChannelID != filter.ChannelID || value.Query != filter.Query {
+			return AttachmentPage{}, fmt.Errorf("%w: the cursor belongs to a different order, channel or q", ErrInvalidRequest)
 		}
 		cursor = &value
 	}
@@ -488,6 +498,9 @@ func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilte
 		return AttachmentPage{}, fmt.Errorf("begin attachment list: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if filter.Query != "" {
+		return listMatchingAttachments(ctx, tx, filter, cursor, key, from, where, args)
+	}
 	var page AttachmentPage
 	var total int64
 	if filter.ChannelID == "" {
@@ -545,6 +558,75 @@ FROM message_attachments a JOIN messages m ON m.message_id = a.message_id`+where
 	}
 	if page.Entries == nil {
 		page.Entries = []AttachmentEntry{}
+	}
+	return page, nil
+}
+
+// foldName maps a string to its Unicode simple case folding, so two names
+// that differ only in case fold to the same text.
+func foldName(value string) string {
+	return strings.Map(func(r rune) rune {
+		folded := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < folded {
+				folded = next
+			}
+		}
+		return folded
+	}, value)
+}
+
+// listMatchingAttachments serves a list with a name filter. SQLite folds only
+// ASCII case, so the readable rows are read in order and matched here; the
+// totals, the cursor and the page all see the same matches. The cost grows
+// with the number of readable files, which the room keeps in the thousands.
+func listMatchingAttachments(ctx context.Context, tx *sql.Tx, filter AttachmentFilter, cursor *attachmentCursor, key, from, where string, args []any) (AttachmentPage, error) {
+	query := strings.Replace(attachmentEntrySelect, "FROM message_attachments a", "FROM "+from, 1) + where +
+		" ORDER BY " + key + " DESC, a.attachment_id DESC"
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return AttachmentPage{}, fmt.Errorf("list attachments: %w", err)
+	}
+	defer rows.Close()
+	needle := foldName(filter.Query)
+	page := AttachmentPage{Entries: []AttachmentEntry{}}
+	var total int64
+	more := false
+	for rows.Next() {
+		entry, err := scanAttachmentEntry(rows)
+		if err != nil {
+			return AttachmentPage{}, fmt.Errorf("scan attachment: %w", err)
+		}
+		if !strings.Contains(foldName(entry.FileName), needle) {
+			continue
+		}
+		page.TotalCount++
+		total += entry.SizeBytes
+		entryKey := entry.SizeBytes
+		if filter.Order == attachmentOrderNewer {
+			entryKey = entry.AcceptedSequence
+		}
+		if cursor != nil && (entryKey > cursor.Key || (entryKey == cursor.Key && entry.ID >= cursor.ID)) {
+			continue
+		}
+		if len(page.Entries) < filter.Limit {
+			page.Entries = append(page.Entries, entry)
+		} else {
+			more = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return AttachmentPage{}, fmt.Errorf("list attachments: %w", err)
+	}
+	page.TotalBytes = strconv.FormatInt(total, 10)
+	if more {
+		last := page.Entries[len(page.Entries)-1]
+		next := attachmentCursor{Order: filter.Order, ChannelID: filter.ChannelID, Query: filter.Query, Key: last.SizeBytes, ID: last.ID}
+		if filter.Order == attachmentOrderNewer {
+			next.Key = last.AcceptedSequence
+		}
+		encoded, _ := json.Marshal(next)
+		page.NextCursor = base64.RawURLEncoding.EncodeToString(encoded)
 	}
 	return page, nil
 }
