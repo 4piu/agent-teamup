@@ -168,13 +168,22 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("on touch only the current channel keeps a pencil; the other rows reach Edit through their overflow button (P14)", async ({page}, testInfo) => {
+test("on touch only the current channel keeps a pencil; the other rows reach Edit through their overflow button (P14)", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch project only");
   await drawer(page);
   const rows = page.locator(".channels-section .channel-row");
   const count = await rows.count();
   expect(count).toBeGreaterThan(2);
   const current = rows.filter({has: page.locator('[aria-current="page"]')});
+  await expect(current.getByRole("button", {name: /^Edit # /})).toHaveCount(1);
+  // CH-2: while the open channel has unread, its row also shows the Actions trigger (Mark all as read) beside the pencil.
+  await expect(current.getByRole("button", {name: /^Actions for # /})).toHaveCount(1);
+  // With nothing unread in it, the open row keeps only its pencil.
+  const {demoRoom} = await import("./demo-room.mjs");
+  const demo = demoRoom();
+  const history = demo.history.map((item: {read_state: {seen_at: string | null}[]}) => ({...item, read_state: item.read_state.map(entry => ({...entry, seen_at: "2026-11-01T04:00:00Z"}))}));
+  expect((await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}})).ok()).toBe(true);
+  await page.reload(); await expectPageConnected(page); await drawer(page);
   await expect(current.getByRole("button", {name: /^Edit # /})).toHaveCount(1);
   await expect(current.getByRole("button", {name: /^Actions for # /})).toHaveCount(0);
   const other = rows.filter({hasNot: page.locator('[aria-current="page"]')}).first();

@@ -1,5 +1,6 @@
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
+import {topAligned} from "./readscroll-fixture";
 import {receiptList, receiptsTrigger, touchDevice} from "./message-actions";
 
 // W-5 3c099b1: independent wire-shaped fixtures; mock fail-first, not real-room acceptance.
@@ -341,7 +342,10 @@ for (const leave of [false, true]) test(`W5-T10 W5-10: late inbox ${leave ? "can
     await expect(page.locator("#messages-heading")).toHaveText("# ops");
     await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
   } else {
-    await expect(page.getByRole("button", {name: "Jump to first unread: 1 unread message", exact: true})).toBeVisible();
+    // Rulings (AT-298): a late capture with a first unread and no scroll since entering opens the channel there (R-6), which
+    // consumes the bar; the target is at the top and still unread.
+    await topAligned(page, target.id);
+    await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
   }
   expect(calls.flat()).not.toContain(target.id);
 });
