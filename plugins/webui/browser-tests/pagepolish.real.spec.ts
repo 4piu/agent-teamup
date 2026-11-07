@@ -107,9 +107,15 @@ test("T-5b eight emoji per row and every listed emoji is drawn as one picture", 
   const bad = await page.evaluate(async () => {
     const canvas = document.createElement("canvas"); canvas.width = 64; canvas.height = 64;
     const context = canvas.getContext("2d", {willReadFrequently: true})!;
-    context.font = "32px sans-serif"; context.textBaseline = "top";
-    const draw = (text: string) => { context.clearRect(0, 0, 64, 64); context.fillText(text, 0, 8); return {width: context.measureText(text).width, data: Array.from(context.getImageData(0, 0, 64, 64).data).join(",")}; };
-    const reference = {tofu: draw("\u{10FFFE}").data, blank: draw(" ").data, one: draw("😀").width};
+    context.font = "32px sans-serif"; context.textBaseline = "top"; context.fillStyle = "#ff00ff";
+    const draw = (text: string) => {
+      context.clearRect(0, 0, 64, 64); context.fillText(text, 0, 8);
+      const data = context.getImageData(0, 0, 64, 64).data; let opaque = 0; let other = 0;
+      for (let at = 0; at < data.length; at += 4) { if (data[at + 3] < 128) continue; opaque++; if (Math.abs(data[at] - 255) > 40 || data[at + 1] > 80 || Math.abs(data[at + 2] - 255) > 40) other++; }
+      return {width: context.measureText(text).width, opaque, other};
+    };
+    // A colour emoji bitmap brings its own colours; a replacement box (with or without hex digits), or a plain text glyph, is drawn in the fill colour.
+    const reference = {one: draw("😀").width};
     const failures: string[] = [];
     const tone = /[\u{1F3FB}-\u{1F3FF}]/u;
     const dialog = [...document.querySelectorAll('[role="dialog"], [role="group"], .emoji-picker')].filter(element => element.querySelector('input[placeholder="Search emoji"]')).at(-1)!;
@@ -120,7 +126,8 @@ test("T-5b eight emoji per row and every listed emoji is drawn as one picture", 
       seen.add(glyph);
       if (tone.test(glyph)) { failures.push(`${glyph} carries a skin-tone modifier (E-1: base emoji only)`); continue; }
       const picture = draw(glyph);
-      if (picture.data === reference.tofu || picture.data === reference.blank) failures.push(`${glyph} blank or replacement box`);
+      if (picture.opaque === 0) failures.push(`${glyph} blank`);
+      else if (picture.other === 0) failures.push(`${glyph} drawn as a replacement box or plain text, not as a colour emoji`);
       else if (picture.width > reference.one * 1.4) failures.push(`${glyph} falls apart into several pictures`);
     }
     return {failures, checked: seen.size};
