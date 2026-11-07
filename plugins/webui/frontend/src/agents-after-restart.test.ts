@@ -43,9 +43,13 @@ describe("the agents-after-restart select (S-2)", () => {
     finish({}); answers.push(policy("off", "r2"));
     await saving.catch(() => undefined);
   });
-  it.each([{}, {plugins: {}}, document({}), document({restart_policy: {}}), document({restart_policy: null})])("shows an unset value without guessing a default for %j", async (config) => {
+  it.each([{}, {plugins: {}}, document({}), document({restart_policy: {}}), document({restart_policy: null})])("shows what the room runs when the setting is absent, %j", async (config) => {
     const store = new AgentsAfterRestartStore(transport([config])); await store.load();
-    expect(markup(store)).toContain('<option value="" disabled="" selected="">Not set</option>');
+    expect(markup(store)).toMatch(/<option value="last_state" selected="">/);
+  });
+  it("shows a stored value it does not offer as it is, never a guess", async () => {
+    const store = new AgentsAfterRestartStore(transport([policy("fast")])); await store.load();
+    expect(markup(store)).toContain('<option value="" disabled="" selected="">&quot;fast&quot;</option>');
   });
 });
 

@@ -39,7 +39,8 @@ export class AgentsAfterRestartStore {
       ? (plugin as Record<string, unknown>).restart_policy : undefined;
     const value = policy && typeof policy === "object" && !Array.isArray(policy)
       ? (policy as Record<string, unknown>).default : undefined;
-    return {value, revision: config?.revision};
+    // The room runs `last_state` when the setting is absent.
+    return {value: value === undefined || value === null ? "last_state" : value, revision: config?.revision};
   }
   async load() {
     this.set({kind: "loading"});

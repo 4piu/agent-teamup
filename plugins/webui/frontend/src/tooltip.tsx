@@ -21,19 +21,24 @@ export function TooltipLayer() {
 
   useEffect(() => {
     const target = (node: EventTarget | null) => (node instanceof Element ? node.closest<HTMLElement>("[data-tooltip]") : null);
+    let source: HTMLElement | null = null;
     const show = (element: HTMLElement | null) => {
+      source = element;
       const text = element?.dataset.tooltip;
       setTip(element && text ? {text, rect: element.getBoundingClientRect()} : undefined);
     };
     const over = (event: PointerEvent) => { if (event.pointerType !== "touch") show(target(event.target)); };
     // A tooltip hidden by a press comes back on the next move over the control.
     const move = (event: PointerEvent) => { if (event.pointerType !== "touch" && !tipShown.current) show(target(event.target)); };
-    const out = (event: PointerEvent) => { if (!target(event.relatedTarget)) setTip(undefined); };
+    const out = (event: PointerEvent) => { if (event.pointerType !== "touch" && !target(event.relatedTarget)) setTip(undefined); };
     const focus = (event: FocusEvent) => {
       const element = target(event.target);
-      show(element && element.matches(":focus-visible") ? element : null);
+      // A pointer or touch focus is not a keyboard focus: it leaves a tooltip already shown (a long press) alone.
+      if (element?.matches(":focus-visible")) show(element);
     };
     const hide = () => setTip(undefined);
+    // Focus leaving some other control (a long press moves focus to its chip) leaves the tooltip alone.
+    const focusOut = (event: FocusEvent) => { if (!source || target(event.target) === source) hide(); };
     let press: {timer: number; x: number; y: number} | undefined;
     let swallow = false;
     const cancelPress = () => { if (press) window.clearTimeout(press.timer); press = undefined; };
@@ -50,7 +55,7 @@ export function TooltipLayer() {
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerout", out);
     document.addEventListener("focusin", focus);
-    document.addEventListener("focusout", hide);
+    document.addEventListener("focusout", focusOut);
     document.addEventListener("pointerdown", hide);
     document.addEventListener("pointerdown", pressStart);
     document.addEventListener("pointermove", pressMove);
@@ -65,7 +70,7 @@ export function TooltipLayer() {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerout", out);
       document.removeEventListener("focusin", focus);
-      document.removeEventListener("focusout", hide);
+      document.removeEventListener("focusout", focusOut);
       document.removeEventListener("pointerdown", hide);
       document.removeEventListener("pointerdown", pressStart);
       document.removeEventListener("pointermove", pressMove);
