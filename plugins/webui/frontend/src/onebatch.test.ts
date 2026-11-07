@@ -11,13 +11,14 @@ function fixture() {
   const live = {members: [], runtime: {state: "ready"}};
   const snapshot = {project: {project_id: "prj_x"}, through_sequence: 7, members: [member("mem_human"), member("mem_peer")], channels: [{kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1}, {kind: "room", id: "chn_other", name: "other", global: false, status: "active", revision: 1}], cohorts: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, instructions: [], caller: {role: "operator", member_id: "mem_human"}, live};
   const listeners = new Map<string, Function>(); const timers: Function[] = [], delays: number[] = [], ran = new Set<number>();
+  const flags = {failHistory: false, questions: false};
   const answers = new Map<string, (() => Promise<any>)[]>(); const requested: string[] = [];
   const source: any = {onopen: null, onerror: null, onmessage: null, close() {}, addEventListener(k: string, fn: Function) {listeners.set(k, fn);}};
   const transport: any = {fetchJSON: async (path: string) => {
     if (path === "/api/v1/snapshot") return snapshot;
-    if (path.startsWith("/api/v1/messages?")) return {messages: ids.map(id => msg(id)), has_more: false};
+    if (path.startsWith("/api/v1/messages?")) { if (flags.failHistory) throw new Error("history down"); return {messages: ids.map(id => msg(id)), has_more: false}; }
     const read = /^\/api\/v1\/messages\/(msg_\d+)$/.exec(path);
-    if (read) {requested.push(read[1]); return await answers.get(read[1])!.shift()!();}
+    if (read) {requested.push(read[1]); const message = await answers.get(read[1])!.shift()!(); return flags.questions ? {...message, question_batch: {id: `qb_${read[1]}`, sequence: 1, state: "open", answerer_member_id: "mem_human", questions: []}} : message;}
     if (path.endsWith("/inbox:seen")) return {items: []};
     if (path.endsWith("/unread")) return {through_sequence: 0, total: 0, urgent: 0, channels: []};
     throw Error(path);
@@ -29,7 +30,7 @@ function fixture() {
   const fireRead = () => {for (let index = timers.length - 1; index >= 0; index--) if (delays[index] === 100 && !ran.has(index)) {ran.add(index); timers[index](); return;}};
   const answer = (id: string, fn: () => Promise<any>) => answers.set(id, [...(answers.get(id) ?? []), fn]);
   const readUpdates = () => {let count = 0; controller.subscribe(state => {if (state.messageChange?.reason === "read-state") count++;}); return () => count;};
-  return {controller, event, start, fireRead, answer, requested, readUpdates, ran};
+  return {controller, flags, event, start, fireRead, answer, requested, readUpdates, ran};
 }
 
 // O-1
@@ -85,4 +86,32 @@ it("a batch answered after a channel change or a refresh applies nothing", async
     expect(updates()).toBe(before);
     f.controller.stop();
   }
+});
+
+// Review finding 1: only a refresh or a channel change makes a batch stale.
+it("a failed jump to the latest messages does not drop a read batch in flight", async () => {
+  const f = fixture(); await f.start();
+  const gates: (() => void)[] = [];
+  for (const id of ids.slice(0, 3)) f.answer(id, () => new Promise(resolve => gates.push(() => resolve(msg(id, true)))));
+  const updates = f.readUpdates();
+  for (const id of ids.slice(0, 3)) f.event(id);
+  f.fireRead(); await tick();
+  f.flags.failHistory = true;
+  await f.controller.jumpToLatest(); await tick();
+  gates.forEach(open => open()); await tick();
+  expect(updates()).toBe(1);
+  expect(f.controller.current().messages.slice(0, 3).every(m => m.read_state?.find(r => r.member_id === "mem_human")?.seen_at)).toBe(true);
+  f.controller.stop();
+});
+
+// Review finding 2: a batch holding question messages notifies once for them.
+it("a read batch of question messages notifies the question revision once", async () => {
+  const f = fixture(); await f.start(); f.flags.questions = true;
+  for (const id of ids) f.answer(id, async () => msg(id, true));
+  const revisions = new Set<number>(); f.controller.subscribe(state => {revisions.add(state.questionRevision ?? 0);});
+  const before = revisions.size;
+  for (const id of ids) f.event(id);
+  f.fireRead(); await tick();
+  expect(revisions.size - before).toBeLessThanOrEqual(1);
+  f.controller.stop();
 });

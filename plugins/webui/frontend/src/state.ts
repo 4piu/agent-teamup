@@ -572,7 +572,6 @@ export class RoomController {
     const channel = this.state.selectedChannelID;
     if (!channel) return;
     const request = ++this.channelRequest;
-    this.readBatchEpoch++;
     const headBeforeRead = this.channelHeads.get(channel) ?? 0;
     this.following = true;
     this.patch({loadingOlder:true, loadingNewer:false});
@@ -1499,18 +1498,19 @@ export class RoomController {
     if (!answered.length) return;
     const found = new Map<string, Message>();
     const gone = new Set<string>();
+    for (const result of answered) this.readSucceeded(`message:${result.id}`);
+    // One note for the whole batch, so a question batch among them notifies once.
+    const fetched = answered.filter((result) => result.message);
+    const noted = this.noteCopies(fetched.map((result) => result.message!));
+    noted.messages.forEach((message, index) => found.set(fetched[index].id, message));
     for (const result of answered) {
-      this.readSucceeded(`message:${result.id}`);
-      const message = result.message ? this.noteRead([result.message])[0] : undefined;
-      if (message) found.set(result.id, message);
-      else {
-        gone.add(result.id);
-        if (this.retainedMessageIDs().has(result.id)) this.messageCopies.set(result.id, null);
-      }
+      if (found.has(result.id)) continue;
+      gone.add(result.id);
+      if (this.retainedMessageIDs().has(result.id)) this.messageCopies.set(result.id, null);
     }
     // Responses can arrive out of order and after a local Seen write, so
     // read state only moves forward: a final entry is never replaced by unread.
-    this.patch({messageChange: this.messageChange("read-state"), messages: this.state.messages.flatMap((item) => {
+    this.patch({messageChange: this.messageChange("read-state"), ...(noted.changed ? {questionRevision: (this.state.questionRevision ?? 0) + 1} : {}), messages: this.state.messages.flatMap((item) => {
       const fresh = found.get(item.id);
       if (fresh) return [{...fresh, read_state: mergeReadState(item.read_state, fresh.read_state), reactions: newerReactions(item.reactions, fresh.reactions)}];
       return gone.has(item.id) ? [] : [item];
@@ -1830,11 +1830,17 @@ export class RoomController {
 
   /** A server copy read outside the loaded history; the loaded copy follows a newer batch. */
   private noteRead(messages: Message[]): Message[] {
+    const {messages: current, changed} = this.noteCopies(messages);
+    if (changed) this.patch({messages: this.state.messages, questionRevision: (this.state.questionRevision ?? 0) + 1});
+    return current;
+  }
+
+  /** Records the copies of messages read outside the loaded history without publishing; `changed` says a newer question batch was seen. */
+  private noteCopies(messages: Message[]): {messages: Message[]; changed: boolean} {
     const {messages: current, changed} = this.currentBatches(messages);
     const retained=this.retainedMessageIDs();
     for(const message of current)if(retained.has(message.id))this.messageCopies.set(message.id,message);
-    if (changed) this.patch({messages: this.state.messages, questionRevision: (this.state.questionRevision ?? 0) + 1});
-    return current;
+    return {messages: current, changed};
   }
 
   private patch(patch: Partial<RoomView>): void {
