@@ -52,6 +52,9 @@ func (a *Actor) report(ctx context.Context) {
 		a.reportPending = false
 		return
 	}
+	a.contextReportedAt = a.options.Now()
+	a.contextDirty = false
+	a.contextAlarm.clear()
 	body, err := json.Marshal(a.workerReport())
 	if err == nil {
 		err = a.room.PutWorkerReport(ctx, a.worker.MemberID, body)

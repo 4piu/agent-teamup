@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -61,6 +62,8 @@ type LaunchOptions struct {
 	Limited func(LimitedTurn)
 	// Usage receives the windows of each rate_limit_event frame (L-12).
 	Usage func([]UsageWindow)
+	// Frame observes each accepted stream frame synchronously. It must not block.
+	Frame func(json.RawMessage)
 	// Transcript returns the path of the conversation's transcript file for
 	// a session ID, or "" when it is not known.
 	Transcript func(sessionID string) string

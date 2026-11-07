@@ -53,9 +53,12 @@ const (
 	Limited
 	// Limits reports the app's usage windows.
 	Limits
+	// Context replaces the current context observation; nil clears it.
+	Context
 )
 
 type Event struct {
+	Context *ContextUsage
 	// TraceNote on Idle, Limited or Error describes how the turn was judged; the host
 	// traces it with worker/request identity without changing lifecycle behavior.
 	TraceNote string
@@ -71,6 +74,11 @@ type Event struct {
 	// from process start) through this Limited turn's result, in order: at
 	// most 256 KiB in all, the oldest dropped first beyond that.
 	RawFrames []json.RawMessage
+}
+
+type ContextUsage struct {
+	UsedTokens   int64
+	WindowTokens *int64
 }
 
 // LimitWindow is one usage window an app reports.

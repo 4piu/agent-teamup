@@ -55,7 +55,7 @@ type Adapter struct {
 var _ adapter.Adapter = (*Adapter)(nil)
 
 func (a *Adapter) ID() string { return acp.AdapterID }
-func (a *Adapter) launch(ctx context.Context, folder string) (Native, error) {
+func (a *Adapter) launch(ctx context.Context, folder string, observers ...func(json.RawMessage)) (Native, error) {
 	binary := a.Executable
 	if binary == "" {
 		binary = "copilot"
@@ -68,6 +68,9 @@ func (a *Adapter) launch(ctx context.Context, folder string) (Native, error) {
 		}
 	}
 	o := acp.LaunchOptions{Executable: binary, Args: []string{"--acp", "--allow-all", "--no-custom-instructions", "--no-auto-update", "--no-color"}, Directory: folder, Environment: os.Environ()}
+	if len(observers) > 0 {
+		o.Update = observers[0]
+	}
 	if a.Launch != nil {
 		return a.Launch(ctx, o)
 	}
@@ -193,7 +196,20 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if err != nil {
 		return nil, &adapter.UserActionError{Text: "Teamup's tools for Copilot didn't start.", Err: fmt.Errorf("Teamup's tools for Copilot didn't start.: %w", err)}
 	}
-	n, err := a.launch(ctx, l.Folder)
+	eventCtx, cancel := context.WithCancel(context.Background())
+	events, publish, relayDone := nativeEvents(eventCtx)
+	ready := false
+	defer func() {
+		if !ready {
+			cancel()
+			<-relayDone
+		}
+	}()
+	n, err := a.launch(ctx, l.Folder, func(raw json.RawMessage) {
+		if usage := copilotContext(raw, l.Subject.Value); usage != nil {
+			publish(adapter.Event{Kind: adapter.Context, Context: usage})
+		}
+	})
 	if err != nil {
 		child.stop()
 		return nil, err
@@ -212,8 +228,6 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if _, err = n.LoadSession(ctx, l.Folder, l.Subject.Value, []acp.MCPServer{entry}); err != nil {
 		return nil, err
 	}
-	eventCtx, cancel := context.WithCancel(context.Background())
-	events, publish, relayDone := nativeEvents(eventCtx)
 	done := make(chan struct{})
 	a.native, a.child, a.subject, a.busy = n, child, l.Subject, false
 	a.events, a.publish, a.cancel, a.observerDone, a.relayDone = events, publish, cancel, done, relayDone
@@ -233,6 +247,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		}
 	}()
 	failed = false
+	ready = true
 	return events, nil
 }
 func (a *Adapter) runningLocked() bool {

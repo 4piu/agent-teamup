@@ -124,6 +124,7 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 				activityText += "; seen " + relativeTime(at, now)
 			}
 		}
+		compactionSuffix := ""
 		model, context, limits, branch := "-", "-", "-", "-"
 		subagents := "-"
 		if runtime, ok := member["runtime"].(map[string]any); ok && member["kind"] == "agent" {
@@ -143,14 +144,21 @@ func writeHumanMembersAt(writer io.Writer, value any, now time.Time) error {
 					if at, ok := tableTime(item["observed_at"]); ok {
 						text += "; seen " + relativeTime(at, now)
 					}
-					activityText += "; " + text
+					compactionSuffix = "; " + text
+					activityText += compactionSuffix
 				}
 			}
 		}
 		if worker, ok := member["worker"].(map[string]any); ok {
-			if worker["state"] == "limited" {
-				activityText = "limited"
+			model = "-"
+			if id, ok := worker["model"].(string); ok && id != "" {
+				model = id
+				if effort, ok := worker["effort"].(string); ok && effort != "" {
+					model += "/" + effort
+				}
 			}
+			_, context, _, _ = runtimeCells(map[string]any{"context": worker["context"]}, now)
+			activityText = managedWorkerActivity(worker) + compactionSuffix
 			windows, _ := worker["limits"].([]any)
 			limits = RuntimeLimitsCell(windows, now)
 		}
@@ -299,4 +307,19 @@ func RuntimeLimitsCell(windows []any, now time.Time) string {
 	}
 	_, _, cell, _ := runtimeCells(map[string]any{"limits": windows}, now)
 	return cell
+}
+
+func managedWorkerActivity(worker map[string]any) string {
+	state, _ := worker["state"].(string)
+	switch state {
+	case "needs_you":
+		return "needs you"
+	case "running":
+		if worker["sub_state"] == "busy" {
+			return "working"
+		}
+		return "idle"
+	default:
+		return tableCell(worker["state"])
+	}
 }

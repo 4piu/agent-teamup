@@ -318,7 +318,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		}
 		publish(adapter.Event{Kind: k, Err: err})
 	}
-	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Limited: func(t claude.LimitedTurn) {
+	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Frame: contextFrames(publish), Limited: func(t claude.LimitedTurn) {
 		publish(adapter.Event{Kind: adapter.Limited, RequestID: t.RequestID, ResetAt: t.ResetAt, RawFrames: t.Frames, TraceNote: t.TraceNote})
 	}, Usage: func(ws []claude.UsageWindow) {
 		now := time.Now().UTC()

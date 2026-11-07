@@ -56,6 +56,7 @@ type Controller struct {
 	pending               map[int64]chan response
 	updates               []json.RawMessage
 	updateSize            int
+	update                func(json.RawMessage)
 	terminal              error
 	faulted               chan struct{}
 	tasks                 map[string]*PromptTask
@@ -129,8 +130,8 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		cmd: command, stdin: stdin, nextID: 1, pending: make(map[int64]chan response),
 		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
 		idle:                  make(chan struct{}),
-		acceptedNotifications: acceptedNotifications,
-		faulted:               make(chan struct{}), tasks: make(map[string]*PromptTask), cleanupDone: make(chan struct{}),
+		acceptedNotifications: acceptedNotifications, update: options.Update,
+		faulted: make(chan struct{}), tasks: make(map[string]*PromptTask), cleanupDone: make(chan struct{}),
 		cancellationGrace: options.CancellationGrace,
 	}
 	if controller.cancellationGrace <= 0 {
@@ -639,6 +640,11 @@ func (controller *Controller) readLoop(reader io.Reader) {
 }
 
 func (controller *Controller) recordUpdate(value json.RawMessage) {
+	defer func() {
+		if controller.update != nil && len(value) > 0 && len(value) <= 256<<10 {
+			controller.update(append(json.RawMessage(nil), value...))
+		}
+	}()
 	if len(value) == 0 || len(value) > 256<<10 {
 		return
 	}

@@ -161,6 +161,9 @@ type Actor struct {
 	lostLinkNonce     string
 	reportPending     bool
 	observedContext   *teamup.WorkerContext
+	contextDirty      bool
+	contextReportedAt time.Time
+	contextAlarm      actorAlarm
 	limits            []teamup.RuntimeLimitWindow
 	accountFree       func()
 	limitJoining      bool
@@ -314,6 +317,14 @@ func cloneActorEvent(event ActorEvent) ActorEvent {
 		for i, f := range event.App.RawFrames {
 			e.RawFrames[i] = append(json.RawMessage(nil), f...)
 		}
+		if e.Context != nil {
+			c := *e.Context
+			if c.WindowTokens != nil {
+				w := *c.WindowTokens
+				c.WindowTokens = &w
+			}
+			e.Context = &c
+		}
 		event.App = &e
 	}
 	if event.Context != nil {
@@ -373,6 +384,11 @@ func (a *Actor) run(ctx context.Context) {
 				err = a.refreshTimers(ctx)
 			}
 			a.backgroundError = errors.Join(a.backgroundError, err)
+		case <-a.contextAlarm.fire:
+			a.contextAlarm.clear()
+			if a.contextDirty {
+				a.report(ctx)
+			}
 		case <-a.limitAlarm.fire:
 			a.limitAlarm.clear()
 			err := a.handle(ctx, ActorEvent{LimitResume: true})
@@ -586,8 +602,7 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 		}
 	}
 	if e.Context != nil {
-		a.observedContext = e.Context
-		a.report(ctx)
+		a.observeContext(ctx, e.Context)
 	}
 	if e.LimitResume && a.worker.State == "limited" {
 		if a.operation == nil {
@@ -773,6 +788,9 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	if value(w.LaunchNonce) != value(a.worker.LaunchNonce) {
 		a.joinedAt = time.Time{}
 	}
+	if value(w.SubjectValue) != value(a.worker.SubjectValue) || (a.worker.LaunchNonce != nil && w.LaunchNonce == nil) {
+		a.resetContext()
+	}
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
 	if value(w.LaunchNonce) != a.lostLinkNonce {
@@ -904,6 +922,23 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 // stopLiveProcess distinguishes connector loss from a process that already
 // exited, while preserving the existing pre-join/operation/recovery rows.
 func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLiveProcess bool) error {
+	if e.Kind == adapter.Context {
+		var usage *teamup.WorkerContext
+		if e.Context != nil {
+			usage = &teamup.WorkerContext{UsedTokens: e.Context.UsedTokens, WindowTokens: cloneInt64(e.Context.WindowTokens)}
+		}
+		a.observeContext(ctx, usage)
+		return nil
+	}
+	if e.Kind == adapter.Exited {
+		hadContext := a.observedContext != nil
+		a.resetContext()
+		defer func() {
+			if hadContext && a.contextDirty {
+				a.report(ctx)
+			}
+		}()
+	}
 	if (e.Kind == adapter.Idle || e.Kind == adapter.Limited || e.Kind == adapter.Error) && e.TraceNote != "" && a.options.TraceNote != nil {
 		a.options.TraceNote(e.RequestID, e.TraceNote)
 	}

@@ -3,6 +3,7 @@
 package acp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -48,6 +49,8 @@ func AsControllerError(err error) (*ControllerError, bool) {
 }
 
 type LaunchOptions struct {
+	// Update observes live session/update notifications and must not block.
+	Update                func(json.RawMessage)
 	Executable            string
 	Args                  []string
 	Directory             string

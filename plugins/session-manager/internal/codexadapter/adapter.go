@@ -343,6 +343,12 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			if header.ThreadID != "" && header.ThreadID != thread {
 				continue
 			}
+			if event.Method == "thread/tokenUsage/updated" && header.ThreadID == thread {
+				if usage, ok := codexContext(event.Params); ok {
+					publish(adapter.Event{Kind: adapter.Context, Context: usage})
+				}
+				continue
+			}
 			if event.Method == "turn/started" {
 				trace.reset()
 			}

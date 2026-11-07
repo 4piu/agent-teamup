@@ -21,6 +21,7 @@ var eventOpenTimeout = 10 * time.Second
 var errEventOpen = errors.New("OpenCode's event stream didn't open.")
 
 type Native interface {
+	Messages(context.Context, string, string, int) (opencode.MessagePage, error)
 	CreateSession(context.Context, opencode.CreateOptions) (opencode.Session, error)
 	GetSession(context.Context, string) (opencode.Session, error)
 	ListModels(context.Context) ([]opencode.ModelOption, error)
@@ -50,6 +51,7 @@ type Adapter struct {
 	observerDone, relayDone <-chan struct{}
 	mu                      sync.Mutex
 	busy                    bool
+	contextWindow           *int64
 	// landings maps an inbox message ID to the landing's request ID until a
 	// turn takes it (guarded by mu).
 	landings map[string]string
@@ -250,6 +252,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if err != nil {
 		return nil, err
 	}
+	workerModel := l.Model
+	if workerModel == "" && session.Model != nil {
+		workerModel = session.Model.ProviderID + "/" + session.Model.ID
+	}
+	var contextWindow *int64
 	provider, _, _ := strings.Cut(l.Model, "/")
 	if l.Model == "" && session.Model != nil {
 		provider = session.Model.ProviderID
@@ -261,10 +268,12 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		}
 		found := false
 		for _, m := range models {
+			if m.Model == workerModel {
+				contextWindow = m.ContextWindow
+			}
 			p, _, _ := strings.Cut(m.Model, "/")
 			if p == provider {
 				found = true
-				break
 			}
 		}
 		if !found {
@@ -294,6 +303,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	var once sync.Once
 	// Hold the observation lock until the active snapshot and its initial event have been published.
 	a.mu.Lock()
+	a.contextWindow = contextWindow
 	go func() {
 		watchDone <- n.WatchExecutions(watchCtx, func() { once.Do(func() { close(ready) }) }, func(e opencode.ExecutionEvent) {
 			if e.SessionID != l.Subject.Value {
@@ -330,6 +340,10 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		return nil, ctx.Err()
 	}
 	active, err := n.SessionActive(ctx, l.Subject.Value)
+	var page opencode.MessagePage
+	if err == nil {
+		page, err = n.Messages(ctx, l.Subject.Value, "", 1)
+	}
 	if err != nil {
 		a.mu.Unlock()
 		stopWatch()
@@ -344,6 +358,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		kind = adapter.Busy
 	}
 	publish(adapter.Event{Kind: kind})
+	if len(page.Records) > 0 {
+		if usage := openCodeMessageContext(page.Records[0], contextWindow); usage != nil {
+			publish(adapter.Event{Kind: adapter.Context, Context: usage})
+		}
+	}
 	a.mu.Unlock()
 	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
 	done := make(chan struct{})
@@ -507,6 +526,9 @@ const usageReadTimeout = 5 * time.Second
 // observe turns one event of the session into the adapter's events.
 func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.ExecutionEvent) {
 	a.mu.Lock()
+	if usage := openCodeStepContext(e.Raw, a.contextWindow); usage != nil {
+		publish(adapter.Event{Kind: adapter.Context, Context: usage})
+	}
 	if e.Kind == opencode.EventStarted {
 		a.executing, a.executionAsk, a.executionFrames = true, a.deliveredAhead, turnTrace{}
 		a.deliveredAhead = ""

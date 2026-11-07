@@ -66,9 +66,10 @@ type ModelRef struct {
 // catalog. Model is the exact provider/model reference accepted by Teamup;
 // an empty Variants slice means that OpenCode exposes no named variant.
 type ModelOption struct {
-	Model       string
-	DisplayName string
-	Variants    []string
+	ContextWindow *int64
+	Model         string
+	DisplayName   string
+	Variants      []string
 }
 
 // ModelSwitchError distinguishes an HTTP rejection, which has definite no
@@ -347,7 +348,10 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 			ProviderID string `json:"providerID"`
 			Name       string `json:"name"`
 			Enabled    bool   `json:"enabled"`
-			Variants   []struct {
+			Limit      struct {
+				Context *int64 `json:"context"`
+			} `json:"limit"`
+			Variants []struct {
 				ID string `json:"id"`
 			} `json:"variants"`
 		}
@@ -377,7 +381,10 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 		if len(result) == maximumModels {
 			return nil, errors.New("OpenCode returned too many enabled models")
 		}
-		result = append(result, ModelOption{Model: modelRef, DisplayName: model.Name, Variants: variants})
+		if model.Limit.Context != nil && *model.Limit.Context <= 0 {
+			model.Limit.Context = nil
+		}
+		result = append(result, ModelOption{Model: modelRef, DisplayName: model.Name, Variants: variants, ContextWindow: model.Limit.Context})
 		seen[modelRef] = true
 	}
 	return result, nil

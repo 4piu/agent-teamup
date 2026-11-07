@@ -71,3 +71,21 @@ func TestContextuseNoWorkerKeepsRuntimeCells(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestContextuseNoModelAndWorkerLimits(t *testing.T) {
+	var member map[string]any
+	if err := json.Unmarshal([]byte(`{"display_name":"Worker","kind":"agent","control_mode":"managed","worker":{"state":"running","sub_state":"idle","model":null,"effort":"medium","context":null,"limits":[{"kind":"five_hour","used_percent":17,"bucket_id":"account","slot":"short","resets_at":null,"historical":false}]}}`), &member); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := writeHumanMembersAt(&out, []any{member}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	head, row := lines[0], lines[1]
+	for _, c := range []struct{ col, next, want string }{{"ACTIVITY", "MODEL", "idle"}, {"MODEL", "CONTEXT", "-"}, {"CONTEXT", "LIMITS", "-"}, {"LIMITS", "BRANCH", "5h 17%"}} {
+		if got := strings.TrimSpace(row[strings.Index(head, c.col):strings.Index(head, c.next)]); got != c.want {
+			t.Errorf("%s = %q, want %q", c.col, got, c.want)
+		}
+	}
+}

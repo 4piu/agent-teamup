@@ -86,6 +86,7 @@ type Controller struct {
 	observe            func(string, error)
 	limited            func(LimitedTurn)
 	usage              func([]UsageWindow)
+	frame              func(json.RawMessage)
 	transcript         func(string) string
 	idle               func(request, note string)
 	failed             func(err error, request, note string)
@@ -198,7 +199,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
 		stderr:  &boundedBuffer{limit: maximumStderr},
-		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, transcript: options.Transcript, idle: options.Idle, failed: options.Failed, turn: newTurnRecord(),
+		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, frame: options.Frame, transcript: options.Transcript, idle: options.Idle, failed: options.Failed, turn: newTurnRecord(),
 	}
 	if err = c.baselineTranscript(); err != nil {
 		return nil, err
@@ -683,6 +684,9 @@ func (c *Controller) readLoop(reader io.Reader) {
 		if err := c.accept(event); err != nil {
 			c.violate(err)
 			return
+		}
+		if c.frame != nil {
+			c.frame(append(json.RawMessage(nil), scanner.Bytes()...))
 		}
 		if event.Type == "result" {
 			turn := c.endTurn(event)
