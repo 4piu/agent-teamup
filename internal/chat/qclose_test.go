@@ -74,7 +74,11 @@ func TestCutoffWithdrawsQuestionBatches(t *testing.T) {
 					return err
 				default:
 					return room.repo.withWrite(room.ctx, func(tx *sql.Tx) error {
-						_, err := room.repo.dismissBySystemTx(room.ctx, tx, agent.Member.ID, "")
+						var commandID string
+						if err := tx.QueryRowContext(room.ctx, `SELECT command_id FROM worker_commands WHERE member_id=? ORDER BY created_at_us LIMIT 1`, agent.Member.ID).Scan(&commandID); err != nil {
+							return err
+						}
+						_, err := room.repo.dismissBySystemTx(room.ctx, tx, agent.Member.ID, commandID)
 						return err
 					})
 				}
