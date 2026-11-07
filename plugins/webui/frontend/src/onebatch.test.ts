@@ -7,6 +7,8 @@ const ids = Array.from({length: 7}, (_, index) => `msg_${index + 1}`);
 const msg = (id: string, seen = false) => ({id, accepted_sequence: Number(id.slice(4)), sender_member_id: "mem_peer", channel_id: "chn_global", recipient_member_ids: ["mem_human", "mem_peer"], content: {format: "text/plain", text: id}, priority: "normal", created_at: "2026-01-01T00:00:00Z",
   read_state: ["mem_human", "mem_peer"].map(member_id => ({member_id, seen_at: member_id === "mem_peer" || seen ? "2026-01-01T00:00:01Z" : null, reply_state: null, replied_at: null}))});
 
+const questionBatch = (id: string, sequence: number) => ({id: `qb_${id}`, sequence, state: "open", answerer_member_id: "mem_human", questions: []});
+
 function fixture() {
   const live = {members: [], runtime: {state: "ready"}};
   const snapshot = {project: {project_id: "prj_x"}, through_sequence: 7, members: [member("mem_human"), member("mem_peer")], channels: [{kind: "room", id: "chn_global", name: "global", global: true, status: "active", revision: 1}, {kind: "room", id: "chn_other", name: "other", global: false, status: "active", revision: 1}], cohorts: [], room_instructions: {room_id: "room_test", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null}, instructions: [], caller: {role: "operator", member_id: "mem_human"}, live};
@@ -16,9 +18,9 @@ function fixture() {
   const source: any = {onopen: null, onerror: null, onmessage: null, close() {}, addEventListener(k: string, fn: Function) {listeners.set(k, fn);}};
   const transport: any = {fetchJSON: async (path: string) => {
     if (path === "/api/v1/snapshot") return snapshot;
-    if (path.startsWith("/api/v1/messages?")) { if (flags.failHistory) throw new Error("history down"); return {messages: ids.map(id => msg(id)), has_more: false}; }
+    if (path.startsWith("/api/v1/messages?")) { if (flags.failHistory) throw new Error("history down"); return {messages: ids.map(id => flags.questions ? {...msg(id), question_batch: questionBatch(id, 1)} : msg(id)), has_more: false}; }
     const read = /^\/api\/v1\/messages\/(msg_\d+)$/.exec(path);
-    if (read) {requested.push(read[1]); const message = await answers.get(read[1])!.shift()!(); return flags.questions ? {...message, question_batch: {id: `qb_${read[1]}`, sequence: 1, state: "open", answerer_member_id: "mem_human", questions: []}} : message;}
+    if (read) {requested.push(read[1]); const message = await answers.get(read[1])!.shift()!(); return flags.questions ? {...message, question_batch: questionBatch(read[1], 2)} : message;}
     if (path.endsWith("/inbox:seen")) return {items: []};
     if (path.endsWith("/unread")) return {through_sequence: 0, total: 0, urgent: 0, channels: []};
     throw Error(path);
@@ -110,12 +112,12 @@ it("a failed jump to the latest messages does not drop a read batch in flight", 
 
 // Review finding 2: a batch holding question messages notifies once for them.
 it("a read batch of question messages notifies the question revision once", async () => {
-  const f = fixture(); await f.start(); f.flags.questions = true;
+  const f = fixture(); f.flags.questions = true; await f.start();
   for (const id of ids) f.answer(id, async () => msg(id, true));
   const revisions = new Set<number>(); f.controller.subscribe(state => {revisions.add(state.questionRevision ?? 0);});
   const before = revisions.size;
   for (const id of ids) f.event(id);
   f.fireRead(); await tick();
-  expect(revisions.size - before).toBeLessThanOrEqual(1);
+  expect(revisions.size - before).toBe(1);
   f.controller.stop();
 });
