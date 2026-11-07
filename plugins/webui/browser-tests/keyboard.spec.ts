@@ -267,6 +267,9 @@ test("remote removal of focused channel content restores the captured unread act
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await expect(quote).toHaveCount(0);
   await expect(page.locator('#message-scroller li[data-message-id="remote_channel_removed"]')).toHaveCount(1);
+  // The fallback channel opens at its latest page and follows the arrived row to the bottom; compare after that layout has settled.
+  const settled = () => page.locator("#message-scroller").evaluate(async el => { const t = el.scrollTop; await new Promise(r => setTimeout(r, 300)); return el.scrollTop === t; });
+  await expect.poll(settled, {message: "the arrival's layout settles"}).toBe(true);
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   await draft.focus(); await expect(draft).toBeFocused();
   const geometry = await page.locator("#message-scroller").evaluate(scroller => {
