@@ -1,3 +1,4 @@
+import {readToLatest} from "./readscroll-test-setup";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -93,6 +94,10 @@ test("live refresh preserves loaded older pages and previews never mark hidden c
   expect(calls.some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201"))).toBe(false);
   await page.locator('[data-for-you-id="msg_for_201"] button').click();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
+  // R-1: the opened message is Seen once the person scrolls past it, so the channel gets later messages to read on through.
+  for (let n = 202; n < 232; n++) await request.post(`${mock}/test/append-message`, {data: message(n, {accepted_sequence: n, channel_id: "chn_global", recipient_member_ids: [], read_state: []})});
+  await expect(page.locator('[data-message-id="msg_for_231"]')).toBeVisible({timeout: 10_000});
+  await readToLatest(page);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).some((call: {ids?: string[]}) => call.ids?.includes("msg_for_201")), {timeout: 5000}).toBe(true);
 });
 

@@ -8,9 +8,9 @@ export async function seedLongDemo(request: APIRequestContext, total = 200, read
     const index = demo.history.length + offset;
     return {...demo.history.at(-1), id: `msg_${String(index).padStart(3, '0')}`, accepted_sequence: index + 1,
       reply_to_message_id: null, attachments: [], content: {format: 'text/plain', text: `Additional read history ${index}`},
-      read_state: demo.history.at(-1).read_state.map((receipt: object) => ({...receipt, seen_at: '2026-11-01T04:00:00Z'}))};
+      read_state: demo.history.at(-1).read_state.map((receipt: {member_id: string}) => receipt.member_id === 'human_self' ? {...receipt, seen_at: '2026-11-01T04:00:00Z'} : receipt)};
   })];
-  const everyone = read ? history.map((item: {read_state: {seen_at: string | null}[]}) => ({...item, read_state: item.read_state.map(entry => ({...entry, seen_at: entry.seen_at ?? '2026-11-01T04:00:00Z'}))})) : history;
+  const everyone = read ? history.map((item: {read_state: {member_id: string; seen_at: string | null}[]}) => ({...item, read_state: item.read_state.map(entry => entry.member_id === 'human_self' ? {...entry, seen_at: entry.seen_at ?? '2026-11-01T04:00:00Z'} : entry)})) : history;
   expect((await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox`,
     {data: {history: everyone, inbox: read ? {messages: [], has_more: false, next_after_sequence: total, unseen_total: 0, unseen_urgent: 0} : {...demo.inbox, next_after_sequence: total}}})).ok()).toBe(true);
   return everyone;
@@ -67,7 +67,7 @@ export async function readToLatest(page: Page) {
 export async function seedDemoRead(request: APIRequestContext) {
   const {demoRoom} = await import('./demo-room.mjs');
   const demo = demoRoom();
-  const history = demo.history.map((item: {read_state: {seen_at: string | null}[]}) => ({...item, read_state: item.read_state.map(entry => ({...entry, seen_at: entry.seen_at ?? '2026-11-01T04:00:00Z'}))}));
+  const history = demo.history.map((item: {read_state: {member_id: string; seen_at: string | null}[]}) => ({...item, read_state: item.read_state.map(entry => entry.member_id === 'human_self' ? {...entry, seen_at: entry.seen_at ?? '2026-11-01T04:00:00Z'} : entry)}));
   expect((await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox`,
     {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: history.length, unseen_total: 0, unseen_urgent: 0}}})).ok()).toBe(true);
 }
