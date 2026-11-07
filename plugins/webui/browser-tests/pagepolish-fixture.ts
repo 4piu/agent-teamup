@@ -35,7 +35,9 @@ export class PolishRoom {
 
   /** Builds the three binaries from this checkout and starts a room and its Web UI in a fresh scratch folder. */
   async start(): Promise<void> {
-    this.artifacts = mkdtempSync(join(process.env.TEAMUP_POLISH_SCRATCH ?? tmpdir(), "teamup-pagepolish-"));
+    const base = process.env.TEAMUP_POLISH_SCRATCH ?? tmpdir();
+    mkdirSync(base, {recursive: true});
+    this.artifacts = mkdtempSync(join(base, "teamup-pagepolish-"));
     this.project = join(this.artifacts, "project");
     const bin = join(this.artifacts, "bin"); const bundle = join(this.artifacts, "webui-bundle");
     mkdirSync(this.project); mkdirSync(bin); mkdirSync(bundle);

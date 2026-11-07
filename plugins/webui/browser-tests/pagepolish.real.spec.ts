@@ -9,6 +9,7 @@ test.skip(process.platform !== "linux", "the real-room gate uses a Linux abstrac
 const AGENT = "Pat the Peer";
 const FILES = 120;
 
+const EMOJI_REACTED = 54; // distinct emoji on the "Many emoji" message (pagepolish-global-setup.ts)
 let room: PolishRoom;
 let reactionMessage = ""; // reactions from 1, 3 and 6 members, one of them removed since
 let manyMessage = "";     // 52 emoji: the row shows 50 and "+2 more"
@@ -255,12 +256,12 @@ test("T-6c your own reaction names You first; +N more loads the remaining emoji 
   await expect(more).toBeVisible();
   const shown = await many.locator("[aria-pressed]").count();
   const rest = Number((await more.textContent())!.match(/\d+/)![0]);
-  expect(shown + rest, "chips shown plus the +N count are all 52 emoji").toBe(52);
+  expect(shown + rest, "chips shown plus the +N count are all the emoji reacted with").toBe(EMOJI_REACTED);
   await more.click();
   await expect(page.getByRole("dialog", {name: "Reactions", exact: true}), "+N more does not open the picker").toHaveCount(0);
   await expect(searchField(page)).toHaveCount(0);
   await expect(more).toHaveCount(0);
-  await expect(many.locator("[aria-pressed]"), "the row now holds every emoji").toHaveCount(52);
+  await expect(many.locator("[aria-pressed]"), "the row now holds every emoji").toHaveCount(EMOJI_REACTED);
   await expect(chipFor(page, manyMessage, "🙈")).toBeVisible();
   await expect(chipFor(page, manyMessage, "🙉")).toBeVisible();
 });
@@ -338,6 +339,11 @@ test("T-7 a new attachment updates the open page's totals in place", async ({pag
     await sendWithFiles(second, AGENT, "One more file", [{name: "late-arrival.txt", mimeType: "text/plain", buffer: Buffer.from("late")}]);
     await expect(list.getByText(`1${dash}50 of ${FILES + 1}`, {exact: true})).toBeVisible();
     await expect(list).toContainText(new RegExp(`${FILES + 1} files · `));
+    // Leave the room as found for the other viewport: remove the new file, and the open page steps back to 120.
+    await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
+    await list.getByRole("button", {name: "Remove attachment late-arrival.txt", exact: true}).click();
+    await page.getByRole("dialog", {name: "Remove late-arrival.txt?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
+    await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();
   } finally { await other.close(); }
 });
 
@@ -349,6 +355,17 @@ async function generalPanel(page: Page) {
   await panel.getByRole("tab", {name: "General", exact: true}).click();
   return panel;
 }
+const PLUGIN = "teamup.session-manager";
+const restartPolicy = () => room.operator(async handle => {
+  const document = await room.coreCall<{plugins: Record<string, {restart_policy?: {default?: string}}>}>("GET", "/v1/config", undefined, handle);
+  return document.body.plugins[PLUGIN]?.restart_policy?.default;
+});
+/** Another writer saves the section, so the page's revision is stale. */
+const changeBehindThePage = (value: string) => room.operator(async handle => {
+  const document = await room.coreCall<{revision: string}>("GET", "/v1/config", undefined, handle);
+  const saved = await room.coreCall("PUT", `/v1/config/plugins/${PLUGIN}`, {expected_revision: document.body.revision, values: {restart_policy: {default: value}}}, handle);
+  expect(saved.status, "setup: the other writer's save").toBe(200);
+});
 const restartSelect = (panel: Locator) => panel.getByRole("combobox", {name: "After the server restarts", exact: true});
 
 test("T-8 General has no plugin or template block; After the server restarts is a select that saves at once", async ({page}, info) => {
@@ -367,19 +384,19 @@ test("T-8 General has no plugin or template block; After the server restarts is 
   expect((await save).status()).toBe(200);
   await expect(select).toBeEnabled();
   await expect(select).toHaveValue("off");
-  expect(room.teamup("config", "show"), "the room reports the new value").toMatch(/restart_policy[^\n]*\boff\b|\boff\b[^\n]*restart_policy/);
+  expect(await restartPolicy(), "the room reports the new value").toBe("off");
   await page.reload();
   panel = await generalPanel(page);
   await expect(restartSelect(panel), "the select shows it after a reload").toHaveValue("off");
   // A file edited behind the page: the next save says it changed elsewhere and shows the file's value.
-  room.teamup("config", "set", "restart_policy.default", "on");
+  await changeBehindThePage("on");
   await restartSelect(panel).selectOption("last_state");
   await expect(panel.getByText("This setting changed elsewhere. It now shows the current value.", {exact: true})).toBeVisible();
   await expect(restartSelect(panel)).toHaveValue("on");
   // Restore the original value.
   await restartSelect(panel).selectOption("last_state");
   await expect(restartSelect(panel)).toHaveValue("last_state");
-  expect(room.teamup("config", "show")).toMatch(/last_state/);
+  expect(await restartPolicy()).toBe("last_state");
 });
 
 // ---------------------------------------------------------------- T-9: small page fixes
