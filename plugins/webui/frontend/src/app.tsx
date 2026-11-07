@@ -49,7 +49,7 @@ import {Badge, Button, Input, Menu, NoticeStack, OverflowActions, OverflowAction
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
-import {keyScrolls, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
+import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
 import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 
@@ -212,6 +212,8 @@ export function App({controller, browserAccess}: AppProps) {
   useEffect(() => {
     if (!snapshot || selected || channels.length === 0) return;
     const fallback = channels.find((channel) => channel.global) ?? channels[0];
+    // Restoration after the open channel went away isn't an entry at a first unread.
+    if (controller.current().selectedChannelID) entryIntent.current = null;
     void controller.selectChannel(fallback.id);
   }, [controller, snapshot, selected, channels]);
   const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
@@ -234,11 +236,12 @@ export function App({controller, browserAccess}: AppProps) {
   // R-6: until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
   const scrolledSinceEntry = useRef(false);
   const lateJump = useRef<string>(undefined);
-  // An open that targets a given message (For you, search, a reply quote, a notification) is the person's own navigation, not an entry at the first unread.
-  const explicitOpen = useRef(false);
+  // R-6: which channel the person entered, so that the first-unread open applies only to an entry. undefined: the first load (any channel);
+  // a channel ID: opened by choice (sidebar, badge, bar, Next unread, N); null: a targeted open, a restoration or a personal view.
+  const entryIntent = useRef<string | null | undefined>(undefined);
   const entryReady = () => {
     const current = controller.current(), entry = current.unreadEntry;
-    const pending = Boolean(entry && entry.channelID === current.selectedChannelID && !entry.reached);
+    const pending = Boolean(entry && entry.channelID === current.selectedChannelID && !entry.reached && opensAtFirstUnread(entryIntent.current, entry.channelID));
     return !openingHold({captured: current.entryCaptured !== false, jumping: unreadJump.current !== undefined, entryPending: pending,
       scrolled: scrolledSinceEntry.current, jumpStarted: lateJump.current === entry?.id});
   };
@@ -246,7 +249,7 @@ export function App({controller, browserAccess}: AppProps) {
     [unreadByID, room.entryCaptured, room.unreadEntry?.id, room.unreadEntry?.reached]);
   const readCheck = useReadOnScroll({scroller: scroll.scrollerRef, active: !crossView && Boolean(snapshot?.caller.member_id), enabled: markReadOnScroll.enabled, ready: entryReady, channelID: selected?.id,
     reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: entryState});
-  useEffect(() => { scrolledSinceEntry.current = explicitOpen.current; explicitOpen.current = false; }, [selected?.id]);
+  useEffect(() => { scrolledSinceEntry.current = false; }, [selected?.id]);
   useEffect(() => {
     const element = scroll.scrollerRef.current;
     if (!element) return;
@@ -262,7 +265,8 @@ export function App({controller, browserAccess}: AppProps) {
   // R-6: an entry captured after the channel opened, before the person scrolled, opens the channel at its first unread.
   useEffect(() => {
     const entry = room.unreadEntry;
-    if (!entry || crossView || entry.channelID !== selected?.id || entry.reached || scrolledSinceEntry.current || lateJump.current === entry.id) return;
+    if (!entry || crossView || entry.channelID !== selected?.id) return;
+    if (!firstUnreadOpenDue({entryPending: !entry.reached, opensAtFirstUnread: opensAtFirstUnread(entryIntent.current, entry.channelID), scrolled: scrolledSinceEntry.current, started: lateJump.current === entry.id})) return;
     lateJump.current = entry.id;
     void jumpUnread(entry.channelID);
   }, [room.unreadEntry?.id, room.entryCaptured, selected?.id, crossView]);
@@ -320,7 +324,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (unreadError && room.unreadEntry?.id !== unreadError.entry.id) setUnreadError(undefined);
   }, [room.unreadEntry, unreadError]);
   const openChannel = (channelID: string, retryInitialRead = false): Promise<void> => {
-    explicitOpen.current = false;
+    entryIntent.current = channelID;
     // R-6: a channel with unread messages opens around its first unread, at the top; the capture is made first.
     if (!retryInitialRead && controller.current().selectedChannelID !== channelID) {
       controller.enterUnreadChannel(channelID);
@@ -331,7 +335,7 @@ export function App({controller, browserAccess}: AppProps) {
     return promise;
   };
   const jumpUnread = (channelID: string): Promise<void> => {
-    explicitOpen.current = false;
+    entryIntent.current = channelID;
     controller.enterUnreadChannel(channelID);
     const entry = controller.current().unreadEntry;
     if (!entry || entry.channelID !== channelID) return Promise.resolve();
@@ -455,8 +459,13 @@ export function App({controller, browserAccess}: AppProps) {
     return shown;
   };
   const showMessage = async (messageID: string, request = ++messageNavigation.current, channelID?: string): Promise<boolean> => {
-    explicitOpen.current = true; scrolledSinceEntry.current = true;
-    if (!await controller.openAround(messageID, {channelID, stillCurrent: () => request === messageNavigation.current})) { explicitOpen.current = false; return false; }
+    // A targeted open isn't an entry at the first unread; a failed one leaves the intent as it was, unless a newer navigation has set its own.
+    const intent = entryIntent.current;
+    entryIntent.current = null;
+    if (!await controller.openAround(messageID, {channelID, stillCurrent: () => request === messageNavigation.current})) {
+      if (request === messageNavigation.current) entryIntent.current = intent;
+      return false;
+    }
     if (request !== messageNavigation.current) return false;
     // The loaded page renders on a later frame under load: wait for the row
     // as long as the message is still in the loaded history.
@@ -691,11 +700,11 @@ export function App({controller, browserAccess}: AppProps) {
 	  <div className="channel-scroller">
       {snapshot?.caller.member_id && <ul className="personal-views">
         <li><Button variant="ghost" type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</Button>
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</Button>
         </li><li><Button variant="ghost" type="button" className="channel-button for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</Button></li>
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</Button></li>
         <li><Button variant="ghost" type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
           {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</Button></li>
       </ul>}
       <section className="channels-section" aria-labelledby="channels-heading">

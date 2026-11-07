@@ -33,6 +33,20 @@ export function openingHold(state: {captured: boolean; jumping: boolean; entryPe
 }
 
 /**
+ * R-6: whether the first-unread open applies to the channel. `intent` is how the channel was entered: undefined for the first load, the
+ * channel's ID when the person opened it (sidebar, badge, bar, Next unread, `N`), null for a targeted open (For you, search, a reply quote, a
+ * notification), a restoration or a personal view, which never open at the first unread.
+ */
+export function opensAtFirstUnread(intent: string | null | undefined, channelID: string): boolean {
+  return intent === undefined || intent === channelID;
+}
+
+/** R-6: whether the late-capture open to the first unread starts now: once per entry, never after the person scrolled, never for a non-entry. */
+export function firstUnreadOpenDue(state: {entryPending: boolean; opensAtFirstUnread: boolean; scrolled: boolean; started: boolean}): boolean {
+  return state.entryPending && state.opensAtFirstUnread && !state.scrolled && !state.started;
+}
+
+/**
  * Whether a pointer press on the scroller is a person's scroll: only on its own scrollbar, never on a message, a link or a button inside it.
  */
 export function pointerScrolls(event: {target: unknown; currentTarget: unknown; offsetX: number}, clientWidth: number): boolean {

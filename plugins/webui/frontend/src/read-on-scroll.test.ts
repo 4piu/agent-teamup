@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {ReadOnScroll, keyScrolls, openingHold, pointerScrolls, readDue, type ReadEnv, type ReadView} from "./read-on-scroll";
+import {ReadOnScroll, firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, readDue, type ReadEnv, type ReadView} from "./read-on-scroll";
 
 const view = (tops: Array<[string, number, boolean?]>, extra: Partial<ReadView> = {}): ReadView =>
   ({rows: tops.map(([id, top, unread = true]) => ({id, top, unread})), scrollerTop: 100, reachesLatest: false, atBottom: false, ...extra});
@@ -112,5 +112,32 @@ describe("READSCROLL R-6 what counts as the person's scroll before a late captur
     expect(keyScrolls({key: " ", target: scroller, currentTarget: scroller}, false)).toBe(true);
     expect(keyScrolls({key: " ", target: button, currentTarget: scroller}, false)).toBe(false);
     expect(keyScrolls({key: "a", target: scroller, currentTarget: scroller}, false)).toBe(false);
+  });
+});
+
+describe("READSCROLL R-6 the first-unread open applies only to an entry", () => {
+  it("applies to the first load and to a channel the person opened, not to a targeted open, a restoration or a personal view", () => {
+    expect(opensAtFirstUnread(undefined, "chn_b")).toBe(true);
+    expect(opensAtFirstUnread("chn_b", "chn_b")).toBe(true);
+    expect(opensAtFirstUnread("chn_a", "chn_b")).toBe(false);
+    expect(opensAtFirstUnread(null, "chn_b")).toBe(false);
+  });
+  const due = {entryPending: true, opensAtFirstUnread: true, scrolled: false, started: false};
+  it("starts the late open once, for an entry whose first unread isn't reached and the person hasn't scrolled", () => {
+    expect(firstUnreadOpenDue(due)).toBe(true);
+    expect(firstUnreadOpenDue({...due, started: true})).toBe(false);
+    expect(firstUnreadOpenDue({...due, scrolled: true})).toBe(false);
+    expect(firstUnreadOpenDue({...due, entryPending: false})).toBe(false);
+  });
+  it("a targeted open with a late capture: no open at the first unread, and reading isn't held (the bar is offered)", () => {
+    const targeted = null;
+    const pending = true;
+    expect(firstUnreadOpenDue({...due, opensAtFirstUnread: opensAtFirstUnread(targeted, "chn_b")})).toBe(false);
+    const entryPending = pending && opensAtFirstUnread(targeted, "chn_b");
+    expect(openingHold({captured: false, jumping: false, entryPending, scrolled: false, jumpStarted: false})).toBe(true);
+    expect(openingHold({captured: true, jumping: false, entryPending, scrolled: false, jumpStarted: false})).toBe(false);
+  });
+  it("a restoration to the fallback channel after a removal is not an entry either", () => {
+    expect(firstUnreadOpenDue({...due, opensAtFirstUnread: opensAtFirstUnread(null, "chn_global")})).toBe(false);
   });
 });
