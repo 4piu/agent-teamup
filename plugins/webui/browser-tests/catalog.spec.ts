@@ -71,8 +71,9 @@ export const surfaces: Surface[] = [
     if (phone(page)) {
       // IBF S-3: closing the channel drawer must not leave the click pointer over a message.
       // Pin the neutral catalog state with native input; keep hover/focus styling observable.
+      // R-6 (AT-298): a channel with unread opens at its first unread, which holds the reading focus, so only the pointer is pinned.
       await page.mouse.move(0, 0);
-      await expect(page.locator(".message-row:hover, .message-row:focus-within")).toHaveCount(0);
+      await expect(page.locator(".message-row:hover")).toHaveCount(0);
     }
   }},
   {id: "room-for-you", scope: ".for-you", open: async (page) => { await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click(); await page.waitForTimeout(500); }},

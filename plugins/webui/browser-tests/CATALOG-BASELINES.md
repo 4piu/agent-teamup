@@ -1,6 +1,10 @@
 # Catalog baseline mapping
 
-Changelog: 2026-11-06 — reviewer P3: row62 documents the settled global badge14, preserving its PNG/assertions and distinguishing initial15.
+Changelog: 2026-11-07 — AT-298 READSCROLL retakes 44 dark references (30 desktop-1440, 14 phone-390) from the unchanged screenshot assertions at the composed head; see the AT-298 section at the end.
+
+2026-11-07 — AT-298: the phone `room-long-channel` precondition pins only the pointer (R-6 gives the first unread the reading focus).
+
+2026-11-06 — reviewer P3: row62 documents the settled global badge14, preserving its PNG/assertions and distinguishing initial15.
 
 2026-11-06 — AT-297 part2 classifies72 further dark keys, preserves worker-limit scene coverage through the current report, and retakes from candidate actuals.
 
@@ -108,3 +112,18 @@ Additional source classification: R-52/R-42 explain the busy worker’s Change m
 | phone-390 / state-disconnected | **content** — Captured unread bar 3→15 (MB-8); same reconnecting alert/offline composer state; route wrapping. |
 
 Cleanup: no runtime artifacts belong in this mapping. Run evidence is retained outside the repository until installation smoke; the delivery PM owns landing and final worktree cleanup.
+
+
+## AT-298 READSCROLL: 44 dark references
+
+Scenes, the 1% tolerance and every assertion are unchanged, except one precondition (below). Each reference is the stable actual of its unchanged screenshot assertion on the pinned container route at the composed head (product `8a28c8aa`), after viewing every expected/actual pair. Alice's ruling (spec 73f322d): the scenes that open `# global` with unread now correctly open at the first unread (R-6), and the `Sent` footers come from the messages now in view; this is the spec's change, not a defect.
+
+What changed in every pair, and nothing else:
+- **Page rule (R-6):** `# global` opens with its first unread (`opencode-worker a1b2c3`, "Status update 71") at the top and the reading focus on it; the `15 unread messages` bar is consumed. Behind dialogs, popovers and settings panels the conversation is the same view. In `emoji-picker`, `reaction-detail`, `room-long-message`, `room-message-actions`, `room-receipts-popover` and `room-urgent-and-low` the scene reaches a later message, so the open row's badge has dropped as rows were passed (R-1).
+- **Footers:** unread messages show `Sent` (nobody has seen them); passed messages show `Seen by Owner`.
+- **Phone `room-for-you`:** the `Mark all as read` action (R-10) appears under the heading.
+- **Sidebar (desktop):** rows keep their old height (30.2 px, measured on the scratch room with the hover trigger at 24 px and zero width until hover or focus), and the open row shows its unread badge while it is not hovered. Phone touch rows are unchanged at 44 px and the drawer is closed in these scenes.
+
+Keys. Desktop-1440: composer-urgent, dialog-add-agent, dialog-add-existing, dialog-change-model, dialog-channel-details, dialog-dismiss-member, dialog-new-channel, dialog-remove-worker, emoji-picker, human-status-popover, member-card-historical, member-card-human-long, member-card-worker, member-menu, reaction-detail, room-eight-recipients, room-global, room-image-attachment, room-long-message, room-message-actions, room-receipts-popover, room-urgent-and-low, roster, search-results, settings-access, settings-attachments, settings-diagnostics, settings-general, settings-plugins, state-disconnected. Phone-390: composer-urgent, emoji-picker, reaction-detail, room-eight-recipients, room-for-you, room-global, room-image-attachment, room-long-message, room-message-actions, room-receipts-popover, room-reply-chain, room-urgent-and-low, search-results, state-disconnected.
+
+Not changed: `room-long-channel` (both viewports) still matches its reference. The phone case's precondition `.message-row:hover, .message-row:focus-within` count 0 became `.message-row:hover` count 0: R-6 gives the first unread the reading focus when the channel opens, so only the pointer can be pinned; the S-3 intent (no pointer over a message) is kept. Evidence: logs/readscroll/final/{catalog-run1.log,catalog-run1-results,sheets}.
