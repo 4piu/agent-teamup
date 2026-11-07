@@ -111,6 +111,8 @@ export class RoomController {
   private readonly listeners = new Set<(state: RoomView) => void>();
   private source?: EventSourceLike;
   private generation = 0;
+  /** Moves on a refresh or channel change, so read batches still out are stale (B-3). */
+  private readBatchEpoch = 0;
   private durableCursor = 0;
   private stopped = false;
   private retry = 0;
@@ -308,6 +310,7 @@ export class RoomController {
     if (!this.state.snapshot || (this.state.selectedChannelID === channelID && !retryInitialRead)) return;
     if (!activeChannels(this.state.snapshot).some((channel) => channel.id === channelID)) return;
     const request = ++this.channelRequest;
+    this.readBatchEpoch++;
     const headBeforeRead = this.channelHeads.get(channelID) ?? 0;
     this.pagingError = undefined;
     this.pagingErrorDismissed = false;
@@ -569,6 +572,7 @@ export class RoomController {
     const channel = this.state.selectedChannelID;
     if (!channel) return;
     const request = ++this.channelRequest;
+    this.readBatchEpoch++;
     const headBeforeRead = this.channelHeads.get(channel) ?? 0;
     this.following = true;
     this.patch({loadingOlder:true, loadingNewer:false});
@@ -809,6 +813,7 @@ export class RoomController {
       this.readStateTimer = undefined;
     }
     this.readStatePending.clear();
+    this.readBatchEpoch++;
     // A refresh while connected keeps the open stream: it re-reads the room
     // beside it, and events arriving meanwhile schedule another refresh.
     // Closing and reopening a healthy stream on every change exposed
@@ -1464,33 +1469,53 @@ export class RoomController {
       this.readStatePending.clear();
       // Many shown messages changed at once (typically a replay after a gap): read the window again instead of each message.
       if (messageIDs.length > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
-      for (const id of messageIDs) void this.refetchReadState(generation, id);
+      void this.refetchReadStates(generation, messageIDs);
     }, 100);
   }
 
-  private async refetchReadState(generation: number, messageID: string): Promise<void> {
-    {
-      let message: Message | undefined;
+  /**
+   * One R-36b batch: every shown message is read, and the answers are applied
+   * in one update once all have answered or failed (B-1, B-2). A refresh or a
+   * channel change while the reads are out makes the batch stale (B-3).
+   */
+  private async refetchReadStates(generation: number, messageIDs: string[]): Promise<void> {
+    const epoch = this.readBatchEpoch;
+    const results = await Promise.all(messageIDs.map(async (messageID): Promise<{id: string; message?: Message; failed?: boolean}> => {
       try {
-        message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
-        if (typeof message !== "object" || message === null || message.id !== messageID) { this.readFailed(`message:${messageID}`, new Error("The room returned the wrong message."), () => this.refetchReadState(generation, messageID)); return; }
+        const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
+        if (typeof message !== "object" || message === null || message.id !== messageID) throw new Error("The room returned the wrong message.");
+        return {id: messageID, message};
       } catch (error) {
         // 404: the message was purged with its channel, so it is gone and is
         // never read again. Any other failure leaves the old ticks on screen
         // with the out-of-date notice; neither path retries on its own.
-        if (!(error instanceof HTTPError && error.status === 404)) { this.readFailed(`message:${messageID}`, error, () => this.refetchReadState(generation, messageID)); return; }
+        if (error instanceof HTTPError && error.status === 404) return {id: messageID};
+        if (generation === this.generation && !this.stopped && epoch === this.readBatchEpoch) this.readFailed(`message:${messageID}`, error, () => this.refetchReadStates(generation, [messageID]));
+        return {id: messageID, failed: true};
       }
-      if (generation !== this.generation || this.stopped) return;
-      this.readSucceeded(`message:${messageID}`);
-      const found = message ? this.noteRead([message])[0] : undefined;
-      if(!found && this.retainedMessageIDs().has(messageID))this.messageCopies.set(messageID,null);
-      // Responses can arrive out of order and after a local Seen write, so
-      // read state only moves forward: a final entry is never replaced by unread.
-      this.patch({messageChange: this.messageChange("read-state"), messages: found ? this.state.messages.map((item) => item.id === messageID
-        ? {...found, read_state: mergeReadState(item.read_state, found.read_state), reactions: newerReactions(item.reactions, found.reactions)} : item)
-        : this.state.messages.filter((item) => item.id !== messageID)});
-      if (!found) this.scheduleUnreadRead();
+    }));
+    if (generation !== this.generation || this.stopped || epoch !== this.readBatchEpoch) return;
+    const answered = results.filter((result) => !result.failed);
+    if (!answered.length) return;
+    const found = new Map<string, Message>();
+    const gone = new Set<string>();
+    for (const result of answered) {
+      this.readSucceeded(`message:${result.id}`);
+      const message = result.message ? this.noteRead([result.message])[0] : undefined;
+      if (message) found.set(result.id, message);
+      else {
+        gone.add(result.id);
+        if (this.retainedMessageIDs().has(result.id)) this.messageCopies.set(result.id, null);
+      }
     }
+    // Responses can arrive out of order and after a local Seen write, so
+    // read state only moves forward: a final entry is never replaced by unread.
+    this.patch({messageChange: this.messageChange("read-state"), messages: this.state.messages.flatMap((item) => {
+      const fresh = found.get(item.id);
+      if (fresh) return [{...fresh, read_state: mergeReadState(item.read_state, fresh.read_state), reactions: newerReactions(item.reactions, fresh.reactions)}];
+      return gone.has(item.id) ? [] : [item];
+    })});
+    if (gone.size) this.scheduleUnreadRead();
   }
 
   /**
