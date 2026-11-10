@@ -3,22 +3,16 @@ import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:f
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {W6RealRoom} from "./w6-real-fixture";
-import {pairW1W2FromTerminal, settings} from "./w1w2-helpers";
+import {pairW1W2FromTerminal, settings, refreshSettingsFromTabActivation} from "./w1w2-helpers";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let room: W6RealRoom | undefined;
 test.afterEach(async () => { if (room) await room.cleanup(); room = undefined; });
 
-// Real Chromium tab activation exercises browser visibility/focus listeners;
+// Real Chromium window activation exercises browser focus listeners;
 // neither the config read nor the reload route is intercepted.
 async function returnToSettings(page: Page, away: Page) {
-  await away.bringToFront();
-  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
-  const read = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/api/v1/config") && r.request().method() === "GET");
-  await page.bringToFront();
-  const response = await read;
-  expect(response.status(), "F-3: returning to Settings reads the real room").toBe(200);
-  return response.json();
+  return refreshSettingsFromTabActivation(page, away);
 }
 
 test("SETRELOAD A-1 F-1..F-4: disk edits enable Reload; applied disables it; refused keeps it enabled", async ({page, context}, info) => {

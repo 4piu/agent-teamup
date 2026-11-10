@@ -49,15 +49,24 @@ export async function fit(panel: Locator) {
   expect(box!.x + box!.width).toBeLessThanOrEqual(panel.page().viewportSize()!.width + 1);
 }
 
-// SETRELOAD F-3: real browser tab activation, without a fabricated DOM event.
-export async function refreshSettingsFromTabActivation(page: Page) {
-  const away = await page.context().newPage();
+// SETRELOAD F-3: real window blur/focus. Playwright's default focus emulation
+// otherwise makes every page report focused, even when another window is active.
+export async function refreshSettingsFromTabActivation(page: Page, existingAway?: Page) {
+  const away = existingAway ?? await page.context().newPage();
+  const sessions = await Promise.all([page, away].map(p => page.context().newCDPSession(p)));
   try {
+    for (const session of sessions) await session.send("Emulation.setFocusEmulationEnabled", {enabled: false});
     await away.goto("about:blank");
     await away.bringToFront();
-    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
     const read = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/api/v1/config") && r.request().method() === "GET");
     await page.bringToFront();
-    expect((await read).status(), "F-3: tab activation reads the real configuration").toBe(200);
-  } finally { await away.close(); }
+    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+    const response = await read;
+    expect(response.status(), "F-3: window focus reads the real configuration").toBe(200);
+    return response.json();
+  } finally {
+    for (const session of sessions) await session.detach();
+    if (!existingAway) await away.close();
+  }
 }
