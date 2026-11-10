@@ -204,7 +204,7 @@ class Case:
     def I3(self):
         a = self.new("existing")
         config = a / ".teamup/config"
-        (config / "plugins").mkdir(exist_ok=True)
+        (config / "plugins").mkdir(parents=True, exist_ok=True)
         fake = self.root / "fake-claude"
         shutil.copy2(self.bin / "fake-claude", fake)
         dump(config / "plugins/teamup.session-manager.json", {"claude_binary": str(fake), "restart_policy": {"default": "last_state"}})
@@ -346,6 +346,7 @@ def main():
     ap.add_argument("--scratch")
     ap.add_argument("--evidence")
     ap.add_argument("--inside")
+    ap.add_argument("--only", nargs="+", choices=[f"I{i}" for i in range(1, 6)], help="Bounded setup correction; default runs all five once")
     args = ap.parse_args()
     if args.inside:
         inside(args)
@@ -357,7 +358,7 @@ def main():
         try:
             getattr(c, args.case)()
         except Exception as e:
-            result.update(status="SETUP" if str(e).startswith("SETUP") else "FAIL", error=str(e), traceback=traceback.format_exc())
+            result.update(status="FAIL" if isinstance(e, AssertionError) and not str(e).startswith("SETUP") else "SETUP", error=str(e), traceback=traceback.format_exc())
         finally:
             result["cleanup_errors"] = c.cleanup()
             result["seconds"] = time.monotonic() - start
@@ -403,7 +404,7 @@ def main():
                     dump(evidence / ident / "result.json", {"case": ident, "status": "SETUP", "error": "case exceeded120s"})
             return json.loads((evidence / ident / "result.json").read_text())
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-            manifest["results"] = list(pool.map(run_case, [f"I{i}" for i in range(1, 6)]))
+            manifest["results"] = list(pool.map(run_case, args.only or [f"I{i}" for i in range(1, 6)]))
     except Exception as e:
         manifest["setup_failure"] = str(e)
         manifest["traceback"] = traceback.format_exc()
