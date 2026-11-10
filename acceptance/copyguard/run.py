@@ -354,6 +354,9 @@ def main():
         return 0
     if args.case:
         c = Case(args.case, args.scratch, args.evidence)
+        def deadline_stop(_sig, _frame):
+            raise RuntimeError("SETUP: case exceeded120s")
+        signal.signal(signal.SIGTERM, deadline_stop)
         start = time.monotonic()
         result = {"case": args.case, "status": "PASS"}
         try:
@@ -400,9 +403,19 @@ def main():
             cmd = [sys.executable, str(Path(__file__).resolve()), "--case", ident, "--scratch", str(scratch), "--evidence", str(evidence)]
             with (evidence / (ident + ".log")).open("w") as out:
                 try:
-                    subprocess.run(cmd, cwd=REPO, env=env, stdout=out, stderr=subprocess.STDOUT, timeout=120)
+                    child = subprocess.Popen(cmd, cwd=REPO, env=env, stdout=out, stderr=subprocess.STDOUT)
+                    child.wait(timeout=120)
                 except subprocess.TimeoutExpired:
-                    dump(evidence / ident / "result.json", {"case": ident, "status": "SETUP", "error": "case exceeded120s"})
+                    # Let the case's finally block stop its exact owned servers.
+                    child.terminate()
+                    try:
+                        child.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait()
+                    result_path = evidence / ident / "result.json"
+                    prior = json.loads(result_path.read_text()) if result_path.exists() else {}
+                    dump(result_path, {**prior, "case": ident, "status": "SETUP", "error": "case exceeded120s"})
             return json.loads((evidence / ident / "result.json").read_text())
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
             manifest["results"] = list(pool.map(run_case, args.only or [f"I{i}" for i in range(1, 6)]))
