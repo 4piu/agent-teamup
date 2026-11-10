@@ -26,7 +26,9 @@ export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSe
   }, [config]);
   const warn = usageWarnPercent(view.document?.entries);
   const lines = useMemo(() => usageLines(members, now(), warn), [members, warn, tick]);
-  const notices: Notice[] = lines.filter((line) => line.warn && !dismissals.current.isDismissed(line)).map((line) => ({
+  const at = now();
+  dismissals.current.settle(new Set(lines.filter((line) => line.warn).map((line) => line.key)));
+  const notices: Notice[] = lines.filter((line) => line.warn && !dismissals.current.isDismissed(line, at)).map((line) => ({
     key: `usage:${line.key}`, tone: "warning", title: line.noticeTitle, detail: line.noticeDetail, dismissLabel: "Dismiss usage warning",
     onDismiss: () => { dismissals.current.dismiss(line); setTick((value) => value + 1); }}));
   return {lines, notices};

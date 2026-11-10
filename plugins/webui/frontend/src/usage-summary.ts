@@ -64,7 +64,7 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
     const app = appName(shown), name = windowName(shown), percent = Math.round(shown.used_percent);
     const head = `${app} · ${name} ${percent}%`;
     const text = isFresh ? `${head}${shown.resets_at ? `, resets ${formatTime(shown.resets_at, {now})}` : ""}` : `${head} as of ${formatTime(shown.observed_at, {now})}`;
-    const warn = isFresh && shown.used_percent >= warnPercent;
+    const warn = isFresh && percent >= warnPercent;
     lines.push({window: shown, line: {key, text, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
       noticeTitle: `${app}'s ${name} limit is ${percent}% used.`,
       noticeDetail: shown.resets_at ? `It resets at ${formatTime(shown.resets_at, {now})}.` : undefined}});
@@ -74,11 +74,29 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
   return lines.map(({line}) => line);
 }
 
+/** A dismissal's reset time counts as the same window when a later reading is within this much of it (U-9). */
+export const sameWindowMilliseconds = 60_000;
+
 /**
- * U-9: a dismissed notice stays away until its group's `resets_at` changes. Memory of this tab only: no browser storage.
+ * U-9: a dismissal records the shown reading's reset time. A later reading is the same window while its reset is within 60 s of
+ * the recorded one and the recorded reset hasn't passed; a dismissal that recorded no reset holds until the group stops warning.
+ * Memory of this tab only: no browser storage.
  */
 export class UsageDismissals {
-  private readonly seen = new Map<string, string | null>();
-  dismiss(line: Pick<UsageLine, "key" | "resetsAt">): void { this.seen.set(line.key, line.resetsAt); }
-  isDismissed(line: Pick<UsageLine, "key" | "resetsAt">): boolean { return this.seen.has(line.key) && this.seen.get(line.key) === line.resetsAt; }
+  private readonly seen = new Map<string, number | null>();
+  dismiss(line: Pick<UsageLine, "key" | "resetsAt">): void {
+    const at = line.resetsAt === null ? NaN : Date.parse(line.resetsAt);
+    this.seen.set(line.key, Number.isFinite(at) ? at : null);
+  }
+  isDismissed(line: Pick<UsageLine, "key" | "resetsAt">, now: number): boolean {
+    if (!this.seen.has(line.key)) return false;
+    const recorded = this.seen.get(line.key);
+    if (recorded === null || recorded === undefined) return line.resetsAt === null || !Number.isFinite(Date.parse(line.resetsAt));
+    if (recorded <= now || line.resetsAt === null) return false;
+    return Math.abs(Date.parse(line.resetsAt) - recorded) <= sameWindowMilliseconds;
+  }
+  /** A no-reset dismissal ends when its group stops warning; `warning` holds the keys of the groups that warn now. */
+  settle(warning: ReadonlySet<string>): void {
+    for (const [key, recorded] of this.seen) if (recorded === null && !warning.has(key)) this.seen.delete(key);
+  }
 }

@@ -55,13 +55,33 @@ describe("the usage summary", () => {
     expect(line.noticeDetail).toMatch(/^It resets at /);
     expect(usageLines([member("a", [win({used_percent: 80, resets_at: null})])], NOW, 80)[0].noticeDetail).toBeUndefined();
   });
-  it("keeps a dismissal until the window's reset time changes", () => {
+  it("warns on the rounded value the line shows", () => {
+    const [line] = usageLines([member("a", [win({used_percent: 79.6})])], NOW, 80);
+    expect(line).toMatchObject({warn: true, percent: 80});
+    expect(line.text).toMatch(/^Claude · 5-hour 80%/);
+    expect(usageLines([member("a", [win({used_percent: 79.4})])], NOW, 80)[0].warn).toBe(false);
+  });
+  it("keeps a dismissal while the reset stays within 60 s of the dismissed one and has not passed", () => {
     const dismissals = new UsageDismissals();
-    const first = usageLines([member("a", [win({used_percent: 85})])], NOW, 80)[0];
-    dismissals.dismiss(first);
-    expect(dismissals.isDismissed(first)).toBe(true);
-    expect(dismissals.isDismissed(usageLines([member("a", [win({used_percent: 90})])], NOW, 80)[0])).toBe(true);
-    expect(dismissals.isDismissed(usageLines([member("a", [win({used_percent: 85, resets_at: ahead(300)})])], NOW, 80)[0])).toBe(false);
+    const at = (resets_at: string | null) => usageLines([member("a", [win({used_percent: 85, resets_at})])], NOW, 80)[0];
+    const base = Date.parse(ahead(120));
+    const iso = (ms: number) => new Date(ms).toISOString();
+    dismissals.dismiss(at(iso(base + 829)));
+    expect(dismissals.isDismissed(at(iso(base + 433)), NOW)).toBe(true);
+    expect(dismissals.isDismissed(at(iso(Math.floor(base / 1000) * 1000)), NOW)).toBe(true);
+    expect(dismissals.isDismissed(at(iso(base + 829 + 60_000)), NOW)).toBe(true);
+    expect(dismissals.isDismissed(at(iso(base + 829 - 60_000)), NOW)).toBe(true);
+    expect(dismissals.isDismissed(at(iso(base + 829 + 60_001)), NOW)).toBe(false);
+    expect(dismissals.isDismissed(at(iso(base + 829)), base + 1000)).toBe(false);
+  });
+  it("holds a dismissal without a reset until its group stops warning", () => {
+    const dismissals = new UsageDismissals();
+    const line = usageLines([member("a", [win({used_percent: 85, resets_at: null})])], NOW, 80)[0];
+    dismissals.dismiss(line);
+    dismissals.settle(new Set([line.key]));
+    expect(dismissals.isDismissed(line, NOW)).toBe(true);
+    dismissals.settle(new Set());
+    expect(dismissals.isDismissed(line, NOW)).toBe(false);
   });
   it("uses 80 when the setting can't be read, and the running value otherwise", () => {
     expect(usageWarnPercent(undefined)).toBe(80);
