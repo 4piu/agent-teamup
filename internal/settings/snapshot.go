@@ -114,6 +114,7 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 	defaults := Defaults()
 	return Settings{
 		LogMaxBytes: v.LogMaxBytes, LogKeep: v.LogKeep, BackupKeep: v.BackupKeep, AttachmentsWarnBytes: v.AttachmentsWarnBytes,
+		UsageWarnPercent: defaults.UsageWarnPercent,
 		EventRetentionMS: defaults.EventRetentionMS, MaxReplayEvents: defaults.MaxReplayEvents, IdempotencyTTLMS: defaults.IdempotencyTTLMS,
 		IdleTimeoutMS:          v.IdleTimeoutMS,
 		ConnectionTimeoutMS:    v.ConnectionTimeoutMS,

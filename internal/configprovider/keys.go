@@ -39,6 +39,7 @@ var specialKeys = []Key{
 }
 
 var settingMeanings = map[string]string{
+	"usage_warn_percent":        "Usage percent at which the page warns that an app's limit window is nearly used.",
 	"log_max_bytes":             "Largest size of one Teamup log file before it is rotated.",
 	"log_keep":                  "Rotated files kept for each Teamup log, besides the current one.",
 	"backup_keep":               "Backups kept in the default backup folder; older ones Teamup made there are removed.",

@@ -220,3 +220,31 @@ func TestSetreloadFilesEdited(t *testing.T) {
 	reload("refused")
 	check(true)
 }
+
+func TestUsageWarningRoomEntryAppliesLive(t *testing.T) {
+	fixture, _ := newConfigFixture(t)
+	read := func() ConfigDocument {
+		t.Helper()
+		response := fixture.api.request(http.MethodGet, "/v1/config", "", fixture.operator, nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("get: %d %s", response.Code, response.Body)
+		}
+		var document ConfigDocument
+		decodeResponse(t, response, &document)
+		return document
+	}
+	before := read()
+	response := fixture.api.request(http.MethodPut, "/v1/config/settings", `{"expected_revision":"`+before.Revision+`","values":{"usage_warn_percent":90}}`, fixture.operator, nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("put: %d %s", response.Code, response.Body)
+	}
+	for _, entry := range read().Entries {
+		if entry.Key == "usage_warn_percent" {
+			if fmt.Sprint(entry.Running) != "90" || fmt.Sprint(entry.Default) != "80" || entry.StartOnly {
+				t.Fatalf("entry: %+v", entry)
+			}
+			return
+		}
+	}
+	t.Fatal("missing usage warning setting")
+}
