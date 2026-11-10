@@ -1,5 +1,7 @@
 # Catalog baseline mapping
 
+Changelog: 2026-11-10 — AT-305 SCENESETTLE retakes one dark reference (phone-390 `room-reply-chain`) from the settled actual: the open reached the latest message, so R-2 has marked the channel read and MB-9 offers `Next unread channel: # global`; the old reference caught the page before that marking (about 30% of runs on main). Alice's ruling 2026-11-10; see the AT-305 section at the end.
+
 Changelog: 2026-11-07 — AT-303 PAGEPOLISH retakes 20 dark references (11 desktop-1440, 9 phone-390: 12 M-1, 6 M-3 with A-1, 2 emoji-picker) and removes the two `reaction-detail` keys (the dialog is gone); see the AT-303 section at the end.
 
 2026-11-07 — AT-298 READSCROLL retakes 44 dark references (30 desktop-1440, 14 phone-390) from the unchanged screenshot assertions at the composed head; see the AT-298 section at the end.
@@ -140,3 +142,8 @@ Reference: page head 977a262e on tester tip 0bc3fa58, container route. The catal
 | 6 keys, over the channel details panel: dialog-channel-details, dialog-archive-channel, dialog-delete-channel on desktop-1440 and phone-390 | **M-3 and A-1 in the panel, plus the M-1 background.** `Position in sidebar` with Move up and Move down is gone (M-3), so the fields above sit about 88 px higher. The attachment list gained `Search files` and the `1–1 of 1` Previous/Next pager (A-1). The message list behind the panel shows the M-1 offset as above. |
 | desktop-1440 and phone-390 / emoji-picker | **Picker redesign (E-1..E-6, layout sheet):** search field with a magnifier, one row of icon categories, Recent with Clear all, nine titled sections, an empty 48 px footer. At the retake no emoji is drawn as a replacement box (E-5, the colour method); the earlier retake had one hex-digit box in row 2. |
 
+## AT-305 SCENESETTLE: one retake
+
+| Dark key | Classification |
+|---|---|
+| phone-390 / room-reply-chain | **Page rules:** the open reached the latest message of # webui (probe: scroller bottom 0 px from the end, `msg_real_chain3` loaded), so R-2 marks the channel read with no dwell, and MB-9 offers `Next unread channel: # global` under the last message. The old reference was taken before that marking. Same pixel difference (13010) in every failing run on main and on the candidate; the retake is the settled actual of the unchanged screenshot assertion. |
