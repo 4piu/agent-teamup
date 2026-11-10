@@ -24,7 +24,7 @@ test('SCENESETTLE W-2: the first unread stays at the top of the view once the op
     const before = held;
     await page.reload();
     await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected');
-    await channel(page, c.name);
+    await expect(async () => { await channel(page, c.name); }).toPass({timeout: 15000});
     const article = page.locator(`[data-message-id="${c.unreadIDs[0]}"] article`);
     console.log(`run ${run}: opened; held reads so far ${held}`);
     await expect(article, `run ${run}: the first unread is in the window`).toBeVisible();
