@@ -236,6 +236,8 @@ for (const surface of surfaces) for (const theme of themes) {
     });
     await settleOpening(page);
     await surface.open(page);
+    // W-1: a scene that opens a channel itself takes its picture only after that opening has settled too.
+    await settleOpening(page);
     if (surface.id === "member-card-worker") {
       // L-15: this scene shows the same two usage windows through worker.limits.
       const profile = page.locator(".member-card, .member-sheet");
