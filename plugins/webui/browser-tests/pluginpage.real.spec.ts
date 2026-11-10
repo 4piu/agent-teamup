@@ -1,5 +1,5 @@
 import {expect, test} from "@playwright/test";
-import {writeFileSync} from "node:fs";
+import {readFileSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {PluginPageRoom, openPlugins, productRoot} from "./pluginpage-fixture";
 import type {ReleaseMode} from "./pluginpage-release-server";
@@ -57,4 +57,47 @@ test("A-3 protected project displays command-line note and refuses release insta
     expect(refused.status).toBe(409); expect(refused.body.error.code).toBe("project_protected");
     expect(room.release!.requests.length, "protected install downloads nothing").toBe(before);
   } finally {await room.coreCall("DELETE", "/v1/session", undefined, op);}
+});
+
+test("A-5 lost install answer: manual Retry reuses the request and selects once", async ({page}) => {
+  test.skip(test.info().project.name === "phone", "A-5 is a desktop real-server fault journey");
+  room.release!.mode = "available";
+  const requests: unknown[] = [];
+  let lost = false, firstResult: unknown;
+  const proxy = await room.protocolMismatchLauncher(false, async (incoming, outgoing, body) => {
+    if (incoming.method !== "POST" || incoming.url !== "/v1/plugin-releases:install") return false;
+    requests.push(JSON.parse(body));
+    if (lost) return false;
+    lost = true;
+    const actual = room.coreCall("POST", incoming.url, JSON.parse(body), undefined,
+      {Authorization: String(incoming.headers.authorization ?? "")});
+    let finished = false;
+    void actual.then(result => {firstResult = result; finished = true;});
+    await expect.poll(() => finished || room.release!.requests.some(r => r.path.endsWith(".tar.gz"))).toBe(true);
+    outgoing.destroy();
+    room.release!.resumeDownloads();
+    await actual; return true;
+  });
+  try {
+    const panel = await openPlugins(page, room, proxy.launchURL, proxy.output);
+    const manager = panel.locator(".plugin-row").filter({has: page.getByText("Managed agents", {exact: true})});
+    const before = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
+    room.release!.holdDownloads();
+    await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
+    const confirm = page.getByRole("dialog", {name: "Update Managed agents to 0.2.0?", exact: true});
+    await confirm.getByRole("button", {name: "Update", exact: true}).click();
+    const failure = panel.getByRole("alert").filter({hasText: "This change may have finished. Check the version shown before trying again."});
+    await expect(failure).toBeVisible();
+    await expect.poll(() => firstResult).toMatchObject({status: 200});
+    expect(requests).toHaveLength(1);
+    await failure.getByRole("button", {name: "Retry", exact: true}).click();
+    await expect.poll(() => requests.length).toBe(2);
+    expect(requests[1]).toEqual(requests[0]);
+    await expect(failure).toHaveCount(0);
+    const after = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
+    expect(after.plugins["teamup.session-manager"].version).toBe("0.2.0");
+    expect(after.plugin_revisions["teamup.session-manager"]).toBe(before.plugin_revisions["teamup.session-manager"] + 1);
+    writeFileSync(join(room.evidence, "lost-answer.json"), JSON.stringify({requests, firstResult,
+      before: before.plugin_revisions, after: after.plugin_revisions}, null, 2));
+  } finally {await proxy.close();}
 });

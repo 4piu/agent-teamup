@@ -31,8 +31,8 @@ export class PluginPageRoom extends W6RealRoom {
   override async cleanup(): Promise<void> {try {await super.cleanup();} finally {await this.release?.close();}}
 }
 export function required(name: string): string {const value = process.env[name]; if (!value) throw new Error(`${name} required`); return resolve(value);}
-export async function openPlugins(page: Page, room: PluginPageRoom, launchURL = room.launchURL) {
-  await pairFromTerminal(page, launchURL, () => room.browserOutput);
+export async function openPlugins(page: Page, room: PluginPageRoom, launchURL = room.launchURL, terminalOutput = () => room.browserOutput) {
+  await pairFromTerminal(page, launchURL, terminalOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
