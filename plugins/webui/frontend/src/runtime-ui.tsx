@@ -141,11 +141,13 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const client = plugin.component_kind === "client";
       const webui = plugin.plugin_id === "teamup.webui";
       const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
-      const newer = release && newerRelease(release.newest_version, plugin.pinned_version);
+      const newer = release && newerRelease(release.newest_version, plugin.observed_version);
       return <li key={plugin.plugin_id} className="plugin-row">
         <div><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
         <span className="plugin-state" data-on={plugin.enabled && plugin.runtime_state === "running"}>{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</span>
-        {plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
+        <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>
+        {runtime.clientNotes?.[plugin.plugin_id] && <p className="hint">{runtime.clientNotes[plugin.plugin_id]}</p>}
+        {plugin.enabled && !client && plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
         {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
         {newer && !releaseRead?.accepts_releases && <p className="hint">Updates for this project come from the command line.</p>}
         <div className="plugin-actions">
@@ -170,7 +172,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
     </Dialog>}
     {confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
       onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
-      {confirm.version ? confirm.plugin.plugin_id === "teamup.webui" ? <p>This page reloads after the update is installed.</p>
+      {confirm.version ? confirm.plugin.plugin_id === "teamup.webui" ? <p>The update is installed now. This page keeps the current version until you stop teamup webui in its terminal, start it again and reload this page.</p>
         : confirm.plugin.plugin_id === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
         : <p>{confirm.plugin.enabled ? "It restarts to apply the update." : "It stays off until you turn it on."}</p>
         : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept. Its settings are kept, so installing it again restores them." : "It is turned off and removed from this project. Its settings are kept, so installing it again restores them."}</p>}

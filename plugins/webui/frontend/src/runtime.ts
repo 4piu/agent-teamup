@@ -10,6 +10,7 @@ export interface PluginReleases { releases_state: "available" | "none" | "unreac
 interface ReleaseChange { path: string; body: string; pluginID: string; label: "Installing" | "Updating" | "Removing" }
 export const lostPluginAnswer = "This change may have finished. Check the version shown before trying again.";
 export interface RuntimeView {
+    clientNotes?: Record<string, string>;
     releases?: PluginReleases;
     releasesLoading?: boolean;
     releasePending?: ReleaseChange;
@@ -80,7 +81,10 @@ export class RuntimeController {
         let error: string | undefined, retry: ReleaseChange | undefined;
         try {
             const result = await this.transport.fetchJSON<{outcome?: string; start_failure?: string}>(change.path, {method: "POST", headers: {"Content-Type": "application/json"}, body: change.body});
-            if (result.outcome === "start_failed") error = result.start_failure;
+            if (result.outcome === "start_failed") error = `Installed, but it didn't start: ${result.start_failure}`;
+            const note = result.outcome === "updated_restart_in_terminal" ? "Update installed. Stop teamup webui in its terminal, start it again, then reload this page."
+                : result.outcome === "installed_run_in_terminal" ? "Installed. Start it with teamup webui in a terminal." : undefined;
+            if (note) this.patch({clientNotes: {...this.state.clientNotes, [change.pluginID]: note}});
         } catch (cause) {
             const arrived = cause instanceof TransportResponseLostError && cause.cause instanceof HTTPError ? cause.cause : cause;
             const message = arrived instanceof HTTPError ? (arrived.document as {error?: {message?: unknown}})?.error?.message : undefined;
