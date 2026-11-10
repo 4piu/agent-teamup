@@ -1,7 +1,7 @@
 import {useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
-import type {RuntimeView} from "./runtime";
+import type {RuntimeView, PluginRelease} from "./runtime";
 import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
@@ -79,6 +79,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
   useEffect(() => controller.subscribe(setRoom), [controller]);
   useEffect(() => allowed ? controller.runtime.retain(part === "diagnostics") : undefined, [controller, allowed, part]);
+  useEffect(() => { if (allowed && part === "plugins") void controller.runtime.refreshReleases(); }, [controller, allowed, part]);
   if (!snapshot || !allowed) return null;
   if (part === "plugins") return <>
     {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel="Dismiss error" />}
@@ -105,36 +106,92 @@ const pluginNames: Record<string, [string, string]> = {
  * and the actions that apply. Versions, manifests and services are in
  * Diagnostics.
  */
-function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
+export function newerRelease(release: string, pinned?: string): boolean {
+  const parse = (v: string) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
+  const next = parse(release), current = pinned && parse(pinned);
+  if (!next || !current) return false;
+  for (let i = 1; i <= 3; i++) {
+    const a = BigInt(next[i]), b = BigInt(current[i]);
+    if (a !== b) return a > b;
+  }
+  // The release list contains stable versions only.
+  return !next[4] && Boolean(current[4]);
+}
+
+export function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const [error, setError] = useState<string>();
   const [confirmOff, setConfirmOff] = useState<PluginStatus>();
+  const [confirm, setConfirm] = useState<{plugin: PluginStatus; version?: string}>();
   const act = (run: () => Promise<void>) => { setError(undefined); void run().catch((cause) => setError(describe(cause))); };
+  const busy = Boolean(runtime.releasePending);
+  const releaseRead = runtime.releases;
+  const available = releaseRead?.releases_state === "available";
+  const allBusy = busy || Object.keys(runtime.pluginPending).length > 0;
+  const confirmName = confirm && (pluginNames[confirm.plugin.plugin_id]?.[0] ?? confirm.plugin.plugin_id);
   return <section aria-labelledby="plugin-list-heading"><h3 id="plugin-list-heading">Plugins</h3>
-    {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}
+    {runtime.releasesLoading ? <p role="status">Checking for Teamup releases…</p>
+      : releaseRead?.releases_state === "none" ? <p role="status">No Teamup releases are available yet.</p>
+      : releaseRead?.releases_state === "unreachable" ? <p role="status">Couldn't check for Teamup releases. <Button variant="outline" disabled={busy} onClick={() => void controller.runtime.refreshReleases()}>Retry</Button></p> : null}
+    {(error || runtime.changeError) && <Alert tone="error" title={runtime.changeError ?? error!} onDismiss={() => {setError(undefined); controller.runtime.dismissChangeError();}} dismissLabel="Dismiss error" detail={runtime.releaseRetry && <Button variant="outline" disabled={allBusy} onClick={() => act(() => controller.runtime.retryReleaseChange())}>Retry</Button>} />}
     {runtime.plugins.length === 0 ? <p>{runtime.loading ? "Loading…" : "No plugins are installed."}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
       const [name, purpose] = pluginNames[plugin.plugin_id] ?? [plugin.plugin_id, ""];
       const pending = runtime.pluginPending[plugin.plugin_id];
+      const changing = runtime.releasePending?.pluginID === plugin.plugin_id ? runtime.releasePending.label : undefined;
+      const disabled = busy || Boolean(pending);
       const client = plugin.component_kind === "client";
-      const state = pluginStateText(plugin);
+      const webui = plugin.plugin_id === "teamup.webui";
+      const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
+      const newer = release && newerRelease(release.newest_version, plugin.pinned_version);
       return <li key={plugin.plugin_id} className="plugin-row">
         <div><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
-        <span className="plugin-state" data-on={plugin.enabled && plugin.runtime_state === "running"}>{pending ? `${pending}…` : state}</span>
+        <span className="plugin-state" data-on={plugin.enabled && plugin.runtime_state === "running"}>{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</span>
         {plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
         {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
-        {!client && <div className="plugin-actions">
-          {!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
-          {plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => setConfirmOff(plugin)}>Turn off</Button>}
-          {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
-        </div>}
+        {newer && !releaseRead?.accepts_releases && <p className="hint">Updates for this project come from the command line.</p>}
+        <div className="plugin-actions">
+          {!client && <>
+            {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
+            {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>Turn off</Button>}
+            {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
+          </>}
+          {newer && releaseRead?.accepts_releases && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
+          {!webui && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
+        </div>
       </li>;
     })}</ul>}
+    {available && releaseRead.accepts_releases && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
+      <h4>Available</h4><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
+    </>}
     {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
         : <p>It stops until you turn it on again. Room history is kept.</p>}
     </Dialog>}
+    {confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
+      onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
+      {confirm.version ? confirm.plugin.plugin_id === "teamup.webui" ? <p>This page reloads after the update is installed.</p>
+        : confirm.plugin.plugin_id === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
+        : <p>{confirm.plugin.enabled ? "It restarts to apply the update." : "It stays off until you turn it on."}</p>
+        : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept. Its settings are kept, so installing it again restores them." : "It is turned off and removed from this project. Its settings are kept, so installing it again restores them."}</p>}
+    </Dialog>}
   </section>;
+}
+
+function AvailablePlugin({release,pending,disabled,onInstall}: {release:PluginRelease;pending:boolean;disabled:boolean;onInstall:(version:string)=>void}) {
+  const [selected,setSelected] = useState(release.newest_version);
+  const version = release.versions.includes(selected) ? selected : release.newest_version;
+  const [name,purpose] = pluginNames[release.plugin_id] ?? [release.plugin_id, ""];
+  return <li className="plugin-row"><div><strong>{name}</strong><span className="hint"> {purpose}</span></div>{pending && <span className="plugin-state">Installing…</span>}
+    <div className="plugin-actions"><Select aria-label="Version" value={version} disabled={disabled} onChange={event => setSelected(event.target.value)}>{release.versions.map(v => <option key={v} value={v}>{v}</option>)}</Select><Button variant="outline" disabled={disabled} onClick={() => onInstall(version)}>Install</Button></div>
+  </li>;
+}
+
+function ManagerUpdateImpact({controller,membersAvailable}:{controller:RoomController;membersAvailable:boolean}) {
+  const [room,setRoom] = useState(() => controller.current());
+  useEffect(() => controller.subscribe(setRoom), [controller]);
+  const impact = restartImpact(membersAvailable && room.snapshot && room.live ? room.live.members : undefined);
+  return <ManagerImpactText impact={impact}/>;
 }
 
 export function pluginStateText(plugin:PluginStatus):string {
@@ -198,6 +255,11 @@ export function ManagerRestartButton({plugin,controller,disabled,label="Restart"
   const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
   const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
   return <>{error&&<Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
+    <ManagerImpactText impact={impact}/>
+  </Dialog>}</>;
+}
+
+function ManagerImpactText({impact}:{impact:RestartImpact}) { return <>
     <p>Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
     {!impact.loaded?<p>Couldn't check which agents are working</p>:impact.managed===0?<p>No managed agents.</p>:<>
       {impact.working.length>0&&<p><strong>Working now:</strong> {impact.working.join(", ")}</p>}
@@ -205,8 +267,7 @@ export function ManagerRestartButton({plugin,controller,disabled,label="Restart"
       {impact.idle>0&&<p><strong>Idle:</strong> {impact.idle}</p>}
       {impact.offline>0&&<p><strong>Not connected now:</strong> {impact.offline}. They have no running controller now; agents set to run may start after the restart.</p>}
     </>}
-  </Dialog>}</>;
-}
+  </>; }
 
 function adapterLabel(adapter: ManagedAdapter): string { return `${adapter.adapter_id}/${adapter.adapter_version}/${adapter.subject_namespace}`; }
 

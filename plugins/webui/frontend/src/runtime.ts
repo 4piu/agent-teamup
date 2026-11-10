@@ -1,11 +1,20 @@
 import type { PluginStatus } from "./types";
-import type { RoomTransport } from "./transport";
+import { HTTPError, TransportResponseLostError, type RoomTransport } from "./transport";
 import { failureText, OwnWording } from "./failure";
 export interface StorageDiagnostics {
     attachments_bytes: number;
     attachments_warn_bytes: number;
 }
+export interface PluginRelease { plugin_id: string; newest_version: string; versions: string[] }
+export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; accepts_releases: boolean; plugins: PluginRelease[] }
+interface ReleaseChange { path: string; body: string; pluginID: string; label: "Installing" | "Updating" | "Removing" }
+export const lostPluginAnswer = "This change may have finished. Check the version shown before trying again.";
 export interface RuntimeView {
+    releases?: PluginReleases;
+    releasesLoading?: boolean;
+    releasePending?: ReleaseChange;
+    releaseRetry?: ReleaseChange;
+    changeError?: string;
     open: boolean;
     loading: boolean;
     loaded: boolean;
@@ -21,6 +30,7 @@ export class RuntimeController {
     private listeners = new Set<(state: RuntimeView) => void>();
     private generation = 0;
     private request = 0;
+    private releaseRequest = 0;
     private holders = 0;
     private storageHolders = 0;
     private stopped = false;
@@ -44,6 +54,43 @@ export class RuntimeController {
             if (storage) this.storageHolders--;
             if (--this.holders === 0) this.close();
         };
+    }
+    dismissChangeError() { this.patch({changeError: undefined}); }
+    async refreshReleases() {
+        if (!this.state.open || this.stopped) return;
+        const generation = this.generation, request = ++this.releaseRequest;
+        this.patch({releases: undefined, releasesLoading: true});
+        let releases: PluginReleases;
+        try { releases = await this.transport.fetchJSON<PluginReleases>("/api/v1/plugin-releases"); }
+        catch { releases = {releases_state: "unreachable", accepts_releases: false, plugins: []}; }
+        if (generation === this.generation && request === this.releaseRequest && !this.stopped)
+            this.patch({releases, releasesLoading: false});
+    }
+    async installRelease(pluginID: string, version: string) {
+        return this.releaseChange({path: "/api/v1/plugin-releases:install", body: JSON.stringify({plugin_id: pluginID, version, idempotency_key: crypto.randomUUID()}), pluginID,
+            label: this.state.plugins.some(p => p.plugin_id === pluginID) ? "Updating" : "Installing"});
+    }
+    async removePlugin(plugin: PluginStatus) {
+        return this.releaseChange({path: `/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}:remove`, body: JSON.stringify({idempotency_key: crypto.randomUUID()}), pluginID: plugin.plugin_id, label: "Removing"});
+    }
+    async retryReleaseChange() { if (this.state.releaseRetry) await this.releaseChange(this.state.releaseRetry); }
+    private async releaseChange(change: ReleaseChange) {
+        if (this.state.releasePending || Object.keys(this.state.pluginPending).length) return;
+        this.patch({releasePending: change, releaseRetry: undefined, changeError: undefined});
+        let error: string | undefined, retry: ReleaseChange | undefined;
+        try {
+            const result = await this.transport.fetchJSON<{outcome?: string; start_failure?: string}>(change.path, {method: "POST", headers: {"Content-Type": "application/json"}, body: change.body});
+            if (result.outcome === "start_failed") error = result.start_failure;
+        } catch (cause) {
+            const arrived = cause instanceof TransportResponseLostError && cause.cause instanceof HTTPError ? cause.cause : cause;
+            const message = arrived instanceof HTTPError ? (arrived.document as {error?: {message?: unknown}})?.error?.message : undefined;
+            if (typeof message === "string") error = message;
+            else if (cause instanceof TransportResponseLostError) { error = lostPluginAnswer; retry = change; }
+            else error = failureText(cause);
+        } finally {
+            await this.refresh();
+            this.patch({releasePending: undefined, releaseRetry: retry, changeError: error});
+        }
     }
     dismissError() { this.patch({error: undefined}); }
     async refresh() {
@@ -78,7 +125,7 @@ export class RuntimeController {
     async pluginEnable(plugin: PluginStatus): Promise<void> {
         if (plugin.component_kind === "client")
             throw new OwnWording("Client plugins are registered and launched manually; project enablement does not apply.");
-        if (this.state.pluginPending[plugin.plugin_id])
+        if (this.state.releasePending || this.state.pluginPending[plugin.plugin_id])
             throw new OwnWording("Another plugin action is in progress.");
         this.patch({ pluginPending: { ...this.state.pluginPending, [plugin.plugin_id]: "enable" } });
         try {
@@ -92,7 +139,7 @@ export class RuntimeController {
     async pluginAction(pluginID: string, action: "disable" | "stop" | "restart"): Promise<void> {
         if (this.state.plugins.find((plugin) => plugin.plugin_id === pluginID)?.component_kind === "client")
             throw new OwnWording("Client plugins have no managed runtime actions.");
-        if (this.state.pluginPending[pluginID])
+        if (this.state.releasePending || this.state.pluginPending[pluginID])
             throw new OwnWording("Another plugin action is in progress.");
         this.patch({ pluginPending: { ...this.state.pluginPending, [pluginID]: action } });
         try {

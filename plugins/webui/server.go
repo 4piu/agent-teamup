@@ -1043,6 +1043,8 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
 		case "messages":
 			return false, len(segments) == 1 || len(segments) == 2 || messageReactionsRoute(segments)
+		case "plugin-releases":
+			return false, len(segments) == 1
 		case "plugins", "attachments":
 			return false, len(segments) == 1 || len(segments) == 2
 		}
@@ -1063,7 +1065,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")
 	}
 	if method == http.MethodPost {
-		if route == "/v1/config:reload" {
+		if route == "/v1/config:reload" || route == "/v1/plugin-releases:install" {
 			return false, true
 		}
 		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "session:use" || segments[0] == "workers") {
@@ -1092,7 +1094,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			case "channels":
 				return false, action == "archive" || action == "delete"
 			case "plugins":
-				return false, action == "disable" || action == "run" || action == "stop" || action == "restart"
+				return false, action == "disable" || action == "run" || action == "remove" || action == "stop" || action == "restart"
 			}
 		}
 	}

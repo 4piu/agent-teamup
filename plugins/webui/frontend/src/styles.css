@@ -849,3 +849,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 /* A failed open's Retry beside the control used: above a list row's stretched primary target, and free to wrap (JUMPTO B-3). */
 .open-failure-retry { position: relative; z-index: var(--z-base); }
 .attachment-list-row .ui-list-footer { white-space: normal; overflow: visible; }
+
+/* Plugin release actions wrap with the existing plugin actions on phones. */
+.plugin-actions .ui-select { width: max-content; }
+@media (max-width: 640px) { .plugin-actions .ui-button, .plugin-actions .ui-select { min-height: 44px; } }
