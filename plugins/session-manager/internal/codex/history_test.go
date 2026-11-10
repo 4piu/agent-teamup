@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,7 +34,7 @@ func (transport *historyTransport) ReadMessage() ([]byte, error) {
 	}
 }
 
-func (transport *historyTransport) WriteMessage(message []byte) error {
+func (transport *historyTransport) WriteMessage(_ context.Context, message []byte) error {
 	var request struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`

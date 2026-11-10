@@ -35,7 +35,7 @@ func (p *usageTransport) ReadMessage() ([]byte, error) {
 		return nil, io.EOF
 	}
 }
-func (p *usageTransport) WriteMessage(b []byte) error {
+func (p *usageTransport) WriteMessage(ctx context.Context, b []byte) error {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(b, &m); err != nil {
 		return err
@@ -43,6 +43,8 @@ func (p *usageTransport) WriteMessage(b []byte) error {
 	select {
 	case p.sent <- m:
 		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-p.closed:
 		return io.EOF
 	}

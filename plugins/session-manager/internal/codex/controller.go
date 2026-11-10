@@ -64,7 +64,8 @@ type Controller struct {
 	usagePoll            *usagepoll.Poller
 	cmd                  *exec.Cmd
 	transport            messageTransport
-	writeMu              sync.Mutex
+	writeSlot            chan struct{}
+	writeSlotSet         sync.Once
 	mu                   sync.Mutex
 	nextID               int64
 	pending              map[string]chan pendingResponse
@@ -214,7 +215,7 @@ func (c *Controller) initialize(ctx context.Context) error {
 	if initialized.UserAgent == "" || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
 		return &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
 	}
-	if err := c.write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
+	if err := c.write(ctx, map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
 		return err
 	}
 	if c.usage != nil {
@@ -593,9 +594,13 @@ func (c *Controller) call(ctx context.Context, method string, params any, target
 	}
 	c.pending[key] = responseChannel
 	c.mu.Unlock()
-	if err := c.write(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+	if err := c.write(ctx, map[string]any{"id": id, "method": method, "params": params}); err != nil {
 		c.removePending(key)
-		return &ControllerError{Kind: ErrorTransport, Method: method, Message: "request write failed", OutcomeUnknown: effect, Cause: err}
+		kind := ErrorTransport
+		if ctx.Err() != nil {
+			kind = ErrorTimeout
+		}
+		return &ControllerError{Kind: kind, Method: method, Message: "request write failed", OutcomeUnknown: effect, Cause: err}
 	}
 	select {
 	case received := <-responseChannel:
@@ -629,17 +634,30 @@ func (c *Controller) reserve() int64 {
 	return id
 }
 func (c *Controller) removePending(key string) { c.mu.Lock(); delete(c.pending, key); c.mu.Unlock() }
-func (c *Controller) write(value any) error {
+func (c *Controller) writerSlot() chan struct{} {
+	c.writeSlotSet.Do(func() { c.writeSlot = make(chan struct{}, 1) })
+	return c.writeSlot
+}
+
+func (c *Controller) write(ctx context.Context, value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	slot := c.writerSlot()
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-slot }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.transport == nil {
 		return errors.New("App Server transport is unavailable")
 	}
-	return c.transport.WriteMessage(data)
+	return c.transport.WriteMessage(ctx, data)
 }
 
 func (c *Controller) readLoop() {

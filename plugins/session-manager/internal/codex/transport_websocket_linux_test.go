@@ -5,6 +5,7 @@ package codex
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -29,7 +30,7 @@ func TestUnixWebSocketTransportRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer transport.Close()
-	if err = transport.WriteMessage([]byte(`{"id":1,"method":"initialize"}`)); err != nil {
+	if err = transport.WriteMessage(context.Background(), []byte(`{"id":1,"method":"initialize"}`)); err != nil {
 		t.Fatal(err)
 	}
 	response, err := transport.ReadMessage()
@@ -85,7 +86,7 @@ func TestUnixWebSocketTransportPreservesLargeNativeInputAndHistory(t *testing.T)
 		t.Fatal(err)
 	}
 	defer transport.Close()
-	if err := transport.WriteMessage(payload); err != nil {
+	if err := transport.WriteMessage(context.Background(), payload); err != nil {
 		t.Fatal(err)
 	}
 	response, err := transport.ReadMessage()
@@ -278,7 +279,7 @@ func listenTestUnixSocket(t *testing.T, directory string) (net.Listener, string)
 
 func TestWebSocketTransportWriteValidation(t *testing.T) {
 	transport := &websocketTransport{}
-	if err := transport.WriteMessage([]byte(`{}`)); err == nil {
+	if err := transport.WriteMessage(context.Background(), []byte(`{}`)); err == nil {
 		t.Fatal("write without connection was accepted")
 	}
 	if _, err := transport.ReadMessage(); err == nil {
@@ -292,5 +293,112 @@ func TestWebSocketTransportWriteValidation(t *testing.T) {
 	}
 	if _, err := dialUnixWebSocket(context.Background(), strings.Repeat("/x", maximumUnixSocketPath), time.Second); err == nil {
 		t.Fatal("long endpoint was accepted")
+	}
+}
+
+func TestUsageWriteBoundWebSocketBackpressure(t *testing.T) {
+	release := make(chan struct{})
+	result := make(chan error, 1)
+	server := newWebSocketTestServer(t, func(c *websocket.Conn) {
+		<-release
+		c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		_, _, err := c.ReadMessage()
+		result <- err
+	})
+	transport, err := dialUnixWebSocket(testContext(t), server.socketPath, time.Second)
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	defer transport.Close()
+	payload := bytes.Repeat([]byte("x"), 8<<20)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	returned := make(chan error, 1)
+	go func() { returned <- transport.WriteMessage(ctx, payload) }()
+	select {
+	case err := <-returned:
+		if err == nil {
+			close(release)
+			t.Fatal("stalled peer accepted entire frame")
+		}
+	case <-time.After(2 * time.Second):
+		transport.Close()
+		close(release)
+		<-returned
+		t.Fatal("WebSocket native write exceeded context")
+	}
+	// Releasing peer backpressure after the call returns cannot complete an
+	// abandoned frame. The connection wasn't closed to interrupt the write.
+	close(release)
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("timed-out frame completed after return")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("peer read did not finish")
+	}
+}
+
+func TestUsageWriteBoundWebSocketCancellation(t *testing.T) {
+	local, peer := net.Pipe()
+	defer local.Close()
+	defer peer.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	writer := &contextWriteConn{Conn: local, ctx: ctx}
+	returned := make(chan error, 1)
+	go func() { _, err := writer.Write([]byte("request")); returned <- err }()
+	// Accepting only one byte leaves the physical socket write blocked.
+	if n, err := peer.Read(make([]byte, 1)); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	cancel()
+	select {
+	case err := <-returned:
+		if err == nil {
+			t.Fatal("cancelled write succeeded")
+		}
+	case <-time.After(time.Second):
+		local.Close()
+		<-returned
+		t.Fatal("socket cancellation stuck")
+	}
+	// A later context-free write is not poisoned by a late deadline callback.
+	writer.setContext(context.Background())
+	go func() { _, err := writer.Write([]byte("next")); returned <- err }()
+	peer.SetReadDeadline(time.Now().Add(time.Second))
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(peer, got); err != nil || string(got) != "next" {
+		t.Fatal(string(got), err)
+	}
+	if err := <-returned; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUsageWriteBoundWebSocketKeepsEarlierFrameDeadline(t *testing.T) {
+	local, peer := net.Pipe()
+	defer local.Close()
+	defer peer.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	writer := &contextWriteConn{Conn: local, ctx: ctx}
+	writer.SetWriteDeadline(time.Now().Add(10 * time.Millisecond))
+	returned := make(chan error, 1)
+	go func() { _, err := writer.Write([]byte("control")); returned <- err }()
+	select {
+	case err := <-returned:
+		if err == nil {
+			t.Fatal("blocked control frame succeeded")
+		}
+	case <-time.After(time.Second):
+		local.Close()
+		<-returned
+		t.Fatal("usage extended control frame deadline")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("outer usage deadline expired")
 	}
 }

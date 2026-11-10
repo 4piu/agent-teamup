@@ -39,7 +39,7 @@ func (transport *notificationTransport) ReadMessage() ([]byte, error) {
 	}
 }
 
-func (transport *notificationTransport) WriteMessage(message []byte) error {
+func (transport *notificationTransport) WriteMessage(_ context.Context, message []byte) error {
 	var request struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`

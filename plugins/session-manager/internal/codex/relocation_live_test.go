@@ -73,7 +73,7 @@ func TestLiveNativeResumeAfterWorkspaceMove(t *testing.T) {
 			_ = cmd.Wait()
 			t.Fatal(err)
 		}
-		if err := controller.write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
+		if err := controller.write(ctx, map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
 		return controller, func() {

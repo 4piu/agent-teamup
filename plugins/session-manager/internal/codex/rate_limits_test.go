@@ -29,7 +29,7 @@ func (t *readTransport) ReadMessage() ([]byte, error) {
 		return nil, io.EOF
 	}
 }
-func (t *readTransport) WriteMessage(message []byte) error {
+func (t *readTransport) WriteMessage(_ context.Context, message []byte) error {
 	var request struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`

@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -26,7 +27,7 @@ func TestLineTransportPreservesMessageBoundaries(t *testing.T) {
 	if _, err = transport.ReadMessage(); !errors.Is(err, io.EOF) {
 		t.Fatalf("terminal read=%v", err)
 	}
-	if err = transport.WriteMessage([]byte(`{"id":2,"result":{}}`)); err != nil {
+	if err = transport.WriteMessage(context.Background(), []byte(`{"id":2,"result":{}}`)); err != nil {
 		t.Fatal(err)
 	}
 	if output.String() != "{\"id\":2,\"result\":{}}\n" {
@@ -40,10 +41,10 @@ func TestLineTransportCompleteNativeContentAndEmptyWrite(t *testing.T) {
 	if received, err := transport.ReadMessage(); err != nil || string(received) != large {
 		t.Fatalf("complete native observation was rejected or truncated: %v", err)
 	}
-	if err := transport.WriteMessage(nil); err == nil {
+	if err := transport.WriteMessage(context.Background(), nil); err == nil {
 		t.Fatal("empty output was accepted")
 	}
-	if err := transport.WriteMessage(bytes.Repeat([]byte{'x'}, (1<<20)+1)); err != nil {
+	if err := transport.WriteMessage(context.Background(), bytes.Repeat([]byte{'x'}, (1<<20)+1)); err != nil {
 		t.Fatalf("complete native input was rejected by an unproved outgoing cap: %v", err)
 	}
 }
