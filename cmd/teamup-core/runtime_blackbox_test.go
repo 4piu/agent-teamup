@@ -236,7 +236,12 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	device, inode, err := localruntime.RootFileIdentity(selected.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	staleDescriptor := localruntime.Descriptor{
+		ProjectRoot: selected.Root, ProjectRootDevice: device, ProjectRootInode: inode,
 		FormatVersion:     localruntime.DescriptorFormatVersion,
 		ProtocolVersion:   localruntime.ProtocolVersion,
 		ProjectID:         selected.Binding.ProjectID,
