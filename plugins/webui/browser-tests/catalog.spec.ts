@@ -195,13 +195,13 @@ const settleScroll = (page: Page) => page.evaluate(() => new Promise<void>((reso
 
 /** SCENESETTLE W-1: waits until the page has placed the channel on open (the scroller's height and position unchanged for 300 ms, 5 s limit), so a scene's own scroll cannot race the opening. Fails with the last height and position. */
 const settleOpening = async (page: Page) => {
-  const read = () => page.evaluate(() => { const s = document.querySelector("#message-scroller"); return s && s.querySelector("li[data-message-id]") ? [s.scrollHeight, Math.round(s.scrollTop)] : null; });
+  const read = () => page.evaluate(() => { const s = document.querySelector("#message-scroller"); return s && s.querySelector("li[data-message-id]") ? [s.scrollHeight, s.clientHeight, Math.round(s.scrollTop)] : null; });
   const key = (v: number[] | null) => JSON.stringify(v);
   const start = Date.now();
   let last = await read(), since = Date.now();
   // Until the channel's first row is in the scroller the opening has not begun, so there is nothing to call settled.
   while (last === null || Date.now() - since < 300) {
-    if (Date.now() - start > 5000) throw new Error(`the opening did not settle within 5 s; scroller height and position: ${key(last)}`);
+    if (Date.now() - start > 5000) throw new Error(`the opening did not settle within 5 s; scroller height, visible height and position: ${key(last)}`);
     await page.waitForTimeout(50);
     const now = await read();
     if (key(now) !== key(last)) { last = now; since = Date.now(); }

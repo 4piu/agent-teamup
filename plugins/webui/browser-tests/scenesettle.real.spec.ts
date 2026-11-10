@@ -41,7 +41,7 @@ for (const arm of ['history', 'summary'] as const) {
         while (Date.now() - since < 300) {
           if (Date.now() - started > 5000) throw new Error(`run ${run}: the opening did not settle within 5 s; scroller ${last}`);
           await page.waitForTimeout(50);
-          const now = JSON.stringify(await pane(page).evaluate(element => [element.scrollHeight, Math.round(element.scrollTop)]));
+          const now = JSON.stringify(await pane(page).evaluate(element => [element.scrollHeight, element.clientHeight, Math.round(element.scrollTop)]));
           if (now !== last) { last = now; since = Date.now(); }
         }
         const article = page.locator(`[data-message-id="${c.unreadIDs[0]}"] article`);
