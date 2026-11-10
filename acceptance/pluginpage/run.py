@@ -92,7 +92,10 @@ try:
         "-v", f"{scratch}:/s", "-v", f"{logs}:/e", "-w", "/w/plugins/webui"]
     for key, value in runtime_env.items(): command.extend(["-e", f"{key}={value}"])
     command.extend([image, "sh", "-c", 'readlink /proc/self/ns/net > /e/container-network-namespace; exec "$@"', "pluginpage-isolation",
-        "bwrap", "--unshare-user", "--unshare-net", "--ro-bind", "/", "/", "--bind", "/s", "/s", "--bind", "/e", "/e", "--dev", "/dev", "--tmpfs", "/tmp", "--die-with-parent",
+        "bwrap", "--unshare-user", "--unshare-net", "--tmpfs", "/", "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", "--ro-bind", "/proc", "/proc",
+        "--ro-bind", "/w", "/w", "--ro-bind", "/ms-playwright", "/ms-playwright", "--ro-bind", "/opt", "/opt",
+        "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+        "--bind", "/s", "/s", "--bind", "/e", "/e", "--dev", "/dev", "--tmpfs", "/tmp", "--remount-ro", "/", "--die-with-parent",
         "node", "node_modules/@playwright/test/cli.js", "test", "--config", "browser-tests/playwright.pluginpage.config.ts", *sys.argv[1:]])
     manifest["command"] = command
     with (logs / "test.log").open("w") as out:
