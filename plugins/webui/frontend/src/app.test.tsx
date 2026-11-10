@@ -15,7 +15,8 @@ const TestApp = ({controller}: {controller: RoomController}) => <BrowserStorageP
 
 // Member rows read the room worker/host owner in addition to the room itself.
 const workerView: WorkerView={hosts:[],hostsLoaded:true,commands:{},latest:{},openCommands:[],results:{},commandHints:{}};
-const rowStubs = {workers:{current:()=>workerView,subscribe:()=>()=>undefined}};
+const configView={problems:[],reloadVersion:0};
+const rowStubs = {workers:{current:()=>workerView,subscribe:()=>()=>undefined},configSettings:{current:()=>configView,subscribe:()=>()=>undefined,load:async()=>undefined}};
 
 describe("room shell", () => {
   it("IBF R-49 keeps one Retry for each uncertain send and uses the channel prefix",()=>{

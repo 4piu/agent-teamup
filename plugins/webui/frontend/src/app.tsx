@@ -47,6 +47,7 @@ import "./accent-presets.css";
 import "./styles.css";
 import {Badge, Button, Input, Menu, NoticeStack, OverflowActions, OverflowActionsView, Popover, Sheet, Textarea, Time, TruncatedText, useHoverNone, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
+import {UsageBlock, useUsageSummary} from "./usage-ui";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
 import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
@@ -309,7 +310,8 @@ export function App({controller, browserAccess}: AppProps) {
   // A terminal refusal (W-6) is the only notice: nothing else is asked of the room until the page is reloaded.
   const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText[room.blocked],
     action: {label: "Reload", onClick: () => {if(room.blocked === "replaced") browserAccess?.forgetTabID();window.location.reload();}}}] : [];
-  const notices: StackNotice[] = room.blocked ? blockedNotice : [...connectionNotice, ...backgroundNotices(room, controller)];
+  const usage = useUsageSummary(members, controller.configSettings);
+  const notices: StackNotice[] = room.blocked ? blockedNotice : [...connectionNotice, ...backgroundNotices(room, controller), ...usage.notices];
   const checkUnreadBoundary = () => {
     const entry = controller.current().unreadEntry;
     const scroller = scroll.scrollerRef.current;
@@ -918,6 +920,7 @@ export function App({controller, browserAccess}: AppProps) {
 	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
 	    {permissions?.managerOperations && <Menu trigger={<IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" />} items={[{id:"create",label:"Create agent"},{id:"add_existing",label:"Add existing conversation"}]} onSelect={id => setAddAgentOpen(id as "create" | "add_existing")} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
+      <UsageBlock lines={usage.lines} />
       <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) =>
         <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
           reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} onRemove={removal.open} />)}</ul>

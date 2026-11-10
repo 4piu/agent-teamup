@@ -1,0 +1,6 @@
+.usage-block { margin: 0 0 var(--space-4); }
+.usage-block h3 { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+.usage-block ul { display: grid; gap: var(--space-1); margin: 0; }
+.usage-block li { font-size: var(--text-xs); overflow-wrap: anywhere; }
+.usage-block li[data-warn] { color: var(--notice-warning-ink); font-weight: 600; }
+.usage-block li[data-historical] { color: var(--muted-foreground); }

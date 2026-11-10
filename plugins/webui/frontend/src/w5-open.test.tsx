@@ -29,6 +29,7 @@ function mount(message: (id: string) => Promise<Message | undefined>) {
   const selectChannel = vi.fn(async (id: string) => { state.selectedChannelID = id; });
   const controller = {current: () => state, subscribe: () => () => {},
     sidebarOrder: {current: () => ({revision: 1, channels: [], members: []}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => {}},
+    configSettings: {current: () => ({problems: [], reloadVersion: 0}), subscribe: () => () => {}, load: async () => undefined},
     workers: {current: () => ({hosts: [], hostsLoaded: true, commands: {}, latest: {}, openCommands: [], results: {}, commandHints: {}}), subscribe: () => () => {}},
     message: vi.fn(message), selectChannel, clearUnreadEntry: vi.fn(), loadThrough: vi.fn(async () => false),
     // The read-around reads the message first and enters its channel only when it exists.
