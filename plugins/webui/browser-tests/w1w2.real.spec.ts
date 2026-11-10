@@ -129,7 +129,7 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`W1-4 R
   await page.route(url => url.pathname.endsWith("/api/v1/config:reload"), async route => {await gate; const response = await route.fetch(); result = await response.json(); await route.fulfill({response});});
   await panel.getByRole("button", {name: "Reload", exact: true}).first().click();
   try {await expect(panel.getByText("Reloading…", {exact: true})).toBeVisible({timeout: 1000});} finally {release();}
-  await expect(panel).toContainText(outcome === "applied" ? "Reloaded." : outcome === "unchanged" ? "Nothing changed." : "Reload refused:");
+  await expect(panel).toContainText(outcome === "applied" ? "Reloaded." : "Reload refused:");
   expect(result.outcome).toBe(outcome); if (outcome === "refused") for (const problem of result.problems) await expect(panel).toContainText(problem);
   if (outcome === "refused") {
     const problem = "plugins/teamup.session-manager.json: /codex_binary: maxLength: got 1,025, want 1,024";

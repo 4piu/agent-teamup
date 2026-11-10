@@ -63,7 +63,7 @@ test("P-4 R-3 Reload results stay in Settings header across every tab for ten se
   const reload=header.getByRole("button",{name:"Reload",exact:true});
   if(outcome==="unchanged"){await expect(reload).toBeDisabled();continue;}
   await refreshSettingsFromTabActivation(page);await expect(reload).toBeEnabled();
-  const result=outcome==="unchanged"?"Nothing changed.":outcome==="applied"?"Reloaded.":"Reload refused:";
+  const result=outcome==="applied"?"Reloaded.":"Reload refused:";
   const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/config:reload")&&r.request().method()==="POST");await header.getByRole("button",{name:"Reload",exact:true}).click();
   expect((await(await response).json()).outcome,"setup: real Reload outcome").toBe(outcome);await expect(panel).toContainText(result);const start=Date.now();
   for(const tab of await panel.getByRole("tab").all()){await tab.click();await capture(page,`P-4-${outcome}-${await tab.innerText()}`);expect.soft(await header.innerText(),`P-4 ${outcome}: header result on ${await tab.innerText()}`).toContain(result);}
