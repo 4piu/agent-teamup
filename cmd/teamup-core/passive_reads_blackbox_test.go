@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,6 +25,7 @@ func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
 	harness.mustRun(t, project, "config", "set", "on_demand", "true")
 	harness.mustRun(t, project, "server", "ensure")
 	harness.mustRun(t, project, "server", "down")
+	starts := serverStarts(t, project)
 
 	watch := harness.command(project, nil, "chat", "watch")
 	var stdout, stderr bytes.Buffer
@@ -49,6 +52,9 @@ func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
 	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
 		t.Fatalf("chat watch started the server: state=%s", state)
 	}
+	if got := serverStarts(t, project); got != starts {
+		t.Fatalf("chat watch started the server (start count changed): %d -> %d", starts, got)
+	}
 	if err := watch.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +69,9 @@ func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
 	}
 	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
 		t.Fatalf("server state after the watch ended: %s", state)
+	}
+	if got := serverStarts(t, project); got != starts {
+		t.Fatalf("the watch's end or retries started the server (start count changed): %d -> %d", starts, got)
 	}
 }
 
@@ -79,6 +88,7 @@ func TestPassiveReadPollingDoesNotKeepServerUp(t *testing.T) {
 	harness.deferDown(t, project)
 	harness.mustRun(t, project, "config", "set", "on_demand", "true")
 	harness.mustRun(t, project, "server", "ensure")
+	starts := serverStarts(t, project)
 
 	// Poll for ~2s, ten times the idle time. The server may stop during the
 	// poll (that is the point); a read then reports "not running", which is
@@ -86,8 +96,11 @@ func TestPassiveReadPollingDoesNotKeepServerUp(t *testing.T) {
 	stoppedAt := time.Duration(-1)
 	begin := time.Now()
 	for time.Since(begin) < 2*time.Second {
-		_, err := harness.run(project, nil, "chat", "members")
+		output, err := harness.run(project, nil, "chat", "members")
 		if err != nil {
+			if !strings.Contains(output, "the project server is not running") {
+				t.Fatalf("a read failed for a reason other than the server being stopped: %v\n%s", err, output)
+			}
 			if stoppedAt < 0 {
 				stoppedAt = time.Since(begin)
 			}
@@ -99,7 +112,22 @@ func TestPassiveReadPollingDoesNotKeepServerUp(t *testing.T) {
 	if stoppedAt < 0 {
 		t.Fatal("polling passive reads through the idle expiry kept the server running")
 	}
+	if got := serverStarts(t, project); got != starts {
+		t.Fatalf("a read restarted the server (start count changed): %d -> %d", starts, got)
+	}
 	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
 		t.Fatalf("server did not stop after its idle time: state=%s", state)
 	}
+}
+
+// serverStarts counts the "starting at" lines in logs/server.log, one per
+// server start (the log is appended to). An unchanged count proves no start
+// happened, even one the idle timeout has already undone.
+func serverStarts(t *testing.T, project string) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(project, ".teamup", "logs", "server.log"))
+	if err != nil {
+		t.Fatalf("read server.log: %v", err)
+	}
+	return strings.Count(string(data), " starting at ")
 }
