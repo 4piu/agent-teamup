@@ -86,10 +86,16 @@ export class RuntimeController {
                 : result.outcome === "installed_run_in_terminal" ? "Installed. Start it with teamup webui in a terminal." : undefined;
             if (note) this.patch({clientNotes: {...this.state.clientNotes, [change.pluginID]: note}});
         } catch (cause) {
-            const arrived = cause instanceof TransportResponseLostError && cause.cause instanceof HTTPError ? cause.cause : cause;
-            const message = arrived instanceof HTTPError ? (arrived.document as {error?: {message?: unknown}})?.error?.message : undefined;
-            if (typeof message === "string") error = message;
-            else if (cause instanceof TransportResponseLostError) { error = lostPluginAnswer; retry = change; }
+            const lost = cause instanceof TransportResponseLostError;
+            const arrived = lost && cause.cause instanceof HTTPError ? cause.cause : cause;
+            const body = arrived instanceof HTTPError ? (arrived.document as {error?: {code?: string; message?: unknown}})?.error : undefined;
+            // Only declared room failures prove an answer arrived. A proxy's
+            // upstream failure leaves admission unknown and needs exact Retry.
+            const declared = change.path === "/api/v1/plugin-releases:install"
+                ? ["release_unreachable", "release_download_failed", "release_checksum_mismatch"].includes(body?.code ?? "")
+                : body?.code === "plugin_stop_failed";
+            if (typeof body?.message === "string" && (!lost || declared)) error = body.message;
+            else if (lost) { error = lostPluginAnswer; retry = change; }
             else error = failureText(cause);
         } finally {
             await this.refresh();

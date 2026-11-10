@@ -145,12 +145,12 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       return <li key={plugin.plugin_id} className="plugin-row">
         <div><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
         <span className="plugin-state" data-on={plugin.enabled && plugin.runtime_state === "running"}>{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</span>
-        <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>
+        {plugin.observed_version && <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>}
         {runtime.clientNotes?.[plugin.plugin_id] && <p className="hint">{runtime.clientNotes[plugin.plugin_id]}</p>}
         {plugin.enabled && !client && plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
         {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
         {newer && !releaseRead?.accepts_releases && <p className="hint">Updates for this project come from the command line.</p>}
-        <div className="plugin-actions">
+        {(!client || (newer && releaseRead?.accepts_releases) || !webui) && <div className="plugin-actions">
           {!client && <>
             {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
             {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>Turn off</Button>}
@@ -158,7 +158,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
           </>}
           {newer && releaseRead?.accepts_releases && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
           {!webui && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
-        </div>
+        </div>}
       </li>;
     })}</ul>}
     {available && releaseRead.accepts_releases && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
