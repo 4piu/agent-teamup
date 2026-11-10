@@ -22,7 +22,6 @@ test('SCENESETTLE W-2: the first unread stays at the top of the view once the op
     // Each run opens a channel of its own, so one run's opening cannot consume the next run's unread.
     const c = await f.seed(`settle-history-${run}`, 166, 46);
     const before = held;
-    await page.reload();
     await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected');
     await expect(async () => { await channel(page, c.name); }).toPass({timeout: 15000});
     const article = page.locator(`[data-message-id="${c.unreadIDs[0]}"] article`);
