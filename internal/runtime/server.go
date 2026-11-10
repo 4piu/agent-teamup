@@ -83,6 +83,7 @@ type childServer struct {
 	repository           *chat.Repository
 	plugins              *plugins.ProjectRepository
 	pluginHost           *plugins.Host
+	pluginPackages       *httpapi.PluginPackages
 	api                  *httpapi.Server
 	agentBootstrap       httpapi.AgentBootstrapPolicy
 	store                *storage.Store
@@ -204,6 +205,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	api, err := httpapi.New(httpapi.Config{
 		Repository: server.repository, AgentBootstrap: policy,
 		PluginAdministration:  server.pluginHost,
+		PluginPackages:        server.pluginPackages,
 		Config:                server.config,
 		SettingsSnapshot:      server.config.snapshot,
 		SettingsSnapshotFor:   server.config.snapshotFor,
@@ -528,6 +530,7 @@ func (server *childServer) initializeDomain() error {
 	server.repository = repository
 	server.plugins = pluginRepository
 	server.pluginHost = pluginHost
+	server.pluginPackages = httpapi.NewPluginPackages(server.projectRoot, pluginHost, registry)
 	roomConfig.retryBlocked = pluginHost.RetryBlocked
 	server.agentBootstrap = projectAgentBootstrapPolicy{plugins: pluginRepository}
 	server.reapInterval = manager.ReapInterval()

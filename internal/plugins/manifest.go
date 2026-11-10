@@ -36,7 +36,7 @@ func LoadManifest(path string) (Manifest, error) {
 	}
 	manifest, err := decodeManifest(data)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("%w: plugin manifest %q: %v", ErrInvalidManifest, canonicalPath, err)
+		return Manifest{}, fmt.Errorf("%w: plugin manifest %q: %w", ErrInvalidManifest, canonicalPath, err)
 	}
 	manifest.Path = canonicalPath
 	manifest.Entrypoint.Executable, err = resolveExecutable(canonicalPath, manifest.Entrypoint.Executable)
@@ -197,7 +197,7 @@ func validateManifest(manifest *Manifest) error {
 	}
 	if manifest.Protocol.Min < 1 || manifest.Protocol.Max < manifest.Protocol.Min ||
 		manifest.Protocol.Min > PluginProtocolVersion || manifest.Protocol.Max < PluginProtocolVersion {
-		return fmt.Errorf("protocol range must include version %d", PluginProtocolVersion)
+		return &ManifestProtocolError{}
 	}
 	if err := validateEntrypoint(manifest.Entrypoint); err != nil {
 		return err
@@ -746,4 +746,11 @@ func rejectDuplicateNames(data []byte) error {
 		return errors.New("JSON contains trailing data")
 	}
 	return nil
+}
+
+// ManifestProtocolError distinguishes a validly decoded unsupported protocol.
+type ManifestProtocolError struct{}
+
+func (*ManifestProtocolError) Error() string {
+	return fmt.Sprintf("protocol range must include version %d", PluginProtocolVersion)
 }

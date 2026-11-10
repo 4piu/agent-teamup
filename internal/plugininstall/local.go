@@ -62,6 +62,12 @@ func InstallBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	return installBundle(ctx, projectRoot, bundlePath, sourceInfo, false, nil)
 }
 
+// InstallBundleLocked publishes and selects a bundle while the caller owns
+// the project's lifecycle lock. Acquisition must precede that lock.
+func InstallBundleLocked(ctx context.Context, root, bundle string, source Source) (Result, error) {
+	return installBundle(ctx, root, bundle, source, true, nil)
+}
+
 // PublishBundleLocked publishes a bundle and updates only the caller's pending
 // document. The caller commits that complete document once after all parts.
 func PublishBundleLocked(ctx context.Context, projectRoot, bundlePath string, sourceInfo Source, document *toolchain.Document) (Result, error) {

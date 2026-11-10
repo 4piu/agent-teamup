@@ -63,6 +63,20 @@ func AcquireLifecycleLock(ctx context.Context, path string) (*LifecycleLock, err
 	}
 }
 
+// TryAcquireLifecycleLock takes the same permanent lock as launcher operations,
+// returning immediately if another open file description holds it.
+func TryAcquireLifecycleLock(path string) (*LifecycleLock, error) {
+	file, err := openStableLock(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return &LifecycleLock{file: file, path: path}, nil
+}
+
 func openStableLock(path string) (*os.File, error) {
 	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {

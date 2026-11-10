@@ -15,6 +15,8 @@ import (
 
 const GitHubReleaseAPI = "https://api.github.com/repos/4piu/agent-teamup/releases"
 
+var ErrReleaseNotFound = errors.New("release was not found")
+
 var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$`)
 
 type releaseAsset struct {
@@ -37,8 +39,7 @@ type Release struct {
 }
 
 // ResolveRelease selects one first-party package asset and its published
-// checksum metadata. apiBase is injected only by tests; production uses the
-// hard-coded first-party GitHub repository.
+// checksum metadata. An empty apiBase uses the first-party GitHub repository.
 func ResolveRelease(ctx context.Context, client *http.Client, apiBase, packageName, requested string) (Release, error) {
 	if packageName != "core" && packageName != "webui" && packageName != "session-manager" && packageName != "discord-bridge" {
 		return Release{}, fmt.Errorf("unknown first-party package %q", packageName)
@@ -75,24 +76,31 @@ func ResolveRelease(ctx context.Context, client *http.Client, apiBase, packageNa
 			}
 		}
 		if !found {
-			return Release{}, errors.New("no eligible stable first-party release contains this package and checksum")
+			return Release{}, fmt.Errorf("%w: no eligible stable first-party release contains this package and checksum", ErrReleaseNotFound)
 		}
 	} else {
 		if !versionPattern.MatchString(requested) {
-			return Release{}, errors.New("release version must be an exact semantic version or latest")
+			return Release{}, fmt.Errorf("%w: release version must be an exact semantic version or latest", ErrReleaseNotFound)
 		}
 		endpoint := apiBase + "/tags/" + url.PathEscape("v"+requested)
 		if err := fetchJSON(ctx, client, endpoint, &selected); err != nil {
-			return Release{}, err
+			var status *ReleaseHTTPError
+			if !errors.As(err, &status) || status.Status != 404 {
+				return Release{}, err
+			}
+			// Stable release tags have both documented spellings, vX.Y.Z and X.Y.Z.
+			if err := fetchJSON(ctx, client, apiBase+"/tags/"+url.PathEscape(requested), &selected); err != nil {
+				return Release{}, err
+			}
 		}
-		if selected.Draft || selected.TagName != "v"+requested {
-			return Release{}, errors.New("requested release tag is unavailable or draft")
+		if selected.Draft || (selected.TagName != "v"+requested && selected.TagName != requested) {
+			return Release{}, fmt.Errorf("%w: requested release tag is unavailable or draft", ErrReleaseNotFound)
 		}
 	}
 	version := strings.TrimPrefix(selected.TagName, "v")
 	result, ok := releaseAssets(selected, packageName, version)
 	if !ok {
-		return Release{}, errors.New("release lacks matching archive and checksum asset")
+		return Release{}, fmt.Errorf("%w: release lacks matching archive and checksum asset", ErrReleaseNotFound)
 	}
 	return result, nil
 }
@@ -196,7 +204,7 @@ func fetchBounded(ctx context.Context, client *http.Client, source string, limit
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("release metadata returned HTTP %d", response.StatusCode)
+		return nil, &ReleaseHTTPError{Status: response.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {

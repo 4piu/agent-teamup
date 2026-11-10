@@ -319,7 +319,7 @@ func installRelease(selected project.Project, name, version string) error {
 	if name == "" || version == "" {
 		return usageError("usage: teamup install PACKAGE@VERSION")
 	}
-	release, err := packageacquire.ResolveRelease(context.Background(), nil, "", name, version)
+	release, err := packageacquire.ResolveRelease(context.Background(), nil, os.Getenv("TEAMUP_RELEASE_API_BASE"), name, version)
 	if err != nil {
 		return err
 	}

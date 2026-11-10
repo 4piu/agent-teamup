@@ -39,6 +39,23 @@ func (server *Server) listPlugins(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, mapPluginError(err))
 		return
 	}
+	// Disabled enablement tombstones preserve service identity for reinstall;
+	// they are not installed plugins and leave this list after removal.
+	if server.pluginPackages != nil {
+		installed := make([]plugins.PluginStatus, 0, len(statuses))
+		for _, status := range statuses {
+			_, err := server.pluginPackages.registry.Get(request.Context(), status.PluginID)
+			if !status.Enabled && errors.Is(err, plugins.ErrRegistrationNotFound) {
+				continue
+			}
+			if err != nil && !errors.Is(err, plugins.ErrRegistrationNotFound) {
+				writeError(writer, mapPluginError(err))
+				return
+			}
+			installed = append(installed, status)
+		}
+		statuses = installed
+	}
 	writeJSON(writer, http.StatusOK, map[string]any{"plugins": statuses})
 }
 
@@ -84,6 +101,14 @@ func (server *Server) putPluginEnablement(writer http.ResponseWriter, request *h
 		writePluginAdministrationUnavailable(writer)
 		return
 	}
+	if server.pluginPackages != nil {
+		finish, failure := server.pluginPackages.beginControl(pluginID)
+		if failure != nil {
+			writeError(writer, *failure)
+			return
+		}
+		defer finish()
+	}
 	result, err := server.pluginAdministration.Enable(request.Context(), snapshot, pluginID, plugins.EnableRequest{
 		ExpectedRevision: *body.ExpectedRevision,
 	})
@@ -109,6 +134,16 @@ func (server *Server) pluginAction(writer http.ResponseWriter, request *http.Req
 		writeError(writer, apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"})
 		return
 	}
+	pluginID := value[:index]
+	if err := plugins.ValidatePluginID(pluginID); err != nil {
+		writeError(writer, invalidRequest(errors.New("invalid plugin ID")))
+		return
+	}
+	action := value[index+1:]
+	if action == "remove" {
+		server.removePlugin(writer, request, snapshot, pluginID)
+		return
+	}
 	if err := requireEmptyBody(request); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
@@ -117,12 +152,15 @@ func (server *Server) pluginAction(writer http.ResponseWriter, request *http.Req
 		writePluginAdministrationUnavailable(writer)
 		return
 	}
-	pluginID := value[:index]
-	if err := plugins.ValidatePluginID(pluginID); err != nil {
-		writeError(writer, invalidRequest(errors.New("invalid plugin ID")))
-		return
+	if server.pluginPackages != nil {
+		finish, failure := server.pluginPackages.beginControl(pluginID)
+		if failure != nil {
+			writeError(writer, *failure)
+			return
+		}
+		defer finish()
 	}
-	action := value[index+1:]
+
 	if action == "disable" {
 		result, err := server.pluginAdministration.Disable(request.Context(), snapshot, pluginID)
 		if err != nil {
