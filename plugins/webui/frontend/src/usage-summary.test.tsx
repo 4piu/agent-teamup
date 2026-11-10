@@ -69,9 +69,9 @@ describe("the usage summary", () => {
     dismissals.dismiss(at(iso(base + 829)));
     expect(dismissals.isDismissed(at(iso(base + 433)), NOW)).toBe(true);
     expect(dismissals.isDismissed(at(iso(Math.floor(base / 1000) * 1000)), NOW)).toBe(true);
-    expect(dismissals.isDismissed(at(iso(base + 829 + 60_000)), NOW)).toBe(true);
-    expect(dismissals.isDismissed(at(iso(base + 829 - 60_000)), NOW)).toBe(true);
-    expect(dismissals.isDismissed(at(iso(base + 829 + 60_001)), NOW)).toBe(false);
+    expect(dismissals.isDismissed(at(iso(base + 829 + 59_999)), NOW)).toBe(true);
+    expect(dismissals.isDismissed(at(iso(base + 829 - 59_999)), NOW)).toBe(true);
+    expect(dismissals.isDismissed(at(iso(base + 829 + 60_000)), NOW)).toBe(false);
     expect(dismissals.isDismissed(at(iso(base + 829)), base + 1000)).toBe(false);
   });
   it("holds a dismissal without a reset until its group stops warning", () => {
@@ -80,6 +80,8 @@ describe("the usage summary", () => {
     dismissals.dismiss(line);
     dismissals.settle(new Set([line.key]));
     expect(dismissals.isDismissed(line, NOW)).toBe(true);
+    const withReset = usageLines([member("a", [win({used_percent: 85})])], NOW, 80)[0];
+    expect(dismissals.isDismissed(withReset, NOW)).toBe(true);
     dismissals.settle(new Set());
     expect(dismissals.isDismissed(line, NOW)).toBe(false);
   });

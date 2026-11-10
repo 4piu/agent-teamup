@@ -78,7 +78,7 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
 export const sameWindowMilliseconds = 60_000;
 
 /**
- * U-9: a dismissal records the shown reading's reset time. A later reading is the same window while its reset is within 60 s of
+ * U-9: a dismissal records the shown reading's reset time. A later reading is the same window while its reset is less than 60 s from
  * the recorded one and the recorded reset hasn't passed; a dismissal that recorded no reset holds until the group stops warning.
  * Memory of this tab only: no browser storage.
  */
@@ -91,9 +91,9 @@ export class UsageDismissals {
   isDismissed(line: Pick<UsageLine, "key" | "resetsAt">, now: number): boolean {
     if (!this.seen.has(line.key)) return false;
     const recorded = this.seen.get(line.key);
-    if (recorded === null || recorded === undefined) return line.resetsAt === null || !Number.isFinite(Date.parse(line.resetsAt));
+    if (recorded === null || recorded === undefined) return true;
     if (recorded <= now || line.resetsAt === null) return false;
-    return Math.abs(Date.parse(line.resetsAt) - recorded) <= sameWindowMilliseconds;
+    return Math.abs(Date.parse(line.resetsAt) - recorded) < sameWindowMilliseconds;
   }
   /** A no-reset dismissal ends when its group stops warning; `warning` holds the keys of the groups that warn now. */
   settle(warning: ReadonlySet<string>): void {
