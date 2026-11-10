@@ -25,6 +25,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   await other.goto(page.url());
   await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
   const initialClient = room.clientExecutables();
+  writeFileSync(join(room.evidence, "initial-client.json"), JSON.stringify(initialClient, null, 2));
   expect(initialClient.some(p => p.executable.includes("/0.1.0-dev/") && p.executable.endsWith("teamup-webui"))).toBe(true);
   const manager = pluginRow(panel, page, "Managed agents");
   await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();

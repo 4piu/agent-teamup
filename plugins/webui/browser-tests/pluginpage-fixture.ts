@@ -89,7 +89,7 @@ export class PluginPageRoom extends W6RealRoom {
         result.push({pid, executable: readlinkSync(`/proc/${pid}/exe`)});
         const children = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim();
         for (const child of children ? children.split(/\s+/) : []) visit(Number(child));
-      } catch { /* Process exit is checked by the caller's oracle. */ }
+      } catch (error) {writeFileSync(join(this.evidence, `process-${pid}-inspection-error.txt`), String(error));}
     };
     if (this.browserProcess?.pid) visit(this.browserProcess.pid); return result;
   }
