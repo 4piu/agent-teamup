@@ -1,5 +1,5 @@
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
-import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync} from "node:fs";
+import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {expect, type Page} from "@playwright/test";
 import {pairFromTerminal} from "./auth-helpers";
@@ -51,6 +51,12 @@ export class PluginPageRoom extends W6RealRoom {
     const snapshot = await this.coreCall("GET", "/v1/snapshot", undefined, op);
     expect(snapshot.status, "source fixture positive control").toBe(200);
     await this.coreCall("DELETE", "/v1/session", undefined, op);
+    const selections = Object.fromEntries(Object.entries(toolchain.plugins).map(([id, selected]) => {
+      const path = join(this.project, (selected as {manifest: string}).manifest);
+      const manifest = JSON.parse(readFileSync(path, "utf8"));
+      return [id, {path, manifest, stat: statSync(path), executable: statSync(join(path, "..", manifest.entrypoint.executable))}];
+    }));
+    writeFileSync(join(this.evidence, "source-launch-diagnostic.json"), JSON.stringify({selections, list: this.teamup("plugin", "list", "--json")}, null, 2));
     await this.launchClient();
     writeFileSync(join(this.evidence, "source-setup.json"), JSON.stringify({room_id: this.roomID, source_toolchain: toolchain}, null, 2));
   }
