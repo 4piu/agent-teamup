@@ -19,7 +19,7 @@ import (
 
 const (
 	DescriptorFormatVersion = 1
-	ProtocolVersion         = 1
+	ProtocolVersion         = 2
 	maxDescriptorBytes      = 16 * 1024
 )
 
@@ -38,6 +38,10 @@ const (
 
 // Descriptor is the strict runtime.json wire document.
 type Descriptor struct {
+	ProjectRoot       string `json:"project_root"`
+	ProjectRootDevice uint64 `json:"project_root_device"`
+	ProjectRootInode  uint64 `json:"project_root_inode"`
+
 	FormatVersion     int          `json:"format_version"`
 	ProtocolVersion   int          `json:"protocol_version"`
 	ProjectID         string       `json:"project_id"`
@@ -50,6 +54,10 @@ type Descriptor struct {
 
 // HealthIdentity is the identity tuple a health response must echo.
 type HealthIdentity struct {
+	ProjectRoot       string `json:"project_root"`
+	ProjectRootDevice uint64 `json:"project_root_device"`
+	ProjectRootInode  uint64 `json:"project_root_inode"`
+
 	ProtocolVersion int    `json:"protocol_version"`
 	ProjectID       string `json:"project_id"`
 	InstanceNonce   string `json:"instance_nonce"`
@@ -82,7 +90,7 @@ func newInstanceNonceFrom(reader io.Reader) (string, error) {
 }
 
 // NewDescriptor constructs a descriptor for the calling process.
-func NewDescriptor(projectID, socketPath string, state RuntimeState) (Descriptor, error) {
+func NewDescriptor(projectRoot, projectID, socketPath string, state RuntimeState) (Descriptor, error) {
 	ticks, err := ProcessStartTicks(os.Getpid())
 	if err != nil {
 		return Descriptor{}, err
@@ -91,7 +99,12 @@ func NewDescriptor(projectID, socketPath string, state RuntimeState) (Descriptor
 	if err != nil {
 		return Descriptor{}, err
 	}
+	device, inode, err := RootFileIdentity(projectRoot)
+	if err != nil {
+		return Descriptor{}, err
+	}
 	descriptor := Descriptor{
+		ProjectRoot: projectRoot, ProjectRootDevice: device, ProjectRootInode: inode,
 		FormatVersion:     DescriptorFormatVersion,
 		ProtocolVersion:   ProtocolVersion,
 		ProjectID:         projectID,
@@ -114,6 +127,9 @@ func (descriptor Descriptor) Validate() error {
 	}
 	if descriptor.ProtocolVersion != ProtocolVersion {
 		return fmt.Errorf("%w: unsupported protocol_version %d", ErrIncompatibleVersion, descriptor.ProtocolVersion)
+	}
+	if err := validateRootName(descriptor.ProjectRoot); err != nil {
+		return err
 	}
 	if err := identity.Validate(descriptor.ProjectID, "prj"); err != nil {
 		return fmt.Errorf("project_id: %w", err)
@@ -178,9 +194,13 @@ func ValidateHealthIdentity(descriptor Descriptor, health HealthIdentity) error 
 	if err := descriptor.Validate(); err != nil {
 		return fmt.Errorf("local runtime: invalid descriptor identity: %w", err)
 	}
+	if health.ProtocolVersion != ProtocolVersion {
+		return fmt.Errorf("%w: unsupported health protocol_version %d", ErrIncompatibleVersion, health.ProtocolVersion)
+	}
 	if health.ProtocolVersion != descriptor.ProtocolVersion ||
 		health.ProjectID != descriptor.ProjectID ||
-		health.InstanceNonce != descriptor.InstanceNonce {
+		health.InstanceNonce != descriptor.InstanceNonce ||
+		health.ProjectRoot != descriptor.ProjectRoot || health.ProjectRootDevice != descriptor.ProjectRootDevice || health.ProjectRootInode != descriptor.ProjectRootInode {
 		return errors.New("local runtime: health identity does not match descriptor")
 	}
 	return nil
@@ -223,6 +243,12 @@ func DecodeDescriptor(reader io.Reader) (Descriptor, error) {
 		}
 		seen[name] = struct{}{}
 		switch name {
+		case "project_root":
+			err = decoder.Decode(&descriptor.ProjectRoot)
+		case "project_root_device":
+			err = decoder.Decode(&descriptor.ProjectRootDevice)
+		case "project_root_inode":
+			err = decoder.Decode(&descriptor.ProjectRootInode)
 		case "format_version":
 			err = decoder.Decode(&descriptor.FormatVersion)
 		case "protocol_version":
@@ -260,7 +286,10 @@ func DecodeDescriptor(reader io.Reader) (Descriptor, error) {
 		}
 		return Descriptor{}, fmt.Errorf("trailing data: %w", err)
 	}
-	for _, required := range []string{"format_version", "protocol_version", "project_id", "pid", "process_start_ticks", "instance_nonce", "socket_path", "state"} {
+	if descriptor.ProtocolVersion != ProtocolVersion {
+		return Descriptor{}, fmt.Errorf("%w: unsupported protocol_version %d", ErrIncompatibleVersion, descriptor.ProtocolVersion)
+	}
+	for _, required := range []string{"project_root", "project_root_device", "project_root_inode", "format_version", "protocol_version", "project_id", "pid", "process_start_ticks", "instance_nonce", "socket_path", "state"} {
 		if _, exists := seen[required]; !exists {
 			return Descriptor{}, fmt.Errorf("missing field %q", required)
 		}

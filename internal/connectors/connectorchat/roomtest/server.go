@@ -34,7 +34,7 @@ func NewServer(t *testing.T, handler http.Handler) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := localruntime.NewDescriptor(project.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, project.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,7 @@ func NewServer(t *testing.T, handler http.Handler) *Server {
 		if r.URL.Path == "/health" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
+				"project_root": descriptor.ProjectRoot, "project_root_device": descriptor.ProjectRootDevice, "project_root_inode": descriptor.ProjectRootInode,
 				"protocol_version": descriptor.ProtocolVersion,
 				"project_id":       descriptor.ProjectID, "instance_nonce": descriptor.InstanceNonce,
 				"state": "ready", "manual_hold": false,

@@ -133,7 +133,7 @@ func TestCleanupSupersededDefersLiveOrUnknownRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := localruntime.NewDescriptor(binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, binding.ProjectID, paths.SocketPath, localruntime.StateReady)
 	if err != nil {
 		t.Fatal(err)
 	}

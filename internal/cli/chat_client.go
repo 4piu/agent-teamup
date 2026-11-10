@@ -21,6 +21,9 @@ import (
 func ensureChatClient(ctx context.Context) (*chatAPIClient, error) {
 	status, err := runtimecore.Ensure(ctx, "")
 	if err != nil {
+		if localruntime.IsRootRefusal(err) {
+			return nil, err
+		}
 		return nil, errors.New("could not activate the project server")
 	}
 	return newChatAPIClient(status.SocketPath, chatIntentUse), nil
@@ -34,6 +37,9 @@ func probeChatClient(ctx context.Context) (*chatAPIClient, error) {
 		return nil, serverNotRunningError{}
 	}
 	if err != nil {
+		if localruntime.IsRootRefusal(err) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("could not reach the project server: %w", err)
 	}
 	return newChatAPIClient(status.SocketPath, chatIntentPassive), nil

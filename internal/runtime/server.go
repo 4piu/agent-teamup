@@ -54,6 +54,10 @@ const (
 )
 
 type healthDocument struct {
+	ProjectRoot       string `json:"project_root"`
+	ProjectRootDevice uint64 `json:"project_root_device"`
+	ProjectRootInode  uint64 `json:"project_root_inode"`
+
 	ProtocolVersion int     `json:"protocol_version"`
 	ProjectID       string  `json:"project_id"`
 	InstanceNonce   string  `json:"instance_nonce"`
@@ -65,14 +69,16 @@ type healthDocument struct {
 }
 
 type childServer struct {
-	logPolicy      *atomic.Pointer[settings.Holder]
-	projectRoot    string
-	projectID      string
-	nonce          string
-	socketPath     string
-	lockPath       string
-	descriptorPath string
-	idleTimeout    time.Duration
+	logPolicy         *atomic.Pointer[settings.Holder]
+	projectRootDevice uint64
+	projectRootInode  uint64
+	projectRoot       string
+	projectID         string
+	nonce             string
+	socketPath        string
+	lockPath          string
+	descriptorPath    string
+	idleTimeout       time.Duration
 
 	mu                   sync.Mutex
 	manualAtStart        bool
@@ -139,6 +145,10 @@ func RunServerChild() error {
 		server.shutdownBudget = testDurationEnvironment("TEAMUP_TEST_SHUTDOWN_BUDGET", server.shutdownBudget)
 	}
 	var err error
+	server.projectRootDevice, server.projectRootInode, err = localruntime.RootFileIdentity(server.projectRoot)
+	if err != nil {
+		return err
+	}
 	server.serviceSessionConfig, err = testServiceSessionConfig()
 	if err != nil {
 		return err
@@ -597,6 +607,7 @@ func testServiceSessionConfig() (session.Config, error) {
 func (server *childServer) health(writer http.ResponseWriter, request *http.Request) {
 	server.mu.Lock()
 	document := healthDocument{
+		ProjectRoot: server.projectRoot, ProjectRootDevice: server.projectRootDevice, ProjectRootInode: server.projectRootInode,
 		ProtocolVersion: localruntime.ProtocolVersion,
 		ProjectID:       server.projectID,
 		InstanceNonce:   server.nonce,

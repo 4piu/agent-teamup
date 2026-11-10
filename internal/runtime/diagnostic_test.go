@@ -27,7 +27,7 @@ func TestProbeClassifiesInvalidDescriptorAsNotRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := localruntime.NewDescriptor(selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestInspectPassiveDistinguishesMissingAndConfirmedDead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := localruntime.NewDescriptor(selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestInspectPassivePreservesProcessStatInspectionFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := localruntime.NewDescriptor(selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestStatusDoesNotClaimLiveDataFromUnreachableProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := localruntime.NewDescriptor(selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
+	descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, selected.Binding.ProjectID, paths.SocketPath, localruntime.StateReady)
 	if err != nil {
 		t.Fatal(err)
 	}

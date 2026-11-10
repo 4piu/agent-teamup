@@ -42,7 +42,7 @@ func TestActivatorPublishesAndReadsStrictDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	descriptor, err := NewDescriptor(paths.ProjectID, paths.SocketPath, StateStarting)
+	descriptor, err := NewDescriptor(paths.ProjectRoot, paths.ProjectID, paths.SocketPath, StateStarting)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +160,7 @@ func TestDescriptorMetadataRejectsWrongOwnerAndAccess(t *testing.T) {
 func TestHealthIdentityValidation(t *testing.T) {
 	descriptor := testDescriptor(t, 0x54)
 	health := HealthIdentity{
+		ProjectRoot: descriptor.ProjectRoot, ProjectRootDevice: descriptor.ProjectRootDevice, ProjectRootInode: descriptor.ProjectRootInode,
 		ProtocolVersion: descriptor.ProtocolVersion,
 		ProjectID:       descriptor.ProjectID,
 		InstanceNonce:   descriptor.InstanceNonce,
@@ -248,7 +249,7 @@ func testDescriptor(t *testing.T, value byte) Descriptor {
 
 func testDescriptorForPaths(t *testing.T, paths Paths) Descriptor {
 	t.Helper()
-	descriptor, err := NewDescriptor(paths.ProjectID, paths.SocketPath, StateReady)
+	descriptor, err := NewDescriptor(paths.ProjectRoot, paths.ProjectID, paths.SocketPath, StateReady)
 	if err != nil {
 		t.Fatal(err)
 	}

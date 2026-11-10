@@ -87,6 +87,9 @@ func Probe(ctx context.Context, start string) (Status, error) {
 	// no lock.
 	status, _, err := inspectDescriptorLocked(ctx, resolved, false)
 	if err != nil {
+		if localruntime.IsRootRefusal(err) {
+			return Status{}, err
+		}
 		return Status{}, fmt.Errorf("%w: %v", ErrNotRunning, err)
 	}
 	if status.State != "running" {
@@ -120,6 +123,7 @@ func InspectPassive(ctx context.Context, start string) (Status, PassiveServerSta
 }
 
 type resolvedProject struct {
+	stopping       bool
 	project        project.Project
 	paths          localruntime.Paths
 	config         projectConfig
@@ -244,6 +248,7 @@ func Down(ctx context.Context, start string, force bool) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
+	resolved.stopping = true
 	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
 	if err != nil {
 		return Status{}, err
@@ -328,6 +333,9 @@ func inspectForceDescriptorLocked(ctx context.Context, resolved resolvedProject)
 	base := statusUnlocked(resolved)
 	descriptor, err := localruntime.ReadDescriptor(resolved.paths.DescriptorPath)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		if err := checkUnpublishedIdentity(ctx, resolved); err != nil {
+			return Status{}, nil, false, err
+		}
 		base.State = "not_running"
 		return base, nil, false, nil
 	}
@@ -337,7 +345,16 @@ func inspectForceDescriptorLocked(ctx context.Context, resolved resolvedProject)
 	if descriptor.ProjectID != resolved.project.Binding.ProjectID || descriptor.SocketPath != resolved.paths.SocketPath {
 		return Status{}, nil, false, errors.New("runtime descriptor does not match selected project paths")
 	}
-	if err := localruntime.ValidateLiveProcess(descriptor); err != nil {
+	processState, processErr := inspectLiveProcess(descriptor)
+	if processState != localruntime.LiveProcessAbsent {
+		if err := checkDescriptorRoot(resolved, descriptor); err != nil {
+			return Status{}, nil, false, err
+		}
+	}
+	if err := processErr; err != nil {
+		if identityErr := checkUnpublishedIdentity(ctx, resolved); identityErr != nil {
+			return Status{}, nil, false, identityErr
+		}
 		return Status{}, nil, false, err
 	}
 	if err := validateSocket(descriptor.SocketPath); err != nil {
@@ -360,7 +377,11 @@ func inspectForceDescriptorLocked(ctx context.Context, resolved resolvedProject)
 		base.State = "stale"
 		return base, &descriptor, false, nil
 	}
+	if err := checkHealthRoot(resolved, health); err != nil {
+		return Status{}, nil, false, err
+	}
 	if err := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+		ProjectRoot: health.ProjectRoot, ProjectRootDevice: health.ProjectRootDevice, ProjectRootInode: health.ProjectRootInode,
 		ProtocolVersion: health.ProtocolVersion,
 		ProjectID:       health.ProjectID,
 		InstanceNonce:   health.InstanceNonce,
@@ -446,6 +467,9 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		}
 		return status, nil, nil
 	}
+	if err := reconcileUnpublishedSocket(ctx, resolved); err != nil {
+		return Status{}, nil, err
+	}
 	plugininstall.MaintainLocked(ctx, resolved.project.Root, os.Stderr)
 	executable, err := selectedCoreExecutable(resolved.project.Root)
 	if err != nil {
@@ -459,9 +483,6 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	resolved.lifecycleError = nil
 	if options.requireOnDemand && !resolved.config.OnDemand {
 		return Status{}, nil, ErrOnDemandDisabled
-	}
-	if err := reconcileUnpublishedSocket(ctx, resolved.paths.SocketPath); err != nil {
-		return Status{}, nil, err
 	}
 
 	nonce, err := localruntime.NewInstanceNonce()
@@ -523,7 +544,13 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		_ = command.Wait()
 		return Status{}, nil, err
 	}
+	rootDevice, rootInode, err := localruntime.RootFileIdentity(resolved.project.Root)
+	if err != nil {
+		abortStarted(command, resolved.paths)
+		return Status{}, nil, err
+	}
 	descriptorValue := localruntime.Descriptor{
+		ProjectRoot: resolved.project.Root, ProjectRootDevice: rootDevice, ProjectRootInode: rootInode,
 		FormatVersion:     localruntime.DescriptorFormatVersion,
 		ProtocolVersion:   localruntime.ProtocolVersion,
 		ProjectID:         resolved.project.Binding.ProjectID,
@@ -540,6 +567,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		health, err = getHealth(readyContext, resolved.paths.SocketPath)
 		if err == nil {
 			err = localruntime.ValidateHealthIdentity(descriptorValue, localruntime.HealthIdentity{
+				ProjectRoot: health.ProjectRoot, ProjectRootDevice: health.ProjectRootDevice, ProjectRootInode: health.ProjectRootInode,
 				ProtocolVersion: health.ProtocolVersion,
 				ProjectID:       health.ProjectID,
 				InstanceNonce:   health.InstanceNonce,
@@ -583,6 +611,7 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		health, err = getHealth(readyContext, resolved.paths.SocketPath)
 		if err == nil {
 			err = localruntime.ValidateHealthIdentity(descriptorValue, localruntime.HealthIdentity{
+				ProjectRoot: health.ProjectRoot, ProjectRootDevice: health.ProjectRootDevice, ProjectRootInode: health.ProjectRootInode,
 				ProtocolVersion: health.ProtocolVersion,
 				ProjectID:       health.ProjectID,
 				InstanceNonce:   health.InstanceNonce,
@@ -639,6 +668,9 @@ func inspectStatusLocked(ctx context.Context, resolved resolvedProject) (Status,
 	base := statusUnlocked(resolved)
 	descriptor, err := localruntime.ReadDescriptor(resolved.paths.DescriptorPath)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		if err := checkUnpublishedIdentity(ctx, resolved); err != nil {
+			return Status{}, err
+		}
 		return base, nil
 	}
 	if err != nil {
@@ -652,7 +684,13 @@ func inspectStatusLocked(ctx context.Context, resolved resolvedProject) (Status,
 	base.ProtocolVersion = descriptor.ProtocolVersion
 	base.SocketPath = descriptor.SocketPath
 	base.Compatibility = "compatible"
-	if err := localruntime.ValidateLiveProcess(descriptor); err != nil {
+	processState, processErr := inspectLiveProcess(descriptor)
+	if processState != localruntime.LiveProcessAbsent {
+		if err := checkDescriptorRoot(resolved, descriptor); err != nil {
+			return Status{}, err
+		}
+	}
+	if processErr != nil {
 		base.State = "stale"
 		return base, nil
 	}
@@ -674,7 +712,11 @@ func inspectStatusLocked(ctx context.Context, resolved resolvedProject) (Status,
 		}
 		return base, nil
 	}
+	if err := checkHealthRoot(resolved, health); err != nil {
+		return Status{}, err
+	}
 	if err := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+		ProjectRoot: health.ProjectRoot, ProjectRootDevice: health.ProjectRootDevice, ProjectRootInode: health.ProjectRootInode,
 		ProtocolVersion: health.ProtocolVersion,
 		ProjectID:       health.ProjectID,
 		InstanceNonce:   health.InstanceNonce,
@@ -696,6 +738,9 @@ func inspectDescriptor(ctx context.Context, resolved resolvedProject, cleanStale
 	base := statusUnlocked(resolved)
 	descriptor, err := localruntime.ReadDescriptor(resolved.paths.DescriptorPath)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		if err := checkUnpublishedIdentity(ctx, resolved); err != nil {
+			return Status{}, nil, err
+		}
 		base.State = "not_running"
 		return base, nil, nil
 	}
@@ -706,13 +751,18 @@ func inspectDescriptor(ctx context.Context, resolved resolvedProject, cleanStale
 		return Status{}, nil, errors.New("runtime descriptor does not match selected project paths")
 	}
 	processState, processErr := inspectLiveProcess(descriptor)
+	if processState != localruntime.LiveProcessAbsent {
+		if err := checkDescriptorRoot(resolved, descriptor); err != nil {
+			return Status{}, nil, err
+		}
+	}
 	if processState != localruntime.LiveProcessSame {
 		if preserveProcessUncertainty && processState == localruntime.LiveProcessUnknown {
 			return Status{}, nil, processErr
 		}
 		base.State = "stale"
 		if cleanStale {
-			if err := reconcileStaleSocket(ctx, resolved.paths.SocketPath); err != nil {
+			if err := reconcileStaleSocket(ctx, resolved); err != nil {
 				return Status{}, nil, err
 			}
 			if err := removeDescriptor(resolved.paths.DescriptorPath); err != nil {
@@ -747,7 +797,11 @@ func inspectDescriptor(ctx context.Context, resolved resolvedProject, cleanStale
 		}
 		return Status{}, nil, fmt.Errorf("live server health is unavailable: %w", err)
 	}
+	if err := checkHealthRoot(resolved, health); err != nil {
+		return Status{}, nil, err
+	}
 	if err := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+		ProjectRoot: health.ProjectRoot, ProjectRootDevice: health.ProjectRootDevice, ProjectRootInode: health.ProjectRootInode,
 		ProtocolVersion: health.ProtocolVersion,
 		ProjectID:       health.ProjectID,
 		InstanceNonce:   health.InstanceNonce,
@@ -817,7 +871,7 @@ func getHealth(ctx context.Context, socketPath string) (healthDocument, error) {
 		return healthDocument{}, fmt.Errorf("health returned HTTP %d", response.StatusCode)
 	}
 	var health healthDocument
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 4096))
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 16*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&health); err != nil {
 		return healthDocument{}, err
@@ -883,30 +937,38 @@ func removeDescriptor(path string) error {
 	return err
 }
 
-func reconcileUnpublishedSocket(ctx context.Context, path string) error {
+func reconcileUnpublishedSocket(ctx context.Context, resolved resolvedProject) error {
+	path := resolved.paths.SocketPath
 	if err := validateSocket(path); err != nil {
 		return err
 	}
 	probeContext, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
-	_, healthErr := getHealth(probeContext, path)
+	health, healthErr := getHealth(probeContext, path)
 	if connectionRefused(healthErr) {
 		return nil
 	}
 	if healthErr == nil {
+		if err := checkHealthRoot(resolved, health); err != nil {
+			return err
+		}
 		return errors.New("live server endpoint exists without a published descriptor")
 	}
 	return fmt.Errorf("ambiguous unpublished server endpoint: %w", healthErr)
 }
 
-func reconcileStaleSocket(ctx context.Context, path string) error {
+func reconcileStaleSocket(ctx context.Context, resolved resolvedProject) error {
+	path := resolved.paths.SocketPath
 	if err := validateSocket(path); err != nil {
 		return err
 	}
 	probeContext, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
-	_, healthErr := getHealth(probeContext, path)
+	health, healthErr := getHealth(probeContext, path)
 	if healthErr == nil {
+		if err := checkHealthRoot(resolved, health); err != nil {
+			return err
+		}
 		return errors.New("stale descriptor points at a responding socket; refusing cleanup")
 	}
 	if !connectionRefused(healthErr) {
@@ -1021,6 +1083,7 @@ func completeStartingLocked(ctx context.Context, resolved resolvedProject, lock 
 		health, err := getHealth(ctx, descriptor.SocketPath)
 		if err == nil {
 			if identityErr := localruntime.ValidateHealthIdentity(descriptor, localruntime.HealthIdentity{
+				ProjectRoot: health.ProjectRoot, ProjectRootDevice: health.ProjectRootDevice, ProjectRootInode: health.ProjectRootInode,
 				ProtocolVersion: health.ProtocolVersion,
 				ProjectID:       health.ProjectID,
 				InstanceNonce:   health.InstanceNonce,
@@ -1058,4 +1121,24 @@ func waitForProcessMismatch(ctx context.Context, descriptor localruntime.Descrip
 		}
 	}
 	return !processMatches(descriptor)
+}
+
+func checkDescriptorRoot(resolved resolvedProject, descriptor localruntime.Descriptor) error {
+	return localruntime.CheckProjectRoot(resolved.project.Root, descriptor.ProjectRoot, descriptor.ProjectRootDevice, descriptor.ProjectRootInode, resolved.stopping)
+}
+
+func checkHealthRoot(resolved resolvedProject, health healthDocument) error {
+	if health.ProtocolVersion != localruntime.ProtocolVersion {
+		return fmt.Errorf("%w: unsupported health protocol_version %d", localruntime.ErrIncompatibleVersion, health.ProtocolVersion)
+	}
+	return localruntime.CheckProjectRoot(resolved.project.Root, health.ProjectRoot, health.ProjectRootDevice, health.ProjectRootInode, resolved.stopping)
+}
+
+// A missing descriptor does not prove the shared endpoint is absent.
+func checkUnpublishedIdentity(ctx context.Context, resolved resolvedProject) error {
+	health, err := getHealth(ctx, resolved.paths.SocketPath)
+	if err != nil {
+		return nil
+	}
+	return checkHealthRoot(resolved, health)
 }
