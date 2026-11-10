@@ -179,6 +179,27 @@ func main() {
 					{"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet", "supportsEffort": true, "supportedEffortLevels": []string{"low", "medium", "high"}},
 					{"value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku", "supportsEffort": false, "supportedEffortLevels": []string{}},
 				}}
+			case "get_usage":
+				// USAGEWARN: Claude Code's model-free usage read. Every request is kept in
+				// records/get-usage-req-<member>-<ns>.json. The answer is the file
+				// records/get-usage-<member>.json (else records/get-usage.json), holding
+				// the response body ({"rate_limits": {"five_hour": {"utilization": 42,
+				// "resets_at": "<ISO-8601>"}, "seven_day": ...}}). With neither file the
+				// app answers as one that has no such request: an error.
+				_ = os.WriteFile(filepath.Join(records, fmt.Sprintf("get-usage-req-%s-%d.json", env["TEAMUP_MANAGED_MEMBER"], time.Now().UnixNano())), []byte("{}"), 0o600)
+				raw, err := os.ReadFile(filepath.Join(records, "get-usage-"+env["TEAMUP_MANAGED_MEMBER"]+".json"))
+				if err != nil {
+					raw, err = os.ReadFile(filepath.Join(records, "get-usage.json"))
+				}
+				if err != nil {
+					emit(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": frame.RequestID, "error": "Unsupported control request subtype: get_usage"}})
+					continue
+				}
+				var body map[string]any
+				if json.Unmarshal(raw, &body) != nil {
+					body = map[string]any{}
+				}
+				resp = body
 			case "get_settings":
 				applied := map[string]any{"model": model, "effort": effort}
 				if model == "haiku" {
