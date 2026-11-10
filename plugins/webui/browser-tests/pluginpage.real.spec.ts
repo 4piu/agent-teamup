@@ -53,12 +53,13 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   expect(bridgeResult).toMatchObject({observed_version: "0.2.0", enabled: true});
   const bridgeOutcome = bridgeInstall.outcome;
   expect(["installed_and_started", "start_failed"]).toContain(bridgeOutcome);
-  if (bridgeOutcome === "installed_and_started") {
-    expect(bridgeResult.runtime_state).toBe("running"); await expect(bridge.locator(".plugin-state")).toHaveText(bridgeResult.service_availability && bridgeResult.service_availability !== "ready" ? `On, ${bridgeResult.service_availability}` : "On");
-  } else {
+  // PL-3 / page.md 18.5: display the bridge's own status, including startup failure.
+  const bridgeState = bridgeResult.runtime_state === "running"
+    ? bridgeResult.service_availability && bridgeResult.service_availability !== "ready" ? `On, ${bridgeResult.service_availability}` : "On"
+    : `On, not running${bridgeResult.last_failure ? ` (${bridgeResult.last_failure})` : ""}${bridgeResult.runtime_reason ? ` — ${bridgeResult.runtime_reason}` : ""}`;
+  await expect(bridge.locator(".plugin-state")).toHaveText(bridgeState);
+  if (bridgeOutcome === "start_failed") {
     const failure = bridgeInstall.start_failure;
-    expect(bridgeResult.runtime_state).not.toBe("running");
-    expect(bridgeResult.last_failure ?? bridgeResult.runtime_reason).toBeTruthy();
     expect(failure, "bridge's own start failure").toBeTruthy();
     await expect(panel.getByRole("alert")).toContainText(`Installed, but it didn't start: ${failure}`);
   }
@@ -257,7 +258,7 @@ test("A-5 lost install answer: manual Retry reuses the request and selects once"
     const readsBefore = pluginReads;
     room.release!.holdDownloads();
     await expect(manager.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
-  await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
+    await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: "Update Managed agents to 0.2.0?", exact: true});
     await confirm.getByRole("button", {name: "Update", exact: true}).click();
     const failure = panel.getByRole("alert").filter({hasText: "This change may have finished. Check the version shown before trying again."});

@@ -18,8 +18,8 @@ container, no retries, disposable profiles and scratch projects. Nothing uses th
 | A-5 | Drop the install answer through a fault proxy while a real installation is running. Check exact lost-answer text and current plugins reread, no automatic resend, manual Retry with the same key/body, first answer replay, and exactly one selection revision increment. | PP-7, PP-10 |
 
 A-1..A-5 are executable in this tester checkpoint. A-1's absent-release
-journey failed as expected on the base. A-2/A-4's source-installed fixture is
-being checked separately on the base before final acceptance. Alice resolved
+journey failed as expected on the base; A-2..A-5 also reached their first
+missing-feature assertions after setup positive controls (see baseline.md). Alice resolved
 the two-client lock conflict in place: A-2 uses two tabs on one client.
 No Discord account or fake Discord is used. This list is not an acceptance verdict.
 
