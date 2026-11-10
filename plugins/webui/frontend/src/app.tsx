@@ -374,9 +374,10 @@ export function App({controller, browserAccess}: AppProps) {
             }
             article.scrollIntoView({block: "start"});
             article.focus({preventScroll: true});
-            // Record the reveal before a pending ack can publish a layout;
-            // native scroll delivery may arrive after that update.
-            scroll.onScroll();
+            // This navigation owns the position even if the late unread bar
+            // changed the viewport before ResizeObserver ran. Record it without
+            // the native-scroll repair that keeps a following reader at latest.
+            scroll.recordPlacement();
             controller.reachUnreadEntry(entry.id);
             resolve();
           };

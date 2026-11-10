@@ -9,6 +9,8 @@ export const revealEvent = "teamup-focus-reveal";
 export interface ConversationScroll {
   scrollerRef: React.RefObject<HTMLElement | null>;
   onScroll: () => void;
+  /** Record an explicit navigation's placement, which supersedes following the bottom. */
+  recordPlacement: () => void;
   /** Live arrivals from others received while the reader was scrolled up. */
   unseen: number;
   jumpToLatest: () => void;
@@ -199,6 +201,14 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     observed.current = {element: scroller, observer};
   });
 
+  const recordPlacement = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    recordPosition(Math.abs(scroller.scrollTop - previous.current.scrollTop) > 1);
+    previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
+    if (atBottom.current) { revealed.current = false; setUnseen(0); }
+  }, [recordPosition]);
+
   const onScroll = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
@@ -209,10 +219,8 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     // event too; an actual gesture, or a stable-size programmatic scroll,
     // still enters browsing immediately.
     if (!scrollIntent.current && resized && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack) scrollToBottom();
-    recordPosition(Math.abs(scroller.scrollTop - previous.current.scrollTop) > 1);
-    previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
-    if (atBottom.current) { revealed.current = false; setUnseen(0); }
-  }, [recordPosition, scrollToBottom]);
+    recordPlacement();
+  }, [recordPlacement, scrollToBottom]);
 
   const jumpToLatest = useCallback(() => {
     revealed.current = false;
@@ -222,7 +230,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     scrollToBottom();
   }, [scrollToBottom]);
 
-  return {scrollerRef, onScroll, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout, topMessageID};
+  return {scrollerRef, onScroll, recordPlacement, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout, topMessageID};
 }
 
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
