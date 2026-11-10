@@ -169,7 +169,7 @@ async function assertShippingAssets(page: import("@playwright/test").Page): Prom
   }
 }
 test.afterEach(async () => {
-  if (!room) return;
+  if (test.info().status === "skipped" || !room) return;
   writeFileSync(join(room.evidence, "release-requests.json"), JSON.stringify(room.release?.requests, null, 2));
   await room.cleanup();
 });

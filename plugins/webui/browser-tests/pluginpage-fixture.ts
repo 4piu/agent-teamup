@@ -125,6 +125,7 @@ export class PluginPageRoom extends W6RealRoom {
     const identities = new Map<string, string>();
     for (const name of launches) {
       const record = JSON.parse(readFileSync(join(this.root, "bin/records", name), "utf8"));
+      if (!record.env.TEAMUP_MANAGED_MEMBER) continue; // Adapter capability probes have no conversation.
       const args: string[] = record.args;
       const flag = args.includes("--resume") ? "--resume" : "--session-id";
       const conversation = args[args.indexOf(flag) + 1];
