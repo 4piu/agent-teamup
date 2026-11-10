@@ -7,7 +7,7 @@ import {ConfigSettingsStore, type ConfigDocument} from "./config-settings";
 import {HTTPError, type RoomTransport} from "./transport";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 let host: HTMLDivElement, root: Root;
-const doc = (revision="r1", saved=1000):ConfigDocument => ({revision,problems:[],templates:{helper:{harness_id:"codex"}},plugins:{"teamup.webui":{enabled:true}},entries:[
+const doc = (revision="r1", saved=1000):ConfigDocument => ({revision,problems:[],files_edited:true,templates:{helper:{harness_id:"codex"}},plugins:{"teamup.webui":{enabled:true}},entries:[
   {key:"timeout_ms",saved,running:1000,default:1000,start_only:true,applies_at_next_start:true,meaning:"A delay."},
   {key:"other",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"Another field."},
   {key:"flag",saved:false,running:false,default:false,start_only:false,applies_at_next_start:false,meaning:"A switch."}
@@ -94,4 +94,26 @@ it("R-4 field Reload replaces only its draft while page Reload keeps other draft
   const reload=[...field().querySelectorAll("button")].find(button=>button.textContent==="Reload");expect(reload).toBeTruthy();
   await act(async()=>reload!.click());expect(field().querySelector("input")!.value).toBe("3000");expect(field("other").querySelector("input")!.value).toBe("9");
   expect(field().textContent).not.toContain("Changed elsewhere");expect(fetchJSON.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it("U-2 F-2/F-3 Reload follows files_edited, is off while a reload runs, and reads again on focus or visibility", async()=>{
+  let edited=false;
+  const fetchJSON=vi.fn(async(path:string):Promise<unknown>=>path.endsWith("config:reload")?{outcome:"applied",problems:[]}:{...doc(),files_edited:edited});
+  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async()=>root.render(<header><ConfigReload store={store}/></header>));
+  const button=()=>host.querySelector<HTMLButtonElement>("header button")!;
+  await act(async()=>store.load());expect(button().disabled).toBe(true);
+  edited=true;
+  await act(async()=>{window.dispatchEvent(new Event("focus"));});
+  expect(button().disabled).toBe(false);
+  let finish!:(value:unknown)=>void;
+  fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const reloading=act(async()=>{button().click();});
+  await reloading;expect(button().disabled).toBe(true);expect(button().textContent).toBe("Reloading…");
+  edited=false;
+  await act(async()=>{finish({outcome:"applied",problems:[]});});
+  expect(button().disabled).toBe(true);expect(button().textContent).toBe("Reload");
+  const before=fetchJSON.mock.calls.length;
+  await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+  expect(fetchJSON.mock.calls.length).toBe(before+1);
 });

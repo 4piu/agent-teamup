@@ -64,3 +64,15 @@ it("R-3 routes only this key's 422 problems under the field", () => {
 it.each([[409,"config_edited","The configuration files were edited. Run teamup config reload first.","reload"],[409,"config_stale","The configuration changed. Reload it and try again.","reload"],[403,"forbidden","Only the room's owner can change settings.",undefined],[500,"internal","The room had a problem with this. Try again; if it keeps happening, restart the room.","retry"]])("R-3 %s %s", (status,code,text,action) => {
   const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages).toEqual([text]);expect(result.action).toBe(action);
 });
+
+it("U-2 F-3 one read at a time; requests during a read lead to one more read", async()=>{
+  const {store,fetchJSON}=setup();
+  let finish!:(value:unknown)=>void;
+  fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+  const first=store.load();
+  void store.load();void store.load();
+  expect(fetchJSON).toHaveBeenCalledTimes(1);
+  finish({...config(),files_edited:true});await first;
+  expect(fetchJSON).toHaveBeenCalledTimes(2);
+  expect(store.current().document?.files_edited).toBeUndefined();
+});

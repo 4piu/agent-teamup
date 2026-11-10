@@ -6,7 +6,7 @@ export interface ConfigEntry {
   key: string; saved: unknown; running: unknown; default: unknown;
   start_only: boolean; applies_at_next_start: boolean; meaning: string;
 }
-export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]}
+export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]; files_edited?: boolean}
 
 export const changedElsewhere = "Changed elsewhere. Your edit is kept. Reload to see the new value.";
 export const formatConfigValue = (value: unknown): string => value === null ? "none" : JSON.stringify(value) ?? "none";
@@ -47,6 +47,8 @@ export class ConfigSettingsStore {
   private listeners = new Set<()=>void>();
   private read = 0;
   private invalidated = false;
+  private loading?: Promise<void>;
+  private again = false;
   private reloadTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly transport: RoomTransport, private readonly confirmed?: (document: ConfigDocument) => void) {}
   current = (): View => this.view;
@@ -61,7 +63,18 @@ export class ConfigSettingsStore {
   }
   async load(): Promise<void> {
     if (this.view.saving || this.view.reloading) {this.invalidated = true;return;}
-    await this.readDocument();
+    // One read at a time; a request during a read leads to exactly one more after it.
+    if (this.loading) {this.again = true;return this.loading;}
+    this.loading = (async()=>{
+      try {
+        do {
+          this.again = false;
+          await this.readDocument();
+          if (this.again && (this.view.saving || this.view.reloading)) {this.again = false;this.invalidated = true;}
+        } while (this.again);
+      } finally {this.loading = undefined;}
+    })();
+    return this.loading;
   }
   private async readDocument(): Promise<ConfigDocument | undefined> {
     const request = ++this.read;

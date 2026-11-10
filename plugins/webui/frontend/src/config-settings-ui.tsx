@@ -8,9 +8,15 @@ const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : t
 
 export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
+  useEffect(()=>{
+    // Files are edited outside the page: read again when the person comes back.
+    const back = () => {if (document.visibilityState === "visible") void store.load();};
+    window.addEventListener("focus",back);document.addEventListener("visibilitychange",back);
+    return ()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};
+  },[store]);
   return <div className="config-toolbar">
     {view.reloadText && <div className="config-reload-result" role="status" tabIndex={0}><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
-    <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button>
+    <Button variant="outline" disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button>
   </div>;
 }
 

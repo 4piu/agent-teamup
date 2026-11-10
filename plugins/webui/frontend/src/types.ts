@@ -326,6 +326,8 @@ export interface ConfigDocument {
   entries: Array<{key: string; running: unknown}>;
   templates: unknown;
   plugins: Record<string, unknown>;
+  /** Operator and service answers: the configuration files were edited and not yet loaded. */
+  files_edited?: boolean;
 }
 
 export interface AttachmentLimits {
