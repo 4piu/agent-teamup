@@ -117,3 +117,18 @@ it("U-2 F-2/F-3 Reload follows files_edited, is off while a reload runs, and rea
   await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
   expect(fetchJSON.mock.calls.length).toBe(before+1);
 });
+
+it("U-2 F-2 Reload is off while a save is in flight and on again after the save's re-read", async()=>{
+  let finish!:(value:unknown)=>void;
+  const fetchJSON=vi.fn((path:string,init?:{method?:string}):Promise<unknown>=>init?.method==="PUT" ? new Promise(resolve=>{finish=resolve;}) : Promise.resolve({...doc(),files_edited:true}));
+  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async()=>root.render(<header><ConfigReload store={store}/></header>));
+  const button=()=>host.querySelector<HTMLButtonElement>("header button")!;
+  await act(async()=>store.load());expect(button().disabled).toBe(false);
+  let saving!:Promise<unknown>;
+  await act(async()=>{saving=store.save({expected_revision:"r1",values:{timeout_ms:2000}});});
+  expect(fetchJSON.mock.calls.some(([,init])=>init?.method==="PUT")).toBe(true);
+  expect(button().disabled).toBe(true);
+  await act(async()=>{finish({});await saving;});
+  expect(button().disabled).toBe(false);
+});
