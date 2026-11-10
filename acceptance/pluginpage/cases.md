@@ -16,7 +16,8 @@ container, no retries, disposable profiles and scratch projects. Nothing uses th
 | A-4 | Inside bubblewrap only, remove an enabled source-installed Discord bridge from a protected scratch copy containing source-installed Web UI/Managed agents, members and history. Check exact confirmation, Removing feedback, selection gone in page and CLI, settings byte identity, other plugins and member/history preservation after room restart. | PP-8, PP-9 |
 | A-5 | Drop the install answer through a fault proxy while a real installation is running. Check exact lost-answer text and current plugins reread, no automatic resend, manual Retry with the same key/body, first answer replay, and exactly one selection revision increment. | PP-7, PP-10 |
 
-A-1/A-3 are executable in the first tester checkpoint. A-2/A-4/A-5 remain required;
+A-1/A-3/A-5 are executable in this tester checkpoint. Only A-1's absent-release
+journey has run (and failed as expected on the base). A-2/A-4 remain required;
 their scripts follow in tester-only commits before final acceptance. A-2's client
 restart oracle and the eligible Discord fixture are pending Alice's answer to
 msg_rs5c4pycbp98pthwevqqj1n3v0. This list is not an acceptance verdict.
@@ -27,6 +28,10 @@ assigned to Bob; conformance code is tester-owned per AGENTS.md.
 Run command: `python3 acceptance/pluginpage/run.py [Playwright filters]`.
 The runner builds committed assets as embedded, without rebuilding frontend assets.
 Full acceptance waits for the reviewed final composition and runs A-1..A-5 once.
+The runner now records the resource floor during the browser run and container
+peak memory/OOM state; this telemetry addition has syntax validation only and
+will be exercised at the next required run. Shared browser dependencies are
+mounted read-only after matching the lockfile, with no worktree symlink needed.
 
 Cleanup: each run stops its scratch room/client/release server, removes scratch
 profiles and the container, and retains logs/traces until installation and live smoke.

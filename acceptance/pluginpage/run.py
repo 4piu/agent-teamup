@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+os.umask(0o077)
 repo = Path(__file__).resolve().parents[2]
 work = repo.parents[1]
 head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
@@ -24,11 +25,18 @@ container = "pluginpage-" + stamp.lower()
 image = "mcr.microsoft.com/playwright:v1.63.0-noble"
 env = {k: v for k, v in os.environ.items() if not k.startswith("TEAMUP_")}
 env.update(CGO_ENABLED="0", GOMAXPROCS="2", GOTMPDIR=str(scratch / "tmp"))
-for name in ["tmp", "inputs", "inputs/session-manager", "rooms", "home"]:
+for name in ["tmp", "inputs", "inputs/session-manager", "inputs/discord-bridge", "rooms", "home"]:
     (scratch / name).mkdir(parents=True, exist_ok=True)
 manifest = {"head": head, "argv": sys.argv, "image": image, "logs": str(logs), "scratch": str(scratch)}
 code = 2
 try:
+    deps = repo / "plugins/webui/node_modules"
+    if not deps.exists():
+        common = Path(subprocess.check_output(["git", "rev-parse", "--git-common-dir"], cwd=repo, text=True).strip()).resolve()
+        deps = common.parent / "plugins/webui/node_modules"
+        if (common.parent / "plugins/webui/package-lock.json").read_bytes() != (repo / "plugins/webui/package-lock.json").read_bytes():
+            raise RuntimeError("shared dependency tree has a different lockfile")
+    if not (deps / "@playwright/test/package.json").exists(): raise RuntimeError("pinned browser dependencies missing")
     mem = int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:"))) * 1024
     manifest["preflight"] = {"uptime": subprocess.check_output(["uptime"], text=True).strip(), "memory_available": mem,
                              "disk_available": shutil.disk_usage(scratch).free, "load": os.getloadavg()[0]}
@@ -39,30 +47,54 @@ try:
         out.write(f"HEAD {head}\n"); out.flush()
         for cwd, target, source in [(repo, "teamup", "./cmd/teamup"), (repo, "teamup-core", "./cmd/teamup-core"),
                                     (repo / "plugins/webui", "teamup-webui", "./cmd/teamup-webui"),
-                                    (repo / "plugins/session-manager", "session-manager/teamup-session-manager", "./cmd/teamup-session-manager")]:
+                                    (repo / "plugins/session-manager", "session-manager/teamup-session-manager", "./cmd/teamup-session-manager"),
+                                    (repo / "plugins/discord-bridge", "discord-bridge/teamup-discord-bridge", "./cmd/teamup-discord-bridge")]:
             command = ["go", "build", "-p=2", "-o", str(scratch / "inputs" / target), source]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
-    for name in ["manifest.json", "THIRD_PARTY_NOTICES.txt", "schemas"]:
-        source = repo / "plugins/session-manager" / name
-        if source.is_dir(): shutil.copytree(source, scratch / "inputs/session-manager" / name)
-        else: shutil.copy2(source, scratch / "inputs/session-manager" / name)
+        command = ["go", "build", "-p=2", "-tags=acceptance", "-o", str(scratch / "inputs/fake-claude"), "./acceptance/followup/fake-claude"]
+        out.write(json.dumps(command) + "\n"); out.flush()
+        subprocess.run(command, cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
+    for plugin in ["session-manager", "discord-bridge"]:
+        for name in ["manifest.json", "THIRD_PARTY_NOTICES.txt", "schemas"]:
+            source = repo / "plugins" / plugin / name
+            if not source.exists(): continue
+            if source.is_dir(): shutil.copytree(source, scratch / "inputs" / plugin / name)
+            else: shutil.copy2(source, scratch / "inputs" / plugin / name)
     (logs / "input-hashes.json").write_text(json.dumps({str(p.relative_to(scratch)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (scratch / "inputs").rglob("*") if p.is_file()}, indent=2))
     runtime_env = {"HOME": "/s/home", "TMPDIR": "/s/tmp", "TEAMUP_W6_MANAGER_BIN": "/s/inputs/teamup",
         "TEAMUP_W6_CORE_BIN": "/s/inputs/teamup-core", "TEAMUP_W6_WEBUI_BIN": "/s/inputs/teamup-webui",
-        "PLUGINPAGE_MANAGER_BUNDLE": "/s/inputs/session-manager", "TEAMUP_W6_PRODUCT_PLUGIN_ROOT": "/w/plugins/webui",
+        "PLUGINPAGE_MANAGER_BUNDLE": "/s/inputs/session-manager", "PLUGINPAGE_BRIDGE_BUNDLE": "/s/inputs/discord-bridge",
+        "PLUGINPAGE_FAKE_CLAUDE": "/s/inputs/fake-claude", "TEAMUP_W6_PRODUCT_PLUGIN_ROOT": "/w/plugins/webui",
         "TEAMUP_W6_PRODUCT_HEAD": head, "TEAMUP_W6_SCRATCH_ROOT": "/s/rooms", "TEAMUP_W6_EVIDENCE_ROOT": "/e/rooms",
         "TEAMUP_W6_OUTPUT_DIR": "/e/test-results", "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright"}
-    command = ["docker", "run", "--rm", "--init", "--name", container, "--network", "host", "--cpus", "2", "--memory", "4g", "--shm-size", "1g",
-        "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{repo}:/w:ro", "-v", f"{(repo / 'plugins/webui/node_modules').resolve()}:/w/plugins/webui/node_modules:ro",
+    command = ["docker", "run", "--init", "--name", container, "--network", "host", "--cpus", "2", "--memory", "4g", "--shm-size", "1g",
+        "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{repo}:/w:ro", "-v", f"{deps.resolve()}:/w/plugins/webui/node_modules:ro",
         "-v", f"{scratch}:/s", "-v", f"{logs}:/e", "-w", "/w/plugins/webui"]
     for key, value in runtime_env.items(): command.extend(["-e", f"{key}={value}"])
     command.extend([image, "node", "node_modules/@playwright/test/cli.js", "test", "--config", "browser-tests/playwright.pluginpage.config.ts", *sys.argv[1:]])
     manifest["command"] = command
     with (logs / "test.log").open("w") as out:
         out.write(f"HEAD {head}\n{json.dumps(command)}\n"); out.flush()
-        result = subprocess.run(command, stdout=out, stderr=subprocess.STDOUT)
-    code = result.returncode
+        running = subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT)
+        peak = 0
+        samples = []
+        while running.poll() is None:
+            stats = subprocess.run(["docker", "exec", container, "cat", "/sys/fs/cgroup/memory.peak"], capture_output=True, text=True)
+            if stats.returncode == 0: peak = max(peak, int(stats.stdout.strip()))
+            sample = {"at": time.time(), "load": os.getloadavg()[0], "disk": shutil.disk_usage(scratch).free,
+                      "memory_available": int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:"))) * 1024}
+            samples.append(sample)
+            if sample["load"] >= 12 or sample["disk"] < 5_000_000_000 or sample["memory_available"] < 4_000_000_000:
+                manifest["setup_failure"] = "resource floor failed during run; no verdict"
+                subprocess.run(["docker", "stop", "--time", "10", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(1)
+        state = json.loads(subprocess.check_output(["docker", "inspect", container], text=True))[0]["State"]
+        manifest["memory"] = {"limit": 4 * 1024 ** 3, "peak": peak, "oom_killed": state["OOMKilled"]}
+        manifest["resources"] = samples
+        if not peak or peak >= 0.85 * 4 * 1024 ** 3 or state["OOMKilled"]:
+            manifest["setup_failure"] = "container memory margin failed or telemetry missing; no verdict"
+    code = 2 if manifest.get("setup_failure") else running.returncode
 except Exception as error:
     manifest["setup_failure"] = str(error)
 finally:

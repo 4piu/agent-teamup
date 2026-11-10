@@ -30,6 +30,12 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
       await line.getByRole("button", {name: "Retry", exact: true}).click();
       await expect(webui.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
     } else await expect(webui.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
+    if (mode !== "none") {
+      await expect(panel.getByRole("heading", {name: "Available", exact: true})).toBeVisible();
+      const available = panel.locator(".plugin-row").filter({has: page.getByText("Discord bridge", {exact: true})});
+      await expect(available.getByRole("combobox", {name: "Version", exact: true})).toHaveValue("0.2.0");
+      await expect(available.getByRole("button", {name: "Install", exact: true})).toBeEnabled();
+    }
     await expect(manager.getByRole("button", {name: "Remove", exact: true})).toBeEnabled();
     await manager.getByRole("button", {name: "Turn on", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Turn off", exact: true})).toBeEnabled();
