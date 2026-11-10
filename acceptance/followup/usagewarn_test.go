@@ -419,7 +419,7 @@ func TestUsagewarnA2OwnersPath(t *testing.T) {
 	r.a2Write(r.wrapper, "rate-limits-read.json", a2CodexRead(55, reset5.Unix()))
 	t.Cleanup(func() { t.Logf("A-2: the fake Claude received %d get_usage requests", r.uwRequests()) })
 	claude := r.uwCreateClaude("uw-claude")
-	codex := r.createCodex("uw-codex", nil)
+	codex := r.createCodex("uw-codex", "auto")
 	turnsBefore := userTurns(r.rollout(r.thread(codex)))
 	framesBefore := r.uwUserFrames()
 
@@ -485,7 +485,7 @@ func TestUsagewarnA3RealApps(t *testing.T) {
 	t.Cleanup(func() { p62RoomHook = old })
 	r := newP62Room(t)
 	claude := r.uwCreateClaude("uw-real-claude")
-	codex := r.createCodex("uw-real-codex", nil)
+	codex := r.createCodex("uw-real-codex", "auto")
 	turnsBefore := userTurns(r.rollout(r.thread(codex)))
 
 	type key struct{ member, source, observed string }
