@@ -917,6 +917,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     // Matches settings.Default's attachment warning threshold; measure the actual generated payloads.
     return json(response, {attachments_bytes, attachments_warn_bytes: 5 * 1024 ** 3});
   }
+  if (request.method === "GET" && path === "/api/v1/plugin-releases") return json(response, {releases_state:"none", accepts_releases:true, plugins:[]});
   if (request.method === "GET" && path === "/api/v1/plugins") return json(response, {plugins:workerRoom?.plugins ?? []});
   if (request.method === "GET" && path === "/api/v1/hosts") return json(response, {hosts:workerRoom?.hosts ?? []});
   // SCALEHOST R-7: the browser asks the connected host for fresh candidates.

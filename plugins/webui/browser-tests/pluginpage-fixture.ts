@@ -14,6 +14,12 @@ export const productRoot = resolve(import.meta.dirname, "..");
 export class PluginPageRoom extends W6RealRoom {
   release?: PluginReleaseServer;
   sourcePlugins: string[] = [];
+  private roomStartedAt = 0;
+  override startRoom(): void {this.roomStartedAt = Date.now(); super.startRoom();}
+  protectProject(): void {
+    this.teamup("protect", "on");
+    expect(JSON.parse(readFileSync(join(this.project, ".teamup/project.json"), "utf8")).protected, "fixture is actually protected").toBe(true);
+  }
   private isolatedEnvironment(): NodeJS.ProcessEnv {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("TEAMUP_") && !["CODEX_HOME", "CLAUDE_CONFIG_DIR"].includes(k)));
     return {...env,
@@ -142,9 +148,14 @@ export class PluginPageRoom extends W6RealRoom {
     return [...identities].map(([member, conversation]) => ({member, conversation})).sort((a, b) => a.member.localeCompare(b.member));
   }
   async expectWorkersRunning(operator: string, ids: string[]): Promise<void> {
+    await expect.poll(async () => {
+      const plugins = await this.coreCall<{plugins: Array<{plugin_id: string; runtime_state?: string}>}>("GET", "/v1/plugins", undefined, operator);
+      return plugins.body.plugins?.find(p => p.plugin_id === "teamup.session-manager")?.runtime_state;
+    }, {timeout: 40_000}).toBe("running");
     for (const id of ids) await expect.poll(async () => {
-      const member = await this.coreCall<{worker?: {state: string}}>("GET", `/v1/members/${id}`, undefined, operator);
-      return member.body.worker?.state;
+      const member = await this.coreCall<{worker?: {state: string; reported_at: string}}>("GET", `/v1/members/${id}`, undefined, operator);
+      const worker = member.body.worker;
+      return worker && Date.parse(worker.reported_at) >= this.roomStartedAt ? worker.state : undefined;
     }, {timeout: 40_000}).toBe("running");
   }
   override async cleanup(): Promise<void> {try {await super.cleanup();} finally {await this.release?.close();}}

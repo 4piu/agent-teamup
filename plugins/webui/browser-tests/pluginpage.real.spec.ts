@@ -111,7 +111,7 @@ test("A-4 protected source project copy: Remove preserves settings, members and 
   const settings = join(room.project, ".teamup/config/plugins/teamup.discord-bridge.json");
   writeFileSync(settings, "{}\n", {mode: 0o600});
   const settingsBefore = readFileSync(settings);
-  room.teamup("protect");
+  room.protectProject();
   room.stopRoom();
   const copy = join(room.root, "project-snapshot"); cpSync(room.project, copy, {recursive: true, verbatimSymlinks: true});
   renameSync(room.project, join(room.root, "source-project-stopped"));
@@ -217,7 +217,7 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
   });
 }
 test("A-3 protected project displays command-line note and refuses release installation", async ({page}) => {
-  room.teamup("protect"); room.release!.mode = "available";
+  room.protectProject(); room.release!.mode = "available";
   const panel = await openPlugins(page, room);
   await expect(panel.getByText("Updates for this project come from the command line.", {exact: true})).toHaveCount(2);
   await expect(panel.getByRole("button", {name: /^Update to /})).toHaveCount(0);
