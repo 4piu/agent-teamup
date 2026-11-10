@@ -28,6 +28,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   writeFileSync(join(room.evidence, "initial-client.json"), JSON.stringify(initialClient, null, 2));
   expect(initialClient.some(p => p.executable.includes("/0.1.0-dev/") && p.executable.endsWith("teamup-webui"))).toBe(true);
   const manager = pluginRow(panel, page, "Managed agents");
+  await expect(manager.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
   await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
   const dialog = page.getByRole("dialog", {name: "Update Managed agents to 0.2.0?", exact: true});
   await expect(dialog).toContainText("Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.");
@@ -43,17 +44,21 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   const afterManager = room.nativeConversations();
   expect(afterManager).toEqual(before);
   const bridge = pluginRow(panel, page, "Discord bridge");
+  const bridgeAnswer = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/plugin-releases:install"));
   await bridge.getByRole("button", {name: "Install", exact: true}).click();
+  const bridgeInstall = await (await bridgeAnswer).json() as {outcome: string; start_failure?: string};
   await expect(bridge.getByText("Version 0.2.0", {exact: true})).toBeVisible();
   const plugins = await room.coreCall<{plugins: PluginWire[]}>("GET", "/v1/plugins", undefined, actors.operator);
   const bridgeResult = plugins.body.plugins.find(p => p.plugin_id === "teamup.discord-bridge")!;
   expect(bridgeResult).toMatchObject({observed_version: "0.2.0", enabled: true});
-  let bridgeOutcome: string;
-  if (bridgeResult.runtime_state === "running") {
-    bridgeOutcome = "installed_and_started"; await expect(bridge.locator(".plugin-state")).toHaveText(bridgeResult.service_availability && bridgeResult.service_availability !== "ready" ? `On, ${bridgeResult.service_availability}` : "On");
+  const bridgeOutcome = bridgeInstall.outcome;
+  expect(["installed_and_started", "start_failed"]).toContain(bridgeOutcome);
+  if (bridgeOutcome === "installed_and_started") {
+    expect(bridgeResult.runtime_state).toBe("running"); await expect(bridge.locator(".plugin-state")).toHaveText(bridgeResult.service_availability && bridgeResult.service_availability !== "ready" ? `On, ${bridgeResult.service_availability}` : "On");
   } else {
-    bridgeOutcome = "start_failed";
-    const failure = bridgeResult.last_failure ?? bridgeResult.runtime_reason;
+    const failure = bridgeInstall.start_failure;
+    expect(bridgeResult.runtime_state).not.toBe("running");
+    expect(bridgeResult.last_failure ?? bridgeResult.runtime_reason).toBeTruthy();
     expect(failure, "bridge's own start failure").toBeTruthy();
     await expect(panel.getByRole("alert")).toContainText(`Installed, but it didn't start: ${failure}`);
   }
@@ -83,7 +88,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
     expect(afterRestart.body.plugins.find(p => p.plugin_id === id)).toMatchObject({observed_version: "0.2.0", enabled: true});
   }
   for (const tab of [page, other]) await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
-  writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, bridgeOutcome, bridgeResult, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
+  writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, bridgeOutcome, bridgeInstall, bridgeResult, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
 });
 
 test("A-4 protected source project copy: Remove preserves settings, members and history", async ({page}) => {
@@ -204,7 +209,7 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     await confirmation.getByRole("button", {name: "Turn off", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Turn on", exact: true})).toBeEnabled();
     if (test.info().project.name === "phone") {
-      for (const button of await manager.getByRole("button").all()) {const box = await button.boundingBox(); expect(box?.height).toBeGreaterThanOrEqual(44);}
+      for (const button of await panel.locator(".plugin-row button").all()) {const box = await button.boundingBox(); expect(box?.height).toBeGreaterThanOrEqual(44);}
       const bodyWidth = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(bodyWidth).toBeLessThanOrEqual(390);
     }
@@ -229,8 +234,9 @@ test("A-5 lost install answer: manual Retry reuses the request and selects once"
   test.skip(test.info().project.name === "phone", "A-5 is a desktop real-server fault journey");
   room.release!.mode = "available";
   const requests: unknown[] = [];
-  let lost = false, firstResult: unknown;
+  let lost = false, firstResult: unknown, pluginReads = 0;
   const proxy = await room.protocolMismatchLauncher(false, async (incoming, outgoing, body) => {
+    if (incoming.method === "GET" && incoming.url === "/v1/plugins") pluginReads++;
     if (incoming.method !== "POST" || incoming.url !== "/v1/plugin-releases:install") return false;
     requests.push(JSON.parse(body));
     if (lost) return false;
@@ -248,17 +254,22 @@ test("A-5 lost install answer: manual Retry reuses the request and selects once"
     const panel = await openPlugins(page, room, proxy.launchURL, proxy.output);
     const manager = panel.locator(".plugin-row").filter({has: page.getByText("Managed agents", {exact: true})});
     const before = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
+    const readsBefore = pluginReads;
     room.release!.holdDownloads();
-    await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
+    await expect(manager.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
+  await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: "Update Managed agents to 0.2.0?", exact: true});
     await confirm.getByRole("button", {name: "Update", exact: true}).click();
     const failure = panel.getByRole("alert").filter({hasText: "This change may have finished. Check the version shown before trying again."});
     await expect(failure).toBeVisible();
     await expect.poll(() => firstResult).toMatchObject({status: 200});
     expect(requests).toHaveLength(1);
+    expect(pluginReads, "lost answer rereads installed plugins").toBeGreaterThan(readsBefore);
+    const replay = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/plugin-releases:install"));
     await failure.getByRole("button", {name: "Retry", exact: true}).click();
     await expect.poll(() => requests.length).toBe(2);
     expect(requests[1]).toEqual(requests[0]);
+    expect(await (await replay).json()).toEqual((firstResult as {body: unknown}).body);
     await expect(failure).toHaveCount(0);
     const after = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
     expect(after.plugins["teamup.session-manager"].version).toBe("0.2.0");
