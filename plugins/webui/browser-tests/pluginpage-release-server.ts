@@ -45,13 +45,14 @@ export class PluginReleaseServer {
     this.base = `https://127.0.0.1:${address.port}/releases`;
   }
   addBundle(name: string, source: string, version = "0.2.0"): void {
-    const bundle = join(this.root, `${name}-${version}`); mkdirSync(bundle, {mode: 0o700});
+    const bundleName = `teamup-${name}_${version}_linux_amd64`;
+    const bundle = join(this.root, bundleName); mkdirSync(bundle, {mode: 0o700});
     const manifest = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8")); manifest.plugin_version = version;
     writeFileSync(join(bundle, "manifest.json"), JSON.stringify(manifest));
     copyFileSync(join(source, manifest.entrypoint.executable), join(bundle, manifest.entrypoint.executable));
     for (const extra of ["schemas", "THIRD_PARTY_NOTICES.txt"]) if (existsSync(join(source, extra))) cpSync(join(source, extra), join(bundle, extra), {recursive: true});
     const filename = `teamup-${name}_${version}_linux_amd64.tar.gz`, path = join(this.root, filename);
-    execFileSync("tar", ["-czf", path, "-C", bundle, "."]);
+    execFileSync("tar", ["-czf", path, "-C", this.root, bundleName]);
     const bytes = readFileSync(path); this.assets.set(`/${filename}`, bytes);
     this.assets.set(`/${filename}.sha256`, Buffer.from(`${createHash("sha256").update(bytes).digest("hex")}  ${filename}\n`));
   }
