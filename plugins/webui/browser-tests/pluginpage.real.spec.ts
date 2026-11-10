@@ -95,9 +95,9 @@ test("A-4 protected source project copy: Remove preserves settings, members and 
   const snapshot = await room.coreCall<{channels: Array<{id: string}>; members: Array<{id: string}>}>("GET", "/v1/snapshot", undefined, actors.operator);
   expect(snapshot.status).toBe(200);
   const message = await room.coreCall<{message: {id: string}}>("POST", "/v1/messages", {
-    channel_id: snapshot.body.channels[0].id, recipient_member_ids: [], priority: "normal",
+    channel_id: snapshot.body.channels[0].id, recipient_member_ids: actors.memberIDs, priority: "normal",
     content: {format: "text/plain", text: "PLUGINPAGE preserved history sentinel"}}, actors.operator, {"Idempotency-Key": "pp-history"});
-  expect(message.status, "setup: real durable history exists before copy").toBe(201);
+  expect(message.status, `setup: real durable history exists before copy: ${JSON.stringify(message.body)}`).toBe(201);
   const enabled = await room.coreCall<{plugin: PluginWire}>("PUT", "/v1/plugins/teamup.discord-bridge/enablement", {expected_revision: 0}, actors.operator);
   expect(enabled.status, "setup: bridge is turned on through the real route").toBe(200);
   expect(enabled.body.plugin.enabled).toBe(true);
