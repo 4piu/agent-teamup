@@ -16,6 +16,7 @@ head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True
 stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 logs = work / "logs" / "pluginpage" / stamp
 logs.mkdir(parents=True, exist_ok=False)
+(logs / "rooms").mkdir()
 scratch_parent = work / "scratch" / "pluginpage"
 scratch_parent.mkdir(parents=True, exist_ok=True)
 scratch = Path(tempfile.mkdtemp(prefix="run-", dir=scratch_parent))
