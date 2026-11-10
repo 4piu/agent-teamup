@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -406,13 +407,24 @@ func TestUsagewarnA1Journey(t *testing.T) {
 
 // ---- A-2 -----------------------------------------------------------------------
 
-// A-2 (U-1, U-3, U-7): the owner's path. NOTE for the case list: the shared harness has
-// no builder of a bubblewrapped copy of the owner's room (protected, live-shaped data);
-// this case runs on the harness's scratch room with managed Claude and Codex agents
-// created before the restart and an owner-run Claude member, and the copy-shaped run
-// is the install rehearsal's. The check is the same: 6 minutes after the restart.
+// A-2 (U-1, U-3, U-7): the owner's path (Alice's ruling on the copy-shaped room: the
+// scratch room is built and its members created at the BASE build, the candidate is then
+// installed over it, and only then the room restarts; the owner-shaped data is the
+// install rehearsal's). UW_BASE_REPO is a checkout of the base commit, UW_BASE_BINARY its
+// teamup-core and UW_BASE_SHA256 that file's SHA-256; FU_BINARY is the candidate.
 func TestUsagewarnA2OwnersPath(t *testing.T) {
+	baseRepo, baseBinary, baseSHA := os.Getenv("UW_BASE_REPO"), os.Getenv("UW_BASE_BINARY"), os.Getenv("UW_BASE_SHA256")
+	if baseRepo == "" || baseBinary == "" || baseSHA == "" {
+		t.Fatalf("USAGEWARN_SETUP_FAILURE: UW_BASE_REPO, UW_BASE_BINARY and UW_BASE_SHA256 name the base build the room is created on")
+	}
+	candBinary, candSHA := binary, os.Getenv("FU_EXPECTED_SHA256")
+	// The room, its members and the host come from the base build.
+	binary, smSourceRepo = baseBinary, baseRepo
+	t.Setenv("FU_EXPECTED_SHA256", baseSHA)
 	r := newP62Room(t)
+	binary, smSourceRepo = candBinary, ""
+	t.Setenv("FU_EXPECTED_SHA256", candSHA)
+
 	now := time.Now().UTC()
 	reset5, reset7 := now.Add(3*time.Hour), now.Add(5*24*time.Hour)
 	r.uwAnswer(42, 18, reset5, reset7)
@@ -423,8 +435,12 @@ func TestUsagewarnA2OwnersPath(t *testing.T) {
 	turnsBefore := userTurns(r.rollout(r.thread(codex)))
 	framesBefore := r.uwUserFrames()
 
-	// Restart the room; the agents come back.
-	r.f.restart()
+	// Install the candidate over the base room: core, then the session manager, then restart.
+	r.f.down()
+	r.f.installSelectedCore()
+	r.f.installSessionManager()
+	r.f.sockOnce = sync.Once{}
+	r.f.up()
 	r.owner = r.f.operator()
 	r.person = r.f.sender()
 	r.waitIdle(claude, 120*time.Second)

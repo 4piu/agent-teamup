@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,15 +18,32 @@ const sessionManagerID = "teamup.session-manager"
 // installSessionManager installs and enables the real session-manager plugin
 // with no profiles (so no workers) and no native application (contract A9
 // item 3). The settings location and shape are blocker H1 in the handoff.
+// smSourceRepo, when set, is the checkout the session manager bundle is built from
+// instead of the repository under test (USAGEWARN A-2 builds the room at the base,
+// then installs the candidate over it).
+var smSourceRepo string
+
+func (f *fixture) smRoot() string {
+	if smSourceRepo != "" {
+		return smSourceRepo
+	}
+	return f.repoRoot()
+}
+
 func (f *fixture) installSessionManager() string {
 	f.t.Helper()
 	bundle := filepath.Join(f.root, "manager-bundle")
 	if err := os.MkdirAll(bundle, 0o700); err != nil {
 		f.t.Fatal(err)
 	}
-	f.goBuild("plugins/session-manager", filepath.Join(bundle, "teamup-session-manager"), "./cmd/teamup-session-manager")
+	build := exec.Command("go", "build", "-o", filepath.Join(bundle, "teamup-session-manager"), "./cmd/teamup-session-manager")
+	build.Dir = filepath.Join(f.smRoot(), "plugins/session-manager")
+	build.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		f.t.Fatalf("build plugins/session-manager: %v\n%s", err, out)
+	}
 	f.installHeartbeatObserver(bundle)
-	manifest, err := os.ReadFile(filepath.Join(f.repoRoot(), "plugins", "session-manager", "manifest.json"))
+	manifest, err := os.ReadFile(filepath.Join(f.smRoot(), "plugins", "session-manager", "manifest.json"))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -36,7 +54,7 @@ func (f *fixture) installSessionManager() string {
 	}
 	// The manifest may declare schema files inside the bundle (config_schemas);
 	// copy the product's schemas/ directory unchanged when it exists.
-	schemas := filepath.Join(f.repoRoot(), "plugins", "session-manager", "schemas")
+	schemas := filepath.Join(f.smRoot(), "plugins", "session-manager", "schemas")
 	if info, err := os.Stat(schemas); err == nil && info.IsDir() {
 		err := filepath.WalkDir(schemas, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
