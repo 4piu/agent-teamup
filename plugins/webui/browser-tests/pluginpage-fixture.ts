@@ -56,7 +56,7 @@ export class PluginPageRoom extends W6RealRoom {
       const manifest = JSON.parse(readFileSync(path, "utf8"));
       return [id, {path, manifest, stat: statSync(path), executable: statSync(join(path, "..", manifest.entrypoint.executable))}];
     }));
-    writeFileSync(join(this.evidence, "source-launch-diagnostic.json"), JSON.stringify({selections, list: this.teamup("plugin", "list", "--json")}, null, 2));
+    writeFileSync(join(this.evidence, "source-launch-diagnostic.json"), JSON.stringify({selections, list: this.teamup("plugin", "list", "--json"), status: (await this.coreCall("GET", "/v1/plugins", undefined, await this.operator())).body}, null, 2));
     await this.launchClient();
     writeFileSync(join(this.evidence, "source-setup.json"), JSON.stringify({room_id: this.roomID, source_toolchain: toolchain}, null, 2));
   }

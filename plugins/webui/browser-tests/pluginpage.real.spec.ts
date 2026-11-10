@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {PluginPageRoom, openPlugins, productRoot} from "./pluginpage-fixture";
 import type {ReleaseMode} from "./pluginpage-release-server";
+import {pairFromTerminal} from "./auth-helpers";
 
 let room: PluginPageRoom;
 test.beforeEach(async ({}, info) => {
@@ -11,6 +12,86 @@ test.beforeEach(async ({}, info) => {
   room = new PluginPageRoom(`pp-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
   const sourcePlugins = info.title.startsWith("A-2") ? ["webui", "session-manager"] : info.title.startsWith("A-4") ? ["webui", "session-manager", "discord-bridge"] : [];
   await room.setup(sourcePlugins);
+});
+
+test("A-2 update services and terminal-owned Web UI with two tabs", async ({page, context}) => {
+  const actors = await room.startTwoWorkers();
+  const conversations = async (operator: string) => Promise.all(actors.memberIDs.map(async id => {
+    const member = await room.coreCall<{worker: Record<string, unknown>}>("GET", `/v1/members/${id}`, undefined, operator);
+    expect(member.status).toBe(200);
+    return {member_id: id, worker: member.body.worker};
+  }));
+  const before = await conversations(actors.operator);
+  room.release!.mode = "available";
+  const panel = await openPlugins(page, room);
+  await assertShippingAssets(page);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const initialClient = room.clientExecutables();
+  expect(initialClient.some(p => p.executable.includes("/0.1.0-dev/") && p.executable.endsWith("teamup-webui"))).toBe(true);
+  const manager = pluginRow(panel, page, "Managed agents");
+  await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
+  const dialog = page.getByRole("dialog", {name: "Update Managed agents to 0.2.0?", exact: true});
+  await expect(dialog).toContainText("Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.");
+  await expect(dialog).toContainText(/Idle: 2|Activity unknown: PP Agent/);
+  room.release!.holdDownloads();
+  try {
+    await dialog.getByRole("button", {name: "Update", exact: true}).click();
+    await expect(manager.locator(".plugin-state")).toHaveText("Updating…", {timeout: 1000});
+    for (const button of await panel.locator(".plugin-row button").all()) await expect(button).toBeDisabled();
+  } finally {room.release!.resumeDownloads();}
+  await expect(manager.getByText("Version 0.2.0", {exact: true})).toBeVisible();
+  await room.expectWorkersRunning(actors.operator, actors.memberIDs);
+  const afterManager = await conversations(actors.operator);
+  // Native conversation identity is part of the durable worker record.
+  for (let i = 0; i < before.length; i++) {
+    const keys = Object.keys(before[i].worker).filter(k => /conversation|session_id|subject/.test(k));
+    expect(keys.length, "worker exposes native conversation identity").toBeGreaterThan(0);
+    for (const key of keys) expect(afterManager[i].worker[key]).toEqual(before[i].worker[key]);
+  }
+  const bridge = pluginRow(panel, page, "Discord bridge");
+  await bridge.getByRole("button", {name: "Install", exact: true}).click();
+  await expect(bridge.getByText("Version 0.2.0", {exact: true})).toBeVisible();
+  const plugins = await room.coreCall<{plugins: PluginWire[]}>("GET", "/v1/plugins", undefined, actors.operator);
+  const bridgeResult = plugins.body.plugins.find(p => p.plugin_id === "teamup.discord-bridge")!;
+  expect(bridgeResult).toMatchObject({observed_version: "0.2.0", enabled: true});
+  let bridgeOutcome: string;
+  if (bridgeResult.runtime_state === "running") {
+    bridgeOutcome = "installed_and_started"; await expect(bridge.getByText("Running", {exact: true})).toBeVisible();
+  } else {
+    bridgeOutcome = "start_failed";
+    const failure = bridgeResult.last_failure ?? bridgeResult.runtime_reason;
+    expect(failure, "bridge's own start failure").toBeTruthy();
+    await expect(panel.getByRole("alert")).toContainText(`Installed, but it didn't start: ${failure}`);
+  }
+  const webui = pluginRow(panel, page, "Web UI");
+  await webui.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
+  const clientDialog = page.getByRole("dialog", {name: "Update the Web UI to 0.2.0?", exact: true});
+  await expect(clientDialog).toContainText("The update is installed now. This page keeps the current version until you stop teamup webui in its terminal, start it again and reload this page.");
+  await clientDialog.getByRole("button", {name: "Update", exact: true}).click();
+  const terminalNote = "Update installed. Stop teamup webui in its terminal, start it again, then reload this page.";
+  await expect(webui.getByText(terminalNote, {exact: true})).toBeVisible();
+  await expect(webui.getByText("Version 0.2.0", {exact: true})).toBeVisible();
+  expect(room.clientExecutables()).toEqual(initialClient);
+  for (const tab of [page, other]) await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await page.reload();
+  await expect(page.getByText(terminalNote, {exact: true})).toHaveCount(0);
+  await room.stopClient(); await room.launchClient();
+  await pairFromTerminal(page, room.launchURL, () => room.browserOutput);
+  const restartedURL = page.url(); await page.reload(); await other.goto(restartedURL); await other.reload();
+  for (const tab of [page, other]) await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const newClient = room.clientExecutables();
+  expect(newClient.some(p => p.executable.includes("/0.2.0/") && p.executable.endsWith("teamup-webui"))).toBe(true);
+  room.stopRoom(); room.startRoom();
+  const operator = await room.operator(); await room.expectWorkersRunning(operator, actors.memberIDs);
+  expect(room.clientExecutables()).toEqual(newClient);
+  const afterRestart = await room.coreCall<{plugins: PluginWire[]}>("GET", "/v1/plugins", undefined, operator);
+  for (const id of ["teamup.session-manager", "teamup.discord-bridge"]) {
+    expect(afterRestart.body.plugins.find(p => p.plugin_id === id)).toMatchObject({observed_version: "0.2.0", enabled: true});
+  }
+  for (const tab of [page, other]) await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
+  writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, bridgeOutcome, bridgeResult, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
 });
 
 test("A-4 protected source project copy: Remove preserves settings, members and history", async ({page}) => {
