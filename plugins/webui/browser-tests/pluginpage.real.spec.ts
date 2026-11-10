@@ -1,14 +1,100 @@
 import {expect, test} from "@playwright/test";
-import {readFileSync, writeFileSync} from "node:fs";
+import {cpSync, readFileSync, renameSync, writeFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {PluginPageRoom, openPlugins, productRoot} from "./pluginpage-fixture";
 import type {ReleaseMode} from "./pluginpage-release-server";
 
 let room: PluginPageRoom;
 test.beforeEach(async ({}, info) => {
+  test.skip(info.project.name === "phone" && /^A-[245]/.test(info.title), "desktop real-server journey");
   room = new PluginPageRoom(`pp-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
-  await room.setup();
+  const sourcePlugins = info.title.startsWith("A-2") ? ["webui", "session-manager"] : info.title.startsWith("A-4") ? ["webui", "session-manager", "discord-bridge"] : [];
+  await room.setup(sourcePlugins);
 });
+
+test("A-4 protected source project copy: Remove preserves settings, members and history", async ({page}) => {
+  test.skip(test.info().project.name === "phone", "A-4 is the desktop owner-path journey");
+  expect(process.env.PLUGINPAGE_SANDBOX, "A-4 must run inside bubblewrap").toBe("bubblewrap-network-isolated");
+  const namespaces = {network: readFileSync("/proc/self/net/route", "utf8"), owner_home_hidden: !requireFileExists("/home/foo/.claude.json")};
+  expect(namespaces.owner_home_hidden).toBe(true);
+  const actors = await room.startTwoWorkers();
+  const snapshot = await room.coreCall<{channels: Array<{id: string}>; members: Array<{id: string}>}>("GET", "/v1/snapshot", undefined, actors.operator);
+  expect(snapshot.status).toBe(200);
+  const message = await room.coreCall<{message: {id: string}}>("POST", "/v1/messages", {
+    channel_id: snapshot.body.channels[0].id, recipient_member_ids: [], priority: "normal",
+    content: {format: "text/plain", text: "PLUGINPAGE preserved history sentinel"}}, actors.operator, {"Idempotency-Key": "pp-history"});
+  expect(message.status, "setup: real durable history exists before copy").toBe(201);
+  const enabled = await room.coreCall<{plugin: PluginWire}>("PUT", "/v1/plugins/teamup.discord-bridge/enablement", {expected_revision: 0}, actors.operator);
+  expect(enabled.status, "setup: bridge is turned on through the real route").toBe(200);
+  expect(enabled.body.plugin.enabled).toBe(true);
+  const settings = join(room.project, ".teamup/config/plugins/teamup.discord-bridge.json");
+  writeFileSync(settings, "{}\n", {mode: 0o600});
+  const settingsBefore = readFileSync(settings);
+  room.teamup("protect");
+  room.stopRoom();
+  const copy = join(room.root, "project-snapshot"); cpSync(room.project, copy, {recursive: true, verbatimSymlinks: true});
+  renameSync(room.project, join(room.root, "source-project-stopped"));
+  cpSync(copy, room.project, {recursive: true, verbatimSymlinks: true});
+  room.startRoom();
+  let operator = await room.operator();
+  await room.expectWorkersRunning(operator, actors.memberIDs);
+  const panel = await openPlugins(page, room);
+  await assertShippingAssets(page);
+  const bridge = pluginRow(panel, page, "Discord bridge");
+  await expect(bridge.getByRole("button", {name: "Remove", exact: true})).toBeEnabled();
+  let releaseRemove: (() => void) | undefined;
+  const hold = new Promise<void>(done => {releaseRemove = done;});
+  await page.route(url => url.pathname.endsWith("/api/v1/plugins/teamup.discord-bridge:remove"), async route => {await hold; await route.continue();});
+  const beforeRequests = room.release!.requests.length;
+  try {
+    await bridge.getByRole("button", {name: "Remove", exact: true}).click();
+    const dialog = page.getByRole("dialog", {name: "Remove Discord bridge?", exact: true});
+    await expect(dialog).toContainText("It is turned off and removed from this project. Its settings are kept, so installing it again restores them.");
+    await dialog.getByRole("button", {name: "Remove", exact: true}).click();
+    await expect(bridge.locator(".plugin-state")).toHaveText("Removing…", {timeout: 1000});
+    for (const button of await panel.locator(".plugin-row button").all()) await expect(button).toBeDisabled();
+    releaseRemove!();
+    await expect(bridge).toHaveCount(0);
+    expect(room.release!.requests.length, "Remove never needs a release source").toBe(beforeRequests);
+    expect(room.teamup("plugin", "list", "--json")).not.toContain("teamup.discord-bridge");
+    expect(readFileSync(settings)).toEqual(settingsBefore);
+    room.stopRoom(); room.startRoom(); operator = await room.operator();
+    await room.expectWorkersRunning(operator, actors.memberIDs);
+    const after = await room.coreCall<{plugins: PluginWire[]}>("GET", "/v1/plugins", undefined, operator);
+    expect(after.status).toBe(200);
+    expect(after.body.plugins.some(p => p.plugin_id === "teamup.discord-bridge")).toBe(false);
+    expect(after.body.plugins.find(p => p.plugin_id === "teamup.session-manager")).toMatchObject({enabled: true, runtime_state: "running"});
+    expect(room.browserProcess?.exitCode).toBeNull(); expect(room.browserProcess?.signalCode).toBeNull();
+    const kept = await room.coreCall<{members: Array<{id: string}>}>("GET", "/v1/snapshot", undefined, operator);
+    expect(kept.body.members.map(m => m.id).sort()).toEqual(snapshot.body.members.map(m => m.id).sort());
+    const history = await room.coreCall("GET", `/v1/messages/${message.body.message.id}`, undefined, operator);
+    expect(history.status).toBe(200); expect(JSON.stringify(history.body)).toContain("PLUGINPAGE preserved history sentinel");
+    expect(readFileSync(settings)).toEqual(settingsBefore);
+    writeFileSync(join(room.evidence, "remove-preservation.json"), JSON.stringify({namespaces,
+      member_ids: kept.body.members.map(m => m.id), message_id: message.body.message.id,
+      settings_sha256: createHash("sha256").update(settingsBefore).digest("hex"), plugins: after.body.plugins,
+      client_processes: room.clientExecutables()}, null, 2));
+  } finally {releaseRemove?.(); await page.unrouteAll({behavior: "wait"});}
+});
+
+type PluginWire = {plugin_id: string; observed_version?: string; enabled: boolean; runtime_state?: string; running_version?: string;
+  service_availability?: string; last_failure?: string; runtime_reason?: string; enablement_revision?: number};
+function pluginRow(panel: import("@playwright/test").Locator, page: import("@playwright/test").Page, name: string) {
+  return panel.locator(".plugin-row").filter({has: page.getByText(name, {exact: true})});
+}
+function requireFileExists(path: string): boolean {try {readFileSync(path); return true;} catch {return false;}}
+async function assertShippingAssets(page: import("@playwright/test").Page): Promise<void> {
+  for (const name of ["app.js", "app.css"]) {
+    const source = page.locator(name.endsWith("js") ? "script[src]" : 'link[rel="stylesheet"]');
+    const path = await source.first().getAttribute(name.endsWith("js") ? "src" : "href");
+    expect(path).toBeTruthy();
+    const response = await page.request.get(new URL(path!, page.url()).href);
+    expect(response.status()).toBe(200);
+    expect(createHash("sha256").update(await response.body()).digest("hex"), `source-installed ${name} matches committed shipping asset`).toBe(
+      createHash("sha256").update(readFileSync(join(productRoot, "assets", name))).digest("hex"));
+  }
+}
 test.afterEach(async () => {
   if (!room) return;
   writeFileSync(join(room.evidence, "release-requests.json"), JSON.stringify(room.release?.requests, null, 2));

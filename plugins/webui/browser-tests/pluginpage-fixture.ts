@@ -1,5 +1,5 @@
-import {execFileSync} from "node:child_process";
-import {copyFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {execFileSync, spawn, type ChildProcess} from "node:child_process";
+import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {expect, type Page} from "@playwright/test";
 import {pairFromTerminal} from "./auth-helpers";
@@ -9,21 +9,76 @@ import {PluginReleaseServer} from "./pluginpage-release-server";
 export const productRoot = resolve(import.meta.dirname, "..");
 export class PluginPageRoom extends W6RealRoom {
   release?: PluginReleaseServer;
-  override run(command: string, args: string[], cwd = this.project): string {
+  sourcePlugins: string[] = [];
+  private isolatedEnvironment(): NodeJS.ProcessEnv {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("TEAMUP_") && !["CODEX_HOME", "CLAUDE_CONFIG_DIR"].includes(k)));
-    return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 90_000, env: {...env,
+    return {...env,
       HOME: join(this.profile, "home"), XDG_CONFIG_HOME: join(this.profile, "config"), XDG_DATA_HOME: join(this.profile, "data"),
       XDG_STATE_HOME: join(this.profile, "state"), XDG_CACHE_HOME: join(this.profile, "cache"), XDG_RUNTIME_DIR: join(this.profile, "runtime"),
       PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`,
-      ...(this.release ? {TEAMUP_RELEASE_API_BASE: this.release.base, SSL_CERT_FILE: this.release.ca} : {})}});
+      ...(this.release ? {TEAMUP_RELEASE_API_BASE: this.release.base, SSL_CERT_FILE: this.release.ca} : {})};
   }
-  async setup(): Promise<void> {
+  override run(command: string, args: string[], cwd = this.project): string {
+    return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 90_000, env: this.isolatedEnvironment()});
+  }
+  async setup(sourcePlugins: string[] = []): Promise<void> {
+    this.sourcePlugins = sourcePlugins;
     this.release = new PluginReleaseServer(join(this.root, "releases")); await this.release.start();
     this.release.addBundle("webui", this.bundle);
     this.release.addBundle("session-manager", required("PLUGINPAGE_MANAGER_BUNDLE"));
     this.release.addBundle("discord-bridge", required("PLUGINPAGE_BRIDGE_BUNDLE"));
     await this.start(productRoot);
-    this.teamup("install", required("PLUGINPAGE_MANAGER_BUNDLE"));
+    if (!sourcePlugins.length) this.teamup("install", required("PLUGINPAGE_MANAGER_BUNDLE"));
+  }
+  override async start(pluginRoot: string): Promise<void> {
+    if (!this.sourcePlugins.length) {await super.start(pluginRoot); return;}
+    this.teamup("init", this.project);
+    const seed = required("PLUGINPAGE_SOURCE_SEED");
+    for (const name of ["toolchain.json", "plugin-bundles.json", "programs", "bin"]) {
+      cpSync(join(seed, ".teamup", name), join(this.project, ".teamup", name), {recursive: true, preserveTimestamps: true, verbatimSymlinks: true});
+    }
+    // The seed was installed by the real --from path without running a room.
+    // Each room keeps its freshly initialized binding and starts no shared ID.
+    if (!this.sourcePlugins.includes("discord-bridge")) this.teamup("plugin", "remove", "teamup.discord-bridge");
+    const toolchain = JSON.parse(readFileSync(join(this.project, ".teamup/toolchain.json"), "utf8"));
+    for (const name of this.sourcePlugins) expect(toolchain.plugins[`teamup.${name}`].source.kind, "source-installed fixture provenance").toBe("dir");
+    this.startRoom();
+    this.roomID = JSON.parse(readFileSync(join(this.project, ".teamup/project.json"), "utf8")).project_id;
+    const op = await this.operator();
+    const snapshot = await this.coreCall("GET", "/v1/snapshot", undefined, op);
+    expect(snapshot.status, "source fixture positive control").toBe(200);
+    await this.coreCall("DELETE", "/v1/session", undefined, op);
+    await this.launchClient();
+    writeFileSync(join(this.evidence, "source-setup.json"), JSON.stringify({room_id: this.roomID, source_toolchain: toolchain}, null, 2));
+  }
+  async launchClient(): Promise<void> {
+    this.browserOutput = "";
+    const launchPath = join(this.evidence, "launch-url"); rmSync(launchPath, {force: true});
+    const opener = join(this.root, "bin/xdg-open");
+    // Fixture paths use only controlled ASCII components.
+    writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > '${launchPath}'\n`, {mode: 0o700});
+    this.browserProcess = spawn(this.manager, ["webui"], {cwd: this.project, env: this.isolatedEnvironment(), stdio: ["ignore", "pipe", "pipe"]});
+    this.browserProcess.stdout?.on("data", data => {this.browserOutput += data.toString();});
+    this.browserProcess.stderr?.on("data", data => {this.browserOutput += data.toString();});
+    this.launchURL = await this.until(() => existsSync(launchPath) ? readFileSync(launchPath, "utf8").trim() || undefined : undefined);
+  }
+  async stopClient(): Promise<void> {
+    const child = this.browserProcess;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    const exit = new Promise<void>(done => child.once("exit", () => done()));
+    child.kill("SIGTERM"); await Promise.race([exit, new Promise<void>(done => setTimeout(done, 3000))]);
+    expect(child.exitCode !== null || child.signalCode !== null, "foreground client exits on terminal stop").toBe(true);
+  }
+  clientExecutables(): Array<{pid: number; executable: string}> {
+    const result: Array<{pid: number; executable: string}> = [];
+    const visit = (pid: number) => {
+      try {
+        result.push({pid, executable: readlinkSync(`/proc/${pid}/exe`)});
+        const children = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim();
+        for (const child of children ? children.split(/\s+/) : []) visit(Number(child));
+      } catch { /* Process exit is checked by the caller's oracle. */ }
+    };
+    if (this.browserProcess?.pid) visit(this.browserProcess.pid); return result;
   }
   async operator(): Promise<string> {
     const op = await this.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator", {attach_human: true, connector_protocol: 1});

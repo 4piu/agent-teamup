@@ -55,6 +55,19 @@ try:
         command = ["go", "build", "-p=2", "-tags=acceptance", "-o", str(scratch / "inputs/fake-claude"), "./acceptance/followup/fake-claude"]
         out.write(json.dumps(command) + "\n"); out.flush()
         subprocess.run(command, cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
+        source_seed = scratch / "source-seed"
+        source_seed.mkdir()
+        source_env = {**env, "HOME": str(scratch / "home"), "NPM_CONFIG_CACHE": str(scratch / "npm-cache")}
+        for key in ["GOMODCACHE", "GOCACHE", "GOPATH"]:
+            source_env[key] = subprocess.check_output(["go", "env", key], env=env, text=True).strip()
+        for key, folder in [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"), ("XDG_RUNTIME_DIR", "runtime")]:
+            (scratch / folder).mkdir(exist_ok=True)
+            source_env[key] = str(scratch / folder)
+        for args in [["init", str(source_seed)], ["install", "--from", str(repo), "--core", "--plugin", "webui", "--plugin", "session-manager", "--plugin", "discord-bridge"]]:
+            command = [str(scratch / "inputs/teamup"), *args]
+            out.write(json.dumps(command) + "\n"); out.flush()
+            subprocess.run(command, cwd=source_seed, env=source_env, stdout=out, stderr=subprocess.STDOUT, check=True, timeout=300)
+        shutil.copy2(source_seed / ".teamup/toolchain.json", logs / "source-seed-toolchain.json")
     for plugin in ["session-manager", "discord-bridge"]:
         for name in ["manifest.json", "THIRD_PARTY_NOTICES.txt", "schemas"]:
             source = repo / "plugins" / plugin / name
@@ -66,13 +79,16 @@ try:
         "TEAMUP_W6_CORE_BIN": "/s/inputs/teamup-core", "TEAMUP_W6_WEBUI_BIN": "/s/inputs/teamup-webui",
         "PLUGINPAGE_MANAGER_BUNDLE": "/s/inputs/session-manager", "PLUGINPAGE_BRIDGE_BUNDLE": "/s/inputs/discord-bridge",
         "PLUGINPAGE_FAKE_CLAUDE": "/s/inputs/fake-claude", "TEAMUP_W6_PRODUCT_PLUGIN_ROOT": "/w/plugins/webui",
+        "PLUGINPAGE_SOURCE_SEED": "/s/source-seed", "PLUGINPAGE_SANDBOX": "bubblewrap-network-isolated",
         "TEAMUP_W6_PRODUCT_HEAD": head, "TEAMUP_W6_SCRATCH_ROOT": "/s/rooms", "TEAMUP_W6_EVIDENCE_ROOT": "/e/rooms",
         "TEAMUP_W6_OUTPUT_DIR": "/e/test-results", "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright"}
     command = ["docker", "run", "--init", "--name", container, "--network", "host", "--cpus", "2", "--memory", "4g", "--shm-size", "1g",
+        "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "-v", "/usr/bin/bwrap:/usr/local/bin/bwrap:ro",
         "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{repo}:/w:ro", "-v", f"{deps.resolve()}:/w/plugins/webui/node_modules:ro",
         "-v", f"{scratch}:/s", "-v", f"{logs}:/e", "-w", "/w/plugins/webui"]
     for key, value in runtime_env.items(): command.extend(["-e", f"{key}={value}"])
-    command.extend([image, "node", "node_modules/@playwright/test/cli.js", "test", "--config", "browser-tests/playwright.pluginpage.config.ts", *sys.argv[1:]])
+    command.extend([image, "bwrap", "--unshare-user", "--unshare-net", "--ro-bind", "/", "/", "--bind", "/s", "/s", "--bind", "/e", "/e", "--dev", "/dev", "--tmpfs", "/tmp", "--die-with-parent",
+        "node", "node_modules/@playwright/test/cli.js", "test", "--config", "browser-tests/playwright.pluginpage.config.ts", *sys.argv[1:]])
     manifest["command"] = command
     with (logs / "test.log").open("w") as out:
         out.write(f"HEAD {head}\n{json.dumps(command)}\n"); out.flush()
