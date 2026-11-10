@@ -48,3 +48,16 @@ export async function fit(panel: Locator) {
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(panel.page().viewportSize()!.width + 1);
 }
+
+// SETRELOAD F-3: real browser tab activation, without a fabricated DOM event.
+export async function refreshSettingsFromTabActivation(page: Page) {
+  const away = await page.context().newPage();
+  try {
+    await away.goto("about:blank");
+    await away.bringToFront();
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+    const read = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/api/v1/config") && r.request().method() === "GET");
+    await page.bringToFront();
+    expect((await read).status(), "F-3: tab activation reads the real configuration").toBe(200);
+  } finally { await away.close(); }
+}

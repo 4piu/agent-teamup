@@ -3,7 +3,7 @@ import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import {W6RealRoom} from "./w6-real-fixture";
-import {settings,entry,draft,changed,profile,pairW1W2FromTerminal} from "./w1w2-helpers";
+import {settings,entry,draft,changed,profile,pairW1W2FromTerminal,refreshSettingsFromTabActivation} from "./w1w2-helpers";
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 let room:W6RealRoom,operator="",humanLease="";
 test.beforeEach(async({},info)=>{
@@ -59,6 +59,10 @@ test("P-4 R-3 Reload results stay in Settings header across every tab for ten se
  await open(page);const panel=await settings(page),header=panel.locator(":scope > header"),file=resolve(room.project,".teamup/config/settings.json");
  for(const outcome of ["unchanged","applied","refused"] as const){
   if(outcome!=="unchanged"){mkdirSync(dirname(file),{recursive:true});let original;try{original=JSON.parse(readFileSync(file,"utf8"));}catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;original={format_version:2};}writeFileSync(file,JSON.stringify({...original,connection_timeout_ms:outcome==="applied"?92000:"broken"}));}
+  // SETRELOAD ruling 2026-11-10: unchanged files have no clickable Reload.
+  const reload=header.getByRole("button",{name:"Reload",exact:true});
+  if(outcome==="unchanged"){await expect(reload).toBeDisabled();continue;}
+  await refreshSettingsFromTabActivation(page);await expect(reload).toBeEnabled();
   const result=outcome==="unchanged"?"Nothing changed.":outcome==="applied"?"Reloaded.":"Reload refused:";
   const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/config:reload")&&r.request().method()==="POST");await header.getByRole("button",{name:"Reload",exact:true}).click();
   expect((await(await response).json()).outcome,"setup: real Reload outcome").toBe(outcome);await expect(panel).toContainText(result);const start=Date.now();
