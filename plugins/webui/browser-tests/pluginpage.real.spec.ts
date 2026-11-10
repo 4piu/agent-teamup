@@ -16,12 +16,8 @@ test.beforeEach(async ({}, info) => {
 
 test("A-2 update services and terminal-owned Web UI with two tabs", async ({page, context}) => {
   const actors = await room.startTwoWorkers();
-  const conversations = async (operator: string) => Promise.all(actors.memberIDs.map(async id => {
-    const member = await room.coreCall<{worker: Record<string, unknown>}>("GET", `/v1/members/${id}`, undefined, operator);
-    expect(member.status).toBe(200);
-    return {member_id: id, worker: member.body.worker};
-  }));
-  const before = await conversations(actors.operator);
+  const before = room.nativeConversations();
+  expect(before.map(row => row.member).sort()).toEqual([...actors.memberIDs].sort());
   room.release!.mode = "available";
   const panel = await openPlugins(page, room);
   await assertShippingAssets(page);
@@ -43,13 +39,8 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   } finally {room.release!.resumeDownloads();}
   await expect(manager.getByText("Version 0.2.0", {exact: true})).toBeVisible();
   await room.expectWorkersRunning(actors.operator, actors.memberIDs);
-  const afterManager = await conversations(actors.operator);
-  // Native conversation identity is part of the durable worker record.
-  for (let i = 0; i < before.length; i++) {
-    const keys = Object.keys(before[i].worker).filter(k => /conversation|session_id|subject/.test(k));
-    expect(keys.length, "worker exposes native conversation identity").toBeGreaterThan(0);
-    for (const key of keys) expect(afterManager[i].worker[key]).toEqual(before[i].worker[key]);
-  }
+  const afterManager = room.nativeConversations();
+  expect(afterManager).toEqual(before);
   const bridge = pluginRow(panel, page, "Discord bridge");
   await bridge.getByRole("button", {name: "Install", exact: true}).click();
   await expect(bridge.getByText("Version 0.2.0", {exact: true})).toBeVisible();
@@ -58,7 +49,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   expect(bridgeResult).toMatchObject({observed_version: "0.2.0", enabled: true});
   let bridgeOutcome: string;
   if (bridgeResult.runtime_state === "running") {
-    bridgeOutcome = "installed_and_started"; await expect(bridge.getByText("Running", {exact: true})).toBeVisible();
+    bridgeOutcome = "installed_and_started"; await expect(bridge.locator(".plugin-state")).toHaveText(bridgeResult.service_availability && bridgeResult.service_availability !== "ready" ? `On, ${bridgeResult.service_availability}` : "On");
   } else {
     bridgeOutcome = "start_failed";
     const failure = bridgeResult.last_failure ?? bridgeResult.runtime_reason;

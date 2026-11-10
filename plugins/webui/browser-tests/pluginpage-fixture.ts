@@ -1,9 +1,10 @@
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
-import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync} from "node:fs";
-import {join, resolve} from "node:path";
+import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync} from "node:fs";
+import {dirname, join, resolve} from "node:path";
 import {expect, type Page} from "@playwright/test";
 import {pairFromTerminal} from "./auth-helpers";
 import {W6RealRoom} from "./w6-real-fixture";
+import {createHash} from "node:crypto";
 import {PluginReleaseServer} from "./pluginpage-release-server";
 
 // Preserve the installer's private directory permissions in scratch copies.
@@ -54,7 +55,10 @@ export class PluginPageRoom extends W6RealRoom {
     const selections = Object.fromEntries(Object.entries(toolchain.plugins).map(([id, selected]) => {
       const path = join(this.project, (selected as {manifest: string}).manifest);
       const manifest = JSON.parse(readFileSync(path, "utf8"));
-      return [id, {path, manifest, stat: statSync(path), executable: statSync(join(path, "..", manifest.entrypoint.executable))}];
+      const ancestors: Record<string, unknown> = {};
+      for (let dir = dirname(path); ; dir = dirname(dir)) {ancestors[dir] = statSync(dir); if (dir === dirname(dir)) break;}
+      const hash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
+      return [id, {path, manifest, ancestors, manifest_sha256: hash(path), executable_sha256: hash(join(path, "..", manifest.entrypoint.executable)), stat: statSync(path), executable: statSync(join(path, "..", manifest.entrypoint.executable))}];
     }));
     writeFileSync(join(this.evidence, "source-launch-diagnostic.json"), JSON.stringify({selections, list: this.teamup("plugin", "list", "--json"), status: (await this.coreCall("GET", "/v1/plugins", undefined, await this.operator())).body}, null, 2));
     await this.launchClient();
@@ -115,6 +119,19 @@ export class PluginPageRoom extends W6RealRoom {
       memberIDs.push(created.body.member_id);
     }
     await this.expectWorkersRunning(operator, memberIDs); return {operator, memberIDs};
+  }
+  nativeConversations(): Array<{member: string; conversation: string}> {
+    const launches = readdirSync(join(this.root, "bin/records")).filter(name => name.startsWith("launch-")).sort();
+    const identities = new Map<string, string>();
+    for (const name of launches) {
+      const record = JSON.parse(readFileSync(join(this.root, "bin/records", name), "utf8"));
+      const args: string[] = record.args;
+      const flag = args.includes("--resume") ? "--resume" : "--session-id";
+      const conversation = args[args.indexOf(flag) + 1];
+      expect(args.includes(flag), "real host provides native conversation identity").toBe(true);
+      identities.set(record.env.TEAMUP_MANAGED_MEMBER, conversation);
+    }
+    return [...identities].map(([member, conversation]) => ({member, conversation})).sort((a, b) => a.member.localeCompare(b.member));
   }
   async expectWorkersRunning(operator: string, ids: string[]): Promise<void> {
     for (const id of ids) await expect.poll(async () => {

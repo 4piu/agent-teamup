@@ -12,16 +12,15 @@ container, no retries, disposable profiles and scratch projects. Nothing uses th
 | Case | Person's journey and required observations | Rules |
 |---|---|---|
 | A-1 | Open Settings > Plugins on desktop and phone with releases absent (404), unreachable, rate limited (429), and available. Check exact release-line text, retry to recover, installed rows and working Turn on/off and Remove in every state; Web UI has neither Turn off nor Remove. On phone buttons are at least 44 px high, actions wrap and no horizontal overflow occurs. | PP-1, PP-11; layout |
-| A-2 | In an unprotected source-installed scratch room, start two managed agents, update Managed agents from 0.1.0-dev to 0.2.0, install Discord bridge 0.2.0 without an account, update Web UI, then restart its foreground client and the room. Check confirmation text and impact lines, Updating within one second, disabled actions, version lines, worker conversation identity/restart behavior, the bridge's actual start result and row state, and the Web UI answer's exact terminal-restart note. Check its selected 0.2.0 executable after terminal restart and the reloaded page; the room never restarts a client. The simultaneous two-client precondition awaits a ruling because the project has a lifetime client lock. | PP-4..PP-6, PP-9; confirmations |
+| A-2 | In an unprotected source-installed scratch room, start two managed agents, update Managed agents from 0.1.0-dev to 0.2.0, install Discord bridge 0.2.0 without an account, update Web UI, with two browser tabs open on one foreground client, then restart that client and the room. Check confirmation text and impact lines, Updating within one second, disabled actions, version lines, worker conversation identity/restart behavior, the bridge's actual start result and row state, and the Web UI answer's exact terminal-restart note. Check its selected 0.2.0 executable after terminal restart and the reloaded page; the room never restarts a client. Selection preserves the same client PID and old executable and both tabs remain connected; terminal restart selects the 0.2.0 executable and both tabs work after reload. | PP-4..PP-6, PP-9; confirmations |
 | A-3 | With a protected scratch project and available newer releases, check command-line notes, no Update or Available controls, and HTTP 409 project_protected before any release fetch on a direct install attempt. | PP-2, PP-11 |
 | A-4 | Inside bubblewrap only, remove an enabled source-installed Discord bridge from a protected scratch copy containing source-installed Web UI/Managed agents, members and history. Check exact confirmation, Removing feedback, selection gone in page and CLI, settings byte identity, other plugins and member/history preservation after room restart. | PP-8, PP-9 |
 | A-5 | Drop the install answer through a fault proxy while a real installation is running. Check exact lost-answer text and current plugins reread, no automatic resend, manual Retry with the same key/body, first answer replay, and exactly one selection revision increment. | PP-7, PP-10 |
 
-A-1/A-3/A-4/A-5 are executable in this tester checkpoint. A-1's absent-release
-journey failed as expected on the base. A-4's source-installed copy fixture is
-checked separately on the base before final acceptance. A-2 remains required;
-its simultaneous two-client precondition conflicts with the base's project
-lifetime client lock (Alice's ruling requested in msg_seb2z4phbkag79vqk3gjcvnjyw).
+A-1..A-5 are executable in this tester checkpoint. A-1's absent-release
+journey failed as expected on the base. A-2/A-4's source-installed fixture is
+being checked separately on the base before final acceptance. Alice resolved
+the two-client lock conflict in place: A-2 uses two tabs on one client.
 No Discord account or fake Discord is used. This list is not an acceptance verdict.
 
 The spec's U-1..U-8 belong to the developers. C-1 remains the room handoff gate
