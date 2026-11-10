@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,11 +18,15 @@ import (
 // providerConfig serves the routes from a real provider over a temp folder.
 type providerConfig struct{ provider *configprovider.Provider }
 
-func (c providerConfig) Document(context.Context, string) ConfigDocument {
+func (c providerConfig) Document(_ context.Context, memberID string) ConfigDocument {
 	document := ConfigDocument{Revision: c.provider.Current().Revision, Entries: []ConfigEntry{}, Plugins: map[string]json.RawMessage{}}
 	for _, e := range c.provider.Entries() {
 		document.Entries = append(document.Entries, ConfigEntry{Key: e.Key, Saved: e.Saved, Running: e.Running, Default: e.Default,
 			StartOnly: e.StartOnly, Pending: e.Pending, Meaning: e.Meaning})
+	}
+	if memberID == "" {
+		edited := c.provider.FilesEdited()
+		document.FilesEdited = &edited
 	}
 	return document
 }
@@ -152,4 +157,66 @@ func TestP4fSettingsWriteRefusesRemovedKeys(t *testing.T) {
 			}
 		})
 	}
+}
+
+// U-1: file changes are visible on every folder read without a reload.
+func TestSetreloadFilesEdited(t *testing.T) {
+	f, root := newConfigFixture(t)
+	check := func(want bool) {
+		t.Helper()
+		for _, handle := range []string{f.operator, f.agentHandle} {
+			got := f.api.request(http.MethodGet, "/v1/config", "", handle, nil)
+			if got.Code != http.StatusOK {
+				t.Fatalf("read: %d %s", got.Code, got.Body)
+			}
+			var fields map[string]json.RawMessage
+			decodeResponse(t, got, &fields)
+			raw, present := fields["files_edited"]
+			if handle == f.agentHandle {
+				if present {
+					t.Fatalf("agent received files_edited: %s", got.Body)
+				}
+			} else if !present || string(raw) != fmt.Sprint(want) {
+				t.Fatalf("files_edited want %v: %s", want, got.Body)
+			}
+		}
+	}
+	write := func(name, data string) {
+		t.Helper()
+		full := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload := func(want string) {
+		t.Helper()
+		got := f.api.request(http.MethodPost, "/v1/config:reload", "", f.operator, nil)
+		var result ConfigReloadResult
+		decodeResponse(t, got, &result)
+		if result.Outcome != want {
+			t.Fatalf("reload: %+v", result)
+		}
+	}
+	check(false)
+	write("settings.json", `{"format_version":2,"excerpt_bytes":777}`)
+	check(true)
+	reload("applied")
+	check(false)
+	write("plugins/example.json", `{}`)
+	check(true)
+	reload("applied")
+	check(false)
+	if err := os.Remove(filepath.Join(root, "plugins/example.json")); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	reload("applied")
+	check(false)
+	write("settings.json", `{`)
+	check(true)
+	reload("refused")
+	check(true)
 }

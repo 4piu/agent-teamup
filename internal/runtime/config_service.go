@@ -224,6 +224,8 @@ func (c *roomConfig) Document(_ context.Context, memberID string) httpapi.Config
 		}
 		return document
 	}
+	edited := c.provider.FilesEdited()
+	document.FilesEdited = &edited
 	if len(state.Members) > 0 {
 		document.Members = map[string]map[string]int64{}
 		for id, overrides := range state.Members {

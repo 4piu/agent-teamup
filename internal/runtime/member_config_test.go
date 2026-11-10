@@ -182,6 +182,15 @@ func TestConfigDocumentAnswersForItsCaller(t *testing.T) {
 	writeConfigFile(t, m.configDir, "members/"+a+".json", memberFile(`"normal_delay_ms":2000`))
 	m.room.Reload(context.Background())
 	folder := m.room.Document(context.Background(), "")
+	if folder.FilesEdited == nil || *folder.FilesEdited {
+		t.Fatal("loaded folder must report files_edited=false")
+	}
+	writeConfigFile(t, m.configDir, "settings.json", `{"format_version":2,"excerpt_bytes":777}`)
+	edited := m.room.Document(context.Background(), "")
+	if edited.FilesEdited == nil || !*edited.FilesEdited {
+		t.Fatal("edited folder must report files_edited=true")
+	}
+
 	agent := m.room.Document(context.Background(), a)
 	other := m.room.Document(context.Background(), runtimeMemberB)
 	if folder.Revision != m.room.provider.Current().Revision || agent.Revision != m.effective(t, a).Revision || agent.Revision == folder.Revision {
@@ -201,7 +210,7 @@ func TestConfigDocumentAnswersForItsCaller(t *testing.T) {
 	if value(agent) != int64(2000) || value(folder) == int64(2000) || value(other) == int64(2000) {
 		t.Fatalf("running normal_delay_ms: agent %v folder %v other %v", value(agent), value(folder), value(other))
 	}
-	if folder.Members[a]["normal_delay_ms"] != 2000 || agent.Members != nil {
+	if folder.Members[a]["normal_delay_ms"] != 2000 || agent.Members != nil || agent.FilesEdited != nil {
 		t.Fatalf("members: folder %v agent %v", folder.Members, agent.Members)
 	}
 }

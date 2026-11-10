@@ -492,3 +492,35 @@ func TestSettingsReportEveryDefectInOneFile(t *testing.T) {
 		t.Fatalf("want 4 lines, got %d:\n%s", len(problems), got)
 	}
 }
+
+func TestFilesEditedReadFailureAndWrite(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, root, "settings.json", `{"format_version":2}`)
+	p, problems := Open(root, Options{})
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	if p.FilesEdited() {
+		t.Fatal("fresh load edited")
+	}
+	_, problems, err := p.WriteSection("settings", p.Current().Revision, map[string]json.RawMessage{"excerpt_bytes": json.RawMessage("777")})
+	if err != nil || len(problems) != 0 {
+		t.Fatalf("write: %v %v", err, problems)
+	}
+	if p.FilesEdited() {
+		t.Fatal("successful write edited")
+	}
+	// A directory in place of a file fails even when running as root.
+	if err := os.Remove(filepath.Join(root, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "settings.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !p.FilesEdited() {
+		t.Fatal("unreadable file must count as edited")
+	}
+}

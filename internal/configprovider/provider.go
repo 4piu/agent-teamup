@@ -546,6 +546,14 @@ func mergeValues(existing []byte, values map[string]json.RawMessage, settingsFil
 	return append(out, '\n'), nil
 }
 
+// FilesEdited reports whether disk differs from the last successful load or
+// write. Read and enumeration failures also mean there is something to load.
+func (p *Provider) FilesEdited() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.checkDigestsLocked() != nil
+}
+
 // checkDigestsLocked compares the files on disk with the last load, so a
 // created, deleted or edited file counts as a change.
 func (p *Provider) checkDigestsLocked() error {
