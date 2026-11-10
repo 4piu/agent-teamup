@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
 import {demoRoom, realRoom} from "./demo-room.mjs";
-import {searchExcerpt} from "./mock-search.mjs";
+import {searchMessage} from "./mock-search.mjs";
 import {pagepathsRoom, unreadSummary} from "./pagepaths-fixture.mjs";
 import {browserRouteAllowed} from "./mock-allowlist.mjs";
 
@@ -711,8 +711,8 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       try {
         for (const message of history) {
           if ((channel && message.channel_id !== channel) || message.accepted_sequence > before) continue;
-          const excerpt = searchExcerpt(message.content.text, q);
-          if (excerpt) eligible.push({...message, search_excerpt: excerpt});
+          const found = searchMessage(message.content.text, message.attachments ?? [], q);
+          if (found) eligible.push({...message, ...found});
         }
       } catch (error) { return json(response, {error: {code: "invalid_request", message: error.message}}, 400); }
       eligible.sort((a, b) => a.accepted_sequence - b.accepted_sequence);
