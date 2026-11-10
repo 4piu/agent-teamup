@@ -155,7 +155,7 @@ class Case:
     def send(self, p, text="COPYGUARD scratch history"):
         members = json.loads(self.command(p, ["chat", "members", "--json"]).stdout)["members"]
         channels = json.loads(self.command(p, ["chat", "channels", "--json"]).stdout)["channels"]
-        to = next(m["id"] for m in members if m.get("role") == "human")
+        to = next(m["id"] for m in members if m.get("kind") == "human")
         channel = next(c["id"] for c in channels if c["name"] == "global")
         return json.loads(self.command(p, ["chat", "send", "--channel", channel, "--to", to, "--text", text, "--json"]).stdout)
 
@@ -265,13 +265,14 @@ class Case:
         self.up(a)
         b = self.copy(a, "b")
         before = self.state(a)
-        command = ["bwrap", "--die-with-parent", "--unshare-net", "--ro-bind", "/", "/", "--bind", str(self.root), str(self.root),
+        command = ["bwrap", "--die-with-parent", "--unshare-net", "--unshare-pid", "--ro-bind", "/", "/", "--bind", str(self.root), str(self.root),
                    "--bind", str(self.evidence), str(self.evidence), "--proc", "/proc", "--dev", "/dev", "--",
                    sys.executable, str(Path(__file__).resolve()), "--inside", str(b), "--scratch", str(self.bin.parent), "--evidence", str(self.evidence)]
         self.command(self.root, command[1:], executable=command[0], timeout=40)
         assert self.state(a) == before, "Sandbox changed original"
         inside = json.loads((self.evidence / "namespace.json").read_text())
         assert inside["netns"] != os.readlink("/proc/self/ns/net"), inside
+        assert inside["pidns"] != os.readlink("/proc/self/ns/pid"), inside
         assert inside["original_descriptor_pid"] != inside["copy_pid"], inside
         dump(self.evidence / "original-unchanged.json", before)
 
@@ -334,7 +335,7 @@ def inside(args):
         d = c.up(b)
         assert d["pid"] != before["pid"], "Sandbox reused original PID"
         c.send(b, "isolated copy message")
-        dump(Path(args.evidence) / "namespace.json", {"netns": os.readlink("/proc/self/ns/net"), "copy_pid": d["pid"], "original_descriptor_pid": before["pid"]})
+        dump(Path(args.evidence) / "namespace.json", {"netns": os.readlink("/proc/self/ns/net"), "pidns": os.readlink("/proc/self/ns/pid"), "copy_pid": d["pid"], "original_descriptor_pid": before["pid"]})
         c.down(b)
     finally:
         c.cleanup()
