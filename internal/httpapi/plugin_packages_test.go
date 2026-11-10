@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -587,3 +588,61 @@ func TestPluginPackageInstallSurvivesCancelledAnswer(t *testing.T) {
 type packageRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f packageRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// This exercises the new room-lifetime shared state without database-fixture
+// migrations, which are unrelated to the package-operation admission risk.
+func TestPluginPackageConcurrentAdmissionAndReplay(t *testing.T) {
+	p, _ := packageProject(t)
+	_, finish, failure := p.begin("teamup.webui", "first", "install:first")
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, _, failure := p.begin("teamup.discord-bridge", fmt.Sprint(i), "other"); failure == nil || failure.Code != "plugin_operation_running" {
+				t.Errorf("concurrent operation %+v", failure)
+			}
+			if _, failure := p.beginControl("teamup.webui"); failure == nil || failure.Code != "plugin_operation_running" {
+				t.Errorf("concurrent control %+v", failure)
+			}
+		}(i)
+	}
+	wg.Wait()
+	p.remember("first", "install:first", map[string]string{"plugin_id": "teamup.webui"}, nil)
+	finish()
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answer, finish, failure := p.begin("teamup.webui", "first", "install:first")
+			if failure != nil || answer == nil || finish != nil {
+				t.Errorf("concurrent replay %+v %+v", answer, failure)
+			}
+			if _, _, failure := p.begin("teamup.webui", "first", "remove:first"); failure == nil || failure.Code != "invalid_request" {
+				t.Errorf("crossed replay %+v", failure)
+			}
+		}()
+	}
+	wg.Wait()
+}
+func TestPluginPackageConcurrentReleaseCache(t *testing.T) {
+	p, _ := packageProject(t)
+	count := releaseSource(t, p, "teamup.webui", nil, false, false)
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, failure := p.releases(context.Background()); failure != nil {
+				t.Error(failure)
+			}
+		}()
+	}
+	wg.Wait()
+	if count.Load() != 1 {
+		t.Fatalf("source requests %d, want cached one", count.Load())
+	}
+}
