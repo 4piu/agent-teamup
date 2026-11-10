@@ -86,9 +86,16 @@ export class PluginPageRoom extends W6RealRoom {
     const result: Array<{pid: number; executable: string}> = [];
     const visit = (pid: number) => {
       try {
-        result.push({pid, executable: readlinkSync(`/proc/${pid}/exe`)});
-        const children = readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8").trim();
-        for (const child of children ? children.split(/\s+/) : []) visit(Number(child));
+        result.push({pid, executable: readlinkSync(`/proc/${pid}/exe`).replace(/ \(deleted\)$/, "")});
+        // Go may start a child from any OS thread, not just its leader thread.
+        const children = new Set<number>();
+        for (const tid of readdirSync(`/proc/${pid}/task`)) {
+          try {
+            const listed = readFileSync(`/proc/${pid}/task/${tid}/children`, "utf8").trim();
+            for (const child of listed ? listed.split(/\s+/) : []) children.add(Number(child));
+          } catch { /* An idle Go thread can exit while inspecting its children. */ }
+        }
+        for (const child of [...children].sort((a, b) => a - b)) visit(child);
       } catch (error) {writeFileSync(join(this.evidence, `process-${pid}-inspection-error.txt`), String(error));}
     };
     if (this.browserProcess?.pid) visit(this.browserProcess.pid); return result;
