@@ -29,14 +29,18 @@ for name in ["tmp", "inputs", "inputs/session-manager", "inputs/discord-bridge",
     (scratch / name).mkdir(parents=True, exist_ok=True)
 manifest = {"head": head, "argv": sys.argv, "image": image, "logs": str(logs), "scratch": str(scratch)}
 code = 2
+deps_mount_created = False
 try:
     deps = repo / "plugins/webui/node_modules"
-    if not deps.exists():
+    if not (deps / "@playwright/test/package.json").exists():
         common = Path(subprocess.check_output(["git", "rev-parse", "--git-common-dir"], cwd=repo, text=True).strip()).resolve()
         deps = common.parent / "plugins/webui/node_modules"
         if (common.parent / "plugins/webui/package-lock.json").read_bytes() != (repo / "plugins/webui/package-lock.json").read_bytes():
             raise RuntimeError("shared dependency tree has a different lockfile")
     if not (deps / "@playwright/test/package.json").exists(): raise RuntimeError("pinned browser dependencies missing")
+    # Docker cannot create a nested mountpoint through the read-only repo mount.
+    target = repo / "plugins/webui/node_modules"
+    if not target.exists(): target.mkdir(); deps_mount_created = True
     mem = int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable:"))) * 1024
     manifest["preflight"] = {"uptime": subprocess.check_output(["uptime"], text=True).strip(), "memory_available": mem,
                              "disk_available": shutil.disk_usage(scratch).free, "load": os.getloadavg()[0]}
@@ -87,7 +91,8 @@ try:
         "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{repo}:/w:ro", "-v", f"{deps.resolve()}:/w/plugins/webui/node_modules:ro",
         "-v", f"{scratch}:/s", "-v", f"{logs}:/e", "-w", "/w/plugins/webui"]
     for key, value in runtime_env.items(): command.extend(["-e", f"{key}={value}"])
-    command.extend([image, "bwrap", "--unshare-user", "--unshare-net", "--ro-bind", "/", "/", "--bind", "/s", "/s", "--bind", "/e", "/e", "--dev", "/dev", "--tmpfs", "/tmp", "--die-with-parent",
+    command.extend([image, "sh", "-c", 'readlink /proc/self/ns/net > /e/container-network-namespace; exec "$@"', "pluginpage-isolation",
+        "bwrap", "--unshare-user", "--unshare-net", "--ro-bind", "/", "/", "--bind", "/s", "/s", "--bind", "/e", "/e", "--dev", "/dev", "--tmpfs", "/tmp", "--die-with-parent",
         "node", "node_modules/@playwright/test/cli.js", "test", "--config", "browser-tests/playwright.pluginpage.config.ts", *sys.argv[1:]])
     manifest["command"] = command
     with (logs / "test.log").open("w") as out:
@@ -118,6 +123,7 @@ finally:
     remaining = subprocess.check_output(["docker", "ps", "-aq", "--filter", f"name=^{container}$"], text=True).strip()
     if remaining: manifest["cleanup_failure"] = "container remains"; code = 2
     else: shutil.rmtree(scratch)
+    if deps_mount_created: (repo / "plugins/webui/node_modules").rmdir()
     manifest["exit_code"] = code
     manifest["cleanup"] = {"container_removed": not remaining, "scratch_removed": not scratch.exists()}
     (logs / "manifest.json").write_text(json.dumps(manifest, indent=2))

@@ -1,5 +1,5 @@
 import {expect, test} from "@playwright/test";
-import {cpSync, readFileSync, renameSync, writeFileSync} from "node:fs";
+import {cpSync, readFileSync, readlinkSync, renameSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {PluginPageRoom, openPlugins, productRoot} from "./pluginpage-fixture";
@@ -16,8 +16,9 @@ test.beforeEach(async ({}, info) => {
 test("A-4 protected source project copy: Remove preserves settings, members and history", async ({page}) => {
   test.skip(test.info().project.name === "phone", "A-4 is the desktop owner-path journey");
   expect(process.env.PLUGINPAGE_SANDBOX, "A-4 must run inside bubblewrap").toBe("bubblewrap-network-isolated");
-  const namespaces = {network: readFileSync("/proc/self/net/route", "utf8"), owner_home_hidden: !requireFileExists("/home/foo/.claude.json")};
+  const namespaces = {network: readlinkSync("/proc/self/ns/net"), outer_network: readFileSync("/e/container-network-namespace", "utf8").trim(), owner_home_hidden: !requireFileExists("/home/foo/.claude.json")};
   expect(namespaces.owner_home_hidden).toBe(true);
+  expect(namespaces.network).not.toBe(namespaces.outer_network);
   const actors = await room.startTwoWorkers();
   const snapshot = await room.coreCall<{channels: Array<{id: string}>; members: Array<{id: string}>}>("GET", "/v1/snapshot", undefined, actors.operator);
   expect(snapshot.status).toBe(200);
