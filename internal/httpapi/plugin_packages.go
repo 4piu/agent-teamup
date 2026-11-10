@@ -100,12 +100,12 @@ func (p *PluginPackages) remember(key, body string, value any, failure *apiError
 }
 
 func (p *PluginPackages) locks() (func(), *apiError) {
-	binding, err := project.ReadBinding(filepath.Join(p.root, ".teamup", "project.json"))
+	policy, err := project.ReadLocalPolicy(p.root)
 	if err != nil {
 		e := mapError(err)
 		return nil, &e
 	}
-	paths, err := localruntime.ResolvePaths(p.root, binding.ProjectID)
+	paths, err := localruntime.ResolvePaths(p.root, policy.ProjectID)
 	if err != nil {
 		e := mapError(err)
 		return nil, &e
@@ -130,7 +130,7 @@ func (p *PluginPackages) locks() (func(), *apiError) {
 	return func() { lifecycle.Release(); acquisition.Release() }, nil
 }
 func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
-	binding, err := project.ReadBinding(filepath.Join(p.root, ".teamup", "project.json"))
+	policy, err := project.ReadLocalPolicy(p.root)
 	if err != nil {
 		e := mapError(err)
 		return nil, &e
@@ -148,16 +148,16 @@ func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
 	return struct {
 		packageacquire.PluginCatalog
 		Accepts bool `json:"accepts_releases"`
-	}{p.catalog, !binding.Protected}, nil
+	}{p.catalog, !policy.Protected}, nil
 }
 
 func (p *PluginPackages) install(ctx context.Context, actor session.Session, body installPluginReleaseRequest) (any, *apiError) {
-	binding, err := project.ReadBinding(filepath.Join(p.root, ".teamup", "project.json"))
+	policy, err := project.ReadLocalPolicy(p.root)
 	if err != nil {
 		e := mapError(err)
 		return nil, &e
 	}
-	if binding.Protected {
+	if policy.Protected {
 		return nil, packageFailure(409, "project_protected", "This project takes plugin updates only from the command line.")
 	}
 	releaseLocks, failure := p.locks()
@@ -166,12 +166,12 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 	}
 	defer releaseLocks()
 	// Protection may have changed between the first read and lock admission.
-	binding, err = project.ReadBinding(filepath.Join(p.root, ".teamup", "project.json"))
+	policy, err = project.ReadLocalPolicy(p.root)
 	if err != nil {
 		e := mapError(err)
 		return nil, &e
 	}
-	if binding.Protected {
+	if policy.Protected {
 		return nil, packageFailure(409, "project_protected", "This project takes plugin updates only from the command line.")
 	}
 	_, err = p.registry.Get(ctx, body.PluginID)

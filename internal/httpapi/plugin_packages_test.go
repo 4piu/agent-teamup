@@ -257,8 +257,8 @@ func TestPluginPackageProtectionAndLocks(t *testing.T) {
 		t.Fatalf("protected %+v requests=%d", failure, count.Load())
 	}
 	project.SetProtected(path, false)
-	binding, _ := project.ReadBinding(path)
-	paths, e := localruntime.ResolvePaths(p.root, binding.ProjectID)
+	policy, _ := project.ReadLocalPolicy(p.root)
+	paths, e := localruntime.ResolvePaths(p.root, policy.ProjectID)
 	if e != nil {
 		t.Fatal(e)
 	}
