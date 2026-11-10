@@ -412,11 +412,14 @@ func requireQuiescent(path string) error {
 	if err != nil {
 		return fmt.Errorf("cannot establish project quiescence: %w", err)
 	}
-	if err := localruntime.ValidateLiveProcess(descriptor); err == nil {
+	processState, _ := localruntime.InspectLiveProcess(descriptor)
+	if processState != localruntime.LiveProcessAbsent {
 		root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 		if err := localruntime.CheckProjectRoot(root, descriptor.ProjectRoot, descriptor.ProjectRootDevice, descriptor.ProjectRootInode, false); err != nil {
 			return err
 		}
+	}
+	if processState == localruntime.LiveProcessSame {
 		return errors.New("project server is active; stop it before installing")
 	}
 	return nil
