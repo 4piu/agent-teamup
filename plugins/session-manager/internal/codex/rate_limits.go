@@ -3,8 +3,11 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"sort"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 )
 
 // UsageLimitExceeded is the codexErrorInfo of a turn refused for the usage limit.
@@ -20,16 +23,12 @@ type RateLimitsRead struct {
 // ReadRateLimits asks the app server for the account's usage windows. It starts
 // no turn and calls no model.
 func (c *Controller) ReadRateLimits(ctx context.Context) (RateLimitsRead, error) {
-	var response struct {
-		OrdinaryUsageAllowed *bool                      `json:"ordinaryUsageAllowed"`
-		RateLimits           json.RawMessage            `json:"rateLimits"`
-		RateLimitsByLimitID  map[string]json.RawMessage `json:"rateLimitsByLimitId"`
-	}
+	var response rateLimitsResponse
 	if err := c.call(ctx, "account/rateLimits/read", map[string]any{"excludeResetCreditDetails": true}, &response, false); err != nil {
 		return RateLimitsRead{}, err
 	}
 	read := RateLimitsRead{OrdinaryUsageAllowed: response.OrdinaryUsageAllowed}
-	now := time.Now().UTC()
+	now := response.observedAt
 	const source = "codex.app_server"
 	if len(response.RateLimitsByLimitID) > 0 {
 		ids := make([]string, 0, len(response.RateLimitsByLimitID))
@@ -38,11 +37,11 @@ func (c *Controller) ReadRateLimits(ctx context.Context) (RateLimitsRead, error)
 		}
 		sort.Strings(ids)
 		for _, id := range ids {
-			windows, _ := parseRateLimitBucket(response.RateLimitsByLimitID[id], now, source)
+			windows, _ := parseUsageLimitBucket(response.RateLimitsByLimitID[id], now, source)
 			read.Windows = append(read.Windows, windows...)
 		}
 	} else if len(response.RateLimits) > 0 {
-		read.Windows, _ = parseRateLimitBucket(response.RateLimits, now, source)
+		read.Windows, _ = parseUsageLimitBucket(response.RateLimits, now, source)
 	}
 	return read, nil
 }
@@ -56,6 +55,35 @@ func ParseRateLimitsPush(params json.RawMessage, at time.Time) []RuntimeLimitWin
 	if json.Unmarshal(params, &value) != nil || len(value.RateLimits) == 0 {
 		return nil
 	}
-	windows, _ := parseRateLimitBucket(value.RateLimits, at, "codex.app_server")
+	windows, _ := parseUsageLimitBucket(value.RateLimits, at, "codex.app_server")
 	return windows
+}
+
+type rateLimitsResponse struct {
+	observedAt           time.Time
+	OrdinaryUsageAllowed *bool                      `json:"ordinaryUsageAllowed"`
+	RateLimits           json.RawMessage            `json:"rateLimits"`
+	RateLimitsByLimitID  map[string]json.RawMessage `json:"rateLimitsByLimitId"`
+}
+
+func (r *rateLimitsResponse) received(at time.Time) { r.observedAt = at }
+
+func (c *Controller) startUsageReadings() {
+	logged := false
+	c.mu.Lock()
+	c.usagePoll = usagepoll.Start(c.done, func(ctx context.Context) bool {
+		read, err := c.ReadRateLimits(ctx)
+		if err != nil {
+			if !logged {
+				log.Printf("Codex usage read failed: %v", err)
+				logged = true
+			}
+			return true
+		}
+		if ctx.Err() == nil && len(read.Windows) > 0 {
+			c.usage(read.Windows)
+		}
+		return true
+	})
+	c.mu.Unlock()
 }

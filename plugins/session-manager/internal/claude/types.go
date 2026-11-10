@@ -60,7 +60,8 @@ type LaunchOptions struct {
 	// Limited receives a turn that ended at the account's usage limit, in
 	// place of the idle or error Observe would get for it (AUTORESUME L-10).
 	Limited func(LimitedTurn)
-	// Usage receives the windows of each rate_limit_event frame (L-12).
+	// Usage receives usage windows from stream frames and model-free get_usage
+	// answers. Providing it enables process-lifetime usage polling.
 	Usage func([]UsageWindow)
 	// Frame observes each accepted stream frame synchronously. It must not block.
 	Frame func(json.RawMessage)

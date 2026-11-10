@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 const PinnedVersion = "0.153.4"
@@ -111,9 +112,10 @@ func (turn Turn) Terminal() bool {
 }
 
 type Notification struct {
-	Sequence uint64
-	Method   string
-	Params   json.RawMessage
+	ObservedAt time.Time
+	Sequence   uint64
+	Method     string
+	Params     json.RawMessage
 	// Raw is the whole message as the app server sent it, envelope included.
 	Raw json.RawMessage
 }

@@ -34,6 +34,8 @@ type LimitedTurn struct {
 
 // UsageWindow is one window of a rate_limit_event frame.
 type UsageWindow struct {
+	ObservedAt    time.Time
+	Source        string
 	Slot          string
 	WindowMinutes int
 	UsedPercent   float64
@@ -128,8 +130,8 @@ func (t *turnTrace) take() []json.RawMessage {
 func usageWindows(raw json.RawMessage) []UsageWindow {
 	var info struct {
 		Windows map[string]struct {
-			Utilization *float64 `json:"utilization"`
-			ResetsAt    *int64   `json:"resetsAt"`
+			Utilization json.RawMessage `json:"utilization"`
+			ResetsAt    json.RawMessage `json:"resetsAt"`
 		} `json:"unifiedWindows"`
 	}
 	if json.Unmarshal(raw, &info) != nil {
@@ -141,12 +143,14 @@ func usageWindows(raw json.RawMessage) []UsageWindow {
 		minutes int
 	}{{"five_hour", 300}, {"seven_day", 10080}} {
 		window, ok := info.Windows[slot.name]
-		if !ok || window.Utilization == nil || *window.Utilization < 0 || math.IsNaN(*window.Utilization) {
+		var utilization float64
+		if !ok || len(window.Utilization) == 0 || bytes.Equal(bytes.TrimSpace(window.Utilization), []byte("null")) || json.Unmarshal(window.Utilization, &utilization) != nil || math.IsNaN(utilization) {
 			continue
 		}
-		w := UsageWindow{Slot: slot.name, WindowMinutes: slot.minutes, UsedPercent: *window.Utilization * 100}
-		if window.ResetsAt != nil && *window.ResetsAt > 0 {
-			w.ResetsAt = time.Unix(*window.ResetsAt, 0).UTC()
+		w := UsageWindow{Slot: slot.name, WindowMinutes: slot.minutes, UsedPercent: math.Max(0, math.Min(100, utilization*100))}
+		var seconds int64
+		if json.Unmarshal(window.ResetsAt, &seconds) == nil && seconds > 0 {
+			w.ResetsAt = time.Unix(seconds, 0).UTC()
 		}
 		out = append(out, w)
 	}

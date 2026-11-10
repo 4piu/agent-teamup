@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 	"io"
 	"os"
 	"os/exec"
@@ -32,6 +33,8 @@ var (
 )
 
 type LaunchOptions struct {
+	// Usage receives model-free account reads and enables polling for this process.
+	Usage           func([]RuntimeLimitWindow)
 	Executable      string
 	Args            []string
 	Directory       string
@@ -42,9 +45,10 @@ type LaunchOptions struct {
 }
 
 type rpcResponse struct {
-	ID     json.RawMessage `json:"id"`
-	Result json.RawMessage `json:"result"`
-	Error  *struct {
+	receivedAt time.Time
+	ID         json.RawMessage `json:"id"`
+	Result     json.RawMessage `json:"result"`
+	Error      *struct {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
@@ -56,6 +60,8 @@ type pendingResponse struct {
 }
 
 type Controller struct {
+	usage                func([]RuntimeLimitWindow)
+	usagePoll            *usagepoll.Poller
 	cmd                  *exec.Cmd
 	transport            messageTransport
 	writeMu              sync.Mutex
@@ -147,6 +153,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	}
 	controller := newController(newLineTransport(stdout, stdin), expectedVersion, options.CloseGrace, false)
 	controller.cmd = cmd
+	controller.usage = options.Usage
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -209,6 +216,9 @@ func (c *Controller) initialize(ctx context.Context) error {
 	}
 	if err := c.write(map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
 		return err
+	}
+	if c.usage != nil {
+		c.startUsageReadings()
 	}
 	return nil
 }
@@ -601,6 +611,9 @@ func (c *Controller) call(ctx context.Context, method string, params any, target
 		if err := json.Unmarshal(received.response.Result, target); err != nil {
 			return &ControllerError{Kind: ErrorProtocol, Method: method, Message: "invalid result", OutcomeUnknown: effect, Cause: err}
 		}
+		if observed, ok := target.(interface{ received(time.Time) }); ok {
+			observed.received(received.response.receivedAt)
+		}
 		return nil
 	case <-ctx.Done():
 		c.removePending(key)
@@ -689,6 +702,7 @@ func (c *Controller) readLoop() {
 			// entry is removed. It is syntactically valid but no longer has a
 			// waiter, so ignore it without poisoning the shared transport.
 			if pending != nil {
+				response.receivedAt = receivedAt
 				pending <- pendingResponse{response: response}
 			}
 			continue
@@ -700,7 +714,7 @@ func (c *Controller) readLoop() {
 		c.observeRuntime(header.Method, header.Params, receivedAt)
 		c.mu.Lock()
 		c.notificationSequence++
-		notification := Notification{Sequence: c.notificationSequence, Method: header.Method, Params: append(json.RawMessage(nil), header.Params...), Raw: append(json.RawMessage(nil), line...)}
+		notification := Notification{ObservedAt: receivedAt, Sequence: c.notificationSequence, Method: header.Method, Params: append(json.RawMessage(nil), header.Params...), Raw: append(json.RawMessage(nil), line...)}
 		if len(c.notificationHistory) == maximumNotifications {
 			copy(c.notificationHistory, c.notificationHistory[1:])
 			c.notificationHistory[maximumNotifications-1] = notification
@@ -709,7 +723,11 @@ func (c *Controller) readLoop() {
 		}
 		close(c.notify)
 		c.notify = make(chan struct{})
+		poller := c.usagePoll
 		c.mu.Unlock()
+		if header.Method == "turn/completed" {
+			poller.Trigger()
+		}
 	}
 }
 

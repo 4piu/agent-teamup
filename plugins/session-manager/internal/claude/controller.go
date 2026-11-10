@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 )
 
 const (
@@ -86,6 +87,7 @@ type Controller struct {
 	observe            func(string, error)
 	limited            func(LimitedTurn)
 	usage              func([]UsageWindow)
+	usagePoll          *usagepoll.Poller
 	frame              func(json.RawMessage)
 	transcript         func(string) string
 	idle               func(request, note string)
@@ -149,8 +151,9 @@ func (field *messageIDField) UnmarshalJSON(data []byte) error {
 }
 
 type controlOutcome struct {
-	subtype string
-	message string
+	observedAt time.Time
+	subtype    string
+	message    string
 	// code is the native error_code of an error answer, when it has a
 	// valid one; payload is the response object of a success answer.
 	code    string
@@ -211,6 +214,9 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
 	stderrComplete := make(chan struct{})
 	go func() { _, _ = io.Copy(c.stderr, stderr); close(stderrComplete) }()
+	if options.Usage != nil {
+		c.startUsageReadings()
+	}
 	readComplete := make(chan struct{})
 	go func() {
 		c.readLoop(stdout)
@@ -671,7 +677,7 @@ func (c *Controller) readLoop(reader io.Reader) {
 		}
 		c.traceFrame(event, scanner.Bytes())
 		if event.Type == "rate_limit_event" && c.usage != nil {
-			c.usage(usageWindows(event.RateLimitInfo))
+			c.publishUsage(usageWindows(event.RateLimitInfo), time.Now().UTC(), "claude.stream")
 		}
 		if c.managed && event.Type == "result" {
 			c.mu.Lock()
@@ -684,6 +690,9 @@ func (c *Controller) readLoop(reader io.Reader) {
 		if err := c.accept(event); err != nil {
 			c.violate(err)
 			return
+		}
+		if event.Type == "result" {
+			c.usagePoll.Trigger()
 		}
 		if c.frame != nil {
 			c.frame(append(json.RawMessage(nil), scanner.Bytes()...))
@@ -950,7 +959,7 @@ func (c *Controller) accept(event streamEnvelope) error {
 		// A response may race caller-side timeout after its pending entry was
 		// removed. Ignore that valid late response without poisoning the stream.
 		if pending != nil {
-			outcome := controlOutcome{subtype: response.Subtype, message: response.Error}
+			outcome := controlOutcome{subtype: response.Subtype, message: response.Error, observedAt: time.Now().UTC()}
 			if response.Subtype == "success" {
 				outcome.payload = response.Response
 			} else if controlErrorCode.MatchString(response.ErrorCode) {

@@ -60,8 +60,11 @@ type Adapter struct {
 var _ adapter.Adapter = (*Adapter)(nil)
 
 func (a *Adapter) ID() string { return codex.AdapterID }
-func (a *Adapter) launch(ctx context.Context, folder string, args []string) (Native, error) {
+func (a *Adapter) launch(ctx context.Context, folder string, args []string, usage ...func([]codex.RuntimeLimitWindow)) (Native, error) {
 	o := codex.LaunchOptions{Executable: a.Executable, Directory: folder, Args: args, Environment: os.Environ()}
+	if len(usage) > 0 {
+		o.Usage = usage[0]
+	}
 	if o.Executable == "" {
 		o.Executable = "codex"
 	}
@@ -218,14 +221,21 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if l.Autocompact != nil {
 		args = append(args, "-c", "model_auto_compact_token_limit="+strconv.FormatInt(*l.Autocompact, 10))
 	}
-	n, err := a.launch(ctx, l.Folder, args)
+	eventCtx, cancel := context.WithCancel(context.Background())
+	events, publish, relayDone := nativeEvents(eventCtx)
+	buckets := &limitBuckets{}
+	n, err := a.launch(ctx, l.Folder, args, func(ws []codex.RuntimeLimitWindow) { buckets.publish(ws, publish) })
 	if err != nil {
+		cancel()
+		<-relayDone
 		return nil, nativeMessage(err)
 	}
 	failed := true
 	defer func() {
 		if failed {
 			_ = n.Close(context.Background())
+			cancel()
+			<-relayDone
 		}
 	}()
 	cursor := n.NotificationCursor()
@@ -256,8 +266,6 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if err != nil {
 		return nil, nativeMessage(err)
 	}
-	eventCtx, cancel := context.WithCancel(context.Background())
-	events, publish, relayDone := nativeEvents(eventCtx)
 	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
 	a.mu.Lock()
 	a.activeTurn = ""
@@ -276,11 +284,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	publish(adapter.Event{Kind: initial})
 	done := make(chan struct{})
 	a.observerDone = done
-	go func() { defer close(done); a.observe(eventCtx, n, l.Subject.Value, cursor, publish) }()
+	go func() { defer close(done); a.observe(eventCtx, n, l.Subject.Value, cursor, publish, buckets) }()
 	failed = false
 	return events, nil
 }
-func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor uint64, publish func(adapter.Event)) {
+func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor uint64, publish func(adapter.Event), buckets *limitBuckets) {
 	readCtx, cancel := context.WithCancel(ctx)
 	type observation struct {
 		event codex.Notification
@@ -305,7 +313,6 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 	}()
 	defer func() { cancel(); <-readerDone }()
 	var trace turnTrace
-	buckets := &limitBuckets{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -329,8 +336,12 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			event := observed.event
 			if event.Method == "account/rateLimits/updated" {
 				// A push whose windows are both null reports nothing (X-4).
-				if windows := codex.ParseRateLimitsPush(event.Params, time.Now().UTC()); len(windows) > 0 {
-					publish(adapter.Event{Kind: adapter.Limits, Windows: buckets.replace(windows)})
+				at := event.ObservedAt
+				if at.IsZero() {
+					at = time.Now().UTC()
+				}
+				if windows := codex.ParseRateLimitsPush(event.Params, at); len(windows) > 0 {
+					buckets.publish(windows, publish)
 				}
 				trace.add(event)
 				continue
@@ -442,7 +453,7 @@ func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(ada
 			latest(true)
 		}
 		if len(read.Windows) > 0 {
-			publish(adapter.Event{Kind: adapter.Limits, Windows: buckets.replace(read.Windows)})
+			buckets.publish(read.Windows, publish)
 		}
 	}
 	publish(event)
@@ -451,6 +462,7 @@ func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(ada
 // limitBuckets keeps the last windows of each bucket, so one bucket's push
 // does not drop another's windows from the full set a Limits event carries.
 type limitBuckets struct {
+	mu       sync.Mutex
 	byBucket map[string][]adapter.LimitWindow
 }
 
@@ -483,11 +495,24 @@ func (b *limitBuckets) full() []adapter.LimitWindow {
 }
 
 // replace sets the windows of the buckets a push or an account read names.
+func (b *limitBuckets) publish(windows []codex.RuntimeLimitWindow, publish func(adapter.Event)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	publish(adapter.Event{Kind: adapter.Limits, Windows: b.replaceLocked(windows)})
+}
 func (b *limitBuckets) replace(windows []codex.RuntimeLimitWindow) []adapter.LimitWindow {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.replaceLocked(windows)
+}
+func (b *limitBuckets) replaceLocked(windows []codex.RuntimeLimitWindow) []adapter.LimitWindow {
 	if b.byBucket == nil {
 		b.byBucket = map[string][]adapter.LimitWindow{}
 	}
 	for id, ws := range newLimitWindows(windows) {
+		if old := b.byBucket[id]; len(old) > 0 && old[0].ObservedAt.After(ws[0].ObservedAt) {
+			continue
+		}
 		b.byBucket[id] = ws
 	}
 	return b.full()

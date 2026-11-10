@@ -70,6 +70,7 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 	}
 	controller := newController(nil, expectedVersion, options.CloseGrace, false)
 	controller.cmd = cmd
+	controller.usage = options.Usage
 	controller.unixSocketPath = socketPath
 	controller.terminateOnClose = true
 	controller.ignoreSharedUserInput.Store(true)

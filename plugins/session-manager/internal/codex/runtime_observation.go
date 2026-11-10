@@ -188,6 +188,16 @@ func parseRuntimeEvent(method string, raw json.RawMessage, at time.Time) (Runtim
 // ({limitId, limitName, primary, secondary, ...}); a bad window is dropped
 // and reported without losing its siblings.
 func parseRateLimitBucket(raw json.RawMessage, at time.Time, source string) ([]RuntimeLimitWindow, []error) {
+	return decodeRateLimitBucket(raw, at, source, false)
+}
+
+// parseUsageLimitBucket normalizes managed usage at the adapter seam. The
+// owner-run runtime observer retains its strict per-item validation.
+func parseUsageLimitBucket(raw json.RawMessage, at time.Time, source string) ([]RuntimeLimitWindow, []error) {
+	return decodeRateLimitBucket(raw, at, source, true)
+}
+
+func decodeRateLimitBucket(raw json.RawMessage, at time.Time, source string, normalize bool) ([]RuntimeLimitWindow, []error) {
 	var windows []RuntimeLimitWindow
 	var problems []error
 	bad := func() { problems = append(problems, errors.New("invalid native account observation item")) }
@@ -222,25 +232,24 @@ func parseRateLimitBucket(raw json.RawMessage, at time.Time, source string) ([]R
 		}
 		percent, valid := nativeInt(fields["usedPercent"])
 		minutes, validMinutes := nativeInt(fields["windowDurationMins"])
-		if !valid || !validMinutes || percent < 0 || percent > 100 || minutes < 1 {
+		if !valid || !validMinutes || minutes < 1 || (!normalize && (percent < 0 || percent > 100)) {
 			bad()
 			continue
 		}
 		var reset *time.Time
 		if v, exists := fields["resetsAt"]; exists && !bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			seconds, valid := nativeInt(v)
-			if !valid {
-				bad()
-				continue
-			}
 			stamp := time.Unix(seconds, 0).UTC()
-			if stamp.Year() < 1 || stamp.Year() > 9999 {
-				bad()
-				continue
+			if !valid || stamp.Year() < 1 || stamp.Year() > 9999 {
+				if !normalize {
+					bad()
+					continue
+				}
+			} else {
+				reset = &stamp
 			}
-			reset = &stamp
 		}
-		windows = append(windows, RuntimeLimitWindow{BucketID: id, BucketLabel: label, Slot: slot, Kind: runtimeKind(minutes), WindowMinutes: minutes, UsedPercent: float64(percent), ResetsAt: reset, ObservedAt: at, Source: source})
+		windows = append(windows, RuntimeLimitWindow{BucketID: id, BucketLabel: label, Slot: slot, Kind: runtimeKind(minutes), WindowMinutes: minutes, UsedPercent: float64(max(0, min(100, percent))), ResetsAt: reset, ObservedAt: at, Source: source})
 	}
 	return windows, problems
 }

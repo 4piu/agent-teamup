@@ -318,22 +318,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		}
 		publish(adapter.Event{Kind: k, Err: err})
 	}
+	usage := &usageWindows{}
 	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Frame: contextFrames(publish), Limited: func(t claude.LimitedTurn) {
 		publish(adapter.Event{Kind: adapter.Limited, RequestID: t.RequestID, ResetAt: t.ResetAt, RawFrames: t.Frames, TraceNote: t.TraceNote})
 	}, Usage: func(ws []claude.UsageWindow) {
-		now := time.Now().UTC()
-		out := make([]adapter.LimitWindow, len(ws))
-		for i, w := range ws {
-			kind := "other"
-			switch w.WindowMinutes {
-			case 300:
-				kind = "five_hour"
-			case 10080:
-				kind = "weekly"
-			}
-			out[i] = adapter.LimitWindow{BucketID: "claude", Slot: w.Slot, Kind: kind, WindowMinutes: w.WindowMinutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, ObservedAt: now, Source: "claude.stream"}
-		}
-		publish(adapter.Event{Kind: adapter.Limits, Windows: out})
+		usage.publish(ws, publish)
 	}, Transcript: func(id string) string { return a.transcriptPath(id, l.Folder) }, Failed: func(err error, id, note string) {
 		publish(adapter.Event{Kind: adapter.Error, Err: err, RequestID: id, TraceNote: note})
 	}, Idle: func(id, note string) { publish(adapter.Event{Kind: adapter.Idle, RequestID: id, TraceNote: note}) }, Taken: func(id string) { publish(adapter.Event{Kind: adapter.Taken, RequestID: id}) }})
