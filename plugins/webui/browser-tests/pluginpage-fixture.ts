@@ -6,6 +6,9 @@ import {pairFromTerminal} from "./auth-helpers";
 import {W6RealRoom} from "./w6-real-fixture";
 import {PluginReleaseServer} from "./pluginpage-release-server";
 
+// Preserve the installer's private directory permissions in scratch copies.
+process.umask(0o077);
+
 export const productRoot = resolve(import.meta.dirname, "..");
 export class PluginPageRoom extends W6RealRoom {
   release?: PluginReleaseServer;
