@@ -267,3 +267,36 @@ func TestCopyguardServerHealthRootSnapshot(t *testing.T) {
 		t.Fatalf("health did not preserve startup identity: %+v", health)
 	}
 }
+
+func TestCopyguardGoneForeignDescriptorReconciles(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	if _, err := Init(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveLifecycle(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor, err := localruntime.NewDescriptor(t.TempDir(), resolved.paths.ProjectID, resolved.paths.SocketPath, localruntime.StateReady)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptor.ProcessStartTicks++ // confirmed replaced process, even though the PID is live
+	raw, err := json.Marshal(descriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(resolved.paths.DescriptorPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Ensure must pass stale reconciliation and reach executable selection. This
+	// unit fixture deliberately has no installed core; the real start is I-1.
+	_, err = Ensure(ctx, root)
+	if err == nil || localruntime.IsRootRefusal(err) {
+		t.Fatalf("stale copy blocked startup: %v", err)
+	}
+	if _, err := os.Stat(resolved.paths.DescriptorPath); !os.IsNotExist(err) {
+		t.Fatalf("stale descriptor retained: %v", err)
+	}
+}
