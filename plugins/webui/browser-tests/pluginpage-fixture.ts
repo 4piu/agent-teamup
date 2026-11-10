@@ -34,7 +34,7 @@ export class PluginPageRoom extends W6RealRoom {
     if (!this.sourcePlugins.length) {await super.start(pluginRoot); return;}
     this.teamup("init", this.project);
     const seed = required("PLUGINPAGE_SOURCE_SEED");
-    for (const name of ["toolchain.json", "plugin-bundles.json", "programs", "bin"]) {
+    for (const name of ["toolchain.json", "plugin-bundles.json", "programs"]) {
       cpSync(join(seed, ".teamup", name), join(this.project, ".teamup", name), {recursive: true, preserveTimestamps: true, verbatimSymlinks: true});
     }
     // The seed was installed by the real --from path without running a room.
