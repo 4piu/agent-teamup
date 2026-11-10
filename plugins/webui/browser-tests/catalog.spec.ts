@@ -194,11 +194,13 @@ const settleScroll = (page: Page) => page.evaluate(() => new Promise<void>((reso
 }));
 
 /** SCENESETTLE W-1: waits until the page has placed the channel on open (the scroller's height and position unchanged for 300 ms, 5 s limit), so a scene's own scroll cannot race the opening. Fails with the last height and position. */
-const settleOpening = async (page: Page) => {
+const settleOpening = async (page: Page, conversationOptional = false) => {
   const read = () => page.evaluate(() => { const s = document.querySelector("#message-scroller"); return s && s.querySelector("li[data-message-id]") ? [s.scrollHeight, s.clientHeight, Math.round(s.scrollTop)] : null; });
   const key = (v: number[] | null) => JSON.stringify(v);
   const start = Date.now();
   let last = await read(), since = Date.now();
+  // After a scene's own open, a view without a conversation (For you, Mentions, a settings page) has no opening to wait for.
+  if (last === null && conversationOptional) return;
   // Until the channel's first row is in the scroller the opening has not begun, so there is nothing to call settled.
   while (last === null || Date.now() - since < 300) {
     if (Date.now() - start > 5000) throw new Error(`the opening did not settle within 5 s; scroller height, visible height and position: ${key(last)}`);
@@ -237,7 +239,7 @@ for (const surface of surfaces) for (const theme of themes) {
     await settleOpening(page);
     await surface.open(page);
     // W-1: a scene that opens a channel itself takes its picture only after that opening has settled too.
-    await settleOpening(page);
+    await settleOpening(page, true);
     if (surface.id === "member-card-worker") {
       // L-15: this scene shows the same two usage windows through worker.limits.
       const profile = page.locator(".member-card, .member-sheet");
