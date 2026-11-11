@@ -37,6 +37,9 @@ func TestMessageSearchFilterExcerptAndQueryBounds(t *testing.T) {
 		} `json:"messages"`
 	}
 	decodeResponse(t, found, &page)
+	if !strings.Contains(found.Body.String(), `"search_files":[]`) {
+		t.Fatalf("search result lacks search_files: %s", found.Body.String())
+	}
 	if found.Code != http.StatusOK || len(page.Messages) != 1 || page.Messages[0].SearchExcerpt == nil {
 		t.Fatalf("search status=%d body=%s", found.Code, found.Body.String())
 	}
@@ -48,7 +51,7 @@ func TestMessageSearchFilterExcerptAndQueryBounds(t *testing.T) {
 	}
 	// Without q, history documents carry no excerpt.
 	plain := fixture.request(http.MethodGet, "/v1/messages?limit=5", "", handle, nil)
-	if strings.Contains(plain.Body.String(), "search_excerpt") {
+	if strings.Contains(plain.Body.String(), "search_excerpt") || strings.Contains(plain.Body.String(), "search_files") {
 		t.Fatalf("plain history has an excerpt: %s", plain.Body.String())
 	}
 	for _, q := range []string{"", "   ", "!!!", strings.Repeat("a", 8193)} {

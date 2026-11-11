@@ -122,32 +122,22 @@ func searchMarkers(text string) (rune, rune, bool) {
 	return found[0], found[1], true
 }
 
-// searchExcerpt asks FTS5 to mark the matches in one message, removes
-// exactly the markers it inserted, and cuts a piece of at most limit bytes
-// around the first match. Mention spans are never cut in two (cutExcerpt).
-func searchExcerpt(ctx context.Context, database queryer, expression string, sequence int64, text string, mentions [][2]int, limit int) (*SearchExcerpt, error) {
-	open, close, ok := searchMarkers(text)
-	if !ok {
-		return nil, errors.New("no free search markers")
-	}
-	var marked sql.NullString
-	err := database.QueryRowContext(ctx, `SELECT highlight(messages_fts, 0, ?, ?) FROM messages_fts
-WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), expression, sequence).Scan(&marked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("highlight search match: %w", err)
-	}
-	// Ranges are exact only when highlight()'s output, without the markers,
-	// is the message text itself. It can drop characters (around a NUL), and
-	// then no alignment is certain: the excerpt keeps the original text from
-	// its start, without ranges, rather than mark a wrong span.
-	plain := []rune(text)
+// SearchFile is one file of a search result whose name matched: the
+// attachment and the matched spans as half-open code-point ranges within its
+// file name.
+type SearchFile struct {
+	AttachmentID string
+	Ranges       [][2]int
+}
+
+// markedSpans removes from marked exactly the markers it holds and returns
+// the remaining text with the spans they enclosed, as half-open code-point
+// ranges within that text.
+func markedSpans(marked string, open, close rune) ([]rune, [][2]int) {
 	var stripped []rune
 	var ranges [][2]int
 	start := -1
-	for _, r := range marked.String {
+	for _, r := range marked {
 		switch r {
 		case open:
 			start = len(stripped)
@@ -160,10 +150,101 @@ WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), expressi
 			stripped = append(stripped, r)
 		}
 	}
-	if string(stripped) != text {
-		return cutExcerpt(plain, nil, mentions, limit), nil
+	return stripped, ranges
+}
+
+// searchFiles places the highlight spans of the file-name field (one name
+// per line, in the order of files) on the files they fall in. A span that
+// crosses a line feed is cut there, each name getting its own range. When the
+// highlighted field is not the names themselves no alignment is certain, and
+// no file is reported rather than a wrong span.
+func searchFiles(marked string, open, close rune, files []Attachment) []SearchFile {
+	names := make([]string, 0, len(files))
+	for _, file := range files {
+		names = append(names, file.FileName)
 	}
-	return cutExcerpt(plain, ranges, mentions, limit), nil
+	field, spans := markedSpans(marked, open, close)
+	if string(field) != strings.Join(names, "\n") {
+		return []SearchFile{}
+	}
+	result := []SearchFile{}
+	lineStart, line := 0, 0
+	lineEnd := func() int {
+		end := lineStart
+		for end < len(field) && field[end] != '\n' {
+			end++
+		}
+		return end
+	}
+	end := lineEnd()
+	ranges := [][2]int{}
+	flush := func() {
+		if len(ranges) > 0 {
+			result = append(result, SearchFile{AttachmentID: files[line].ID, Ranges: ranges})
+			ranges = [][2]int{}
+		}
+	}
+	for _, span := range spans {
+		from := span[0]
+		for from < span[1] {
+			for from > end {
+				flush()
+				line++
+				lineStart = end + 1
+				end = lineEnd()
+			}
+			to := min(span[1], end)
+			if from < to {
+				ranges = append(ranges, [2]int{from - lineStart, to - lineStart})
+			}
+			if span[1] <= end {
+				break
+			}
+			from = end + 1
+		}
+	}
+	flush()
+	return result
+}
+
+// searchExcerpt asks FTS5 to mark the matches in one message, removes
+// exactly the markers it inserted, and cuts a piece of at most limit bytes
+// around the first match. Mention spans are never cut in two (cutExcerpt).
+// The file names are marked in the same read and reported as the files whose
+// name matched.
+func searchExcerpt(ctx context.Context, database queryer, expression string, sequence int64, text string, mentions [][2]int, limit int, files []Attachment) (*SearchExcerpt, []SearchFile, error) {
+	open, close, ok := searchMarkers(text)
+	if !ok {
+		return nil, nil, errors.New("no free search markers")
+	}
+	names := make([]string, 0, len(files))
+	for _, file := range files {
+		names = append(names, file.FileName)
+	}
+	fileOpen, fileClose, ok := searchMarkers(strings.Join(names, "\n"))
+	if !ok {
+		return nil, nil, errors.New("no free search markers")
+	}
+	var marked, markedNames sql.NullString
+	err := database.QueryRowContext(ctx, `SELECT highlight(messages_fts, 0, ?, ?), highlight(messages_fts, 1, ?, ?) FROM messages_fts
+WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), string(fileOpen), string(fileClose), expression, sequence).Scan(&marked, &markedNames)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("highlight search match: %w", err)
+	}
+	matchedFiles := searchFiles(markedNames.String, fileOpen, fileClose, files)
+	// Ranges are exact only when highlight()'s output, without the markers,
+	// is the message text itself. It can drop characters (around a NUL), and
+	// then no alignment is certain: the excerpt keeps the original text from
+	// its start, without ranges, rather than mark a wrong span.
+	plain := []rune(text)
+	stripped, ranges := markedSpans(marked.String, open, close)
+	if string(stripped) != text {
+		return cutExcerpt(plain, nil, mentions, limit), matchedFiles, nil
+	}
+	return cutExcerpt(plain, ranges, mentions, limit), matchedFiles, nil
 }
 
 // cutExcerpt keeps at most limit bytes of plain: at most a quarter of the

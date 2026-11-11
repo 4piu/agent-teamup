@@ -60,8 +60,8 @@ func (r *Repository) ListMessages(ctx context.Context, filter MessageFilter) (Me
 		}
 		for index := range page.Messages {
 			message := &page.Messages[index]
-			if message.SearchExcerpt, err = searchExcerpt(ctx, tx, expression, message.AcceptedSequence, message.ContentText,
-				mentionRuneSpans(message.Mentions), int(r.settings.Get().ExcerptBytes)); err != nil {
+			if message.SearchExcerpt, message.SearchFiles, err = searchExcerpt(ctx, tx, expression, message.AcceptedSequence, message.ContentText,
+				mentionRuneSpans(message.Mentions), int(r.settings.Get().ExcerptBytes), message.Attachments); err != nil {
 				return MessagePage{}, err
 			}
 		}

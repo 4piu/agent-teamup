@@ -96,6 +96,7 @@ type renderMessage struct {
 		SeenAt    *time.Time `json:"seen_at"`
 	} `json:"read_state"`
 	SearchExcerpt *renderSearchExcerpt `json:"search_excerpt"`
+	SearchFiles   []renderSearchFile   `json:"search_files"`
 	Attachments   []renderAttachment   `json:"attachments"`
 	Reactions     renderReactions      `json:"reactions"`
 	QuestionBatch *renderQuestionBatch `json:"question_batch"`
@@ -108,6 +109,11 @@ type renderAttachment struct {
 	MediaType string `json:"media_type"`
 	SizeBytes int64  `json:"size_bytes"`
 	Removed   bool   `json:"removed"`
+}
+
+type renderSearchFile struct {
+	AttachmentID string  `json:"attachment_id"`
+	Ranges       [][]int `json:"ranges"`
 }
 
 type renderSearchExcerpt struct {
@@ -509,15 +515,16 @@ func writeRenderedReadState(text *strings.Builder, message *renderMessage, label
 // sender's display name only; the path is built from the attachment ID.
 func writeRenderedAttachments(text *strings.Builder, message *renderMessage, dir string) {
 	for _, item := range message.Attachments {
+		name := singleLine(markFileName(item.FileName, message.SearchFiles, item.ID))
 		if item.Removed {
-			fmt.Fprintf(text, "[attachment %s · %s · removed by the owner]\n", item.ID, singleLine(item.FileName))
+			fmt.Fprintf(text, "[attachment %s · %s · removed by the owner]\n", item.ID, name)
 			continue
 		}
 		path := "path unavailable" // the project's directory was not found
 		if dir != "" {
 			path = filepath.Join(dir, item.ID)
 		}
-		fmt.Fprintf(text, "[attachment %s · %s · %s · %d bytes · %s]\n", item.ID, singleLine(item.FileName),
+		fmt.Fprintf(text, "[attachment %s · %s · %s · %d bytes · %s]\n", item.ID, name,
 			item.MediaType, item.SizeBytes, path)
 	}
 }
@@ -564,4 +571,28 @@ func landingSeenBefore(first, second string) bool {
 		return first < second
 	}
 	return a.Before(b)
+}
+
+// markFileName wraps each matched span of a file's name, given in code
+// points, in ⟦ ⟧ as a search excerpt's are. A name with no valid match is
+// shown as it is.
+func markFileName(name string, matches []renderSearchFile, id string) string {
+	runes := []rune(name)
+	var out strings.Builder
+	prior := 0
+	for _, match := range matches {
+		if match.AttachmentID != id {
+			continue
+		}
+		for _, span := range match.Ranges {
+			if len(span) != 2 || span[0] < prior || span[1] <= span[0] || span[1] > len(runes) {
+				return name
+			}
+			out.WriteString(string(runes[prior:span[0]]))
+			out.WriteString("⟦" + string(runes[span[0]:span[1]]) + "⟧")
+			prior = span[1]
+		}
+	}
+	out.WriteString(string(runes[prior:]))
+	return out.String()
 }

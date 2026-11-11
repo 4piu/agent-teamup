@@ -339,6 +339,9 @@ type Message struct {
 	Attachments []Attachment
 	// SearchExcerpt is set only in search results.
 	SearchExcerpt *SearchExcerpt
+	// SearchFiles is set exactly when SearchExcerpt is: the files whose name
+	// matched, in send order.
+	SearchFiles []SearchFile
 	// Reactions is the first page of the message's emoji summaries.
 	Reactions MessageReactions
 	// QuestionBatch is the message's Q&A batch, nil when it has none.

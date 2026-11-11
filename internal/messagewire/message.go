@@ -77,6 +77,18 @@ type Message struct {
 	Mentions []Mention `json:"mentions"`
 	// SearchExcerpt is present only in search results.
 	SearchExcerpt *SearchExcerpt `json:"search_excerpt,omitempty"`
+	// SearchFiles is present exactly when SearchExcerpt is: the files whose
+	// name holds a matched term, in send order (empty when only the text
+	// matched).
+	SearchFiles *[]SearchFile `json:"search_files,omitempty"`
+}
+
+// SearchFile is one file of a search result whose name matched. Ranges are
+// sorted, non-overlapping, half-open [start, end) positions in Unicode code
+// points within the file's name.
+type SearchFile struct {
+	AttachmentID string   `json:"attachment_id"`
+	Ranges       [][2]int `json:"ranges"`
 }
 
 // Reactions is the first page of a message's emoji summaries, in emoji

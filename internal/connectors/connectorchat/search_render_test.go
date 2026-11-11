@@ -81,3 +81,20 @@ func TestHistorySearchForwardPagingAndWholeMatchAnnotation(t *testing.T) {
 		t.Fatal("bracket expansion must not turn an uncut excerpt into a cut one: " + got.Text)
 	}
 }
+
+// ATTACHSEARCH U-3: a search result lists every file by name and marks the
+// matched spans of the names that matched.
+func TestHistorySearchMarksMatchedFileNames(t *testing.T) {
+	message := renderTestMessage("msg_files", 10, "chn_a", "2026-10-11T00:00:00Z", "see attached")
+	message["search_excerpt"] = map[string]any{"text": "see attached", "ranges": [][]int{}}
+	message["attachments"] = []map[string]any{
+		{"id": "att_00000000000000000000000001", "file_name": "Q3 notes.txt", "media_type": "text/plain", "size_bytes": 3, "removed": false},
+		{"id": "att_00000000000000000000000002", "file_name": "Résumé final.docx", "media_type": "text/plain", "size_bytes": 4, "removed": false},
+	}
+	message["search_files"] = []map[string]any{{"attachment_id": "att_00000000000000000000000002", "ranges": [][]int{{0, 6}}}}
+	got, err := RenderHistoryPage(HistoryPage{Messages: []map[string]any{message}}, HistoryRequest{Query: "resume"}, renderTestPresentation())
+	if err != nil || !strings.Contains(got.Text, "att_00000000000000000000000001 · Q3 notes.txt ·") ||
+		!strings.Contains(got.Text, "att_00000000000000000000000002 · ⟦Résumé⟧ final.docx ·") || strings.Count(got.Text, "⟦") != 1 {
+		t.Fatalf("search = %q, %v", got.Text, err)
+	}
+}

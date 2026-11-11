@@ -63,7 +63,7 @@ type Instruction struct {
 }
 
 type HistoryRequest struct {
-	Query              string `json:"query,omitempty" jsonschema:"search words, quoted phrases or trailing-star prefixes; all terms must match; at most 8192 UTF-8 bytes"`
+	Query              string `json:"query,omitempty" jsonschema:"search words, quoted phrases or trailing-star prefixes in message text and file names; all terms must match; at most 8192 UTF-8 bytes"`
 	AfterSequence      *int64 `json:"after_sequence,omitempty" jsonschema:"read messages after this durable sequence"`
 	AtOrBeforeSequence *int64 `json:"at_or_before_sequence,omitempty" jsonschema:"read the newest page at or before this durable sequence"`
 	Limit              int    `json:"limit,omitempty" jsonschema:"page size from 1 through 100"`

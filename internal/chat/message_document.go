@@ -40,6 +40,14 @@ func (value Message) Document() messagewire.Message {
 		excerpt = &messagewire.SearchExcerpt{Text: value.SearchExcerpt.Text, Ranges: value.SearchExcerpt.Ranges,
 			TextStart: value.SearchExcerpt.TextStart, CutBefore: value.SearchExcerpt.CutBefore, CutAfter: value.SearchExcerpt.CutAfter}
 	}
+	var searchFiles *[]messagewire.SearchFile
+	if value.SearchExcerpt != nil {
+		files := make([]messagewire.SearchFile, 0, len(value.SearchFiles))
+		for _, file := range value.SearchFiles {
+			files = append(files, messagewire.SearchFile{AttachmentID: file.AttachmentID, Ranges: file.Ranges})
+		}
+		searchFiles = &files
+	}
 	attachments := make([]messagewire.Attachment, 0, len(value.Attachments))
 	for _, item := range value.Attachments {
 		attachments = append(attachments, messagewire.Attachment{ID: item.ID, FileName: item.FileName,
@@ -60,7 +68,7 @@ func (value Message) Document() messagewire.Message {
 	}
 	return messagewire.Message{ID: value.ID, Attachments: attachments, Reactions: reactions, QuestionBatch: batch,
 		Mentions:         mentionDocuments(value.Mentions),
-		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt,
+		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt, SearchFiles: searchFiles,
 		SenderMemberID: value.SenderMemberID, SenderLabel: value.SenderLabel, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority, Complete: value.Complete,
 		ReplyToMessageID: reply, RegardingMessageID: regarding, ReplyBy: documentTime(value.ReplyBy), SelectorProvenance: value.SelectorProvenance,
