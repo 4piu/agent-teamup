@@ -119,6 +119,10 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
 });
 test("PN I-1 an installed plugin's row and Turn off dialog use its package's display name", async ({page}) => {
   const file = room.servicePackage("1.0.0");
+  const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
+  const state = join(room.root, "service-state"); mkdirSync(state);
+  writeFileSync(join(config, "p2.fixture.json"), JSON.stringify({state_dir: state}), {mode: 0o600});
+  room.stopRoom(); room.startRoom(); // the room reads plugin configuration when it starts
   const panel = await openPlugins(page, room);
   await choose(page, panel, file);
   const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is turned on after it installs.");
