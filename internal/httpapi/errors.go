@@ -15,6 +15,7 @@ type apiError struct {
 	Code    string
 	Message string
 	Details map[string]any
+	cause   error
 }
 
 func mapPluginError(err error) apiError {

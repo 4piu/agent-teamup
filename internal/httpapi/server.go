@@ -336,6 +336,9 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/attachments/{attachment_id}", server.roomReadAuthenticatedNoQuery(server.getAttachment))
 	mux.HandleFunc("DELETE /v1/attachments/{attachment_id}", server.authenticatedNoQuery(server.removeAttachment))
 	mux.HandleFunc("GET /v1/snapshot", server.roomReadAuthenticatedNoQuery(server.getSnapshot))
+	mux.HandleFunc("POST /v1/plugin-packages", server.authenticatedSource(server.stagePluginPackage))
+	mux.HandleFunc("POST /v1/plugin-packages/{package_action}", server.authenticatedSource(server.installPluginPackage))
+	mux.HandleFunc("DELETE /v1/plugin-packages/{package_id}", server.authenticatedSource(server.deletePluginPackage))
 	mux.HandleFunc("GET /v1/plugin-releases", server.authenticatedNoQuery(server.listPluginReleases))
 	mux.HandleFunc("POST /v1/plugin-releases:install", server.authenticatedNoQuery(server.installPluginRelease))
 	mux.HandleFunc("GET /v1/plugins", server.authenticatedNoQuery(server.listPlugins))
@@ -372,7 +375,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}",
-		"/v1/backup", "/v1/diagnostics/storage", "/v1/plugin-releases", "/v1/plugin-releases:install", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
+		"/v1/plugin-packages", "/v1/plugin-packages/{package_id}", "/v1/backup", "/v1/diagnostics/storage", "/v1/plugin-releases", "/v1/plugin-releases:install", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/services/{service_id}/changes", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",

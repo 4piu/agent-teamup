@@ -42,7 +42,7 @@ func (a *packageAdmin) Status(ctx context.Context, id string) (plugins.PluginSta
 	if e != nil {
 		return plugins.PluginStatus{}, e
 	}
-	return plugins.PluginStatus{PluginID: id, ComponentKind: r.ComponentKind, ObservedVersion: r.ObservedVersion, Enabled: a.enabled, ManagedAdapters: []plugins.ManagedAdapter{}}, nil
+	return plugins.PluginStatus{State: plugins.PluginStateRegistered, PluginID: id, ComponentKind: r.ComponentKind, ObservedVersion: r.ObservedVersion, Enabled: a.enabled, ManagedAdapters: []plugins.ManagedAdapter{}}, nil
 }
 func (a *packageAdmin) Statuses(ctx context.Context) ([]plugins.PluginStatus, error) { return nil, nil }
 func (a *packageAdmin) Enable(ctx context.Context, s session.Session, id string, r plugins.EnableRequest) (plugins.EnablementResult, error) {

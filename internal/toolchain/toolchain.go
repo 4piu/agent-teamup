@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/project"
 )
@@ -257,7 +258,7 @@ func (doc Document) Validate() error {
 		if !idPattern.MatchString(id) || len(id) > 128 {
 			return fmt.Errorf("invalid plugin ID %q", id)
 		}
-		if plugin.Source != "local" && plugin.Source != "release" && plugin.Source != "url" && plugin.Source != "dir" && plugin.Source != "file" {
+		if plugin.Source != "local" && plugin.Source != "release" && plugin.Source != "url" && plugin.Source != "dir" && plugin.Source != "file" && plugin.Source != "upload" {
 			return fmt.Errorf("plugin %q has invalid source", id)
 		}
 		if err := validateSourceRef(plugin.Source, plugin.SourceRef); err != nil {
@@ -278,10 +279,10 @@ func (doc Document) Validate() error {
 		if !digestPattern.MatchString(plugin.BundleSHA256) {
 			return fmt.Errorf("plugin %q has invalid bundle_sha256", id)
 		}
-		if (plugin.Source == "release" || plugin.Source == "url") && !digestPattern.MatchString(plugin.ArchiveSHA256) {
+		if (plugin.Source == "release" || plugin.Source == "url" || plugin.Source == "upload") && !digestPattern.MatchString(plugin.ArchiveSHA256) {
 			return fmt.Errorf("downloaded plugin %q requires archive_sha256", id)
 		}
-		if plugin.Source != "release" && plugin.Source != "url" && plugin.ArchiveSHA256 != "" {
+		if plugin.Source != "release" && plugin.Source != "url" && plugin.Source != "upload" && plugin.ArchiveSHA256 != "" {
 			return fmt.Errorf("plugin %q cannot claim release archive_sha256", id)
 		}
 		if plugin.ExecutableSHA256 != "" && !digestPattern.MatchString(plugin.ExecutableSHA256) {
@@ -315,9 +316,13 @@ func validateSourceRef(source, reference string) error {
 		if !validReleaseSelector(reference) {
 			return errors.New("source_ref must be the release selector")
 		}
+	case "upload":
+		if !ValidUploadName(reference) {
+			return errors.New("source path must be a file name")
+		}
 	case "url":
 		parsed, err := url.Parse(reference)
-		if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || parsed.RawQuery != "" || len(reference) > 2048 {
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || strings.ContainsAny(reference, "?#") || len(reference) > 2048 {
 			return errors.New("source_ref must be a bounded HTTPS URL without credentials, query, or fragment")
 		}
 	}
@@ -498,4 +503,10 @@ func rejectDuplicateKeys(data []byte) error {
 		}
 	}
 	return walk()
+}
+
+// ValidUploadName validates the displayed, untrusted upload origin. It is never
+// used as a filesystem path.
+func ValidUploadName(name string) bool {
+	return len(name) > 0 && len(name) <= 255 && utf8.ValidString(name) && !strings.ContainsAny(name, "/\\") && strings.IndexFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) < 0
 }

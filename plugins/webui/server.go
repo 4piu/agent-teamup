@@ -704,7 +704,7 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	// Multipart messages stream to core, which owns configured file/count
 	// limits. Applying the JSON cap here would silently lower those limits.
 	mediaType, _, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	streamedUpload := request.Method == http.MethodPost && corePath == "/v1/messages" && mediaType == "multipart/form-data"
+	streamedUpload := request.Method == http.MethodPost && (corePath == "/v1/messages" || corePath == "/v1/plugin-packages") && mediaType == "multipart/form-data"
 	if !streamedUpload {
 		request.Body = http.MaxBytesReader(writer, request.Body, maximumBrowserBodyBytes)
 	}
@@ -1050,7 +1050,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		}
 	}
 	if method == http.MethodDelete {
-		return false, len(segments) == 2 && segments[0] == "attachments" && segments[1] != "" || messageReactionsRoute(segments)
+		return false, len(segments) == 2 && (segments[0] == "attachments" || segments[0] == "plugin-packages") && segments[1] != "" || messageReactionsRoute(segments)
 	}
 	if method == http.MethodPatch {
 		return false, len(segments) == 2 && (segments[0] == "members" || segments[0] == "channels")
@@ -1065,7 +1065,7 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")
 	}
 	if method == http.MethodPost {
-		if route == "/v1/config:reload" || route == "/v1/plugin-releases:install" {
+		if route == "/v1/config:reload" || route == "/v1/plugin-releases:install" || route == "/v1/plugin-packages" {
 			return false, true
 		}
 		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "session:use" || segments[0] == "workers") {
@@ -1089,6 +1089,8 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 				return false, false
 			}
 			switch segments[0] {
+			case "plugin-packages":
+				return false, action == "install"
 			case "members":
 				return false, action == "dismiss" || action == "detach-current-session"
 			case "channels":

@@ -18,20 +18,23 @@ import (
 // storage. A caller-supplied digest is optional; the recorded digest is always
 // computed from the exact downloaded bytes.
 func Download(ctx context.Context, client *http.Client, source, stateDir, expected string) (path, digest string, cleanup func(), err error) {
+	path, digest, _, cleanup, err = download(ctx, client, source, stateDir, expected, expected != "")
+	return
+}
+
+func download(ctx context.Context, client *http.Client, source, stateDir, expected string, allowCrossHost bool) (path, digest, servedBy string, cleanup func(), err error) {
 	cleanup = func() {}
-	if err = validateURL(source); err != nil {
-		return
-	}
-	if parsed, parseErr := url.Parse(source); parseErr != nil || parsed.RawQuery != "" {
-		err = errors.New("explicit package URL must not contain a query, which could expose credentials in the project pin")
+	if err = ValidatePackageURL(source); err != nil {
 		return
 	}
 	if expected != "" && !isDigest(expected) {
 		err = errors.New("expected SHA-256 must be 64 lowercase hex characters")
 		return
 	}
-	bounded := safeClient(client, 2*time.Minute, expected != "")
-	request, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	bounded := safeClient(client, 2*time.Minute, allowCrossHost)
+	parsed, _ := url.Parse(source)
+	parsed.Scheme = "https"
+	request, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if reqErr != nil {
 		err = reqErr
 		return
@@ -48,9 +51,10 @@ func Download(ctx context.Context, client *http.Client, source, stateDir, expect
 		return
 	}
 	if response.ContentLength > maxArchiveBytes {
-		err = errors.New("package download exceeds size limit")
+		err = ErrKnownPackageTooLarge
 		return
 	}
+	servedBy = response.Request.URL.Host
 	file, createErr := os.CreateTemp(stateDir, ".download-")
 	if createErr != nil {
 		err = createErr
@@ -60,11 +64,9 @@ func Download(ctx context.Context, client *http.Client, source, stateDir, expect
 	cleanup = func() { _ = os.Remove(path) }
 	hash := sha256.New()
 	count, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(response.Body, maxArchiveBytes+1))
-	if copyErr != nil {
-		err = copyErr
-	}
+	err = copyErr
 	if err == nil && count > maxArchiveBytes {
-		err = errors.New("package download exceeds size limit")
+		err = errors.New("package download exceeds size limit in transit")
 	}
 	if err == nil {
 		err = file.Sync()
@@ -84,7 +86,7 @@ func Download(ctx context.Context, client *http.Client, source, stateDir, expect
 
 func validateURL(raw string) error {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || len(raw) > 2048 {
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" || len(raw) > 2048 {
 		return errors.New("package source must be a bounded HTTPS URL without credentials or fragment")
 	}
 	return nil
@@ -99,7 +101,7 @@ func safeClient(client *http.Client, timeout time.Duration, allowCrossHost bool)
 		bounded.Timeout = timeout
 	}
 	bounded.CheckRedirect = func(request *http.Request, via []*http.Request) error {
-		if len(via) >= 5 {
+		if len(via) > 5 {
 			return errors.New("too many package redirects")
 		}
 		if !allowCrossHost && len(via) != 0 && request.URL.Host != via[0].URL.Host {

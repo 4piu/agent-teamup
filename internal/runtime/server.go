@@ -541,6 +541,10 @@ func (server *childServer) initializeDomain() error {
 	server.plugins = pluginRepository
 	server.pluginHost = pluginHost
 	server.pluginPackages = httpapi.NewPluginPackages(server.projectRoot, pluginHost, registry)
+	if err := server.pluginPackages.Start(); err != nil {
+		_ = store.Close()
+		return fmt.Errorf("prepare plugin packages: %w", err)
+	}
 	roomConfig.retryBlocked = pluginHost.RetryBlocked
 	server.agentBootstrap = projectAgentBootstrapPolicy{plugins: pluginRepository}
 	server.reapInterval = manager.ReapInterval()
@@ -552,13 +556,16 @@ func (server *childServer) shutdownDomain(ctx context.Context) error {
 		return nil
 	}
 	var pluginErr error
+	if server.pluginPackages != nil {
+		pluginErr = server.pluginPackages.Close()
+	}
 	if server.plugins != nil {
 		// One choice, captured as shutdown begins, classifies every session
 		// this shutdown closes.
 		if server.pluginHost != nil {
-			pluginErr = server.pluginHost.Shutdown(ctx)
+			pluginErr = errors.Join(pluginErr, server.pluginHost.Shutdown(ctx))
 		} else {
-			pluginErr = server.plugins.ShutdownServiceSessions(ctx)
+			pluginErr = errors.Join(pluginErr, server.plugins.ShutdownServiceSessions(ctx))
 		}
 	}
 	return errors.Join(pluginErr, server.repository.ShutdownSessions(ctx))

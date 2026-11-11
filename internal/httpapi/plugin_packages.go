@@ -37,6 +37,10 @@ type PluginPackages struct {
 	catalogMu sync.Mutex
 	catalog   packageacquire.PluginCatalog
 	catalogAt time.Time
+	stageMu   sync.Mutex
+	checking  bool
+	staged    *stagedPluginPackage
+	now       func() time.Time
 }
 type packageAnswer struct {
 	body    string
@@ -60,7 +64,7 @@ type pluginInstallAnswer struct {
 var packageKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 
 func NewPluginPackages(root string, admin PluginAdministration, registry *plugins.Registry) *PluginPackages {
-	return &PluginPackages{root: root, apiBase: os.Getenv("TEAMUP_RELEASE_API_BASE"), admin: admin, registry: registry, controls: map[string]int{}, answers: map[string]packageAnswer{}}
+	return &PluginPackages{root: root, apiBase: os.Getenv("TEAMUP_RELEASE_API_BASE"), admin: admin, registry: registry, controls: map[string]int{}, answers: map[string]packageAnswer{}, now: time.Now}
 }
 func packageFailure(status int, code, message string) *apiError {
 	return &apiError{Status: status, Code: code, Message: message}
@@ -216,6 +220,12 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 		e := mapPluginError(err)
 		return nil, &e
 	}
+	return p.finishInstall(ctx, actor, manifest, installed, before)
+}
+
+func (p *PluginPackages) finishInstall(ctx context.Context, actor session.Session, manifest plugins.Manifest, installed bool, before plugins.PluginStatus) (any, *apiError) {
+	var err error
+	id := manifest.PluginID
 	answer := pluginInstallAnswer{Outcome: "updated_stays_off"}
 	if manifest.ComponentKind == plugins.ComponentClient {
 		answer.Outcome = "installed_run_in_terminal"
@@ -224,10 +234,10 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 		}
 	} else if !installed {
 		// Disabled tombstones keep their revision across remove and reinstall.
-		if oldStatus, statusErr := p.admin.Status(ctx, body.PluginID); statusErr == nil {
+		if oldStatus, statusErr := p.admin.Status(ctx, id); statusErr == nil {
 			before = oldStatus
 		}
-		result, startErr := p.admin.Enable(ctx, actor, body.PluginID, plugins.EnableRequest{ExpectedRevision: before.EnablementRevision})
+		result, startErr := p.admin.Enable(ctx, actor, id, plugins.EnableRequest{ExpectedRevision: before.EnablementRevision})
 		answer.Outcome = "installed_and_started"
 		if startErr != nil {
 			answer.Outcome = "start_failed"
@@ -237,14 +247,14 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 			answer.StartFailure = result.StartFailure
 		}
 	} else if before.Enabled {
-		_, err = p.admin.Restart(ctx, actor, body.PluginID)
+		_, err = p.admin.Restart(ctx, actor, id)
 		answer.Outcome = "updated_and_restarted"
 		if err != nil {
 			answer.Outcome = "start_failed"
 			answer.StartFailure = err.Error()
 		}
 	}
-	answer.Plugin, err = p.admin.Status(ctx, body.PluginID)
+	answer.Plugin, err = p.admin.Status(ctx, id)
 	if err != nil {
 		e := mapPluginError(err)
 		return nil, &e
@@ -343,10 +353,18 @@ func (server *Server) runPackageOperation(w http.ResponseWriter, r *http.Request
 	}
 	replay, finish, failure := p.begin(id, key, body)
 	if failure != nil {
-		writeError(w, *failure)
+		if strings.HasPrefix(body, "package:") {
+			writeSourceError(w, *failure)
+		} else {
+			writeError(w, *failure)
+		}
 		return
 	}
 	if replay != nil {
+		if replay.failure != nil && strings.HasPrefix(body, "package:") {
+			writeSourceError(w, *replay.failure)
+			return
+		}
 		writePackageAnswer(w, replay.value, replay.failure)
 		return
 	}
@@ -356,5 +374,9 @@ func (server *Server) runPackageOperation(w http.ResponseWriter, r *http.Request
 	defer cancel()
 	value, failure := act(ctx)
 	p.remember(key, body, value, failure)
+	if failure != nil && strings.HasPrefix(body, "package:") {
+		writeSourceError(w, *failure)
+		return
+	}
 	writePackageAnswer(w, value, failure)
 }
