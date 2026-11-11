@@ -75,7 +75,7 @@ test("accents fold, phrases and trailing-star prefixes match names, text and nam
   await search(page, "budget pdf");
   await expect(results(page)).toHaveCount(1);
   await expect(results(page).first().locator("mark")).toHaveText(["budget", "pdf"]);
-  await expect(results(page).first()).toContainText("notes.v2.tar.gz"); // the unmatched second file is not listed
+  await expect(results(page).first()).not.toContainText("notes.v2.tar.gz"); // the unmatched second file is not listed
   await expect(filesLine(results(page).first())).toHaveAttribute("title", "Q3 report.pdf");
   await search(page, "report.pdf");
   await expect(results(page).locator("mark").first()).toHaveText("report.pdf");
