@@ -100,6 +100,31 @@ it("U-1 C-1/C-2 a request during a save or a reload waits for it and one read is
   // the save's own re-read and one read for the request made during it
   expect(fetchJSON).toHaveBeenCalledTimes(3);
 });
+/** A save or reload whose own request is held; the read after it is held too, so a waiter's answer can be told from the end of the operation. */
+async function duringOperation(operation: "save" | "reload") {
+  const {store,fetchJSON}=setup();
+  let finishOperation!:(value:unknown)=>void, releasePost!:(value:unknown)=>void, gets=0;
+  fetchJSON.mockImplementation((path:string,init?:RequestInit)=>{
+    if (init?.method==="PUT"||init?.method==="POST") return new Promise(resolve=>{finishOperation=resolve;});
+    gets++;
+    return gets===1?Promise.resolve({...config("own"),files_edited:false}):new Promise(resolve=>{releasePost=resolve;});
+  });
+  const running=operation==="save"?store.save({expected_revision:"r1",values:{timeout_ms:2000}}):store.reload();
+  let answered=false;const waiter=store.load().then(()=>{answered=true;});
+  await Promise.resolve();
+  expect(gets).toBe(0);expect(answered).toBe(false);
+  finishOperation(operation==="save"?{}:{outcome:"applied",problems:[]});
+  await running.catch(()=>undefined);
+  await vi.waitFor(()=>expect(gets).toBe(2));
+  // the read after the operation is on the wire and unanswered: the waiter is still waiting
+  await Promise.resolve();await Promise.resolve();
+  expect(answered).toBe(false);
+  releasePost({...config("post"),files_edited:false});await waiter;
+  expect(answered).toBe(true);expect(store.current().document?.revision).toBe("post");
+  expect(gets).toBe(2);
+}
+it("U-1 C-2 a request during a save is answered by the one read sent after the save ends", async()=>{await duringOperation("save");});
+it("U-1 C-2 a request during a reload is answered by the one read sent after the reload ends", async()=>{await duringOperation("reload");});
 it("U-1 C-1 two requests in one moment send two reads and the newer is shown", async()=>{
   const {store,fetchJSON}=setup();
   const answers:Array<(value:unknown)=>void>=[];
