@@ -70,6 +70,8 @@ def pane(history=False):
 
 def key(text, literal=False):
     tmux('send-keys', '-t', 'native', *(['-l'] if literal else []), text)
+    if literal:
+        time.sleep(.3)  # native TUI processes pasted text before the submit key
 
 
 def until(check, seconds, description):
@@ -141,6 +143,10 @@ def launch(resume=False):
             if 'Hooks need review' in pane():
                 continue
             (LOG/('resume-start.txt' if resume else 'base-start.txt')).write_text(pane())
+            if 'warning' in pane():
+                key('F2'); time.sleep(.3)
+                (LOG/('resume-warnings.txt' if resume else 'base-warnings.txt')).write_text(pane())
+                key('Escape'); time.sleep(.3)
             REPORT['resume_trust_dialogs' if resume else 'base_trust_dialogs'] = dialogs
             return
         time.sleep(.2)
