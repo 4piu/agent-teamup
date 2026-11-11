@@ -313,6 +313,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		done := streamDone
 		go func() {
 			defer close(done)
+			holdStreamForTest(streamCtx)
 			last, e := room.WatchEvents(streamCtx, after, func(event teamup.Event) {
 				advance(event.Sequence)
 				if event.TargetServiceID != "" && event.TargetServiceID != b.ServiceID {
@@ -794,4 +795,25 @@ func mergeCapabilities(current, fresh teamup.HostCapabilityReport) teamup.HostCa
 func maxCandidates(d *config.Document) int {
 	value, _ := d.MaxCandidates()
 	return value
+}
+
+// holdStreamForTest is a test seam: when TEAMUP_ENABLE_TEST_COMMANDS=1 and
+// TEAMUP_TEST_HOLD_HOST_STREAM names a path, the host waits, checking every
+// 50 ms, while a file exists there before it opens its event stream. Without
+// both variables it never checks.
+func holdStreamForTest(ctx context.Context) {
+	path := os.Getenv("TEAMUP_TEST_HOLD_HOST_STREAM")
+	if os.Getenv("TEAMUP_ENABLE_TEST_COMMANDS") != "1" || path == "" {
+		return
+	}
+	for {
+		if _, err := os.Stat(path); err != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }

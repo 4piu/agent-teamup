@@ -1184,3 +1184,16 @@ WHERE service_id = ? ORDER BY issued_at_us DESC LIMIT 1`, serviceID).Scan(&sessi
 	}
 	return sessionID
 }
+
+func TestBootstrapEnvironmentPassesTheHostStreamHoldOnlyWithTestCommands(t *testing.T) {
+	base := []string{"HOME=/home/test", "TEAMUP_TEST_HOLD_HOST_STREAM=/hold"}
+	if joined := strings.Join(bootstrapEnvironment(base), "\n"); strings.Contains(joined, "TEAMUP_TEST") {
+		t.Fatalf("a test variable reached the host without test commands: %q", joined)
+	}
+	joined := strings.Join(bootstrapEnvironment(append([]string{"TEAMUP_ENABLE_TEST_COMMANDS=1"}, base...)), "\n")
+	for _, expected := range []string{"TEAMUP_ENABLE_TEST_COMMANDS=1", "TEAMUP_TEST_HOLD_HOST_STREAM=/hold"} {
+		if !strings.Contains(joined, expected) {
+			t.Fatalf("host environment omitted %q: %q", expected, joined)
+		}
+	}
+}

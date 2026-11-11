@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -671,6 +672,15 @@ func bootstrapEnvironment(environment []string) []string {
 		name, _, present := strings.Cut(value, "=")
 		if _, accepted := allowed[name]; present && accepted {
 			result = append(result, value)
+		}
+	}
+	// Test seam (AT-310): only a room started with test commands enabled lets the host see them.
+	if slices.Contains(environment, "TEAMUP_ENABLE_TEST_COMMANDS=1") {
+		result = append(result, "TEAMUP_ENABLE_TEST_COMMANDS=1")
+		for _, value := range environment {
+			if strings.HasPrefix(value, "TEAMUP_TEST_HOLD_HOST_STREAM=") {
+				result = append(result, value)
+			}
 		}
 	}
 	return append(result, bootstrapFDEnvironment+"=3")
