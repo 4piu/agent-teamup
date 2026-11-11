@@ -71,7 +71,7 @@ func (r *qcRoom) listed(state string) []string {
 	return ids
 }
 
-func has(ids []string, id string) bool {
+func qcHas(ids []string, id string) bool {
 	for _, got := range ids {
 		if got == id {
 			return true
@@ -89,7 +89,7 @@ func TestQcloseA2DismissClosesTheAgentsQuestions(t *testing.T) {
 	_, staying := f.connectOrFatal("qclose-staying", "QClose Staying")
 	gone := r.ask(leaving, "QCLOSE question from the agent that leaves")
 	kept := r.ask(staying, "QCLOSE question from the agent that stays")
-	if open := r.listed("open"); !has(open, gone) || !has(open, kept) || len(open) != 2 {
+	if open := r.listed("open"); !qcHas(open, gone) || !qcHas(open, kept) || len(open) != 2 {
 		t.Fatalf("fixture precondition: Hooman has the two open batches, got %v", open)
 	}
 
@@ -162,13 +162,13 @@ func TestQcloseA2DismissClosesTheAgentsQuestions(t *testing.T) {
 	}
 
 	// Hooman's open list: one batch, the one from the agent that stayed.
-	for end := time.Now().Add(10 * time.Second); has(r.listed("open"), gone) && time.Now().Before(end); {
+	for end := time.Now().Add(10 * time.Second); qcHas(r.listed("open"), gone) && time.Now().Before(end); {
 		time.Sleep(300 * time.Millisecond)
 	}
-	if open := r.listed("open"); has(open, gone) || !has(open, kept) || len(open) != 1 {
+	if open := r.listed("open"); qcHas(open, gone) || !qcHas(open, kept) || len(open) != 1 {
 		t.Errorf("Q-1: Hooman's open question batches = %v, want only %s (the batch %s left with its agent)", open, kept, gone)
 	}
-	if withdrawn := r.listed("withdrawn"); !has(withdrawn, gone) {
+	if withdrawn := r.listed("withdrawn"); !qcHas(withdrawn, gone) {
 		t.Errorf("Q-1: the dismissed agent's batch %s is not listed as withdrawn: %v", gone, withdrawn)
 	}
 	// The page's badge.
