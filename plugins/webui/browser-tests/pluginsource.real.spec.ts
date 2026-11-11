@@ -63,8 +63,9 @@ async function running(version: string) {
 function generations(): string[] {
   const ledger = join(room.root, "service-state/ledger.jsonl");
   if (!existsSync(ledger)) return [];
-  return [...new Set(readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line))
-    .filter(entry => entry.kind === "context").map(entry => entry.body.service_id as string))];
+  // A service keeps its ID across launches; each launch records one context entry, stamped with its own time.
+  return readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    .filter(entry => entry.kind === "context").map(entry => entry.at as string);
 }
 function workerLaunchCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -80,6 +81,7 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
   const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
   const state = join(room.root, "service-state"); mkdirSync(state);
   writeFileSync(join(config, "p2.fixture.json"), JSON.stringify({state_dir: state}), {mode: 0o600});
+  room.stopRoom(); room.startRoom(); // the room reads plugin configuration when it starts
   const panel = await openPlugins(page, room);
   await expect(panel.getByRole("heading", {name: "Install a plugin", exact: true})).toBeVisible();
   const field = panel.getByRole("textbox", {name: "Package address", exact: true});
@@ -96,7 +98,7 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
   expect(room.downloads).toEqual([`${new URL(room.address).host}/redirect`, `${room.servedBy}/service.tar.gz`]);
   expect(room.teamup("plugin", "list", "--json"), "staging selects nothing").not.toContain("p2.fixture");
   await installWithPending(page, panel, dialog, "Install", panel.getByRole("status").filter({hasText: `Installing ${serviceName} 1.0.0…`}), `Installing ${serviceName} 1.0.0…`);
-  const plugin = row(panel, page, serviceName);
+  const plugin = row(panel, page, "p2.fixture");
   await expect(plugin.getByText("Version 1.0.0", {exact: true})).toBeVisible(); await running("1.0.0");
   await expect.poll(generations).toHaveLength(1); const before = generations();
   expect(room.teamup("version")).toContain(`p2.fixture from ${room.address} (url, origin unknown)`);

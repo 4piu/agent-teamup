@@ -1,6 +1,6 @@
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {createHash} from "node:crypto";
-import {copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {request as unixRequest, createServer, type ClientRequest, type ServerResponse} from "node:http";
 import {join, resolve} from "node:path";
 
@@ -257,6 +257,15 @@ export class W6RealRoom {
     const after = this.roomID ? this.status() : undefined;
     if (after?.reachable) throw new Error("Owned W-6 room remains reachable after cleanup");
     writeFileSync(join(this.evidence, "browser.log"), this.browserOutput.replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, "[redacted]"));
+    // The room's own log is evidence: an unmapped error shows here and nowhere else.
+    const roomLog = join(this.project, ".teamup", "logs", "server.log");
+    if (existsSync(roomLog)) writeFileSync(join(this.evidence, "server.log"), readFileSync(roomLog, "utf8").replace(/\b[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}\b/g, "[redacted]"));
+    const ledgerDir = join(this.root, "service-state");
+    if (existsSync(ledgerDir)) cpSync(ledgerDir, join(this.evidence, "service-state"), {recursive: true});
+    const pluginConfig = join(this.project, ".teamup", "config", "plugins");
+    if (existsSync(pluginConfig)) cpSync(pluginConfig, join(this.evidence, "plugin-config"), {recursive: true});
+    const pluginLogs = join(this.project, ".teamup", "logs", "plugins");
+    if (existsSync(pluginLogs)) cpSync(pluginLogs, join(this.evidence, "plugin-logs"), {recursive: true});
     const externalEvidence = !this.evidence.startsWith(this.root + "/");
     if (externalEvidence) rmSync(this.root, {recursive: true, force: true});
     writeFileSync(join(this.evidence, "cleanup.json"), JSON.stringify({started_at: started, finished_at: new Date().toISOString(), webui_exit: this.browserProcess?.exitCode, room: down, status_after: after, scratch_removed: externalEvidence && !existsSync(this.root), scratch_retained: externalEvidence ? null : this.root}, null, 2));

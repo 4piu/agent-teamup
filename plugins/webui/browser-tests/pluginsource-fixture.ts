@@ -39,6 +39,7 @@ export class PluginSourceRoom extends PluginPageRoom {
     manifest.plugin_version = version;
     writeFileSync(join(bundle, "manifest.json"), JSON.stringify(manifest));
     copyFileSync(required("PLUGINSOURCE_SERVICE_BIN"), join(bundle, manifest.entrypoint.executable));
+    writeFileSync(join(bundle, "THIRD_PARTY_NOTICES.txt"), "Controlled acceptance bundle.\n"); // a plugin bundle carries its notices
     return this.pack(bundle);
   }
   managerPackage(): string {
