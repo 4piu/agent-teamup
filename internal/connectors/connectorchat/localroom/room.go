@@ -908,6 +908,12 @@ func (room *Room) finishFence() error {
 	return nil
 }
 
+// A fenced root refusal keeps its exact recovery text and both error identities.
+type closedRootRefusal struct{ cause error }
+
+func (err closedRootRefusal) Error() string   { return err.cause.Error() }
+func (err closedRootRefusal) Unwrap() []error { return []error{errClosed, err.cause} }
+
 // closedErr reports why a fenced room refuses work: the typed terminal cause
 // when there is one (still matching errClosed), otherwise errClosed.
 func (room *Room) closedErr() error {
@@ -917,6 +923,9 @@ func (room *Room) closedErr() error {
 		return nil
 	}
 	if room.terminal != nil {
+		if localruntime.IsRootRefusal(room.terminal) {
+			return closedRootRefusal{cause: room.terminal}
+		}
 		return fmt.Errorf("%w: %w", errClosed, room.terminal)
 	}
 	return errClosed

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
 type connectionState uint8
@@ -160,7 +161,7 @@ func attachmentFailureAction(err error) attachmentAction {
 		}
 		return retryAttachmentStep
 	}
-	if terminalCause(err) != nil || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) || errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, connectorchat.ErrPinConflict) || errors.Is(err, errResponseInvalid) || errors.Is(err, errResponseTooLarge) || errors.Is(err, errClosed) {
+	if localruntime.IsRootRefusal(err) || terminalCause(err) != nil || errors.Is(err, ErrNotEnrolled) || errors.Is(err, ErrMemberDismissed) || errors.Is(err, ErrManagedOwned) || errors.Is(err, ErrReplaced) || errors.Is(err, ErrTeamupUpdated) || errors.Is(err, connectorchat.ErrPinConflict) || errors.Is(err, errResponseInvalid) || errors.Is(err, errResponseTooLarge) || errors.Is(err, errClosed) {
 		return stopAttachment
 	}
 	return retryAttachmentStep
