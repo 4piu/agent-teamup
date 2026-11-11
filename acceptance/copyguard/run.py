@@ -231,21 +231,6 @@ class Case:
                 break
             time.sleep(.1)
         assert host, "SETUP: session-manager host not ready"
-        # Alice's I-3 ruling: bypass the separately tracked AT-310 startup gap.
-        # Remove this fixture-only wait once HOSTGAP lands.
-        limit = time.monotonic() + 20
-        readiness = None
-        while time.monotonic() < limit:
-            readiness = next((p for p in self.api(a, "GET", "/v1/plugins", handle=handle)["plugins"]
-                              if p["plugin_id"] == "teamup.session-manager" and p.get("runtime_state") == "running"), None)
-            if readiness:
-                break
-            time.sleep(.1)
-        assert readiness, "SETUP: session-manager did not report ready before initial worker creation"
-        started_wait = time.monotonic()
-        time.sleep(5)
-        dump(self.evidence / "initial-host-readiness.json", {"ready_plugin": readiness,
-             "wait_seconds": time.monotonic() - started_wait, "reason": "Alice I-3 ruling: bypass AT-310 initial command/event-subscription gap; remove wait when AT-310 lands"})
         created = self.api(a, "POST", "/v1/workers", {"kind": "create", "idempotency_key": "cg-create", "args": {
             "host": host, "template": "cg-worker", "folder": str(a), "model": "sonnet", "effort": "medium", "display_name": "COPYGUARD worker", "description": "", "autocompact": "auto"}}, handle)
         member = created["member_id"]
@@ -406,7 +391,7 @@ def main():
     (scratch / "tmp").mkdir()
     (scratch / "bin").mkdir()
     manifest = {"head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
-                "scratch": str(scratch), "evidence": str(evidence), "argv": sys.argv, "retries": 0, "oracle_ruling": "Alice0032504; I-3 ready plus5s ruling msg_c3zpq4tq7jrhmmbqr1760vp1br", "I3_fixture_wait": "host ready +5s; bypass AT-310 startup gap; remove once AT-310 lands", "tree_exclusions": [".teamup/run/lifecycle.lock", ".teamup/run/acquisition.lock", ".teamup/run own size/mtime only"]}
+                "scratch": str(scratch), "evidence": str(evidence), "argv": sys.argv, "retries": 0, "oracle_ruling": "Alice0032504", "tree_exclusions": [".teamup/run/lifecycle.lock", ".teamup/run/acquisition.lock", ".teamup/run own size/mtime only"]}
     try:
         mem = int(next(x.split()[1] for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable:"))) * 1024
         manifest["preflight"] = {"load": os.getloadavg()[0], "available_memory": mem, "disk": shutil.disk_usage(scratch).free}
