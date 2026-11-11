@@ -377,7 +377,8 @@ func TestUsagewarnA1Journey(t *testing.T) {
 
 	// The member cards keep their bars (U-11): the roster rows still exist for both agents.
 	// Phone: the block is in the Members drawer, the notice in the main notice stack.
-	r.uwAnswer(95, 18, reset5, reset7)
+	// A new 5-hour window (U-9: the 85% dismissal holds for the rest of the old one), so the phone shows a fresh notice.
+	r.uwAnswer(95, 18, reset5.Add(time.Hour), reset7)
 	r.uwTurn(b, "(UW95)")
 	page.do(map[string]any{"op": "phone"})
 	d := page.do(map[string]any{"op": "drawer"})
@@ -427,6 +428,10 @@ func TestUsagewarnA2OwnersPath(t *testing.T) {
 
 	now := time.Now().UTC()
 	reset5, reset7 := now.Add(3*time.Hour), now.Add(5*24*time.Hour)
+	// The gate answers account/rateLimits/read from rate-limits-read.json only while gate-on exists;
+	// no-withhold lets the Codex onboarding turn complete.
+	touch(t, r.wrapper, "gate-on")
+	touch(t, r.wrapper, "no-withhold")
 	r.uwAnswer(42, 18, reset5, reset7)
 	r.a2Write(r.wrapper, "rate-limits-read.json", a2CodexRead(55, reset5.Unix()))
 	t.Cleanup(func() { t.Logf("A-2: the fake Claude received %d get_usage requests", r.uwRequests()) })
@@ -464,7 +469,7 @@ func TestUsagewarnA2OwnersPath(t *testing.T) {
 	observed := time.Now().UTC()
 	runtime := map[string]any{"limits": []map[string]any{{
 		"bucket_id": "claude", "bucket_label": nil, "slot": "five_hour", "kind": "five_hour", "window_minutes": 300,
-		"used_percent": 77, "resets_at": reset5.Format(time.RFC3339Nano), "observed_at": observed.Format(time.RFC3339Nano), "source": "claude.status_line", "historical": false}}}
+		"used_percent": 77, "resets_at": reset5.Format(time.RFC3339Nano), "observed_at": observed.Format(time.RFC3339Nano), "source": "claude.status_line"}}}
 	code, raw, err := f.rawCall(f.socket(), conn.Handle, http.MethodPut, "/v1/session/agent-status", map[string]any{
 		"status": "idle", "reason": nil, "observed_at": observed.Format(time.RFC3339Nano),
 		"native_support": map[string]any{"start": false, "queue": false, "steer": false, "interrupt": false}, "runtime": runtime})
@@ -497,6 +502,23 @@ func TestUsagewarnA3RealApps(t *testing.T) {
 	old := p62RoomHook
 	p62RoomHook = func(f *fixture, r *p62Room, section, templates map[string]any) {
 		section["claude_binary"] = realClaude
+		// The room runs with a disposable HOME, so the owner's Claude sign-in is copied into it
+		// (standing permission, AGENTS §7); the scratch root, and the copy, is removed with the case.
+		userHome, herr := os.UserHomeDir()
+		if herr != nil {
+			t.Fatalf("USAGEWARN_SETUP_FAILURE: %v", herr)
+		}
+		claudeHome := filepath.Join(f.root, "home", ".claude")
+		if err := os.MkdirAll(claudeHome, 0o700); err != nil {
+			t.Fatalf("USAGEWARN_SETUP_FAILURE: %v", err)
+		}
+		cred, cerr := os.ReadFile(filepath.Join(userHome, ".claude", ".credentials.json"))
+		if cerr != nil {
+			t.Fatalf("USAGEWARN_SETUP_FAILURE: the owner's Claude credential: %v", cerr)
+		}
+		if err := os.WriteFile(filepath.Join(claudeHome, ".credentials.json"), cred, 0o600); err != nil {
+			t.Fatalf("USAGEWARN_SETUP_FAILURE: %v", err)
+		}
 	}
 	t.Cleanup(func() { p62RoomHook = old })
 	r := newP62Room(t)
@@ -517,6 +539,9 @@ func TestUsagewarnA3RealApps(t *testing.T) {
 			}
 		}
 		time.Sleep(10 * time.Second)
+	}
+	for k := range seen {
+		t.Logf("A-3: saw member=%s source=%s observed_at=%s", k.member, k.source, k.observed)
 	}
 	count := func(member, source string) int {
 		observed := map[string]bool{}

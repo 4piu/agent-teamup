@@ -54,6 +54,7 @@ for await (const raw of rl) {
       case 'open': {
         await page.goto(req.url);
         const code = page.getByRole('textbox', {name: 'Enter code', exact: true});
+        await code.or(page.locator('.connection')).first().waitFor();
         if (await code.isVisible()) {
           await code.fill(process.env.UW_CODE);
           await page.getByRole('button', {name: 'Pair browser', exact: true}).click();
