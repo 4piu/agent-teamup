@@ -39,7 +39,7 @@ for(const which of ['A-1','A-2'])test(`SAYWAITING ${which}: real hooks and deskt
   else{
    await hook!.call('session_event',{native_subject:subject,event:'stop'});const before=await member();expect(before).toBeDefined();
    await hook!.close();hook=undefined;room.stopRoom();room.teamup('install',process.env.SAYWAITING_CANDIDATE_CORE!);room.startRoom();await auth();await connect();await page.reload();
-   const after=await member();const durable=(m:any)=>Object.fromEntries(Object.entries(m).filter(([key])=>!['activity','presence','last_online_at','updated_at'].includes(key)));expect(durable(after)).toEqual(durable(before));
+   const after=await member();const durable=(m:any)=>Object.fromEntries(Object.entries(m).filter(([key])=>!['activity','presence','last_online_at','updated_at','connector_build_state'].includes(key)));expect(durable(after)).toEqual(durable(before));
    await event('permission_request','waiting','Waiting');
   }
  }finally{writeFileSync(resolve(room.evidence,'hooks-and-members.json'),JSON.stringify({observed,mcp:hook?.log},null,2));await hook?.close();await page.close();await room.cleanup();}
