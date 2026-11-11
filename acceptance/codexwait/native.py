@@ -63,8 +63,9 @@ def tmux(*args):
     return command(['tmux', '-S', MUX, *args])
 
 
-def pane():
-    return tmux('capture-pane', '-p', '-S', '-150', '-t', 'native')
+def pane(history=False):
+    # Drive the visible screen only. Scrollback retains dismissed dialogs.
+    return tmux('capture-pane', '-p', *(['-S', '-150'] if history else []), '-t', 'native')
 
 
 def key(text, literal=False):
@@ -129,7 +130,7 @@ def launch(resume=False):
             key('Escape')
         elif 'Hooks need review' in text:
             dialogs.append(text)
-            key('2'); time.sleep(.2); key('Enter')  # actual Trust all and continue choice
+            key('Down'); time.sleep(.2); key('Enter')  # actual Trust all and continue choice
             time.sleep(.5)
         elif 'trust this' in text.lower() or 'trust the contents' in text.lower():
             key('Enter')
@@ -257,8 +258,8 @@ try:
         REPORT['observations'].append({'arm': decision, 'hold': samples, 'page_waiting': observed})
         key('y' if decision == 'approve' else 'Escape')
         until(lambda: member().get('activity', {}).get('status') == 'idle', 90, decision+' Idle after decision')
-        (LOG/(decision+'-final-pane.txt')).write_text(pane())
-        expect('Hook failed' not in pane(), decision+': no Hook failed line')
+        (LOG/(decision+'-final-pane.txt')).write_text(pane(True))
+        expect('Hook failed' not in pane(True), decision+': no Hook failed line')
         idle = page_call({'name': 'Codex '+thread[:8], 'want': 'Idle', 'screenshot': str(LOG/(decision+'-idle.png'))})
         expect(idle['pass'], decision+': page says Idle')
         REPORT['observations'][-1]['page_idle'] = idle
@@ -267,14 +268,17 @@ try:
     expect(history['id'] in json.dumps(after_history) and 'CODEXWAIT retained history before install.' in json.dumps(after_history), 'agent-authored history retained')
     REPORT['after_member'] = member()
     quit_native()
-except Exception as error:
+except BaseException as error:
     REPORT['error'] = repr(error)
     print('ERROR: '+repr(error), flush=True)
 finally:
-    if thread:
-        for p in Path(ENV['CODEX_HOME']).glob('sessions/*/*/*/rollout-*'+thread+'.jsonl'):
-            shutil.copyfile(p, LOG/'native-rollout.jsonl')
-            REPORT['token_count_records'] = [json.loads(l)['payload'] for l in p.read_text().splitlines() if json.loads(l).get('payload', {}).get('type') == 'token_count']
+    REPORT['created_sessions'] = []
+    REPORT['token_count_records'] = []
+    for p in Path(ENV['CODEX_HOME']).glob('sessions/*/*/*/rollout-*.jsonl'):
+        shutil.copyfile(p, LOG/p.name)
+        records = [json.loads(l) for l in p.read_text().splitlines()]
+        REPORT['created_sessions'] += [r['payload']['id'] for r in records if r.get('type') == 'session_meta']
+        REPORT['token_count_records'] += [r['payload'] for r in records if r.get('payload', {}).get('type') == 'token_count']
     subprocess.run(['tmux', '-S', MUX, 'kill-server'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for child in reversed(children):
         if child.poll() is None:
