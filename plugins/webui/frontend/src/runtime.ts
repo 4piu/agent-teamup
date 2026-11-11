@@ -6,7 +6,7 @@ export interface StorageDiagnostics {
     attachments_warn_bytes: number;
 }
 export interface PluginRelease { plugin_id: string; newest_version: string; versions: string[] }
-export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; accepts_releases: boolean; plugins: PluginRelease[] }
+export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; plugins: PluginRelease[] }
 interface ReleaseChange { path: string; body: string; pluginID: string; label: "Installing" | "Updating" | "Removing" }
 export const lostPluginAnswer = "This change may have finished. Check the version shown before trying again.";
 export interface RuntimeView {
@@ -63,7 +63,7 @@ export class RuntimeController {
         this.patch({releases: undefined, releasesLoading: true});
         let releases: PluginReleases;
         try { releases = await this.transport.fetchJSON<PluginReleases>("/api/v1/plugin-releases"); }
-        catch { releases = {releases_state: "unreachable", accepts_releases: false, plugins: []}; }
+        catch { releases = {releases_state: "unreachable", plugins: []}; }
         if (generation === this.generation && request === this.releaseRequest && !this.stopped)
             this.patch({releases, releasesLoading: false});
     }

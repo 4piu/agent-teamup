@@ -149,19 +149,18 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
         {runtime.clientNotes?.[plugin.plugin_id] && <p className="hint">{runtime.clientNotes[plugin.plugin_id]}</p>}
         {plugin.enabled && !client && plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
         {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
-        {newer && !releaseRead?.accepts_releases && <p className="hint">Updates for this project come from the command line.</p>}
-        {(!client || (newer && releaseRead?.accepts_releases) || !webui) && <div className="plugin-actions">
+        {(!client || newer || !webui) && <div className="plugin-actions">
           {!client && <>
             {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
             {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>Turn off</Button>}
             {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
           </>}
-          {newer && releaseRead?.accepts_releases && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
+          {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
           {!webui && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
         </div>}
       </li>;
     })}</ul>}
-    {available && releaseRead.accepts_releases && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
+    {available && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
       <h4>Available</h4><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
     {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
