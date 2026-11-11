@@ -1,6 +1,6 @@
 # PLUGINSOURCE acceptance cases
 
-Changelog: 2026-11-11 — I-1, I-2 and A-1 authored against the frozen AT-307 contract at c7c7fa77.
+Changelog: 2026-11-11 — preserve A-1 preconditions and require fresh worker launches after replacement; bound missing-file-control assertions. I-1, I-2 and A-1 authored against the frozen AT-307 contract at c7c7fa77.
 
 Run from the checkout root:
 

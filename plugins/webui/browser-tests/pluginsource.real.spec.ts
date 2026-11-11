@@ -23,6 +23,7 @@ function row(panel: Locator, page: Page, name: string) {
   return panel.locator(".plugin-row").filter({has: page.getByText(name, {exact: true})});
 }
 async function choose(page: Page, panel: Locator, file: string) {
+  await expect(panel.getByRole("button", {name: "Choose a file…", exact: true})).toBeVisible();
   const picker = page.waitForEvent("filechooser");
   await panel.getByRole("button", {name: "Choose a file…", exact: true}).click();
   await (await picker).setFiles(file);
@@ -64,6 +65,15 @@ function generations(): string[] {
   if (!existsSync(ledger)) return [];
   return [...new Set(readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line))
     .filter(entry => entry.kind === "context").map(entry => entry.body.service_id as string))];
+}
+function workerLaunchCounts(): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const file of readdirSync(join(room.root, "bin/records")).filter(name => name.startsWith("launch-"))) {
+    const record = JSON.parse(readFileSync(join(room.root, "bin/records", file), "utf8"));
+    const member = record.env.TEAMUP_MANAGED_MEMBER;
+    if (member) counts[member] = (counts[member] ?? 0) + 1;
+  }
+  return counts;
 }
 test("I-1 address redirect then uploaded replacement: fingerprint, progress, provenance and restart", async ({page}) => {
   const first = room.servicePackage("1.0.0"), next = room.servicePackage("1.1.0");
@@ -147,6 +157,8 @@ test("A-1 base source install and existing workers survive candidate Managed age
   room.teamup("install", room.core); room.teamup("install", room.bundle); room.startRoom();
   const op = await room.operator(); await room.expectWorkersRunning(op, actors.memberIDs);
   expect(room.nativeConversations()).toEqual(before);
+  const launchesBefore = workerLaunchCounts();
+  writeFileSync(join(room.evidence, "A-1-preconditions.json"), JSON.stringify({sourceToolchain, before, launchesBefore}, null, 2));
   await room.launchClient();
   const panel = await openPlugins(page, room), file = room.managerPackage();
   await choose(page, panel, file);
@@ -155,9 +167,10 @@ test("A-1 base source install and existing workers survive candidate Managed age
   await expect(dialog).toContainText(/Idle: 2|Activity unknown: PP Agent/);
   await dialog.getByRole("button", {name: "Replace", exact: true}).click();
   await expect(row(panel, page, "Managed agents").getByText("Version 0.2.0", {exact: true})).toBeVisible();
+  for (const member of actors.memberIDs) await expect.poll(() => workerLaunchCounts()[member] ?? 0).toBeGreaterThan(launchesBefore[member]);
   await room.expectWorkersRunning(op, actors.memberIDs);
   const plugins = await room.coreCall<{plugins: Plugin[]}>("GET", "/v1/plugins", undefined, op);
   expect(plugins.body.plugins.find(p => p.plugin_id === "teamup.session-manager")).toMatchObject({enabled: true, runtime_state: "running", observed_version: "0.2.0", running_version: "0.2.0"});
   expect(room.nativeConversations()).toEqual(before);
-  writeFileSync(join(room.evidence, "A-1.json"), JSON.stringify({sourceToolchain, before, after: room.nativeConversations(), plugins: plugins.body}, null, 2));
+  writeFileSync(join(room.evidence, "A-1.json"), JSON.stringify({sourceToolchain, before, after: room.nativeConversations(), launchesBefore, launchesAfter: workerLaunchCounts(), plugins: plugins.body}, null, 2));
 });
