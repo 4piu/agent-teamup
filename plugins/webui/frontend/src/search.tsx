@@ -169,10 +169,10 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 }
 
 /** The excerpt with its matched spans marked; code points, never markup. */
-export function Excerpt({excerpt, format}: {excerpt?: SearchExcerpt; format?: string}) {
+export function Excerpt({excerpt, format, className = "search-excerpt"}: {excerpt?: SearchExcerpt; format?: string; className?: string}) {
   // The core sends an excerpt with every result; a response without one is
   // said to be so rather than shown as if it were one.
-  if (!excerpt) return <span className="search-excerpt field-note">No excerpt for this result; open it to read the message.</span>;
+  if (!excerpt) return <span className={`${className} field-note`}>No excerpt for this result; open it to read the message.</span>;
   if (format && isMarkdown(format)) excerpt = {...excerpt, ...plainMarkdownExcerpt(excerpt.text, excerpt.ranges)};
   const points = Array.from(excerpt.text);
   const parts: React.ReactNode[] = [];
@@ -184,7 +184,7 @@ export function Excerpt({excerpt, format}: {excerpt?: SearchExcerpt; format?: st
     at = end;
   }
   if (at < points.length) parts.push(points.slice(at).join(""));
-  return <span className="search-excerpt">{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
+  return <span className={className}>{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
 }
 
 /** Search names remain literal text; ranges use the same code-point marking as excerpts. */
@@ -194,6 +194,6 @@ export function SearchResultBody({message, excerpt}: {message: Message; excerpt?
     return file ? [{name: file.file_name, ranges: match.ranges, id: file.id}] : [];
   });
   return <>{message.content.text && excerpt}{files.length > 0 && <span className="search-files" title={files.map(file => file.name).join(", ")}>
-    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` and ${files.length - 3} more`}
+    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt className="search-file-name" excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` and ${files.length - 3} more`}
   </span>}</>;
 }
