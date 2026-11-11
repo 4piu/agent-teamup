@@ -1,13 +1,15 @@
 package configprovider
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
+	"slices"
 )
 
 // LoadPlugin loads the selected bundle's own file before its first launch.
 // Other files, their applied values and their problem lines stay unchanged.
-// Loads share the write/reload locks and issue exactly one ordered notification.
+// Loads share the write/reload locks and notify once when applied state changes.
 func (p *Provider) LoadPlugin(id string, force bool) Result {
 	p.nmu.Lock()
 	defer p.nmu.Unlock()
@@ -77,9 +79,28 @@ func (p *Provider) LoadPlugin(id string, force bool) Result {
 	}
 	p.pluginSelections = maps.Clone(p.pluginSelections)
 	p.pluginSelections[id] = selection
+	unchanged := next.Revision == p.state.Revision &&
+		bytes.Equal(next.Plugins[id], p.state.Plugins[id]) &&
+		next.HostProblems[id] == p.state.HostProblems[id] &&
+		next.unloadedFiles[name] == p.state.unloadedFiles[name] &&
+		slices.Equal(pluginProblems(next.Problems, name, id), pluginProblems(p.state.Problems, name, id))
 	p.state = next
+	if unchanged {
+		p.mu.Unlock()
+		return Result{Revision: next.Revision}
+	}
 	saved, running := p.state, p.runningLocked(p.state)
 	p.mu.Unlock()
 	p.notify(change, saved, running)
 	return Result{Applied: true, Change: change, Revision: next.Revision, Problems: problems}
+}
+
+func pluginProblems(problems []Problem, name, id string) []Problem {
+	var own []Problem
+	for _, problem := range problems {
+		if problem.File == name || problem.File == id {
+			own = append(own, problem)
+		}
+	}
+	return own
 }

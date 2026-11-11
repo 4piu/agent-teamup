@@ -2,8 +2,10 @@ package plugininstall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/plugins"
 )
@@ -19,7 +21,11 @@ func (e *ContentError) Unwrap() error { return e.Cause }
 // It reads the unpacked bundle without creating project state.
 func CheckBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	manifest, err := checkBundle(ctx, source)
-	if err != nil && ctx.Err() == nil {
+	var errno syscall.Errno
+	// Missing or structurally invalid members are content verdicts. Resource,
+	// device and access failures belong to the storage layer.
+	storageFailure := errors.As(err, &errno) && errno != syscall.ENOENT && errno != syscall.ENOTDIR && errno != syscall.ELOOP
+	if err != nil && ctx.Err() == nil && !storageFailure {
 		err = &ContentError{Cause: err}
 	}
 	return manifest, err

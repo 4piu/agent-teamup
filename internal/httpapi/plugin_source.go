@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
@@ -125,20 +126,21 @@ func (p *PluginPackages) inspectArchive(path string) (plugins.Manifest, string, 
 	if err != nil || kind != "plugin" {
 		return plugins.Manifest{}, "", clean, sourceFailure("package_invalid", fmt.Errorf("archive kind %q: %v", kind, err))
 	}
-	manifest, err := plugins.LoadManifest(filepath.Join(bundle, "manifest.json"))
+	manifest, err := plugininstall.CheckBundle(context.Background(), bundle)
 	if err != nil {
 		var incompatible *plugins.ManifestProtocolError
-		code := "package_invalid"
+		var content *plugininstall.ContentError
 		if errors.As(err, &incompatible) {
-			code = "plugin_incompatible"
+			return manifest, "", clean, sourceFailure("plugin_incompatible", err)
 		}
-		return manifest, "", clean, sourceFailure(code, err)
+		if errors.As(err, &content) {
+			return manifest, "", clean, sourceFailure("package_invalid", err)
+		}
+		mapped := sourceMapError(err)
+		return manifest, "", clean, &mapped
 	}
 	if manifest.ComponentKind == plugins.ComponentClient && manifest.PluginID != "teamup.webui" {
 		return manifest, "", clean, sourceFailure("package_unsupported", errors.New("client plugin is not teamup.webui"))
-	}
-	if _, err := plugininstall.CheckBundle(context.Background(), bundle); err != nil {
-		return manifest, "", clean, sourceFailure("package_invalid", err)
 	}
 	return manifest, bundle, clean, nil
 }
@@ -488,6 +490,10 @@ func sourceMapPluginError(err error) apiError {
 	var content *plugininstall.ContentError
 	if errors.As(err, &content) {
 		return *sourceFailure("package_invalid", err)
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return sourceMapError(err)
 	}
 	e := mapPluginError(err)
 	e.cause = err

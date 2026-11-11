@@ -67,3 +67,40 @@ func TestPKGCHECKLoadSerializedWithReloadAndWrite(t *testing.T) {
 		t.Fatal(fmt.Sprint(notifications))
 	}
 }
+
+func TestPKGCHECKUnchangedLoadDoesNotNotify(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		t.Run(fmt.Sprint("own file=", own), func(t *testing.T) {
+			root := newRoot(t)
+			if own {
+				put(t, root, "plugins/fixture.service.json", `{"state_dir":"same"}`)
+			}
+			selected := "v1"
+			notifications := 0
+			p, problems := Open(root, Options{PluginSelections: func() (map[string]string, error) { return map[string]string{"fixture.service": selected}, nil }, OnChange: func(Change, State, State) { notifications++ }})
+			if p == nil || len(problems) > 0 {
+				t.Fatal(problems)
+			}
+			revision := p.Current().Revision
+			for _, force := range []bool{true, false} {
+				selected += "next"
+				result := p.LoadPlugin("fixture.service", force)
+				if result.Applied || notifications != 0 || p.Current().Revision != revision {
+					t.Fatalf("unchanged load applied: %+v notifications=%d", result, notifications)
+				}
+			}
+			if result := p.LoadPlugin("fixture.service", true); result.Applied || notifications != 0 {
+				t.Fatal("identical reinstall notified")
+			}
+			if p.FilesEdited() {
+				t.Fatal("unchanged load left edited files")
+			}
+			if own {
+				put(t, root, "plugins/fixture.service.json", `{"state_dir":"edited"}`)
+				if result := p.LoadPlugin("fixture.service", true); !result.Applied || notifications != 1 {
+					t.Fatalf("hand edit wasn't applied: %+v", result)
+				}
+			}
+		})
+	}
+}

@@ -32,7 +32,7 @@ var ErrInvalidManifest = errors.New("invalid plugin manifest")
 func LoadManifest(path string) (Manifest, error) {
 	canonicalPath, data, err := readManifest(path)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
+		return Manifest{}, fmt.Errorf("%w: %w", ErrInvalidManifest, err)
 	}
 	manifest, err := decodeManifest(data)
 	if err != nil {
@@ -41,7 +41,7 @@ func LoadManifest(path string) (Manifest, error) {
 	manifest.Path = canonicalPath
 	manifest.Entrypoint.Executable, err = resolveExecutable(canonicalPath, manifest.Entrypoint.Executable)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("%w: plugin manifest %q entrypoint: %v", ErrInvalidManifest, canonicalPath, err)
+		return Manifest{}, fmt.Errorf("%w: plugin manifest %q entrypoint: %w", ErrInvalidManifest, canonicalPath, err)
 	}
 	return manifest, nil
 }

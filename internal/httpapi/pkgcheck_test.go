@@ -140,6 +140,8 @@ func TestPKGCHECKPublicationErrors(t *testing.T) {
 		code   string
 	}{
 		{"content", &plugininstall.ContentError{Cause: errors.New("THIRD_PARTY_NOTICES.txt disappeared")}, 422, "package_invalid"},
+		{"read EIO", fmt.Errorf("%w: %w", plugins.ErrInvalidManifest, &os.PathError{Op: "read", Path: "pinned/manifest.json", Err: syscall.EIO}), 507, "storage_unavailable"},
+		{"read EMFILE", fmt.Errorf("%w: %w", plugins.ErrInvalidManifest, &os.PathError{Op: "open", Path: "pinned/manifest.json", Err: syscall.EMFILE}), 507, "storage_unavailable"},
 		{"storage", &os.PathError{Op: "mkdir", Path: "plugin-store", Err: syscall.ENOSPC}, 507, "storage_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -307,7 +309,8 @@ func TestPKGCHECKInstallLoadsOnlyOwnSettings(t *testing.T) {
 	if changes != 2 || provider.FilesEdited() {
 		t.Fatalf("reinstall: changes=%d edited=%v", changes, provider.FilesEdited())
 	}
-	// Launcher publication uses the same publisher but the room loads at restart.
+	// Launcher publication preserves the already applied hand edit; restart
+	// remembers the new selection without emitting a redundant config event.
 	data := pkgcheckServiceArchive(t, "2.0.0", `{"state_dir":"new default"}`)
 	archive := filepath.Join(t.TempDir(), "plugin.tgz")
 	if err := os.WriteFile(archive, data, 0600); err != nil {
@@ -321,16 +324,16 @@ func TestPKGCHECKInstallLoadsOnlyOwnSettings(t *testing.T) {
 	if _, err := plugininstall.InstallLocal(context.Background(), p.root, bundle); err != nil {
 		t.Fatal(err)
 	}
-	if result := provider.LoadPlugin("fixture.pkgcheck", false); !result.Applied {
+	if result := provider.LoadPlugin("fixture.pkgcheck", false); result.Applied {
 		t.Fatal(result)
 	}
 	if _, err := admin.Restart(context.Background(), session.Session{}, "fixture.pkgcheck"); err != nil {
 		t.Fatal(err)
 	}
-	if changes != 3 || provider.FilesEdited() || string(admin.contexts[2].Plugins["fixture.pkgcheck"]) != `{"state_dir":"hand edited"}` {
+	if changes != 2 || provider.FilesEdited() || string(admin.contexts[2].Plugins["fixture.pkgcheck"]) != `{"state_dir":"hand edited"}` {
 		t.Fatalf("launcher: changes=%d context=%+v", changes, admin.contexts[2])
 	}
-	if result := provider.LoadPlugin("fixture.pkgcheck", false); result.Applied || changes != 3 {
+	if result := provider.LoadPlugin("fixture.pkgcheck", false); result.Applied || changes != 2 {
 		t.Fatal("unchanged selection loaded again")
 	}
 	// A schema-refused file is recorded but not handed to the service.
@@ -340,7 +343,7 @@ func TestPKGCHECKInstallLoadsOnlyOwnSettings(t *testing.T) {
 	if answer := install("3.0.0", `{"state_dir":42}`); answer.Outcome != "start_failed" {
 		t.Fatal(answer)
 	}
-	if changes != 4 || provider.FilesEdited() || len(provider.Current().Problems) != len(admin.contexts[0].Problems)+1 {
+	if changes != 3 || provider.FilesEdited() || len(provider.Current().Problems) != len(admin.contexts[0].Problems)+1 {
 		t.Fatalf("bad own file: %+v", provider.Current())
 	}
 	var document map[string]any

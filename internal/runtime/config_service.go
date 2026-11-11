@@ -275,7 +275,9 @@ func (c *roomConfig) loadInstalledPlugin(id string) {
 	for _, line := range result.Change.Lines {
 		fmt.Fprintf(serverLogOutput, "teamup: %s\n", line)
 	}
-	for _, problem := range result.Problems {
-		fmt.Fprintf(serverLogOutput, "teamup: warning: %s\n", problem.String())
+	if !result.Applied {
+		for _, problem := range result.Problems {
+			fmt.Fprintf(serverLogOutput, "teamup: warning: %s\n", problem.String())
+		}
 	}
 }
