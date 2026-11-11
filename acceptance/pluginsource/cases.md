@@ -1,6 +1,6 @@
 # PLUGINSOURCE acceptance cases
 
-Changelog: 2026-11-11 — preserve A-1 preconditions and require fresh worker launches after replacement; bound missing-file-control assertions. I-1, I-2 and A-1 authored against the frozen AT-307 contract at c7c7fa77.
+Changelog: 2026-11-11 — I-1 proves a restart by a second launch context entry in the service ledger, not a new service ID (stable across launches); I-1 writes the service config and restarts the room before the page opens; the plugin row is found by plugin ID. 2026-11-11 — preserve A-1 preconditions and require fresh worker launches after replacement; bound missing-file-control assertions. I-1, I-2 and A-1 authored against the frozen AT-307 contract at c7c7fa77.
 
 Run from the checkout root:
 
@@ -19,7 +19,7 @@ are embedded in the tested Web UI; this runner does not regenerate them.
 
 | Case | Coverage and oracle |
 | --- | --- |
-| I-1, desktop and phone | PS-1–4, PS-7–8: real HTTPS redirect from 127.0.0.1 to 127.0.0.2; dialog source, final serving host, plugin ID, effect and fingerprint from external `sha256sum`; staging selects nothing. Hold the outgoing install request to observe the exact pending text within one second. Install the shared P2 service fixture, then upload its newer bundle. Assert selected and running versions, enabled state, a new service ID in its ledger, CLI source text, upload origin and digest in the toolchain. Phone controls are at least 44 pixels high and the page does not overflow. |
+| I-1, desktop and phone | PS-1–4, PS-7–8: real HTTPS redirect from 127.0.0.1 to 127.0.0.2; dialog source, final serving host, plugin ID, effect and fingerprint from external `sha256sum`; staging selects nothing. Hold the outgoing install request to observe the exact pending text within one second. Install the shared P2 service fixture, then upload its newer bundle. Assert selected and running versions, enabled state, a second launch context entry in its ledger (the service ID is stable across launches), CLI source text, upload origin and digest in the toolchain. Phone controls are at least 44 pixels high and the page does not overflow. |
 | I-2, desktop and phone | PS-1, PS-3, PS-7–8: upload a valid core archive and assert the plugin-package refusal; reject an http address without a staging request. Cancel a valid package, observe DELETE 204, an empty staging folder and no selected plugin. Stage again, stop/start the real room, verify its folder is empty and confirm the old dialog: the missing-package text is shown and nothing is selected. |
 | A-1, desktop | PS-1–4, PS-8 and PL-8: create the source seed from exact base c7c7fa77, use the base manager and core, create two model-free managed workers and record their native conversation IDs. Stop the scratch room/client, replace the manager executable and install the candidate core and shipping Web UI, preserving the source-installed base Managed agents. Show the uploaded candidate Managed agents package with its fingerprint and worker impact lines; Replace selects and runs 0.2.0 and both workers return with exactly the original conversation IDs. |
 
