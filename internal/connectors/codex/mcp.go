@@ -3,6 +3,7 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -90,6 +91,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		return nil, value, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: sessionEventTool, Description: sessionEventDescription}, connector.sessionEvent)
+	publishSessionEventBounds(server)
 	connectorchat.AddCheckedTool(server, &mcp.Tool{
 		Name:        "status",
 		Description: "Attach on first use if necessary, then report the Teamup identity bound to this exact Codex root thread.",
@@ -543,6 +545,47 @@ type sessionEventInput struct {
 // that event's hook output, and anything else shows as a failed hook.
 type sessionEventOutput struct{}
 
+// publishSessionEventBounds adds the frozen bounds to the advertised input
+// schema (codexwait.yaml). They stay out of the schema the server validates
+// with, so the handler answers a bad value with its specified error text.
+func publishSessionEventBounds(server *mcp.Server) {
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
+			result, err := next(ctx, method, request)
+			listed, ok := result.(*mcp.ListToolsResult)
+			if err != nil || !ok {
+				return result, err
+			}
+			tools := make([]*mcp.Tool, len(listed.Tools))
+			for index, tool := range listed.Tools {
+				tools[index] = tool
+				if tool.Name != sessionEventTool {
+					continue
+				}
+				raw, marshalErr := json.Marshal(tool.InputSchema)
+				var schema map[string]any
+				if marshalErr != nil || json.Unmarshal(raw, &schema) != nil {
+					continue
+				}
+				properties, _ := schema["properties"].(map[string]any)
+				turn, _ := properties["turn_id"].(map[string]any)
+				event, _ := properties["event"].(map[string]any)
+				if turn == nil || event == nil {
+					continue
+				}
+				turn["minLength"], turn["maxLength"] = 1, 128
+				event["enum"] = []string{"permission_request", "post_tool_use", "stop"}
+				copied := *tool
+				copied.InputSchema = schema
+				tools[index] = &copied
+			}
+			advertised := *listed
+			advertised.Tools = tools
+			return &advertised, nil
+		}
+	})
+}
+
 // checkSessionEvent validates a hook call against Codex's trusted thread ID.
 func checkSessionEvent(request *mcp.CallToolRequest, input sessionEventInput) error {
 	trusted, err := trustedThreadID(request)
@@ -587,6 +630,11 @@ func (router *byocRouter) sessionEvent(_ context.Context, request *mcp.CallToolR
 		room = active.room
 	}
 	router.mu.Unlock()
+	// A fenced (dismissed or closed) room is not yet retired while its watcher
+	// waits for the lock: it still records nothing.
+	if room != nil && roomFenceError(room) != nil {
+		room = nil
+	}
 	if waiting, ok := room.(waitRoom); ok {
 		waiting.sessionEvent(input.TurnID, input.Event, at)
 	}
