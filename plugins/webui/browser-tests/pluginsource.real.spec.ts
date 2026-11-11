@@ -84,7 +84,7 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
   await expect(panel.getByRole("heading", {name: "Install a plugin", exact: true})).toBeVisible();
   const field = panel.getByRole("textbox", {name: "Package address", exact: true});
   await field.fill(room.address);
-  const staged = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/plugin-packages");
+  const staged = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/api/v1/plugin-packages"));
   await panel.getByRole("button", {name: "Check", exact: true}).click();
   const stageAnswer = await staged;
   expect(stageAnswer.status()).toBe(201);
@@ -121,7 +121,7 @@ test("I-2 refuse core and http; Cancel discards; restart forgets staged file", a
   await choose(page, panel, room.corePackage());
   await expect(panel.getByRole("alert")).toContainText("This isn't a Teamup plugin package.");
   let stagingRequests = 0;
-  const count = (request: import("@playwright/test").Request) => {if (new URL(request.url()).pathname === "/api/v1/plugin-packages") stagingRequests++;};
+  const count = (request: import("@playwright/test").Request) => {if (new URL(request.url()).pathname.endsWith("/api/v1/plugin-packages")) stagingRequests++;};
   page.on("request", count);
   await panel.getByRole("textbox", {name: "Package address", exact: true}).fill("http://127.0.0.1/package.tar.gz");
   await panel.getByRole("button", {name: "Check", exact: true}).click();
