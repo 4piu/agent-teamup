@@ -155,7 +155,7 @@ interactive Claude installer also offers an optional idle-only tmux
 compatibility submission setting for Claude sessions running in their own
 tmux pane. Chat sends still use normal or urgent routing automatically.
 The Codex command updates Teamup-owned blocks in `.codex/config.toml` and
-`.codex/hooks.json`; review the SessionStart hook with `/hooks` in Codex. Its
+`.codex/hooks.json`; review its SessionStart, PermissionRequest, PostToolUse and Stop hooks with `/hooks` in Codex. Its
 entry records this project's absolute path as the launch directory, so Codex
 started from an IDE still finds this room. That entry is specific to this
 machine and room: do not commit it, and rerun the install command after moving

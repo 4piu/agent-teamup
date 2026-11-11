@@ -34,6 +34,7 @@ type localRoom struct {
 	nativeActivity nativeActivity
 	rollout        *rolloutObserver
 	runtimeWarned  bool
+	wake           chan struct{} // a hook changed the display; publish it now
 }
 
 var errLocalRoomClosed = errors.New("Codex room is closed")
@@ -106,7 +107,8 @@ func newCodexRoom(lifetime, setup context.Context, codexBinary string, options l
 	if err != nil {
 		return nil, err
 	}
-	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved}
+	room := &localRoom{Room: shared, subject: options.Subject, codexBinary: resolved,
+		rollout: newRolloutObserver(options.Subject), wake: make(chan struct{}, 1)}
 	if !deferPush {
 		if err := room.startPush(); err != nil {
 			closeCtx, cancel := context.WithTimeout(context.Background(), localRequestTimeout)

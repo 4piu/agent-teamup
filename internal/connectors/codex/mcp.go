@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
@@ -88,6 +89,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 		}
 		return nil, value, nil
 	})
+	mcp.AddTool(server, &mcp.Tool{Name: sessionEventTool, Description: sessionEventDescription}, connector.sessionEvent)
 	connectorchat.AddCheckedTool(server, &mcp.Tool{
 		Name:        "status",
 		Description: "Attach on first use if necessary, then report the Teamup identity bound to this exact Codex root thread.",
@@ -524,4 +526,69 @@ func managedBootstrapProfile() connectorchat.Profile {
 		AdapterID: ManagedAdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
 		DisplayPrefix: "Codex", Description: "Managed Codex conversation",
 	}
+}
+
+const (
+	sessionEventTool        = "session_event"
+	sessionEventDescription = "Hook entry: records a Codex approval wait and its end for Teamup activity. Not for model use."
+)
+
+type sessionEventInput struct {
+	NativeSubject string `json:"native_subject" jsonschema:"canonical Codex root thread UUID; must equal the call's trusted thread ID"`
+	TurnID        string `json:"turn_id" jsonschema:"Codex turn ID, 1 to 128 bytes"`
+	Event         string `json:"event" jsonschema:"permission_request, post_tool_use or stop"`
+}
+
+// sessionEventOutput is always {}: Codex reads an mcp_tool hook's result as
+// that event's hook output, and anything else shows as a failed hook.
+type sessionEventOutput struct{}
+
+// checkSessionEvent validates a hook call against Codex's trusted thread ID.
+func checkSessionEvent(request *mcp.CallToolRequest, input sessionEventInput) error {
+	trusted, err := trustedThreadID(request)
+	if err != nil {
+		return err
+	}
+	if input.NativeSubject != trusted {
+		return errors.New("native_subject does not match Codex-owned thread metadata")
+	}
+	if input.TurnID == "" || len(input.TurnID) > 128 {
+		return errors.New("invalid turn_id")
+	}
+	switch input.Event {
+	case "permission_request", "post_tool_use", "stop":
+		return nil
+	}
+	return errors.New("unsupported Codex session event")
+}
+
+// sessionEvent: a managed worker runs with approvals off, so its connector
+// answers {} and records nothing.
+func (connector *Connector) sessionEvent(context.Context, *mcp.CallToolRequest, sessionEventInput) (*mcp.CallToolResult, sessionEventOutput, error) {
+	return nil, sessionEventOutput{}, nil
+}
+
+// waitRoom is a room that shows an approval wait.
+type waitRoom interface {
+	sessionEvent(turnID, event string, at time.Time)
+}
+
+// sessionEvent records a hook observation for a joined thread in memory and
+// answers at once; the room is told afterwards by the room's own loop (CW-10).
+// A thread that has not joined, or was dismissed, records nothing.
+func (router *byocRouter) sessionEvent(_ context.Context, request *mcp.CallToolRequest, input sessionEventInput) (*mcp.CallToolResult, sessionEventOutput, error) {
+	at := time.Now().UTC()
+	if err := checkSessionEvent(request, input); err != nil {
+		return nil, sessionEventOutput{}, err
+	}
+	router.mu.Lock()
+	var room pushRoom
+	if active := router.active; !router.closed && active != nil && active.slot.subject == input.NativeSubject && !active.retired && !active.transient {
+		room = active.room
+	}
+	router.mu.Unlock()
+	if waiting, ok := room.(waitRoom); ok {
+		waiting.sessionEvent(input.TurnID, input.Event, at)
+	}
+	return nil, sessionEventOutput{}, nil
 }

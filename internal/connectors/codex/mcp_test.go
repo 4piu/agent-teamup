@@ -150,7 +150,7 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 25 {
+	if listErr != nil || len(listed.Tools) != 26 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
 	names := make(map[string]bool)

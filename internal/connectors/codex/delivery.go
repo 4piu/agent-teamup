@@ -22,14 +22,27 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 	defer cancelRuntime()
 	room.rollout.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(runtimeCtx, patch) }
 	room.rollout.runtimeError = room.reportRuntimeError
-	status, changed := room.rollout.poll(time.Now())
+	status, display, publish := room.rollout.publishable(time.Now())
 	room.nativeActivity = status
-	if !changed {
+	if !publish {
 		return
 	}
 	publishCtx, cancel := context.WithTimeout(connectorchat.Passive(ctx), localRequestTimeout)
-	_ = room.UpdateStatus(publishCtx, room.rollout.display)
+	_ = room.UpdateStatus(publishCtx, display)
 	cancel()
+}
+
+// sessionEvent records a hook observation in memory and wakes the observer
+// loop, which publishes it after the hook has been answered (CW-10).
+func (room *localRoom) sessionEvent(turnID, event string, at time.Time) {
+	if room.rollout == nil {
+		return
+	}
+	room.rollout.hookEvent(turnID, event, at)
+	select {
+	case room.wake <- struct{}{}:
+	default:
+	}
 }
 
 type nativeQueueOutcome struct {

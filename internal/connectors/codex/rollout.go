@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -57,8 +58,21 @@ type rolloutObserver struct {
 	live     bool                      // records are now being read as they are appended
 	lastPoll time.Time
 	status   nativeActivity
-	display  nativeActivity
 	read     int64 // bytes read, for bounding tests
+
+	// overlayMu guards display, wait and publish: hook calls (approval waits,
+	// connector.md §4.1) and polls run on different goroutines, and neither
+	// may hold it across file or network work.
+	overlayMu sync.Mutex
+	display   nativeActivity
+	wait      *pendingWait
+	publish   bool // a hook changed display; the observer's loop publishes it
+}
+
+// pendingWait is an approval the person has not answered yet (CW-1).
+type pendingWait struct {
+	turnID string
+	at     time.Time
 }
 
 type rolloutRecord struct {
@@ -90,7 +104,9 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 		observer.runtimePending = connectorchat.RuntimePatch{}
 		observer.runtimeOverflow = false
 	}()
+	observer.overlayMu.Lock()
 	previous := observer.display
+	observer.overlayMu.Unlock()
 	observer.status = observer.observe(now)
 	candidate := observer.status
 	if start := observer.busyRoot(); start != nil {
@@ -103,15 +119,20 @@ func (observer *rolloutObserver) poll(now time.Time) (nativeActivity, bool) {
 	// Alternative: return retained state as routing evidence (can strand hints
 	// or claim readiness). Cost: one display record and tracked root starts;
 	// missed transitions remain visible at their original observation time.
-	if observer.display.ObservedAt == nil || candidate.ObservedAt != nil && candidate.ObservedAt.After(*observer.display.ObservedAt) {
+	observer.overlayMu.Lock()
+	// A pending approval wait keeps the display until a hook or a later
+	// lifecycle record ends it (CW-4).
+	if observer.wait == nil && (observer.display.ObservedAt == nil || candidate.ObservedAt != nil && candidate.ObservedAt.After(*observer.display.ObservedAt)) {
 		observer.display = candidate
 	}
+	display := observer.display
+	observer.overlayMu.Unlock()
 	if !observer.runtimeOverflow && !observer.runtimePending.Empty() {
 		if err := observer.publishRuntime(observer.runtimePending); err != nil && observer.runtimeError != nil {
 			observer.runtimeError(err)
 		}
 	}
-	return observer.status, !sameActivity(previous, observer.display)
+	return observer.status, !sameActivity(previous, display)
 }
 
 func (observer *rolloutObserver) observe(now time.Time) nativeActivity {
@@ -278,8 +299,11 @@ func (observer *rolloutObserver) consume(size int64) (*rolloutRecord, error) {
 				observer.skippedLifecycle = true // Lost evidence, not a fatal read.
 				continue
 			}
-			if record != nil && observer.apply(record) {
-				last = record
+			if record != nil {
+				observer.rolloutEndsWait(record)
+				if observer.apply(record) {
+					last = record
+				}
 			}
 		}
 		if err == io.EOF {
@@ -327,6 +351,54 @@ func (observer *rolloutObserver) noteDiscarded(data []byte) {
 		window = window[len(window)-keep:]
 	}
 	observer.carry = append(observer.carry[:0], window...)
+}
+
+// rolloutEndsWait ends a pending approval wait when a lifecycle record of any
+// turn is stamped strictly after the wait began (CW-3).
+func (observer *rolloutObserver) rolloutEndsWait(record *rolloutRecord) {
+	at := recordTime(record)
+	observer.overlayMu.Lock()
+	defer observer.overlayMu.Unlock()
+	if observer.wait != nil && at != nil && at.After(observer.wait.at) {
+		observer.wait = nil
+	}
+}
+
+// hookEvent applies one Codex hook observation received at `at` (CW-1, CW-2).
+// It only changes in-memory state; the observer's loop publishes the display.
+func (observer *rolloutObserver) hookEvent(turnID, event string, at time.Time) {
+	observer.overlayMu.Lock()
+	defer observer.overlayMu.Unlock()
+	later := observer.display.ObservedAt == nil || at.After(*observer.display.ObservedAt)
+	switch event {
+	case "permission_request":
+		observer.wait = &pendingWait{turnID: turnID, at: at}
+		if later {
+			observer.display = nativeActivity{Status: "waiting", ObservedAt: &at, Reason: &connectorchat.Reason{
+				Code: "waiting_for_user", Summary: "Waiting in its own app."}}
+			observer.publish = true
+		}
+	case "post_tool_use", "stop":
+		if observer.wait == nil || observer.wait.turnID != turnID {
+			return // a late hook for an ended turn never revives it
+		}
+		observer.wait = nil
+		if later {
+			observer.display = nativeActivity{Status: "busy", ObservedAt: &at}
+			observer.publish = true
+		}
+	}
+}
+
+// publishable polls and returns the display to publish: after a poll that
+// changed it, or after a hook did.
+func (observer *rolloutObserver) publishable(now time.Time) (routing nativeActivity, display nativeActivity, publish bool) {
+	routing, changed := observer.poll(now)
+	observer.overlayMu.Lock()
+	defer observer.overlayMu.Unlock()
+	publish = changed || observer.publish
+	observer.publish = false
+	return routing, observer.display, publish
 }
 
 // apply reports whether the record changed tracked turn state. Only an

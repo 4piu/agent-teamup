@@ -488,7 +488,7 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprintf(stdout, "Codex connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
-		_, _ = fmt.Fprintln(stdout, "Codex must trust this project and the new SessionStart hook; review it with /hooks in Codex.")
+		_, _ = fmt.Fprintln(stdout, "Codex must trust this project and Teamup's hooks (SessionStart, PermissionRequest, PostToolUse, Stop); review them with /hooks in Codex.")
 	}
 	return ExitOK
 }

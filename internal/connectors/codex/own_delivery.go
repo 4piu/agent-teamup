@@ -84,6 +84,7 @@ func (room *localRoom) observeOwnSession(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-room.wake:
 		}
 	}
 }

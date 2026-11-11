@@ -50,7 +50,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 
 	installed := harness.mustRun(t, projectPath, "connector", "codex", "install")
-	if !strings.Contains(installed, "Codex connector installed") || !strings.Contains(installed, "review it with /hooks") {
+	if !strings.Contains(installed, "Codex connector installed") || !strings.Contains(installed, "review them with /hooks") {
 		t.Fatalf("install output = %s", installed)
 	}
 	config, err := os.ReadFile(filepath.Join(projectPath, ".codex", "config.toml"))

@@ -84,7 +84,7 @@ func TestCR1OwnerFilesInstallIdempotently(t *testing.T) {
 		t.Fatalf("config = %s", config)
 	}
 	hooks := crSessionStart(t, crChange(t, plan, "hooks.json").After)
-	want, _ := json.Marshal([]any{codexAttachHook()})
+	want, _ := json.Marshal([]any{codexOwnedGroup(codexOwnedHooks[0])})
 	got, _ := json.Marshal(hooks)
 	if !bytes.Equal(want, got) {
 		t.Fatalf("hooks = %s", got)
@@ -121,7 +121,7 @@ func TestCR1OlderAttachShapeIsRefreshedInPlaceAndOthersKept(t *testing.T) {
 	if len(hooks) != 2 || !reflect.DeepEqual(hooks[0], first) {
 		t.Fatalf("unrelated hook moved or changed: %v", hooks)
 	}
-	wantAttach, _ := json.Marshal(codexAttachHook())
+	wantAttach, _ := json.Marshal(codexOwnedGroup(codexOwnedHooks[0]))
 	gotAttach, _ := json.Marshal(hooks[1])
 	if !bytes.Equal(wantAttach, gotAttach) {
 		t.Fatalf("attach hook not refreshed in place: %s", gotAttach)

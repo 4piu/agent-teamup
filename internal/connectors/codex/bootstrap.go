@@ -231,46 +231,52 @@ func renderCodexHooks(before []byte, install bool) ([]byte, error) {
 		hooks = map[string]any{}
 		document["hooks"] = hooks
 	}
-	var sessionStart []any
-	if raw, exists := hooks["SessionStart"]; exists {
-		var arrayOK bool
-		sessionStart, arrayOK = raw.([]any)
-		if !arrayOK {
-			return nil, errors.New("hooks.SessionStart must be an array")
-		}
-	}
-	owned := codexAttachHook()
-	found := -1
-	for index, entry := range sessionStart {
-		ownedGroup, mixed := classifyAttachGroup(entry)
-		if mixed {
-			return nil, mixedAttachGroupError{}
-		}
-		if ownedGroup {
-			if found != -1 {
-				return nil, errors.New("duplicate Teamup SessionStart hooks")
+	changed := false
+	for _, spec := range codexOwnedHooks {
+		var groups []any
+		if raw, exists := hooks[spec.event]; exists {
+			var arrayOK bool
+			groups, arrayOK = raw.([]any)
+			if !arrayOK {
+				return nil, fmt.Errorf("hooks.%s must be an array", spec.event)
 			}
-			found = index
+		}
+		owned := codexOwnedGroup(spec)
+		found := -1
+		for index, entry := range groups {
+			ownedGroup, mixed := classifyOwnedGroup(entry, spec.tool)
+			if mixed {
+				return nil, mixedHookGroupError{event: spec.event}
+			}
+			if ownedGroup {
+				if found != -1 {
+					return nil, fmt.Errorf("duplicate Teamup %s hooks", spec.event)
+				}
+				found = index
+			}
+		}
+		if !install && found == -1 {
+			continue
+		}
+		changed = true
+		switch {
+		case install && found == -1:
+			groups = append(groups, owned)
+		case install && !reflect.DeepEqual(groups[found], owned):
+			// An older release's Teamup hook is still Teamup's: refresh it in
+			// place (R-23a), whatever its input fields, matcher or timeout.
+			groups[found] = owned
+		case !install:
+			groups = append(groups[:found], groups[found+1:]...)
+		}
+		if len(groups) == 0 {
+			delete(hooks, spec.event)
+		} else {
+			hooks[spec.event] = groups
 		}
 	}
-	if !install && found == -1 {
+	if !install && !changed {
 		return append([]byte(nil), before...), nil
-	}
-	if install && found == -1 {
-		sessionStart = append(sessionStart, owned)
-	}
-	// An older release's attach hook is still Teamup's: refresh it in place
-	// (R-23a), whatever its input fields, matcher or timeout.
-	if install && found != -1 && !reflect.DeepEqual(sessionStart[found], owned) {
-		sessionStart[found] = owned
-	}
-	if !install && found != -1 {
-		sessionStart = append(sessionStart[:found], sessionStart[found+1:]...)
-	}
-	if len(sessionStart) == 0 {
-		delete(hooks, "SessionStart")
-	} else {
-		hooks["SessionStart"] = sessionStart
 	}
 	encoded, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
@@ -279,35 +285,54 @@ func renderCodexHooks(before []byte, install bool) ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-func codexAttachHook() map[string]any {
+// codexOwnedHooks are the Teamup-owned hook groups, one per event (CW-7).
+var codexOwnedHooks = []codexHookSpec{
+	{event: "SessionStart", tool: "attach"},
+	{event: "PermissionRequest", tool: "session_event", name: "permission_request"},
+	{event: "PostToolUse", tool: "session_event", name: "post_tool_use"},
+	{event: "Stop", tool: "session_event", name: "stop"},
+}
+
+type codexHookSpec struct{ event, tool, name string }
+
+func codexOwnedGroup(spec codexHookSpec) map[string]any {
+	if spec.tool == "attach" {
+		return map[string]any{
+			"matcher": "^(startup|resume|clear|compact)$",
+			"hooks": []any{map[string]any{
+				"type": "mcp_tool", "server": mcpServerName, "tool": "attach",
+				"input":   map[string]any{"native_subject": "${session_id}", "source": "${source}"},
+				"timeout": json.Number("30"), "statusMessage": "Connecting this Codex thread to Teamup",
+			}},
+		}
+	}
 	return map[string]any{
-		"matcher": "^(startup|resume|clear|compact)$",
 		"hooks": []any{map[string]any{
-			"type": "mcp_tool", "server": mcpServerName, "tool": "attach",
-			"input":   map[string]any{"native_subject": "${session_id}", "source": "${source}"},
-			"timeout": json.Number("30"), "statusMessage": "Connecting this Codex thread to Teamup",
+			"type": "mcp_tool", "server": mcpServerName, "tool": spec.tool,
+			"input":   map[string]any{"native_subject": "${session_id}", "turn_id": "${turn_id}", "event": spec.name},
+			"timeout": json.Number("10"),
 		}},
 	}
 }
 
-// mixedAttachGroupError reports a SessionStart group that holds Teamup's attach
-// handler next to another handler: the user's group, refused and never edited.
-type mixedAttachGroupError struct{}
+// mixedHookGroupError reports a hook group that holds Teamup's handler next to
+// another handler: the user's group, refused and never edited.
+type mixedHookGroupError struct{ event string }
 
-func (mixedAttachGroupError) Error() string {
-	return "conflicting Teamup Codex SessionStart hook already exists"
+func (e mixedHookGroupError) Error() string {
+	return "conflicting Teamup Codex " + e.event + " hook already exists"
 }
 
 func hooksPlanError(path string, err error) error {
-	if errors.As(err, new(mixedAttachGroupError)) {
+	if errors.As(err, new(mixedHookGroupError)) {
 		return fmt.Errorf("%s in %s", err, path)
 	}
 	return fmt.Errorf("prepare %s: %w", path, err)
 }
 
-// classifyAttachGroup reports whether every handler of a hook group is
-// Teamup's attach handler (owned), or only some are (mixed).
-func classifyAttachGroup(entry any) (owned, mixed bool) {
+// classifyOwnedGroup reports whether every handler of a hook group is
+// Teamup's handler for the tool (owned), or only some are (mixed).
+func classifyOwnedGroup(entry any, tool string) (owned, mixed bool) {
 	group, ok := entry.(map[string]any)
 	if !ok {
 		return false, false
@@ -319,7 +344,7 @@ func classifyAttachGroup(entry any) (owned, mixed bool) {
 	count := 0
 	for _, raw := range handlers {
 		handler, ok := raw.(map[string]any)
-		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == "attach" {
+		if ok && handler["type"] == "mcp_tool" && handler["server"] == mcpServerName && handler["tool"] == tool {
 			count++
 		}
 	}

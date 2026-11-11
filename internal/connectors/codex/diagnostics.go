@@ -153,6 +153,8 @@ func managedExecutables(data []byte) (string, string, string, bool) {
 	return executable, codexExecutable, expectedRoomID, ok
 }
 
+// inspectAttachHook reports installed only when the hooks file is exactly the
+// install rendering: all four Teamup groups in their current shape (CW-8).
 func inspectAttachHook(path string) InstallState {
 	data, _, existed, err := readBootstrapFile(path)
 	if err != nil {
@@ -167,6 +169,10 @@ func inspectAttachHook(path string) InstallState {
 	}
 	if bytes.Equal(data, withoutHook) {
 		return InstallNotInstalled
+	}
+	withHooks, err := renderCodexHooks(data, true)
+	if err != nil || !bytes.Equal(data, withHooks) {
+		return InstallInvalid
 	}
 	return InstallInstalled
 }
