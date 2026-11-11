@@ -12,8 +12,8 @@ const runtime = (model, effort, used, window, title, running) => ({
   model: {...item(), id: model, effort},
   context: {...item(), used_tokens: used, window_tokens: window},
   limits: [
-    {...item(), bucket_id: "b", bucket_label: null, slot: "primary", kind: "five_hour", window_minutes: 300, used_percent: 42, resets_at: "2026-10-12T15:00:00Z"},
-    {...item(), bucket_id: "b", bucket_label: null, slot: "secondary", kind: "weekly", window_minutes: 10080, used_percent: 71, resets_at: "2026-10-15T00:00:00Z"}],
+    {...item(), bucket_id: "claude", bucket_label: null, slot: "primary", kind: "five_hour", window_minutes: 300, used_percent: 42, resets_at: "2026-10-12T15:00:00Z"},
+    {...item(), bucket_id: "claude", bucket_label: null, slot: "secondary", kind: "weekly", window_minutes: 10080, used_percent: 71, resets_at: "2026-10-15T00:00:00Z"}],
   plan: null, credits: null, session_cost: null,
   cwd: {...item(), path: "/home/foo/Documents/Project/agent-teamup"}, branch: {...item(), name: "main"},
   subagents: {...item(), running}, compaction: {...item(), in_progress: false, last_finished_at: at(30)},
