@@ -80,6 +80,10 @@ export class RuntimeController {
     async checkPackageFile(file: File) {
         if (this.packageControlsBusy()) return;
         if (file.size > 128 * 1024 * 1024) { this.patch({packageError: "Plugin packages can be at most 128 MiB."}); return; }
+        const nameBytes = new TextEncoder().encode(file.name).length;
+        if (nameBytes < 1 || nameBytes > 255 || /[\u0000-\u001f\u007f/\\]/u.test(file.name)) {
+            this.patch({packageError: "This file's name can't be used. Rename the file and try again."}); return;
+        }
         const body = new FormData(); body.append("package", file);
         await this.stagePackage({method: "POST", body});
     }
