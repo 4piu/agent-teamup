@@ -1,7 +1,7 @@
 import {useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
-import type {RuntimeView, PluginRelease} from "./runtime";
+import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
 import {IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
@@ -163,6 +163,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
     {available && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
       <h4>Available</h4><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
+    <PackageSource runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>
     {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
@@ -171,12 +172,61 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
     </Dialog>}
     {confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
       onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
-      {confirm.version ? confirm.plugin.plugin_id === "teamup.webui" ? <p>The update is installed now. This page keeps the current version until you stop teamup webui in its terminal, start it again and reload this page.</p>
-        : confirm.plugin.plugin_id === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
-        : <p>{confirm.plugin.enabled ? "It restarts to apply the update." : "It stays off until you turn it on."}</p>
+      {confirm.version ? <PluginUpdateEffect pluginID={confirm.plugin.plugin_id} enabled={Boolean(confirm.plugin.enabled)} controller={controller} membersAvailable={membersAvailable}/>
         : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept. Its settings are kept, so installing it again restores them." : "It is turned off and removed from this project. Its settings are kept, so installing it again restores them."}</p>}
     </Dialog>}
   </section>;
+}
+
+function packageName(pack: StagedPackage) { return pluginNames[pack.plugin_id]?.[0] ?? pack.display_name; }
+
+function PackageSource({runtime, controller, membersAvailable}: {runtime: RuntimeView; controller: RoomController; membersAvailable: boolean}) {
+  const file = useRef<HTMLInputElement>(null);
+  const addressID = useId();
+  const pack = runtime.stagedPackage;
+  const pending = runtime.releasePending;
+  const installing = pending?.package && pending.label === "Installing" ? pending.package : undefined;
+  const disabled = Boolean(runtime.packageChecking || pending || Object.keys(runtime.pluginPending).length);
+  return <section className="plugin-source" aria-labelledby={`${addressID}-heading`}>
+    <h4 id={`${addressID}-heading`}>Install a plugin</h4>
+    <label htmlFor={addressID}>Package address</label>
+    <div className="plugin-source-controls">
+      <Input id={addressID} type="text" placeholder="https://…" value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
+      <Button variant="outline" disabled={disabled || !runtime.packageAddress} onClick={() => void controller.runtime.checkPackageAddress()}>Check</Button>
+      <Button variant="outline" disabled={disabled} onClick={() => file.current?.click()}>Choose a file…</Button>
+      <Input ref={file} type="file" hidden disabled={disabled} accept=".tar.gz,.tgz,application/gzip" onChange={event => {
+        const selected = event.target.files?.[0]; event.target.value = "";
+        if (selected) void controller.runtime.checkPackageFile(selected);
+      }}/>
+    </div>
+    <p role="status">{runtime.packageChecking ? "Checking the package…" : installing ? `Installing ${packageName(installing)} ${installing.plugin_version}…` : ""}</p>
+    {runtime.packageError && <p role="alert">{runtime.packageError}</p>}
+    {pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}
+  </section>;
+}
+
+function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pack: StagedPackage; runtime: RuntimeView; controller: RoomController; membersAvailable: boolean}) {
+  const installed = pack.installed_version !== null;
+  const plugin = runtime.plugins.find(p => p.plugin_id === pack.plugin_id);
+  const name = packageName(pack);
+  const webui = pack.plugin_id === "teamup.webui";
+  const host = pack.source.kind === "url" ? new URL(pack.source.reference).host : null;
+  return <Dialog open actions="footer" title={installed ? `Replace ${name} ${pack.installed_version} with ${pack.plugin_version}?` : `Install ${name} ${pack.plugin_version}?`}
+    confirmLabel={installed ? "Replace" : "Install"} onClose={() => void controller.runtime.discardPackage()} onConfirm={() => void controller.runtime.installPackage()}>
+    <p className="plugin-source-reference">Plugin: {pack.plugin_id}</p>
+    <p className="plugin-source-reference">From: {pack.source.reference}</p>
+    {pack.served_by && pack.served_by !== host && <p className="plugin-source-reference">Served by: {pack.served_by}</p>}
+    <p>Fingerprint (SHA-256): <code className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
+    {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={Boolean(plugin?.enabled)} controller={controller} membersAvailable={membersAvailable}/>
+      : <p>{webui ? "Start it with teamup webui in a terminal." : "It is turned on after it installs."}</p>}
+    <p>Plugins run with your permissions. Install only plugins you trust.</p>
+  </Dialog>;
+}
+
+function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean}) {
+  return pluginID === "teamup.webui" ? <p>The update is installed now. This page keeps the current version until you stop teamup webui in its terminal, start it again and reload this page.</p>
+    : pluginID === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
+    : <p>{enabled ? "It restarts to apply the update." : "It stays off until you turn it on."}</p>;
 }
 
 function AvailablePlugin({release,pending,disabled,onInstall}: {release:PluginRelease;pending:boolean;disabled:boolean;onInstall:(version:string)=>void}) {

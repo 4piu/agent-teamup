@@ -7,9 +7,19 @@ export interface StorageDiagnostics {
 }
 export interface PluginRelease { plugin_id: string; newest_version: string; versions: string[] }
 export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; plugins: PluginRelease[] }
-interface ReleaseChange { path: string; body: string; pluginID: string; label: "Installing" | "Updating" | "Removing" }
+export interface StagedPackage {
+    package_id: string; plugin_id: string; display_name: string; plugin_version: string;
+    component_kind: "service" | "connector" | "client";
+    source: {kind: "url" | "upload"; reference: string};
+    served_by: string | null; archive_sha256: string; installed_version: string | null;
+}
+interface ReleaseChange { package?: StagedPackage; path: string; body: string; pluginID: string; label: "Installing" | "Updating" | "Removing" }
 export const lostPluginAnswer = "This change may have finished. Check the version shown before trying again.";
 export interface RuntimeView {
+    packageAddress?: string;
+    packageChecking?: boolean;
+    packageError?: string;
+    stagedPackage?: StagedPackage;
     clientNotes?: Record<string, string>;
     releases?: PluginReleases;
     releasesLoading?: boolean;
@@ -56,6 +66,47 @@ export class RuntimeController {
             if (--this.holders === 0) this.close();
         };
     }
+    setPackageAddress(packageAddress: string) { this.patch({packageAddress}); }
+    packageControlsBusy() { return Boolean(this.state.packageChecking || this.state.releasePending || Object.keys(this.state.pluginPending).length); }
+    async checkPackageAddress() {
+        if (this.packageControlsBusy()) return;
+        const url = this.state.packageAddress ?? "";
+        // URL.search/hash omit an empty ?/#; URL also normalizes missing hosts.
+        let valid = false;
+        try { const parsed = new URL(url); valid = /^https:\/\/[^/]/i.test(url) && parsed.protocol === "https:" && Boolean(parsed.host) && !parsed.username && !parsed.password && !url.includes("?") && !url.includes("#") && !/^https:\/\/[^/]*@/i.test(url) && new TextEncoder().encode(url).length <= 2048; } catch { /* invalid URL */ }
+        if (!valid) { this.patch({packageError: "Use an https:// address with no user name, ? or #."}); return; }
+        await this.stagePackage({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url})});
+    }
+    async checkPackageFile(file: File) {
+        if (this.packageControlsBusy()) return;
+        if (file.size > 128 * 1024 * 1024) { this.patch({packageError: "Plugin packages can be at most 128 MiB."}); return; }
+        const body = new FormData(); body.append("package", file);
+        await this.stagePackage({method: "POST", body});
+    }
+    private async stagePackage(init: RequestInit) {
+        this.patch({packageChecking: true, packageError: undefined});
+        try {
+            const stagedPackage = await this.transport.fetchJSON<StagedPackage>("/api/v1/plugin-packages", init);
+            this.patch({stagedPackage});
+        } catch (cause) {
+            const arrived = cause instanceof TransportResponseLostError ? cause.cause : cause;
+            const body = arrived instanceof HTTPError ? (arrived.document as {error?: {code?: string; message?: unknown}})?.error : undefined;
+            const declared = arrived instanceof HTTPError && ((arrived.status >= 400 && arrived.status < 500) || (arrived.status === 502 && body?.code === "package_download_failed"));
+            this.patch({packageError: declared && typeof body?.message === "string" ? body.message : "Couldn't check the package. Try again."});
+        } finally { this.patch({packageChecking: false}); }
+    }
+    async discardPackage() {
+        const pack = this.state.stagedPackage;
+        this.patch({stagedPackage: undefined});
+        if (pack) try { await this.transport.fetchJSON(`/api/v1/plugin-packages/${pack.package_id}`, {method: "DELETE"}); } catch { /* PS-3 bounds the retained file. */ }
+    }
+    async installPackage() {
+        const pack = this.state.stagedPackage;
+        if (!pack || this.state.releasePending || Object.keys(this.state.pluginPending).length) return;
+        this.patch({stagedPackage: undefined});
+        await this.releaseChange({path: `/api/v1/plugin-packages/${pack.package_id}:install`, body: JSON.stringify({idempotency_key: crypto.randomUUID()}), pluginID: pack.plugin_id,
+            label: this.state.plugins.some(p => p.plugin_id === pack.plugin_id) ? "Updating" : "Installing", package: pack});
+    }
     dismissChangeError() { this.patch({changeError: undefined}); }
     async refreshReleases() {
         if (!this.state.open || this.stopped) return;
@@ -81,6 +132,7 @@ export class RuntimeController {
         let error: string | undefined, retry: ReleaseChange | undefined;
         try {
             const result = await this.transport.fetchJSON<{outcome?: string; start_failure?: string}>(change.path, {method: "POST", headers: {"Content-Type": "application/json"}, body: change.body});
+            if (change.package) this.patch({packageAddress: ""});
             if (result.outcome === "start_failed") error = `Installed, but it didn't start: ${result.start_failure}`;
             const note = result.outcome === "updated_restart_in_terminal" ? "Update installed. Stop teamup webui in its terminal, start it again, then reload this page."
                 : result.outcome === "installed_run_in_terminal" ? "Installed. Start it with teamup webui in a terminal." : undefined;
@@ -94,7 +146,12 @@ export class RuntimeController {
             const declared = change.path === "/api/v1/plugin-releases:install"
                 ? ["release_unreachable", "release_download_failed", "release_checksum_mismatch"].includes(body?.code ?? "")
                 : body?.code === "plugin_stop_failed";
-            if (typeof body?.message === "string" && (!lost || declared)) error = body.message;
+            if (change.package) {
+                const refused = arrived instanceof HTTPError && arrived.status >= 400 && arrived.status < 500;
+                if (refused && typeof body?.message === "string") error = body.message;
+                else { error = lostPluginAnswer; retry = change; }
+            }
+            else if (typeof body?.message === "string" && (!lost || declared)) error = body.message;
             else if (lost) { error = lostPluginAnswer; retry = change; }
             else error = failureText(cause);
         } finally {

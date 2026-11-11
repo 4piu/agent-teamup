@@ -858,3 +858,13 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .banner-search .search-result .ui-list-body { display: block; }
 .search-files { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-files > svg { width: 16px; height: 16px; vertical-align: middle; margin-right: var(--space-1); }
+
+.plugin-source { margin-top: var(--space-3); }
+.plugin-source-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.plugin-source-controls > input[type="text"] { flex: 1; min-width: 0; }
+.plugin-source-reference, .plugin-source-fingerprint { overflow-wrap: anywhere; }
+.plugin-source-fingerprint { user-select: text; }
+@media (max-width: 640px) {
+  .plugin-source-controls > input[type="text"] { flex-basis: 100%; }
+  .plugin-source-controls .ui-button { min-height: 44px; }
+}
