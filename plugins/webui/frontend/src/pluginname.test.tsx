@@ -11,7 +11,7 @@ import type {RoomController} from "./state";
 const plugin = (id: string, patch: Partial<PluginStatus> = {}) => ({plugin_id: id, enabled: true, component_kind: "service", runtime_state: "running", restart_needed: false, ...patch}) as PluginStatus;
 const long = "L".repeat(256);
 const plugins = [
-  plugin("teamup.session-manager"),
+  plugin("teamup.session-manager", {display_name: "Teamup Session Manager"}),
   plugin("p2.fixture", {display_name: "Fixture service"}),
   plugin("p3.blank", {display_name: "   "}),
   plugin("p4.missing"),
