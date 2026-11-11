@@ -117,6 +117,33 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
 });
+test("PN I-1 an installed plugin's row and Turn off dialog use its package's display name", async ({page}) => {
+  const file = room.servicePackage("1.0.0");
+  const panel = await openPlugins(page, room);
+  await choose(page, panel, file);
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is turned on after it installs.");
+  await dialog.getByRole("button", {name: "Install", exact: true}).click();
+  await running("1.0.0");
+  // PN-1/PN-2: the row reads the manifest's display name (the install dialog's name) with the plugin ID beneath, not the bare ID.
+  const plugin = panel.locator(".plugin-row").filter({has: page.getByText("p2.fixture")});
+  await expect(plugin).toHaveCount(1);
+  const name = plugin.getByText(serviceName, {exact: true});
+  await expect(name).toBeVisible();
+  await expect(plugin.locator(".hint").filter({hasText: /^\s*p2\.fixture\s*$/})).toBeVisible();
+  const [nameBox, idBox] = await Promise.all([name.boundingBox(), plugin.getByText("p2.fixture", {exact: true}).boundingBox()]);
+  expect(idBox!.y, "the plugin ID is beneath the name").toBeGreaterThan(nameBox!.y);
+  // PN-3: the Turn off dialog names the plugin by the same name.
+  await plugin.getByRole("button", {name: "Turn off", exact: true}).click();
+  await expect(page.getByRole("dialog", {name: `Turn off ${serviceName}?`, exact: true})).toBeVisible();
+  if (test.info().project.name === "phone") {
+    await page.getByRole("dialog", {name: `Turn off ${serviceName}?`, exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
+    const row = (await plugin.boundingBox())!;
+    expect(row.x + row.width).toBeLessThanOrEqual(390);
+    expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "the name wraps, it is not cut").toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  }
+  writeFileSync(join(room.evidence, "PN-I-1.json"), JSON.stringify({name: serviceName, id: "p2.fixture", project: test.info().project.name}, null, 2));
+});
 test("I-2 refuse core and http; Cancel discards; restart forgets staged file", async ({page}) => {
   const file = room.servicePackage("1.0.0");
   const panel = await openPlugins(page, room);
