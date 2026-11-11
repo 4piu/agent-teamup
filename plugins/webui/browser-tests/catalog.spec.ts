@@ -20,7 +20,7 @@ const worker = "opencode-worker a1b2c3";
 
 const modalScope = "dialog[open], [role=dialog][aria-modal=\"true\"]";
 const actionDialogScope = "dialog.ui-dialog[open]:not(.details-panel)";
-interface Surface { id: string; /** The surface's own root, for the detectors; the whole page by default. */ scope?: string; open: (page: Page) => Promise<void> }
+interface Surface { id: string; /** The surface's own root, for the detectors; the whole page by default. */ scope?: string; openedMessage?: string; open: (page: Page) => Promise<void> }
 
 const phone = (page: Page) => page.viewportSize()!.width < 600;
 const dialog = (page: Page, name: string | RegExp) => page.getByRole("dialog", {name});
@@ -42,6 +42,17 @@ const settings = async (page: Page, tab: string) => {
 };
 const card = async (page: Page, name: string) => { await members(page); await openMemberCard(page, personRow(page, name)); };
 const roomMessages = async (page: Page) => { await expect(page.locator("[data-message-id]").first()).toBeVisible(); };
+/** AT-314: these short seeded channels open at their first unread and have unread in another channel. */
+const expectChannelSettled = async (page: Page, firstUnread: string) => {
+  await expect(page.locator(`[data-message-id="${firstUnread}"] article`)).toBeFocused();
+  await expect(page.getByRole("button", {name: /^Next unread channel:/})).toBeVisible();
+};
+const openCatalogChannel = async (page: Page, name: string, firstUnread: string) => {
+  await channels(page);
+  await page.getByRole("button", {name: `# ${name}`, exact: true}).click();
+  await expect(page.locator("#messages-heading")).toHaveText(`# ${name}`);
+  await expectChannelSettled(page, firstUnread);
+};
 /** Scrolls one of the seed's awkward messages into view. */
 const message = (id: string) => async (page: Page) => {
   const row = page.locator(`[data-message-id="${id}"]`);
@@ -55,8 +66,7 @@ const message = (id: string) => async (page: Page) => {
 const workerMenu = async (page: Page, name = worker) => { await members(page); await page.getByRole("button", {name: `Actions for ${name}`}).click(); };
 const workerDialog = (item: string, name = worker) => async (page: Page) => { await workerMenu(page, name); await page.getByRole("menuitem", {name: item}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
 const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") => async (page: Page) => {
-  await channels(page);
-  await page.getByRole("button", {name: "# release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", exact: true}).click();
+  await openCatalogChannel(page, "release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", "msg_real_long_channel");
   await page.getByRole("button", {name: phone(page) ? "Edit channel" : /Edit # release-readiness/, exact: phone(page)}).click();
   const panel = page.getByRole("dialog").last();
   await panel.getByRole("button", {name: action, exact: true}).click();
@@ -65,10 +75,8 @@ const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") 
 
 export const surfaces: Surface[] = [
   {id: "room-global", open: roomMessages},
-  {id: "room-long-channel", open: async (page) => {
-    await channels(page);
-    await page.getByRole("button", {name: "# release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", exact: true}).click();
-    await roomMessages(page);
+  {id: "room-long-channel", openedMessage: "msg_real_long_channel", open: async (page) => {
+    await openCatalogChannel(page, "release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", "msg_real_long_channel");
     if (phone(page)) {
       // IBF S-3: closing the channel drawer must not leave the click pointer over a message.
       // Pin the neutral catalog state with native input; keep hover/focus styling observable.
@@ -84,7 +92,7 @@ export const surfaces: Surface[] = [
   {id: "room-long-message", open: message("msg_real_long")},
   {id: "room-image-attachment", open: message("msg_real_image")},
   {id: "room-urgent-and-low", open: message("msg_real_urgent")},
-  {id: "room-reply-chain", open: async (page) => { await channels(page); await page.getByRole("button", {name: "# webui", exact: true}).click(); await roomMessages(page); await page.waitForTimeout(300); }},
+  {id: "room-reply-chain", openedMessage: "msg_real_chain1", open: (page) => openCatalogChannel(page, "webui", "msg_real_chain1")},
   {id: "room-receipts-popover", scope: ".ui-popup, dialog[open]", open: async (page) => { await message("msg_real_eight")(page); await page.locator('[data-message-id="msg_real_eight"]').getByRole("button", {name: /^(Seen by|Sent)/}).click(); await expect(page.getByRole("dialog", {name: /Who has seen|Seen by/})).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "room-message-actions", scope: ".ui-popup, dialog[open]", open: async (page) => {
     await message("msg_real_urgent")(page);
@@ -286,6 +294,14 @@ for (const surface of surfaces) for (const theme of themes) {
       await expect(picker).toBeInViewport({ratio: 1});
     }
     const tag = `${info.project.name}-${theme}-${surface.id}`;
+    if (surface.openedMessage) {
+      await expectChannelSettled(page, surface.openedMessage);
+      await info.attach("catalog-channel-settled", {body: JSON.stringify(await page.evaluate(() => ({
+        focusedMessage: document.activeElement?.closest("[data-message-id]")?.getAttribute("data-message-id"),
+        nextUnread: document.querySelector(".next-unread")?.textContent,
+        channel: document.querySelector("#messages-heading")?.textContent
+      }))), contentType: "application/json"});
+    }
     mkdirSync(`${out}/shots`, {recursive: true});
     mkdirSync(`${out}/findings`, {recursive: true});
     await page.screenshot({path: `${out}/shots/${tag}.png`});
