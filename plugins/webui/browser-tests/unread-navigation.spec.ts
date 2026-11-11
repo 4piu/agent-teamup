@@ -123,17 +123,28 @@ test("programmatic unread reveal records position before a post-focus ack and de
   await page.evaluate(() => {
     const host = window as unknown as {__delayScroll: boolean; __nativeScrolls: number; __deliverScroll: () => void};
     host.__delayScroll = false; host.__nativeScrolls = 0;
-    // Model a native delivery deferred until after a pending ack's layout.
-    // The actual programmatic scroll and real acknowledgment remain intact.
+    // Native scroll delivery may wait for the next frame, including the
+    // helper's synthetic scroll. Coalesce held events and replay within one
+    // frame; keep the real scroll and acknowledgment unchanged.
+    let pendingFrame: number | undefined;
+    let replaying = false;
+    const deliver = () => {
+      if (pendingFrame !== undefined) cancelAnimationFrame(pendingFrame);
+      pendingFrame = undefined;
+      replaying = true;
+      try { document.querySelector("#message-scroller")!.dispatchEvent(new Event("scroll", {bubbles: false})); }
+      finally { replaying = false; }
+    };
     document.addEventListener("focusin", event => {
       if ((event.target as Element).closest('li[data-message-id="unread_3"]')) host.__delayScroll = true;
     });
     window.addEventListener("scroll", event => {
-      if (host.__delayScroll && (event.target as Element).id === "message-scroller") {
+      if (host.__delayScroll && !replaying && (event.target as Element).id === "message-scroller") {
         host.__nativeScrolls++; event.stopImmediatePropagation();
+        pendingFrame ??= requestAnimationFrame(deliver);
       }
     }, true);
-    host.__deliverScroll = () => { host.__delayScroll = false; document.querySelector("#message-scroller")!.dispatchEvent(new Event("scroll", {bubbles: false})); };
+    host.__deliverScroll = () => { host.__delayScroll = false; deliver(); };
   });
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await expect(article(page)).toBeInViewport();
