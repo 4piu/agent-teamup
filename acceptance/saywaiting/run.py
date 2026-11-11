@@ -11,7 +11,7 @@ env.update(CGO_ENABLED='0',GOMAXPROCS='2',GOTMPDIR=str(scratch/'tmp'))
 head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
 assert not subprocess.check_output(['git','status','--porcelain'],cwd=repo,text=True).strip()
 container='saywaiting-'+stamp.lower()
-manifest={'head':head,'logs':str(logs),'scratch':str(scratch),'retries':0,'suite_parallelism':3}
+manifest={'head':head,'logs':str(logs),'scratch':str(scratch),'retries':0,'case_parallelism':2}
 image='mcr.microsoft.com/playwright:v1.63.0-noble'
 deps=work.parent/'agent-teamup/plugins/webui/node_modules'
 target=repo/'plugins/webui/node_modules';created=False
