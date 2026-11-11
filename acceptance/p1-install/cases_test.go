@@ -158,11 +158,16 @@ func TestC5NoProtection(t *testing.T) {
 	s := newSandbox(t)
 	s.installEntry()
 	s.initProject()
+	// An unknown launcher command is answered by the project's core, so one is installed first.
+	s.must(s.project, "install", coreBin)
 	bogusOut, bogusErr, bogusCode := s.run(s.project, "no-such-command")
 	if bogusCode == 0 {
 		t.Fatalf("fixture precondition: an unknown command fails; got exit 0\n%s%s", bogusOut, bogusErr)
 	}
-	shape := func(text, name string) string { return strings.ReplaceAll(text, name, "<name>") }
+	// The answers are compared with the command's own name standing for itself (whole word only).
+	shape := func(text, name string) string {
+		return regexp.MustCompile(`\b`+regexp.QuoteMeta(name)+`\b`).ReplaceAllString(strings.ReplaceAll(text, s.project, "<project>"), "<name>")
+	}
 	for _, args := range [][]string{{"protect"}, {"protect", "on"}} {
 		out, errOut, code := s.run(s.project, args...)
 		if code != bogusCode || shape(out+errOut, args[0]) != shape(bogusOut+bogusErr, "no-such-command") {
