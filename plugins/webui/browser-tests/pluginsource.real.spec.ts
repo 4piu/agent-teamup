@@ -148,6 +148,32 @@ test("PN I-1 an installed plugin's row and Turn off dialog use its package's dis
   }
   writeFileSync(join(room.evidence, "PN-I-1.json"), JSON.stringify({name: serviceName, id: "p2.fixture", project: test.info().project.name}, null, 2));
 });
+test("PK I-1 an incomplete package is refused at the check; a package's defaults apply at once, with no room restart", async ({page}) => {
+  const log = join(room.project, ".teamup/logs/server.log");
+  const starts = () => (readFileSync(log, "utf8").match(/ starting at /g) ?? []).length;
+  const startsBefore = starts();
+  const panel = await openPlugins(page, room);
+  const staging = join(room.project, ".teamup/run/plugin-packages");
+  // PK-2: a package without THIRD_PARTY_NOTICES.txt is refused when chosen: the message, no dialog, nothing staged.
+  await choose(page, panel, room.servicePackage("1.0.0", {notices: false, name: "service-no-notices"}));
+  await expect(panel.getByRole("alert")).toContainText("This isn't a Teamup plugin package.");
+  await expect(page.getByRole("dialog", {name: /^Install /})).toHaveCount(0);
+  expect(existsSync(staging) ? readdirSync(staging) : []).toEqual([]);
+  // PK-4: a service whose config-defaults set its state_dir installs, then runs with that section, with no restart.
+  const state = join(room.root, "service-state"); mkdirSync(state);
+  const file = room.servicePackage("1.0.0", {defaults: {state_dir: state}});
+  await choose(page, panel, file);
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is turned on after it installs.");
+  await dialog.getByRole("button", {name: "Install", exact: true}).click();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await running("1.0.0");
+  await expect(row(panel, page, "p2.fixture").locator(".plugin-state")).toHaveText("On");
+  await expect.poll(generations).toHaveLength(1);
+  const ledger = readFileSync(join(state, "ledger.jsonl"), "utf8");
+  expect(ledger).toContain(state); // the launch context carries the plugin section
+  expect(starts(), "the room was not restarted").toBe(startsBefore);
+  writeFileSync(join(room.evidence, "PK-I-1.json"), JSON.stringify({startsBefore, startsAfter: starts(), ledger: ledger.split("\n").length}, null, 2));
+});
 test("I-2 refuse core and http; Cancel discards; restart forgets staged file", async ({page}) => {
   const file = room.servicePackage("1.0.0");
   const panel = await openPlugins(page, room);

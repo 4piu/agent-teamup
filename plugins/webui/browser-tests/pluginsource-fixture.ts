@@ -32,14 +32,15 @@ export class PluginSourceRoom extends PluginPageRoom {
     const bound = this.packages.address(); if (!bound || typeof bound === "string") throw new Error("package listener missing");
     this.address = `https://127.0.0.1:${bound.port}/redirect`; this.servedBy = `127.0.0.2:${bound.port}`;
   }
-  servicePackage(version: string): string {
+  servicePackage(version: string, options: {defaults?: object; notices?: boolean; name?: string} = {}): string {
     const source = join(this.productPluginRoot, "../../acceptance/p2-config/fixture-service");
-    const bundle = join(this.root, "packages", `service-${version}`); mkdirSync(bundle);
+    const bundle = join(this.root, "packages", options.name ?? `service-${version}`); mkdirSync(bundle);
     const manifest = JSON.parse(readFileSync(join(source, "manifest.json"), "utf8"));
     manifest.plugin_version = version;
     writeFileSync(join(bundle, "manifest.json"), JSON.stringify(manifest));
     copyFileSync(required("PLUGINSOURCE_SERVICE_BIN"), join(bundle, manifest.entrypoint.executable));
-    writeFileSync(join(bundle, "THIRD_PARTY_NOTICES.txt"), "Controlled acceptance bundle.\n"); // a plugin bundle carries its notices
+    if (options.notices !== false) writeFileSync(join(bundle, "THIRD_PARTY_NOTICES.txt"), "Controlled acceptance bundle.\n"); // a plugin bundle carries its notices
+    if (options.defaults) {mkdirSync(join(bundle, "config-defaults")); writeFileSync(join(bundle, "config-defaults/settings.json"), JSON.stringify(options.defaults));}
     return this.pack(bundle);
   }
   managerPackage(): string {
