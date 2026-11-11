@@ -613,6 +613,62 @@ func TestA1OwnerPathProtectOffThenSelfUpdate(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(s.project, ".teamup", "project.json")); !strings.Contains(string(raw), `"protected": true`) && !strings.Contains(string(raw), `"protected":true`) {
 		t.Fatalf("fixture precondition: the project is protected:\n%s", raw)
 	}
+	// The owner's existing data: a running room with its member and messages (Alice's A-1 oracle).
+	s.must(s.project, "server", "up", "-d")
+	counts := func() (members, messages int) {
+		var m struct {
+			Members []struct {
+				ID string `json:"id"`
+			} `json:"members"`
+		}
+		if err := json.Unmarshal([]byte(s.must(s.project, "chat", "members", "--json")), &m); err != nil {
+			t.Fatalf("chat members --json: %v", err)
+		}
+		var c struct {
+			Channels []struct {
+				ID string `json:"id"`
+			} `json:"channels"`
+		}
+		if err := json.Unmarshal([]byte(s.must(s.project, "chat", "channels", "--json")), &c); err != nil || len(c.Channels) == 0 {
+			t.Fatalf("chat channels --json: %v", err)
+		}
+		var h struct {
+			Messages []struct {
+				ID string `json:"id"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal([]byte(s.must(s.project, "chat", "history", "--channel", c.Channels[0].ID, "--json")), &h); err != nil {
+			t.Fatalf("chat history --json: %v", err)
+		}
+		return len(m.Members), len(h.Messages)
+	}
+	var channel, owner string
+	{
+		var c struct {
+			Channels []struct {
+				ID string `json:"id"`
+			} `json:"channels"`
+		}
+		_ = json.Unmarshal([]byte(s.must(s.project, "chat", "channels", "--json")), &c)
+		var m struct {
+			Members []struct {
+				ID string `json:"id"`
+			} `json:"members"`
+		}
+		_ = json.Unmarshal([]byte(s.must(s.project, "chat", "members", "--json")), &m)
+		if len(c.Channels) == 0 || len(m.Members) == 0 {
+			t.Fatal("fixture precondition: the room has a channel and a member")
+		}
+		channel, owner = c.Channels[0].ID, m.Members[0].ID
+	}
+	for _, text := range []string{"np before 1", "np before 2", "np before 3"} {
+		s.must(s.project, "chat", "send", "--channel", channel, "--to", owner, "--text", text, "--priority", "normal", "--json")
+	}
+	membersBefore, messagesBefore := counts()
+	if messagesBefore != 3 || membersBefore < 1 {
+		t.Fatalf("fixture precondition: the room holds its member and three messages, got %d members and %d messages", membersBefore, messagesBefore)
+	}
+	s.must(s.project, "server", "down")
 	// The arm without the hand step: a byte copy of the protected project.
 	unhanded := filepath.Join(s.root, "unhanded project")
 	if out, err := exec.Command("cp", "-a", s.project, unhanded).CombinedOutput(); err != nil {
@@ -632,6 +688,9 @@ func TestA1OwnerPathProtectOffThenSelfUpdate(t *testing.T) {
 	s.must(s.project, "server", "up", "-d")
 	if out, errOut, code := s.run(s.project, "server", "status"); code != 0 {
 		t.Fatalf("the room is up after the upgrade: exit %d\n%s%s", code, out, errOut)
+	}
+	if members, messages := counts(); members != membersBefore || messages != messagesBefore {
+		t.Errorf("the owner's data after the upgrade: %d members and %d messages, want %d and %d", members, messages, membersBefore, messagesBefore)
 	}
 	s.must(s.project, "server", "down")
 	// Without the hand step every command refuses on the unknown field.
