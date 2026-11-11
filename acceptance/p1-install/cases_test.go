@@ -476,7 +476,7 @@ func TestC13PrebuiltOrigin(t *testing.T) {
 	if source["kind"] != "file" || source["commit"] != nil || source["dirty"] != nil {
 		t.Fatalf("prebuilt core source = %v; want kind file with null commit and dirty", source)
 	}
-	if version := s.must(s.project, "version"); !strings.Contains(version, "(origin unknown)") {
+	if version := s.must(s.project, "version"); !strings.Contains(version, "(file, origin unknown)") {
 		t.Fatalf("version does not say the origin is unknown:\n%s", version)
 	}
 	// N-3: a prebuilt build installs in every project, its unknown origin only recorded.
