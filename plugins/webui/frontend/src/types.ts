@@ -219,6 +219,7 @@ export interface Message {
   reactions?: ReactionSummaryPage;
   /** Present only in search results. */
   search_excerpt?: SearchExcerpt;
+  search_files?: Array<{attachment_id: string; ranges: Array<[number, number]>}>;
   /** The message's structured questions for one answerer, or null. */
   question_batch?: QuestionBatch | null;
   mentions?: Mention[];

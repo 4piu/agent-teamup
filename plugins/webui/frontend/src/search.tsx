@@ -1,5 +1,6 @@
 import {messageSenderName} from "./composition";
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
+import {Icon} from "./icons";
 import {Avatar} from "./avatar";
 import {ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
@@ -158,8 +159,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
         const excerpt=message.search_excerpt?.text??message.content.text;
         return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
           meta={<><TruncatedText text={`# ${channelName(message.channel_id)}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
-          time={<Time value={message.created_at}/>} unread={unreadFor(message,room.snapshot?.caller.member_id)} summary={excerpt} onActivate={()=>void activate()}
-          body={message.mentions?.length?<MentionSearchExcerpt interactive={false} message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt excerpt={message.search_excerpt} format={message.content.format}/>} footer={[message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ")||undefined}/>;})}
+          time={<Time value={message.created_at}/>} unread={unreadFor(message,room.snapshot?.caller.member_id)} summary={message.content.text ? excerpt : message.attachments?.find(file => file.id === message.search_files?.[0]?.attachment_id)?.file_name ?? ""} onActivate={()=>void activate()}
+          body={<SearchResultBody message={message} excerpt={message.mentions?.length?<MentionSearchExcerpt interactive={false} message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt excerpt={message.search_excerpt} format={message.content.format}/>}/>} footer={[message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ")||undefined}/>;})}
     </ol>}
     {error && <Alert tone="error" title={results&&!stale?"Couldn’t load more results.":"Couldn’t search messages."} detail={error} action={{label:"Retry",onClick:()=>void run(Boolean(results?.hasMore&&!stale))}} />}
     {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
@@ -184,4 +185,15 @@ export function Excerpt({excerpt, format}: {excerpt?: SearchExcerpt; format?: st
   }
   if (at < points.length) parts.push(points.slice(at).join(""));
   return <span className="search-excerpt">{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
+}
+
+/** Search names remain literal text; ranges use the same code-point marking as excerpts. */
+export function SearchResultBody({message, excerpt}: {message: Message; excerpt?: React.ReactNode}) {
+  const files = (message.search_files ?? []).flatMap(match => {
+    const file = message.attachments?.find(file => file.id === match.attachment_id);
+    return file ? [{name: file.file_name, ranges: match.ranges, id: file.id}] : [];
+  });
+  return <>{message.content.text && excerpt}{files.length > 0 && <span className="search-files" title={files.map(file => file.name).join(", ")}>
+    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` and ${files.length - 3} more`}
+  </span>}</>;
 }
