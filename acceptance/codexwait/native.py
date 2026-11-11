@@ -129,11 +129,16 @@ def launch(resume=False):
             key('Escape')
         elif 'Hooks need review' in text:
             dialogs.append(text)
-            key('Down'); key('Enter')  # actual Trust all and continue choice
+            key('2'); time.sleep(.2); key('Enter')  # actual Trust all and continue choice
+            time.sleep(.5)
         elif 'trust this' in text.lower() or 'trust the contents' in text.lower():
             key('Enter')
         elif 'OpenAI Codex' in text and ('›' in text or '100% left' in text):
-            time.sleep(1)
+            # Codex draws its composer before asynchronously opening hook trust.
+            # Re-read after settling; typing now would select Review hooks.
+            time.sleep(2)
+            if 'Hooks need review' in pane():
+                continue
             (LOG/('resume-start.txt' if resume else 'base-start.txt')).write_text(pane())
             REPORT['resume_trust_dialogs' if resume else 'base_trust_dialogs'] = dialogs
             return
