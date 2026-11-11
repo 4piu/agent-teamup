@@ -19,7 +19,7 @@ const originalClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototyp
 beforeEach(() => {
   (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
   keeperFrames.length = dialogFrames.length = 0;
-  document.body.innerHTML = `<main><section id="pane" style="overflow-y:auto"><button id="before">Before</button><button id="named">Named return</button><button id="opener">Actions</button><button id="after">After</button></section></main><div id="host"></div>`;
+  document.body.innerHTML = `<main><section id="pane" style="overflow-y:auto"><button id="before">Before</button><button id="named">Named return</button><button id="opener">Actions</button><button id="after">After</button></section><button id="unrelated">Outside the pane</button></main><div id="host"></div>`;
   // jsdom has no top layer. Model native opening and closing focus, leaving
   // the keeper and the Dialog's own cleanup responsible for the return.
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {configurable: true, value: function (this: HTMLDialogElement) {
@@ -57,8 +57,9 @@ describe.each(["keeper first", "dialog first"])("U-1: %s", (order) => {
   };
 
   const open = async (returnTo?: HTMLElement) => {
+    const returnRef: {current: HTMLElement | null} | undefined = returnTo ? {current: returnTo} : undefined;
     element("opener").focus();
-    await act(async () => root.render(<Dialog title="Pause" onClose={() => {}} actions="none" returnTo={returnTo ? {current: returnTo} : undefined}>
+    await act(async () => root.render(<Dialog title="Pause" onClose={() => {}} actions="none" returnTo={returnRef}>
       <button id="confirm">Pause</button>
     </Dialog>));
     const confirm = element("confirm") as HTMLButtonElement;
@@ -68,6 +69,7 @@ describe.each(["keeper first", "dialog first"])("U-1: %s", (order) => {
     // the keeper must lend focus to the dialog in either case.
     await mutations(); drain(keeperFrames); await mutations();
     expect(document.activeElement).toBe(document.querySelector("dialog"));
+    return returnRef;
   };
 
   const close = async () => {
@@ -93,6 +95,13 @@ describe.each(["keeper first", "dialog first"])("U-1: %s", (order) => {
     expect(document.activeElement).toBe(element("after"));
   });
 
+  it("keeps the named target's place when its React ref is cleared on removal", async () => {
+    const ref = await open(element("named"));
+    element("named").remove(); ref!.current = null;
+    await close();
+    expect(document.activeElement).toBe(element("opener"));
+  });
+
   it("lends to the disabled opener's region, then returns when enabled", async () => {
     await open();
     (element("opener") as HTMLButtonElement).disabled = true;
@@ -101,6 +110,23 @@ describe.each(["keeper first", "dialog first"])("U-1: %s", (order) => {
     (element("opener") as HTMLButtonElement).disabled = false;
     await mutations(); drain(keeperFrames);
     expect(document.activeElement).toBe(element("opener"));
+  });
+
+  it("lends to the inert target's region, then returns when available", async () => {
+    await open(element("named"));
+    element("named").setAttribute("inert", "");
+    await close();
+    expect(document.activeElement).toBe(element("pane"));
+    element("named").removeAttribute("inert");
+    await mutations(); drain(keeperFrames);
+    expect(document.activeElement).toBe(element("named"));
+  });
+
+  it("uses the target region's place when that whole region is removed", async () => {
+    await open();
+    element("pane").remove();
+    await close();
+    expect(document.activeElement).toBe(element("unrelated"));
   });
 
   it("keeps P-9 for a removed control without a dialog", async () => {
