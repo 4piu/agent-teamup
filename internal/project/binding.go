@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 
 	"github.com/4piu/agent-teamup/internal/identity"
 )
@@ -22,7 +21,6 @@ const (
 type Binding struct {
 	FormatVersion int    `json:"format_version"`
 	ProjectID     string `json:"project_id"`
-	Protected     bool   `json:"protected,omitempty"`
 }
 
 // DecodeBinding decodes exactly one strict v1 binding object.
@@ -48,7 +46,7 @@ func DecodeBinding(reader io.Reader) (Binding, error) {
 	}
 
 	var binding Binding
-	seen := make(map[string]struct{}, 3)
+	seen := make(map[string]struct{}, 2)
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
@@ -71,10 +69,6 @@ func DecodeBinding(reader io.Reader) (Binding, error) {
 		case "project_id":
 			if err := decoder.Decode(&binding.ProjectID); err != nil {
 				return Binding{}, fmt.Errorf("decode project_id: %w", err)
-			}
-		case "protected":
-			if err := decoder.Decode(&binding.Protected); err != nil {
-				return Binding{}, fmt.Errorf("decode protected: %w", err)
 			}
 		default:
 			return Binding{}, fmt.Errorf("unknown field %q", name)
@@ -109,42 +103,6 @@ func DecodeBinding(reader io.Reader) (Binding, error) {
 		return Binding{}, fmt.Errorf("project_id: %w", err)
 	}
 	return binding, nil
-}
-
-// SetProtected atomically changes only the optional protection bit.
-func SetProtected(path string, protected bool) error {
-	binding, err := ReadBinding(path)
-	if err != nil {
-		return err
-	}
-	binding.Protected = protected
-	data, err := encodeBinding(binding)
-	if err != nil {
-		return err
-	}
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".project-")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
 }
 
 // ReadBinding reads a strict binding from a regular, non-symlink file.

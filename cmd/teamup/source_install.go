@@ -139,33 +139,10 @@ func pathContains(dir string) bool {
 	return false
 }
 
-func runProtect(args []string) error {
-	if len(args) > 1 {
-		return usageError("usage: teamup protect [on|off]")
-	}
-	selected, err := currentProject()
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(selected.Root, ".teamup", "project.json")
-	if len(args) == 0 {
-		if selected.Binding.Protected {
-			fmt.Fprintln(os.Stdout, "protected")
-		} else {
-			fmt.Fprintln(os.Stdout, "not protected")
-		}
-		return nil
-	}
-	if args[0] != "on" && args[0] != "off" {
-		return usageError("usage: teamup protect [on|off]")
-	}
-	return project.SetProtected(path, args[0] == "on")
-}
-
 type fromOptions struct {
-	source        string
-	core, confirm bool
-	plugins       []string
+	source  string
+	core    bool
+	plugins []string
 }
 
 func parseFrom(args []string) (fromOptions, bool, error) {
@@ -185,7 +162,7 @@ func parseFrom(args []string) (fromOptions, bool, error) {
 		switch args[i] {
 		case "--from":
 			if found || i+1 == len(args) {
-				return o, true, usageError("usage: teamup install --from <dir> [--core] [--plugin <name>] [--confirm-protected]")
+				return o, true, usageError("usage: teamup install --from <dir> [--core] [--plugin <name>]")
 			}
 			found = true
 			i++
@@ -198,28 +175,20 @@ func parseFrom(args []string) (fromOptions, bool, error) {
 			}
 			i++
 			o.plugins = append(o.plugins, args[i])
-		case "--confirm-protected":
-			o.confirm = true
 		default:
-			return o, found, usageError("usage: teamup install --from <dir> [--core] [--plugin <name>] [--confirm-protected]")
+			return o, found, usageError("usage: teamup install --from <dir> [--core] [--plugin <name>]")
 		}
 	}
 	return o, found, nil
 }
 
 func installFrom(selected project.Project, o fromOptions) error {
-	if selected.Binding.Protected && !o.confirm {
-		return errors.New("This project is protected. Add --confirm-protected to install into it.")
-	}
 	if err := requireTool("go"); err != nil {
 		return err
 	}
 	source, err := inspectSource(o.source)
 	if err != nil {
 		return err
-	}
-	if selected.Binding.Protected && source.dirty {
-		return errors.New("This build has uncommitted changes. Commit them first; a protected project only takes committed builds.")
 	}
 	plugins := append([]string(nil), o.plugins...)
 	if !o.core && len(plugins) == 0 {

@@ -130,7 +130,7 @@ func (p *PluginPackages) locks() (func(), *apiError) {
 	return func() { lifecycle.Release(); acquisition.Release() }, nil
 }
 func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
-	policy, err := project.ReadLocalPolicy(p.root)
+	_, err := project.ReadLocalPolicy(p.root)
 	if err != nil {
 		e := mapError(err)
 		return nil, &e
@@ -145,36 +145,16 @@ func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
 			p.catalogAt = time.Time{}
 		}
 	}
-	return struct {
-		packageacquire.PluginCatalog
-		Accepts bool `json:"accepts_releases"`
-	}{p.catalog, !policy.Protected}, nil
+	return p.catalog, nil
 }
 
 func (p *PluginPackages) install(ctx context.Context, actor session.Session, body installPluginReleaseRequest) (any, *apiError) {
-	policy, err := project.ReadLocalPolicy(p.root)
-	if err != nil {
-		e := mapError(err)
-		return nil, &e
-	}
-	if policy.Protected {
-		return nil, packageFailure(409, "project_protected", "This project takes plugin updates only from the command line.")
-	}
 	releaseLocks, failure := p.locks()
 	if failure != nil {
 		return nil, failure
 	}
 	defer releaseLocks()
-	// Protection may have changed between the first read and lock admission.
-	policy, err = project.ReadLocalPolicy(p.root)
-	if err != nil {
-		e := mapError(err)
-		return nil, &e
-	}
-	if policy.Protected {
-		return nil, packageFailure(409, "project_protected", "This project takes plugin updates only from the command line.")
-	}
-	_, err = p.registry.Get(ctx, body.PluginID)
+	_, err := p.registry.Get(ctx, body.PluginID)
 	installed := err == nil
 	if err != nil && !errors.Is(err, plugins.ErrRegistrationNotFound) {
 		e := mapPluginError(err)

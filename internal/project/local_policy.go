@@ -2,10 +2,9 @@ package project
 
 import "path/filepath"
 
-// LocalPolicy is the project identity and installation policy needed by the room.
+// LocalPolicy is the project identity needed by the room.
 type LocalPolicy struct {
 	ProjectID string
-	Protected bool
 }
 
 // ReadLocalPolicy reads the exact project's current policy using the strict
@@ -15,5 +14,5 @@ func ReadLocalPolicy(root string) (LocalPolicy, error) {
 	if err != nil {
 		return LocalPolicy{}, err
 	}
-	return LocalPolicy{ProjectID: document.ProjectID, Protected: document.Protected}, nil
+	return LocalPolicy{ProjectID: document.ProjectID}, nil
 }

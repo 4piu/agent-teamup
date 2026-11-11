@@ -50,8 +50,6 @@ func run(args []string) error {
 		return runInit(args[1:])
 	case "install":
 		return runInstall(args[1:])
-	case "protect":
-		return runProtect(args[1:])
 	case "destroy":
 		return runDestroy(args[1:])
 	case "enable", "disable":

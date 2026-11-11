@@ -36,7 +36,6 @@ Manager commands:
   init       Create the project binding only.
   install    Install and pin a project core or plugin.
   self-update Build and atomically replace the user-scope entry.
-  protect    Show or change project install protection.
   enable     Enable a selected service or connector plugin.
   disable    Disable a selected service or connector plugin.
   configure  Guide first-party plugin settings in this project.
@@ -65,7 +64,7 @@ func runHelp(args []string) error {
 		page = "Usage: teamup init [path]\n\nCreate or reuse a project binding. No core is installed or server started.\n"
 	case "install":
 		page = `Usage:
-  teamup install --from <dir> [--core] [--plugin <name>] [--confirm-protected]
+  teamup install --from <dir> [--core] [--plugin <name>]
   teamup install core@latest
   teamup install core@VERSION
   teamup install webui@VERSION
@@ -81,8 +80,6 @@ selection only; existing enablement and running services are unchanged.
 `
 	case "self-update":
 		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install ~/.local/bin/teamup.\n"
-	case "protect":
-		page = "Usage: teamup protect [on|off]\n\nShow or change this project's install protection.\n"
 	case "destroy":
 		page = "Usage: teamup destroy [--dry-run|--yes]\n\nPreview and remove project-owned state after confirmation. Native harness conversations are preserved.\n"
 	case "version":
@@ -221,10 +218,10 @@ func runInstall(args []string) error {
 		}
 		return installFrom(selected, from)
 	}
-	confirm := false
-	if len(args) > 0 && args[len(args)-1] == "--confirm-protected" {
-		confirm = true
-		args = args[:len(args)-1]
+	for _, arg := range args {
+		if arg == "--confirm-protected" {
+			return usageError("usage: teamup install SOURCE [--sha256 DIGEST]")
+		}
 	}
 	if len(args) != 1 && !(len(args) == 3 && args[1] == "--sha256") {
 		return usageError("usage: teamup install SOURCE [--sha256 DIGEST]")
@@ -232,12 +229,6 @@ func runInstall(args []string) error {
 	selected, err := currentProject()
 	if err != nil {
 		return fmt.Errorf("install requires an initialized project: %w", err)
-	}
-	if selected.Binding.Protected && !confirm {
-		return errors.New("This project is protected. Add --confirm-protected to install into it.")
-	}
-	if selected.Binding.Protected {
-		return errors.New("This build's origin is unknown. A protected project only takes builds made with --from.")
 	}
 	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
 	if err != nil {

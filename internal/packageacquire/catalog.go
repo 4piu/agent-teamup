@@ -10,8 +10,7 @@ import (
 	"time"
 )
 
-// PluginCatalog is the bounded first-party release inventory. Protection is
-// project-local and is added by the room, independently of cached source data.
+// PluginCatalog is the bounded first-party release inventory.
 type PluginCatalog struct {
 	State   string           `json:"releases_state"`
 	Plugins []PluginReleases `json:"plugins"`

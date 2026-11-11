@@ -14,11 +14,12 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 func TestParseInstallFromSelectors(t *testing.T) {
-	got, ok, err := parseFrom([]string{"--from", "/checkout", "--core", "--plugin", "webui", "--confirm-protected"})
-	if err != nil || !ok || got.source != "/checkout" || !got.core || !got.confirm || len(got.plugins) != 1 || got.plugins[0] != "webui" {
+	got, ok, err := parseFrom([]string{"--from", "/checkout", "--core", "--plugin", "webui"})
+	if err != nil || !ok || got.source != "/checkout" || !got.core || len(got.plugins) != 1 || got.plugins[0] != "webui" {
 		t.Fatalf("parseFrom = %#v, %v, %v", got, ok, err)
 	}
 	if _, ok, err := parseFrom([]string{"/tmp/core"}); err != nil || ok {
@@ -81,6 +82,29 @@ func TestInstallTransactionFaultBoundariesRestoreWholeProject(t *testing.T) {
 				t.Fatalf("project changed across %s\nbefore=%v\nafter=%v", point, before, after)
 			}
 		})
+	}
+	// A dirty checkout still installs and records and prints its source identity.
+	output, err := os.CreateTemp(t.TempDir(), "install-output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stdout
+	os.Stdout = output
+	installErr := installFrom(selected, fromOptions{source: source, core: true})
+	os.Stdout = original
+	if err := output.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if installErr != nil {
+		t.Fatal(installErr)
+	}
+	text, err := os.ReadFile(output.Name())
+	if err != nil || !strings.Contains(string(text), " (uncommitted changes).") {
+		t.Fatalf("dirty output: %s, %v", text, err)
+	}
+	doc, err := toolchain.Read(root)
+	if err != nil || doc.Core.Origin.Dirty == nil || !*doc.Core.Origin.Dirty {
+		t.Fatalf("dirty source: %+v, %v", doc.Core.Origin, err)
 	}
 }
 
@@ -334,5 +358,32 @@ func TestClaimRunFolderSweepsOnlyUnlockedFolders(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNoProtectFlag(t *testing.T) {
+	for _, args := range [][]string{{"--from", "/checkout", "--confirm-protected"}, {"/tmp/core", "--confirm-protected"}, {"--confirm-protected"}, {"/tmp/core", "--sha256", "--confirm-protected"}} {
+		err := runInstall(args)
+		want := "usage: teamup install SOURCE [--sha256 DIGEST]"
+		if args[0] == "--from" {
+			want = "usage: teamup install --from <dir> [--core] [--plugin <name>]"
+		}
+		if err == nil || err.Error() != want {
+			t.Errorf("%v: %v, want %s", args, err, want)
+		}
+	}
+	if strings.Contains(commandIndex, "protect") {
+		t.Error("help still offers protect")
+	}
+}
+
+func TestNoProtectCommandUsesUnknownDispatch(t *testing.T) {
+	t.Chdir(t.TempDir())
+	want := run([]string{"unknown-command"})
+	for _, args := range [][]string{{"protect"}, {"protect", "on"}} {
+		got := run(args)
+		if got == nil || want == nil || got.Error() != want.Error() {
+			t.Errorf("%v: %v, want %v", args, got, want)
+		}
 	}
 }

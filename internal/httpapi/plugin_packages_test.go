@@ -245,19 +245,13 @@ func TestPluginPackageInstallFailuresSelectNothing(t *testing.T) {
 		})
 	}
 }
-func TestPluginPackageProtectionAndLocks(t *testing.T) {
+func TestPluginPackageLocks(t *testing.T) {
 	p, _ := packageProject(t)
 	count := releaseSource(t, p, "teamup.webui", nil, false, false)
-	path := filepath.Join(p.root, ".teamup", "project.json")
-	if err := project.SetProtected(path, true); err != nil {
+	policy, err := project.ReadLocalPolicy(p.root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, failure := p.install(context.Background(), session.Session{}, installBody("teamup.webui"))
-	if failure == nil || failure.Code != "project_protected" || count.Load() != 0 {
-		t.Fatalf("protected %+v requests=%d", failure, count.Load())
-	}
-	project.SetProtected(path, false)
-	policy, _ := project.ReadLocalPolicy(p.root)
 	paths, e := localruntime.ResolvePaths(p.root, policy.ProjectID)
 	if e != nil {
 		t.Fatal(e)
@@ -268,7 +262,7 @@ func TestPluginPackageProtectionAndLocks(t *testing.T) {
 			t.Fatal(e)
 		}
 		start := time.Now()
-		_, failure = p.install(context.Background(), session.Session{}, installBody("teamup.webui"))
+		_, failure := p.install(context.Background(), session.Session{}, installBody("teamup.webui"))
 		lock.Release()
 		if failure == nil || failure.Code != "plugin_operation_running" || time.Since(start) > time.Second || count.Load() != 0 {
 			t.Fatalf("lock %+v", failure)
@@ -288,10 +282,10 @@ func TestPluginPackageProtectionAndLocks(t *testing.T) {
 }
 func TestPluginPackageRemovePreservesSettings(t *testing.T) {
 	for _, tc := range []struct {
-		name                         string
-		on, fail, missing, protected bool
+		name              string
+		on, fail, missing bool
 	}{
-		{name: "on", on: true}, {name: "off"}, {name: "stop failure", on: true, fail: true}, {name: "missing", missing: true}, {name: "protected", protected: true},
+		{name: "on", on: true}, {name: "off"}, {name: "stop failure", on: true, fail: true}, {name: "missing", missing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, a := packageProject(t)
@@ -304,9 +298,7 @@ func TestPluginPackageRemovePreservesSettings(t *testing.T) {
 			path := filepath.Join(p.root, ".teamup", "config", "plugins", id+".json")
 			os.MkdirAll(filepath.Dir(path), 0700)
 			os.WriteFile(path, []byte("settings kept"), 0600)
-			if tc.protected {
-				project.SetProtected(filepath.Join(p.root, ".teamup", "project.json"), true)
-			}
+
 			_, failure := p.remove(context.Background(), session.Session{}, id)
 			doc, _ := toolchain.Read(p.root)
 			_, selected := doc.Plugins[id]
@@ -438,7 +430,6 @@ func TestPluginpageWireConformance(t *testing.T) {
 		{"install", http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"1.2.3","idempotency_key":"c1"}`, 200},
 		{"remove", http.MethodPost, "/v1/plugins/teamup.webui:remove", `{"idempotency_key":"c1"}`, 200},
 		{"invalid", http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"1.2.3","idempotency_key":"c1","extra":true}`, 400},
-		{"protected", http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"1.2.3","idempotency_key":"c1"}`, 409},
 		{"missing release", http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"9.9.9","idempotency_key":"c1"}`, 404},
 		{"checksum", http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"1.2.3","idempotency_key":"c1"}`, 502},
 		{"download", http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"1.2.3","idempotency_key":"c1"}`, 502},
@@ -469,11 +460,6 @@ func TestPluginpageWireConformance(t *testing.T) {
 				defer source.Close()
 				p.apiBase = source.URL
 				p.client = source.Client()
-			}
-			if tc.name == "protected" {
-				if err := project.SetProtected(filepath.Join(p.root, ".teamup", "project.json"), true); err != nil {
-					t.Fatal(err)
-				}
 			}
 			if tc.name == "remove" || tc.name == "stop failed" {
 				installPrior(t, p, id, "client")
@@ -644,5 +630,25 @@ func TestPluginPackageConcurrentReleaseCache(t *testing.T) {
 	wg.Wait()
 	if count.Load() != 1 {
 		t.Fatalf("source requests %d, want cached one", count.Load())
+	}
+}
+
+func TestNoProtectReleaseShape(t *testing.T) {
+	p, _ := packageProject(t)
+	releaseSource(t, p, "teamup.webui", nil, false, false)
+	value, failure := p.releases(context.Background())
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 2 || fields["releases_state"] == nil || fields["plugins"] == nil {
+		t.Fatalf("release fields: %s", data)
 	}
 }
