@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/cli"
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -37,6 +38,9 @@ func runTUI() error {
 		return fmt.Errorf("resolve Teamup manager executable: %w", err)
 	}
 	model := newTUIModel(executable)
+	if model.status.RootRefusal != nil {
+		return model.status.RootRefusal
+	}
 	final, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	if finished, ok := final.(*tuiModel); ok && finished.destroyed {
 		_, _ = fmt.Fprintln(os.Stdout, "Teamup project destroyed.")
@@ -45,6 +49,7 @@ func runTUI() error {
 }
 
 type tuiStatus struct {
+	RootRefusal                                          error
 	ProjectPath, Core, Server, WebUI, Harnesses, Workers string
 	Initialized                                          bool
 }
@@ -60,6 +65,9 @@ func inspectTUIStatus(cwd string, executable ...string) tuiStatus {
 		s.Core = doc.Core.Version
 		if runtimeStatus, err := runtimecore.Probe(context.Background(), selected.Root); err == nil && runtimeStatus.Reachable {
 			s.Server = "running"
+		} else if localruntime.IsRootRefusal(err) {
+			s.RootRefusal = err
+			return s
 		} else if errors.Is(err, runtimecore.ErrNotRunning) {
 			s.Server = "stopped"
 		}
@@ -969,6 +977,9 @@ func (m *tuiModel) chooseHome(a tuiAction) {
 	}
 }
 func (m *tuiModel) View() string {
+	if m.status.RootRefusal != nil {
+		return m.status.RootRefusal.Error() + "\n"
+	}
 	var b strings.Builder
 	b.WriteString("Teamup\n\n")
 	fmt.Fprintf(&b, "Project: %s (%s)\nCore: %s · Server: %s · Web UI: %s\nHarnesses: %s · Workers: %s\n\n", m.status.ProjectPath, map[bool]string{true: "initialised", false: "not initialised"}[m.status.Initialized], m.status.Core, m.status.Server, m.status.WebUI, m.status.Harnesses, m.status.Workers)
