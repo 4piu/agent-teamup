@@ -5,6 +5,9 @@ import {fileURLToPath} from "node:url";
 import {W6RealRoom} from "./w6-real-fixture";
 import {settings, entry, draft, changed, failure, pairW1W2FromTerminal, refreshSettingsFromTabActivation} from "./w1w2-helpers";
 
+// Real window activation requires headed Chromium; headless tabs keep focus.
+test.use({headless: false});
+
 type Entry = {key: string; saved: any; running: any; default: any; meaning: string};
 type Config = {revision: string; entries: Entry[]; problems: string[]};
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");

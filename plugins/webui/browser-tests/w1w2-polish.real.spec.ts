@@ -4,6 +4,8 @@ import {fileURLToPath} from "node:url";
 import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import {W6RealRoom} from "./w6-real-fixture";
 import {settings,entry,draft,changed,profile,pairW1W2FromTerminal,refreshSettingsFromTabActivation} from "./w1w2-helpers";
+// Real window activation requires headed Chromium; headless tabs keep focus.
+test.use({headless:false});
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 let room:W6RealRoom,operator="",humanLease="";
 test.beforeEach(async({},info)=>{

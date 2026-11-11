@@ -5,6 +5,9 @@ import {fileURLToPath} from "node:url";
 import {W6RealRoom} from "./w6-real-fixture";
 import {pairW1W2FromTerminal, settings, refreshSettingsFromTabActivation} from "./w1w2-helpers";
 
+// Real window activation requires headed Chromium; headless tabs keep focus.
+test.use({headless: false});
+
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 let room: W6RealRoom | undefined;
 test.afterEach(async () => { if (room) await room.cleanup(); room = undefined; });

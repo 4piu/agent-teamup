@@ -146,6 +146,9 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
     const args = [playwright, 'test', '--config', step.config, ...extra, ...(step.filters ?? []), '--pass-with-no-tests', `--shard=${shard.index}/${count}`, '--reporter', `${script},blob`];
     const env = {...baseEnv, TEAMUP_BROWSER_OUTPUT_DIR: output, PLAYWRIGHT_BLOB_OUTPUT_FILE: join(blobs, `shard-${shard.index}-${step.name}.zip`)};
     let command = process.execPath, commandArgs = args, container;
+    // Native focus cases opt into headed Chromium. A display per shard keeps
+    // their real windows independent of the other shards' focus.
+    if (step.name === 'browser') {command = 'xvfb-run'; commandArgs = ['-a', process.execPath, ...args];}
     shard.child = spawn(command, commandArgs, {cwd: plugin, env, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
     const prefix = chunk => process.stdout.write(`[shard ${shard.index}/${step.name}] ${chunk}`);
     shard.child.stdout.on('data', prefix); shard.child.stderr.on('data', prefix);
