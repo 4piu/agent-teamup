@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+import {act} from "react";
+import {createRoot} from "react-dom/client";
+import {afterEach, describe, expect, it} from "vitest";
+import {PluginList, pluginName} from "./runtime-ui";
+import type {RuntimeView} from "./runtime";
+import type {PluginStatus} from "./types";
+import type {RoomController} from "./state";
+
+(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+const plugin = (id: string, patch: Partial<PluginStatus> = {}) => ({plugin_id: id, enabled: true, component_kind: "service", runtime_state: "running", restart_needed: false, ...patch}) as PluginStatus;
+const long = "L".repeat(256);
+const plugins = [
+  plugin("teamup.session-manager"),
+  plugin("p2.fixture", {display_name: "Fixture service"}),
+  plugin("p3.blank", {display_name: "   "}),
+  plugin("p4.missing"),
+  plugin("p5.same", {display_name: "Twin"}),
+  plugin("p6.same", {display_name: "Twin"}),
+  plugin("p7.long", {display_name: long}),
+];
+// jsdom has no native modal dialog; the title is what is under test.
+HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+let host: HTMLElement | undefined;
+function render() {
+  host = document.createElement("div");
+  document.body.append(host);
+  const runtime = {open: true, loading: false, loaded: true, plugins, pluginPending: {}, releases: {releases_state: "none", plugins: []}} as unknown as RuntimeView;
+  act(() => createRoot(host!).render(<PluginList runtime={runtime} controller={{runtime: {}, current: () => ({})} as unknown as RoomController} membersAvailable={false}/>));
+  return host;
+}
+afterEach(() => { host?.remove(); host = undefined; });
+const rows = (h: HTMLElement) => Object.fromEntries([...h.querySelectorAll("li.plugin-row")].map(li => [li.querySelector("strong")!.textContent!, li.querySelector("div")!.textContent!]));
+describe("PLUGINNAME U-1", () => {
+  it("PN-1 names", () => {
+    expect(pluginName(plugins[0])).toBe("Managed agents");
+    expect(pluginName(plugins[1])).toBe("Fixture service");
+    expect(pluginName(plugins[2])).toBe("p3.blank");
+    expect(pluginName(plugins[3])).toBe("p4.missing");
+  });
+  it("PN-2 rows", () => {
+    const h = render();
+    const r = [...h.querySelectorAll("li.plugin-row")].map(li => li.querySelector("div")!);
+    const text = r.map(d => d.textContent);
+    expect(text[0]).toBe("Managed agents Runs managed agents.");
+    expect(text[1]).toBe("Fixture service p2.fixture");
+    expect(r[1].querySelector(".hint")!.textContent).toBe(" p2.fixture");
+    expect(text[2]).toBe("p3.blank");
+    expect(text[3]).toBe("p4.missing");
+    expect(r[3].querySelector(".hint")).toBeNull();
+    expect(text[4]).toBe("Twin p5.same");
+    expect(text[5]).toBe("Twin p6.same");
+    expect(r[6].querySelector("strong")!.textContent).toBe(long);
+    expect(rows(h)["Fixture service"]).toBeDefined();
+  });
+  it("PN-3 dialog titles", () => {
+    const h = render();
+    const row = h.querySelectorAll("li.plugin-row")[1];
+    const click = (label: string) => act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === label)!.click(); });
+    click("Turn off");
+    expect(document.body.textContent).toContain("Turn off Fixture service?");
+    act(() => { [...document.querySelectorAll("button")].find(b => b.textContent === "Cancel")?.click(); });
+    click("Remove");
+    expect(document.body.textContent).toContain("Remove Fixture service?");
+  });
+});

@@ -442,6 +442,7 @@ button.danger:disabled { opacity: .6; }
 .plugin-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
 .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-2_5) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .plugin-row > .hint, .plugin-row > .plugin-actions { grid-column: 1 / -1; }
+.plugin-row > div { overflow-wrap: anywhere; }
 .plugin-state { font-size: var(--text-xs); color: var(--muted-foreground); }
 .plugin-state[data-on="true"] { color: var(--primary-ink); font-weight: 650; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: var(--space-1_5); }

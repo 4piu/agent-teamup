@@ -144,6 +144,7 @@ export interface ManagedAdapter { adapter_id: string; adapter_version: string; s
 export interface PluginStatus {
   state: string;
   plugin_id: string;
+  display_name?: string;
   component_kind?: "service" | "connector" | "client";
   service_id?: string;
   manifest_path?: string;

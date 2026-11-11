@@ -101,6 +101,11 @@ const pluginNames: Record<string, [string, string]> = {
   "teamup.webui": ["Web UI", "This page."]
 };
 
+/** PN-1: Teamup's own plugins by their plain names, any other by its package's display name, else its ID. */
+export function pluginName(plugin: Pick<PluginStatus, "plugin_id" | "display_name">): string {
+  return pluginNames[plugin.plugin_id]?.[0] ?? (plugin.display_name?.trim() || plugin.plugin_id);
+}
+
 /**
  * Plugins in plain words: what each does, whether it is on and running,
  * and the actions that apply. Versions, manifests and services are in
@@ -127,14 +132,15 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
   const releaseRead = runtime.releases;
   const available = releaseRead?.releases_state === "available";
   const allBusy = busy || Object.keys(runtime.pluginPending).length > 0;
-  const confirmName = confirm && (pluginNames[confirm.plugin.plugin_id]?.[0] ?? confirm.plugin.plugin_id);
+  const confirmName = confirm && pluginName(confirm.plugin);
   return <section aria-labelledby="plugin-list-heading"><h3 id="plugin-list-heading">Plugins</h3>
     {runtime.releasesLoading ? <p role="status">Checking for Teamup releases…</p>
       : releaseRead?.releases_state === "none" ? <p role="status">No Teamup releases are available yet.</p>
       : releaseRead?.releases_state === "unreachable" ? <p role="status">Couldn't check for Teamup releases. <Button variant="outline" disabled={busy} onClick={() => void controller.runtime.refreshReleases()}>Retry</Button></p> : null}
     {(error || runtime.changeError) && <Alert tone="error" title={runtime.changeError ?? error!} onDismiss={() => {setError(undefined); controller.runtime.dismissChangeError();}} dismissLabel="Dismiss error" detail={runtime.releaseRetry && <Button variant="outline" disabled={allBusy} onClick={() => act(() => controller.runtime.retryReleaseChange())}>Retry</Button>} />}
     {runtime.plugins.length === 0 ? <p>{runtime.loading ? "Loading…" : "No plugins are installed."}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
-      const [name, purpose] = pluginNames[plugin.plugin_id] ?? [plugin.plugin_id, ""];
+      const name = pluginName(plugin);
+      const purpose = pluginNames[plugin.plugin_id]?.[1] ?? (name === plugin.plugin_id ? "" : plugin.plugin_id);
       const pending = runtime.pluginPending[plugin.plugin_id];
       const changing = runtime.releasePending?.pluginID === plugin.plugin_id ? runtime.releasePending.label : undefined;
       const disabled = busy || Boolean(pending);
@@ -164,7 +170,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       <h4>Available</h4><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
     <PackageSource runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>
-    {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginNames[confirmOff.plugin_id]?.[0] ?? confirmOff.plugin_id}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
+    {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
