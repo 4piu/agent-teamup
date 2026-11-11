@@ -674,3 +674,34 @@ func (*serviceApp) Static() adapter.Capabilities {
 func (*serviceApp) Candidates(context.Context) ([]adapter.Candidate, error) {
 	return []adapter.Candidate{}, nil
 }
+
+func TestStreamOpeningCountsAsAWakeOfEachKind(t *testing.T) {
+	b, room, app := serviceFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
+	watch := receive(t, room.watch)
+	if n := receive(t, room.fetches); n != 1 {
+		t.Fatal(n)
+	}
+	// Admitted after the connect fetch and before the stream's opening frame: no event ever names it.
+	room.mu.Lock()
+	room.commands = []teamup.HostCommand{{ID: "create", MemberID: "member", Kind: "create", Args: json.RawMessage(`{"host":"host","template":"template","folder":"/missing-p6-unit-folder","model":"vanished","effort":null,"autocompact":"auto"}`)}}
+	room.mu.Unlock()
+	watch(teamup.Event{EventType: teamup.StreamOpenedEvent})
+	if result := receive(t, room.results); result.Outcome != "refused" {
+		t.Fatal(result)
+	}
+	// The same command also arriving as an event is not run twice.
+	watch(teamup.Event{Sequence: 5, EventType: "worker.command"})
+	select {
+	case r := <-room.results:
+		t.Fatal("the command ran twice", r)
+	case <-time.After(100 * time.Millisecond):
+	}
+	cancel()
+	if err := receive(t, done); err != nil {
+		t.Fatal(err)
+	}
+}

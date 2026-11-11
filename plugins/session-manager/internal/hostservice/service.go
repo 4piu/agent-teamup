@@ -316,6 +316,16 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			holdStreamForTest(streamCtx)
 			last, e := room.WatchEvents(streamCtx, after, func(event teamup.Event) {
 				advance(event.Sequence)
+				if event.EventType == teamup.StreamOpenedEvent {
+					// H-1: the opening counts as one wake of each kind.
+					for _, wake := range []chan struct{}{commandWake, configWake, candidatesWake} {
+						select {
+						case wake <- struct{}{}:
+						default:
+						}
+					}
+					return
+				}
 				if event.TargetServiceID != "" && event.TargetServiceID != b.ServiceID {
 					return
 				}

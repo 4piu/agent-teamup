@@ -22,6 +22,11 @@ const maximumEventLineBytes = 8 << 20
 // ErrStreamEnded is returned when the room closed the event stream cleanly.
 var ErrStreamEnded = errors.New("the room closed the event stream")
 
+// StreamOpenedEvent is the EventType WatchEvents passes to handle, once per
+// stream, when the room's opening snapshot frame arrives. Anything admitted
+// before that frame is in a read made after it; anything later is an event.
+const StreamOpenedEvent = "stream.opened"
+
 // Event is the part of a durable room event the manager reads.
 type Event struct {
 	Sequence        int64  `json:"sequence"`
@@ -64,9 +69,17 @@ func (client *Client) WatchEvents(ctx context.Context, after int64, handle func(
 	scanner := bufio.NewScanner(reply.Body)
 	scanner.Buffer(make([]byte, 0, 64<<10), maximumEventLineBytes)
 	var id, kind string
+	opened := false
 	var data bytes.Buffer
 	dispatch := func() error {
 		defer func() { id, kind = "", ""; data.Reset() }()
+		if kind == "live.snapshot" {
+			if !opened {
+				opened = true
+				handle(Event{EventType: StreamOpenedEvent})
+			}
+			return nil
+		}
 		if kind != "durable.event" && kind != "durable.cursor" {
 			return nil
 		}
