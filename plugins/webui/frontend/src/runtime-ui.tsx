@@ -211,11 +211,14 @@ function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pac
   const name = packageName(pack);
   const webui = pack.plugin_id === "teamup.webui";
   const host = pack.source.kind === "url" ? new URL(pack.source.reference).host : null;
+  // Normalize both authorities alike: host case and explicit HTTPS port 443
+  // do not imply a different serving host. Keep the original text for display.
+  const servedHost = pack.served_by ? new URL(`https://${pack.served_by}`).host : null;
   return <Dialog open actions="footer" title={installed ? `Replace ${name} ${pack.installed_version} with ${pack.plugin_version}?` : `Install ${name} ${pack.plugin_version}?`}
     confirmLabel={installed ? "Replace" : "Install"} onClose={() => void controller.runtime.discardPackage()} onConfirm={() => void controller.runtime.installPackage()}>
     <p className="plugin-source-reference">Plugin: {pack.plugin_id}</p>
     <p className="plugin-source-reference">From: {pack.source.reference}</p>
-    {pack.served_by && pack.served_by !== host && <p className="plugin-source-reference">Served by: {pack.served_by}</p>}
+    {pack.served_by && servedHost !== host && <p className="plugin-source-reference">Served by: {pack.served_by}</p>}
     <p>Fingerprint (SHA-256): <code className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
     {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={Boolean(plugin?.enabled)} controller={controller} membersAvailable={membersAvailable}/>
       : <p>{webui ? "Start it with teamup webui in a terminal." : "It is turned on after it installs."}</p>}
