@@ -148,10 +148,7 @@ test("PN I-1 an installed plugin's row and Turn off dialog use its package's dis
   }
   writeFileSync(join(room.evidence, "PN-I-1.json"), JSON.stringify({name: serviceName, id: "p2.fixture", project: test.info().project.name}, null, 2));
 });
-test("PK I-1 an incomplete package is refused at the check; a package's defaults apply at once, with no room restart", async ({page}) => {
-  const log = join(room.project, ".teamup/logs/server.log");
-  const starts = () => (readFileSync(log, "utf8").match(/ starting at /g) ?? []).length;
-  const startsBefore = starts();
+test("PK I-1a an incomplete package is refused at the check", async ({page}) => {
   const panel = await openPlugins(page, room);
   const staging = join(room.project, ".teamup/run/plugin-packages");
   // PK-2: a package without THIRD_PARTY_NOTICES.txt is refused when chosen: the message, no dialog, nothing staged.
@@ -159,6 +156,12 @@ test("PK I-1 an incomplete package is refused at the check; a package's defaults
   await expect(panel.getByRole("alert")).toContainText("This isn't a Teamup plugin package.");
   await expect(page.getByRole("dialog", {name: /^Install /})).toHaveCount(0);
   expect(existsSync(staging) ? readdirSync(staging) : []).toEqual([]);
+});
+test("PK I-1b a package's defaults apply at once, with no room restart", async ({page}) => {
+  const log = join(room.project, ".teamup/logs/server.log");
+  const starts = () => (readFileSync(log, "utf8").match(/ starting at /g) ?? []).length;
+  const startsBefore = starts();
+  const panel = await openPlugins(page, room);
   // PK-4: a service whose config-defaults set its state_dir installs, then runs with that section, with no restart.
   const state = join(room.root, "service-state"); mkdirSync(state);
   const file = room.servicePackage("1.0.0", {defaults: {state_dir: state}});
