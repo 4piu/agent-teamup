@@ -9,6 +9,15 @@
 
 const tabbableSelector = 'a[href],button,input,select,textarea,summary,[tabindex]';
 const dialogSelector = 'dialog[open],[role="dialog"],[aria-modal="true"],[data-focus-region]';
+const keepers = new WeakMap<Document, FocusKeeper>();
+
+/** Capture a dialog's return place before the modal makes the page inert or its opener leaves. */
+export function captureFocusReturn(doc: Document, target: HTMLElement | null): (current?: HTMLElement | null) => void {
+  const keeper = keepers.get(doc);
+  if (keeper) return keeper.captureReturn(target);
+  // A Dialog can also be mounted without the page-wide keeper (for example in isolation).
+  return (current = target) => { if (current?.isConnected && !current.matches(":disabled") && !current.closest("[inert]")) current.focus(); };
+}
 
 export interface FocusKeeperEnv {
   /** Runs `run` once, in the current frame after the callbacks already queued for it. */
@@ -39,14 +48,35 @@ export class FocusKeeper {
   }
 
   start(): void {
+    keepers.set(this.doc, this);
     this.doc.addEventListener("focusin", this.focusin, true);
     this.observer.observe(this.doc.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "inert"]});
   }
 
   stop(): void {
+    if (keepers.get(this.doc) === this) keepers.delete(this.doc);
     this.doc.removeEventListener("focusin", this.focusin, true);
     this.observer.disconnect();
     this.last = null; this.mark = null; this.lent = null;
+  }
+
+  /** P-11: return synchronously, so no queued generic settlement can take this close first. */
+  captureReturn(target: HTMLElement | null): (current?: HTMLElement | null) => void {
+    const place = (element: HTMLElement | null) => {
+      if (!element?.isConnected) return null;
+      const mark = this.doc.createRange();
+      mark.setStartAfter(element);
+      mark.collapse(true);
+      return mark;
+    };
+    const mark = place(target);
+    return (current = target) => {
+      this.last = current;
+      this.mark = current === target ? mark : place(current);
+      this.lent = null;
+      if (current?.isConnected && this.available(current)) current.focus();
+      else this.settleFromLast();
+    };
   }
 
   private readonly focusin = (event: Event) => {
@@ -100,6 +130,11 @@ export class FocusKeeper {
 
   private settle(): void {
     if (!this.onPage() || !this.last) return;
+    this.settleFromLast();
+  }
+
+  private settleFromLast(): void {
+    if (!this.last) return;
     if (this.last.isConnected) {
       if (this.available(this.last)) return;
       const region = this.regionOf(this.last);

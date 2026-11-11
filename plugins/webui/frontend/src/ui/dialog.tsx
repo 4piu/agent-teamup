@@ -3,7 +3,8 @@ import {useEffect, useId, useRef, type ReactNode, type RefObject} from "react";
 import {createPortal} from "react-dom";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
-import {focusFallback, focusLost, useTabLoop} from "./focus-trap";
+import {focusLost, useTabLoop} from "./focus-trap";
+import {captureFocusReturn} from "../focus-keeper";
 import {TruncatedText} from "./truncated-text";
 
 /**
@@ -26,6 +27,8 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     const dialog = ref.current;
     if (!open || !dialog) return;
     const opener = document.activeElement as HTMLElement | null;
+    const returnTarget = returnTo?.current ?? opener;
+    const returnFocus = captureFocusReturn(document, returnTarget);
     const frame = document.querySelector<HTMLElement>(".authenticated-content");
     // The page behind a modal dialog is inert, which the main landmark also says in the DOM (as it did for the panels this replaced).
     const main = document.querySelector<HTMLElement>("main");
@@ -54,12 +57,15 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     const observer = frame ? new MutationObserver(sync) : undefined;
     if (frame) observer!.observe(frame, {attributes: true, attributeFilter: ["inert"]});
     return () => {
+      const shouldReturn = dialog.contains(document.activeElement) || focusLost();
       document.removeEventListener("focusin", guardFocus, true);
       observer?.disconnect();
       if (main) main.inert = mainWasInert;
       if (dialog.open) dialog.close();
-      const target = returnTo?.current ?? opener;
-      requestAnimationFrame(() => { if (focusLost()) { if (target?.isConnected) target.focus(); else focusFallback(); } });
+      const target = returnTo?.current ?? returnTarget;
+      // Restore before a generic keeper frame can act; unavailable targets use
+      // their captured place, rather than the now-removed dialog's contents.
+      if (shouldReturn || focusLost()) returnFocus(target);
     };
   }, [open]);
   useEffect(() => {
