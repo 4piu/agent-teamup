@@ -231,6 +231,25 @@ class Case:
                 break
             time.sleep(.1)
         assert host, "SETUP: session-manager host not ready"
+        # Establish the event-consumer prerequisite using a real configuration
+        # round trip, before admitting the worker that this fixture requires.
+        # A host report alone precedes subscription (Bob's startup-gap probe).
+        previous = next(h["reported_at"] for h in self.api(a, "GET", "/v1/hosts", handle=handle)["hosts"] if h["host_id"] == host)
+        templates = json.loads((config / "templates.json").read_text())
+        templates["cg-readiness-unused"] = dict(templates["cg-worker"])
+        dump(config / "templates.json", templates)
+        reloaded = self.command(a, ["config", "reload"])
+        limit = time.monotonic() + 20
+        readiness = None
+        while time.monotonic() < limit:
+            report = next((h for h in self.api(a, "GET", "/v1/hosts", handle=handle)["hosts"] if h["host_id"] == host), None)
+            if report and report.get("reported_at", "") > previous:
+                readiness = report
+                break
+            time.sleep(.1)
+        assert readiness, "SETUP: host did not consume configuration/readiness event before worker creation"
+        dump(self.evidence / "initial-host-readiness.json", {"previous_reported_at": previous, "reload": reloaded.stdout, "after": readiness,
+             "method": "real config edit/reload followed by fresh host capability report; no worker admitted until consumer responds"})
         created = self.api(a, "POST", "/v1/workers", {"kind": "create", "idempotency_key": "cg-create", "args": {
             "host": host, "template": "cg-worker", "folder": str(a), "model": "sonnet", "effort": "medium", "display_name": "COPYGUARD worker", "description": "", "autocompact": "auto"}}, handle)
         member = created["member_id"]
