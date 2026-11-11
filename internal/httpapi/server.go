@@ -268,7 +268,7 @@ func (server *Server) endStream() {
 // before authentication. Standalone httptest fixtures do not establish it.
 func (server *Server) Register(outer *http.ServeMux) {
 	mux := http.NewServeMux()
-	outer.Handle("/v1/", server.intent(mux))
+	outer.Handle("/v1/", server.pluginPackageErrors(server.intent(mux)))
 	mux.HandleFunc("POST /v1/workers", server.authenticated(server.createWorker))
 	mux.HandleFunc("POST /v1/workers/{member_id}/commands", server.authenticated(server.createWorkerCommand))
 	mux.HandleFunc("GET /v1/workers/open-commands", server.authenticated(server.listOpenWorkerCommands))

@@ -510,7 +510,7 @@ func requireSourceOperator(w http.ResponseWriter, s session.Session) bool {
 	return false
 }
 
-// The source routes also log refusals from authentication and query validation.
+// The source routes log refusals from the complete request pipeline.
 // Unwrap preserves ResponseController's access to network read deadlines.
 type sourceErrorWriter struct {
 	http.ResponseWriter
@@ -525,21 +525,54 @@ func (w *sourceErrorWriter) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 func (w *sourceErrorWriter) Write(data []byte) (int, error) {
+	originalLength := len(data)
 	if w.status >= 400 && !w.logged {
-		var doc struct {
-			Error struct{ Code, Message string }
-		}
-		if json.Unmarshal(data, &doc) == nil && doc.Error.Code != "" {
-			cause := w.cause
-			if cause == nil {
-				cause = errors.New(doc.Error.Message)
+		var doc map[string]any
+		if json.Unmarshal(data, &doc) == nil {
+			if failure, ok := doc["error"].(map[string]any); ok {
+				code, _ := failure["code"].(string)
+				message, _ := failure["message"].(string)
+				if code != "" {
+					cause := w.cause
+					if cause == nil {
+						cause = errors.New(message)
+					}
+					log.Printf("teamup: %s: %v", code, cause)
+					w.logged = true
+					if w.status == 400 && code == "invalid_request" {
+						failure["message"] = "Couldn't read this request. Reload the page and try again."
+						normalized, err := json.Marshal(doc)
+						if err != nil {
+							return 0, err
+						}
+						data = append(normalized, '\n')
+					}
+				}
 			}
-			log.Printf("teamup: %s: %v", doc.Error.Code, cause)
-			w.logged = true
 		}
 	}
-	return w.ResponseWriter.Write(data)
+	if _, err := w.ResponseWriter.Write(data); err != nil {
+		return 0, err
+	}
+	return originalLength, nil
 }
+
+// Wrap the complete request pipeline so intent and admission refusals obey the
+// same package contract as errors from the route handlers. Other routes retain
+// their existing messages and logging.
+func (server *Server) pluginPackageErrors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		source := r.Method == http.MethodPost && r.URL.Path == "/v1/plugin-packages"
+		if tail, ok := strings.CutPrefix(r.URL.Path, "/v1/plugin-packages/"); ok && tail != "" && !strings.Contains(tail, "/") {
+			source = r.Method == http.MethodDelete || r.Method == http.MethodPost && strings.HasSuffix(tail, ":install") && tail != ":install"
+		}
+		if source {
+			w = &sourceErrorWriter{ResponseWriter: w}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (server *Server) authenticatedSource(next authenticatedHandler) http.HandlerFunc {
 	handler := server.authenticated(func(w http.ResponseWriter, r *http.Request, s session.Session, a chat.Actor) {
 		if r.URL.RawQuery != "" {
@@ -548,5 +581,5 @@ func (server *Server) authenticatedSource(next authenticatedHandler) http.Handle
 		}
 		next(w, r, s, a)
 	})
-	return func(w http.ResponseWriter, r *http.Request) { handler(&sourceErrorWriter{ResponseWriter: w}, r) }
+	return handler
 }
