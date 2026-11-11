@@ -126,8 +126,15 @@ class Case:
     def tree(self, p):
         result = {}
         for f in sorted((p / ".teamup").rglob("*")):
+            relative = str(f.relative_to(p))
+            # Alice ruling0032504: own lock bookkeeping carries no room state.
+            if relative in (".teamup/run/lifecycle.lock", ".teamup/run/acquisition.lock"):
+                continue
             st = f.lstat()
-            result[str(f.relative_to(p))] = [st.st_mode, st.st_size, st.st_mtime_ns,
+            if relative == ".teamup/run":
+                result[relative] = [st.st_mode]
+                continue
+            result[relative] = [st.st_mode, st.st_size, st.st_mtime_ns,
                 hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else os.readlink(f) if f.is_symlink() else None]
         return result
 
@@ -135,7 +142,10 @@ class Case:
         before = self.tree(p)
         r = self.command(p, args, executable=executable, must=False)
         assert r.returncode != 0 and text in r.stdout + r.stderr, f"COPYGUARD refusal missing: {args}: exit={r.returncode}\n{r.stdout}{r.stderr}"
-        assert self.tree(p) == before, f"Refusal changed copied .teamup: {args}"
+        after = self.tree(p)
+        if after != before:
+            dump(self.evidence / "refusal-tree-delta.json", {key: {"before": before.get(key), "after": after.get(key)} for key in before.keys() | after.keys() if before.get(key) != after.get(key)})
+        assert after == before, f"Refusal changed copied .teamup: {args}"
 
     def api(self, p, method, path, body=None, handle=None):
         c = UnixHTTP(self.descriptor(p)["socket_path"])
@@ -381,7 +391,7 @@ def main():
     (scratch / "tmp").mkdir()
     (scratch / "bin").mkdir()
     manifest = {"head": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip(),
-                "scratch": str(scratch), "evidence": str(evidence), "argv": sys.argv, "retries": 0}
+                "scratch": str(scratch), "evidence": str(evidence), "argv": sys.argv, "retries": 0, "oracle_ruling": "Alice0032504", "tree_exclusions": [".teamup/run/lifecycle.lock", ".teamup/run/acquisition.lock", ".teamup/run own size/mtime only"]}
     try:
         mem = int(next(x.split()[1] for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable:"))) * 1024
         manifest["preflight"] = {"load": os.getloadavg()[0], "available_memory": mem, "disk": shutil.disk_usage(scratch).free}
