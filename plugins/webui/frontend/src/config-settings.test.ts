@@ -17,9 +17,10 @@ it("R-2 serializes one exact entry save and publishes only after confirmation an
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{confirm=resolve;}));
   const saving = store.save({expected_revision:"r1",values:{timeout_ms:20}});
   expect(store.current().saving).toBe("timeout_ms");expect(store.current().document?.entries[0].saved).toBe(10);
-  await store.load(); // a config.changed event must not publish before the PUT's 200
+  const requested = store.load(); // a config.changed event must not publish before the PUT's 200: it waits and is read after
+  await Promise.resolve();
   expect(fetchJSON).toHaveBeenCalledTimes(2);
-  set(config("r2",20));confirm({revision:"r2",lines:[]});await saving;
+  set(config("r2",20));confirm({revision:"r2",lines:[]});await saving;await requested;
   expect(fetchJSON.mock.calls[1]).toEqual(["/api/v1/config/settings",expect.objectContaining({method:"PUT",body:JSON.stringify({expected_revision:"r1",values:{timeout_ms:20}})})]);
   expect(store.current().document?.entries[0].saved).toBe(20);expect(store.current().saving).toBeUndefined();
 });
@@ -65,14 +66,46 @@ it.each([[409,"config_edited","The configuration files were edited. Run teamup c
   const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages).toEqual([text]);expect(result.action).toBe(action);
 });
 
-it("U-2 F-3 one read at a time; requests during a read lead to one more read", async()=>{
+it("U-1 C-1 each request sends its own read; only the newest answer is shown", async()=>{
   const {store,fetchJSON}=setup();
-  let finish!:(value:unknown)=>void;
-  fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
-  const first=store.load();
-  void store.load();void store.load();
-  expect(fetchJSON).toHaveBeenCalledTimes(1);
-  finish({...config(),files_edited:true});await first;
+  const answers:Array<(value:unknown)=>void>=[];
+  fetchJSON.mockImplementation(()=>new Promise(resolve=>{answers.push(resolve);}));
+  const first=store.load();const second=store.load();
   expect(fetchJSON).toHaveBeenCalledTimes(2);
-  expect(store.current().document?.files_edited).toBeUndefined();
+  answers[1]({...config(),revision:"second"});await second;
+  expect(store.current().document?.revision).toBe("second");
+  answers[0]({...config(),revision:"first"});await first;
+  expect(store.current().document?.revision).toBe("second");
+});
+it("U-1 C-1 a failure of the newest read is shown and the older answer is dropped", async()=>{
+  const {store,fetchJSON}=setup();
+  const settle:Array<{ok:(value:unknown)=>void;fail:(error:unknown)=>void}>=[];
+  fetchJSON.mockImplementation(()=>new Promise((ok,fail)=>{settle.push({ok,fail});}));
+  const first=store.load();const second=store.load();
+  settle[1].fail(new HTTPError(500,{error:{code:"internal"}}));await second;
+  expect(store.current().error).toBeTruthy();
+  settle[0].ok({...config(),revision:"first"});await first;
+  expect(store.current().document).toBeUndefined();expect(store.current().error).toBeTruthy();
+});
+it("U-1 C-1/C-2 a request during a save or a reload waits for it and one read is sent after it ends", async()=>{
+  const {store,fetchJSON}=setup();
+  let release!:(value:unknown)=>void;
+  fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+  const saving=store.save({expected_revision:"r1",values:{timeout_ms:2000}});
+  let answered=false;const waiter=store.load().then(()=>{answered=true;});
+  await Promise.resolve();
+  expect(answered).toBe(false);expect(fetchJSON).toHaveBeenCalledTimes(1);
+  release({});await saving;await waiter;
+  expect(answered).toBe(true);
+  // the save's own re-read and one read for the request made during it
+  expect(fetchJSON).toHaveBeenCalledTimes(3);
+});
+it("U-1 C-1 two requests in one moment send two reads and the newer is shown", async()=>{
+  const {store,fetchJSON}=setup();
+  const answers:Array<(value:unknown)=>void>=[];
+  fetchJSON.mockImplementation(()=>new Promise(resolve=>{answers.push(resolve);}));
+  const a=store.load();const b=store.load();
+  expect(fetchJSON).toHaveBeenCalledTimes(2);
+  answers[0]({...config(),revision:"older"});answers[1]({...config(),revision:"newer"});await Promise.all([a,b]);
+  expect(store.current().document?.revision).toBe("newer");
 });

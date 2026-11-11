@@ -127,9 +127,9 @@ describe("W-1 controller confirmation fences R-2/R-4/R-8",()=>{
   const fetchJSON=vi.fn(async(_path:string,init?:RequestInit):Promise<unknown>=>init?.method==="PUT"?new Promise(done=>{finish=done;}):current);
   const controller=new RoomController(wire(fetchJSON));await controller.project.load();
   const saving=controller.configSettings.save({expected_revision:"opaque",values:{display_name:"After"}});
-  current=doc("After");await controller.configSettings.load();await controller.project.load();
+  current=doc("After");const requested=controller.configSettings.load();await controller.project.load();
   expect(controller.project.current().displayName).toBe("Before");expect(fetchJSON).toHaveBeenCalledTimes(2);
-  finish({revision:"new",lines:[]});await saving;expect(controller.project.current().displayName).toBe("After");
+  finish({revision:"new",lines:[]});await saving;await requested;expect(controller.project.current().displayName).toBe("After");
  });
  it("retires independent project reads when a settings save begins",async()=>{
   let old!:(value:unknown)=>void,confirm!:(value:unknown)=>void;

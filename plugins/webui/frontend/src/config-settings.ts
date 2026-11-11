@@ -47,8 +47,7 @@ export class ConfigSettingsStore {
   private listeners = new Set<()=>void>();
   private read = 0;
   private invalidated = false;
-  private loading?: Promise<void>;
-  private again = false;
+  private waiting: Array<() => void> = [];
   private reloadTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly transport: RoomTransport, private readonly confirmed?: (document: ConfigDocument) => void) {}
   current = (): View => this.view;
@@ -61,20 +60,19 @@ export class ConfigSettingsStore {
       this.publish({reloadText:undefined,reloadProblems:[]});
     },10000);
   }
+  /** C-1: every request sends its own read at once and only the newest answer is shown. A request during a save or reload waits for it. */
   async load(): Promise<void> {
-    if (this.view.saving || this.view.reloading) {this.invalidated = true;return;}
-    // One read at a time; a request during a read leads to exactly one more after it.
-    if (this.loading) {this.again = true;return this.loading;}
-    this.loading = (async()=>{
-      try {
-        do {
-          this.again = false;
-          await this.readDocument();
-          if (this.again && (this.view.saving || this.view.reloading)) {this.again = false;this.invalidated = true;}
-        } while (this.again);
-      } finally {this.loading = undefined;}
-    })();
-    return this.loading;
+    if (this.view.saving || this.view.reloading) {
+      this.invalidated = true;
+      return new Promise<void>(resolve => {this.waiting.push(resolve);});
+    }
+    await this.readDocument();
+  }
+  /** One read after a save or reload ends, for the requests made during it; their callers are answered by it (C-2). */
+  private refreshAfter(refresh: boolean) {
+    if (!refresh) return;
+    const waiters = this.waiting.splice(0);
+    void this.readDocument().finally(() => {for (const resolve of waiters) resolve();});
   }
   private async readDocument(): Promise<ConfigDocument | undefined> {
     const request = ++this.read;
@@ -96,7 +94,7 @@ export class ConfigSettingsStore {
     } catch (error) {this.publish({problems:configSaveFailure(error,key).problems});throw error;}
     finally {
       const refresh = this.invalidated;this.invalidated = false;this.publish({saving:undefined});
-      if (refresh) void this.load();
+      this.refreshAfter(refresh);
     }
   }
   async reload(): Promise<void> {
@@ -109,6 +107,6 @@ export class ConfigSettingsStore {
       const confirmed = await this.readDocument();
       if (confirmed) this.publish({reloadVersion:this.view.reloadVersion+1});
     } catch (error) {this.showReloadResult(failureText(error));}
-    finally {const refresh = this.invalidated;this.invalidated = false;this.publish({reloading:false});if (refresh) void this.load();}
+    finally {const refresh = this.invalidated;this.invalidated = false;this.publish({reloading:false});this.refreshAfter(refresh);}
   }
 }
