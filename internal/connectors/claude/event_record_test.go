@@ -70,7 +70,7 @@ func TestHookEventRecordMapping(t *testing.T) {
 		{"UserPromptSubmit", "", "", "busy", "", true},
 		{"Stop", "", "", "idle", "", true},
 		{"StopFailure", "", "rate_limit", "unavailable", "rate_limited", true},
-		{"PermissionRequest", "", "", "busy", "waiting_for_user", true},
+		{"PermissionRequest", "", "", "waiting", "waiting_for_user", true},
 		{"PreToolUse", "", "", "", "", false},
 	} {
 		record, ok := hookEventRecord(test.event, test.source, test.failure, at)

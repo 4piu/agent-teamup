@@ -332,7 +332,7 @@ func TestBYOCRootSessionEventsPublishStructuredStatus(t *testing.T) {
 	room.mu.Lock()
 	statuses := append([]localroom.AgentStatus(nil), room.statuses...)
 	room.mu.Unlock()
-	if len(statuses) != 5 || statuses[0].Status != "busy" || statuses[1].Status != "busy" ||
+	if len(statuses) != 5 || statuses[0].Status != "busy" || statuses[1].Status != "waiting" ||
 		statuses[1].Reason == nil || statuses[1].Reason.Code != "waiting_for_user" || statuses[1].Reason.Summary != "Waiting in its own app." ||
 		statuses[3].Status != "idle" || statuses[4].Status != "unavailable" || statuses[4].Reason.Code != "rate_limited" {
 		t.Fatalf("statuses = %#v", statuses)
