@@ -1,0 +1,163 @@
+import {expect, test, type Locator, type Page} from "@playwright/test";
+import {basename, join} from "node:path";
+import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
+import {PluginSourceRoom} from "./pluginsource-fixture";
+import {openPlugins, productRoot, required} from "./pluginpage-fixture";
+
+let room: PluginSourceRoom;
+const serviceName = "P2 configuration fixture service";
+type Plugin = {plugin_id: string; enabled: boolean; runtime_state: string; observed_version: string; running_version?: string};
+test.beforeEach(async ({}, info) => {
+  test.skip(info.project.name === "phone" && info.title.startsWith("A-1"), "owner install journey runs once on desktop");
+  room = new PluginSourceRoom(`ps-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
+  if (info.title.startsWith("A-1")) copyFileSync(required("PLUGINSOURCE_BASE_MANAGER"), room.manager);
+  await room.startPackages();
+  await room.setup(info.title.startsWith("A-1") ? ["webui", "session-manager"] : []);
+});
+test.afterEach(async ({}, info) => {
+  if (info.status === "skipped" || !room) return;
+  writeFileSync(join(room.evidence, "package-downloads.json"), JSON.stringify(room.downloads, null, 2));
+  await room.cleanup();
+});
+function row(panel: Locator, page: Page, name: string) {
+  return panel.locator(".plugin-row").filter({has: page.getByText(name, {exact: true})});
+}
+async function choose(page: Page, panel: Locator, file: string) {
+  const picker = page.waitForEvent("filechooser");
+  await panel.getByRole("button", {name: "Choose a file…", exact: true}).click();
+  await (await picker).setFiles(file);
+}
+async function description(page: Page, title: string, file: string, reference: string, effect: string) {
+  const dialog = page.getByRole("dialog", {name: title, exact: true});
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(`From: ${reference}`);
+  await expect(dialog).toContainText(`Fingerprint (SHA-256): ${room.fingerprint(file)}`);
+  await expect(dialog).toContainText(effect);
+  await expect(dialog).toContainText("Plugins run with your permissions. Install only plugins you trust.");
+  return dialog;
+}
+async function installWithPending(page: Page, panel: Locator, dialog: Locator, label: string, pending: Locator, text: string) {
+  let release!: () => void;
+  const hold = new Promise<void>(done => {release = done;});
+  const match = /\/api\/v1\/plugin-packages\/[^/]+:install$/;
+  await page.route(match, async route => {await hold; await route.continue();});
+  const answer = page.waitForResponse(r => r.request().method() === "POST" && match.test(new URL(r.url()).pathname));
+  try {
+    await dialog.getByRole("button", {name: label, exact: true}).click();
+    await expect(pending).toHaveText(text, {timeout: 1000});
+    release();
+    expect((await answer).status()).toBe(200);
+  } finally {release(); await page.unroute(match);}
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+}
+async function running(version: string) {
+  const operator = await room.operator();
+  try {
+    await expect.poll(async () => {
+      const reply = await room.coreCall<{plugins: Plugin[]}>("GET", "/v1/plugins", undefined, operator);
+      return reply.body.plugins.find(p => p.plugin_id === "p2.fixture");
+    }).toMatchObject({enabled: true, runtime_state: "running", observed_version: version, running_version: version});
+  } finally {await room.coreCall("DELETE", "/v1/session", undefined, operator);}
+}
+function generations(): string[] {
+  const ledger = join(room.root, "service-state/ledger.jsonl");
+  if (!existsSync(ledger)) return [];
+  return [...new Set(readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line))
+    .filter(entry => entry.kind === "context").map(entry => entry.body.service_id as string))];
+}
+test("I-1 address redirect then uploaded replacement: fingerprint, progress, provenance and restart", async ({page}) => {
+  const first = room.servicePackage("1.0.0"), next = room.servicePackage("1.1.0");
+  const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
+  const state = join(room.root, "service-state"); mkdirSync(state);
+  writeFileSync(join(config, "p2.fixture.json"), JSON.stringify({state_dir: state}), {mode: 0o600});
+  const panel = await openPlugins(page, room);
+  await expect(panel.getByRole("heading", {name: "Install a plugin", exact: true})).toBeVisible();
+  const field = panel.getByRole("textbox", {name: "Package address", exact: true});
+  await field.fill(room.address);
+  const staged = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/plugin-packages");
+  await panel.getByRole("button", {name: "Check", exact: true}).click();
+  const stageAnswer = await staged;
+  expect(stageAnswer.status()).toBe(201);
+  expect(await stageAnswer.json()).toMatchObject({plugin_id: "p2.fixture", plugin_version: "1.0.0", component_kind: "service",
+    source: {kind: "url", reference: room.address}, archive_sha256: room.fingerprint(first), served_by: room.servedBy, installed_version: null});
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, first, room.address, "It is turned on after it installs.");
+  await expect(dialog).toContainText("Plugin: p2.fixture");
+  await expect(dialog).toContainText(`Served by: ${room.servedBy}`);
+  expect(room.downloads).toEqual([`${new URL(room.address).host}/redirect`, `${room.servedBy}/service.tar.gz`]);
+  expect(room.teamup("plugin", "list", "--json"), "staging selects nothing").not.toContain("p2.fixture");
+  await installWithPending(page, panel, dialog, "Install", panel.getByRole("status").filter({hasText: `Installing ${serviceName} 1.0.0…`}), `Installing ${serviceName} 1.0.0…`);
+  const plugin = row(panel, page, serviceName);
+  await expect(plugin.getByText("Version 1.0.0", {exact: true})).toBeVisible(); await running("1.0.0");
+  await expect.poll(generations).toHaveLength(1); const before = generations();
+  expect(room.teamup("version")).toContain(`p2.fixture from ${room.address} (url, origin unknown)`);
+  await expect(field).toHaveValue("");
+  await choose(page, panel, next);
+  const replacement = await description(page, `Replace ${serviceName} 1.0.0 with 1.1.0?`, next, basename(next), "It restarts to apply the update.");
+  await installWithPending(page, panel, replacement, "Replace", plugin.locator(".plugin-state"), "Updating…");
+  await expect(plugin.getByText("Version 1.1.0", {exact: true})).toBeVisible(); await running("1.1.0");
+  await expect.poll(generations).toHaveLength(2); expect(generations()[1]).not.toBe(before[0]);
+  expect(room.teamup("version")).toContain(`p2.fixture from ${basename(next)} (upload, origin unknown)`);
+  const toolchain = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
+  expect(toolchain.plugins["p2.fixture"]).toMatchObject({source: {kind: "upload", path: basename(next)}, archive_sha256: room.fingerprint(next)});
+  writeFileSync(join(room.evidence, "I-1.json"), JSON.stringify({first_sha256: room.fingerprint(first), upload_sha256: room.fingerprint(next), toolchain, generations: generations()}, null, 2));
+  if (test.info().project.name === "phone") {
+    for (const label of ["Check", "Choose a file…"]) expect((await panel.getByRole("button", {name: label, exact: true}).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  }
+});
+test("I-2 refuse core and http; Cancel discards; restart forgets staged file", async ({page}) => {
+  const file = room.servicePackage("1.0.0");
+  const panel = await openPlugins(page, room);
+  await choose(page, panel, room.corePackage());
+  await expect(panel.getByRole("alert")).toContainText("This isn't a Teamup plugin package.");
+  let stagingRequests = 0;
+  const count = (request: import("@playwright/test").Request) => {if (new URL(request.url()).pathname === "/api/v1/plugin-packages") stagingRequests++;};
+  page.on("request", count);
+  await panel.getByRole("textbox", {name: "Package address", exact: true}).fill("http://127.0.0.1/package.tar.gz");
+  await panel.getByRole("button", {name: "Check", exact: true}).click();
+  await expect(panel.getByRole("alert")).toContainText("Use an https:// address with no user name, ? or #.");
+  expect(stagingRequests).toBe(0); page.off("request", count);
+  await choose(page, panel, file);
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is turned on after it installs.");
+  const discarded = page.waitForResponse(r => r.request().method() === "DELETE" && new URL(r.url()).pathname.includes("/plugin-packages/"));
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  expect((await discarded).status()).toBe(204);
+  expect(readdirSync(join(room.project, ".teamup/run/plugin-packages"))).toEqual([]);
+  expect(room.teamup("plugin", "list", "--json")).not.toContain("p2.fixture");
+  await choose(page, panel, file);
+  const stale = page.getByRole("dialog", {name: `Install ${serviceName} 1.0.0?`, exact: true}); await expect(stale).toBeVisible();
+  room.stopRoom(); room.startRoom();
+  const op = await room.operator(); expect((await room.coreCall("GET", "/v1/plugins", undefined, op)).status).toBe(200);
+  await room.coreCall("DELETE", "/v1/session", undefined, op);
+  expect(readdirSync(join(room.project, ".teamup/run/plugin-packages"))).toEqual([]);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await stale.getByRole("button", {name: "Install", exact: true}).click();
+  await expect(panel.getByRole("alert")).toContainText("This package is no longer waiting to be installed. Choose it again.");
+  expect(room.teamup("plugin", "list", "--json")).not.toContain("p2.fixture");
+});
+test("A-1 base source install and existing workers survive candidate Managed agents replacement", async ({page}) => {
+  const actors = await room.startTwoWorkers(); const before = room.nativeConversations();
+  expect(before).toHaveLength(2);
+  const sourceToolchain = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
+  expect(sourceToolchain.plugins["teamup.session-manager"].source.kind).toBe("dir");
+  // Install candidate manager (the harness executable), core, and shipping page,
+  // while retaining the base source-installed Managed agents and its workers.
+  await room.stopClient(); room.stopRoom();
+  copyFileSync(required("TEAMUP_W6_MANAGER_BIN"), room.manager);
+  room.teamup("install", room.core); room.teamup("install", room.bundle); room.startRoom();
+  const op = await room.operator(); await room.expectWorkersRunning(op, actors.memberIDs);
+  expect(room.nativeConversations()).toEqual(before);
+  await room.launchClient();
+  const panel = await openPlugins(page, room), file = room.managerPackage();
+  await choose(page, panel, file);
+  const dialog = await description(page, "Replace Managed agents 0.1.0-dev with 0.2.0?", file, basename(file),
+    "Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.");
+  await expect(dialog).toContainText(/Idle: 2|Activity unknown: PP Agent/);
+  await dialog.getByRole("button", {name: "Replace", exact: true}).click();
+  await expect(row(panel, page, "Managed agents").getByText("Version 0.2.0", {exact: true})).toBeVisible();
+  await room.expectWorkersRunning(op, actors.memberIDs);
+  const plugins = await room.coreCall<{plugins: Plugin[]}>("GET", "/v1/plugins", undefined, op);
+  expect(plugins.body.plugins.find(p => p.plugin_id === "teamup.session-manager")).toMatchObject({enabled: true, runtime_state: "running", observed_version: "0.2.0", running_version: "0.2.0"});
+  expect(room.nativeConversations()).toEqual(before);
+  writeFileSync(join(room.evidence, "A-1.json"), JSON.stringify({sourceToolchain, before, after: room.nativeConversations(), plugins: plugins.body}, null, 2));
+});

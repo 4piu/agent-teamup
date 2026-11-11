@@ -16,13 +16,14 @@ export class PluginPageRoom extends W6RealRoom {
   sourcePlugins: string[] = [];
   private roomStartedAt = 0;
   override startRoom(): void {this.roomStartedAt = Date.now(); super.startRoom();}
+  protected roomEnvironment(): NodeJS.ProcessEnv {return {};}
   private isolatedEnvironment(): NodeJS.ProcessEnv {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("TEAMUP_") && !["CODEX_HOME", "CLAUDE_CONFIG_DIR"].includes(k)));
     return {...env,
       HOME: join(this.profile, "home"), XDG_CONFIG_HOME: join(this.profile, "config"), XDG_DATA_HOME: join(this.profile, "data"),
       XDG_STATE_HOME: join(this.profile, "state"), XDG_CACHE_HOME: join(this.profile, "cache"), XDG_RUNTIME_DIR: join(this.profile, "runtime"),
       PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`,
-      ...(this.release ? {TEAMUP_RELEASE_API_BASE: this.release.base, SSL_CERT_FILE: this.release.ca} : {})};
+      ...(this.release ? {TEAMUP_RELEASE_API_BASE: this.release.base, SSL_CERT_FILE: this.release.ca} : {}), ...this.roomEnvironment()};
   }
   override run(command: string, args: string[], cwd = this.project): string {
     return execFileSync(command, args, {cwd, encoding: "utf8", timeout: 90_000, env: this.isolatedEnvironment()});
