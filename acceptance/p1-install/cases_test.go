@@ -151,29 +151,45 @@ func TestC4EntryTooOld(t *testing.T) {
 	}
 }
 
-// C-5: a protected project takes only committed, --from builds with the flag.
-func TestC5ProtectedProject(t *testing.T) {
+// C-5 (NOPROTECT N-1, N-2, N-3): there is no protection. `teamup protect` is an
+// unknown command, --confirm-protected is an unknown argument, and an install
+// of a build with uncommitted changes succeeds in any project.
+func TestC5NoProtection(t *testing.T) {
 	s := newSandbox(t)
 	s.installEntry()
 	s.initProject()
-	s.must(s.project, "protect", "on")
-	if out := s.must(s.project, "protect"); strings.TrimSpace(out) != "protected" {
-		t.Fatalf("teamup protect printed %q, want \"protected\"", out)
+	bogusOut, bogusErr, bogusCode := s.run(s.project, "no-such-command")
+	if bogusCode == 0 {
+		t.Fatalf("fixture precondition: an unknown command fails; got exit 0\n%s%s", bogusOut, bogusErr)
+	}
+	shape := func(text, name string) string { return strings.ReplaceAll(text, name, "<name>") }
+	for _, args := range [][]string{{"protect"}, {"protect", "on"}} {
+		out, errOut, code := s.run(s.project, args...)
+		if code != bogusCode || shape(out+errOut, args[0]) != shape(bogusOut+bogusErr, "no-such-command") {
+			t.Errorf("N-1: teamup %v answers like an unknown command (exit %d):\nwant %q\ngot  %q (exit %d)", args, bogusCode, bogusOut+bogusErr, out+errOut, code)
+		}
+	}
+	helpOut, helpErr, _ := s.run(s.project, "help")
+	if strings.Contains(helpOut+helpErr, "protect") {
+		t.Errorf("N-1: teamup help still mentions protection:\n%s%s", helpOut, helpErr)
 	}
 	clean := s.checkout("clean")
 	dirty := s.checkout("dirty")
 	editCore(t, dirty, "C5")
 	before := snapshot(t, s.project)
-	s.expectRefusal(s.project, protectedText, "install", "--from", clean)
-	s.expectRefusal(s.project, dirtyText, "install", "--from", dirty, "--confirm-protected")
-	assertSame(t, "refused protected installs", before, snapshot(t, s.project))
-	s.must(s.project, "install", "--from", clean, "--confirm-protected")
-	if _, err := os.Stat(filepath.Join(s.project, ".teamup", "bin", "teamup-core")); err != nil {
-		t.Fatalf("clean install with the flag left no core: %v", err)
+	out := s.expectRefusal(s.project, "usage: teamup install --from <dir> [--core] [--plugin <name>]", "install", "--from", clean, "--confirm-protected")
+	if strings.Contains(out, "--confirm-protected]") || strings.Contains(out, "protected") {
+		t.Errorf("N-2: the usage line still names the flag:\n%s", out)
 	}
-	s.must(s.project, "protect", "off")
-	if out := s.must(s.project, "protect"); strings.TrimSpace(out) != "not protected" {
-		t.Fatalf("teamup protect printed %q, want \"not protected\"", out)
+	assertSame(t, "refused unknown flag", before, snapshot(t, s.project))
+	if out := s.must(s.project, "install", "--from", dirty); !strings.Contains(out, " (uncommitted changes)") {
+		t.Errorf("N-3: a dirty build installs and is printed with its marker:\n%s", out)
+	}
+	if source := objectAt(t, s.record(), "core", "source"); source["dirty"] != true {
+		t.Errorf("N-3: the record says dirty: true, got %v", source["dirty"])
+	}
+	if raw, err := os.ReadFile(filepath.Join(s.project, ".teamup", "project.json")); err != nil || strings.Contains(string(raw), "protected") {
+		t.Errorf("the binding holds no protection field: %v\n%s", err, raw)
 	}
 }
 
@@ -463,10 +479,8 @@ func TestC13PrebuiltOrigin(t *testing.T) {
 	if version := s.must(s.project, "version"); !strings.Contains(version, "(origin unknown)") {
 		t.Fatalf("version does not say the origin is unknown:\n%s", version)
 	}
-	s.must(s.project, "protect", "on")
-	before := snapshot(t, s.project)
-	s.expectRefusal(s.project, unknownOriginTxt, "install", coreBin, "--confirm-protected")
-	assertSame(t, "protected prebuilt install", before, snapshot(t, s.project))
+	// N-3: a prebuilt build installs in every project, its unknown origin only recorded.
+	s.must(s.project, "install", coreBin)
 }
 
 // minEntryLink is the build-only seam (contract P1 A3): the shipping entry
@@ -550,15 +564,14 @@ func TestC14bInvalidProtocolZeroRefusedAtInstall(t *testing.T) {
 	assertSame(t, "invalid protocol-0 install", before, snapshot(t, s.project))
 }
 
-// C-15: without a TTY a protected install is refused at once, never prompted.
+// C-15 (NOPROTECT N-3): without a TTY an install is never prompted and never
+// refused for protection; a prebuilt core installs at once.
 func TestC15NoPromptWithoutTTY(t *testing.T) {
 	s := newSandbox(t)
 	s.installEntry()
 	s.initProject()
-	s.must(s.project, "protect", "on")
-	checkout := s.checkout("checkout")
 	start := time.Now()
-	c := exec.Command(s.teamup(), "install", "--from", checkout)
+	c := exec.Command(s.teamup(), "install", coreBin)
 	c.Dir, c.Env = s.project, s.env
 	c.Stdin = nil
 	done := make(chan error, 1)
@@ -570,11 +583,62 @@ func TestC15NoPromptWithoutTTY(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if err == nil || time.Since(start) > 2*time.Second || !strings.Contains(string(out), protectedText) {
-			t.Fatalf("want refusal with %q within 2s; got err %v after %v\n%s", protectedText, err, time.Since(start), out)
+		if err != nil || time.Since(start) > 10*time.Second {
+			t.Fatalf("want an install without a prompt within 10s; got err %v after %v\n%s", err, time.Since(start), out)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		_ = c.Process.Kill()
-		t.Fatal("install into a protected project waited for input")
+		t.Fatal("install waited for input")
+	}
+}
+
+// A-1 (NOPROTECT, owner's path, launcher and room arm): a project the base
+// launcher protected. With the hand step (`protect off` with the base
+// launcher) the candidate's self-update and an install then run, the project
+// reads, and the room starts. Without it, every launcher command of the
+// candidate refuses with `unknown field "protected"`. NP_CANDIDATE names a
+// git checkout of the candidate; the case skips without it. The page's release
+// install (N-5) is `pluginpage` A-3; the worker conversation across an
+// upgrade is the owner-path case of the install's rehearsal.
+func TestA1OwnerPathProtectOffThenSelfUpdate(t *testing.T) {
+	candidate := os.Getenv("NP_CANDIDATE")
+	if candidate == "" {
+		t.Skip("NP_CANDIDATE (a checkout of the candidate) is not set")
+	}
+	s := newSandbox(t)
+	s.installEntry() // the base launcher
+	s.initProject()
+	s.must(s.project, "install", "--from", s.checkout("base"))
+	s.must(s.project, "protect", "on")
+	if raw, _ := os.ReadFile(filepath.Join(s.project, ".teamup", "project.json")); !strings.Contains(string(raw), `"protected": true`) && !strings.Contains(string(raw), `"protected":true`) {
+		t.Fatalf("fixture precondition: the project is protected:\n%s", raw)
+	}
+	// The arm without the hand step: a byte copy of the protected project.
+	unhanded := filepath.Join(s.root, "unhanded project")
+	if out, err := exec.Command("cp", "-a", s.project, unhanded).CombinedOutput(); err != nil {
+		t.Fatalf("copy the protected project: %v\n%s", err, out)
+	}
+	// The hand step, with the base launcher.
+	s.must(s.project, "protect", "off")
+	// The candidate's self-update.
+	if out, errOut, code := s.runExe(candidate, "go", "run", "./cmd/teamup", "self-update", "--from", candidate); code != 0 {
+		t.Fatalf("candidate self-update: exit %d\n%s%s", code, out, errOut)
+	}
+	// With the hand step: the binding reads, an install works and the room starts.
+	if out, errOut, code := s.run(s.project, "version"); code != 0 || strings.Contains(out+errOut, "unknown field") {
+		t.Fatalf("version in the project after the hand step: exit %d\n%s%s", code, out, errOut)
+	}
+	s.must(s.project, "install", "--from", candidate)
+	s.must(s.project, "server", "up", "-d")
+	if out, errOut, code := s.run(s.project, "server", "status"); code != 0 {
+		t.Fatalf("the room is up after the upgrade: exit %d\n%s%s", code, out, errOut)
+	}
+	s.must(s.project, "server", "down")
+	// Without the hand step every command refuses on the unknown field.
+	for _, args := range [][]string{{"version"}, {"server", "status"}} {
+		out, errOut, code := s.run(unhanded, args...)
+		if code == 0 || !strings.Contains(out+errOut, `unknown field "protected"`) {
+			t.Errorf("teamup %v in the project that was not made unprotected: exit %d, want a refusal naming unknown field \"protected\"\n%s%s", args, code, out, errOut)
+		}
 	}
 }

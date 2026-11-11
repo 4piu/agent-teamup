@@ -16,10 +16,6 @@ export class PluginPageRoom extends W6RealRoom {
   sourcePlugins: string[] = [];
   private roomStartedAt = 0;
   override startRoom(): void {this.roomStartedAt = Date.now(); super.startRoom();}
-  protectProject(): void {
-    this.teamup("protect", "on");
-    expect(JSON.parse(readFileSync(join(this.project, ".teamup/project.json"), "utf8")).protected, "fixture is actually protected").toBe(true);
-  }
   private isolatedEnvironment(): NodeJS.ProcessEnv {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("TEAMUP_") && !["CODEX_HOME", "CLAUDE_CONFIG_DIR"].includes(k)));
     return {...env,

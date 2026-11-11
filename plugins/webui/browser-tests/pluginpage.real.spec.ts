@@ -92,7 +92,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, bridgeOutcome, bridgeInstall, bridgeResult, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
 });
 
-test("A-4 protected source project copy: Remove preserves settings, members and history", async ({page}) => {
+test("A-4 source project copy: Remove preserves settings, members and history", async ({page}) => {
   test.skip(test.info().project.name === "phone", "A-4 is the desktop owner-path journey");
   expect(process.env.PLUGINPAGE_SANDBOX, "A-4 must run inside bubblewrap").toBe("bubblewrap-network-isolated");
   const namespaces = {network: readlinkSync("/proc/self/ns/net"), outer_network: readFileSync("/e/container-network-namespace", "utf8").trim(), owner_home_hidden: !requireFileExists("/home/foo/.claude.json")};
@@ -111,7 +111,6 @@ test("A-4 protected source project copy: Remove preserves settings, members and 
   const settings = join(room.project, ".teamup/config/plugins/teamup.discord-bridge.json");
   writeFileSync(settings, "{}\n", {mode: 0o600});
   const settingsBefore = readFileSync(settings);
-  room.protectProject();
   room.stopRoom();
   const copy = join(room.root, "project-snapshot"); cpSync(room.project, copy, {recursive: true, verbatimSymlinks: true});
   renameSync(room.project, join(room.root, "source-project-stopped"));
@@ -216,18 +215,22 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     }
   });
 }
-test("A-3 protected project displays command-line note and refuses release installation", async ({page}) => {
-  room.protectProject(); room.release!.mode = "available";
+test("A-3 every project offers releases: no protection field, no command-line note, install not refused (NOPROTECT N-4, N-5)", async ({page}) => {
+  room.release!.mode = "available";
   const panel = await openPlugins(page, room);
-  await expect(panel.getByText("Updates for this project come from the command line.", {exact: true})).toHaveCount(2);
-  await expect(panel.getByRole("button", {name: /^Update to /})).toHaveCount(0);
-  await expect(panel.getByRole("heading", {name: "Available", exact: true})).toHaveCount(0);
+  await expect(panel.getByText("Updates for this project come from the command line.", {exact: true})).toHaveCount(0);
+  await expect(panel.getByRole("button", {name: /^Update to /}).first()).toBeVisible();
+  await expect(panel.getByRole("heading", {name: "Available", exact: true})).toHaveCount(1);
   const op = await room.operator();
   try {
+    const read = await room.coreCall<Record<string, unknown>>("GET", "/v1/plugin-releases", undefined, op);
+    expect(read.status).toBe(200);
+    expect(Object.keys(read.body).sort(), "the answer has exactly releases_state and plugins").toEqual(["plugins", "releases_state"]);
     const before = room.release!.requests.length;
-    const refused = await room.coreCall<{error: {code: string; message: string}}>("POST", "/v1/plugin-releases:install", {plugin_id: "teamup.session-manager", version: "0.2.0", idempotency_key: "protected-test"}, op);
-    expect(refused.status).toBe(409); expect(refused.body.error.code).toBe("project_protected");
-    expect(room.release!.requests.length, "protected install downloads nothing").toBe(before);
+    const install = await room.coreCall<{error?: {code: string}}>("POST", "/v1/plugin-releases:install", {plugin_id: "teamup.session-manager", version: "0.2.0", idempotency_key: "noprotect-test"}, op);
+    expect(install.status, "the install is never refused for protection").not.toBe(409);
+    expect(install.body.error?.code).not.toBe("project_protected");
+    expect(room.release!.requests.length, "the install fetched the release").toBeGreaterThan(before);
   } finally {await room.coreCall("DELETE", "/v1/session", undefined, op);}
 });
 

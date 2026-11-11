@@ -27,14 +27,11 @@ import (
 
 // Exact texts from contract P1 (frozen). A change here is a contract change.
 const (
-	pathHint         = "Add ~/.local/bin to your PATH to run teamup from anywhere."
-	notCheckoutText  = "--from needs a git checkout of Teamup."
-	unsupportedText  = "This source isn't supported yet. Use --from <folder>."
-	protectedText    = "This project is protected. Add --confirm-protected to install into it."
-	dirtyText        = "This build has uncommitted changes. Commit them first; a protected project only takes committed builds."
-	unknownOriginTxt = "This build's origin is unknown. A protected project only takes builds made with --from."
-	entryOldText     = "This project needs a newer teamup command. Run: teamup self-update --from <folder>."
-	coreOldText      = "This project's Teamup is older than this teamup command supports. Reinstall it: teamup install --from <folder>."
+	pathHint        = "Add ~/.local/bin to your PATH to run teamup from anywhere."
+	notCheckoutText = "--from needs a git checkout of Teamup."
+	unsupportedText = "This source isn't supported yet. Use --from <folder>."
+	entryOldText    = "This project needs a newer teamup command. Run: teamup self-update --from <folder>."
+	coreOldText     = "This project's Teamup is older than this teamup command supports. Reinstall it: teamup install --from <folder>."
 )
 
 var (
