@@ -9,12 +9,15 @@ const readline = require('node:readline');
       const request = JSON.parse(line);
       if (request.url) {
         await page.goto(request.url);
+        // The page may still be loading: wait for the pairing form or the paired room before looking.
+        await page.getByRole('textbox', {name: 'Enter code', exact: true}).or(page.locator('.connection')).first().waitFor();
         if (await page.getByRole('textbox', {name: 'Enter code', exact: true}).isVisible()) {
           await page.getByRole('textbox', {name: 'Enter code', exact: true}).fill(request.code);
           await page.getByRole('button', {name: 'Pair browser', exact: true}).click();
           await page.getByRole('textbox', {name: 'Browser name', exact: true}).fill('CODEXWAIT disposable desktop');
           await page.getByRole('button', {name: 'Save and continue', exact: true}).click();
         }
+        await page.locator('.connection[data-state="connected"]').waitFor();
         console.log(JSON.stringify({ready: true}));
       } else {
         const badge = page.locator('li.person').filter({has: page.locator('.person-name', {hasText: request.name})}).locator('.person-badge');
