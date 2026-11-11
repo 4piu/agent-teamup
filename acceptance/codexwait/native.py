@@ -169,7 +169,7 @@ def page_call(value):
         raise RuntimeError('page observer did not answer')
     reply = json.loads(browser.stdout.readline())
     if 'error' in reply:
-        raise RuntimeError('page observer: '+reply['error'])
+        raise RuntimeError('page observer: '+reply['error']+' rows='+json.dumps(reply.get('rows')))
     return reply
 
 

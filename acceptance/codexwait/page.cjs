@@ -25,7 +25,11 @@ const readline = require('node:readline');
         await page.screenshot({path: request.screenshot, fullPage: true});
         console.log(JSON.stringify({actual, want: request.want, pass: actual === request.want, tone: await badge.getAttribute('data-tone')}));
       }
-    } catch (error) { console.log(JSON.stringify({error: String(error)})); }
+    } catch (error) {
+      let rows = '';
+      try { rows = await page.locator('li.person').evaluateAll(list => list.map(el => el.outerHTML.slice(0, 600))); await page.screenshot({path: (JSON.parse(line).screenshot || '/dev/null') + '.fail.png', fullPage: true}); } catch {}
+      console.log(JSON.stringify({error: String(error), rows}));
+    }
   }
   await browser.close();
 })().catch(error => { console.error(error); process.exitCode = 1; });
