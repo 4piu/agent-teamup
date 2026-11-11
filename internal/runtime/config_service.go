@@ -123,7 +123,7 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 		members = append(members, chat.MemberRevision{ID: id, Revision: effective.Revision, Sections: []string{"settings"}})
 	}
 	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, sections, c.targets(sections), members))
-	if c.retryBlocked != nil {
+	if c.retryBlocked != nil && !change.PluginLoad {
 		for _, err := range c.retryBlocked(context.Background()) {
 			report(err)
 		}
@@ -256,4 +256,26 @@ func problemLines(ps []configprovider.Problem) []string {
 		out = append(out, p.String())
 	}
 	return out
+}
+
+// loadPlugin prepares only the selected bundle's settings for its launch.
+func (c *roomConfig) loadPlugin(id string) error {
+	result := c.provider.LoadPlugin(id, false)
+	for _, line := range result.Change.Lines {
+		fmt.Fprintf(serverLogOutput, "teamup: %s\n", line)
+	}
+	if !result.Applied && len(result.Problems) > 0 {
+		return ConfigProblems(result.Problems)
+	}
+	return nil
+}
+
+func (c *roomConfig) loadInstalledPlugin(id string) {
+	result := c.provider.LoadPlugin(id, true)
+	for _, line := range result.Change.Lines {
+		fmt.Fprintf(serverLogOutput, "teamup: %s\n", line)
+	}
+	for _, problem := range result.Problems {
+		fmt.Fprintf(serverLogOutput, "teamup: warning: %s\n", problem.String())
+	}
 }

@@ -137,6 +137,9 @@ func (p *PluginPackages) inspectArchive(path string) (plugins.Manifest, string, 
 	if manifest.ComponentKind == plugins.ComponentClient && manifest.PluginID != "teamup.webui" {
 		return manifest, "", clean, sourceFailure("package_unsupported", errors.New("client plugin is not teamup.webui"))
 	}
+	if _, err := plugininstall.CheckBundle(context.Background(), bundle); err != nil {
+		return manifest, "", clean, sourceFailure("package_invalid", err)
+	}
 	return manifest, bundle, clean, nil
 }
 
@@ -394,7 +397,7 @@ func (p *PluginPackages) installStaged(ctx context.Context, actor session.Sessio
 			return nil, &e
 		}
 	}
-	_, err = plugininstall.InstallBundleLocked(ctx, p.root, bundle, plugininstall.Source{Kind: staged.Source.Kind, Reference: staged.Source.Reference, ArchiveSHA256: digest})
+	_, err = p.publish(ctx, p.root, bundle, plugininstall.Source{Kind: staged.Source.Kind, Reference: staged.Source.Reference, ArchiveSHA256: digest})
 	if err != nil {
 		e := sourceMapPluginError(err)
 		return nil, &e
@@ -482,6 +485,10 @@ func sourceMapError(err error) apiError {
 	return e
 }
 func sourceMapPluginError(err error) apiError {
+	var content *plugininstall.ContentError
+	if errors.As(err, &content) {
+		return *sourceFailure("package_invalid", err)
+	}
 	e := mapPluginError(err)
 	e.cause = err
 	return e

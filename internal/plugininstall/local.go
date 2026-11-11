@@ -120,26 +120,14 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 		return Result{}, err
 	}
 	source = filepath.Clean(source)
-	if err := checkDirectory(source); err != nil {
-		return Result{}, fmt.Errorf("local plugin bundle: %w", err)
-	}
-	manifest, err := plugins.LoadManifest(filepath.Join(source, "manifest.json"))
+	manifest, err := CheckBundle(ctx, source)
 	if err != nil {
 		return Result{}, err
 	}
-	if !safePathPart(manifest.PluginVersion) {
-		return Result{}, errors.New("plugin version is unsafe as a managed path component")
-	}
-	executableRel, err := filepath.Rel(source, manifest.Entrypoint.Executable)
-	if err != nil || !safeRelative(executableRel) || executableRel == "manifest.json" {
-		return Result{}, errors.New("plugin executable must be inside the local bundle")
-	}
+	executableRel, _ := filepath.Rel(source, manifest.Entrypoint.Executable)
 	pluginsRoot := filepath.Join(projectRoot, ".teamup", "programs", "plugins")
 	if rel, err := filepath.Rel(source, pluginsRoot); err == nil && (rel == "." || safeRelative(rel)) {
 		return Result{}, errors.New("plugin bundle cannot contain the project plugin store")
-	}
-	if err := validateBundleSource(ctx, source, executableRel); err != nil {
-		return Result{}, err
 	}
 	if err := ensurePrivateDirectory(filepath.Dir(pluginsRoot)); err != nil {
 		return Result{}, err
@@ -168,7 +156,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 	validatedManifest, err := plugins.LoadManifest(filepath.Join(source, "manifest.json"))
 	if err != nil || validatedManifest.PluginID != manifest.PluginID || validatedManifest.PluginVersion != manifest.PluginVersion ||
 		validatedManifest.Entrypoint.Executable != filepath.Join(source, executableRel) {
-		return Result{}, errors.New("plugin source identity changed while it was inspected")
+		return Result{}, &ContentError{Cause: errors.New("plugin source identity changed while it was inspected")}
 	}
 	finalDir := filepath.Join(pluginsRoot, manifest.PluginID, manifest.PluginVersion, digest)
 	ledgerKey := bundleKey(receipt)
@@ -250,7 +238,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			copied, err := receiptFromBundle(stage, receipt.PluginID, receipt.Version, receipt.Digest,
 				receipt.ManifestSHA256, receipt.Executable, receipt.ExecutableSHA256)
 			if err != nil || !reflect.DeepEqual(copied, receipt) {
-				return errors.New("plugin source changed while it was copied")
+				return &ContentError{Cause: errors.New("plugin source changed while it was copied")}
 			}
 			if err := makeReadOnly(stage); err != nil {
 				return err

@@ -529,7 +529,7 @@ func (server *childServer) initializeDomain() error {
 	}
 	roomConfig.serviceTargets = pluginRepository.ConfigTargets
 	pluginHost, err := plugins.NewHost(pluginRepository, plugins.HostConfig{
-		ProjectID: server.projectID, SocketPath: server.socketPath, SchemaProblem: roomConfig.provider.HostSchemaProblem,
+		BeforeStart: roomConfig.loadPlugin, ProjectID: server.projectID, SocketPath: server.socketPath, SchemaProblem: roomConfig.provider.HostSchemaProblem,
 		OnHostSessionEnded: onHostSessionEnded,
 	})
 	if err != nil {
@@ -541,6 +541,7 @@ func (server *childServer) initializeDomain() error {
 	server.plugins = pluginRepository
 	server.pluginHost = pluginHost
 	server.pluginPackages = httpapi.NewPluginPackages(server.projectRoot, pluginHost, registry)
+	server.pluginPackages.ConfigInstalled = roomConfig.loadInstalledPlugin
 	if err := server.pluginPackages.Start(); err != nil {
 		_ = store.Close()
 		return fmt.Errorf("prepare plugin packages: %w", err)

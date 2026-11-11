@@ -25,22 +25,25 @@ import (
 // PluginPackages owns room-lifetime release caching, operation admission and
 // replay. It uses the launcher's filesystem primitives for publication.
 type PluginPackages struct {
-	root      string
-	apiBase   string
-	client    *http.Client
-	admin     PluginAdministration
-	registry  *plugins.Registry
-	mu        sync.Mutex
-	active    string
-	controls  map[string]int
-	answers   map[string]packageAnswer
-	catalogMu sync.Mutex
-	catalog   packageacquire.PluginCatalog
-	catalogAt time.Time
-	stageMu   sync.Mutex
-	checking  bool
-	staged    *stagedPluginPackage
-	now       func() time.Time
+	// ConfigInstalled loads settings after room publication, before enable/restart.
+	ConfigInstalled func(string)
+	root            string
+	apiBase         string
+	client          *http.Client
+	admin           PluginAdministration
+	registry        *plugins.Registry
+	mu              sync.Mutex
+	active          string
+	controls        map[string]int
+	answers         map[string]packageAnswer
+	catalogMu       sync.Mutex
+	catalog         packageacquire.PluginCatalog
+	catalogAt       time.Time
+	stageMu         sync.Mutex
+	checking        bool
+	staged          *stagedPluginPackage
+	publish         func(context.Context, string, string, plugininstall.Source) (plugininstall.Result, error)
+	now             func() time.Time
 }
 type packageAnswer struct {
 	body    string
@@ -64,7 +67,7 @@ type pluginInstallAnswer struct {
 var packageKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 
 func NewPluginPackages(root string, admin PluginAdministration, registry *plugins.Registry) *PluginPackages {
-	return &PluginPackages{root: root, apiBase: os.Getenv("TEAMUP_RELEASE_API_BASE"), admin: admin, registry: registry, controls: map[string]int{}, answers: map[string]packageAnswer{}, now: time.Now}
+	return &PluginPackages{publish: plugininstall.InstallBundleLocked, root: root, apiBase: os.Getenv("TEAMUP_RELEASE_API_BASE"), admin: admin, registry: registry, controls: map[string]int{}, answers: map[string]packageAnswer{}, now: time.Now}
 }
 func packageFailure(status int, code, message string) *apiError {
 	return &apiError{Status: status, Code: code, Message: message}
@@ -226,6 +229,9 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 func (p *PluginPackages) finishInstall(ctx context.Context, actor session.Session, manifest plugins.Manifest, installed bool, before plugins.PluginStatus) (any, *apiError) {
 	var err error
 	id := manifest.PluginID
+	if p.ConfigInstalled != nil {
+		p.ConfigInstalled(id)
+	}
 	answer := pluginInstallAnswer{Outcome: "updated_stays_off"}
 	if manifest.ComponentKind == plugins.ComponentClient {
 		answer.Outcome = "installed_run_in_terminal"

@@ -3,12 +3,15 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // hostSchemaOptions supplies one fresh declaration snapshot per provider load.
@@ -17,6 +20,20 @@ func hostSchemaOptions(folder string) configprovider.Options {
 	var entries map[string]configprovider.HostSchema
 	var problems []configprovider.Problem
 	return configprovider.Options{
+		PluginSelections: func() (map[string]string, error) {
+			doc, err := toolchain.Read(filepath.Dir(filepath.Dir(folder)))
+			if errors.Is(err, os.ErrNotExist) {
+				return map[string]string{}, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			out := map[string]string{}
+			for id, selected := range doc.Plugins {
+				out[id] = selected.Manifest + ":" + selected.BundleSHA256
+			}
+			return out, nil
+		},
 		HostSchemaFiles: func() []string {
 			entries = map[string]configprovider.HostSchema{}
 			problems = nil

@@ -52,9 +52,11 @@ func (s State) Files() map[string][]byte {
 // Change is what a reload or write moved: the new revision, the sections that
 // changed, and one line per changed key.
 type Change struct {
-	Revision string
-	Sections []string
-	Lines    []string
+	// PluginLoad is a pre-start load; notification must not start other plugins.
+	PluginLoad bool
+	Revision   string
+	Sections   []string
+	Lines      []string
 	// Members names the members whose effective settings changed and who have
 	// (or had) an override file, in ID order. Members without a file learn of a
 	// room-wide change from the room-wide event.
@@ -62,6 +64,8 @@ type Change struct {
 }
 
 type Options struct {
+	// PluginSelections identifies selected immutable bundles for pre-start loads.
+	PluginSelections func() (map[string]string, error)
 	// Validators check templates ("templates") and plugin files ("plugins/<id>").
 	Validators         map[string]Validator
 	HostSchemas        func(file string) (HostSchema, bool)
@@ -97,11 +101,12 @@ type Provider struct {
 
 	// nmu serializes notifications in the order changes were applied. It is
 	// taken before mu and held while OnChange runs; mu is not.
-	nmu     sync.Mutex
-	mu      sync.Mutex
-	state   State
-	running State // start-only keys keep the value the room started with
-	digests map[string]string
+	nmu              sync.Mutex
+	mu               sync.Mutex
+	state            State
+	running          State // start-only keys keep the value the room started with
+	digests          map[string]string
+	pluginSelections map[string]string
 
 	failHook    func(stage string) error
 	memberState func(id string) (MemberState, error)
@@ -118,7 +123,15 @@ func Open(root string, opts Options) (*Provider, []Problem) {
 		return nil, fatal
 	}
 	state.Problems = append(state.Problems, problems...)
-	return &Provider{root: root, opts: opts, state: state, running: state, digests: digests}, nil
+	selections := map[string]string{}
+	if opts.PluginSelections != nil {
+		var err error
+		selections, err = opts.PluginSelections()
+		if err != nil {
+			return nil, []Problem{{File: "toolchain.json", Reason: err.Error()}}
+		}
+	}
+	return &Provider{root: root, opts: opts, state: state, running: state, digests: digests, pluginSelections: selections}, nil
 }
 
 // Check loads the folder without creating anything, for a stopped room.
@@ -359,6 +372,11 @@ func (p *Provider) Reload() Result {
 		change.Sections = append(change.Sections, "members")
 	}
 	p.state, p.digests = next, digests
+	if p.opts.PluginSelections != nil {
+		if selections, err := p.opts.PluginSelections(); err == nil {
+			p.pluginSelections = selections
+		}
+	}
 	saved, running := p.state, p.runningLocked(p.state)
 	p.mu.Unlock()
 	p.notify(change, saved, running)

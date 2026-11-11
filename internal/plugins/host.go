@@ -95,6 +95,8 @@ type ProcessStatus struct {
 }
 
 type HostConfig struct {
+	// BeforeStart loads settings for a newly selected bundle before launch.
+	BeforeStart        func(string) error
 	OnHostSessionEnded func(hostID, sessionID string)
 	ProjectID          string
 	SocketPath         string
@@ -107,6 +109,7 @@ type HostConfig struct {
 // Host owns only processes that it started. It never persists or reconstructs
 // a PID and never supervises an independently launched process.
 type Host struct {
+	beforeStart      func(string) error
 	schemaProblem    func(string) (string, bool)
 	schemaBlocked    map[string]bool
 	repository       *ProjectRepository
@@ -238,7 +241,7 @@ func NewHost(repository *ProjectRepository, config HostConfig) (*Host, error) {
 		processes:        make(map[string]*ownedProcess), last: make(map[string]ProcessStatus),
 		recoveryAttempts: make(map[string]int), recoveryPending: make(map[string]bool),
 		recoveryEpoch: make(map[string]uint64), transitions: make(map[string]string),
-		changeBuckets: make(map[string]serviceChangeBucket), schemaProblem: config.SchemaProblem, schemaBlocked: map[string]bool{},
+		changeBuckets: make(map[string]serviceChangeBucket), beforeStart: config.BeforeStart, schemaProblem: config.SchemaProblem, schemaBlocked: map[string]bool{},
 	}, nil
 }
 
@@ -272,6 +275,11 @@ func (host *Host) Start(ctx context.Context, actor session.Session, pluginID str
 		return ProcessStatus{}, err
 	}
 	defer release()
+	if host.beforeStart != nil {
+		if err := host.beforeStart(pluginID); err != nil {
+			return ProcessStatus{}, err
+		}
+	}
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	host.cancelRecovery(pluginID)
@@ -290,6 +298,11 @@ func (host *Host) Restart(ctx context.Context, actor session.Session, pluginID s
 		return ProcessStatus{}, err
 	}
 	defer release()
+	if host.beforeStart != nil {
+		if err := host.beforeStart(pluginID); err != nil {
+			return ProcessStatus{}, err
+		}
+	}
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	host.cancelRecovery(pluginID)
@@ -394,6 +407,12 @@ func (host *Host) Enable(
 		return EnablementResult{}, err
 	}
 	defer release()
+	observed := host.RuntimeStatus(pluginID)
+	if host.beforeStart != nil && observed.State != RuntimeRunning && observed.State != RuntimeStarting && observed.State != RuntimeStopping {
+		if err := host.beforeStart(pluginID); err != nil {
+			return EnablementResult{}, err
+		}
+	}
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	prior := host.RuntimeStatus(pluginID)
@@ -1056,6 +1075,12 @@ func (host *Host) StartAutomatic(ctx context.Context) map[string]error {
 // startAutomatic launches one service for the server start. The first launch
 // in a server instance uses the selected bundle.
 func (host *Host) startAutomatic(ctx context.Context, pluginID string) (ProcessStatus, error) {
+	return host.startAutomaticWithConfig(ctx, pluginID, false)
+}
+
+// A successful configuration reload already loaded the declarations and files.
+// Its notification must not reenter the provider while it still owns its locks.
+func (host *Host) startAutomaticWithConfig(ctx context.Context, pluginID string, loaded bool) (ProcessStatus, error) {
 	ctx, deliverEnds := host.repository.collectHostSessionEnds(ctx)
 	defer deliverEnds()
 	release, err := host.beginTransition(pluginID, "server_start")
@@ -1063,6 +1088,11 @@ func (host *Host) startAutomatic(ctx context.Context, pluginID string) (ProcessS
 		return ProcessStatus{}, err
 	}
 	defer release()
+	if !loaded && host.beforeStart != nil {
+		if err := host.beforeStart(pluginID); err != nil {
+			return ProcessStatus{}, err
+		}
+	}
 	host.lifecycleMu.Lock()
 	defer host.lifecycleMu.Unlock()
 	return host.startSerialized(ctx, pluginID, LaunchServerStart)
@@ -1230,7 +1260,7 @@ func (host *Host) RetryBlocked(ctx context.Context) map[string]error {
 		if !enabled.Enabled {
 			continue
 		}
-		if _, err = host.startAutomatic(ctx, id); err != nil {
+		if _, err = host.startAutomaticWithConfig(ctx, id, true); err != nil {
 			result[id] = err
 			continue
 		}
