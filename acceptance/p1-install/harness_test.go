@@ -365,10 +365,10 @@ func canonical(t *testing.T, path string) string {
 }
 
 func (s *sandbox) coreSHA() string {
-	return sha256File(s.t, filepath.Join(s.project, ".teamup", "bin", "teamup-core"))
+	return sha256File(s.t, filepath.Join(s.project, ".teamup", "programs", "core", "teamup-core"))
 }
 
-// buildFolders lists leftover folders under ~/.cache/teamup/build.
+// buildFolders lists leftover run-* folders under ~/.cache/teamup/build.
 func (s *sandbox) buildFolders() []string {
 	entries, err := os.ReadDir(s.buildRoot())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -377,9 +377,12 @@ func (s *sandbox) buildFolders() []string {
 	if err != nil {
 		s.t.Fatal(err)
 	}
+	// install.md §5.3 rule 1 keeps a permanent build-root lock file; only a run-* folder is a leftover.
 	var names []string
 	for _, e := range entries {
-		names = append(names, e.Name())
+		if e.IsDir() && strings.HasPrefix(e.Name(), "run-") {
+			names = append(names, e.Name())
+		}
 	}
 	return names
 }

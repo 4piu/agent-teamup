@@ -30,7 +30,7 @@ func TestPrebuiltInstallProperties(t *testing.T) {
 	s.initProject()
 	first := buildVersioned(t, filepath.Join(s.root, "teamup-first"), "1.2.3")
 	second := buildVersioned(t, filepath.Join(s.root, "teamup-second"), "1.2.4")
-	target := filepath.Join(s.project, ".teamup", "bin", "teamup-core")
+	target := filepath.Join(s.project, ".teamup", "programs", "core", "teamup-core")
 	pinnedVersion := func() string {
 		out := s.must(s.project, "version", "--json")
 		return out
@@ -61,12 +61,12 @@ func TestPrebuiltInstallProperties(t *testing.T) {
 		s.expectRefusal(s.root, "install requires an initialized project", "install", first)
 	})
 	t.Run("interrupted update is recovered by the next install", func(t *testing.T) {
-		backup := filepath.Join(s.project, ".teamup", "bin", ".teamup-backup-test")
+		backup := filepath.Join(s.project, ".teamup", "programs", "core", ".teamup-backup-test")
 		if err := os.Link(target, backup); err != nil {
 			t.Fatal(err)
 		}
 		firstSHA, secondSHA := sha256File(t, first), sha256File(t, second)
-		stage := filepath.Join(s.project, ".teamup", "bin", ".teamup-stage-test")
+		stage := filepath.Join(s.project, ".teamup", "programs", "core", ".teamup-stage-test")
 		data, err := os.ReadFile(second)
 		if err != nil {
 			t.Fatal(err)

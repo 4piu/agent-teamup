@@ -85,9 +85,9 @@ func TestC3ReinstallAfterEdit(t *testing.T) {
 	before := s.coreSHA()
 	editCore(t, checkout, "C3")
 	s.must(s.project, "server", "up", "-d")
-	running := snapshot(t, filepath.Join(s.project, ".teamup", "bin"))
+	running := snapshot(t, filepath.Join(s.project, ".teamup", "programs", "core"))
 	s.expectRefusal(s.project, "project server is active; stop it before installing", "install", "--from", checkout)
-	assertSame(t, "refused install with the room running", running, snapshot(t, filepath.Join(s.project, ".teamup", "bin")))
+	assertSame(t, "refused install with the room running", running, snapshot(t, filepath.Join(s.project, ".teamup", "programs", "core")))
 	s.must(s.project, "server", "down", "--force")
 	s.must(s.project, "install", "--from", checkout)
 	source := objectAt(t, s.record(), "core", "source")
@@ -295,7 +295,7 @@ func TestC11OneInstallTransaction(t *testing.T) {
 		return s, checkout
 	}
 	pluginDirs := func(s *sandbox) []string {
-		entries, _ := os.ReadDir(filepath.Join(s.project, ".teamup", "plugins"))
+		entries, _ := os.ReadDir(filepath.Join(s.project, ".teamup", "programs", "plugins"))
 		var names []string
 		for _, e := range entries {
 			names = append(names, e.Name())
@@ -315,7 +315,7 @@ func TestC11OneInstallTransaction(t *testing.T) {
 			t.Fatalf("(a) left published plugin bundles: %v", got)
 		}
 	})
-	for name, dir := range map[string]string{"b staging the core fails after the plugins are published": ".teamup/bin", "c the record write fails": ".teamup"} {
+	for name, dir := range map[string]string{"b staging the core fails after the plugins are published": ".teamup/programs/core", "c the record write fails": ".teamup"} {
 		t.Run("filesystem fault: "+name, func(t *testing.T) {
 			s, checkout := prepare(t)
 			editCore(t, checkout, "C11")
@@ -366,7 +366,7 @@ func TestC11OneInstallTransaction(t *testing.T) {
 // original byte, mode and selection and remove what it published.
 func TestC11PriorSelectedPluginRestored(t *testing.T) {
 	pluginTree := func(s *sandbox) map[string]string {
-		return snapshot(t, filepath.Join(s.project, ".teamup", "plugins"))
+		return snapshot(t, filepath.Join(s.project, ".teamup", "programs", "plugins"))
 	}
 	for _, stage := range []string{"after_plugins_published", "core_activate", "record_write"} {
 		t.Run("seam: "+stage, func(t *testing.T) {
