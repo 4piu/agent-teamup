@@ -342,10 +342,12 @@ func TestPKGCHECKInstallLoadsOnlyOwnSettings(t *testing.T) {
 		t.Fatal("unchanged selection loaded again")
 	}
 	// A schema-refused file is recorded but not handed to the service.
-	if err := os.Remove(own); err != nil {
+	// A package can no longer ship defaults its own schema refuses, so the
+	// bad file is written by hand.
+	if err := os.WriteFile(own, []byte(`{"state_dir":42}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if answer := install("3.0.0", `{"state_dir":42}`); answer.Outcome != "start_failed" {
+	if answer := install("3.0.0", `{"state_dir":"default"}`); answer.Outcome != "start_failed" {
 		t.Fatal(answer)
 	}
 	if changes != 3 || provider.FilesEdited() || len(provider.Current().Problems) != len(admin.contexts[0].Problems)+1 {
