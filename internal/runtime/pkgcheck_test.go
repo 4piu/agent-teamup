@@ -106,7 +106,11 @@ func TestPKGCHECKRoomLoadRecordsOneEvent(t *testing.T) {
 
 // This fixture uses initializeDomain, including the production BeforeStart wiring.
 // The child records only its config, never its session credential.
-func pkgcheckRunningRoom(t *testing.T, initialBundle string) (*childServer, session.Session) {
+//
+// after, when given, runs once the initial bundle is installed and before the
+// room starts: it is where a test writes a bad state by hand, since a package
+// itself can no longer carry one.
+func pkgcheckRunningRoom(t *testing.T, initialBundle string, after ...func(root string)) (*childServer, session.Session) {
 	t.Helper()
 	root := t.TempDir()
 	selected, err := project.Init(context.Background(), root)
@@ -118,6 +122,9 @@ func pkgcheckRunningRoom(t *testing.T, initialBundle string) (*childServer, sess
 	}
 	if _, err := plugininstall.InstallLocal(context.Background(), root, initialBundle); err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range after {
+		f(root)
 	}
 	paths, err := localruntime.ResolvePaths(root, selected.Binding.ProjectID)
 	if err != nil {
@@ -281,14 +288,20 @@ func TestPKGCHECKRepairedBundleClearsProblemsAndStarts(t *testing.T) {
 		t.Run(defect, func(t *testing.T) {
 			capture := filepath.Join(t.TempDir(), "config.json")
 			schema := `{"type":"object","required":["state_dir"],"properties":{"state_dir":{"type":"string"}}}`
-			defaults := `{"state_dir":42}`
-			initialSchema := schema
-			if defect == "host schema" {
-				defaults = `{"state_dir":"repaired"}`
-				initialSchema = `{"type":"not-a-schema-type"}`
-			}
-			first := pkgcheckRuntimeBundle(t, "1.0.0", defaults, initialSchema, capture)
-			server, actor := pkgcheckRunningRoom(t, first)
+			// A package can't carry either defect, so v1 installs valid and the
+			// defect is written by hand before the room starts.
+			first := pkgcheckRuntimeBundle(t, "1.0.0", `{"state_dir":"repaired"}`, schema, capture)
+			server, actor := pkgcheckRunningRoom(t, first, func(root string) {
+				if defect == "own file" {
+					if err := os.WriteFile(filepath.Join(root, ".teamup", "config", "plugins", "fixture.pkgcheck.json"), []byte(`{"state_dir":42}`), 0600); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if err := os.WriteFile(pkgcheckInstalledFile(t, root, "schema.json"), []byte(`{"type":"not-a-schema-type"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			})
 			if len(server.config.provider.Current().Problems) == 0 {
 				t.Fatal("v1 defect was not reported")
 			}
@@ -341,8 +354,12 @@ func TestPKGCHECKInstalledProblemLoggedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle := pkgcheckRuntimeBundle(t, "1.0.0", `{"state_dir":42}`, `{"type":"object","properties":{"state_dir":{"type":"string"}}}`, filepath.Join(t.TempDir(), "config.json"))
+	bundle := pkgcheckRuntimeBundle(t, "1.0.0", `{"state_dir":"default"}`, `{"type":"object","properties":{"state_dir":{"type":"string"}}}`, filepath.Join(t.TempDir(), "config.json"))
 	if _, err := plugininstall.InstallLocal(context.Background(), root, bundle); err != nil {
+		t.Fatal(err)
+	}
+	// A package can't ship defaults its own schema refuses: write the bad file by hand.
+	if err := os.WriteFile(filepath.Join(root, ".teamup", "config", "plugins", "fixture.pkgcheck.json"), []byte(`{"state_dir":42}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
@@ -357,6 +374,23 @@ func TestPKGCHECKInstalledProblemLoggedOnce(t *testing.T) {
 	if count := strings.Count(logs.String(), problems[0].String()); count != 1 {
 		t.Fatalf("problem logged %d times: %s", count, &logs)
 	}
+}
+
+// pkgcheckInstalledFile returns the installed copy of a bundle member of the
+// fixture plugin, made writable so a test can break it by hand.
+func pkgcheckInstalledFile(t *testing.T, root, name string) string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(root, ".teamup", "programs", "plugins", "fixture.pkgcheck", "*", "*", name))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("installed %s: %v %v", name, matches, err)
+	}
+	if err := os.Chmod(filepath.Dir(matches[0]), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(matches[0], 0600); err != nil {
+		t.Fatal(err)
+	}
+	return matches[0]
 }
 
 func pkgcheckStateDir(t *testing.T, config plugins.PluginConfig) string {
