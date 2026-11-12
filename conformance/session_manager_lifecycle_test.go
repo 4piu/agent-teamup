@@ -29,6 +29,19 @@ func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 	if err := os.WriteFile(manifestPath, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The manifest declares its schema files, so the bundle carries them.
+	if err := os.Mkdir(filepath.Join(bundle, "schemas"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"plugin.schema.json", "templates.schema.json"} {
+		data, err := os.ReadFile(filepath.Join("..", "plugins", "session-manager", "schemas", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bundle, "schemas", name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	project := harness.project(t, "config-free-session-manager")
 	t.Cleanup(func() {
 		if t.Failed() {
