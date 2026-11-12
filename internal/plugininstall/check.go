@@ -53,10 +53,16 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	if err != nil || !safeRelative(executableRel) || executableRel == "manifest.json" {
 		return empty, fmt.Errorf("plugin executable must be inside the local bundle")
 	}
+	// SC-1 runs first so a declared schema that is a link or otherwise
+	// unusable is reported with its config_schemas context.
+	schemas, err := checkDeclaredSchemas(source, manifest)
+	if err != nil {
+		return empty, err
+	}
 	if err := validateBundleSource(ctx, source, executableRel); err != nil {
 		return empty, err
 	}
-	if err := checkDeclaredSchemas(source, manifest); err != nil {
+	if err := checkDefaultsAgainstSchema(source, manifest, schemas); err != nil {
 		return empty, err
 	}
 	for _, name := range []string{"manifest.json", executableRel, "THIRD_PARTY_NOTICES.txt"} {
@@ -67,10 +73,9 @@ func checkBundle(ctx context.Context, source string) (plugins.Manifest, error) {
 	return manifest, nil
 }
 
-// checkDeclaredSchemas applies SC-1 and SC-2: every declared settings schema
-// is a present, usable bundle file, and the bundle's default settings pass the
-// schema declared for the plugin's own file.
-func checkDeclaredSchemas(source string, manifest plugins.Manifest) error {
+// checkDeclaredSchemas applies SC-1: every declared settings schema is a
+// present, usable bundle file. It returns the schemas by config file key.
+func checkDeclaredSchemas(source string, manifest plugins.Manifest) (map[string][]byte, error) {
 	keys := make([]string, 0, len(manifest.ConfigSchemas))
 	for key := range manifest.ConfigSchemas {
 		keys = append(keys, key)
@@ -81,20 +86,27 @@ func checkDeclaredSchemas(source string, manifest plugins.Manifest) error {
 		rel := manifest.ConfigSchemas[key]
 		path := filepath.Join(source, rel)
 		if err := checkRegular(path); err != nil {
-			return fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
+			return nil, fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
 		}
 		if info, err := os.Lstat(path); err == nil && info.Size() > configprovider.MaxJSONSectionBytes {
-			return fmt.Errorf("config_schemas %s: %s is larger than the limit of at most %d bytes", key, rel, configprovider.MaxJSONSectionBytes)
+			return nil, fmt.Errorf("config_schemas %s: %s is larger than the limit of at most %d bytes", key, rel, configprovider.MaxJSONSectionBytes)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
+			return nil, fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
 		}
 		if err := configprovider.CheckHostSchema(data); err != nil {
-			return fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
+			return nil, fmt.Errorf("config_schemas %s: %s: %w", key, rel, err)
 		}
 		schemas[key] = data
 	}
+	return schemas, nil
+}
+
+// checkDefaultsAgainstSchema applies SC-2, after the member rules have vetted
+// the defaults file: the defaults pass the schema declared for the plugin's
+// own settings file.
+func checkDefaultsAgainstSchema(source string, manifest plugins.Manifest, schemas map[string][]byte) error {
 	schema, declared := schemas["plugins/"+manifest.PluginID+".json"]
 	if !declared {
 		return nil

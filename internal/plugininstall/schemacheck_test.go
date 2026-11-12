@@ -68,7 +68,7 @@ func TestSCHEMACHECKContentCheck(t *testing.T) {
 			if err := os.Symlink("real.json", filepath.Join(b, "own.json")); err != nil {
 				t.Fatal(err)
 			}
-		}, "own.json"},
+		}, "config_schemas " + ownKey + ": own.json"},
 		{"not json", func(t *testing.T, b string) {
 			declareSchemas(t, b, map[string]string{ownKey: "own.json"})
 			writeBundleFile(t, b, "own.json", `not json`)
@@ -141,10 +141,11 @@ func TestSCHEMACHECKInstallRefusesMissingSchema(t *testing.T) {
 	if err != nil || len(after.Plugins) != len(before.Plugins) || len(after.Plugins) != 0 {
 		t.Fatalf("selection changed: %+v %v", after.Plugins, err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".teamup", "plugins")); err == nil {
-		entries, _ := os.ReadDir(filepath.Join(root, ".teamup", "plugins"))
-		if len(entries) != 0 {
-			t.Fatalf("published artifacts: %v", entries)
-		}
+	entries, err := os.ReadDir(filepath.Join(root, ".teamup", "programs", "plugins"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("published artifacts: %v", entries)
 	}
 }
