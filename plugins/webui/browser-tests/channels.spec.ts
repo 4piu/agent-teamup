@@ -198,7 +198,7 @@ test("archiving a channel leaves focus in the dialog that is still open, not on 
   await page.getByRole("dialog", {name: /^Archive # /}).getByRole("button", {name: "Archive", exact: true}).click();
   await expect(details.getByText("Archived: read-only, history kept")).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
-  await expect(details.locator(":focus")).toHaveCount(1);
+  await expect(details).toBeFocused();
 });
 
 for (const size of [{width: 1440, height: 900}, {width: 850, height: 900}, {width: 833, height: 700}, {width: 390, height: 844}, {width: 320, height: 568}, {width: 640, height: 360}]) {
