@@ -27,7 +27,12 @@ import (
 
 func pkgcheckArchive(t *testing.T, change func(*tar.Header, []byte) (*tar.Header, []byte)) []byte {
 	t.Helper()
-	input, err := gzip.NewReader(bytes.NewReader(pluginArchive(t, "fixture.pkgcheck", "1.0.0", "service", plugins.PluginProtocolVersion)))
+	return retarArchive(t, pluginArchive(t, "fixture.pkgcheck", "1.0.0", "service", plugins.PluginProtocolVersion), change)
+}
+
+func retarArchive(t *testing.T, source []byte, change func(*tar.Header, []byte) (*tar.Header, []byte)) []byte {
+	t.Helper()
+	input, err := gzip.NewReader(bytes.NewReader(source))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,5 +359,47 @@ func TestPKGCHECKInstallLoadsOnlyOwnSettings(t *testing.T) {
 	}
 	if data, err := os.ReadFile(own); err != nil || string(data) != `{"state_dir":42}` {
 		t.Fatalf("bad settings changed: %s %v", data, err)
+	}
+}
+
+// SCHEMACHECK U-2: staging refuses a package whose declared schema is missing
+// and one whose defaults fail its own schema, as any unusable package.
+func TestSCHEMACHECKStagingRefusals(t *testing.T) {
+	for _, name := range []string{"missing schema", "defaults fail own schema"} {
+		t.Run(name, func(t *testing.T) {
+			p, _ := packageProject(t)
+			var data []byte
+			if name == "missing schema" {
+				data = retarArchive(t, pkgcheckServiceArchive(t, "1.0.0", `{"state_dir":"x"}`), func(h *tar.Header, b []byte) (*tar.Header, []byte) {
+					if strings.HasSuffix(h.Name, "/schema.json") {
+						return nil, nil
+					}
+					return h, b
+				})
+			} else {
+				data = pkgcheckServiceArchive(t, "1.0.0", `{}`)
+			}
+			var logs bytes.Buffer
+			old := log.Writer()
+			log.SetOutput(&logs)
+			defer log.SetOutput(old)
+			_, f := stageFile(t, p, "plugin.tgz", data)
+			wantSourceFailure(t, f, 422, "package_invalid")
+			if f.Message != "This isn't a Teamup plugin package." {
+				t.Fatal(f)
+			}
+			writeSourceError(httptest.NewRecorder(), *f)
+			want := "config_schemas plugins/fixture.pkgcheck.json: schema.json"
+			if name != "missing schema" {
+				want = "config-defaults/settings.json"
+			}
+			if strings.Count(logs.String(), "teamup: package_invalid:") != 1 || f.cause == nil || !strings.Contains(logs.String(), want) {
+				t.Fatalf("cause %q not logged once: %s", want, &logs)
+			}
+			entries, err := os.ReadDir(p.stageDir())
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("stage not empty: %v %v", entries, err)
+			}
+		})
 	}
 }

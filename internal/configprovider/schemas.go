@@ -159,3 +159,32 @@ func (p *Provider) HostSchemaProblem(host string) (string, bool) {
 	line, ok := p.state.HostProblems[host]
 	return line, ok
 }
+
+// CheckHostSchema reports whether data compiles as a host's settings schema,
+// exactly as the provider compiles a declared schema at room start.
+func CheckHostSchema(data []byte) error {
+	_, err := compileSchema(data)
+	return err
+}
+
+// CheckPluginFileAgainst validates a plugin settings file against a host
+// schema as the provider validates a plugin file. It returns the first
+// failing location, or nil.
+func CheckPluginFileAgainst(schema, data []byte) error {
+	compiled, err := compileSchema(schema)
+	if err != nil {
+		return err
+	}
+	if err := CheckPluginFile(data); err != nil {
+		return err
+	}
+	problems := schemaValidator(compiled)(data)
+	if len(problems) == 0 {
+		return nil
+	}
+	p := problems[0]
+	if p.Key == "" {
+		return errors.New(strings.TrimPrefix(p.Reason, ": "))
+	}
+	return fmt.Errorf("%s%s", p.Key, p.Reason)
+}
