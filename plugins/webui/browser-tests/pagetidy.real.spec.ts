@@ -70,7 +70,12 @@ test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no
     expect(hit.width, "touch: ⋯ hit area is at least 44 px wide (KA-8)").toBeGreaterThanOrEqual(44);
     expect(hit.height, "touch: ⋯ hit area is at least 44 px high (KA-8)").toBeGreaterThanOrEqual(44);
     await expect(page.locator(".channel-row").getByRole("button", {name: /^Drag # .* to reorder$/}), "touch: no row has a drag handle").toHaveCount(0);
-    expect((await edges(open)).height, "touch: row height unchanged").toBeCloseTo(rest[0].height, 0);
+    // The open row is as tall as the ⋯ needs (at least 44 px, as on main); other rows keep their height.
+    expect((await edges(open)).height, "touch: the open row holds the ⋯").toBeGreaterThanOrEqual(44);
+    expect((await edges(rowOf(page, b.name))).height, "touch: other rows keep their height").toBeCloseTo(rest[1].height, 0);
+    const rowBox = (await open.boundingBox())!, badgeBox = (await badgeOf(open).boundingBox())!;
+    expect(hit.x >= rowBox.x - 0.5 && hit.y >= rowBox.y - 0.5 && hit.x + hit.width <= rowBox.x + rowBox.width + 0.5 && hit.y + hit.height <= rowBox.y + rowBox.height + 0.5, "touch: ⋯ sits inside its row").toBe(true);
+    expect(hit.x + hit.width, "touch: ⋯ does not overlap the badge").toBeLessThanOrEqual(badgeBox.x + 0.5);
     await channel(page, quiet.name); await settled(page);
     expect(await shown(actionsOf(quietRow)), "touch: ⋯ at the right padding when the open row has no badge").toBe(true);
     expect(Math.abs(await rightOf(actionsOf(quietRow)) - (await edges(quietRow)).contentRight)).toBeLessThanOrEqual(1);
