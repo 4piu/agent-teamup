@@ -1,5 +1,7 @@
 # Catalog baseline mapping
 
+Changelog: 2026-11-17 — AT-319 PAGETIDY retakes five dark references (desktop-1440 `settings-general`; phone-390 `settings-general`, `settings-attachments`, `human-status-popover`, `room-reply-chain`) and adds the `settings-room` scene (desktop-1440, phone-390); see the AT-319 section at the end.
+
 Changelog: 2026-11-10 — AT-305 SCENESETTLE retakes one dark reference (phone-390 `room-reply-chain`) from the settled actual: the open reached the latest message, so R-2 has marked the channel read and MB-9 offers `Next unread channel: # global`; the old reference caught the page before that marking (about 30% of runs on main). Alice's ruling 2026-11-10; see the AT-305 section at the end.
 
 Changelog: 2026-11-07 — AT-303 PAGEPOLISH retakes 20 dark references (11 desktop-1440, 9 phone-390: 12 M-1, 6 M-3 with A-1, 2 emoji-picker) and removes the two `reaction-detail` keys (the dialog is gone); see the AT-303 section at the end.
@@ -147,3 +149,18 @@ Reference: page head 977a262e on tester tip 0bc3fa58, container route. The catal
 | Dark key | Classification |
 |---|---|
 | phone-390 / room-reply-chain | **Page rules:** the open reached the latest message of # webui (probe: scroller bottom 0 px from the end, `msg_real_chain3` loaded), so R-2 marks the channel read with no dwell, and MB-9 offers `Next unread channel: # global` under the last message. The old reference was taken before that marking. Same pixel difference (13010) in every failing run on main and on the candidate; the retake is the settled actual of the unchanged screenshot assertion. |
+
+
+## AT-319 PAGETIDY: 5 retakes and 2 new references
+
+References are the actuals of the unchanged screenshot assertion on the pinned container route, at page head `44c793f4`, reviewed by eye against the expected image. Each difference follows the spec (dev-notes `2026-11-17-pagetidy-...contract-claude.md`):
+
+| Dark key | Page rule |
+|---|---|
+| desktop-1440 and phone-390 / settings-general | TD-7, TD-9: the tab strip gains `Room`; General holds Project name, Appearance, Notifications and Messages only. |
+| phone-390 / settings-attachments | TD-7: the tab strip gains `Room`, so the strip scrolls sooner. |
+| phone-390 / human-status-popover | TD-1, TD-2: the sidebar rows lose the pencil and the open row shows its badge with `⋯` 4 px left of it; TD-6 removes the `Next unread channel` button, so the list sits higher. |
+| phone-390 / room-reply-chain | TD-6: the `Next unread channel` bar above the composer is gone. |
+| desktop-1440 and phone-390 / settings-room (new) | TD-10 to TD-13, TD-L2: the Room tab on the nominal room, with `Stop an unused room after` at 15 minutes so its Default line shows. The scene answers `GET /v1/config` with the full table (page route in `catalog.spec.ts`); the first capture is the scene's own screenshot. |
+
+All other scenes pass unchanged. The scene `dialog-channel-details` and the archive/delete dialogs now open through the row menu and the header's Edit channel button (TD-3, TD-5).

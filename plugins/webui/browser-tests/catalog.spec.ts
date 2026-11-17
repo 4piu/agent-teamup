@@ -41,6 +41,50 @@ const settings = async (page: Page, tab: string) => {
   await panel.getByRole("tab", {name: tab, exact: true}).click();
   await page.waitForTimeout(300);
 };
+
+/** AT-319: the room's configuration as `GET /v1/config` now answers it (spec table "Room settings"): key, label, group, unit, minimum, maximum, never, default, meaning. */
+const roomSettings: Array<[string, string, string, string, number | null, number | null, number | null, unknown, string]> = [
+  ["display_name", "Room name", "room", "text", null, null, null, null, "The name people see for this room."],
+  ["on_demand", "Start and stop the room automatically", "room", "boolean", null, null, null, true, "The room starts when someone uses it and stops when it is unused."],
+  ["idle_timeout_ms", "Stop an unused room after", "room", "duration_ms", 10000, 86400000, null, 600000, "How long the room waits with no one using it before it stops."],
+  ["allow_dismissed_rejoin", "Let removed agents join again", "room", "boolean", null, null, null, false, "Whether an agent that was removed can come back by itself."],
+  ["max_message_bytes", "Longest message", "messages", "bytes", 1024, 1048576, null, 16384, "The largest message text the room accepts."],
+  ["land_message_count", "Messages shown per delivery", "messages", "count", 0, 100, null, 10, "How many messages an agent sees at once."],
+  ["excerpt_bytes", "Excerpt length", "messages", "bytes", 64, 16384, null, 2048, "How much of a long message an excerpt shows."],
+  ["max_tool_result_bytes", "Largest result shown to an agent", "messages", "bytes", 8192, 16777216, null, 65536, "The most a tool answer can show an agent."],
+  ["normal_delay_ms", "Wait before a normal message wakes its recipient", "delivery", "duration_ms", 0, 3600000, null, 60000, "How long a normal message waits before it wakes an agent."],
+  ["low_delay_ms", "Wait before a low message wakes its recipient", "delivery", "duration_ms", 0, 86400000, -1, 1800000, "How long a low message waits before it wakes an agent."],
+  ["fetch_interval_ms", "How often agents check for mail", "delivery", "duration_ms", 1000, 600000, null, 30000, "How often an agent looks for new mail."],
+  ["max_attachment_bytes", "Largest attached file", "attachments", "bytes", 1, 9007199254740991, null, 26214400, "The largest file one message can carry."],
+  ["max_message_attachments", "Files per message", "attachments", "count", 1, null, null, 10, "How many files one message can carry."],
+  ["attachments_warn_bytes", "Warn when attachments use more than", "attachments", "bytes", 1048576, 9007199254740991, null, 5368709120, "The size of stored attachments that raises a warning."],
+  ["usage_warn_percent", "Warn when an app's usage reaches", "usage", "percent", 1, 100, null, 80, "The share of an app's usage limit that raises a warning."],
+  ["log_max_bytes", "Start a new log file at", "logs_and_backups", "bytes", 65536, 1073741824, null, 10485760, "How large a log file grows before a new one starts."],
+  ["log_keep", "Old log files kept", "logs_and_backups", "count", 1, 100, null, 3, "How many earlier log files are kept."],
+  ["backup_keep", "Backups kept", "logs_and_backups", "count", 1, 1000, null, 5, "How many backups are kept."],
+  ["connection_timeout_ms", "Close a silent connection after", "advanced", "duration_ms", 10000, 600000, null, 90000, "How long a quiet connection stays open."],
+  ["dormant_probe_interval_ms", "How often a waiting app looks for the room", "advanced", "duration_ms", 250, 60000, null, 2000, "How often an app that is waiting checks whether the room is back."],
+  ["event_batch_window_ms", "Gather events for", "advanced", "duration_ms", 0, 2000, null, 100, "How long changes are gathered before they are sent."],
+  ["event_retention_ms", "Keep the change log for", "advanced", "duration_ms", 3600000, 31536000000, null, 604800000, "How long the change log is kept."],
+  ["max_replay_events", "Most changes caught up one by one", "advanced", "count", 100, 1000000, null, 5000, "The most changes a returning app catches up one at a time."],
+  ["idempotency_ttl_ms", "Remember retried requests for", "advanced", "duration_ms", 3600000, 31536000000, null, 86400000, "How long a retried request is recognised."],
+  ["service_change_rate_per_s", "Plugin changes per second", "advanced", "per_second", 1, 10000, null, 100, "How many changes a plugin may make each second."],
+  ["service_change_burst", "Plugin changes in one burst", "advanced", "count", 1, 100000, null, 500, "How many changes a plugin may make at once."],
+  ["format_version", "Settings file format", "advanced", "format", null, null, null, 1, "The version of the settings file."]
+];
+/** The Room tab on the nominal catalog: the room's own answer, with one value changed from its default so a Default line shows. */
+const roomTab = async (page: Page) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch(), document = await response.json();
+    document.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, def, meaning]) => {
+      const saved = key === "idle_timeout_ms" ? 900000 : key === "display_name" ? "Teamup demo" : def;
+      return {key, saved, running: saved, default: def, start_only: false, applies_at_next_start: false, meaning, label, group, unit, minimum, maximum, never_value};
+    });
+    await route.fulfill({response, json: document});
+  });
+  await settings(page, "Room");
+};
 const card = async (page: Page, name: string) => { await members(page); await openMemberCard(page, personRow(page, name)); };
 const roomMessages = async (page: Page) => { await expect(page.locator("[data-message-id]").first()).toBeVisible(); };
 /** AT-314: these short seeded channels open at their first unread and have unread in another channel. */
@@ -121,6 +165,7 @@ export const surfaces: Surface[] = [
   {id: "member-card-historical", scope: ".member-card, .member-sheet", open: (page) => card(page, "retired-reviewer")},
   {id: "member-card-human-long", scope: ".member-card, .member-sheet", open: (page) => card(page, "Hooman Alexander")},
   {id: "settings-general", scope: modalScope, open: (page) => settings(page, "General")},
+  {id: "settings-room", scope: modalScope, open: roomTab},
   {id: "settings-access", scope: modalScope, open: (page) => settings(page, "Access")},
   {id: "settings-attachments", scope: modalScope, open: (page) => settings(page, "Attachments")},
   {id: "settings-plugins", scope: modalScope, open: (page) => settings(page, "Plugins")},
@@ -166,7 +211,7 @@ export const surfaces: Surface[] = [
     await expect(panel.locator(".dialog-actions")).toBeInViewport({ratio: 1});
     expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
   }},
-  {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await openChannelDetails(page, page.locator(".channel-row").filter({has: page.locator(".channel-button").filter({hasText: /^# global$/})}), "global"); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await openChannelDetails(page, page.locator(".channel-row").filter({has: page.locator(".channel-button").filter({hasText: /^# global$/})}), "# global"); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-archive-channel", scope: actionDialogScope, open: channelDestructiveDialog("Archive channel")},
   {id: "dialog-delete-channel", scope: actionDialogScope, open: channelDestructiveDialog("Delete channel")},
   {id: "dialog-restart-confirmation", scope: actionDialogScope, open: async (page) => {
