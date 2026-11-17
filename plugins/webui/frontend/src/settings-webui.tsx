@@ -1,7 +1,6 @@
 import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
-import {AgentsAfterRestartControl, type AgentsAfterRestartStore} from "./agents-after-restart";
 import {notificationHint, type NotificationSupport} from "./notifications";
 import {Checkbox, FormRow, FormSection, Input, Radio} from "./ui";
 
@@ -14,19 +13,13 @@ interface Props {
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   markReadOnScroll: {enabled: boolean; set: (enabled: boolean) => void};
   projectAction?: React.ReactNode;
-  configuration?: React.ReactNode;
-  roomInstructions?: React.ReactNode;
-  agentsAfterRestart?: AgentsAfterRestartStore;
   notifications?: {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean};
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, markReadOnScroll, projectAction, configuration, roomInstructions, agentsAfterRestart, notifications}: Props) {
+export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, markReadOnScroll, projectAction, notifications}: Props) {
   return <div className="webui-settings">
     {projectAction}
-    {configuration}
-    {roomInstructions}
-    {agentsAfterRestart&&<AgentsAfterRestartControl store={agentsAfterRestart}/>}
     <FormSection title="Appearance" className="appearance">
       <FormRow radios label="Theme"><div className="appearance-group">
         {(["system", "light", "dark"] as const).map((value) => <Radio key={value} name="theme" checked={theme.theme === value} onChange={() => theme.set(value)}

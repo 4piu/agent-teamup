@@ -1,14 +1,17 @@
 import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
 import type {ConfigDocument, ConfigEntry} from "./config-settings";
-import {changedElsewhere, configSaveFailure, formatConfigValue, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
-import {Alert, Button, FormRow, FormSection, Input, Switch} from "./ui";
+import {changedElsewhere, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
+import {Alert, Button, FormRow, FormSection, Input, Select, Switch} from "./ui";
 import "./config-settings.css";
+
+import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
 
 const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : typeof entry.saved === "string" ? entry.saved : String(entry.saved);
 
 export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   useEffect(()=>{
+    void store.load();
     // Files are edited outside the page: read again when the person comes back.
     const back = () => {if (document.visibilityState === "visible") void store.load();};
     window.addEventListener("focus",back);document.addEventListener("visibilitychange",back);
@@ -31,7 +34,8 @@ export function ConfigSettings({store, roomInstructions, focusKey, focusRequest 
     {[...(document?.problems??[]),...view.problems].map((line,index)=><p className="validation-error" role="alert" key={index}>{line}</p>)}
     {!document && !view.error && <p role="status">Loading…</p>}
     {document && <>
-      <FormSection title="Room">{document.entries.map(entry=><ConfigEntryField key={entry.key} entry={entry} document={document} store={store}/>)}{roomInstructions}</FormSection>
+      {([['room','Room'],['messages','Messages'],['delivery','Delivery'],['attachments','Attachments'],['usage','Usage'],['logs_and_backups','Logs and backups'],['advanced','Advanced']] as const).map(([group,title])=><FormSection key={group} title={title}>{document.entries.filter(entry=>entry.group===group).map(entry=><ConfigEntryField key={entry.key} entry={entry} document={document} store={store}/>)}</FormSection>)}
+      {roomInstructions}
     </>}
   </div>;
 }
@@ -39,13 +43,19 @@ export function ConfigSettings({store, roomInstructions, focusKey, focusRequest 
 export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; document: ConfigDocument; store: ConfigSettingsStore}) {
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   const [base,setBase] = useState({entry,revision:document.revision});
-  const [draft,setDraft] = useState(()=>draftValue(entry));
+  const initial = (entry: ConfigEntry) => typeof entry.saved === "number" ? openingNumber(entry.saved === entry.never_value ? 0 : entry.saved,entry.unit) : {number:draftValue(entry),factor:1};
+  const [draft,setDraft] = useState(()=>initial(entry).number);
+  const [factor,setFactor] = useState(()=>initial(entry).factor);
+  const [never,setNever] = useState(entry.never_value !== null && entry.saved === entry.never_value);
+  const resetDraft = (entry: ConfigEntry) => {const value=initial(entry);setDraft(value.number);setFactor(value.factor);setNever(entry.never_value !== null && entry.saved===entry.never_value);};
+  const numeric = typeof entry.default === "number";
+  const draftWire = numeric ? configNumber({number:draft,factor},never,entry.never_value) : typeof entry.default === "boolean" ? draft === "true" : draft === "" ? null : draft;
   const [failure,setFailure] = useState<ConfigFailure>();
   const [saved,setSaved] = useState(false);
   const lastEdit = useRef<ConfigEdit>(undefined);
-  const dirty = draft !== draftValue(base.entry);
+  const dirty = draftWire !== base.entry.saved;
   const saving = view.saving === entry.key;
-  const currentDraft = !dirty && !saving ? draftValue(entry) : draft;
+  const currentDraft = draft;
   const changed = dirty && document.revision !== base.revision;
   const id = useId();
   const reloaded = useRef(view.reloadVersion);
@@ -55,26 +65,25 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     setBase({entry,revision:document.revision});setFailure(undefined);
   },[view.reloadVersion,entry,document.revision]);
   useEffect(()=>{
-    if (!dirty && !saving && document.revision !== base.revision) {setBase({entry,revision:document.revision});setDraft(draftValue(entry));}
+    if (!dirty && !saving && document.revision !== base.revision) {setBase({entry,revision:document.revision});resetDraft(entry);}
   },[dirty,saving,entry,document.revision,base.revision]);
   useEffect(()=>{if (!saved) return;const timer = window.setTimeout(()=>setSaved(false),3000);return ()=>window.clearTimeout(timer);},[saved]);
   const submit = async (retry = false) => {
-    if (view.saving || view.reloading) return;
+    if (!dirty || view.saving || view.reloading) return;
     if (entry.key === "display_name" && draft !== "" && ([...draft].length > 128 || /[\p{Cc}]/u.test(draft))) {
       setFailure({messages:["Use 1–128 characters with no control characters, or leave it empty."],problems:[]});return;
     }
-    let value: unknown = draft;
-    if (typeof entry.default === "number") {
-      value = Number(draft);
-      if (!draft.trim() || !Number.isInteger(value)) {setFailure({messages:["Enter a whole number."],problems:[]});return;}
-    } else if (typeof entry.default === "boolean") value = draft === "true";
-    else value = draft === "" ? null : draft;
+    const value = draftWire;
+    if (numeric && value === undefined) {setFailure({messages:["Enter a whole number."],problems:[]});return;}
+    if (typeof value === "number" && value !== entry.never_value && ((entry.minimum !== null && value < entry.minimum) || (entry.maximum !== null && value > entry.maximum))) {
+      setFailure({messages:[boundsMessage(entry)],problems:[]});return;
+    }
     const edit = retry && lastEdit.current ? lastEdit.current : {expected_revision:base.revision,values:{[entry.key]:value}};
     lastEdit.current = edit;setFailure(undefined);setSaved(false);
     try {
       const confirmed = await store.save(edit);
       const latest = confirmed.entries.find(value=>value.key===entry.key);
-      if (latest) {setBase({entry:latest,revision:confirmed.revision});setDraft(draftValue(latest));setSaved(true);}
+      if (latest) {setBase({entry:latest,revision:confirmed.revision});resetDraft(latest);setSaved(true);}
     } catch (error) {setFailure(configSaveFailure(error,entry.key));}
   };
   const edit = (value: string) => {
@@ -86,20 +95,23 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     const latest = store.current();
     if (latest.error || !latest.document) return;
     const confirmed = latest.document.entries.find(value=>value.key===entry.key);
-    if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});setDraft(draftValue(confirmed));setFailure(undefined);setSaved(false);}
+    if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});resetDraft(confirmed);setFailure(undefined);setSaved(false);}
   };
-  return <div data-config-key={entry.key}><FormRow label={entry.key} htmlFor={id} help={entry.meaning}>
-    <p className="config-confirmed"><code>{formatConfigValue(entry.saved)}</code></p>
-    {entry.key !== "format_version" && <form className="config-entry-form" onSubmit={event=>{event.preventDefault();void submit();}}>
-      {typeof entry.default === "boolean"
-        ? <Switch id={id} aria-label={entry.key} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
-        : <Input className="ui-input" id={id} aria-label={entry.key} type={typeof entry.default === "number" ? "number" : "text"} step={typeof entry.default === "number" ? 1 : undefined} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
-      <Button variant="outline" type="submit" disabled={!dirty || !!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>
+  const choices = unitChoices(entry.unit);
+  return <div className="config-entry" data-config-key={entry.key}><FormRow label={entry.label} htmlFor={id} help={<>{entry.meaning}<code className="config-key-hint">{entry.key}</code></>}>
+    {entry.unit === "format" ? <p className="config-value">{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
+      {entry.unit === "boolean"
+        ? <Switch id={id} aria-label={entry.label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
+        : <Input className="ui-input" id={id} aria-label={entry.label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
+      {choices.length > 0 && <Select aria-label={`Unit for ${entry.label}`} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
+      {entry.unit === "percent" && <span>%</span>}{entry.unit === "per_second" && <span>per second</span>}
+      {entry.never_value !== null && <Switch aria-label="Never" label="Never" checked={never} disabled={saving} onChange={event=>{if (!dirty) setBase({entry,revision:document.revision});setNever(event.target.checked);setFailure(undefined);setSaved(false);}}/>}
+      {dirty && <Button variant="outline" type="submit" disabled={!!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>}
       <span className="config-save-status" role="status">{saved ? "Saved" : ""}</span>
     </form>}
-    <p className="field-note">Default: {formatConfigValue(entry.default)}</p>
+    {entry.saved !== entry.default && <p className="field-note">Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p>}
     {entry.key === "display_name" && <p className="field-note">Leave it empty to show no name.</p>}
-    {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatConfigValue(entry.running)}</p>}
+    {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatSettingValue(entry.running,entry.unit,entry.never_value)}</p>}
     {changed && !saving && <Alert tone="warning" title={changedElsewhere} detail={<Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>Reload</Button>}/>}
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}
       {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?"Reload":"Retry"}</Button>}

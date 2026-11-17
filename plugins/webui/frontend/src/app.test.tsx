@@ -59,7 +59,7 @@ describe("room shell", () => {
     expect(navigation.indexOf(">Questions</button>")).toBeLessThan(navigation.indexOf('<h2 id="channels-heading">Channels</h2>'));
     expect(navigation).not.toContain('aria-label="Reorder #');
     const channelRow = navigation.slice(navigation.indexOf('data-order-id="chn_ops"'));
-    expect(channelRow).toContain('aria-label="Edit # ops"');
+    expect(channelRow).toContain('aria-label="Actions for # ops"');expect(channelRow).not.toContain('class="channel-edit"');
     expect(picker.indexOf("Everyone in # ops")).toBeLessThan(picker.indexOf("In channel"));
     expect(picker.indexOf("In channel")).toBeLessThan(picker.indexOf("Not in channel"));
     const positions = (ids: string[]) => ids.map((id) => picker.indexOf(`data-recipient-id="${id}"`));

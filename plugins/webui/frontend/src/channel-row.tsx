@@ -1,0 +1,61 @@
+import {Menu as BaseMenu} from "@base-ui/react/menu";
+import {useEffect, useRef, useState, type ReactNode} from "react";
+import type {MenuOrder} from "./member-menu";
+import {Icon, IconButton} from "./icons";
+import {chooseMove, reorderItems, type Reorder} from "./sidebar-order-ui";
+import type {MenuItem} from "./ui/menu";
+
+export function channelMenuItems(administrator: boolean, unread: boolean, marking: boolean, order: MenuOrder): MenuItem[] {
+  return [{id:"edit",label:administrator?"Edit channel":"Channel details",icon:administrator?"edit":"info"},
+    ...(unread ? [{id:"read",label:"Mark all as read",icon:"check" as const,disabled:marking}] : []), ...reorderItems(order)];
+}
+
+/** One shared menu for the row button, right-click and a stationary 500 ms touch. */
+export function ChannelRow({id, name, current, administrator, unread, marking, reorder, onEdit, onMarkRead, children}: {
+  id: string; name: string; current: boolean; administrator: boolean; unread: boolean; marking: boolean; reorder: Reorder;
+  onEdit: (opener: HTMLElement | undefined)=>void; onMarkRead: ()=>void; children: ReactNode;
+}) {
+  const row = useRef<HTMLLIElement>(null);
+  const [open,setOpen] = useState(false);
+  const [point,setPoint] = useState<{x:number;y:number}>();
+  const [explain,setExplain] = useState<string>();
+  const press = useRef<{x:number;y:number;timer:ReturnType<typeof setTimeout>}>(undefined);
+  const suppressClick = useRef(false);
+  const cancelPress = () => {if (press.current) clearTimeout(press.current.timer);press.current=undefined;};
+  useEffect(()=>cancelPress,[]);
+  const order = reorder.menuOrder(id);
+  const items = channelMenuItems(administrator,unread,marking,order);
+  const link = () => row.current?.querySelector<HTMLElement>(".channel-button") ?? null;
+  const choose = (action: string) => {
+    if (action === "edit") onEdit(link() ?? undefined);
+    else if (action === "read") onMarkRead();
+    else setExplain(chooseMove(order,action));
+    setOpen(false);
+  };
+  return <BaseMenu.Root open={open} modal={false} onOpenChange={next=>{setOpen(next);if (!next) setPoint(undefined);}}>
+    <li ref={row} className="orderable channel-row" data-current={current} data-menu-open={open || undefined} {...reorder.rowProps(id)}
+      onContextMenu={event=>{event.preventDefault();if (press.current) suppressClick.current=true;cancelPress();setPoint({x:event.clientX,y:event.clientY});setOpen(true);}}
+      onPointerDown={event=>{
+        if (event.pointerType !== "touch" || (event.target as HTMLElement).closest(".channel-actions")) return;
+        cancelPress();suppressClick.current=false;
+        const {clientX:x,clientY:y}=event;
+        press.current={x,y,timer:setTimeout(()=>{suppressClick.current=true;setPoint({x,y});setOpen(true);press.current=undefined;},500)};
+      }}
+      onPointerMove={event=>{if (press.current && Math.hypot(event.clientX-press.current.x,event.clientY-press.current.y)>=10) cancelPress();}}
+      onPointerUp={cancelPress} onPointerCancel={cancelPress}
+      onClickCapture={event=>{if (suppressClick.current) {event.preventDefault();event.stopPropagation();suppressClick.current=false;}}}>
+      {children}
+      <BaseMenu.Trigger render={<IconButton className="channel-actions" icon="more" label={`Actions for ${name}`} onPointerDown={()=>setPoint(undefined)}/>} />
+      {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={()=>setExplain(undefined)}/></p>}
+    </li>
+    <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner" align="start" sideOffset={point?0:4} collisionPadding={8}
+      anchor={point ? {getBoundingClientRect:()=>new DOMRect(point.x,point.y,0,0)} : undefined}>
+      <BaseMenu.Popup className="ui-popup ui-menu" finalFocus={link}>
+        {items.map(item=><BaseMenu.Item key={item.id} className="ui-menu-item" disabled={item.disabled} aria-disabled={Boolean(item.unavailable)}
+          data-unavailable={item.unavailable || undefined} onClick={()=>choose(item.id)}>
+          {item.icon && <Icon name={item.icon}/>}<span>{item.label}</span>
+        </BaseMenu.Item>)}
+      </BaseMenu.Popup>
+    </BaseMenu.Positioner></BaseMenu.Portal>
+  </BaseMenu.Root>;
+}

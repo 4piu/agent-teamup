@@ -20,7 +20,7 @@ beforeEach(()=>{
  host=document.createElement("div");document.body.append(host);root=createRoot(host);
 });
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealTimers();delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT;});
-const doc = (name: string | null = null):ConfigDocument=>({revision:"opaque",problems:[],plugins:{},templates:{},entries:[{key:"display_name",saved:name,running:name,default:null,start_only:false,applies_at_next_start:false,meaning:"null shows none"}]});
+const doc = (name: string | null = null):ConfigDocument=>({revision:"opaque",problems:[],plugins:{},templates:{},entries:[{label:"Room name",group:"room",unit:"text",minimum:null,maximum:null,never_value:null,key:"display_name",saved:name,running:name,default:null,start_only:false,applies_at_next_start:false,meaning:"null shows none"}]});
 const person = (extra:Partial<Member>={}):Member=>({id:"mem_person",display_name:"Ada",description:"",avatar_seed:null,kind:"human",revision:1,membership:"active",presence:"online",activity:null,runtime:null,mail_paused:false,worker:null,control_mode:null,authority_epoch:1,created_at:"2026-10-29T00:00:00Z",updated_at:"2026-10-29T00:00:00Z",last_online_at:null,...extra});
 const wire = (fetchJSON:unknown=vi.fn(async()=>doc()))=>({fetchJSON} as unknown as RoomTransport);
 async function fill(input:HTMLInputElement|HTMLTextAreaElement,value:string){await act(async()=>{Object.getOwnPropertyDescriptor(input instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});}
@@ -35,14 +35,14 @@ describe("W-1 integration R-8/R-9",()=>{
  });
  it.each(["\u0000bad","x".repeat(129)])("rejects invalid project name before PUT: %j",async value=>{
   const fetchJSON=vi.fn(async()=>doc());const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));
-  await fill(host.querySelector('input[aria-label="display_name"]')!,value);await submit();
+  await fill(host.querySelector('input[aria-label="Room name"]')!,value);await submit();
   expect(fetchJSON.mock.calls.some(args=>(args as unknown as [string,RequestInit?])[1]?.method==="PUT")).toBe(false);
   expect(host.textContent).toContain("Use 1–128 characters with no control characters, or leave it empty.");
  });
  it("empty project name saves null and shows the exact help",async()=>{
   let current=doc("Old");const fetchJSON=vi.fn(async(_path:string,init?:RequestInit)=>{if(init?.method==="PUT")current=doc();return current;});
   const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));
-  expect(host.textContent).toContain("Leave it empty to show no name.");await fill(host.querySelector('input[aria-label="display_name"]')!,"");await submit();
+  expect(host.textContent).toContain("Leave it empty to show no name.");await fill(host.querySelector('input[aria-label="Room name"]')!,"");await submit();
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"opaque",values:{display_name:null}});
  });
  it("explicit Reload keeps a stale edit and saves it against the reread revision",async()=>{

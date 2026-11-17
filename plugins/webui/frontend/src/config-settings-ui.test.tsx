@@ -8,14 +8,14 @@ import {HTTPError, type RoomTransport} from "./transport";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 let host: HTMLDivElement, root: Root;
 const doc = (revision="r1", saved=1000):ConfigDocument => ({revision,problems:[],files_edited:true,templates:{helper:{harness_id:"codex"}},plugins:{"teamup.webui":{enabled:true}},entries:[
-  {key:"timeout_ms",saved,running:1000,default:1000,start_only:true,applies_at_next_start:true,meaning:"A delay."},
-  {key:"other",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"Another field."},
-  {key:"flag",saved:false,running:false,default:false,start_only:false,applies_at_next_start:false,meaning:"A switch."}
+  {label:"Timeout",group:"room",unit:"count",minimum:0,maximum:null,never_value:null,key:"timeout_ms",saved,running:1000,default:1000,start_only:true,applies_at_next_start:true,meaning:"A delay."},
+  {label:"Other value",group:"room",unit:"count",minimum:0,maximum:null,never_value:null,key:"other",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"Another field."},
+  {label:"Enable flag",group:"room",unit:"boolean",minimum:null,maximum:null,never_value:null,key:"flag",saved:false,running:false,default:false,start_only:false,applies_at_next_start:false,meaning:"A switch."}
 ]});
 beforeEach(()=>{host=document.createElement("div");document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealTimers();});
 async function edit(key: string, value: string) {
-  const input=host.querySelector<HTMLInputElement>(`input[aria-label="${key}"]`)!;
+  const input=host.querySelector<HTMLInputElement>(`[data-config-key="${key}"] input`)!;
   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,value);input.dispatchEvent(new Event("input",{bubbles:true}));});
 }
 function field(key="timeout_ms") {return host.querySelector(`[data-config-key="${key}"]`)!;}
@@ -28,18 +28,18 @@ async function setup() {
   return {store,fetchJSON,set:(value:ConfigDocument)=>{current=value;}};
 }
 it("S-1 shows the room's settings only: no plugin sections and no worker templates", async()=>{
-  const {fetchJSON}=await setup();expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room"]);
-  expect(field().textContent).toContain("Default: 1000");expect(field().textContent).toContain("Applies at next start · running: 1000");
+  const {fetchJSON}=await setup();expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","Messages","Delivery","Attachments","Usage","Logs and backups","Advanced"]);
+  expect(field().textContent).not.toContain("Default:");expect(field().textContent).toContain("Applies at next start · running: 1000");
   expect(host.textContent).not.toContain("Edit plugins/");expect(host.textContent).not.toContain("Worker templates");
   expect(fetchJSON.mock.calls.map(([path])=>path)).not.toContain("/api/v1/plugins");
 });
-it("R-2 keeps confirmed text during delay, serializes saves and shows Saved only after reread", async()=>{
-  vi.useFakeTimers();const {fetchJSON,set}=await setup();await edit("timeout_ms","2000");let finish!:(value:unknown)=>void;
+it("R-2 keeps the draft during delay, serializes saves and shows Saved only after reread", async()=>{
+  vi.useFakeTimers();const {fetchJSON,set}=await setup();await edit("timeout_ms","2000");await edit("other","4");let finish!:(value:unknown)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));await save();
-  expect(field().querySelector("code")!.textContent).toBe("1000");expect(field().textContent).toContain("Saving…");
+  expect(field().querySelector("input")!.value).toBe("2000");expect(field().textContent).not.toContain("Saved");expect(field().textContent).toContain("Saving…");
   expect(field().querySelector("input")!.readOnly).toBe(true);expect(field("other").querySelector("button")!.disabled).toBe(true);
   set(doc("r2",2000));await act(async()=>finish({revision:"r2",lines:[]}));
-  expect(field().querySelector("code")!.textContent).toBe("2000");expect(field().textContent).toContain("Saved");
+  expect(field().querySelector("input")!.value).toBe("2000");expect(field().querySelector("code")!.textContent).toBe("timeout_ms");expect(field().textContent).toContain("Default: 1000");expect(field().textContent).toContain("Saved");
   await act(async()=>vi.advanceTimersByTime(3000));expect(field().textContent).not.toContain("Saved");
 });
 it("R-3 Retry repeats the same rejected edit and revision", async()=>{
@@ -79,12 +79,12 @@ it("R-2 sends a boolean in its native JSON type", async()=>{
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body)).values).toEqual({flag:true});
 });
 it("R-2 presents format_version as a read-only format marker", async()=>{
-  const document=doc();document.entries.push({key:"format_version",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"File format; must be 2."});
+  const document=doc();document.entries.push({label:"Settings file format",group:"advanced",unit:"format",minimum:null,maximum:null,never_value:null,key:"format_version",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"File format; must be 2."});
   const fetchJSON=vi.fn(async(path:string)=>path.endsWith("plugins")?{plugins:[]}:document);
   const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
   await act(async()=>root.render(<ConfigSettings store={store}/>));
   expect(field("format_version").querySelector("input,button,form")).toBeNull();
-  expect(field("format_version").textContent).toContain("Default: 2");
+  expect(field("format_version").textContent).not.toContain("Default:");expect(field("format_version").querySelector(".config-value")!.textContent).toBe("2");
   expect(field("format_version").textContent).toContain("File format; must be 2.");
 });
 

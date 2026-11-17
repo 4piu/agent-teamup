@@ -108,13 +108,13 @@ describe("the pairing code", () => {
 });
 
 describe("the Settings tabs", () => {
-  it("run General, Access, Attachments, Plugins, Diagnostics", () => {
-    expect(settingsTabs(true, true)).toEqual(["webui", "access", "attachments", "plugins", "diagnostics"]);
+  it("run General, Room, Access, Attachments, Plugins, Diagnostics", () => {
+    expect(settingsTabs(true, true)).toEqual(["webui", "room", "access", "attachments", "plugins", "diagnostics"]);
   });
   it("show Access without plugin administration, and no Access without its surface", () => {
     expect(settingsTabs(false, true)).toEqual(["webui", "access"]);
     expect(settingsTabs(false, false)).toEqual(["webui"]);
-    expect(settingsTabs(true, false)).toEqual(["webui", "attachments", "plugins", "diagnostics"]);
+    expect(settingsTabs(true, false)).toEqual(["webui", "room", "attachments", "plugins", "diagnostics"]);
   });
   it("renders the Access tab beside General for a person who cannot administer plugins, with the access controls only there", () => {
     const controller = {current: () => ({connection: "connected", messages: [], hasMore: false, loadingOlder: false}), subscribe: () => () => undefined} as unknown as RoomController;
