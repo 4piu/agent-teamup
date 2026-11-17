@@ -64,3 +64,21 @@ it("R-1 Reload knows whether files changed even when Settings opens on General",
   await act(async()=>root.render(<ConfigReload store={store}/>));
   expect(host.querySelector("button")!.disabled).toBe(false);
 });
+
+it("General reports a failed configuration read and Retry recovers without opening Room",async()=>{
+  const warning=vi.spyOn(console,"warn").mockImplementation(()=>{});
+  try {
+    const fetchJSON=vi.fn().mockRejectedValueOnce(new Error("Configuration unavailable")).mockResolvedValue({revision:"r1",problems:[],entries:[],templates:{},plugins:{},files_edited:true});
+    const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+    await act(async()=>root.render(<ConfigReload store={store}/>));
+    const reload=()=>[...host.querySelectorAll("button")].find(button=>button.textContent==="Reload")!;
+    expect(reload().disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]'),"General must expose the failed read").not.toBeNull();
+    const retry=[...host.querySelectorAll("button")].find(button=>button.textContent==="Retry");
+    expect(retry,"General must offer recovery without opening Room").toBeTruthy();
+    await act(async()=>retry!.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(reload().disabled).toBe(false);
+    expect(store.current().document?.revision).toBe("r1");
+  } finally {warning.mockRestore();}
+});

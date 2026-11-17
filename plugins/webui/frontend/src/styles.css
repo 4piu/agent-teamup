@@ -502,7 +502,7 @@ button.danger:disabled { opacity: .6; }
 .channel-scroller .channels-section > ul > li { display: flex; align-items: center; border-radius: var(--radius-md); }
 .channel-row:hover { background: var(--accent); }
 .channel-row[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 700; }
-.channel-scroller .channels-section > ul > li .channel-button { flex: 1; min-width: 0; padding-right: var(--channel-row-end-space, var(--space-2)); background: transparent; }
+.channel-scroller .channels-section > ul > li .channel-button { flex: 1; min-width: 0; padding-right: var(--space-2); background: transparent; }
 .channel-unread-action { flex: none; border: 0; margin: 0 var(--space-1); min-width: 1.5rem; min-height: 1.5rem; cursor: pointer; }
 /* The unread bar (contract UI-2 §4): in the flow under the channel header and notices, so it never covers the header or the first message. */
 .unread-bar { align-self: center; display: flex; align-items: center; gap: var(--space-1); max-width: calc(100% - 1rem); margin: var(--space-1) auto; border: 1px solid var(--border); border-radius: 999px; padding: var(--space-1) var(--space-2_5); background: var(--card); color: var(--foreground); white-space: nowrap; flex: none; }
@@ -520,13 +520,15 @@ button.danger:disabled { opacity: .6; }
 .channel-row .channel-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-move-explain { position: absolute; z-index: var(--z-dropdown); top: 100%; right: 0; background: var(--card); padding: var(--space-2); box-shadow: var(--shadow-md); }
 @media (hover: hover) {
-  .channel-row:hover, .channel-row:focus-within, .channel-row[data-menu-open="true"] { --channel-row-end-space: var(--space-8); }
+  .channel-scroller .channels-section > ul > li:hover .channel-button,
+  .channel-scroller .channels-section > ul > li:focus-within .channel-button,
+  .channel-scroller .channels-section > ul > li[data-menu-open="true"] .channel-button { padding-right: var(--space-8); }
   .channel-row:hover .channel-actions, .channel-row:focus-within .channel-actions, .channel-row[data-menu-open="true"] .channel-actions { display: inline-flex; }
   .channel-row:hover .channel-unread-action, .channel-row:focus-within .channel-unread-action, .channel-row[data-menu-open="true"] .channel-unread-action { visibility: hidden; }
 }
 @media (hover: none) {
   .channel-row { -webkit-touch-callout: none; }
-  .channel-row[data-current="true"] { --channel-row-end-space: var(--space-8); }
+  .channel-scroller .channels-section > ul > li[data-current="true"] .channel-button { padding-right: var(--space-8); }
   .channel-row[data-current="true"] .channel-actions { display: inline-flex; }
   .channel-row[data-current="true"] .channel-unread-action { visibility: hidden; }
 }

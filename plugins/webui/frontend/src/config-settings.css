@@ -3,7 +3,7 @@
 .ui-dialog.settings-panel:not([open]) { display: none; }
 .settings-panel > header, .settings-panel > .settings-tabs-wrap { flex: none; }
 .settings-panel > .settings-body { flex: 1; min-height: 0; overflow: auto; }
-.config-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-left: auto; flex: 1; }
+.config-toolbar { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-left: auto; flex: 1; }
 .config-toolbar > button { flex: none; }
 .config-reload-result { min-width: 0; max-height: 2.25rem; overflow: auto; overflow-wrap: anywhere; font-size: var(--text-xs); }
 .config-reload-result p { margin: 0; }
@@ -30,3 +30,5 @@
 @media (max-width: 640px) {
   .config-entry .ui-form-row { grid-template-columns: 1fr; }
 }
+
+.config-toolbar > .config-read-error { flex: 1; min-width: 0; }
