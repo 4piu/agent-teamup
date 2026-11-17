@@ -200,7 +200,8 @@ func (c *roomConfig) Document(_ context.Context, memberID string) httpapi.Config
 	document := httpapi.ConfigDocument{Problems: problemLines(state.Problems), Revision: state.Revision, Entries: []httpapi.ConfigEntry{}, Plugins: map[string]json.RawMessage{}}
 	for _, entry := range c.provider.Entries() {
 		document.Entries = append(document.Entries, httpapi.ConfigEntry{Key: entry.Key, Saved: entry.Saved, Running: entry.Running,
-			Default: entry.Default, StartOnly: entry.StartOnly, Pending: entry.Pending, Meaning: entry.Meaning})
+			Default: entry.Default, StartOnly: entry.StartOnly, Pending: entry.Pending, Meaning: entry.Meaning,
+			Label: entry.Label, Group: entry.Group, Unit: entry.Unit, Minimum: entry.Minimum, Maximum: entry.Maximum, NeverValue: entry.Never})
 	}
 	if len(state.Templates) > 0 {
 		document.Templates = json.RawMessage(state.Templates)

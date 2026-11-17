@@ -32,6 +32,14 @@ type ConfigEntry struct {
 	StartOnly bool   `json:"start_only"`
 	Pending   bool   `json:"applies_at_next_start"`
 	Meaning   string `json:"meaning"`
+	// Display fields: the friendly name, the group, the unit and the room's
+	// own range; null where a setting has none.
+	Label      string `json:"label"`
+	Group      string `json:"group"`
+	Unit       string `json:"unit"`
+	Minimum    *int64 `json:"minimum"`
+	Maximum    *int64 `json:"maximum"`
+	NeverValue *int64 `json:"never_value"`
 }
 
 // ConfigDocument is the answer to GET /v1/config.

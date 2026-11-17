@@ -110,7 +110,8 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 		document = httpapi.ConfigDocument{Problems: []string{}, Revision: state.Revision, Plugins: map[string]json.RawMessage{}}
 		for _, entry := range configprovider.EntriesOf(state.Room) {
 			document.Entries = append(document.Entries, httpapi.ConfigEntry{Key: entry.Key, Saved: entry.Saved, Running: nil,
-				Default: entry.Default, StartOnly: entry.StartOnly, Meaning: entry.Meaning})
+				Default: entry.Default, StartOnly: entry.StartOnly, Meaning: entry.Meaning,
+				Label: entry.Label, Group: entry.Group, Unit: entry.Unit, Minimum: entry.Minimum, Maximum: entry.Maximum, NeverValue: entry.Never})
 		}
 		if len(state.Templates) > 0 {
 			document.Templates = state.Templates

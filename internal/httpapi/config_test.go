@@ -22,7 +22,8 @@ func (c providerConfig) Document(_ context.Context, memberID string) ConfigDocum
 	document := ConfigDocument{Revision: c.provider.Current().Revision, Entries: []ConfigEntry{}, Plugins: map[string]json.RawMessage{}}
 	for _, e := range c.provider.Entries() {
 		document.Entries = append(document.Entries, ConfigEntry{Key: e.Key, Saved: e.Saved, Running: e.Running, Default: e.Default,
-			StartOnly: e.StartOnly, Pending: e.Pending, Meaning: e.Meaning})
+			StartOnly: e.StartOnly, Pending: e.Pending, Meaning: e.Meaning,
+			Label: e.Label, Group: e.Group, Unit: e.Unit, Minimum: e.Minimum, Maximum: e.Maximum, NeverValue: e.Never})
 	}
 	if memberID == "" {
 		edited := c.provider.FilesEdited()

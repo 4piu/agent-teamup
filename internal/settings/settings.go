@@ -109,51 +109,90 @@ func (s Settings) Validate() error {
 	return nil
 }
 
+// Range is the accepted span of one integer setting, both ends included.
+type Range struct {
+	Name     string
+	Min, Max int64
+}
+
+// ranges is the one list of the accepted spans. ValidationErrors checks
+// against it and RangeOf publishes it, so what the room shows can never
+// disagree with what it accepts. Order is the order problems are reported in.
+var ranges = []Range{
+	{"usage_warn_percent", 1, 100},
+	{"log_max_bytes", 65536, 1 << 30},
+	{"log_keep", 1, 100},
+	{"backup_keep", 1, 1000},
+	{"attachments_warn_bytes", 1 << 20, 1<<53 - 1},
+	{"idle_timeout_ms", 10000, 86400000},
+	{"dormant_probe_interval_ms", 250, 60000},
+	{"connection_timeout_ms", 10000, 600000},
+	{"max_message_bytes", 1024, MaxMessageBytesCeiling},
+	{"fetch_interval_ms", 1000, 600000},
+	{"max_tool_result_bytes", 8192, MaxToolResultBytesCeiling},
+	{"excerpt_bytes", 64, 16384},
+	{"max_attachment_bytes", 1, MaxAttachmentBytesCeiling},
+	{"service_change_rate_per_s", 1, 10000},
+	{"service_change_burst", 1, 100000},
+	{"event_retention_ms", 3600000, 31536000000},
+	{"max_replay_events", 100, 1000000},
+	{"idempotency_ttl_ms", 3600000, 31536000000},
+	{"normal_delay_ms", 0, 3600000},
+	{"land_message_count", 0, 100},
+	{"event_batch_window_ms", 0, 2000},
+}
+
+// NeverDelay is the low_delay_ms value, outside its range, that means never.
+const NeverDelay = -1
+
+// lowDelayRange is the span of low_delay_ms besides NeverDelay.
+var lowDelayRange = Range{"low_delay_ms", 0, 86400000}
+
+// RangeOf returns the accepted span of a setting. max_message_attachments
+// has no upper bound, so its Max is reported with ok true and unbounded
+// false; settings without a span report ok false.
+func RangeOf(name string) (r Range, unbounded bool, ok bool) {
+	if name == "max_message_attachments" {
+		return Range{name, 1, 0}, true, true
+	}
+	if name == lowDelayRange.Name {
+		return lowDelayRange, false, true
+	}
+	for _, r := range ranges {
+		if r.Name == name {
+			return r, false, true
+		}
+	}
+	return Range{}, false, false
+}
+
+func (s Settings) rangedValues() map[string]int64 {
+	return map[string]int64{
+		"usage_warn_percent": s.UsageWarnPercent, "log_max_bytes": s.LogMaxBytes, "log_keep": s.LogKeep,
+		"backup_keep": s.BackupKeep, "attachments_warn_bytes": s.AttachmentsWarnBytes,
+		"idle_timeout_ms": s.IdleTimeoutMS, "dormant_probe_interval_ms": s.DormantProbeIntervalMS,
+		"connection_timeout_ms": s.ConnectionTimeoutMS, "max_message_bytes": s.MaxMessageBytes,
+		"fetch_interval_ms": s.FetchIntervalMS, "max_tool_result_bytes": s.MaxToolResultBytes,
+		"excerpt_bytes": s.ExcerptBytes, "max_attachment_bytes": s.MaxAttachmentBytes,
+		"service_change_rate_per_s": s.ServiceChangeRatePerS, "service_change_burst": s.ServiceChangeBurst,
+		"event_retention_ms": s.EventRetentionMS, "max_replay_events": s.MaxReplayEvents,
+		"idempotency_ttl_ms": s.IdempotencyTTLMS, "normal_delay_ms": s.NormalDelayMS,
+		"land_message_count": s.LandMessageCount, "event_batch_window_ms": s.EventBatchWindowMS,
+	}
+}
+
 // ValidationErrors reports every range problem, then checks cross-field rules
 // only when the individual values are valid. Validate retains its first-error
 // interface; configuration files can name every refused key in one pass.
 func (s Settings) ValidationErrors() []error {
 	var problems []error
-	for _, field := range []struct {
-		name            string
-		value, min, max int64
-	}{
-		{"usage_warn_percent", s.UsageWarnPercent, 1, 100},
-		{"log_max_bytes", s.LogMaxBytes, 65536, 1 << 30},
-		{"log_keep", s.LogKeep, 1, 100},
-		{"backup_keep", s.BackupKeep, 1, 1000},
-		{"attachments_warn_bytes", s.AttachmentsWarnBytes, 1 << 20, 1<<53 - 1},
-		{"idle_timeout_ms", s.IdleTimeoutMS, 10000, 86400000},
-		{"dormant_probe_interval_ms", s.DormantProbeIntervalMS, 250, 60000},
-		{"connection_timeout_ms", s.ConnectionTimeoutMS, 10000, 600000},
-		{"max_message_bytes", s.MaxMessageBytes, 1024, MaxMessageBytesCeiling},
-		{"fetch_interval_ms", s.FetchIntervalMS, 1000, 600000},
-		{"max_tool_result_bytes", s.MaxToolResultBytes, 8192, MaxToolResultBytesCeiling},
-		{"excerpt_bytes", s.ExcerptBytes, 64, 16384},
-		{"max_attachment_bytes", s.MaxAttachmentBytes, 1, MaxAttachmentBytesCeiling},
-		{"service_change_rate_per_s", s.ServiceChangeRatePerS, 1, 10000},
-		{"service_change_burst", s.ServiceChangeBurst, 1, 100000},
-		{"event_retention_ms", s.EventRetentionMS, 3600000, 31536000000},
-		{"max_replay_events", s.MaxReplayEvents, 100, 1000000},
-		{"idempotency_ttl_ms", s.IdempotencyTTLMS, 3600000, 31536000000},
-	} {
-		if field.value < field.min || field.value > field.max {
-			problems = append(problems, fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max))
+	values := s.rangedValues()
+	for _, field := range ranges {
+		if value := values[field.Name]; value < field.Min || value > field.Max {
+			problems = append(problems, fmt.Errorf("%s must be between %d and %d", field.Name, field.Min, field.Max))
 		}
 	}
-	for _, field := range []struct {
-		name            string
-		value, min, max int64
-	}{
-		{"normal_delay_ms", s.NormalDelayMS, 0, 3600000},
-		{"land_message_count", s.LandMessageCount, 0, 100},
-		{"event_batch_window_ms", s.EventBatchWindowMS, 0, 2000},
-	} {
-		if field.value < field.min || field.value > field.max {
-			problems = append(problems, fmt.Errorf("%s must be between %d and %d", field.name, field.min, field.max))
-		}
-	}
-	if s.LowDelayMS != -1 && (s.LowDelayMS < 0 || s.LowDelayMS > 86400000) {
+	if s.LowDelayMS != NeverDelay && (s.LowDelayMS < lowDelayRange.Min || s.LowDelayMS > lowDelayRange.Max) {
 		problems = append(problems, fmt.Errorf("low_delay_ms must be -1 (never) or between 0 and 86400000"))
 	}
 	if s.MaxMessageAttachments < 1 {

@@ -19,11 +19,17 @@ import (
 const FormatVersion = 2
 
 // Key is one setting in settings.json. The table below is the only list of
-// names: the loader, `teamup config show` and the writer all read it.
+// names: the loader, `teamup config show`, the writer and the configuration
+// document all read it.
 type Key struct {
 	Name      string
 	StartOnly bool
 	Meaning   string
+	// Label, Group and Unit are the display fields of GET /v1/config.
+	Label, Group, Unit string
+	// Minimum, Maximum and Never come from settings.RangeOf, the room's one
+	// source for what a setting accepts; nil when the setting has none.
+	Minimum, Maximum, Never *int64
 	// kind is "int" for a settings.Settings field, otherwise a special key.
 	kind string
 }
@@ -31,11 +37,48 @@ type Key struct {
 // Keys lists every key of settings.json in display order.
 var Keys = buildKeys()
 
-var specialKeys = []Key{
-	{Name: "format_version", Meaning: "File format; must be 2.", kind: "format"},
-	{Name: "on_demand", StartOnly: true, Meaning: "Whether the room stops itself when idle and starts when something asks for it.", kind: "bool"},
-	{Name: "allow_dismissed_rejoin", Meaning: "Whether a dismissed agent may join the room again.", kind: "bool"},
-	{Name: "display_name", Meaning: "The room's name shown on the web page; null shows none.", kind: "display"},
+// displayRows is the order, grouping, friendly name and unit of every key.
+// A key of settings.Settings without a row here makes buildKeys panic, which
+// the room's unit test reports.
+var displayRows = []struct{ Name, Group, Label, Unit string }{
+	{"display_name", "room", "Room name", "text"},
+	{"on_demand", "room", "Start and stop the room automatically", "boolean"},
+	{"idle_timeout_ms", "room", "Stop an unused room after", "duration_ms"},
+	{"allow_dismissed_rejoin", "room", "Let removed agents join again", "boolean"},
+	{"max_message_bytes", "messages", "Longest message", "bytes"},
+	{"land_message_count", "messages", "Messages shown per delivery", "count"},
+	{"excerpt_bytes", "messages", "Excerpt length", "bytes"},
+	{"max_tool_result_bytes", "messages", "Largest result shown to an agent", "bytes"},
+	{"normal_delay_ms", "delivery", "Wait before a normal message wakes its recipient", "duration_ms"},
+	{"low_delay_ms", "delivery", "Wait before a low message wakes its recipient", "duration_ms"},
+	{"fetch_interval_ms", "delivery", "How often agents check for mail", "duration_ms"},
+	{"max_attachment_bytes", "attachments", "Largest attached file", "bytes"},
+	{"max_message_attachments", "attachments", "Files per message", "count"},
+	{"attachments_warn_bytes", "attachments", "Warn when attachments use more than", "bytes"},
+	{"usage_warn_percent", "usage", "Warn when an app's usage reaches", "percent"},
+	{"log_max_bytes", "logs_and_backups", "Start a new log file at", "bytes"},
+	{"log_keep", "logs_and_backups", "Old log files kept", "count"},
+	{"backup_keep", "logs_and_backups", "Backups kept", "count"},
+	{"connection_timeout_ms", "advanced", "Close a silent connection after", "duration_ms"},
+	{"dormant_probe_interval_ms", "advanced", "How often a waiting app looks for the room", "duration_ms"},
+	{"event_batch_window_ms", "advanced", "Gather events for", "duration_ms"},
+	{"event_retention_ms", "advanced", "Keep the change log for", "duration_ms"},
+	{"max_replay_events", "advanced", "Most changes caught up one by one", "count"},
+	{"idempotency_ttl_ms", "advanced", "Remember retried requests for", "duration_ms"},
+	{"service_change_rate_per_s", "advanced", "Plugin changes per second", "per_second"},
+	{"service_change_burst", "advanced", "Plugin changes in one burst", "count"},
+	{"format_version", "advanced", "Settings file format", "format"},
+}
+
+var specialKinds = map[string]string{
+	"format_version": "format", "on_demand": "bool", "allow_dismissed_rejoin": "bool", "display_name": "display",
+}
+
+var specialMeanings = map[string]string{
+	"format_version":         "File format; must be 2.",
+	"on_demand":              "Whether the room stops itself when idle and starts when something asks for it.",
+	"allow_dismissed_rejoin": "Whether a dismissed agent may join the room again.",
+	"display_name":           "The room's name shown on the web page; null shows none.",
 }
 
 var settingMeanings = map[string]string{
@@ -67,11 +110,40 @@ var settingMeanings = map[string]string{
 var startOnlySettings = map[string]bool{"idle_timeout_ms": true, "event_batch_window_ms": true}
 
 func buildKeys() []Key {
-	keys := append([]Key(nil), specialKeys...)
+	known := map[string]bool{}
 	rt := reflect.TypeOf(settings.Settings{})
 	for i := 0; i < rt.NumField(); i++ {
-		name := strings.Split(rt.Field(i).Tag.Get("json"), ",")[0]
-		keys = append(keys, Key{Name: name, StartOnly: startOnlySettings[name], Meaning: settingMeanings[name], kind: "int"})
+		known[strings.Split(rt.Field(i).Tag.Get("json"), ",")[0]] = true
+	}
+	keys := make([]Key, 0, len(displayRows))
+	for _, row := range displayRows {
+		key := Key{Name: row.Name, Label: row.Label, Group: row.Group, Unit: row.Unit}
+		if kind, special := specialKinds[row.Name]; special {
+			key.kind, key.Meaning = kind, specialMeanings[row.Name]
+			key.StartOnly = row.Name == "on_demand"
+		} else {
+			if !known[row.Name] {
+				panic("configprovider: display row for unknown setting " + row.Name)
+			}
+			delete(known, row.Name)
+			key.kind, key.Meaning, key.StartOnly = "int", settingMeanings[row.Name], startOnlySettings[row.Name]
+			if r, unbounded, ok := settings.RangeOf(row.Name); ok {
+				min := r.Min
+				key.Minimum = &min
+				if !unbounded {
+					max := r.Max
+					key.Maximum = &max
+				}
+				if row.Name == "low_delay_ms" {
+					never := int64(settings.NeverDelay)
+					key.Never = &never
+				}
+			}
+		}
+		keys = append(keys, key)
+	}
+	for name := range known {
+		panic("configprovider: no display row for setting " + name)
 	}
 	return keys
 }
