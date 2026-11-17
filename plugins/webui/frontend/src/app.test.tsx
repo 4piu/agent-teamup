@@ -41,14 +41,14 @@ describe("room shell", () => {
     expect(recipientPillIDs(audience, new Set(audience), audience)).toEqual(["*"]);
   });
 
-  it("passes the saved sidebar member order through both recipient membership groups", () => {
+  it.each([undefined,"Room-wide coordination"])("passes saved member order and preserves the row tooltip (description=%s)", description => {
     const now = "2026-01-01T00:00:00Z";
     const person = (id: string, name: string, kind: "agent" | "human") => ({id, kind, display_name: name, avatar_seed: null, membership: "active" as const, authority_epoch: 1, presence: "online" as const,
       runtime: null, activity: null, mail_paused:false,worker:null, last_online_at: now, control_mode: kind === "agent" ? "byoc" as const : null, revision: 1, created_at: now, updated_at: now});
     const members = [person("owner", "Owner", "human"), person("a", "A human", "human"), person("b", "B agent", "agent"), person("c", "C human", "human"), person("d", "D agent", "agent"), person("e", "E agent", "agent")];
     const state: RoomView = {connection: "connected", selectedChannelID: "chn_ops", messages: [], hasMore: false, loadingOlder: false,
       snapshot: {project: {project_id: "prj_test"}, through_sequence: 1, members,
-        channels: [{kind: "room", id: "chn_ops", name: "ops", global: false, status: "active", revision: 1, created_at: now, updated_at: now}],
+        channels: [{kind: "room", id: "chn_ops", name: "ops", description, global: false, status: "active", revision: 1, created_at: now, updated_at: now}],
         cohorts: [{channel_id: "chn_ops", member_ids: ["d"]}], room_instructions: {room_id:"room_test",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null}, instructions: [], caller: {role: "operator", member_id: "owner"}, live: {members, runtime: {state: "ready"}}}};
     const sidebarOrder = {current: () => ({revision: 4, channels: [], members: ["e", "d", "b", "c", "a"]}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => undefined};
     const controller = {current: () => state, subscribe: () => () => undefined, sidebarOrder, ...rowStubs} as unknown as RoomController;
@@ -59,6 +59,7 @@ describe("room shell", () => {
     expect(navigation.indexOf(">Questions</button>")).toBeLessThan(navigation.indexOf('<h2 id="channels-heading">Channels</h2>'));
     expect(navigation).not.toContain('aria-label="Reorder #');
     const channelRow = navigation.slice(navigation.indexOf('data-order-id="chn_ops"'));
+    expect(channelRow).toContain(`data-tooltip="${description || "ops"}"`);
     expect(channelRow).toContain('aria-label="Actions for # ops"');expect(channelRow).not.toContain('class="channel-edit"');
     expect(picker.indexOf("Everyone in # ops")).toBeLessThan(picker.indexOf("In channel"));
     expect(picker.indexOf("In channel")).toBeLessThan(picker.indexOf("Not in channel"));

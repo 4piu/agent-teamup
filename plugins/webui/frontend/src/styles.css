@@ -529,8 +529,9 @@ button.danger:disabled { opacity: .6; }
 }
 @media (hover: none) {
   .channel-row { -webkit-touch-callout: none; }
-  .channel-scroller .channels-section > ul > li[data-current="true"] .channel-button { padding-right: var(--space-8); }
-  .channel-row[data-current="true"] .channel-actions { display: inline-flex; }
+  .channel-row[data-current="true"] { min-height: 2.75rem; }
+  .channel-scroller .channels-section > ul > li[data-current="true"] .channel-button { padding-right: var(--space-14); }
+  .channel-row[data-current="true"] .channel-actions { display: inline-flex; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
 }
 .field-note { color: var(--muted-foreground); font-size: var(--text-xs); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }

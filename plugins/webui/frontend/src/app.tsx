@@ -725,7 +725,7 @@ export function App({controller, browserAccess}: AppProps) {
             aria-label={`Jump to first unread in ${channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`}: ${room.inbox?.byChannel[channel.id]} unread messages`}
             onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}>
           <Button variant="ghost" className="channel-button" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
-            data-tooltip={channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
+            data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
               draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channel.id);
               // From the phone drawer, focus moves to the conversation it opened.
