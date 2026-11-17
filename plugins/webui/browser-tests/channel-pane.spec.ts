@@ -102,7 +102,7 @@ test("an empty channel keeps its hint without a surrounding box", async ({page},
   await page.screenshot({path: testInfo.outputPath("empty-channel.png")});
 });
 
-test("a long channel label and unread badge stay left of the row\'s ⋯ (shown in the badge\'s place)", async ({page, request}, testInfo) => {
+test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ shown left of the badge)", async ({page, request}, testInfo) => {
   const name = "VeryLongChannelName".repeat(8).slice(0, 128);
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const message = {id: "msg_long_channel", accepted_sequence: snapshot.through_sequence + 1,
@@ -138,12 +138,10 @@ test("a long channel label and unread badge stay left of the row\'s ⋯ (shown i
   expect(await label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   expect(await label.evaluate(element => getComputedStyle(element).textOverflow)).toBe("ellipsis");
   expect(labelBox.x + labelBox.width).toBeLessThan(editBox.x);
-  // The badge (while it is in the row) is left of the ⋯'s place or hidden under it: it never pushes the label past the ⋯.
-  const badgeBox = (await badge.count()) > 0 ? await badge.boundingBox() : null;
-  if (badgeBox) {
-    expect(labelBox.x + labelBox.width).toBeLessThan(badgeBox.x);
-    expect(Math.abs(badgeBox.x + badgeBox.width - (editBox.x + editBox.width))).toBeLessThanOrEqual(1);
-  }
+  // TD-2: the badge stays at the right padding and the ⋯ sits 4 px left of it; the label ends before both and never pushes past them.
+  const badgeBox = (await badge.boundingBox())!;
+  expect(labelBox.x + labelBox.width).toBeLessThan(badgeBox.x);
+  expect(Math.abs(badgeBox.x - (editBox.x + editBox.width) - 4)).toBeLessThanOrEqual(1);
   await testInfo.attach("pencil-geometry.json", {body: JSON.stringify({labelBox, badgeBox, editBox, ...style}), contentType: "application/json"});
   await page.screenshot({path: testInfo.outputPath("long-channel-badge.png")});
 });
