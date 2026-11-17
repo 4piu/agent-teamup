@@ -56,31 +56,43 @@ test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no
   // The header's button stays (TD-5), once.
   await expect(page.getByRole("button", {name: /^(Edit channel|Channel details)$/})).toHaveCount(1);
 
+  const gap = async (row: Locator) => (await badgeOf(row).boundingBox())!.x - await rightOf(actionsOf(row));
   if (touch) {
-    // TD-2: on touch the ⋯ shows on the open channel's row only.
-    expect(await shown(actionsOf(quietRow)), "touch: ⋯ on the open channel's row").toBe(true);
-    expect(await rightOf(actionsOf(quietRow)), "touch: ⋯ at the row's right padding").toBeCloseTo((await edges(quietRow)).contentRight, 0);
-    for (const row of unreadRows) expect(await shown(actionsOf(row)), "touch: no ⋯ on another row").toBe(false);
-    expect((await edges(quietRow)).height).toBeCloseTo(rest[0].height, 0);
+    // TD-2: on touch the ⋯ shows on the open channel's row only, beside its badge (4 px gap, ⋯ to the left).
+    await channel(page, a.name); await settled(page);
+    const open = rowOf(page, a.name);
+    expect(await shown(badgeOf(open)), "touch: the open row keeps its badge").toBe(true);
+    expect(await shown(actionsOf(open)), "touch: ⋯ on the open channel's row").toBe(true);
+    expect(Math.abs(await gap(open) - 4), "touch: ⋯ is 4 px left of the badge").toBeLessThanOrEqual(1);
+    expect(Math.abs(await rightOf(badgeOf(open)) - (await edges(open)).contentRight), "touch: the badge stays at the right padding").toBeLessThanOrEqual(1);
+    expect(await shown(actionsOf(rowOf(page, b.name))), "touch: no ⋯ on another row").toBe(false);
+    expect((await edges(open)).height, "touch: row height unchanged").toBeCloseTo(rest[0].height, 0);
+    await channel(page, quiet.name); await settled(page);
+    expect(await shown(actionsOf(quietRow)), "touch: ⋯ at the right padding when the open row has no badge").toBe(true);
+    expect(Math.abs(await rightOf(actionsOf(quietRow)) - (await edges(quietRow)).contentRight)).toBeLessThanOrEqual(1);
     return;
   }
-  // Pointer: at rest no ⋯; on hover the ⋯ takes the badge's place and the badge hides; on keyboard focus the same.
-  for (const [row, link] of [[unreadRows[0], "hover"], [unreadRows[1], "focus"]] as const) {
+  // Pointer: at rest no ⋯; on hover or focus the ⋯ shows left of the badge, which stays visible and unmoved.
+  for (const [row, how] of [[unreadRows[0], "hover"], [unreadRows[1], "focus"]] as const) {
     expect(await shown(actionsOf(row)), "at rest: no ⋯").toBe(false);
-    const before = (await edges(row)).height;
-    if (link === "hover") await row.hover(); else await linkOf(row).focus();
-    await expect.poll(() => shown(actionsOf(row)), {message: `${link}: ⋯ shows`}).toBe(true);
-    expect(await shown(badgeOf(row)), `${link}: the badge hides while ⋯ shows`).toBe(false);
-    expect(Math.abs(await rightOf(actionsOf(row)) - (await edges(row)).contentRight), `${link}: ⋯ at the badge's right edge`).toBeLessThanOrEqual(1);
-    expect(Math.abs(await rightOf(actionsOf(row)) - rest[0].badgeRight), `${link}: same right edge as the badge`).toBeLessThanOrEqual(1);
-    expect((await edges(row)).height, `${link}: the row's height is unchanged`).toBeCloseTo(before, 0);
-    expect(await pencilOf(row).count(), `${link}: still no pencil`).toBe(0);
+    const before = (await edges(row)).height, badgeBefore = await badgeOf(row).boundingBox();
+    if (how === "hover") await row.hover(); else await linkOf(row).focus();
+    await expect.poll(() => shown(actionsOf(row)), {message: `${how}: ⋯ shows`}).toBe(true);
+    expect(await shown(badgeOf(row)), `${how}: the badge stays visible`).toBe(true);
+    const badgeAfter = (await badgeOf(row).boundingBox())!;
+    expect(Math.abs(badgeAfter.x - badgeBefore!.x) + Math.abs(badgeAfter.y - badgeBefore!.y), `${how}: the badge does not move`).toBeLessThanOrEqual(1);
+    expect(Math.abs(await gap(row) - 4), `${how}: ⋯'s right edge is 4 px left of the badge`).toBeLessThanOrEqual(1);
+    expect((await edges(row)).height, `${how}: the row's height is unchanged`).toBeCloseTo(before, 0);
+    expect(await pencilOf(row).count(), `${how}: still no pencil`).toBe(0);
   }
-  await page.mouse.move(700, 450); await linkOf(quietRow).focus(); await page.locator("#message-scroller").focus();
-  // The open channel's row on hover: ⋯ shows, no pencil.
+  // Without a badge the ⋯ sits at the right padding.
   await quietRow.hover();
   await expect.poll(() => shown(actionsOf(quietRow))).toBe(true);
+  expect(Math.abs(await rightOf(actionsOf(quietRow)) - (await edges(quietRow)).contentRight), "no badge: ⋯ at the right padding").toBeLessThanOrEqual(1);
   expect(await pencilOf(quietRow).count()).toBe(0);
+  // The badge stays its own control: a click on it, with the row hovered, jumps to that channel's first unread.
+  await badgeOf(unreadRows[0]).click();
+  await expect(page.locator("#messages-heading")).toHaveText(`# ${a.name}`);
 });
 
 test("PAGETIDY B-2 right-click and long press open the row menu where the pointer is", async ({page, readscroll: f}) => {
