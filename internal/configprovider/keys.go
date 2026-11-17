@@ -127,10 +127,10 @@ func buildKeys() []Key {
 			}
 			delete(known, row.Name)
 			key.kind, key.Meaning, key.StartOnly = "int", settingMeanings[row.Name], startOnlySettings[row.Name]
-			if r, unbounded, ok := settings.RangeOf(row.Name); ok {
+			if r, ok := settings.RangeOf(row.Name); ok {
 				min := r.Min
 				key.Minimum = &min
-				if !unbounded {
+				if !r.NoMax {
 					max := r.Max
 					key.Maximum = &max
 				}

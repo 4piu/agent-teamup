@@ -113,57 +113,62 @@ func (s Settings) Validate() error {
 type Range struct {
 	Name     string
 	Min, Max int64
+	// NoMax marks a span with no upper bound; Max is then unused.
+	NoMax bool
 }
 
 // ranges is the one list of the accepted spans. ValidationErrors checks
 // against it and RangeOf publishes it, so what the room shows can never
 // disagree with what it accepts. Order is the order problems are reported in.
 var ranges = []Range{
-	{"usage_warn_percent", 1, 100},
-	{"log_max_bytes", 65536, 1 << 30},
-	{"log_keep", 1, 100},
-	{"backup_keep", 1, 1000},
-	{"attachments_warn_bytes", 1 << 20, 1<<53 - 1},
-	{"idle_timeout_ms", 10000, 86400000},
-	{"dormant_probe_interval_ms", 250, 60000},
-	{"connection_timeout_ms", 10000, 600000},
-	{"max_message_bytes", 1024, MaxMessageBytesCeiling},
-	{"fetch_interval_ms", 1000, 600000},
-	{"max_tool_result_bytes", 8192, MaxToolResultBytesCeiling},
-	{"excerpt_bytes", 64, 16384},
-	{"max_attachment_bytes", 1, MaxAttachmentBytesCeiling},
-	{"service_change_rate_per_s", 1, 10000},
-	{"service_change_burst", 1, 100000},
-	{"event_retention_ms", 3600000, 31536000000},
-	{"max_replay_events", 100, 1000000},
-	{"idempotency_ttl_ms", 3600000, 31536000000},
-	{"normal_delay_ms", 0, 3600000},
-	{"land_message_count", 0, 100},
-	{"event_batch_window_ms", 0, 2000},
+	{Name: "usage_warn_percent", Min: 1, Max: 100},
+	{Name: "log_max_bytes", Min: 65536, Max: 1 << 30},
+	{Name: "log_keep", Min: 1, Max: 100},
+	{Name: "backup_keep", Min: 1, Max: 1000},
+	{Name: "attachments_warn_bytes", Min: 1 << 20, Max: 1<<53 - 1},
+	{Name: "idle_timeout_ms", Min: 10000, Max: 86400000},
+	{Name: "dormant_probe_interval_ms", Min: 250, Max: 60000},
+	{Name: "connection_timeout_ms", Min: 10000, Max: 600000},
+	{Name: "max_message_bytes", Min: 1024, Max: MaxMessageBytesCeiling},
+	{Name: "fetch_interval_ms", Min: 1000, Max: 600000},
+	{Name: "max_tool_result_bytes", Min: 8192, Max: MaxToolResultBytesCeiling},
+	{Name: "excerpt_bytes", Min: 64, Max: 16384},
+	{Name: "max_attachment_bytes", Min: 1, Max: MaxAttachmentBytesCeiling},
+	{Name: "service_change_rate_per_s", Min: 1, Max: 10000},
+	{Name: "service_change_burst", Min: 1, Max: 100000},
+	{Name: "event_retention_ms", Min: 3600000, Max: 31536000000},
+	{Name: "max_replay_events", Min: 100, Max: 1000000},
+	{Name: "idempotency_ttl_ms", Min: 3600000, Max: 31536000000},
+	{Name: "normal_delay_ms", Min: 0, Max: 3600000},
+	{Name: "land_message_count", Min: 0, Max: 100},
+	{Name: "event_batch_window_ms", Min: 0, Max: 2000},
 }
 
 // NeverDelay is the low_delay_ms value, outside its range, that means never.
 const NeverDelay = -1
 
 // lowDelayRange is the span of low_delay_ms besides NeverDelay.
-var lowDelayRange = Range{"low_delay_ms", 0, 86400000}
+var lowDelayRange = Range{Name: "low_delay_ms", Min: 0, Max: 86400000}
 
-// RangeOf returns the accepted span of a setting. max_message_attachments
-// has no upper bound, so its Max is reported with ok true and unbounded
-// false; settings without a span report ok false.
-func RangeOf(name string) (r Range, unbounded bool, ok bool) {
-	if name == "max_message_attachments" {
-		return Range{name, 1, 0}, true, true
-	}
-	if name == lowDelayRange.Name {
-		return lowDelayRange, false, true
+// attachmentsRange is the span of max_message_attachments. Its only upper
+// bound is the receipt rule checked after the ranges.
+var attachmentsRange = Range{Name: "max_message_attachments", Min: 1, NoMax: true}
+
+// RangeOf returns the accepted span of a setting; ok is false for settings
+// without one (booleans, text, the format).
+func RangeOf(name string) (r Range, ok bool) {
+	switch name {
+	case lowDelayRange.Name:
+		return lowDelayRange, true
+	case attachmentsRange.Name:
+		return attachmentsRange, true
 	}
 	for _, r := range ranges {
 		if r.Name == name {
-			return r, false, true
+			return r, true
 		}
 	}
-	return Range{}, false, false
+	return Range{}, false
 }
 
 func (s Settings) rangedValues() map[string]int64 {
@@ -195,8 +200,8 @@ func (s Settings) ValidationErrors() []error {
 	if s.LowDelayMS != NeverDelay && (s.LowDelayMS < lowDelayRange.Min || s.LowDelayMS > lowDelayRange.Max) {
 		problems = append(problems, fmt.Errorf("low_delay_ms must be -1 (never) or between 0 and 86400000"))
 	}
-	if s.MaxMessageAttachments < 1 {
-		problems = append(problems, fmt.Errorf("max_message_attachments must be at least 1"))
+	if s.MaxMessageAttachments < attachmentsRange.Min {
+		problems = append(problems, fmt.Errorf("%s must be at least %d", attachmentsRange.Name, attachmentsRange.Min))
 	}
 	if len(problems) > 0 {
 		return problems

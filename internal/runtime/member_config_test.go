@@ -4,8 +4,11 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/4piu/agent-teamup/internal/configprovider"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -227,5 +230,55 @@ func TestReloadWithAnUnreadableDatabaseDoesNotSayNotAMember(t *testing.T) {
 	if result.Applied || len(result.Problems) != 1 || strings.Contains(result.Problems[0].String(), "not a member") ||
 		!strings.Contains(result.Problems[0].String(), "could not check") {
 		t.Fatalf("reload = %+v", result)
+	}
+}
+
+// PAGETIDY U-1: the production document carries the six display fields on
+// every entry, null rather than absent, in the table's order, for the
+// operator (the service shares that path) and for an agent.
+func TestConfigDocumentCarriesDisplayFields(t *testing.T) {
+	m := newMemberRoom(t, nil)
+	fields := []string{"label", "group", "unit", "minimum", "maximum", "never_value"}
+	for name, memberID := range map[string]string{"operator": "", "agent": m.boot.Human.ID} {
+		document := m.room.Document(context.Background(), memberID)
+		raw, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded struct {
+			Entries []map[string]json.RawMessage `json:"entries"`
+		}
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		expected := configprovider.EntriesOf(configprovider.DefaultRoom())
+		if len(decoded.Entries) != len(expected) {
+			t.Fatalf("%s: %d entries, want %d", name, len(decoded.Entries), len(expected))
+		}
+		for i, entry := range decoded.Entries {
+			for _, field := range fields {
+				if _, ok := entry[field]; !ok {
+					t.Errorf("%s: entry %d has no %q", name, i, field)
+				}
+			}
+			var key, label, group, unit string
+			_ = json.Unmarshal(entry["key"], &key)
+			_ = json.Unmarshal(entry["label"], &label)
+			_ = json.Unmarshal(entry["group"], &group)
+			_ = json.Unmarshal(entry["unit"], &unit)
+			want := expected[i]
+			if key != want.Key || label != want.Label || group != want.Group || unit != want.Unit {
+				t.Errorf("%s: entry %d = %s/%s/%s/%s, want %s/%s/%s/%s", name, i, key, label, group, unit, want.Key, want.Label, want.Group, want.Unit)
+			}
+			for field, bound := range map[string]*int64{"minimum": want.Minimum, "maximum": want.Maximum, "never_value": want.Never} {
+				wantText := "null"
+				if bound != nil {
+					wantText = strconv.FormatInt(*bound, 10)
+				}
+				if string(entry[field]) != wantText {
+					t.Errorf("%s: %s %s = %s, want %s", name, key, field, entry[field], wantText)
+				}
+			}
+		}
 	}
 }
