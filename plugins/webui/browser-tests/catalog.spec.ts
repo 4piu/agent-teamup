@@ -6,6 +6,7 @@ import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {runDetectors, detectorNames, type Finding} from "./detectors";
 import {openMemberCard, personRow} from "./member-card-helpers";
+import {openChannelDetails} from "./message-actions";
 
 // The catalog (UI-7 §7.3): every surface x state on the `real` seed, at desktop 1440 and phone 390, in dark and light. For
 // each it runs the detectors, saves a screenshot, and compares the dark one with its committed baseline. At the end it writes
@@ -45,7 +46,8 @@ const roomMessages = async (page: Page) => { await expect(page.locator("[data-me
 /** AT-314: these short seeded channels open at their first unread and have unread in another channel. */
 const expectChannelSettled = async (page: Page, firstUnread: string) => {
   await expect(page.locator(`[data-message-id="${firstUnread}"] article`)).toBeFocused();
-  await expect(page.getByRole("button", {name: /^Next unread channel:/})).toBeVisible();
+  // AT-319 TD-6: the "Next unread channel" button is gone; another channel's unread shows as its row badge.
+  await expect(page.getByRole("button", {name: /^Next unread channel:/})).toHaveCount(0);
 };
 const openCatalogChannel = async (page: Page, name: string, firstUnread: string) => {
   await channels(page);
@@ -67,7 +69,7 @@ const workerMenu = async (page: Page, name = worker) => { await members(page); a
 const workerDialog = (item: string, name = worker) => async (page: Page) => { await workerMenu(page, name); await page.getByRole("menuitem", {name: item}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
 const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") => async (page: Page) => {
   await openCatalogChannel(page, "release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", "msg_real_long_channel");
-  await page.getByRole("button", {name: phone(page) ? "Edit channel" : /Edit # release-readiness/, exact: phone(page)}).click();
+  await page.getByRole("button", {name: "Edit channel", exact: true}).click(); // TD-5: the header's button
   const panel = page.getByRole("dialog").last();
   await panel.getByRole("button", {name: action, exact: true}).click();
   await expect(page.getByRole("dialog").last()).toBeVisible();
@@ -164,7 +166,7 @@ export const surfaces: Surface[] = [
     await expect(panel.locator(".dialog-actions")).toBeInViewport({ratio: 1});
     expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
   }},
-  {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "Edit # global"}).click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "dialog-channel-details", scope: modalScope, open: async (page) => { await channels(page); await openChannelDetails(page, page.locator(".channel-row").filter({has: page.locator(".channel-button").filter({hasText: /^# global$/})}), "global"); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-archive-channel", scope: actionDialogScope, open: channelDestructiveDialog("Archive channel")},
   {id: "dialog-delete-channel", scope: actionDialogScope, open: channelDestructiveDialog("Delete channel")},
   {id: "dialog-restart-confirmation", scope: actionDialogScope, open: async (page) => {

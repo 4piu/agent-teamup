@@ -17,5 +17,10 @@ test("PAGETIDY B-4 a non-operator's Settings: General then Access, no Room tab, 
   expect(tabs, "no Room tab for a non-operator").not.toContain("Room");
   await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByRole("group", {name: "Project name", exact: true}).getByRole("button", {name: "Change", exact: true}), "Change is the operator's only").toHaveCount(0);
-  for (const gone of ["Room instructions", "After the server restarts"]) await expect(panel.getByText(gone, {exact: true})).toHaveCount(0);
+  // Spec 5d821a6: General ends with the read-only Room instructions; no text box, no Save, and no restart setting.
+  await expect(panel.getByText("Room instructions", {exact: true}).first()).toBeVisible();
+  await expect(panel.locator(".room-policy")).toContainText("Work together clearly.");
+  await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toHaveCount(0);
+  await expect(panel.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
+  await expect(panel.getByText("After the server restarts", {exact: true})).toHaveCount(0);
 });
