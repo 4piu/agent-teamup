@@ -24,7 +24,7 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
-export function SettingsPanel({controller, close, panelRef, webui, access, attachments, headerActions, roomSettings, roomFocusRequest = 0}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; roomFocusRequest?: number}) {
+export function SettingsPanel({controller, close, panelRef, webui, access, attachments, headerActions, roomSettings, generalInstructions, roomFocusRequest = 0}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode; roomFocusRequest?: number}) {
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
@@ -66,7 +66,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
         aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</Button>)}
     </div>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
-      {shown === "webui" ? webui : shown === "room" ? roomSettings : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
+      {shown === "webui" ? <>{webui}{!allowed && generalInstructions}</> : shown === "room" ? roomSettings : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
   </Dialog>;
 }

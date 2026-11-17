@@ -32,3 +32,6 @@
 }
 
 .config-toolbar > .config-read-error { flex: 1; min-width: 0; }
+
+/* Instructions follow the entry groups and span the tab rather than the entry columns. */
+.config-room-instructions > .ui-form-row { grid-template-columns: minmax(0, 1fr); }

@@ -937,6 +937,7 @@ export function App({controller, browserAccess}: AppProps) {
           headerActions={<ConfigReload store={controller.configSettings} />}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           roomFocusRequest={configFocus}
+          generalInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />}
           roomSettings={<><ConfigSettings store={controller.configSettings} focusKey={configFocus ? "display_name" : undefined} focusRequest={configFocus}
             roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} /><AgentsAfterRestartControl store={controller.agentsAfterRestart}/></>}
           webui={<WebUISettings notifications={notifications}

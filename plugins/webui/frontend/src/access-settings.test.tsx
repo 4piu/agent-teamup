@@ -131,6 +131,17 @@ const snapshot = (role: "operator" | "agent" = "operator") => ({caller: {role, m
 const instructionStore = (value: RoomInstructions) => ({subscribe: () => () => undefined, current: () => ({value}), load: async () => {}} as unknown as RoomInstructionsStore);
 
 describe("room instructions in Settings", () => {
+  it.each(["operator","agent"] as const)("General retains instructions only for a non-operator (role=%s)", role => {
+    const roomSnapshot=snapshot(role);
+    const controller={current:()=>({snapshot:roomSnapshot}),subscribe:()=>()=>undefined} as unknown as RoomController;
+    const markup=renderToStaticMarkup(<SettingsPanel controller={controller} close={()=>undefined} webui={<p>Personal settings</p>} attachments={null}
+      generalInstructions={<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={roomSnapshot} grouped={false}/>} />);
+    expect(markup.includes("Work together clearly.")).toBe(role!=="operator");
+    expect(markup).not.toContain("<textarea");expect(markup).not.toContain(">Save<");
+    expect(markup.includes(">Room</button>")).toBe(role==="operator");
+    if(role!=="operator") expect(markup.indexOf("Work together clearly.")).toBeGreaterThan(markup.indexOf("Personal settings"));
+  });
+
   it("shows the author, time and R-5 revision number", () => {
     const markup = renderToStaticMarkup(<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={snapshot()} />);
     expect(markup).toContain(">Ada<");

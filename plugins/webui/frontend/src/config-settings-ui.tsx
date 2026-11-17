@@ -36,7 +36,7 @@ export function ConfigSettings({store, roomInstructions, focusKey, focusRequest 
     {!document && !view.error && <p role="status">Loading…</p>}
     {document && <>
       {([['room','Room'],['messages','Messages'],['delivery','Delivery'],['attachments','Attachments'],['usage','Usage'],['logs_and_backups','Logs and backups'],['advanced','Advanced']] as const).map(([group,title])=><FormSection key={group} title={title}>{document.entries.filter(entry=>entry.group===group).map(entry=><ConfigEntryField key={entry.key} entry={entry} document={document} store={store}/>)}</FormSection>)}
-      {roomInstructions}
+      {roomInstructions && <div className="config-room-instructions">{roomInstructions}</div>}
     </>}
   </div>;
 }
