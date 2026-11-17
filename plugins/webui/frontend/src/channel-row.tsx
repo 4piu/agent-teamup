@@ -4,6 +4,7 @@ import type {MenuOrder} from "./member-menu";
 import {Icon, IconButton} from "./icons";
 import {chooseMove, reorderItems, type Reorder} from "./sidebar-order-ui";
 import type {MenuItem} from "./ui/menu";
+import {useHoverNone} from "./ui/overflow-actions";
 
 export function channelMenuItems(administrator: boolean, unread: boolean, marking: boolean, order: MenuOrder): MenuItem[] {
   return [{id:"edit",label:administrator?"Edit channel":"Channel details",icon:administrator?"edit":"info"},
@@ -11,10 +12,11 @@ export function channelMenuItems(administrator: boolean, unread: boolean, markin
 }
 
 /** One shared menu for the row button, right-click and a stationary 500 ms touch. */
-export function ChannelRow({id, name, current, administrator, unread, marking, reorder, onEdit, onMarkRead, badge, children}: {
+export function ChannelRow({id, name, current, administrator, unread, marking, reorder, onEdit, onMarkRead, badge, dragHandle, children}: {
   id: string; name: string; current: boolean; administrator: boolean; unread: boolean; marking: boolean; reorder: Reorder;
-  onEdit: (opener: HTMLElement | undefined)=>void; onMarkRead: ()=>void; badge?: ReactNode; children: ReactNode;
+  onEdit: (opener: HTMLElement | undefined)=>void; onMarkRead: ()=>void; badge?: ReactNode; dragHandle?: ReactNode; children: ReactNode;
 }) {
+  const touch = useHoverNone();
   const row = useRef<HTMLLIElement>(null);
   const [open,setOpen] = useState(false);
   const [point,setPoint] = useState<{x:number;y:number}>();
@@ -44,6 +46,7 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
       onPointerMove={event=>{if (press.current && Math.hypot(event.clientX-press.current.x,event.clientY-press.current.y)>=10) cancelPress();}}
       onPointerUp={cancelPress} onPointerCancel={cancelPress}
       onClickCapture={event=>{if (suppressClick.current) {event.preventDefault();event.stopPropagation();suppressClick.current=false;}}}>
+      {!touch && dragHandle}
       {children}
       <span className="channel-row-controls" data-has-badge={Boolean(badge) || undefined}>
         {badge}

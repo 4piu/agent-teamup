@@ -14,7 +14,7 @@ afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.useRealT
 async function setup() {
   const navigate=vi.fn(),up=vi.fn(),onEdit=vi.fn(),onMarkRead=vi.fn();
   const reorder={rowProps:()=>({"data-order-id":"channel"}),menuOrder:()=>({up,down:vi.fn(),downUnavailable:"It is already last."})} as unknown as Reorder;
-  await act(async()=>root.render(<ul><ChannelRow id="channel" name="# ops" current administrator unread marking={false} reorder={reorder} onEdit={onEdit} onMarkRead={onMarkRead}><button className="channel-button" onClick={navigate}>ops</button></ChannelRow></ul>));
+  await act(async()=>root.render(<ul><ChannelRow id="channel" name="# ops" current administrator unread marking={false} reorder={reorder} onEdit={onEdit} onMarkRead={onMarkRead} dragHandle={<button aria-label="Drag # ops to reorder" />}><button className="channel-button" onClick={navigate}>ops</button></ChannelRow></ul>));
   return {navigate,up,onEdit,onMarkRead};
 }
 function pointer(type:string,x=12,y=13) {const event=new MouseEvent(type,{bubbles:true,cancelable:true,clientX:x,clientY:y});Object.defineProperty(event,"pointerType",{value:"touch"});return event;}
@@ -48,4 +48,11 @@ it("TD-2 keeps the unread jump before the independent menu control",async()=>{
   expect([...host.querySelectorAll("button")].indexOf(badge!)).toBeLessThan([...host.querySelectorAll("button")].indexOf(actions));
   await act(async()=>badge!.click());expect(jump).toHaveBeenCalledOnce();expect(edit).not.toHaveBeenCalled();
   expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it.each([false,true])("TD-1 omits the drag control only on a touch device (touch=%s)",async touch=>{
+  vi.stubGlobal("matchMedia",()=>({matches:touch,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+  await setup();
+  expect(host.querySelectorAll('[aria-label="Drag # ops to reorder"]')).toHaveLength(touch?0:1);
+  expect(host.querySelector('[aria-label="Actions for # ops"]')).not.toBeNull();
 });
