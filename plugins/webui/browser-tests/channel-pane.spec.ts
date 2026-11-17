@@ -34,11 +34,14 @@ test("channel rows are compact with description tooltips and smaller reachable e
   await drawer(page);
   const channel = page.locator(".channel-button").filter({hasText: "# global"});
   const row = channel.locator("..");
-  const badge = row.getByRole("button", {name: /^Jump to first unread in # global: \d+ unread messages$/});
+  // A CSS locator: the badge is visibility:hidden (out of the accessibility tree) while the row's ⋯ shows in its place.
+  const badge = row.locator('button.channel-unread-action[aria-label^="Jump to first unread in # global: "][aria-label$=" unread messages"]');
   await expect(channel.locator("small")).toHaveCount(0);
   await expect(channel).toHaveAttribute("data-tooltip", "Room-wide coordination");
   await expect(channel).toHaveAccessibleDescription("Room-wide coordination");
-  await expect(badge).toBeVisible();
+  const touchDevice = await page.evaluate(() => matchMedia("(hover: none)").matches);
+  // TD-2: on touch the open channel's row shows ⋯ in the badge's place, so the badge is hidden there; it stays in the row.
+  if (touchDevice) await expect(badge).toBeAttached(); else await expect(badge).toBeVisible();
   await expect(row.locator("button button")).toHaveCount(0);
   expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
   const badgeSize = (await badge.boundingBox())!;
@@ -46,17 +49,15 @@ test("channel rows are compact with description tooltips and smaller reachable e
   expect(badgeSize.height).toBeGreaterThanOrEqual(24);
   await channel.hover();
   await expect(page.locator(".tooltip-layer")).toHaveText("Room-wide coordination");
-  const edit = page.getByRole("button", {name: "Edit # global", exact: true});
+  // AT-319: the row's one ⋯ replaces the pencil; while it shows, the badge is hidden and leaves the tab order.
+  const edit = row.getByRole("button", {name: "Actions for # global", exact: true});
+  await expect(page.getByRole("button", {name: "Edit # global", exact: true})).toHaveCount(0);
   await edit.focus();
   await expect(edit).toBeFocused();
   expect(await edit.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
   await page.keyboard.press("Shift+Tab");
-  await expect(badge).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
   await expect(channel).toBeFocused();
   await expect(page.locator(".tooltip-layer")).toHaveText("Room-wide coordination");
-  await page.keyboard.press("Tab");
-  await expect(badge).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(edit).toBeFocused();
   const size = (await edit.boundingBox())!;
@@ -72,26 +73,20 @@ test("channel rows are compact with description tooltips and smaller reachable e
   expect((await channel.boundingBox())!.height).toBeLessThanOrEqual(36);
   await page.screenshot({path: testInfo.outputPath("compact-channels.png")});
   if (await page.evaluate(() => matchMedia("(hover: none)").matches)) {
-    // CH-2: the unread current row keeps its pencil and adds Actions beside it.
-    const actions = row.getByRole("button", {name: "Actions for # global", exact: true});
-    await expect(actions).toBeVisible();
-    const actionsSize = (await actions.boundingBox())!;
-    expect(actionsSize.x).toBeGreaterThanOrEqual(size.x + size.width);
-    expect(actionsSize.width).toBeGreaterThanOrEqual(24);
-    expect(actionsSize.height).toBeGreaterThanOrEqual(24);
-    await page.keyboard.press("Tab");
-    await expect(actions).toBeFocused();
-    await actions.press("Enter");
-    const menu = page.getByRole("dialog", {name: "Actions for # global", exact: true});
-    await expect(menu).toBeVisible();
-    await expect(menu.getByRole("button", {name: "Edit channel", exact: true})).toBeVisible();
-    await expect(menu.getByRole("button", {name: "Mark all as read", exact: true})).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(menu).not.toBeVisible();
-    await edit.focus();
-    await expect(edit).toBeFocused();
+    // CH-2 / TD-2: the unread open row on touch shows the one ⋯ (the row's only control besides the channel link).
+    await expect(edit).toBeVisible();
   }
   await edit.press("Enter");
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", {name: "Edit channel", exact: true})).toBeVisible();
+  await expect(menu.getByRole("menuitem", {name: "Mark all as read", exact: true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(channel).toBeFocused();
+  await edit.focus();
+  await edit.press("Enter");
+  await menu.getByRole("menuitem", {name: "Edit channel", exact: true}).click();
   await expect(page.getByRole("dialog", {name: "# global", exact: true})).toBeVisible();
 });
 
@@ -107,7 +102,7 @@ test("an empty channel keeps its hint without a surrounding box", async ({page},
   await page.screenshot({path: testInfo.outputPath("empty-channel.png")});
 });
 
-test("a long channel label and unread badge stay left of the edit control (the pencil, or the overflow button on touch)", async ({page, request}, testInfo) => {
+test("a long channel label and unread badge stay left of the row\'s ⋯ (shown in the badge\'s place)", async ({page, request}, testInfo) => {
   const name = "VeryLongChannelName".repeat(8).slice(0, 128);
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const message = {id: "msg_long_channel", accepted_sequence: snapshot.through_sequence + 1,
@@ -122,25 +117,33 @@ test("a long channel label and unread badge stay left of the edit control (the p
   await drawer(page);
   const channel = page.locator(".channel-button").filter({hasText: name});
   const row = channel.locator("..");
-  const badge = row.getByRole("button", {name: `Jump to first unread in # ${name}: 1 unread messages`, exact: true});
+  const badge = row.locator(`button.channel-unread-action[aria-label="Jump to first unread in # ${name}: 1 unread messages"]`);
   await expect(badge).toHaveText("1");
   await expect(row.locator("button button")).toHaveCount(0);
   expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
-  // On touch only the current channel keeps a pencil; this row reaches Edit through its overflow button (contract UI-2 §6).
+  // TD-2: the row's ⋯ takes the badge's place on hover or focus; on touch only the open channel's row shows it, so the long row is opened first.
   const touch = await page.evaluate(() => matchMedia("(hover: none)").matches);
-  const edit = touch ? row.getByRole("button", {name: `Actions for # ${name}`, exact: true}) : page.getByRole("button", {name: `Edit # ${name}`, exact: true});
+  const edit = row.getByRole("button", {name: `Actions for # ${name}`, exact: true});
+  await expect(page.getByRole("button", {name: `Edit # ${name}`, exact: true})).toHaveCount(0);
   if (touch) {
     expect(testInfo.project.name).toBe("phone");
-    await expect(page.getByRole("button", {name: `Edit # ${name}`, exact: true})).toHaveCount(0);
-    expect(await edit.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
+    await channel.click();
+    await drawer(page);
+    await expect(edit).toBeVisible();
   } else await channel.hover();
+  expect(await edit.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
   const label = channel.locator(".channel-label .ui-truncated-head");
-  const labelBox = (await label.boundingBox())!, badgeBox = (await badge.boundingBox())!, editBox = (await edit.boundingBox())!;
+  const labelBox = (await label.boundingBox())!, editBox = (await edit.boundingBox())!;
   const style = await channel.evaluate(element => ({paddingRight: getComputedStyle(element).paddingRight}));
   expect(await label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
   expect(await label.evaluate(element => getComputedStyle(element).textOverflow)).toBe("ellipsis");
-  expect(labelBox.x + labelBox.width).toBeLessThan(badgeBox.x);
-  expect(badgeBox.x + badgeBox.width).toBeLessThan(editBox.x);
+  expect(labelBox.x + labelBox.width).toBeLessThan(editBox.x);
+  // The badge (while it is in the row) is left of the ⋯'s place or hidden under it: it never pushes the label past the ⋯.
+  const badgeBox = (await badge.count()) > 0 ? await badge.boundingBox() : null;
+  if (badgeBox) {
+    expect(labelBox.x + labelBox.width).toBeLessThan(badgeBox.x);
+    expect(Math.abs(badgeBox.x + badgeBox.width - (editBox.x + editBox.width))).toBeLessThanOrEqual(1);
+  }
   await testInfo.attach("pencil-geometry.json", {body: JSON.stringify({labelBox, badgeBox, editBox, ...style}), contentType: "application/json"});
   await page.screenshot({path: testInfo.outputPath("long-channel-badge.png")});
 });
@@ -168,30 +171,35 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("on touch only the current channel keeps a pencil; the other rows reach Edit through their overflow button (P14)", async ({page, request}, testInfo) => {
+test("on touch only the current channel shows the ⋯; the other rows reach Edit through the row menu by a long press or right-click (P14)", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch project only");
   await drawer(page);
   const rows = page.locator(".channels-section .channel-row");
   const count = await rows.count();
   expect(count).toBeGreaterThan(2);
   const current = rows.filter({has: page.locator('[aria-current="page"]')});
-  await expect(current.getByRole("button", {name: /^Edit # /})).toHaveCount(1);
-  // CH-2: while the open channel has unread, its row also shows the Actions trigger (Mark all as read) beside the pencil.
-  await expect(current.getByRole("button", {name: /^Actions for # /})).toHaveCount(1);
-  // With nothing unread in it, the open row keeps only its pencil.
+  // No pencil on any row (TD-1); the open row shows the one ⋯ (TD-2).
+  await expect(rows.getByRole("button", {name: /^Edit # /})).toHaveCount(0);
+  await expect(current.getByRole("button", {name: /^Actions for # /})).toBeVisible();
+  // While the open channel has unread, its menu offers Mark all as read.
+  await current.getByRole("button", {name: /^Actions for # /}).click();
+  await expect(page.getByRole("menu").getByRole("menuitem", {name: "Mark all as read", exact: true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  // With nothing unread in it, the open row keeps its ⋯ and its menu drops Mark all as read.
   const {demoRoom} = await import("./demo-room.mjs");
   const demo = demoRoom();
   const history = demo.history.map((item: {read_state: {seen_at: string | null}[]}) => ({...item, read_state: item.read_state.map(entry => ({...entry, seen_at: "2026-11-01T04:00:00Z"}))}));
   expect((await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}})).ok()).toBe(true);
   await page.reload(); await expectPageConnected(page); await drawer(page);
-  await expect(current.getByRole("button", {name: /^Edit # /})).toHaveCount(1);
-  await expect(current.getByRole("button", {name: /^Actions for # /})).toHaveCount(0);
+  await expect(rows.getByRole("button", {name: /^Edit # /})).toHaveCount(0);
+  await current.getByRole("button", {name: /^Actions for # /}).click();
+  await expect(page.getByRole("menu").getByRole("menuitem", {name: /^(Edit channel|Channel details)$/})).toBeVisible();
+  await expect(page.getByRole("menu").getByRole("menuitem", {name: "Mark all as read", exact: true})).toHaveCount(0);
+  await page.keyboard.press("Escape");
   const other = rows.filter({hasNot: page.locator('[aria-current="page"]')}).first();
-  await expect(other.getByRole("button", {name: /^Edit # /})).toHaveCount(0);
-  const overflow = other.getByRole("button", {name: /^Actions for # /});
-  const box = (await overflow.boundingBox())!;
-  expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44);
-  await overflow.click();
-  await page.getByRole("dialog", {name: /^Actions for # /}).getByRole("button", {name: /^(Edit channel|Channel details)$/}).click();
+  await expect(other.getByRole("button", {name: /^Actions for # /})).toBeHidden();
+  const box = (await other.boundingBox())!;
+  await other.click({button: "right", position: {x: 80, y: box.height / 2}});
+  await page.getByRole("menu").getByRole("menuitem", {name: /^(Edit channel|Channel details)$/}).click();
   await expect(page.getByRole("dialog", {name: /^# /})).toBeVisible();
 });

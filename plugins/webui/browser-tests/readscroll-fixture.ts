@@ -1,4 +1,4 @@
-import {test as base, expect, type Page} from '@playwright/test';
+import {test as base, expect, type Locator, type Page} from '@playwright/test';
 import {dirname, join, resolve} from 'node:path';
 import {writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -74,11 +74,16 @@ export async function channel(page: Page, name: string) {
 export async function menu(page: Page, name: string) {
   await navigation(page);
   const row = page.locator('.channel-row').filter({has: page.locator('.channel-button').filter({hasText: `# ${name}`})});
-  if (!test.info().project.use.isMobile) await row.hover();
-  await row.getByRole('button', {name: `Actions for # ${name}`, exact: true}).click();
-  return test.info().project.use.isMobile
-    ? page.getByRole('dialog', {name: `Actions for # ${name}`, exact: true}).getByRole('button', {name: 'Mark all as read', exact: true})
-    : page.getByRole('menuitem', {name: 'Mark all as read', exact: true});
+  await openRowMenu(page, row, name);
+  return page.getByRole('menuitem', {name: 'Mark all as read', exact: true});
+}
+/** AT-319 TD-2/TD-4: the row's ⋯ (hover; touch: the open channel's row only), else a right-click on the row, as a long press does. */
+export async function openRowMenu(page: Page, row: Locator, name: string) {
+  const trigger = row.getByRole('button', {name: `Actions for # ${name}`, exact: true});
+  if (!test.info().project.use.isMobile) {await row.hover(); await trigger.click();}
+  else if (await trigger.isVisible()) await trigger.click();
+  else {const box = (await row.boundingBox())!; await row.click({button: 'right', position: {x: Math.min(80, box.width / 2), y: box.height / 2}});}
+  await expect(page.getByRole('menu')).toBeVisible();
 }
 export async function personal(page: Page) {await navigation(page); await page.getByRole('button', {name: 'For you', exact: true}).click(); await expect(page.locator('#messages-heading')).toHaveText('For you');}
 export async function automatic(page: Page, on: boolean) {

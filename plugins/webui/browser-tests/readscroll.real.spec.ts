@@ -2,7 +2,7 @@ import {chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {pairW1W2FromTerminal} from './w1w2-helpers';
 import {browserRouteAllowed as fileAllows} from './mock-allowlist.mjs';
-import {test, expect, channel, menu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
+import {test, expect, channel, menu, openRowMenu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
 
 test.setTimeout(240000);
 // Large fixtures get four minutes; a missing control must fail promptly.
@@ -122,7 +122,7 @@ test('READSCROLL A-6: all-read cancel, exact dialog counts, confirm, second-tab 
   } finally {await second.close();}
 });
 
-test('READSCROLL A-7: next button and N follow sidebar order; composer N types; empty N status', async ({page, readscroll: f}) => {
+test('READSCROLL A-7: N follows sidebar order (no next button); composer N types; empty N status', async ({page, readscroll: f}) => {
   const a = await f.seed('read-channel', 0, 0), b = await f.seed('next-channel', 14, 12), c = await f.seed('last-channel', 14, 12);
   await f.open(page); await automatic(page, false); await channel(page, a.name);
   await navigation(page);
@@ -132,9 +132,9 @@ test('READSCROLL A-7: next button and N follow sidebar order; composer N types; 
   const target = after === `# ${b.name}` ? b : c;
   // Close the phone drawer by re-entering the current channel.
   await channel(page, a.name);
-  const next = page.getByRole('button', {name: `Next unread channel: # ${target.name} · 12 unread`, exact: true});
-  await expect(next).toBeVisible(); await next.click(); await topAligned(page, target.unreadIDs[0]);
-  await channel(page, a.name); await pane(page).focus(); await page.keyboard.press('n'); await expect(page.locator('#messages-heading')).toHaveText(`# ${target.name}`);
+  // AT-319 TD-6: the button is gone; N alone opens the next unread channel in sidebar order.
+  await expect(page.getByRole('button', {name: /^Next unread channel/})).toHaveCount(0);
+  await pane(page).focus(); await page.keyboard.press('n'); await expect(page.locator('#messages-heading')).toHaveText(`# ${target.name}`); await topAligned(page, target.unreadIDs[0]);
   const composer = page.getByRole('textbox', {name: 'Message', exact: true}); await composer.fill(''); await composer.press('n'); await expect(composer).toHaveValue('n');
   const summary = await f.summary(); expect((await f.room.coreCall('POST', `/v1/members/${f.self}/inbox:seen-through`, {through_sequence: summary.through_sequence}, f.handle)).status).toBe(200);
   await expect.poll(async () => (await f.summary()).total).toBe(0);
@@ -261,7 +261,7 @@ test('READSCROLL A-4/A-5 delta: a read channel opens its latest 100 messages', a
 });
 
 // The exploratory A-10 session also checks hover/focus, short labels and menus.
-test('READSCROLL A-10 delta: every channel has a row menu; mouse hover and keyboard focus reveal it beside the pencil', async ({page, readscroll: f}, info) => {
+test('READSCROLL A-10 delta: every channel has a row menu; mouse hover and keyboard focus reveal it in the badge\'s place, with no pencil', async ({page, readscroll: f}, info) => {
   const unread = await f.seed('menu-unread', 14, 12), read = await f.seed('menu-read', 0, 0);
   await f.open(page); await navigation(page);
   for (const c of [unread, read]) {
@@ -269,16 +269,13 @@ test('READSCROLL A-10 delta: every channel has a row menu; mouse hover and keybo
     const trigger = row.getByRole('button', {name: `Actions for # ${c.name}`, exact: true});
     if (!info.project.use.isMobile) {
       await row.hover(); await expect(trigger).toBeVisible();
-      const pencil = row.getByRole('button', {name: `Edit # ${c.name}`, exact: true}); await expect(pencil).toBeVisible();
-      const a = (await trigger.boundingBox())!, b = (await pencil.boundingBox())!;
-      expect(a.x >= b.x + b.width - 1 || b.x >= a.x + a.width - 1, 'menu and existing pencil do not overlap').toBe(true);
+      await expect(row.getByRole('button', {name: `Edit # ${c.name}`, exact: true}), 'no pencil beside the menu button').toHaveCount(0);
       await page.locator('#messages-heading').hover(); await row.locator('.channel-button').focus(); await expect(trigger).toBeVisible();
     }
-    await trigger.click();
-    const actions = info.project.use.isMobile ? page.getByRole('dialog', {name: `Actions for # ${c.name}`, exact: true}) : page;
-    const actionRole = info.project.use.isMobile ? 'button' : 'menuitem';
-    await expect(actions.getByRole(actionRole, {name: 'Edit channel', exact: true})).toBeVisible();
-    await expect(actions.getByRole(actionRole, {name: 'Mark all as read', exact: true})).toHaveCount(c.id === unread.id ? 1 : 0);
+    await openRowMenu(page, row, c.name);
+    const actions = page.getByRole('menu');
+    await expect(actions.getByRole('menuitem', {name: 'Edit channel', exact: true})).toBeVisible();
+    await expect(actions.getByRole('menuitem', {name: 'Mark all as read', exact: true})).toHaveCount(c.id === unread.id ? 1 : 0);
     await page.keyboard.press('Escape');
   }
 });

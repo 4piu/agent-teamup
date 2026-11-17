@@ -4,7 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Request} from "@playwright/test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
-import {channelEditControl, openChannelDetails, receiptList, receiptsTrigger} from "./message-actions";
+import {openChannelDetails, receiptList, receiptsTrigger} from "./message-actions";
 
 // Owner round 4: one channel form, usable sizing and feedback, real avatars,
 // viewport-safe tooltips and notification controls. Check rendered geometry
@@ -126,21 +126,21 @@ test("Instruction shows who last updated it, and emptying it saves a clear", asy
   expect(writes).toEqual([{method: "PUT", path: "/api/v1/channels/chn_global/instructions", body: {expected_revision: 1, text: ""}}]);
 });
 
-test("a channel row's hover pencil opens its dialog and returns focus", async ({page}) => {
+test("a channel row's ⋯ menu opens its dialog and returns focus", async ({page}) => {
   await loadDemo(page);
   await channels(page);
   const row = page.locator("#channel-panel li").filter({has: page.locator(".channel-button").filter({hasText: "# webui"})});
   await row.hover();
-  const pencil = await channelEditControl(page, row, "# webui");
-  await expect(pencil).toBeVisible();
+  const actions = row.getByRole("button", {name: "Actions for # webui", exact: true});
+  if (!await page.evaluate(() => matchMedia("(hover: none)").matches)) await expect(actions).toBeVisible();
   await openChannelDetails(page, row, "# webui");
   const dialog = page.getByRole("dialog", {name: "# webui", exact: true});
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   // A phone closes the drawer when opening the dialog; its button is the
-  // surviving opener. Desktop returns to the row pencil itself.
-  await expect(page.viewportSize()!.width < 600 ? page.getByRole("button", {name: "Channels", exact: true}) : pencil).toBeFocused();
+  // surviving opener. Desktop returns to the row's channel link (the menu's Escape and Close, P-11).
+  await expect(page.viewportSize()!.width < 600 ? page.getByRole("button", {name: "Channels", exact: true}) : row.locator(".channel-button")).toBeFocused();
 });
 
 for (const failInstruction of [false, true]) {

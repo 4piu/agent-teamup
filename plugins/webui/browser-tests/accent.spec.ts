@@ -152,10 +152,13 @@ for (const [label, id] of presets) for (const colorScheme of ["light", "dark"] a
     await panel.getByRole("radio", {name: label, exact: true}).check();
     await expect(page.locator("html")).toHaveAttribute("data-accent", id);
     await expect(panel.getByRole("radio", {name: label, exact: true})).toBeChecked();
-    // R-8 / AT220-01: Project name is read-only; an unsaved Room instructions draft exposes the same primary Save.
+    await page.screenshot({path: info.outputPath(`appearance-${id}-${colorScheme}-${info.project.name}.png`)});
+    // The Appearance choices (General) are checked for contrast under each accent as well.
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.filter((violation) => violation.id === "color-contrast")).toEqual([]);
+    // R-8 / AT220-01, TD-9: Project name is read-only; Room instructions sit on the Room tab, where an unsaved draft exposes the same primary Save.
+    await panel.getByRole("tab", {name: "Room", exact: true}).click();
     await panel.getByRole("textbox", {name: "Room instructions", exact: true}).fill("Accent check");
     await expect(panel.getByRole("group", {name: "Room instructions", exact: true}).getByRole("button", {name: "Save", exact: true})).toBeVisible();
-    await page.screenshot({path: info.outputPath(`appearance-${id}-${colorScheme}-${info.project.name}.png`)});
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations.filter((violation) => violation.id === "color-contrast")).toEqual([]);
     await panel.getByRole("button", {name: "Close", exact: true}).click();
     if (info.project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();

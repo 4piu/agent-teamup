@@ -1,7 +1,7 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 
-import {channelEditControl, openChannelDetails} from "./message-actions";
+import {openChannelDetails, openRowMenu} from "./message-actions";
 
 // The owner's order for the channel and member lists, saved as one revisioned
 // document and shown in every browser. Drag, the row menu on touch, and Alt+↑/↓ moves.
@@ -50,8 +50,7 @@ async function channelDetails(page: Page, label: string) {
 async function moveChannel(page: Page, label: string, move: "Move up" | "Move down", neighbour: string) {
   await showChannels(page);
   if (phone(page)) {
-    await channelRow(page, label).getByRole("button", {name: `Reorder ${label}`}).click();
-    await page.getByRole("dialog", {name: `Reorder ${label}`}).getByRole("button", {name: move, exact: true}).click({force: true});
+    await (await openRowMenu(page, channelRow(page, label), label)).getByRole("menuitem", {name: move, exact: true}).click({force: true});
     return;
   }
   const row = channelRow(page, label), target = channelRow(page, neighbour);
@@ -133,14 +132,12 @@ test("a channel moves one place by drag or, on touch, its row menu, and a member
   expect((await saved(request)).document.members).toHaveLength(before.length);
 });
 
-test("on touch every row's ⋯ menu moves it up or down, and an end row says why it cannot", async ({page, request}) => {
+test("on touch every row's menu moves it up or down, and an end row says why it cannot", async ({page, request}) => {
   test.skip(!phone(page), "touch behaviour");
   await load(page);
   await showChannels(page);
   const reorder = async (label: string, move: "Move up" | "Move down") => {
-    await channelRow(page, label).getByRole("button", {name: `Reorder ${label}`}).click();
-    const sheet = page.getByRole("dialog", {name: `Reorder ${label}`});
-    await sheet.getByRole("button", {name: move, exact: true}).click({force: true});
+    await (await openRowMenu(page, channelRow(page, label), label)).getByRole("menuitem", {name: move, exact: true}).click({force: true});
   };
   await reorder("# webui", "Move up");
   await expect(channelNames(page)).toHaveText(["# global", "# ops", "# p3b-manager", "# webui", "# reviews"]);
@@ -176,9 +173,14 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.setViewportSize({width, height: width === 1280 ? 900 : 800}); await showChannels(page);
       const source = channelRow(page, "# webui"), target = channelRow(page, "# ops"), handle = source.getByRole("button", {name: "Drag # webui to reorder"});
       if (phone(page)) {
-        // Touch has no drag handle; each row's ⋯ offers Move up and Move down instead.
+        // Touch has no drag handle; each row's menu offers Move up and Move down instead (no separate Reorder button).
         await expect(handle).toHaveCount(0);
-        await expect(source.getByRole("button", {name: "Reorder # webui"})).toBeVisible();
+        await expect(source.getByRole("button", {name: /^Reorder /})).toHaveCount(0);
+        const menu = await openRowMenu(page, source, "# webui");
+        await expect(menu.getByRole("menuitem", {name: "Move up", exact: true})).toBeVisible();
+        await expect(menu.getByRole("menuitem", {name: "Move down", exact: true})).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
       } else {
         await source.hover();
         await expect(handle).toBeVisible();
@@ -276,14 +278,22 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(navigation.getByRole("button", {name: "For you", exact: true})).toBeVisible();
     const personalBottom = (await navigation.locator(".personal-views").boundingBox())!.y + (await navigation.locator(".personal-views").boundingBox())!.height;
     expect(personalBottom).toBeLessThan((await navigation.getByRole("heading", {name: "Channels", exact: true}).boundingBox())!.y);
-    // A pointer device reorders by dragging; touch has the ⋯ menu on every row.
-    await expect(navigation.getByRole("button", {name: /^Reorder #/})).toHaveCount(phone(page) ? await channelRows(page).count() : 0);
+    // A pointer device reorders by dragging; touch has the row menu (Move up, Move down) on every row, and no separate Reorder button.
+    await expect(navigation.getByRole("button", {name: /^Reorder #/})).toHaveCount(0);
+    if (phone(page)) for (const label of demoChannels) {
+      const menu = await openRowMenu(page, channelRow(page, label), label);
+      await expect(menu.getByRole("menuitem", {name: "Move up", exact: true})).toBeVisible();
+      await expect(menu.getByRole("menuitem", {name: "Move down", exact: true})).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+    }
     const row = channelRow(page, "# ops");
     if (!phone(page)) {
       await row.hover();
       await expect(row.getByRole("button", {name: "Drag # ops to reorder"})).toBeVisible();
     }
-    const edit = await channelEditControl(page, row, "# ops");
+    // The row's ⋯ (touch: on the open channel's row only) has no filled background.
+    const edit = (phone(page) ? channelRows(page).filter({has: page.locator('[aria-current="page"]')}) : row).getByRole("button", {name: /^Actions for /});
     await edit.focus();
     await expect(edit).toBeVisible();
     expect(await edit.evaluate((element) => getComputedStyle(element).backgroundColor)).toMatch(/^(transparent|rgba\(0, 0, 0, 0\))$/);

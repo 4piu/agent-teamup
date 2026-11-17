@@ -37,21 +37,20 @@ export async function receiptList(page: Page, row: Locator): Promise<Locator> {
 }
 
 /**
- * The control that opens a channel row's details on this device (contract UI-2 §6): the row's pencil with a pointer, and on touch
- * for the current channel; on touch every other row has an overflow button whose menu or sheet offers Edit (or Channel details).
- * `label` is the row's own name, such as "# ops".
+ * A channel row's menu (AT-319 TD-3, TD-4): the row's own ⋯ (shown on hover or focus with a pointer, and on touch for the open
+ * channel's row only); on touch every other row opens it by a right-click at the row, as a long press does. `label` is the row's
+ * own name, such as "# ops". Returns the open menu.
  */
-export async function channelEditControl(page: Page, row: Locator, label: string): Promise<Locator> {
-  const pencil = row.getByRole("button", {name: `Edit ${label}`, exact: true});
-  if (!await touchDevice(page) || await pencil.count() > 0) return pencil;
-  return row.getByRole("button", {name: `Actions for ${label}`, exact: true});
+export async function openRowMenu(page: Page, row: Locator, label: string): Promise<Locator> {
+  const trigger = row.getByRole("button", {name: `Actions for ${label}`, exact: true});
+  if (!await touchDevice(page)) { await row.hover(); await trigger.click(); }
+  else if (await trigger.isVisible()) await trigger.click();
+  else { const box = (await row.boundingBox())!; await row.click({button: "right", position: {x: Math.min(80, box.width / 2), y: box.height / 2}}); }
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  return menu;
 }
 export async function openChannelDetails(page: Page, row: Locator, label: string): Promise<void> {
-  const control = await channelEditControl(page, row, label);
-  await control.click();
-  if (await control.getAttribute("aria-label") === `Actions for ${label}`) {
-    const item = page.locator('[role="menuitem"], dialog[open] .ui-sheet-action').filter({hasText: /^(Edit channel|Channel details)$/});
-    await expect(item).toBeVisible();
-    await item.click();
-  }
+  const menu = await openRowMenu(page, row, label);
+  await menu.getByRole("menuitem", {name: /^(Edit channel|Channel details)$/}).click();
 }
