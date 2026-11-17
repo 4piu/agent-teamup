@@ -512,10 +512,12 @@ button.danger:disabled { opacity: .6; }
 .unread-navigation-error .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: var(--space-0_5); }
 .unread-divider { display: flex; align-items: center; gap: var(--space-2); color: var(--primary-ink); font-size: var(--text-xs); font-weight: 650; margin-block: var(--space-2); }
 .unread-divider::before, .unread-divider::after { content: ""; height: 1px; background: var(--primary); flex: 1; }
-/* Hidden row actions take no width. The badge and menu share the padded right edge. */
+/* The badge stays at the padded edge; the menu overlays the name to its left. */
 .channel-row { padding-right: var(--space-2); }
 .channel-row .channel-unread-action { margin: 0; }
-.channel-row .channel-actions { display: none; position: absolute; right: var(--space-2); top: 50%; transform: translateY(-50%); width: 1.5rem; min-width: 1.5rem; height: 1.5rem; min-height: 1.5rem; padding: 0; }
+.channel-row-controls { position: relative; display: inline-flex; align-items: center; flex: none; }
+.channel-row-controls[data-has-badge="true"] .channel-actions { right: calc(100% + var(--space-1)); }
+.channel-row .channel-actions { display: none; position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 1.5rem; min-width: 1.5rem; height: 1.5rem; min-height: 1.5rem; padding: 0; }
 
 .channel-row .channel-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-move-explain { position: absolute; z-index: var(--z-dropdown); top: 100%; right: 0; background: var(--card); padding: var(--space-2); box-shadow: var(--shadow-md); }
@@ -524,13 +526,11 @@ button.danger:disabled { opacity: .6; }
   .channel-scroller .channels-section > ul > li:focus-within .channel-button,
   .channel-scroller .channels-section > ul > li[data-menu-open="true"] .channel-button { padding-right: var(--space-8); }
   .channel-row:hover .channel-actions, .channel-row:focus-within .channel-actions, .channel-row[data-menu-open="true"] .channel-actions { display: inline-flex; }
-  .channel-row:hover .channel-unread-action, .channel-row:focus-within .channel-unread-action, .channel-row[data-menu-open="true"] .channel-unread-action { visibility: hidden; }
 }
 @media (hover: none) {
   .channel-row { -webkit-touch-callout: none; }
   .channel-scroller .channels-section > ul > li[data-current="true"] .channel-button { padding-right: var(--space-8); }
   .channel-row[data-current="true"] .channel-actions { display: inline-flex; }
-  .channel-row[data-current="true"] .channel-unread-action { visibility: hidden; }
 }
 .field-note { color: var(--muted-foreground); font-size: var(--text-xs); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }

@@ -11,9 +11,9 @@ export function channelMenuItems(administrator: boolean, unread: boolean, markin
 }
 
 /** One shared menu for the row button, right-click and a stationary 500 ms touch. */
-export function ChannelRow({id, name, current, administrator, unread, marking, reorder, onEdit, onMarkRead, children}: {
+export function ChannelRow({id, name, current, administrator, unread, marking, reorder, onEdit, onMarkRead, badge, children}: {
   id: string; name: string; current: boolean; administrator: boolean; unread: boolean; marking: boolean; reorder: Reorder;
-  onEdit: (opener: HTMLElement | undefined)=>void; onMarkRead: ()=>void; children: ReactNode;
+  onEdit: (opener: HTMLElement | undefined)=>void; onMarkRead: ()=>void; badge?: ReactNode; children: ReactNode;
 }) {
   const row = useRef<HTMLLIElement>(null);
   const [open,setOpen] = useState(false);
@@ -45,7 +45,10 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
       onPointerUp={cancelPress} onPointerCancel={cancelPress}
       onClickCapture={event=>{if (suppressClick.current) {event.preventDefault();event.stopPropagation();suppressClick.current=false;}}}>
       {children}
-      <BaseMenu.Trigger render={<IconButton className="channel-actions" icon="more" label={`Actions for ${name}`} onPointerDown={()=>setPoint(undefined)}/>} />
+      <span className="channel-row-controls" data-has-badge={Boolean(badge) || undefined}>
+        {badge}
+        <BaseMenu.Trigger render={<IconButton className="channel-actions" icon="more" label={`Actions for ${name}`} onPointerDown={()=>setPoint(undefined)}/>} />
+      </span>
       {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={()=>setExplain(undefined)}/></p>}
     </li>
     <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner" align="start" sideOffset={point?0:4} collisionPadding={8}

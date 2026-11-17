@@ -719,7 +719,10 @@ export function App({controller, browserAccess}: AppProps) {
         {channelOrder.sorted(channels).map((channel) => <ChannelRow key={channel.id} id={channel.id} name={channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`} current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
           unread={(room.inbox?.byChannel[channel.id] ?? 0) > 0} marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id} reorder={channelOrder}
           onMarkRead={() => { if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); } void channelRead.start(channel.id); }}
-          onEdit={(opener) => { setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }}>
+          onEdit={(opener) => { setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }}
+          badge={(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
+            aria-label={`Jump to first unread in ${channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`}: ${room.inbox?.byChannel[channel.id]} unread messages`}
+            onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}>
             <DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />
           <Button variant="ghost" className="channel-button" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
@@ -731,9 +734,6 @@ export function App({controller, browserAccess}: AppProps) {
             <span><TruncatedText className="channel-label" text={channel.kind === "private_mail" ? "Teamup" : channel.global ? "# global" : `# ${channel.name}`} />
               </span>
           </Button>
-          {(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
-            aria-label={`Jump to first unread in ${channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`}: ${room.inbox?.byChannel[channel.id]} unread messages`}
-            onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}
           {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
         </ChannelRow>)}
       </ul>}

@@ -37,3 +37,15 @@ it("TD-4 moving ten pixels cancels the hold and a short tap navigates",async()=>
   await act(async()=>{link.dispatchEvent(pointer("pointerdown"));link.dispatchEvent(pointer("pointermove",22,13));vi.advanceTimersByTime(500);});
   expect(document.querySelector('[role="menu"]')).toBeNull();await act(async()=>{link.dispatchEvent(pointer("pointerup"));link.click();});expect(navigate).toHaveBeenCalledOnce();
 });
+
+it("TD-2 keeps the unread jump before the independent menu control",async()=>{
+  const jump=vi.fn(),edit=vi.fn();
+  const reorder={rowProps:()=>({}),menuOrder:()=>({up:vi.fn(),down:vi.fn()})} as unknown as Reorder;
+  await act(async()=>root.render(<ul><ChannelRow id="channel" name="# ops" current administrator unread marking={false} reorder={reorder} onEdit={edit} onMarkRead={vi.fn()}
+    badge={<button className="channel-unread-action" onClick={jump}>123</button>}><button className="channel-button">ops</button></ChannelRow></ul>));
+  const badge=host.querySelector<HTMLButtonElement>(".channel-unread-action");expect(badge).not.toBeNull();
+  const actions=host.querySelector<HTMLButtonElement>(".channel-actions")!;
+  expect([...host.querySelectorAll("button")].indexOf(badge!)).toBeLessThan([...host.querySelectorAll("button")].indexOf(actions));
+  await act(async()=>badge!.click());expect(jump).toHaveBeenCalledOnce();expect(edit).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+});
