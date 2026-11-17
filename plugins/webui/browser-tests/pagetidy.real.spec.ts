@@ -9,6 +9,11 @@ const linkOf = (row: Locator) => row.locator(".channel-button");
 const badgeOf = (row: Locator) => row.getByRole("button", {name: /^Jump to first unread in # /});
 const actionsOf = (row: Locator) => row.getByRole("button", {name: /^Actions for # /});
 const pencilOf = (row: Locator) => row.getByRole("button", {name: /^Edit # /});
+/** A phone's drawer slides in; measure only once it rests (the sidebar-order cases wait the same way). */
+async function settled(page: Page) {
+  await navigation(page);
+  if ((page.viewportSize()?.width ?? 1280) < 600) await expect.poll(() => page.locator("#channel-panel").evaluate(element => Math.round(element.getBoundingClientRect().x))).toBe(0);
+}
 /** Painted and takes space: Playwright counts opacity 0 as visible, so read the style too. */
 async function shown(target: Locator): Promise<boolean> {
   if (await target.count() === 0) return false;
@@ -31,9 +36,10 @@ async function seedThree(f: ReadscrollRoom) {
   return {quiet, a, b};
 }
 
-test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no pencil, the header's Edit stays", async ({page, readscroll: f}) => {
+test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no pencil, the header's Edit stays", async ({page, readscroll: f}, info) => {
   const {quiet, a, b} = await seedThree(f);
-  await f.open(page); await automatic(page, false); await channel(page, quiet.name); await navigation(page);
+  await f.open(page); await automatic(page, false); await channel(page, quiet.name); await settled(page);
+  await info.attach("row-geometry.json", {contentType: "application/json", body: JSON.stringify(await page.locator(".channel-row").evaluateAll(rows => rows.map(row => ({html: row.outerHTML.slice(0, 600), box: row.getBoundingClientRect().toJSON(), padding: getComputedStyle(row).paddingRight, kids: [...row.querySelectorAll("*")].map(k => ({c: String(k.className).slice(0, 40), r: k.getBoundingClientRect().right, w: k.getBoundingClientRect().width}))}))), null, 1)});
   const touch = await touchDevice(page);
   const unreadRows = [rowOf(page, a.name), rowOf(page, b.name)], quietRow = rowOf(page, quiet.name);
   const rest: Array<{name: string; badgeRight: number; contentRight: number; height: number}> = [];
@@ -79,7 +85,7 @@ test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no
 
 test("PAGETIDY B-2 right-click and long press open the row menu where the pointer is", async ({page, readscroll: f}) => {
   const {quiet, a} = await seedThree(f);
-  await f.open(page); await automatic(page, false); await channel(page, quiet.name); await navigation(page);
+  await f.open(page); await automatic(page, false); await channel(page, quiet.name); await settled(page);
   const touch = await touchDevice(page);
   const target = rowOf(page, a.name);
   const rowMenu = page.getByRole("menu").or(page.getByRole("dialog", {name: new RegExp(`^Actions for # ${a.name}$`)}));
@@ -135,14 +141,14 @@ test("PAGETIDY B-2 right-click and long press open the row menu where the pointe
   await page.keyboard.press("Escape");
   await expect(rowMenu).toHaveCount(0);
   await expect(linkOf(target), "Escape returns focus to the row's channel link").toBeFocused();
-  await navigation(page);
+  await settled(page);
   await linkOf(target).tap();
   await expect(heading, "a short tap opens the channel").toHaveText(`# ${a.name}`);
 });
 
 test("PAGETIDY B-3 no Next unread channel button; N opens the next unread channel in sidebar order", async ({page, readscroll: f}) => {
   const {quiet, a, b} = await seedThree(f);
-  await f.open(page); await automatic(page, false); await channel(page, quiet.name); await navigation(page);
+  await f.open(page); await automatic(page, false); await channel(page, quiet.name); await settled(page);
   const order = await page.locator(".channel-row").evaluateAll(nodes => nodes.map(node => node.querySelector(".channel-button")?.textContent?.trim()));
   const unread = [`# ${a.name}`, `# ${b.name}`];
   const expected = order.slice(order.indexOf(`# ${quiet.name}`) + 1).find(name => unread.includes(name!)) ?? order.find(name => unread.includes(name!));
@@ -208,7 +214,7 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
     }
   }
   // Order: read every label's document position in one pass.
-  const positions = await panel.evaluate((root, labels) => {
+  const positions = await panel.locator("[role=tabpanel]").evaluate((root, labels) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = new Map<string, number>();
     let index = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) { const text = node.textContent?.trim() ?? ""; if (labels.includes(text) && !found.has(text)) found.set(text, index); index++; }
@@ -269,7 +275,7 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
   await numberOf("max_message_attachments").fill("0"); await save("max_message_attachments").click();
   await expect(entry("max_message_attachments").getByText("Use at least 1.", {exact: true})).toBeVisible();
   await numberOf("max_message_attachments").fill("10");
-  await numberOf("idle_timeout_ms").fill("5"); await pick("idle_timeout_ms", "seconds"); await save("idle_timeout_ms").click();
+  await pick("idle_timeout_ms", "seconds"); await numberOf("idle_timeout_ms").fill("5"); await save("idle_timeout_ms").click();
   await expect(entry("idle_timeout_ms").getByText("Use 10 seconds to 1 day.", {exact: true})).toBeVisible();
   await pick("idle_timeout_ms", "minutes"); await numberOf("idle_timeout_ms").fill("15");
   await expect(save("idle_timeout_ms")).toHaveCount(0);
