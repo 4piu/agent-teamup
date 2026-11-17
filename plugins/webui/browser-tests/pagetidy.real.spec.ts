@@ -66,6 +66,10 @@ test("PAGETIDY B-1 channel rows: the badge flush right, one ⋯ in its place, no
     expect(Math.abs(await gap(open) - 4), "touch: ⋯ is 4 px left of the badge").toBeLessThanOrEqual(1);
     expect(Math.abs(await rightOf(badgeOf(open)) - (await edges(open)).contentRight), "touch: the badge stays at the right padding").toBeLessThanOrEqual(1);
     expect(await shown(actionsOf(rowOf(page, b.name))), "touch: no ⋯ on another row").toBe(false);
+    const hit = (await actionsOf(open).boundingBox())!;
+    expect(hit.width, "touch: ⋯ hit area is at least 44 px wide (KA-8)").toBeGreaterThanOrEqual(44);
+    expect(hit.height, "touch: ⋯ hit area is at least 44 px high (KA-8)").toBeGreaterThanOrEqual(44);
+    await expect(page.locator(".channel-row").getByRole("button", {name: /^Drag # .* to reorder$/}), "touch: no row has a drag handle").toHaveCount(0);
     expect((await edges(open)).height, "touch: row height unchanged").toBeCloseTo(rest[0].height, 0);
     await channel(page, quiet.name); await settled(page);
     expect(await shown(actionsOf(quietRow)), "touch: ⋯ at the right padding when the open row has no badge").toBe(true);
