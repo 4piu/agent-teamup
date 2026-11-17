@@ -41,7 +41,7 @@ function editDisk(values: Record<string, unknown>) {
   mkdirSync(dirname(settingsFile()), {recursive: true});
   writeFileSync(settingsFile(), JSON.stringify({...document, ...values}, null, 2));
 }
-async function open(page: Page) {await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); return settings(page);}
+async function open(page: Page) {await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); return panel;}
 async function save(row: Locator) {await row.getByRole("button", {name: "Save", exact: true}).click();}
 async function heldSave(page: Page) {
   let release!: () => void, entered!: () => void;
@@ -49,11 +49,12 @@ async function heldSave(page: Page) {
   await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), async route => {entered(); await gate; await route.continue();});
   return {release, seen};
 }
-for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_rejoin", true]] as const) {
+// TD-11: connection_timeout_ms opens as 90 seconds, so 91 seconds sends 91000 ms; the boolean is a switch.
+for (const [key, value, shown] of [["connection_timeout_ms", 91000, 91], ["allow_dismissed_rejoin", true, true]] as const) {
   test(`W1-2 R-2/R-12/R-13: one-entry ${key} save confirms and persists`, async ({page}) => {
     const before = await config(); const old = before.entries.find(e => e.key === key)!; expect(old, "setup: published real entry").toBeTruthy();
     const beforeDisk = diskText();
-    const panel = await open(page), row = entry(panel, key); const control = await draft(row, value); const held = await heldSave(page);
+    const panel = await open(page), row = entry(panel, key); const control = await draft(row, shown); const held = await heldSave(page);
     await save(row);
     try {
       await held.seen; await expect(row.getByText("Saving…", {exact: true})).toBeVisible({timeout: 1000}); await expect(row.getByRole("button", {name: "Saving…", exact: true})).toBeDisabled();
@@ -70,7 +71,7 @@ for (const [key, value] of [["connection_timeout_ms", 91000], ["allow_dismissed_
 
 for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_key", "forbidden", "other"] as const) {
   test(`W1-3 R-3: ${kind} retains edit and offers exact action`, async ({page}) => {
-    const panel = await open(page), row = entry(panel, "connection_timeout_ms"); await draft(row, 91000);
+    const panel = await open(page), row = entry(panel, "connection_timeout_ms"); await draft(row, 91); // 91 seconds = 91000 ms (TD-11)
     let reply: any;
     await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), async route => {
       const body = route.request().postDataJSON();
@@ -100,7 +101,8 @@ for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_
         await expect(relevant ? row : panel).toContainText(relevant ? problem.replace(/^settings\.json: connection_timeout_ms: /, "") : problem);
       }
     }
-    await expect(row.getByRole("spinbutton")).toHaveValue("91000");
+    await expect(row.getByRole("spinbutton")).toHaveValue("91");
+    await expect(row.getByRole("combobox", {name: "Unit for Close a silent connection after", exact: true})).toHaveValue("seconds");
     await expect(row.getByRole("button", {name: "Reload", exact: true})).toHaveCount(["config_edited", "config_stale"].includes(kind) ? 1 : 0);
     await expect(row.getByRole("button", {name: "Retry", exact: true})).toHaveCount(kind === "other" ? 1 : 0);
     if (kind === "other") {const first = wire.find(r => r.path.endsWith("/config/settings"))!.body; await row.getByRole("button", {name: "Retry", exact: true}).click(); await expect.poll(() => wire.filter(r => r.path.endsWith("/config/settings")).length).toBe(2); expect(wire.filter(r => r.path.endsWith("/config/settings"))[1].body).toEqual(first);}
@@ -144,14 +146,14 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`W1-4 R
 test("W1-8 R-4: CLI config.changed keeps one draft and updates the clean field", async ({page}) => {
   const panel = await open(page), row = entry(panel, "display_name"); await draft(row, "Kept local draft");
   room.teamup("config", "set", "connection_timeout_ms", "92000");
-  await expect(entry(panel, "connection_timeout_ms").getByRole("spinbutton")).toHaveValue("92000");
+  await expect(entry(panel, "connection_timeout_ms").getByRole("spinbutton")).toHaveValue("92");
   await expect(row.getByRole("textbox")).toHaveValue("Kept local draft"); await expect(row).toContainText(changed);
   await expect(panel).not.toContainText("A newer revision is available.");
   // R-4: this field's Reload replaces only this draft; page-level Reload above keeps drafts.
   const savedName = (await config()).entries.find(e => e.key === "display_name")!.saved;
   await row.getByRole("button", {name: "Reload", exact: true}).click();
   await expect(row.getByRole("textbox")).toHaveValue(savedName === null ? "" : String(savedName));
-  await expect(entry(panel, "connection_timeout_ms").getByRole("spinbutton")).toHaveValue("92000");
+  await expect(entry(panel, "connection_timeout_ms").getByRole("spinbutton")).toHaveValue("92");
 });
 
 for (const scope of ["room", "channel"] as const) test(`W1-5 R-5: ${scope} instruction save and conflict keep text`, async ({page}) => {

@@ -367,6 +367,11 @@ async function generalPanel(page: Page) {
   await panel.getByRole("tab", {name: "General", exact: true}).click();
   return panel;
 }
+async function roomPanel(page: Page) {
+  const panel = await generalPanel(page);
+  await panel.getByRole("tab", {name: "Room", exact: true}).click();
+  return panel;
+}
 const PLUGIN = "teamup.session-manager";
 const restartPolicy = () => room.operator(async handle => {
   const document = await room.coreCall<{plugins: Record<string, {restart_policy?: {default?: string}}>}>("GET", "/v1/config", undefined, handle);
@@ -387,6 +392,9 @@ test("T-8 General has no plugin or template block; After the server restarts is 
   await expect(panel.getByText("Worker templates")).toHaveCount(0);
   expect(await panel.getByRole("heading").allTextContents(), "no plugin section headings").not.toContainEqual(expect.stringMatching(/plugin|teamup\./i));
   expect(await panel.innerText(), "no raw plugin identifier").not.toMatch(/teamup\.[a-z-]+/i);
+  // The restart policy moved from General to the Room tab (TD-9, TD-10).
+  await expect(restartSelect(panel), "General no longer holds the restart select").toHaveCount(0);
+  await panel.getByRole("tab", {name: "Room", exact: true}).click();
   const select = restartSelect(panel);
   await expect(select.locator("option")).toHaveText(["Restart agents that were running", "Start all agents", "Leave all agents stopped"]);
   await expect(select).toHaveValue("last_state");
@@ -398,7 +406,7 @@ test("T-8 General has no plugin or template block; After the server restarts is 
   await expect(select).toHaveValue("off");
   expect(await restartPolicy(), "the room reports the new value").toBe("off");
   await page.reload();
-  panel = await generalPanel(page);
+  panel = await roomPanel(page);
   await expect(restartSelect(panel), "the select shows it after a reload").toHaveValue("off");
   // A file edited behind the page: the next save says it changed elsewhere and shows the file's value.
   await changeBehindThePage("on");

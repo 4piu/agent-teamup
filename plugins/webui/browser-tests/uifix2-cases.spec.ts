@@ -107,6 +107,7 @@ for (const status of [404, 500] as const) {
     await ready(page);
     await page.getByRole("button", {name: "Settings", exact: true}).click();
     const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+    await panel.getByRole("tab", {name: "Room", exact: true}).click();
     const error = panel.getByRole("alert").filter({hasText: "Couldn't load restart behavior"});
     await expect(error).toBeVisible();
     const retry = error.getByRole("button", {name: "Retry", exact: true});

@@ -129,15 +129,19 @@ test("last-used defaults exclude dismissed recipients without changing an active
   await expect(page.locator(".recipient-chips li")).toHaveText(["Everyone in # global"]);
 });
 
-test("Settings separates General, Access, Attachments, Plugins and Diagnostics with keyboard tabs", async ({page}) => {
+test("Settings separates General, Room, Access, Attachments, Plugins and Diagnostics with keyboard tabs", async ({page}) => {
   await load(page);
   const panel = await settings(page);
-  await expect(panel.getByRole("tab")).toHaveText(["General", "Access", "Attachments", "Plugins", "Diagnostics"]);
+  await expect(panel.getByRole("tab")).toHaveText(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"]);
   const web = panel.getByRole("tab", {name: "General", exact: true});
   await expect(web).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByRole("radio", {name: "Everyone in the channel", exact: true})).toBeChecked();
   await expect(panel.locator(".plugin-row, .worker-card")).toHaveCount(0);
   await web.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(panel.getByRole("tab", {name: "Room", exact: true})).toBeFocused();
+  await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toBeVisible();
+  await expect(panel.getByRole("radio", {name: "Everyone in the channel", exact: true})).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await expect(panel.getByRole("tab", {name: "Access", exact: true})).toBeFocused();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
@@ -168,7 +172,7 @@ test("a non-admin has personal Web UI settings but no plugin or diagnostics cont
   await load(page);
   const panel = await settings(page);
   // No administrator tabs; Access is not tied to plugin administration, so it may be there.
-  await expect(panel.getByRole("tab", {name: /^(Attachments|Plugins|Diagnostics)$/})).toHaveCount(0);
+  await expect(panel.getByRole("tab", {name: /^(Room|Attachments|Plugins|Diagnostics)$/})).toHaveCount(0);
   await expect(panel.getByRole("radio", {name: "Light", exact: true})).toBeVisible();
   await expect(panel.locator(".plugin-row, .worker-card")).toHaveCount(0);
   await expect(panel.getByText("Diagnostics", {exact: true})).toHaveCount(0);
@@ -309,7 +313,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await load(page);
     const panel = await settings(page);
     const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
-    for (const tab of ["General", "Access", "Plugins", "Diagnostics"]) {
+    for (const tab of ["General", "Room", "Access", "Plugins", "Diagnostics"]) {
       await panel.getByRole("tab", {name: tab, exact: true}).click();
       expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
     }

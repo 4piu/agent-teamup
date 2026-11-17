@@ -33,8 +33,8 @@ test("Access follows General, holds every access control, and General holds none
   await pair(page);
   const panel = await openSettings(page);
   const tabs = await panel.getByRole("tab").allTextContents();
-  expect(tabs.slice(0, 2)).toEqual(["General", "Access"]);
-  expect(tabs).toEqual(["General", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
+  expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
+  expect(tabs).toEqual(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
   for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pairing code", {exact: true}).first(), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
   // R-8 / AT220-01: the named project section is read-only until W-1.
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
@@ -50,6 +50,8 @@ test("Access follows General, holds every access control, and General holds none
   await expect(panel.getByRole("group", {name: "Project name", exact: true})).toHaveCount(0);
   // The strip works like the others: arrow keys move focus, and the selected tab is the one in the tab order.
   await panel.getByRole("tab", {name: "Access", exact: true}).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(panel.getByRole("tab", {name: "Room", exact: true})).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(panel.getByRole("tab", {name: "General", exact: true})).toBeFocused();
 });
@@ -234,7 +236,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(locked.locator(".pairing-code-expiry")).toHaveText(/^Reopens in 3:\d\d$/);
     await expect(locked.getByRole("progressbar", {name: "Pairing code time left", exact: true})).toHaveAttribute("aria-valuetext", /^Reopens in 3:\d\d$/);
     await page.screenshot({path: info.outputPath(`at60-locked-${colorScheme}-${info.project.name}.png`)});
-    await locked.getByRole("tab", {name: "General", exact: true}).click();
+    await locked.getByRole("tab", {name: "Room", exact: true}).click();
     const draft = locked.getByRole("textbox", {name: "Room instructions", exact: true});
     await draft.fill("A draft instruction that is not saved yet.");
     await expect(locked.getByRole("button", {name: "Clear", exact: true})).toHaveCount(0);
@@ -311,7 +313,7 @@ for (const width of [1280, 390, 320]) for (const colorScheme of ["light", "dark"
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: info.outputPath(`access-${width}-${colorScheme}-${info.project.name}.png`)});
     await panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).focus();
-    await panel.getByRole("tab", {name: "General", exact: true}).click();
+    await panel.getByRole("tab", {name: "Room", exact: true}).click();
     await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`general-${width}-${colorScheme}-${info.project.name}.png`)});
   });

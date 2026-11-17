@@ -14,6 +14,7 @@ test.beforeEach(async({},info)=>{
 });
 test.afterEach(async()=>{try{if(operator&&room?.roomID)expect((await room.coreCall("DELETE","/v1/session",undefined,operator)).status).toBe(204);}finally{operator="";if(humanLease){await room.coreCall("DELETE","/v1/session",undefined,humanLease);humanLease="";}if(room)await room.cleanup();}});
 async function open(page:Page){await pairW1W2FromTerminal(page,room.launchURL,()=>room.browserOutput);await expect(page.locator(".connection"),"setup: real stream open").toHaveAttribute("data-state","connected");}
+async function roomTab(page:Page){const panel=await settings(page);await panel.getByRole("tab",{name:"Room",exact:true}).click();return panel;}
 async function capture(page:Page,name:string){await test.info().attach(name,{body:await page.screenshot(),contentType:"image/png"});}
 async function width(field:Locator,reference:Locator,standardMax?:number){
  const actual=await field.boundingBox(),control=await reference.boundingBox();
@@ -24,7 +25,7 @@ async function width(field:Locator,reference:Locator,standardMax?:number){
 }
 // Oracles: frozen P7 polish table, dev-notes 1239aab. One case per row and eligible viewport.
 test("P-1 R-4 changed-elsewhere uses existing inline warning styling",async({page})=>{
- await open(page);const panel=await settings(page),row=entry(panel,"display_name");await draft(row,"Keep my draft");room.teamup("config","set","connection_timeout_ms","92000");
+ await open(page);const panel=await roomTab(page),row=entry(panel,"display_name");await draft(row,"Keep my draft");room.teamup("config","set","connection_timeout_ms","92000");
  const notice=row.getByText(changed,{exact:true});await expect(notice).toBeVisible();await expect(row.getByRole("textbox")).toHaveValue("Keep my draft");
  // Clarified P-1 at dev-notes 13357cb: use a real channel-conflict Alert as colour oracle.
  const actual=await notice.evaluate(el=>getComputedStyle(el).color);
@@ -47,14 +48,21 @@ test("P-2 R-15 away label and minutes control stay on one desktop line",async({p
  expect(geometry.label[0].right,"P-2: control follows label").toBeLessThanOrEqual(geometry.control.x+1);
 });
 test("P-3 R-5 room and channel instruction textareas use panel control width",async({page})=>{
- await open(page);const panel=await settings(page),field=panel.getByRole("textbox",{name:"Room instructions",exact:true});await field.scrollIntoViewIfNeeded();await capture(page,"P-3-room-width");
+ await open(page);const panel=await roomTab(page),field=panel.getByRole("textbox",{name:"Room instructions",exact:true});await field.scrollIntoViewIfNeeded();await capture(page,"P-3-room-width");
  const column=field.locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," ui-form-control ")][1]');
- const standardMax=await entry(panel,"display_name").getByRole("textbox").evaluate(el=>parseFloat(getComputedStyle(el).maxWidth));
- expect(standardMax,"setup: standard input has a finite control-width cap").toBeGreaterThan(0);await width(field,column,standardMax);
+ // The Room tab's entry fields are capped at 12 rem (TD-L2), so the standard control width is read from the channel panel's Description box below.
+ const roomField=await field.boundingBox(),roomColumn=await column.boundingBox(),standardMax=await field.evaluate(el=>parseFloat(getComputedStyle(el).maxWidth));
  await page.keyboard.press("Escape");const snap=await room.coreCall<{channels:Array<{id:string;name:string}>}>("GET","/v1/snapshot",undefined,operator);expect(snap.status).toBe(200);
  if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Channels",exact:true}).click();
  await page.locator(".channel-button").filter({hasText:`# ${snap.body.channels[0].name}`}).click();await page.getByRole("button",{name:"Edit channel",exact:true}).click();
- const channel=page.getByRole("textbox",{name:"Instruction",exact:true});await channel.scrollIntoViewIfNeeded();await capture(page,"P-3-channel-width");await width(channel,page.getByRole("textbox",{name:"Description",exact:true}));
+ const channel=page.getByRole("textbox",{name:"Instruction",exact:true});await channel.scrollIntoViewIfNeeded();await capture(page,"P-3-channel-width");
+ const description=page.getByRole("textbox",{name:"Description",exact:true});
+ // The old reference (the room-name input's cap) is now 12 rem by TD-L2, and Description has no cap: the room textarea's own cap is the bound.
+ expect(standardMax,"setup: the textarea has a finite control-width cap").toBeGreaterThan(0);
+ const expected=Math.min(roomColumn!.width,standardMax);
+ expect.soft(Math.abs(roomField!.x-roomColumn!.x),"P-3: textarea starts at control column").toBeLessThanOrEqual(1);
+ expect.soft(Math.abs(roomField!.width-expected),"P-3: textarea uses standard control width").toBeLessThanOrEqual(1);
+ await width(channel,description);
 });
 test("P-4 R-3 Reload results stay in Settings header across every tab for ten seconds",async({page})=>{
  test.setTimeout(90000); // Three ten-second outcome oracles, plus real-room setup/teardown.

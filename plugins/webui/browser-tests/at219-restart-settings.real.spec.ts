@@ -29,7 +29,7 @@ async function settings(page:Page){
  await pairFromTerminal(page,room.launchURL,()=>room.browserOutput);await snapshot;
  await expect(page.locator(".connection"),"setup: paired real page connected").toHaveAttribute("data-state","connected");
  await page.getByRole("button",{name:"Settings",exact:true}).click();
- const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel).toBeVisible();return panel;
+ const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel).toBeVisible();await panel.getByRole("tab",{name:"Room",exact:true}).click();return panel;
 }
 for(const [value,label] of [["off","Leave all agents stopped"],["last_state","Restart agents that were running"],["on","Start all agents"]] as const){
  test(`AT219-02 slice: restart policy ${value} is shown in the select`,async({page},info)=>{

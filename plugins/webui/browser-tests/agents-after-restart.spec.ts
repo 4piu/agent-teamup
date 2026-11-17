@@ -3,11 +3,12 @@ import {expect,test,type Page,type Locator,type APIRequestContext} from "@playwr
 import {openPaired} from "./auth-helpers";
 
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
-async function settings(page:Page){await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
+async function settings(page:Page){await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await page.getByRole("button",{name:"Settings",exact:true}).click();return room(page);}
+async function room(page:Page){const panel=page.getByRole("dialog",{name:"Settings",exact:true});await panel.getByRole("tab",{name:"Room",exact:true}).click();return panel;}
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 
 const changedText="This setting changed elsewhere. It now shows the current value.";
-async function reopen(page:Page){await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();return page.getByRole("dialog",{name:"Settings",exact:true});}
+async function reopen(page:Page){await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();return room(page);}
 const labels=["Restart agents that were running","Start all agents","Leave all agents stopped"];
 function restartSelect(panel:Locator){return panel.getByRole("combobox",{name:"After the server restarts",exact:true});}
 async function puts(request:APIRequestContext){return (await (await request.get(`${mock}/test/agents-restart-puts`)).json()).puts as Array<{expected_revision:string;values:unknown}>;}

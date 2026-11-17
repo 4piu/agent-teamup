@@ -5,11 +5,12 @@ import {settings, entry, profile, fit} from "./w1w2-helpers";
 
 const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT}`;
 const config = () => ({revision: "w1w2-fixture-revision", problems: ["plugins/demo.json: note from provider"], entries: [
-  {key: "display_name", saved: "Settings room", running: "Settings room", default: null, start_only: false, applies_at_next_start: false, meaning: "The room's name; null shows none."},
-  {key: "connection_timeout_ms", saved: 90000, running: 90000, default: 90000, start_only: false, applies_at_next_start: false, meaning: "How long a silent connection stays online."},
-  {key: "on_demand", saved: true, running: false, default: false, start_only: true, applies_at_next_start: true, meaning: "Whether the room stops itself when idle."},
-  {key: "allow_dismissed_rejoin", saved: false, running: false, default: false, start_only: false, applies_at_next_start: false, meaning: "Whether a dismissed agent may rejoin."}],
+  {key: "display_name", label: "Room name", group: "room", unit: "text", minimum: null, maximum: null, never_value: null, saved: "Settings room", running: "Settings room", default: null, start_only: false, applies_at_next_start: false, meaning: "The room's name; null shows none."},
+  {key: "connection_timeout_ms", label: "Close a silent connection after", group: "advanced", unit: "duration_ms", minimum: 10000, maximum: 600000, never_value: null, saved: 90000, running: 90000, default: 90000, start_only: false, applies_at_next_start: false, meaning: "How long a silent connection stays online."},
+  {key: "on_demand", label: "Start and stop the room automatically", group: "room", unit: "boolean", minimum: null, maximum: null, never_value: null, saved: true, running: false, default: false, start_only: true, applies_at_next_start: true, meaning: "Whether the room stops itself when idle."},
+  {key: "allow_dismissed_rejoin", label: "Let removed agents join again", group: "room", unit: "boolean", minimum: null, maximum: null, never_value: null, saved: false, running: false, default: false, start_only: false, applies_at_next_start: false, meaning: "Whether a dismissed agent may rejoin."}],
   plugins: {"demo.plugin": {enabled: true}, "missing.plugin": {enabled: false}}, templates: {Example: {adapter: "fixture"}}});
+async function roomTab(page: Page) {const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); return panel;}
 let configDocument: ReturnType<typeof config>;
 test.beforeEach(async ({page, request}) => {
   await request.post(`${origin}/test/reset`); await request.post(`${origin}/test/seed-demo`);
@@ -19,12 +20,13 @@ test.beforeEach(async ({page, request}) => {
 });
 
 for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered groups and read-only sources (${theme})`, async ({page}, info) => {
-  await page.emulateMedia({colorScheme: theme}); await openPaired(page); const panel = await settings(page);
+  await page.emulateMedia({colorScheme: theme}); await openPaired(page); const panel = await roomTab(page);
   const headings = await panel.getByRole("heading").allTextContents();
-  // S-1: General shows the room group only; plugin sections and Worker templates moved out.
+  // S-1: the Room tab shows the room groups only; plugin sections and Worker templates moved out.
   expect(headings).toContain("Room");
   for (const gone of ["Demo Plugin", "missing.plugin", "Worker templates"]) expect(headings).not.toContain(gone);
-  const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Default: 90000");
+  const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Close a silent connection after"); await expect(row, "TD-13: the raw key is hint text").toContainText("connection_timeout_ms");
+  await expect(row, "TD-13: saved equals the default, so no Default line").not.toContainText("Default:");
   await expect(entry(panel, "on_demand")).toContainText("Applies at next start · running: false");
   await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toHaveCount(0);
   await expect(panel).not.toContainText("Edit templates.json to change these."); await expect(panel).not.toContainText('"adapter"');
@@ -34,8 +36,13 @@ for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered 
    expect(forbidden).toEqual([]);
 });
 test("W1-7 R-7: stored milliseconds stay 90000", async ({page}) => {
-  await openPaired(page); const row = entry(await settings(page), "connection_timeout_ms");
-  await expect(row.getByRole("spinbutton")).toHaveValue("90000"); await expect(row).toContainText("Default: 90000");
+  await openPaired(page); const row = entry(await roomTab(page), "connection_timeout_ms");
+  // TD-11: the stored 90000 ms opens as 90 seconds (the largest whole unit); the value sent stays 90000.
+  await expect(row.getByRole("spinbutton")).toHaveValue("90"); await expect(row.getByRole("combobox", {name: "Unit for Close a silent connection after", exact: true})).toHaveValue("seconds");
+  await expect(row, "saved equals the default: no Default line").not.toContainText("Default:");
+  const puts: unknown[] = []; await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), route => {puts.push(route.request().postDataJSON()); return route.fulfill({status: 500, json: {error: {code: "internal", message: "stop"}}});});
+  await row.getByRole("spinbutton").fill("91"); await row.getByRole("button", {name: "Save", exact: true}).click();
+  await expect.poll(() => puts.length).toBe(1); expect((puts[0] as {values: unknown}).values, "91 seconds is sent as 91000 ms").toEqual({connection_timeout_ms: 91000});
 });
 
 test("W1-9 R-9: member and description byte counters and avatar validation", async ({page}) => {
