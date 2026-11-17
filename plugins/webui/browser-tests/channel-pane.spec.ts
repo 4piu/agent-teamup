@@ -40,8 +40,8 @@ test("channel rows are compact with description tooltips and smaller reachable e
   await expect(channel).toHaveAttribute("data-tooltip", "Room-wide coordination");
   await expect(channel).toHaveAccessibleDescription("Room-wide coordination");
   const touchDevice = await page.evaluate(() => matchMedia("(hover: none)").matches);
-  // TD-2: on touch the open channel's row shows ⋯ in the badge's place, so the badge is hidden there; it stays in the row.
-  if (touchDevice) await expect(badge).toBeAttached(); else await expect(badge).toBeVisible();
+  // TD-2: the badge never hides, on touch or with a pointer.
+  await expect(badge).toBeVisible();
   await expect(row.locator("button button")).toHaveCount(0);
   expect(await badge.evaluate(element => element.parentElement?.closest("button"))).toBeNull();
   const badgeSize = (await badge.boundingBox())!;
@@ -49,22 +49,25 @@ test("channel rows are compact with description tooltips and smaller reachable e
   expect(badgeSize.height).toBeGreaterThanOrEqual(24);
   await channel.hover();
   await expect(page.locator(".tooltip-layer")).toHaveText("Room-wide coordination");
-  // AT-319: the row's one ⋯ replaces the pencil; while it shows, the badge is hidden and leaves the tab order.
+  // AT-319: the row's one ⋯ replaces the pencil; the badge stays and the tab order is link, badge, ⋯.
   const edit = row.getByRole("button", {name: "Actions for # global", exact: true});
   await expect(page.getByRole("button", {name: "Edit # global", exact: true})).toHaveCount(0);
   await edit.focus();
   await expect(edit).toBeFocused();
   expect(await edit.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
   await page.keyboard.press("Shift+Tab");
+  await expect(badge).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(channel).toBeFocused();
   await expect(page.locator(".tooltip-layer")).toHaveText("Room-wide coordination");
   await page.keyboard.press("Tab");
+  await expect(badge).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(edit).toBeFocused();
   const size = (await edit.boundingBox())!;
-  expect(size.width).toBeGreaterThanOrEqual(24);
-  expect(size.width).toBeLessThanOrEqual(28);
-  expect(size.height).toBeGreaterThanOrEqual(24);
-  expect(size.height).toBeLessThanOrEqual(28);
+  // Pointer: a small ⋯; touch: a real 44 px target (KA-8).
+  if (touchDevice) { expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44); }
+  else { expect(size.width).toBeGreaterThanOrEqual(24); expect(size.width).toBeLessThanOrEqual(28); expect(size.height).toBeGreaterThanOrEqual(24); expect(size.height).toBeLessThanOrEqual(28); }
   const pane = await page.locator("#channel-panel").evaluate(element => ({
     left: parseFloat(getComputedStyle(element).paddingLeft), right: parseFloat(getComputedStyle(element).paddingRight),
   }));
