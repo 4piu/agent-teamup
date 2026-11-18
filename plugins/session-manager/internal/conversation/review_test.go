@@ -157,3 +157,47 @@ func TestReviewActivityCommandAndNativeNameBounds(t *testing.T) {
 		t.Fatalf("command bound: %q", got)
 	}
 }
+
+func TestReviewSpecActivityRulings(t *testing.T) {
+	o := ActivityObserver{App: "opencode"}
+	event := func(kind, id string) (string, bool) {
+		raw, _ := json.Marshal(map[string]any{"type": kind, "data": map[string]any{"id": id}})
+		return o.Observe(raw)
+	}
+	if got, ok := event("session.tool.called", "known"); !ok || got != "Using a tool" {
+		t.Fatalf("unknown tool %q %v", got, ok)
+	}
+	for _, kind := range []string{"session.tool.input.started", "session.tool.input.ended", "session.tool.called"} {
+		if got, ok := event(kind, "other"); ok && got == "Thinking" {
+			t.Fatalf("input is not end: %s", kind)
+		}
+	}
+	if _, ok := event("session.tool.any-end", "unrelated"); ok {
+		t.Fatal("unrelated tool ended current tool")
+	}
+	if got, ok := event("session.tool.any-end", "known"); !ok || got != "Thinking" {
+		t.Fatalf("end %q %v", got, ok)
+	}
+	if _, ok := event("session.tool.any-end", "known"); ok {
+		t.Fatal("duplicate end")
+	}
+	for _, c := range []struct{ cmd, want string }{
+		{`["bash","-lc","go test ./..."]`, "go test ./..."},
+		{`["/bin/sh","-c","printf hi","argument"]`, "printf hi"},
+		{`["git","status","--short"]`, "git status --short"},
+	} {
+		input := json.RawMessage(`{"command":` + c.cmd + `}`)
+		if got := ToolText("codex", "commandExecution", input); got != "Running "+c.want {
+			t.Fatalf("array activity %q", got)
+		}
+		item := codexTool("id", "shell", input)
+		if item.Tool.Summary != c.want {
+			t.Fatalf("array summary %q", item.Tool.Summary)
+		}
+		raw := []byte(`{"method":"item/started","params":{"item":{"type":"commandExecution","commandActions":[{"command":` + c.cmd + `}]}}}`)
+		codex := ActivityObserver{App: "codex"}
+		if got, ok := codex.Observe(raw); !ok || got != "Running "+c.want {
+			t.Fatalf("array frame %q %v", got, ok)
+		}
+	}
+}

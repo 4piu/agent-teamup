@@ -2,6 +2,7 @@ package hostservice
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/worker"
@@ -78,5 +79,32 @@ func TestWorkerviewMissingLocalWorker(t *testing.T) {
 	answer := readConversation(ctx, store, nil, teamup.ConversationRead{MemberID: "missing"})
 	if answer.Error == nil || answer.Error.Text != "This machine has no record of this worker." {
 		t.Fatal(answer)
+	}
+}
+
+func TestReviewStoreFailureAndNoConversation(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "host.db")
+	store, err := worker.OpenHostStore(ctx, path, "project", "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO workers(member_id,adapter,folder,template_id,template_json,run_switch,state,created_at_us,updated_at_us) VALUES('member','claude-stream-json','/project','template','{}','stopped','stopped',1,1)`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := readConversation(ctx, store, nil, teamup.ConversationRead{MemberID: "member"})
+	if a.Error == nil || a.Error.Text != "Claude Code has no saved history for this conversation." {
+		t.Fatalf("no conversation: %+v", a.Error)
+	}
+	store.Close()
+	a = readConversation(ctx, store, nil, teamup.ConversationRead{MemberID: "member"})
+	if a.Error == nil || a.Error.Text != "The worker's history couldn't be read." {
+		t.Fatalf("closed store: %+v", a.Error)
 	}
 }
