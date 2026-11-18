@@ -1,4 +1,6 @@
 import {expect, test, type Locator, type Page} from "@playwright/test";
+import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
 import {basename, join} from "node:path";
 import {copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {PluginSourceRoom} from "./pluginsource-fixture";
@@ -75,6 +77,20 @@ function workerLaunchCounts(): Record<string, number> {
     if (member) counts[member] = (counts[member] ?? 0) + 1;
   }
   return counts;
+}
+function applyCandidateMigration50() {
+  const migrationName = "0050_question_reply_sent.sql";
+  const migration = readFileSync(join(productRoot, "../../internal/storage/migrations", migrationName));
+  const checksum = createHash("sha256").update(migration).digest("hex");
+  const database = join(room.project, ".teamup/data/room.sqlite3");
+  execFileSync("sqlite3", ["-batch", "-bail", database], {input: [
+    "PRAGMA foreign_keys=OFF;",
+    "BEGIN IMMEDIATE;",
+    migration.toString("utf8"),
+    `INSERT INTO schema_migrations(migration_number, migration_name, checksum_sha256, applied_at_us) VALUES (50, '${migrationName}', X'${checksum}', ${Date.now() * 1000});`,
+    "COMMIT;",
+    "PRAGMA foreign_keys=ON;",
+  ].join("\n")});
 }
 test("I-1 address redirect then uploaded replacement: fingerprint, progress, provenance and restart", async ({page}) => {
   const first = room.servicePackage("1.0.0"), next = room.servicePackage("1.1.0");
@@ -215,6 +231,7 @@ test("A-1 base source install and existing workers survive candidate Managed age
   // Install candidate manager (the harness executable), core, and shipping page,
   // while retaining the base source-installed Managed agents and its workers.
   await room.stopClient(); room.stopRoom();
+  applyCandidateMigration50();
   copyFileSync(required("TEAMUP_W6_MANAGER_BIN"), room.manager);
   room.teamup("install", room.core); room.teamup("install", room.bundle); room.startRoom();
   const op = await room.operator(); await room.expectWorkersRunning(op, actors.memberIDs);
