@@ -81,6 +81,21 @@ test.describe("CARDPOLISH B-2 real room", () => {
   test.afterEach(async ({}, info) => {
     if (room) {writeFileSync(join(room.evidence, "cardpolish.json"), JSON.stringify({title: info.title, status: info.status, errors: info.errors}, null, 2)); await room.cleanup();}
   });
+  test("owner-run agent Edit details has no Role row and restores trigger focus", async ({page}) => {
+    // Alice's addd44e ruling: B-2 edits an owner-run agent, not the room's sole human.
+    const enrolled = await room.coreCall<any>("POST", "/v1/sessions/agent:join", {
+      adapter_id: "cardpolish-scripted", adapter_version: "1", subject_namespace: "cardpolish", subject_value: "details-target",
+      display_name: "CARDPOLISH owner-run agent", idempotency_key: "cardpolish-details-target", connector_protocol: 1});
+    expect(enrolled.status, JSON.stringify(enrolled.body)).toBe(200); expect(enrolled.body.outcome).toBe("enrolled");
+    await room.load(page);
+    const row = personRow(page, "CARDPOLISH owner-run agent"), trigger = row.getByRole("button", {name: "Actions for CARDPOLISH owner-run agent", exact: true});
+    if (phone(page)) await trigger.tap(); else await row.click({button: "right"});
+    const item = page.getByRole("menuitem", {name: "Edit details", exact: true}); await expect(item).toBeVisible(); await item.click();
+    const edit = page.getByRole("dialog", {name: "Edit CARDPOLISH owner-run agent", exact: true});
+    await expect(edit).toBeVisible(); await expect(edit.getByText(/^Role:/)).toHaveCount(0);
+    await expect(edit.getByRole("button", {name: /^Make a (coordinator|worker)$/})).toHaveCount(0);
+    await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
+  });
   test("value dialogs, standalone role confirmation, real profile PUT and device menu", async ({page}) => {
     const w = await room.create("CARDPOLISH real worker"); await room.load(page);
     const row = personRow(page, w.name), trigger = row.getByRole("button", {name: `Actions for ${w.name}`, exact: true});
@@ -92,7 +107,6 @@ test.describe("CARDPOLISH B-2 real room", () => {
       }
     }
     room.release(w, "edit"); room.release(w, "finish"); await room.waitState(w.member, "running", "idle");
-    // The person-edit arm of B-2 awaits Alice's actor ruling (see CARDPOLISH-CASES.md).
     const openMenu = async () => {
       if (phone(page)) {
         const box = (await row.boundingBox())!, client = await page.context().newCDPSession(page), at = {x: box.x + box.width / 2, y: box.y + box.height / 2};

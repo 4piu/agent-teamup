@@ -1,6 +1,6 @@
 # AT-323 CARDPOLISH browser cases
 
-Changelog: 2026-11-18 — tester-first cases and migrations from main 007b7fe3.
+Changelog: 2026-11-18 — adopted Alice's addd44e B-2 owner-run-agent ruling; corrected visible-popup sampling; tester-first cases and migrations from main 007b7fe3.
 
 Authority: `dev-notes/implementation/2026-11-18-cardpolish-worker-card-polish-contract-claude.md`, Alice's freeze 3084408.
 
@@ -15,6 +15,6 @@ Authority: `dev-notes/implementation/2026-11-18-cardpolish-worker-card-polish-co
 | B-4 | Hover transfers into popover, leave closes after 200 ms +/-100 ms; click pins; Escape focuses gauge; phone tap toggles; 390 px bounds; open row updates preserve meter node | Browser clock at pointerleave and removal; DOM and focus |
 | B-5 | Desktop/phone, motion/reduced: card, member menu, usage popup, panel duration matches token or <=1 ms; first rendering opportunity has current text; instant dismissal; manual tool-group height/opacity animation and <=1 px final button displacement | MutationObserver and first requestAnimationFrame computed styles; group geometry |
 
-B-2 person-edit arm is blocked on Alice's ruling: the real room has exactly one human, and Web UI acts as that human; CP-6 excludes oneself from Edit details. No second-human route exists. Requested replacement is a real owner-run agent for this arm; the frozen oracle has not been changed. This arm must be resolved before step 1 is reported complete.
+B-2's edit arm uses an owner-run agent under Alice's in-place correction addd44e (reply msg_q432080qs06ffza83pwhegfa10). The real room has exactly one human, and Web UI acts as that human; CP-6's self-exclusion is unchanged. Person presentation remains B-1. The owner-run enrollment uses the real /v1/sessions/agent:join route without a model.
 
 Migrations retain existing non-obsolete assertions: shared cardEdit uses value buttons or the member menu; WORKERUI keeps description, facts, keyboard walk, menus, command read/retry, conversation layout and grouping. Its old two-foot-button path now selects Actions from Conversation. Its role-with-edit-draft case is replaced by a standalone confirmation with failure and focus return (CP-6 removed the underlying edit dialog). W3/W3b, Plainwords, restructure, UI polish and catalog entry paths/texts move to CP-2/3/4/6. No screenshot baselines are retaken in step 1. Step 2 owns C-1 and G-1 at Dave's reviewed exact composition.
