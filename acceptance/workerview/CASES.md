@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-11-18: Alice's 73ae513 ruling keeps the existing busy-Clear refusal; B-3 verifies refusal without panel replacement, then finishes the turn and clears while idle. Correct stale page fixtures to include worker.activity:null.
+
 - 2026-11-18: record Alice's c90f64f proof allocation: OpenCode positional overlap is proven by Uma's page-store unit and host U-5; the late-result arm remains in the browser. Remove the superseded pending-coverage note.
 
 - 2026-11-18: Rex's 2a695f0 text check confirms the overlap row starts at 499, not the old probe's faulty 500. Extend the late-result browser arm to reload its evicted call, retain its original position/summary and apply the held failure status/output; contiguity alone is insufficient.
@@ -31,7 +33,7 @@ oracles. Tests are independent of developer units U-1–U-5, U-7 and U-8.
 | B-2 status-only result — Rex `[[400,500]]` probe | A late result whose call page was evicted cannot resurrect that old call, claim a place in the arriving page, or create a gap. | WV-19 at 2a695f0: result-only IDs belong to no page and wait aside. The real-host late-result browser case above checks the delivered update and exact ranges; Uma's store-unit probe and Rex's independent review must pass together with the positional-overlap probe. |
 | B-3a | A stopped worker's saved conversation opens. | Exact saved-conversation status, three stored prompts and Start of the conversation. |
 | B-3b | The host disconnects with the panel open, then returns. | Exact disconnected text, existing items retained, no conversation read during an observed >2 s offline period; offline status clears on real host reconnect. |
-| B-3c | Clear the worker while idle and while busy, then remove it with its panel open. | Command completion replaces the idle or busy panel immediately; exact new-conversation text, old items removed; a later turn appears; removal closes the panel and focuses the roster heading. |
+| B-3c | Refuse Clear while busy without replacing the panel; after the turn ends, clear while idle, then remove it with its panel open. | Busy Clear is refused with the existing exact text and retains the panel; allowed idle Clear completion replaces it immediately; exact new-conversation text, old items removed; a later turn appears; removal closes the panel and focuses the roster heading. |
 | B-3d | History becomes unreadable during live reads, then readable again. | Real file permission fault; after three failed live reads one Alert with exact Claude Code failure and Try again, old items retained; retry recovers. Alert and header stay pinned while items scroll. |
 | B-4 | Use the panel on desktop and a 390 px phone. | 560 px side sheet/full-screen phone, viewport height; only item area scrolls, pinned header/footer, no document scrolling, Details expands with aria-expanded and Input/Output, prompt Markdown stays literal, reply Markdown is sanitized, failed tool icon is named, Close returns focus; screenshots retained. B-3d covers pinned Alert. |
 | B-5 | Only the operator can open Conversation, and only while the managed worker's host is online. | Real operator running/stopped and real offline host. Non-operator menu uses the existing page fixture's role projection, with a seeded online managed worker, as Alice ruled. Actual route refusal remains separate in U-9 and Bob's U-8. |

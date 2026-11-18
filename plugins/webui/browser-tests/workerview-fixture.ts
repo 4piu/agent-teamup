@@ -49,9 +49,11 @@ export class WorkerviewRoom extends W6RealRoom {
   async waitState(id:string,state:string,sub?:string) {
     await expect.poll(async()=>{const w=(await this.member(id)).worker;return {state:w?.state,...(sub?{sub:w?.sub_state}:{})};},{timeout:60000}).toEqual({state,...(sub?{sub}:{})});
   }
-  async command(id:string,kind:string) {
+  async command(id:string,kind:string,expectedState="done") {
     const r=await this.coreCall<any>("POST",`/v1/workers/${id}/commands`,{kind,args:{},idempotency_key:`wv-${++this.serial}`},this.operator);expect(r.status,JSON.stringify(r.body)).toBe(201);
-    await expect.poll(async()=>{const h=await this.coreCall<any>("GET",`/v1/workers/${id}/commands?limit=20`,undefined,this.operator);const values=h.body.commands??h.body.items??[];return values.find((c:any)=>c.command_id===r.body.command_id)?.state;},{timeout:60000}).toBe("done");
+    let result:any;
+    await expect.poll(async()=>{const h=await this.coreCall<any>("GET",`/v1/workers/${id}/commands?limit=20`,undefined,this.operator);const values=h.body.commands??h.body.items??[];result=values.find((c:any)=>c.command_id===r.body.command_id);return result?.state;},{timeout:60000}).toBe(expectedState);
+    return result;
   }
   async create(name:string):Promise<WVWorker> {
     const r=await this.coreCall<any>("POST","/v1/workers",{kind:"create",args:{host:this.hostID,template:"wv",folder:this.project,model:"sonnet",effort:"medium",autocompact:"auto",display_name:name,description:"WORKERVIEW tester-owned fixture"},idempotency_key:`wv-create-${++this.serial}`},this.operator);

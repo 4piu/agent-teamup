@@ -173,9 +173,13 @@ test("B-3 Clear while idle replaces the open panel before its next turn",async({
   await room.say(w);await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();room.release(w,"edit");room.release(w,"finish");
 });
 
-test("B-3 Clear while busy replaces the panel; removing the worker closes it",async({page})=>{
+test("B-3 busy Clear is refused, idle Clear replaces the panel, removal closes it",async({page})=>{
   const w=await room.create("WORKERVIEW busy clear worker");await room.say(w);await room.waitState(w.member,"running","busy");
   await room.load(page);const view=await room.open(page,w);await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();
+  const refused=await room.command(w.member,"clear","refused");expect(refused.result_text).toBe("The worker is busy. Clear it when it's idle.");
+  await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();
+  await expect(view.getByText(`${w.name} started a new conversation.`,{exact:true})).toHaveCount(0);
+  room.release(w,"edit");room.release(w,"finish");await room.waitState(w.member,"running","idle");
   await room.command(w.member,"clear");await expect(view.getByText(`${w.name} started a new conversation.`,{exact:true})).toBeVisible();
   await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toHaveCount(0);
   const removed=await room.coreCall<any>("POST",`/v1/workers/${w.member}/commands`,{kind:"remove",args:{conversation:"keep"},idempotency_key:"wv-remove"},room.operator);
