@@ -39,7 +39,7 @@ export interface ListRowProps {
  * never nested inside it. Tab reaches the primary target, then each trailing action; the row shows the focus ring.
  */
 export function ListRow({media, title, filenameTitle, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
-  const label = summary ? `${title}: ${firstLine(summary)}` : undefined;
+  const label = summary ? `${title}: ${firstLine(summary)}` : filenameTitle ? title : undefined;
   const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : title;
   const primary = href !== undefined
     ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>

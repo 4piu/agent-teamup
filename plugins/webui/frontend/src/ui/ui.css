@@ -270,8 +270,7 @@
 }
 .ui-select:dir(rtl) { background-position: left var(--control-padding) center; }
 .ui-textarea {
-  field-sizing: content;
-  resize: none;
+  resize: vertical;
   padding-block: var(--space-1);
   max-height: 40dvh;
 }
