@@ -183,18 +183,22 @@ export const surfaces: Surface[] = [
     await expect(dialog(page, "Settings").getByRole("alert")).toHaveCount(0);
   }},
   {id: "member-menu", scope: ".ui-popup", open: workerMenu},
+  {id: "usage-popover", scope: ".ui-popover", open: async (page) => {
+    await members(page); await page.getByRole("button", {name: /^Usage: [0-9]+% highest$/}).click();
+    await expect(page.getByRole("heading", {name: "Usage", exact: true})).toBeVisible();
+  }},
   // WORKERUI C-1 (AT-321): the side panel, on B-5's history (a group open, one closed) and on the command list.
-  {id: "worker-panel-conversation", scope: '[role="dialog"]', open: async (page) => {
+  {id: "worker-panel-conversation", scope: "dialog.worker-conversation-panel", open: async (page) => {
     const item = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({id, kind, at: "2026-11-18T05:00:00Z", ...extra});
     const tool = (n: number, status = "done") => item(`t${n}`, "tool", {at: null, tool: {name: "Bash", summary: `go test ./pkg${n}`, status, input: `go test ./pkg${n}`, output: "ok", input_bytes: 14, output_bytes: 2}});
     const items = [item("p1", "prompt", {text: "Please run the package tests and fix what fails."}), item("r1", "reply", {at: null, text: "Running the tests now."}), tool(1), tool(2), tool(3, "failed"), tool(4), tool(5), tool(6), item("r2", "reply", {at: null, text: "One package failed; fixed."}), item("p2", "prompt", {text: "Thanks. Now the linter."}), tool(7), tool(8)];
     await page.route(url => url.pathname.endsWith("/conversation"), route => route.fulfill({json: {conversation: "c1", older: null, newer: "c1:end", replaced: false, items}}));
     await seedDemoWorker(page, "mem_worker1", "idle");
     await card(page, worker); const row = page.locator(".member-card, .member-sheet"); await row.getByRole("button", {name: "Conversation", exact: true}).click();
-    const panel = page.getByRole("dialog", {name: worker, exact: true}); await expect(panel.getByText("Asked", {exact: false}).first()).toBeVisible();
+    const panel = page.getByRole("dialog", {name: worker, exact: true}); await expect(panel.locator(".worker-conversation-request")).toHaveCount(2); await expect(panel.getByText(/^Asked/)).toHaveCount(0);
     await panel.getByRole("button", {name: /^Used 2 tools/}).click(); await page.waitForTimeout(300);
   }},
-  {id: "worker-panel-commands", scope: '[role="dialog"]', open: async (page) => {
+  {id: "worker-panel-commands", scope: "dialog.worker-conversation-panel", open: async (page) => {
     const command = (n: number, kind: string, state: string) => ({command_id: `cmd_${String(n).padStart(26, "0")}`, member_id: "mem_worker1", kind, args: {}, sender: {kind: "operator", member_id: null}, state, result_text: null, created_at: "2026-11-18T05:00:00Z", finished_at: state === "pending" ? null : "2026-11-18T05:00:02Z"});
     await page.route(url => url.pathname.endsWith("/workers/mem_worker1/commands"), route => route.fulfill({json: {items: [command(3, "compact", "done"), command(2, "stop", "done"), command(1, "start", "done")], has_more: false}}));
     await card(page, worker); const row = page.locator(".member-card, .member-sheet"); await row.getByRole("button",{name:"Conversation",exact:true}).click();await page.getByRole("tab",{name:"Actions",exact:true}).click();

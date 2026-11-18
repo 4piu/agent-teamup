@@ -37,7 +37,7 @@ for (const sub of ["idle", "busy"]) test(`CARDPOLISH B-1 ${sub}: header alignmen
   await load(page, sub);
   const row = personRow(page, workerName), card = await openMemberCard(page, row);
   const name = card.locator(".member-card-name"), identity = card.locator(".member-card-identity");
-  const avatar = card.locator(".member-avatar").first(), badge = card.locator(".badge").first();
+  const avatar = card.locator(".member-avatar").first(), badge = card.locator(".ui-badge").first();
   await expect(name).toHaveAttribute("title", workerName);
   const geometry = await name.evaluate(el => {const s = getComputedStyle(el); return {overflow: el.scrollWidth > el.clientWidth, lines: el.getBoundingClientRect().height / parseFloat(s.lineHeight), ellipsis: s.textOverflow, nowrap: s.whiteSpace};});
   expect(geometry.overflow).toBe(true); expect(geometry.ellipsis).toBe("ellipsis"); expect(geometry.nowrap).toBe("nowrap");
@@ -46,7 +46,7 @@ for (const sub of ["idle", "busy"]) test(`CARDPOLISH B-1 ${sub}: header alignmen
   if (i.height <= a.height) expect(Math.abs(i.y + i.height / 2 - a.y - a.height / 2)).toBeLessThanOrEqual(1);
   else expect(Math.abs(i.y - a.y)).toBeLessThanOrEqual(1);
   expect(Math.abs(b.x - n.x)).toBeLessThanOrEqual(1);
-  expect(await identity.locator(".badge").count()).toBeGreaterThan(0);
+  expect(await identity.locator(".ui-badge").count()).toBeGreaterThan(0);
   const header = (await card.locator(".member-card-head").boundingBox())!;
   expect((await card.getByText("CARDPOLISH current description", {exact: true}).boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
   await expect(card.locator('[data-icon="edit"], .member-fact-edit')).toHaveCount(0);
@@ -179,7 +179,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
     };
     await openMenu(); await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: `Make ${w.name} a coordinator?`, exact: true});
-    await expect(confirm).toBeVisible(); await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(confirm).toBeVisible(); await expect(page.locator("dialog.ui-dialog[open]")).toHaveCount(1);
     await expect(page.getByRole("dialog", {name: `Edit ${w.name}`, exact: true})).toHaveCount(0);
     await confirm.getByRole("button", {name: "Cancel", exact: true}).click(); await expect(trigger).toBeFocused();
     await openMenu(); await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
@@ -213,7 +213,7 @@ test("CARDPOLISH B-3 failed actions keep Try again", async ({page}) => {
   await page.route(url => url.pathname.endsWith(`/workers/${workerID}/commands`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
   const card = await openMemberCard(page, personRow(page, workerName)); await card.getByRole("button", {name: "Conversation", exact: true}).click();
   const panel = page.getByRole("dialog", {name: workerName, exact: true}); await panel.getByRole("tab", {name: "Actions", exact: true}).click();
-  await expect(panel.getByText("Couldn't load the actions. The host did not answer.", {exact: true})).toBeVisible(); await expect(panel.getByRole("button", {name: "Try again", exact: true})).toBeVisible();
+  await expect(panel.getByText("Couldn't load the actions. Can't reach the room. Check your connection and try again.", {exact: true})).toBeVisible(); await expect(panel.getByRole("button", {name: "Try again", exact: true})).toBeVisible();
 });
 
 test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows", async ({page}) => {
@@ -230,7 +230,7 @@ test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows",
     await page.mouse.move(1, 1); await expect(usage(page)).toHaveCount(0);
     const elapsed = await page.evaluate(() => (window as any).__cpGone); expect(elapsed).toBeGreaterThanOrEqual(100); expect(elapsed).toBeLessThanOrEqual(300);
   }
-  await button.click(); await expect(usage(page)).toBeVisible(); await expect(page.getByRole("heading", {name: "Usage", level: 3, exact: true})).toBeFocused();
+  if (phone(page)) await button.tap(); else await button.click(); await expect(usage(page)).toBeVisible(); await expect(page.getByRole("heading", {name: "Usage", level: 3, exact: true})).toBeFocused();
   if (!phone(page)) {await page.mouse.move(1, 1); await page.waitForTimeout(350); await expect(usage(page)).toBeVisible();}
   const box = (await usage(page).boundingBox())!; expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width); expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
   const meter = usage(page).getByRole("meter", {name: "Claude 5-hour limit", exact: true}); await expect(meter).toHaveAttribute("aria-valuenow", "42");
@@ -280,7 +280,8 @@ for (const reduced of [false, true]) test(`CARDPOLISH B-5 motion and first-frame
   await memberCard(page).getByRole("button", {name: "Conversation", exact: true}).click();
   const panel = page.getByRole("dialog", {name: workerName, exact: true}); await opening(page, panel, workerName, reduced, "normal");
   await expect(panel.getByText("Current reply", {exact: true})).toBeVisible();
-  const group = panel.getByRole("button", {name: "Used 2 tools", exact: true}), before = (await group.boundingBox())!.y;
+  const group = panel.getByRole("button", {name: "Used 2 tools", exact: true});
+  await group.scrollIntoViewIfNeeded(); const before = (await group.boundingBox())!.y;
   await group.evaluate(el => {
     const root = el.parentElement!; (window as any).__cpGroupStyles = [];
     const sample = () => {for (const node of root.querySelectorAll("*")) {const s = getComputedStyle(node); (window as any).__cpGroupStyles.push({property: s.transitionProperty, duration: s.transitionDuration, fast: s.getPropertyValue("--duration-fast")});}};
