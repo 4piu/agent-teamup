@@ -132,6 +132,16 @@ test("B-2 late result for an evicted call stays aside and leaves a contiguous wi
   await expect(view.getByText(summary,{exact:true})).toHaveCount(0);
   await edge(view,"top");await expect(view.getByText(/^WORKERVIEW item 00500/)).toBeVisible();
   await range(500,999);await expect(view.getByRole("button",{name:"Jump to latest",exact:true})).toBeVisible();
+  // The next older page brings the original call back. Its held result must
+  // be applied, preserving the call's summary/input and its original position.
+  await edge(view,"top");await expect(view.getByText(summary,{exact:true})).toBeVisible();
+  await range(401,896);await expect(view.getByRole("button",{name:"Details",exact:true})).toHaveCount(1);
+  await expect(view.getByLabel("Failed",{exact:true})).toBeVisible();
+  const order=await view.innerText();expect(order.indexOf("WORKERVIEW item 00499")).toBeLessThan(order.indexOf(summary));
+  expect(order.indexOf(summary)).toBeLessThan(order.indexOf("WORKERVIEW item 00500"));
+  await view.getByRole("button",{name:"Details",exact:true}).click();
+  await expect(view.getByText("WORKERVIEW_LATE_RESULT",{exact:true})).toBeVisible();
+  await expect(view.getByText("Input",{exact:true})).toBeVisible();
   room.release(w,"edit");room.release(w,"finish");
 });
 
