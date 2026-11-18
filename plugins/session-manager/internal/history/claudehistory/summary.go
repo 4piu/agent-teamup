@@ -2,10 +2,12 @@ package claudehistory
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -43,18 +45,42 @@ func summaryReader(ctx context.Context, source io.Reader) (title, folder string,
 			folder = meta.CWD
 			foundFolder = true
 		}
-		if r, valid := parseLine(line, 0); !foundUser && valid && r != nil && r.Type == "user" {
-			if text := userText(r); text != "" {
-				title = text
-				foundUser = true
-				if len(title) > 256 {
-					title = title[:256]
-					for !utf8.ValidString(title) {
-						title = title[:len(title)-1]
+		if !foundUser {
+			var r struct {
+				Type        string
+				IsSidechain bool `json:"isSidechain"`
+				Message     struct{ Content json.RawMessage }
+			}
+			head := line
+			if len(head) > 320 {
+				head = head[:320]
+			}
+			if json.Unmarshal(line, &r) == nil && r.Type == "user" && !r.IsSidechain && !bytes.Contains(head, []byte(`"attachment":{`)) {
+				var text string
+				if json.Unmarshal(r.Message.Content, &text) != nil {
+					var blocks []struct{ Type, Text string }
+					_ = json.Unmarshal(r.Message.Content, &blocks)
+					var parts []string
+					for _, b := range blocks {
+						if b.Type == "text" {
+							parts = append(parts, b.Text)
+						}
+					}
+					text = strings.Join(parts, "\n")
+				}
+				if text != "" {
+					title = text
+					foundUser = true
+					if len(title) > 256 {
+						title = title[:256]
+						for !utf8.ValidString(title) {
+							title = title[:len(title)-1]
+						}
 					}
 				}
 			}
 		}
+
 		if foundFolder && foundUser {
 			break
 		}

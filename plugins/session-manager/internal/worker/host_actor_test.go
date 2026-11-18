@@ -65,14 +65,15 @@ func (a *actorApp) ReadModel(context.Context, adapter.Subject) (string, *string,
 func (a *actorApp) Classify(error) adapter.Class { return a.class }
 
 type actorRoom struct {
-	rawBodies []string
-	mu        sync.Mutex
-	reports   []teamup.WorkerReport
-	results   map[string]teamup.WorkerCommandResult
-	resultErr error
-	reportErr error
-	rebinds   int
-	rebound   map[string]bool
+	activities []*string
+	rawBodies  []string
+	mu         sync.Mutex
+	reports    []teamup.WorkerReport
+	results    map[string]teamup.WorkerCommandResult
+	resultErr  error
+	reportErr  error
+	rebinds    int
+	rebound    map[string]bool
 }
 
 func (r *actorRoom) PutWorkerReport(_ context.Context, _ string, raw json.RawMessage) error {
@@ -1007,4 +1008,19 @@ func TestAddExistingUserActionFailureRollsBackAcrossRestart(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (*actorApp) History(context.Context, adapter.Subject, string, adapter.HistoryQuery) (adapter.HistoryPage, error) {
+	return adapter.HistoryPage{}, adapter.ErrUnsupported
+}
+
+func (r *actorRoom) PutWorkerActivity(_ context.Context, _ string, text *string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if text != nil {
+		v := *text
+		text = &v
+	}
+	r.activities = append(r.activities, text)
+	return nil
 }

@@ -112,7 +112,11 @@ func (client *Client) do(ctx context.Context, method, path string, body []byte, 
 	if client == nil || client.http == nil {
 		return 0, errors.New("Teamup client is not initialized")
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
+	timeout := requestTimeout
+	if path == "/v1/hosts/self/conversation-reads" {
+		timeout = conversationPollTimeout
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// Host requests are passive: they never start or keep up the server.
 	request, err := localapi.NewRequest(requestCtx, client.document.SessionHandle, method, path, body,

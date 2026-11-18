@@ -164,6 +164,9 @@ type Actor struct {
 	contextDirty      bool
 	contextReportedAt time.Time
 	contextAlarm      actorAlarm
+	activityAlarm     actorAlarm
+	activity          *string
+	activitySentAt    time.Time
 	limits            []teamup.RuntimeLimitWindow
 	accountFree       func()
 	limitJoining      bool
@@ -317,6 +320,10 @@ func cloneActorEvent(event ActorEvent) ActorEvent {
 		for i, f := range event.App.RawFrames {
 			e.RawFrames[i] = append(json.RawMessage(nil), f...)
 		}
+		if e.Activity != nil {
+			v := *e.Activity
+			e.Activity = &v
+		}
 		if e.Context != nil {
 			c := *e.Context
 			if c.WindowTokens != nil {
@@ -384,6 +391,8 @@ func (a *Actor) run(ctx context.Context) {
 				err = a.refreshTimers(ctx)
 			}
 			a.backgroundError = errors.Join(a.backgroundError, err)
+		case <-a.activityAlarm.fire:
+			a.sendActivity(ctx)
 		case <-a.contextAlarm.fire:
 			a.contextAlarm.clear()
 			if a.contextDirty {
@@ -485,6 +494,7 @@ func (a *Actor) handle(ctx context.Context, e ActorEvent) error {
 	// failed resume must not prevent the startup report for this worker.
 	if e.Connected {
 		a.report(ctx)
+		a.sendActivity(ctx)
 		if a.reportRemoved && a.worker.State != "removed" && !a.removeCommandKnown() {
 			if err := a.beginDismissal(ctx); err != nil {
 				return err
@@ -793,6 +803,9 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	}
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
+	if w.State != "running" || value(w.SubState) != "busy" {
+		a.observeActivity(ctx, nil)
+	}
 	if value(w.LaunchNonce) != a.lostLinkNonce {
 		a.lostLinkNonce = ""
 	}
@@ -922,6 +935,13 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 // stopLiveProcess distinguishes connector loss from a process that already
 // exited, while preserving the existing pre-join/operation/recovery rows.
 func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLiveProcess bool) error {
+	if e.Kind == adapter.Activity {
+		a.observeActivity(ctx, e.Activity)
+		return nil
+	}
+	if e.Kind == adapter.Idle || e.Kind == adapter.Limited || e.Kind == adapter.Error || e.Kind == adapter.Exited {
+		a.observeActivity(ctx, nil)
+	}
 	if e.Kind == adapter.Context {
 		var usage *teamup.WorkerContext
 		if e.Context != nil {

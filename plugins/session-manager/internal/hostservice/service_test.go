@@ -705,3 +705,7 @@ func TestStreamOpeningCountsAsAWakeOfEachKind(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func (*serviceApp) History(context.Context, adapter.Subject, string, adapter.HistoryQuery) (adapter.HistoryPage, error) {
+	return adapter.HistoryPage{}, adapter.ErrUnsupported
+}

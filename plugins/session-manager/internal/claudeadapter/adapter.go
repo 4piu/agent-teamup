@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"log"
 	"os"
 	"path/filepath"
@@ -319,7 +320,15 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		publish(adapter.Event{Kind: k, Err: err})
 	}
 	usage := &usageWindows{}
-	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Frame: contextFrames(publish), Limited: func(t claude.LimitedTurn) {
+	activity := &conversation.ActivityObserver{App: "claude"}
+	contextFrame := contextFrames(publish)
+	frame := func(raw json.RawMessage) {
+		contextFrame(raw)
+		if text, ok := activity.Observe(raw); ok {
+			publish(adapter.Event{Kind: adapter.Activity, Activity: &text})
+		}
+	}
+	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Frame: frame, Limited: func(t claude.LimitedTurn) {
 		publish(adapter.Event{Kind: adapter.Limited, RequestID: t.RequestID, ResetAt: t.ResetAt, RawFrames: t.Frames, TraceNote: t.TraceNote})
 	}, Usage: func(ws []claude.UsageWindow) {
 		usage.publish(ws, publish)

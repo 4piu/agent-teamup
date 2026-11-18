@@ -35,6 +35,7 @@ func (a *Actor) alarm(t *actorAlarm, at time.Time) {
 	t.at = at
 }
 func (a *Actor) cancelTimers() {
+	a.activityAlarm.clear()
 	a.contextAlarm.clear()
 	a.joinAlarm.clear()
 	a.recoveryAlarm.clear()
@@ -46,6 +47,7 @@ func (a *Actor) cancelTimers() {
 // CommandContext: expiry of the start bound must not kill a successful launch.
 // The separate join timer starts only after Start/Attach has returned.
 func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
+	a.observeActivity(ctx, nil)
 	a.resetContext()
 	bound := a.options.JoinTimeout()
 	if bound <= 0 {

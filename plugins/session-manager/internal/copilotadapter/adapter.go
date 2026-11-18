@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"io"
 	"net"
 	"net/url"
@@ -206,6 +207,15 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 		}
 	}()
 	n, err := a.launch(ctx, l.Folder, func(raw json.RawMessage) {
+		var frame struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(raw, &frame)
+		if frame.SessionID == l.Subject.Value {
+			if text, ok := conversation.CopilotActivity(raw); ok {
+				publish(adapter.Event{Kind: adapter.Activity, Activity: &text})
+			}
+		}
 		if usage := copilotContext(raw, l.Subject.Value); usage != nil {
 			publish(adapter.Event{Kind: adapter.Context, Context: usage})
 		}

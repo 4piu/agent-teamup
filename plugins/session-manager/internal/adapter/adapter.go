@@ -55,10 +55,12 @@ const (
 	Limits
 	// Context replaces the current context observation; nil clears it.
 	Context
+	Activity // replaces the current activity without changing lifecycle state
 )
 
 type Event struct {
-	Context *ContextUsage
+	Activity *string // Activity event: the current one-line native activity.
+	Context  *ContextUsage
 	// TraceNote on Idle, Limited or Error describes how the turn was judged; the host
 	// traces it with worker/request identity without changing lifecycle behavior.
 	TraceNote string
@@ -118,6 +120,7 @@ func CandidateLimit(configured int) int {
 }
 
 type Adapter interface {
+	History(context.Context, Subject, string, HistoryQuery) (HistoryPage, error)
 	ID() string
 	Capabilities(ctx context.Context) (Capabilities, error)
 	Candidates(ctx context.Context) ([]Candidate, error)

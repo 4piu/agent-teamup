@@ -22,6 +22,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencodeadapter"
@@ -55,6 +56,7 @@ var clock = time.Now
 func Run(ctx context.Context, b teamup.Bootstrap, room Client) error { return run(ctx, b, room, nil) }
 
 func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) (runErr error) {
+	conversationRoom, _ := room.(conversationClient)
 	reporter := &candidateReportClient{Client: room}
 	room = reporter
 	base, err := config.Base(b.DataPath)
@@ -87,13 +89,14 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		factories[factory().ID()] = factory
 	} else {
 		factories[config.ClaudeAdapterID] = newClaudeFactory(&current)
+		historyPaths := &conversation.PathCache{}
 		factories[config.CodexAdapterID] = func() adapter.Adapter {
 			d := current.Load()
 			binary := d.CodexBinary
 			if binary == "" {
 				binary = "codex"
 			}
-			return &codexadapter.Adapter{Executable: binary, Project: d.Workspace, MaxCandidates: maxCandidates(d)}
+			return &codexadapter.Adapter{Executable: binary, Project: d.Workspace, MaxCandidates: maxCandidates(d), HistoryPaths: historyPaths}
 		}
 		factories[config.CopilotAdapterID] = func() adapter.Adapter {
 			d := current.Load()
@@ -218,6 +221,12 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	noteCapabilities(caps, nil)
 	if err = host.Connect(ctx, caps); err != nil {
 		return err
+	}
+	if conversationRoom != nil {
+		historyCtx, stopHistory := context.WithCancel(ctx)
+		historyDone := make(chan struct{})
+		go func() { defer close(historyDone); conversationLoop(historyCtx, conversationRoom, s, factories) }()
+		defer func() { stopHistory(); <-historyDone }()
 	}
 	if err = host.Startup(ctx, service.LaunchPurpose, current.Load().RestartDefault(), service.ServerStartedAtUS); err != nil {
 		return err

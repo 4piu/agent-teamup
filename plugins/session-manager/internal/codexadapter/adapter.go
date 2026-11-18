@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"os"
 	"path/filepath"
 	"sort"
@@ -43,6 +44,8 @@ type Native interface {
 type Launcher func(context.Context, codex.LaunchOptions) (Native, error)
 type Adapter struct {
 	Executable, Project string
+	HistoryPaths        *conversation.PathCache
+	historyPaths        conversation.PathCache
 	// MaxCandidates is the current max_candidates setting; 0 means the default.
 	MaxCandidates           int
 	Launch                  Launcher
@@ -289,6 +292,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	return events, nil
 }
 func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor uint64, publish func(adapter.Event), buckets *limitBuckets) {
+	activity := &conversation.ActivityObserver{App: "codex"}
 	readCtx, cancel := context.WithCancel(ctx)
 	type observation struct {
 		event codex.Notification
@@ -353,6 +357,12 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			_ = json.Unmarshal(event.Params, &header)
 			if header.ThreadID != "" && header.ThreadID != thread {
 				continue
+			}
+			if header.ThreadID == thread {
+				raw, _ := json.Marshal(map[string]any{"method": event.Method, "params": event.Params})
+				if text, ok := activity.Observe(raw); ok {
+					publish(adapter.Event{Kind: adapter.Activity, Activity: &text})
+				}
 			}
 			if event.Method == "turn/started" {
 				trace.reset()

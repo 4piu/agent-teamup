@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
 	"os"
 	"os/exec"
@@ -63,6 +64,7 @@ type Adapter struct {
 	executionAsk    string
 	deliveredAhead  string
 	executionFrames turnTrace
+	activity        conversation.ActivityObserver
 }
 
 var _ adapter.Adapter = (*Adapter)(nil)
@@ -535,6 +537,10 @@ const usageReadTimeout = 5 * time.Second
 // observe turns one event of the session into the adapter's events.
 func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.ExecutionEvent) {
 	a.mu.Lock()
+	a.activity.App = "opencode"
+	if text, ok := a.activity.Observe(e.Raw); ok {
+		publish(adapter.Event{Kind: adapter.Activity, Activity: &text})
+	}
 	if usage := openCodeStepContext(e.Raw, a.contextWindow); usage != nil {
 		publish(adapter.Event{Kind: adapter.Context, Context: usage})
 	}
