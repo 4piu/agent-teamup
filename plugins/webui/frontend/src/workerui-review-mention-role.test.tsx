@@ -14,7 +14,7 @@ it('WU-7/WU-12 mention card edit role follows the canonical member after its own
  let state={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[member]} as RoomSnapshot};
  vi.spyOn(controller,'current').mockImplementation(()=>state);
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
- const render=()=>root.render(<MentionChip mention={{id:member.id,kind:'member',name:'Ada',state:'active',start:0,length:4}} stored="@Ada" members={new Map([[member.id,member]])} channels={[]} controller={controller}/>);
+ const render=()=>root.render(<MentionChip mention={{id:member.id,kind:'member',name:'Ada',state:'active',source:'text',start:0,length:4}} stored="@Ada" members={new Map([[member.id,member]])} channels={[]} controller={controller}/>);
  vi.spyOn(controller,'updateMemberProfile').mockImplementation(async()=>{
   member={...member,profile:'coordinator',revision:2};
   state={...state,snapshot:{...state.snapshot!,members:[member]}};

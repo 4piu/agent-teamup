@@ -56,6 +56,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     profileMenu?: boolean;
 }) {
     const [open, setOpen] = useState(false), [dialog, setDialog] = useState<MenuDialog>();
+    const [focusFirst, setFocusFirst] = useState(false);
     const [point, setPoint] = useState<{x:number; y:number}>();
     const opener = useRef<HTMLButtonElement>(null);
     const workers = useWorkers(controller), snapshot = room.snapshot, permissions = snapshot ? roomPermissions(snapshot) : undefined, self = snapshot?.caller.member_id === member.id;
@@ -91,7 +92,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
       let press: {x:number;y:number;timer:ReturnType<typeof setTimeout>} | undefined;
       let suppressClick = false, touch = false;
       const cancel = () => {if (press) clearTimeout(press.timer);press=undefined;};
-      const show = (at?: {x:number;y:number}) => {row.dispatchEvent(new Event("member-card-close"));setPoint(at);setOpen(true);};
+      const show = (at?: {x:number;y:number}) => {setFocusFirst(!at);row.dispatchEvent(new Event("member-card-close"));setPoint(at);setOpen(true);};
       const context = (event: MouseEvent) => {
         if (touch && (event.target as Element).closest(".member-avatar-button")) {event.preventDefault();suppressClick=true;return;}
         event.preventDefault(); cancel(); show({x:event.clientX,y:event.clientY});
@@ -118,7 +119,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
         return null;
     const items: MenuItem[] = actions.map(action => ({ id: action.label, label: action.label, icon: action.icon, unavailable: Boolean(action.unavailable), separatorBefore: action.separatorBefore }));
     return <div className="member-actions">
-  {profileMenu && self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])}/> : <Menu className="member-menu" open={open} point={point} onOpenChange={next=>{setOpen(next);if(next) rowRef?.current?.dispatchEvent(new Event("member-card-close"));else setPoint(undefined);}} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
+  {profileMenu && self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])}/> : <Menu className="member-menu" open={open} point={point} focusFirst={focusFirst} finalFocus={() => rowRef?.current?.querySelector<HTMLElement>(".member-actions button") ?? opener.current ?? rowRef?.current?.querySelector<HTMLElement>(".member-avatar-button") ?? null} onOpenChange={next=>{setOpen(next);if(next) rowRef?.current?.dispatchEvent(new Event("member-card-close"));else {setPoint(undefined);setFocusFirst(false);}}} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
         choose(action); }} trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`}/>}/>}
   {dialog?.kind === "conversation" && <WorkerConversationPanel member={member} controller={controller} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{dialog.text}</p></Dialog>}

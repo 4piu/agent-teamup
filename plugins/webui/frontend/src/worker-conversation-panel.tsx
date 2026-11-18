@@ -114,7 +114,9 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
       following.current = true;
       setNewActivity(false);
     } else if (place) {
-      const first = place.pressed?.isConnected ? place.pressed : [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].find(item => !item.closest("[hidden]") && (item.dataset.conversationItem === place.id || item.dataset.conversationGroup?.split(" ").includes(place.id ?? "")));
+      const visible = [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].filter(item => !item.closest("[hidden]"));
+      const first = place.pressed?.isConnected ? place.pressed : visible.find(item => item.dataset.conversationItem === place.id)
+        ?? visible.find(item => item.getAttribute("aria-expanded") === "false" && item.dataset.conversationGroup?.split(" ").includes(place.id ?? ""));
       if (first) element.scrollTop += first.getBoundingClientRect().top - element.getBoundingClientRect().top - place.top;
       else element.scrollTop = place.offset;
       following.current = !view.jumped && element.scrollHeight - element.scrollTop - element.clientHeight <= 48;

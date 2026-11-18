@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useRef, useState} from "react";
+import {useEffect, useId, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {useCardAction} from "./member-card-actions";
 import {Avatar} from "./avatar";
 import {avatarName, CardMachine} from "./member-card-state";
@@ -93,8 +93,10 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
 }
 
 /** The same card anchored to a non-avatar control, such as a mention chip. */
-export function MemberCardPopover({member, controller, anchor, open, onClose}: {member: Member; controller: RoomController; anchor: React.RefObject<HTMLElement | null>; open: boolean; onClose: () => void}) {
+export function MemberCardPopover({member: suppliedMember, controller, anchor, open, onClose}: {member: Member; controller: RoomController; anchor: React.RefObject<HTMLElement | null>; open: boolean; onClose: () => void}) {
   const narrow = useNarrow();
+  const room = useSyncExternalStore(listener => controller.subscribe(listener), () => controller.current(), () => controller.current());
+  const member = (room.live?.members ?? room.snapshot?.members)?.find(item => item.id === suppliedMember.id) ?? suppliedMember;
   const action = useCardAction(member, controller, anchor, onClose);
   useEffect(() => {
     if (!open || narrow) return;

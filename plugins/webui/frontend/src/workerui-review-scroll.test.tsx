@@ -10,7 +10,7 @@ it('WU-18 an unpressed update anchors the visible tool row inside an open group'
  Object.defineProperty(globalThis,'IS_REACT_ACT_ENVIRONMENT',{value:true,configurable:true});
  HTMLDialogElement.prototype.showModal=function(){this.open=true;};HTMLDialogElement.prototype.close=function(){this.open=false;};
  const member={id:'mem_a',display_name:'Ada',kind:'agent',control_mode:'managed',membership:'active',presence:'online',runtime:null,worker:{host_id:'svc_a',adapter:'claude-stream-json',state:'running',sub_state:'idle'}} as unknown as Member;
- const page:ConversationPage={conversation:'c',older:null,newer:'c:2',replaced:false,items:['a','b','c'].map(id=>({id,kind:'tool',at:null,tool:{name:'shell',summary:id,status:'done',input:'',output:'out'}}))};
+ const page:ConversationPage={conversation:'c',older:null,newer:'c:2',replaced:false,items:['a','b','c'].map(id=>({id,kind:'tool',at:null,tool:{name:'shell',summary:id,status:'done',input:'',output:'out',input_bytes:0,output_bytes:3}}))};
  const host={host_id:'svc_a'} as WorkerHost;
  const controller=new RoomController({fetchJSON:async(path:string)=>path==='/api/v1/hosts'?{hosts:[host]}:page,cancelLater:()=>{}} as unknown as RoomTransport);
  const room={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[member]} as RoomSnapshot};vi.spyOn(controller,'current').mockReturnValue(room);

@@ -191,7 +191,7 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
   }
   if (isManaged(member) && member.worker && !member.worker.limits.length) facts.push({label:"Limits",value:`not reported by ${adapterName(member.worker.adapter)}`});
   const windows = isManaged(member) ? member.worker?.limits ?? [] : runtime?.limits ?? [];
-  if (windows.length) facts.push({label: "Usage", historical: windows.some(window => window.historical), value: <span className="member-usage">{[...windows].sort((a,b) => a.bucket_id.localeCompare(b.bucket_id) || usageOrder(a) - usageOrder(b)).map(window => {
+  if (windows.length) facts.push({label: "Usage", historical: windows.some(window => window.historical), value: <span className="member-usage">{[...windows].sort((a,b) => usageOrder(a) - usageOrder(b) || a.window_minutes - b.window_minutes || a.bucket_id.localeCompare(b.bucket_id) || a.slot.localeCompare(b.slot)).map(window => {
     const label = limitLabel(window, windows);
     return <span className="member-usage-segment" key={`${window.bucket_id}:${window.slot}`} data-historical={window.historical || undefined}>
       <span>{label}</span><span className="member-usage-meter"><Bar label={`${label} limit`} percent={window.used_percent} hue={limitHue(window.used_percent)} valueText={limitText(window.used_percent, window.resets_at)} text={null}/></span>
