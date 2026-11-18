@@ -73,7 +73,8 @@ test("channel rows are compact with description tooltips and smaller reachable e
   }));
   expect(pane.left).toBeLessThanOrEqual(8);
   expect(pane.right).toBeLessThanOrEqual(8);
-  expect((await channel.boundingBox())!.height).toBeLessThanOrEqual(36);
+  if (page.viewportSize()!.width <= 640) expect((await channel.boundingBox())!.height).toBe(44);
+  else expect((await channel.boundingBox())!.height).toBeLessThanOrEqual(36);
   await page.screenshot({path: testInfo.outputPath("compact-channels.png")});
   if (await page.evaluate(() => matchMedia("(hover: none)").matches)) {
     // CH-2 / TD-2: the unread open row on touch shows the one ⋯ (the row's only control besides the channel link).

@@ -62,7 +62,7 @@ test("T-5a the picker has the layout sheet's regions and no blank top, unexplain
   if (phone) expect(frame.width, "phone: full width").toBeGreaterThanOrEqual(page.viewportSize()!.width - 2);
   else { expect(Math.round(frame.width), "desktop popover width").toBe(352); expect(Math.round(frame.height), "desktop popover height").toBe(420); }
   const search = await box(searchField(page));
-  expect(Math.round(search.height), "search field height").toBe(40);
+  expect(Math.round(search.height), "SP-0 regular search field with phone touch target").toBe(phone ? 44 : 36);
   expect(Math.round(search.x - frame.x), "search 12 px from the left edge").toBe(12);
   expect(Math.round(frame.x + frame.width - search.x - search.width), "search 12 px from the right edge").toBe(12);
   await expect(picker.getByText("On this message")).toHaveCount(0);

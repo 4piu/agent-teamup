@@ -58,7 +58,7 @@ test("SH-4 S1-4: desktop panel, main and separator boxes equal the recorded base
   expect(page.viewportSize()).toEqual(baseline.viewport);
   const actual = await panelBoxes(page);
   await info.attach("SH-4-boxes.json", {body: JSON.stringify({baseline, actual}), contentType: "application/json"});
-  expect(actual, "S1-4 zero-pixel change from057c4955").toEqual(baseline.boxes);
+  expect(actual, `S1-4 zero-pixel change from ${baseline.base}`).toEqual(baseline.boxes);
 });
 
 test("SB-1 S2-1: a message sent after load is the first fresh search result without reload", async ({page, room, agent}, info) => {
