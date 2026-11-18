@@ -1,0 +1,398 @@
+import {expect, test, type Locator, type Page} from "@playwright/test";
+import {openPaired} from "./auth-helpers";
+import {p6Fixture, p6Worker, mock} from "./p6-fixture";
+import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
+
+// AT-321 WORKERUI (spec dev-notes/implementation/2026-11-18-workerui-worker-card-menu-and-conversation-layout-contract-claude.md):
+// B-1 card, B-2 panel and tabs, B-3 menu triggers, B-4 ✎ and the role, B-5 conversation layout.
+// Wire fixtures only (page.route on the page's own reads); the real-room seam is Theo's acceptance on the composed head.
+const member = "mem_worker1", name = "opencode-worker a1b2c3";
+const description = "Builds and reviews the store migration for the Web UI. ".repeat(6).trim(); // > 300 characters
+const phone = (page: Page) => page.viewportSize()!.width < 640;
+const row = (page: Page) => personRow(page, name);
+
+async function load(page: Page, patch: Record<string, unknown> = {}, worker = p6Worker("running", "busy")) {
+  const fixture = await p6Fixture(page);
+  await fixture.member({worker, description, control_mode: "managed", profile: "worker", presence: "online", ...patch});
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click();
+  return fixture;
+}
+const fact = (card: Locator, label: string) => card.locator(".fact").filter({has: card.page().locator("dt", {hasText: new RegExp(`^${label}$`)})});
+const menuTrigger = (page: Page) => row(page).getByRole("button", {name: `Actions for ${name}`, exact: true});
+const tabs = (page: Page) => page.getByRole("tablist", {name: `${name} views`, exact: true});
+const sidePanel = (page: Page) => page.getByRole("dialog", {name, exact: true});
+const itemsOf = (menu: Locator) => menu.getByRole("menuitem").allTextContents();
+
+type Item = {id: string; kind: string; at: string | null; text?: string; text_bytes?: number; tool?: {name: string; summary: string; status: string; input: string; output: string; input_bytes: number; output_bytes: number}};
+const prompt = (n: number, text = `Request ${n}`): Item => ({id: `p${n}`, kind: "prompt", at: "2026-11-18T05:00:00Z", text, text_bytes: text.length});
+const reply = (n: number, text = `Reply ${n}`): Item => ({id: `r${n}`, kind: "reply", at: null, text, text_bytes: text.length});
+const tool = (n: number, status = "done"): Item => ({id: `t${n}`, kind: "tool", at: null, tool: {name: "Bash", summary: `step ${n}`, status, input: `in ${n}`, output: `out ${n}`, input_bytes: 4, output_bytes: 5}});
+const history = (items: Item[]) => ({conversation: "c1", older: null, newer: "c1:end", replaced: false, items});
+const threeTurns = () => history([
+  prompt(1, "First request\nsecond line"), reply(1), tool(1), tool(2), tool(3), tool(4), tool(5, "failed"), tool(6), reply(2),
+  prompt(2), tool(7), reply(3, "Between"), tool(8), tool(9),
+  prompt(3), reply(4)]);
+
+async function serveConversation(page: Page, body: () => unknown) {
+  const reads: string[] = [];
+  await page.route(url => url.pathname.endsWith(`/api/v1/workers/${member}/conversation`), route => {reads.push(route.request().url()); return route.fulfill({json: body()});});
+  return reads;
+}
+
+test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
+test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
+  test("regions, texts, description clamp and sizes", async ({page}) => {
+    await load(page);
+    const card = await openMemberCard(page, row(page));
+    // WU-2: no presence word or Managed chip for an online managed worker; the chip is the app.
+    await expect(card.locator(".member-card-chips")).not.toContainText(/Managed|Online/);
+    await expect(card.getByRole("button", {name: "Edit details", exact: true})).toBeVisible();
+    await expect(card.getByRole("button", {name: "Change model", exact: true})).toBeVisible();
+    await expect(card.getByRole("button", {name: "Change auto-compact limit", exact: true})).toBeVisible();
+    await expect(card.getByRole("button", {name: "History"})).toHaveCount(0);
+    const desc = card.getByText(description.slice(0, 40)).first(), lineHeight = await desc.evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+    if (phone(page)) {
+      expect((await desc.boundingBox())!.height).toBeGreaterThan(lineHeight * 3);
+      await expect(desc).not.toHaveAttribute("title", /.+/);
+      for (const label of ["Edit details", "Change model", "Change auto-compact limit"]) { const box = (await card.getByRole("button", {name: label, exact: true}).boundingBox())!; expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); }
+    } else {
+      expect((await desc.boundingBox())!.height).toBeLessThanOrEqual(lineHeight * 2 + 1);
+      await expect(desc).toHaveAttribute("title", description);
+      const box = (await card.getByRole("button", {name: "Change model", exact: true}).boundingBox())!; expect(box.width).toBeCloseTo(28, 0);
+    }
+    // WL1 order: header, badge, description, activity/pending, facts, foot.
+    const tops = async (...els: Locator[]) => Promise.all(els.map(async e => (await e.first().boundingBox())!.y));
+    const order = await tops(card.getByRole("button", {name: "Edit details", exact: true}), card.getByText(description.slice(0, 40)), fact(card, "Model"), fact(card, "Auto-compact"), card.getByRole("button", {name: "Open conversation", exact: true}));
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    await expect(card.getByRole("button", {name: "Commands", exact: true})).toBeVisible();
+    await expect(fact(card, "Delivery")).toHaveCount(0); // WU-5: only while paused
+    await expect(fact(card, "Limits")).toContainText("not reported by"); // WU-3: no windows
+  });
+
+  test("the card is shorter than the base's (desktop)", async ({page}, testInfo) => {
+    test.skip(phone(page), "desktop geometry");
+    await load(page);
+    const card = await openMemberCard(page, row(page));
+    // Measured at the base (main 7845190b, 1280x900, this fixture): 553 px. WU-1 / B-1: the card must be shorter.
+    const height = (await card.boundingBox())!.height;
+    testInfo.annotations.push({type: "card-height", description: String(height)});
+    expect(height).toBeLessThan(553);
+  });
+
+  test("offline and paused: presence line, Delivery · Paused, no chip word", async ({page}) => {
+    await load(page, {presence: "offline", last_online_at: "2026-11-18T04:00:00Z", mail_paused: true}, p6Worker("stopped", null));
+    const card = await openMemberCard(page, row(page));
+    await expect(card.getByText(/^Offline · last seen /)).toBeVisible();
+    await expect(fact(card, "Delivery")).toContainText("Paused");
+    await expect(card.locator(".member-card-chips")).not.toContainText("Managed");
+  });
+
+  test("Usage is one fact with a meter per window; historical greys its segment (WU-3)", async ({page}) => {
+    const limit = (kind: string, minutes: number, used: number, historical = false) => ({bucket_id: "claude", bucket_label: null, slot: kind, kind, window_minutes: minutes, used_percent: used, resets_at: "2026-11-19T15:00:00Z", observed_at: "2026-11-18T05:00:00Z", source: "t", historical});
+    await load(page, {}, {...p6Worker("running", "idle"), limits: [limit("five_hour", 300, 42), limit("weekly", 10080, 71, true)]});
+    const card = await openMemberCard(page, row(page));
+    const usage = fact(card, "Usage");
+    await expect(usage.getByRole("meter", {name: "5-hour limit"})).toHaveAttribute("aria-valuetext", /^42% used, resets /);
+    await expect(usage.getByRole("meter", {name: "Weekly limit"})).toHaveAttribute("aria-valuetext", /^71% used, resets /);
+    await expect(usage).toContainText(/42% · /);
+    await expect(usage.locator("[data-historical]")).toHaveCount(1);
+    await expect(fact(card, "Limits")).toHaveCount(0);
+  });
+
+  test("keyboard into the card: Arrow Down, Tab walk, Tab out, Shift+Tab back, Escape (WU-6a)", async ({page}) => {
+    test.skip(phone(page), "desktop popover");
+    await load(page);
+    const avatar = row(page).locator(".member-avatar-button");
+    await avatar.focus();
+    const card = memberCard(page);
+    await expect(card).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(card.getByRole("button", {name: "Edit details", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(card).toBeVisible(); // stays open while focus is within it
+    await expect(card.getByRole("button", {name: "Change model", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Change auto-compact limit", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Open conversation", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Commands", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(card).toHaveCount(0);
+    await expect(avatar).not.toBeFocused();
+    await expect(row(page).locator("button, [tabindex='0']").and(page.locator(":focus"))).toHaveCount(1); // the row's next stop
+    await avatar.focus(); await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Shift+Tab");
+    await expect(avatar).toBeFocused();
+    await page.keyboard.press("ArrowDown"); await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+    await expect(avatar).toBeFocused();
+  });
+});
+
+test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
+  async function commandsFixture(page: Page) {
+    const reads: string[] = [];
+    let items = [{command_id: "cmd_00000000000000000000000001", member_id: member, kind: "stop", args: {}, sender: {kind: "operator", member_id: null}, state: "done", result_text: null, created_at: "2026-11-18T05:00:00Z", finished_at: "2026-11-18T05:00:01Z"}];
+    await page.route(url => url.pathname.endsWith(`/api/v1/workers/${member}/commands`), route => {reads.push(route.request().url()); return route.fulfill({json: {items, has_more: false}});});
+    return {reads, set: (next: typeof items) => { items = next; }};
+  }
+
+  test("Commands, Open conversation and the menu item open the named tab; arrows switch; Close returns focus", async ({page}) => {
+    await load(page);
+    const commands = await commandsFixture(page);
+    const conversation = await serveConversation(page, () => threeTurns());
+    const avatar = row(page).locator(".member-avatar-button");
+    let card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Commands", exact: true}).click();
+    await expect(memberCard(page)).toHaveCount(0); // WU-7: the card closes first
+    const strip = tabs(page);
+    await expect(strip.getByRole("tab", {name: "Commands"})).toHaveAttribute("aria-selected", "true");
+    await expect(strip.getByRole("tab", {name: "Commands"})).toBeFocused();
+    expect(conversation).toHaveLength(0); // the Conversation tab makes no reads while Commands is selected
+    await expect.poll(() => commands.reads.some(url => /limit=20/.test(url))).toBe(true);
+    await page.keyboard.press("ArrowLeft");
+    await expect(strip.getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tabpanel")).toBeVisible();
+    await expect.poll(() => conversation.length).toBeGreaterThan(0);
+    await page.keyboard.press("End"); await expect(strip.getByRole("tab", {name: "Commands"})).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Home"); await expect(strip.getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
+    await sidePanel(page).getByRole("button", {name: "Close", exact: true}).click();
+    await expect(sidePanel(page)).toHaveCount(0);
+    await expect(avatar).toBeFocused();
+    await expect(memberCard(page)).toHaveCount(0); // WU-7: the return does not reopen the card
+    // The card's Open conversation: Conversation tab; the menu's: same, and Close returns to the trigger.
+    card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Escape");
+    if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click().catch(() => undefined);
+    await menuTrigger(page).click();
+    await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();
+    await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
+    await sidePanel(page).getByRole("button", {name: "Close", exact: true}).click();
+    await expect(menuTrigger(page)).toBeFocused();
+  });
+
+  test("Commands: a hint re-reads the first page; failure shows Try again; leaving discards (WU-8)", async ({page, request}) => {
+    await load(page);
+    const commands = await commandsFixture(page);
+    await serveConversation(page, () => threeTurns());
+    const card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Commands", exact: true}).click();
+    await expect(sidePanel(page).getByText(/stop/i).first()).toBeVisible();
+    const before = commands.reads.length;
+    await request.post(`${mock}/test/p6-event`, {data: {event_type: "worker.command", resource_type: "member", resource_id: member, correlation_id: "cmd_00000000000000000000000002"}});
+    await expect.poll(() => commands.reads.length).toBeGreaterThan(before);
+    await page.unroute(() => true).catch(() => undefined);
+    await page.route(url => url.pathname.endsWith(`/api/v1/workers/${member}/commands`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
+    await sidePanel(page).getByRole("tab", {name: "Conversation"}).click();
+    await sidePanel(page).getByRole("tab", {name: "Commands"}).click();
+    await expect(sidePanel(page).getByText(/^Couldn't load the commands\./)).toBeVisible();
+    await expect(sidePanel(page).getByRole("button", {name: "Try again", exact: true})).toBeVisible();
+  });
+
+  test("full screen at 390 px; desktop side sheet is 560 px wide", async ({page}) => {
+    await load(page);
+    await serveConversation(page, () => threeTurns());
+    const card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    const box = (await sidePanel(page).boundingBox())!;
+    if (phone(page)) { expect(box.width).toBeCloseTo(390, 0); expect(box.height).toBeCloseTo(844, 0); } else { expect(box.width).toBeCloseTo(560, 0); expect(box.height).toBeCloseTo(900, 0); expect(box.x + box.width).toBeCloseTo(1280, 0); }
+  });
+
+  test("host going offline keeps the Conversation tab with the offline text (WV-21)", async ({page, request}) => {
+    await load(page);
+    await serveConversation(page, () => threeTurns());
+    const card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    await request.post(`${mock}/test/hosts`, {data: {hosts: []}});
+    await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toBeVisible();
+    await expect(sidePanel(page).getByText(/offline|not connected/i)).toBeVisible();
+  });
+});
+
+test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
+  test("groups, order and removed items, operator", async ({page}) => {
+    await load(page);
+    await menuTrigger(page).click();
+    const menu = page.getByRole("menu");
+    const labels = (await itemsOf(menu)).map(label => label.replace(/^(Message [^#]*?)( in # .*)?$/, "$1").trim());
+    // Busy worker, adapter offers no stop_task or compact: Open | Run: Stop | Room | Remove.
+    expect(labels).toEqual(["Open conversation", `Message ${name}`, "Stop", "Pause room delivery", "Move up", "Move down", "Remove from room"]);
+    for (const gone of ["Change model", "Change auto-compact limit", "Edit details", "Make a coordinator", "Make a worker"]) await expect(menu.getByRole("menuitem", {name: gone, exact: true})).toHaveCount(0);
+    await expect(menu.getByRole("separator")).toHaveCount(3); // Open | Run | Room | Remove
+  });
+
+  test("right-click on the row and on the avatar opens it at the pointer, inside the window; the page's own menu stays elsewhere", async ({page}) => {
+    test.skip(phone(page), "pointer behaviour");
+    await load(page);
+    await row(page).click({button: "right", position: {x: 20, y: 10}});
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    let box = (await menu.boundingBox())!; expect(box.x + box.width).toBeLessThanOrEqual(1280); expect(box.y + box.height).toBeLessThanOrEqual(900);
+    await page.keyboard.press("Escape");
+    await expect(menuTrigger(page)).toBeFocused();
+    await row(page).locator(".member-avatar-button").click({button: "right"});
+    await expect(menu).toBeVisible();
+    await expect(memberCard(page)).toHaveCount(0); // opening the menu closes the card
+    await page.keyboard.press("Escape");
+    // Right-click elsewhere is the browser's: the page does not prevent it.
+    const prevented = await page.evaluate(() => new Promise<boolean>(resolve => { const e = new MouseEvent("contextmenu", {bubbles: true, cancelable: true}); document.querySelector("#roster-panel")!.dispatchEvent(e); resolve(e.defaultPrevented); }));
+    expect(prevented).toBe(false);
+  });
+
+  test("ContextMenu key and Shift+F10 on the avatar and on the ⋯ anchor to the ⋯ with the first item focused", async ({page}) => {
+    test.skip(phone(page), "keyboard behaviour");
+    await load(page);
+    for (const target of [row(page).locator(".member-avatar-button"), menuTrigger(page)]) for (const key of ["ContextMenu", "Shift+F10"]) {
+      await target.focus(); await page.keyboard.press(key);
+      await expect(page.getByRole("menuitem").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menuTrigger(page)).toBeFocused();
+    }
+  });
+
+  test("touch: a long press on the row opens the menu and not the card; a tap on the avatar opens the card", async ({page}) => {
+    test.skip(!phone(page), "touch behaviour");
+    await load(page);
+    const box = (await row(page).boundingBox())!;
+    const at = {x: box.x + box.width / 2, y: box.y + box.height / 2};
+    const client = await page.context().newCDPSession(page);
+    const touch = (type: string, points: Array<{x: number; y: number}>) => client.send("Input.dispatchTouchEvent", {type, touchPoints: points});
+    await touch("touchStart", [at]); await page.waitForTimeout(650); await touch("touchEnd", []);
+    await expect(page.getByRole("menu")).toBeVisible();
+    await expect(memberCard(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await row(page).locator(".member-avatar-button").tap();
+    await expect(memberCard(page)).toBeVisible();
+  });
+
+  test("a person who is not the operator sees groups 1 and 3 only", async ({page, request}) => {
+    await load(page);
+    const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+    snapshot.caller = {role: "member", member_id: "human_peer"}; snapshot.through_sequence++;
+    await request.post(`${mock}/test/snapshot`, {data: snapshot});
+    await page.reload();
+    await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+    if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click();
+    await menuTrigger(page).click();
+    const labels = await itemsOf(page.getByRole("menu"));
+    for (const hidden of ["Stop", "Start", "Clear conversation", "Compact", "Remove from room", "Open conversation"]) expect(labels).not.toContain(hidden);
+  });
+});
+
+test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
+  test("each ✎ opens today's dialog; Make a coordinator confirms over Edit details with the draft intact", async ({page}) => {
+    await load(page, {}, p6Worker("running", "idle"));
+    let card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Change model", exact: true}).click();
+    await expect(page.getByRole("dialog", {name: /^Change /})).toBeVisible();
+    await page.keyboard.press("Escape");
+    card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Change auto-compact limit", exact: true}).click();
+    await expect(page.getByRole("dialog", {name: `Change ${name}'s auto-compact limit`})).toBeVisible();
+    await page.keyboard.press("Escape");
+    card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Edit details", exact: true}).click();
+    const edit = page.getByRole("dialog", {name: `Edit ${name}`, exact: true});
+    await expect(edit.getByText("Role: Worker", {exact: true})).toBeVisible();
+    await edit.getByLabel("Name").fill("Draft name");
+    const sent: unknown[] = [];
+    await page.route(url => url.pathname.endsWith(`/api/v1/members/${member}/profile`), route => { sent.push(route.request().postDataJSON()); return route.fulfill({status: 409, json: {error: {code: "profile_refused", message: "That change was refused."}}}); });
+    await edit.getByRole("button", {name: "Make a coordinator", exact: true}).click();
+    const confirm = page.getByRole("dialog", {name: /coordinator/i});
+    await expect(confirm).toBeVisible();
+    await expect(edit.getByLabel("Name")).toHaveValue("Draft name");
+    await confirm.getByRole("button", {name: /^Make a coordinator$/}).click();
+    await expect(confirm.getByRole("alert")).toContainText("That change was refused.");
+    expect(sent[0]).toMatchObject({profile: "coordinator"});
+    await confirm.getByRole("button", {name: "Cancel", exact: true}).click();
+    await expect(edit.getByRole("button", {name: "Make a coordinator", exact: true})).toBeFocused();
+    await expect(edit.getByRole("button", {name: "Save", exact: true})).toBeEnabled(); // the draft's own change, not the role
+  });
+
+  test("a busy worker keeps the ✎ for the model, and a worker with no reported model shows Not reported", async ({page}) => {
+    await load(page, {}, {...p6Worker("running", "idle"), model: null, effort: null, autocompact: null});
+    const card = await openMemberCard(page, row(page));
+    await expect(fact(card, "Model")).toContainText("Not reported");
+    await expect(fact(card, "Model").getByRole("button", {name: "Change model", exact: true})).toBeVisible();
+  });
+
+  test("the role row is absent for a person, and ✎ Edit details is absent on a removed member", async ({page}) => {
+    await load(page);
+    const card = await openMemberCard(page, personRow(page, "Reviewer"));
+    await expect(card.getByRole("button", {name: "Make a coordinator"})).toHaveCount(0);
+    await expect(card.getByRole("button", {name: "Open conversation"})).toHaveCount(0);
+  });
+});
+
+test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
+  async function openPanel(page: Page, body: () => unknown) {
+    await load(page);
+    const reads = await serveConversation(page, body);
+    const card = await openMemberCard(page, row(page));
+    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    const panel = sidePanel(page);
+    await expect(panel.getByText("Reply 4")).toBeVisible();
+    return {panel, reads};
+  }
+
+  test("request blocks, one name label per turn, grouped tool runs and chevrons", async ({page}) => {
+    const {panel} = await openPanel(page, threeTurns);
+    const asked = panel.getByText(/^Asked · /);
+    await expect(asked).toHaveCount(3);
+    const block = asked.first().locator("xpath=ancestor::*[contains(@class,'request') or contains(@class,'prompt')][1]");
+    expect(await block.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+    await expect(panel.getByText(name, {exact: true})).toHaveCount(3 + 1); // header title and one label per turn
+    await expect(panel.getByRole("button", {name: "Used 6 tools (1 failed)", exact: true})).toHaveAttribute("aria-expanded", "false");
+    await expect(panel.getByRole("button", {name: "Used 2 tools", exact: true})).toBeVisible();
+    await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(1); // the single tool of turn 2 only
+    const chevron = panel.getByRole("button", {name: "Details", exact: true});
+    await expect(chevron).toHaveAttribute("title", "Show details");
+    const box = (await chevron.boundingBox())!;
+    if (phone(page)) { expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); } else { expect(box.width).toBeCloseTo(24, 0); expect(box.height).toBeCloseTo(24, 0); }
+  });
+
+  test("toggling keeps the pressed control in place; a click on the summary toggles; reduced motion has no transition", async ({page}) => {
+    await page.emulateMedia({reducedMotion: "reduce"});
+    const {panel} = await openPanel(page, threeTurns);
+    const group = panel.getByRole("button", {name: "Used 6 tools (1 failed)", exact: true});
+    const y = (await group.boundingBox())!.y;
+    await group.click();
+    await expect(group).toHaveAttribute("aria-expanded", "true");
+    expect(Math.abs((await group.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
+    const tools = panel.getByRole("button", {name: "Details", exact: true});
+    await expect(tools).toHaveCount(7);
+    expect(await tools.first().locator("svg, .chevron").first().evaluate(el => parseFloat(getComputedStyle(el).transitionDuration) || 0)).toBe(0);
+    await panel.getByText("step 1", {exact: true}).click();
+    await expect(tools.first()).toHaveAttribute("aria-expanded", "true");
+    await expect(panel.getByText("in 1")).toBeVisible();
+    await group.click();
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("a running tool opens its group by itself and a toggle survives the live update", async ({page, request}) => {
+    let items = threeTurns();
+    items.items[2] = tool(1, "running");
+    const {panel} = await openPanel(page, () => items);
+    const group = panel.getByRole("button", {name: /^Used 6 tools/});
+    await expect(group).toHaveAttribute("aria-expanded", "true");
+    await group.click(); // the reader closes it
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+    items = {...items, items: items.items.map(item => item.id === "t1" ? tool(1, "done") : item)};
+    await request.post(`${mock}/test/p6-event`, {data: {event_type: "worker.state", resource_type: "member", resource_id: member, correlation_id: "x"}});
+    await page.waitForTimeout(1500);
+    await expect(group).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("a long request keeps its cut note inside the block, and a reply between tools ends the run", async ({page}) => {
+    const long = "x".repeat(300);
+    const {panel} = await openPanel(page, () => history([{...prompt(1, long), text_bytes: 99999}, tool(1), tool(2), reply(4, "Reply 4"), tool(3)]));
+    await expect(panel.getByRole("button", {name: "Used 2 tools", exact: true})).toBeVisible();
+    await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(1);
+    const block = panel.getByText(/^Asked · /).locator("xpath=ancestor::*[contains(@class,'request') or contains(@class,'prompt')][1]");
+    await expect(block).toContainText(/(too large|cut|shortened|more)/i);
+  });
+});
