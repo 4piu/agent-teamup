@@ -60,7 +60,8 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
       await expect(desc).not.toHaveAttribute("title", /.+/);
       for (const label of ["Edit details", "Change model", "Change auto-compact limit"]) { const box = (await card.getByRole("button", {name: label, exact: true}).boundingBox())!; expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); }
     } else {
-      expect((await desc.boundingBox())!.height).toBeLessThanOrEqual(lineHeight * 2 + 1);
+      expect((await desc.boundingBox())!.height).toBeLessThanOrEqual(lineHeight * 2 + 4); // the range height is the glyph box, a line box is about a pixel taller; a third line would add a full line
+      expect((await desc.boundingBox())!.height).toBeGreaterThan(lineHeight * 1.5); // two lines show
       await expect(desc).toHaveAttribute("title", description);
       const box = (await card.getByRole("button", {name: "Change model", exact: true}).boundingBox())!; expect(box.width).toBeCloseTo(28, 0);
     }
