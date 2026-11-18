@@ -1,4 +1,4 @@
-import {refocusAfterSend} from "./compose-focus";
+import {returnFocusAfterSend} from "./compose-focus";
 import {RecipientPicker} from "./recipient-picker";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
@@ -624,7 +624,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
       // CO-25 names its target. While the Send button was busy, focus may have been lent to the form (KEEPPLACE P-10); that is not the person's choice.
-      if (focusedInComposer) requestAnimationFrame(() => { if (refocusAfterSend(form, document, true)) composerRef.current?.focus(); });
+      if (focusedInComposer && composerRef.current) returnFocusAfterSend(form, composerRef.current);
     }
   };
 
@@ -643,7 +643,7 @@ export function App({controller, browserAccess}: AppProps) {
         setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
       }
     } catch (error) { setComposeError(failureText(error)); }
-    finally { if (form && focusedInComposer) requestAnimationFrame(() => { if (refocusAfterSend(form, document, true)) composerRef.current?.focus(); }); }
+    finally { if (form && focusedInComposer && composerRef.current) returnFocusAfterSend(form, composerRef.current); }
   };
 
   const messageMember = (target: Member) => { markAddressing(); setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };

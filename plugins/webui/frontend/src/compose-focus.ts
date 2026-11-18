@@ -6,3 +6,13 @@ export function refocusAfterSend(form: Element, doc: Document, focusedInComposer
   const active = doc.activeElement;
   return active === null || active === doc.body || form.contains(active);
 }
+
+/** React may commit the enabled field after the answer's first animation frame. */
+export function returnFocusAfterSend(form: Element, field: HTMLTextAreaElement): void {
+  const restore = () => {
+    if (!form.isConnected || !field.isConnected || !refocusAfterSend(form, form.ownerDocument, true)) return;
+    if (field.disabled) { requestAnimationFrame(restore); return; }
+    field.focus();
+  };
+  requestAnimationFrame(restore);
+}

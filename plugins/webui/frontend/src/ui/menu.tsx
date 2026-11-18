@@ -34,7 +34,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
   }, [open, focusFirst]);
   return <BaseMenu.Root open={open} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;onOpenChange?.(open);}}>
     <BaseMenu.Trigger render={trigger} />
-    <BaseMenu.Portal keepMounted><BaseMenu.Positioner className="ui-positioner" align={point ? "start" : undefined} sideOffset={point ? 0 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : undefined}>
+    <BaseMenu.Portal keepMounted><BaseMenu.Positioner positionMethod="fixed" className="ui-positioner" align={point ? "start" : undefined} sideOffset={point ? 0 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : undefined}>
       <BaseMenu.Popup ref={popup} finalFocus={finalFocus ? () => closeReason.current === "escape-key" ? finalFocus() : false : undefined} className={`ui-popup ui-menu${className ? ` ${className}` : ""}`}>
         {note && <div className="ui-menu-note" role="status">{note}</div>}
         {items.map((item) => <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator"/>}<BaseMenu.Item className="ui-menu-item" data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
