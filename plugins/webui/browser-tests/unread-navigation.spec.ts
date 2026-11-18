@@ -20,8 +20,13 @@ const message = (sequence: number, unread = false, channelID = "chn_global") => 
   priority: "normal", reply_to_message_id: null, created_at: new Date(Date.UTC(2026, 9, 12, 10) + sequence * 1000).toISOString(),
   read_state: [p5Receipt("human_self", unread ? null : "2026-10-22T12:00:00Z")]
 });
-async function seed(request: APIRequestContext, unread = [3, 60], channelID = "chn_global") {
+async function seed(request: APIRequestContext, unread = [3, 60], channelID = "chn_global", {tallFinalMessage = false} = {}) {
   const history = Array.from({length: 200}, (_, index) => message(index + 1, unread.includes(index + 1), channelID));
+  if (tallFinalMessage) {
+    // STYLEPASS geometry ruling: keep this continuation crossing the scroller
+    // after the unchanged −60 px reader scroll and late unread bar.
+    history.at(-1)!.content.text += "\n\nAdditional context keeps the final message visible while the reader is above the follow threshold.\n\nThe unread-summary journey starts from this same final message.";
+  }
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: history.filter(item => unread.includes(item.accepted_sequence)),
     has_more: false, next_after_sequence: 200, unseen_total: unread.length, unseen_urgent: 0}}});
 }
@@ -45,10 +50,10 @@ async function badge(page: Page, name = "global") {
   await channels(page);
   return page.getByRole("button", {name: new RegExp(`^Jump to first unread in # ${name}:`)});
 }
-test.beforeEach(async ({page, request}) => {
+test.beforeEach(async ({page, request}, info) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
-  await seed(request);
+  await seed(request, [3, 60], "chn_global", {tallFinalMessage: info.title === "unread summary arriving after the latest page offers its captured older boundary"});
   // R-6: the summary is unknown when the first page opens. Preserve the bar's
   // existing navigation/retry oracles under that explicitly supported state.
   let releaseLatest!: () => void;
