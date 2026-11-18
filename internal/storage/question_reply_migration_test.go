@@ -79,9 +79,13 @@ func TestQuestionReplyMigration(t *testing.T) {
 			if !strings.Contains(indexSQL, "WHERE reply_message_id IS NOT NULL") {
 				t.Fatalf("index = %s", indexSQL)
 			}
-			for _, set := range []string{"reply_status='other'", "reply_status=NULL", "reply_message_id=NULL"} {
-				if _, err := db.Exec(`UPDATE question_batches SET ` + set + ` WHERE state='answered'`); err == nil {
-					t.Errorf("accepted answered %s", set)
+
+			const newID = "msg_0000000000000000000000000c"
+			mustExec(t, db, `INSERT INTO messages(message_id,accepted_sequence,sender_member_id,channel_id,content_format,content_text,priority,created_at_us) VALUES(?,6,?,?,'text/plain','question','normal',1)`, newID, testMemberA, testChannelA)
+			for _, fields := range []struct{ status, reply any }{{"other", ids[1]}, {nil, ids[1]}, {"sent", nil}} {
+				_, err := db.Exec(`INSERT INTO question_batches(message_id,answerer_member_id,state,questions_json,answers_json,created_sequence,closed_sequence,closed_by_member_id,closed_at_us,reply_status,reply_message_id) VALUES(?,?,'answered','[]','[]',6,7,?,1,?,?)`, newID, testMemberB, testMemberB, fields.status, fields.reply)
+				if err == nil {
+					t.Errorf("accepted answered status=%v reply=%v", fields.status, fields.reply)
 				}
 			}
 		})
