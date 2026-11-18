@@ -13,8 +13,8 @@ let room:W3Room,serial=0;
 test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new W3Room(`w3b-${info.project.name}-${info.workerIndex}`,plugin);await room.setup(plugin);});
 test.beforeEach(async()=>{await room.resetOffers();});
 test.afterAll(async()=>{if(room)await room.cleanup();});
-const select=(dialog:Locator,label:string)=>dialog.getByRole("combobox",{name:label==="Change model"?/^Model: /:/^Auto-compact: /});
-const field=(dialog:Locator,label:string)=>dialog.getByRole("textbox",{name:label==="Change model"?/^Model: /:/^Auto-compact: /});
+const select=(dialog:Locator,label:string)=>dialog.getByRole("combobox",{name:label,exact:true});
+const field=(dialog:Locator,label:string)=>dialog.getByRole("textbox",{name:label,exact:true});
 const fact=(page:Page,card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
 async function worker(page:Page,adapter=codex,patch:Record<string,unknown>={}) {
  const name=`W3b ${++serial}`,created=await room.create(name,false,adapter);

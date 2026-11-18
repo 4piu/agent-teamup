@@ -18,7 +18,11 @@ async function load(page: Page, sub = "idle", usage = false) {
   const fixture = await p6Fixture(page);
   await fixture.member({display_name: workerName, control_mode: "managed", profile: "worker", description: "CARDPOLISH current description", worker: {...p6Worker("running", sub), limits: usage ? [limit()] : []}});
   const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
-  for (const list of [snapshot.members, snapshot.live.members]) Object.assign(list.find((m: any) => m.id === "human_peer"), {display_name: humanName});
+  for (const list of [snapshot.members, snapshot.live.members]) {
+    Object.assign(list.find((m: any) => m.id === "human_peer"), {display_name: humanName});
+    // Isolate the usage input from seed-demo's unrelated historical windows.
+    for (const m of list) if (m.runtime) m.runtime = {...m.runtime, limits: []};
+  }
   await page.request.post(`${mock}/test/snapshot`, {data: snapshot});
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
@@ -26,13 +30,13 @@ async function load(page: Page, sub = "idle", usage = false) {
   return fixture;
 }
 const gauge = (page: Page, n = 42) => page.getByRole("button", {name: `Usage: ${n}% highest`, exact: true});
-const usage = (page: Page) => page.getByRole("heading", {name: "Usage", level: 3, exact: true}).locator("..");
+const usage = (page: Page) => page.getByRole("heading", {name: "Usage", level: 3, exact: true}).locator("xpath=ancestor::*[contains(@class,'ui-popover')][1]");
 
 for (const sub of ["idle", "busy"]) test(`CARDPOLISH B-1 ${sub}: header alignment, ellipsis, value geometry and keyboard`, async ({page}) => {
   await load(page, sub);
   const row = personRow(page, workerName), card = await openMemberCard(page, row);
   const name = card.locator(".member-card-name"), identity = card.locator(".member-card-identity");
-  const avatar = card.locator(".avatar").first(), badge = card.locator(".badge").first();
+  const avatar = card.locator(".member-avatar").first(), badge = card.locator(".badge").first();
   await expect(name).toHaveAttribute("title", workerName);
   const geometry = await name.evaluate(el => {const s = getComputedStyle(el); return {overflow: el.scrollWidth > el.clientWidth, lines: el.getBoundingClientRect().height / parseFloat(s.lineHeight), ellipsis: s.textOverflow, nowrap: s.whiteSpace};});
   expect(geometry.overflow).toBe(true); expect(geometry.ellipsis).toBe("ellipsis"); expect(geometry.nowrap).toBe("nowrap");
@@ -144,7 +148,7 @@ test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows",
     await button.hover(); await expect(usage(page)).toBeVisible();
     const pop = (await usage(page).boundingBox())!; await page.mouse.move(pop.x + pop.width / 2, pop.y + pop.height / 2);
     await page.waitForTimeout(250); await expect(usage(page)).toBeVisible();
-    await page.evaluate(() => {const heading = [...document.querySelectorAll("h3")].find(el => el.textContent === "Usage")!; const root = heading.parentElement!;
+    await page.evaluate(() => {const heading = [...document.querySelectorAll("h3")].find(el => el.textContent === "Usage")!; const root = heading.closest(".ui-popover")!;
       (window as any).__cpLeave = 0; root.addEventListener("pointerleave", () => {(window as any).__cpLeave = performance.now();}, {once: true});
       (window as any).__cpGone = new Promise<number>(resolve => {const obs = new MutationObserver(() => {if (!root.isConnected) {obs.disconnect(); resolve(performance.now() - (window as any).__cpLeave);}}); obs.observe(document.body, {childList: true, subtree: true});});
     });
@@ -166,7 +170,7 @@ test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows",
 async function watchOpening(page: Page, selector: string) {
   await page.evaluate(selector => {
     (window as any).__cpFirst = null;
-    const sample = () => {const root = document.querySelector(selector); if (!root) return;
+    const sample = () => {const root = [...document.querySelectorAll(selector)].find(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden"); if (!root) return;
       requestAnimationFrame(() => {if ((window as any).__cpFirst) return; const all = [root];
         const durations = all.flatMap(el => {const s = getComputedStyle(el); return [...s.animationDuration.split(","), ...s.transitionDuration.split(",")].map(v => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000));});
         const s = getComputedStyle(root); (window as any).__cpFirst = {text: root.textContent, duration: Math.max(...durations), fast: s.getPropertyValue("--duration-fast"), normal: s.getPropertyValue("--duration-normal")}; observer.disconnect();});
