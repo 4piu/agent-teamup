@@ -54,7 +54,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     await expect(card.getByRole("button", {name: "Change model", exact: true})).toBeVisible();
     await expect(card.getByRole("button", {name: "Change auto-compact limit", exact: true})).toBeVisible();
     await expect(card.getByRole("button", {name: "History"})).toHaveCount(0);
-    const desc = card.getByText(description.slice(0, 40)).first(), lineHeight = await desc.evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+    const desc = card.getByText(description.slice(0, 40)).first(), lineHeight = await desc.evaluate(el => { const c = getComputedStyle(el); return parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.2; });
     if (phone(page)) {
       expect((await desc.boundingBox())!.height).toBeGreaterThan(lineHeight * 3);
       await expect(desc).not.toHaveAttribute("title", /.+/);
@@ -116,6 +116,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     await expect(card).toBeVisible(); // stays open while focus is within it
     await expect(card.getByRole("button", {name: "Change model", exact: true})).toBeFocused();
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Change auto-compact limit", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Copy folder path"})).toBeFocused(); // every focusable element in the card is a control (WU-6a)
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Open conversation", exact: true})).toBeFocused();
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Commands", exact: true})).toBeFocused();
     await page.keyboard.press("Tab");
@@ -203,13 +204,14 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
   });
 
   test("host going offline keeps the Conversation tab with the offline text (WV-21)", async ({page, request}) => {
-    await load(page);
+    const fixture = await load(page);
     await serveConversation(page, () => threeTurns());
     const card = await openMemberCard(page, row(page));
     await card.getByRole("button", {name: "Open conversation", exact: true}).click();
-    await request.post(`${mock}/test/hosts`, {data: {hosts: []}});
+    fixture.hosts = [];
+    await request.post(`${mock}/test/p6-event`, {data: {event_type: "host.updated", resource_type: "host", resource_id: "svc_00000000000000000000000001"}});
+    await expect(sidePanel(page).getByText(`${name}'s machine isn't connected.`, {exact: true})).toBeVisible();
     await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toBeVisible();
-    await expect(sidePanel(page).getByText(/offline|not connected/i)).toBeVisible();
   });
 });
 
@@ -257,6 +259,8 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
   test("touch: a long press on the row opens the menu and not the card; a tap on the avatar opens the card", async ({page}) => {
     test.skip(!phone(page), "touch behaviour");
     await load(page);
+    await expect.poll(() => page.locator("#roster-panel").evaluate(e => Math.round(e.getBoundingClientRect().right - innerWidth))).toBeLessThanOrEqual(0); // the drawer has stopped sliding
+    await row(page).scrollIntoViewIfNeeded();
     const box = (await row(page).boundingBox())!;
     const at = {x: box.x + box.width / 2, y: box.y + box.height / 2};
     const client = await page.context().newCDPSession(page);
@@ -265,6 +269,7 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
     await expect(page.getByRole("menu")).toBeVisible();
     await expect(memberCard(page)).toHaveCount(0);
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
     await row(page).locator(".member-avatar-button").tap();
     await expect(memberCard(page)).toBeVisible();
   });
@@ -305,7 +310,7 @@ test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
     const confirm = page.getByRole("dialog", {name: /coordinator/i});
     await expect(confirm).toBeVisible();
     await expect(edit.getByLabel("Name")).toHaveValue("Draft name");
-    await confirm.getByRole("button", {name: /^Make a coordinator$/}).click();
+    await confirm.getByRole("button", {name: "Make coordinator", exact: true}).click();
     await expect(confirm.getByRole("alert")).toContainText("That change was refused.");
     expect(sent[0]).toMatchObject({profile: "coordinator"});
     await confirm.getByRole("button", {name: "Cancel", exact: true}).click();
@@ -350,7 +355,7 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
     await expect(panel.getByRole("button", {name: "Used 2 tools", exact: true})).toBeVisible();
     await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(1); // the single tool of turn 2 only
     const chevron = panel.getByRole("button", {name: "Details", exact: true});
-    await expect(chevron).toHaveAttribute("title", "Show details");
+    await expect(chevron).toHaveAttribute("data-tooltip", "Show details");
     const box = (await chevron.boundingBox())!;
     if (phone(page)) { expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); } else { expect(box.width).toBeCloseTo(24, 0); expect(box.height).toBeCloseTo(24, 0); }
   });
@@ -365,7 +370,7 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
     expect(Math.abs((await group.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
     const tools = panel.getByRole("button", {name: "Details", exact: true});
     await expect(tools).toHaveCount(7);
-    expect(await tools.first().locator("svg, .chevron").first().evaluate(el => parseFloat(getComputedStyle(el).transitionDuration) || 0)).toBe(0);
+    expect(await tools.first().locator("svg, .chevron").first().evaluate(el => parseFloat(getComputedStyle(el).transitionDuration) || 0)).toBeLessThan(0.001); // the browser clamps reduced motion to ~1 µs
     await panel.getByText("step 1", {exact: true}).click();
     await expect(tools.first()).toHaveAttribute("aria-expanded", "true");
     await expect(panel.getByText("in 1")).toBeVisible();
@@ -374,14 +379,14 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
   });
 
   test("a running tool opens its group by itself and a toggle survives the live update", async ({page, request}) => {
-    let items = threeTurns();
-    items.items[2] = tool(1, "running");
+    // WV-19: Running only while busy and no prompt follows, so the running tool sits in the last turn.
+    let items = history([prompt(1), reply(1), tool(1), tool(2, "running"), tool(3), tool(4), tool(5), tool(6), reply(4)]);
     const {panel} = await openPanel(page, () => items);
     const group = panel.getByRole("button", {name: /^Used 6 tools/});
     await expect(group).toHaveAttribute("aria-expanded", "true");
     await group.click(); // the reader closes it
     await expect(group).toHaveAttribute("aria-expanded", "false");
-    items = {...items, items: items.items.map(item => item.id === "t1" ? tool(1, "done") : item)};
+    items = {...items, items: items.items.map(item => item.id === "t2" ? tool(2, "done") : item)};
     await request.post(`${mock}/test/p6-event`, {data: {event_type: "worker.state", resource_type: "member", resource_id: member, correlation_id: "x"}});
     await page.waitForTimeout(1500);
     await expect(group).toHaveAttribute("aria-expanded", "false");
@@ -393,6 +398,6 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
     await expect(panel.getByRole("button", {name: "Used 2 tools", exact: true})).toBeVisible();
     await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(1);
     const block = panel.getByText(/^Asked · /).locator("xpath=ancestor::*[contains(@class,'request') or contains(@class,'prompt')][1]");
-    await expect(block).toContainText(/(too large|cut|shortened|more)/i);
+    await expect(block).toContainText(/Shown \d+ bytes of/);
   });
 });
