@@ -73,6 +73,7 @@ type bufferedLiveEvent struct {
 }
 
 type liveSubscriber struct {
+	person    bool
 	sessionID string
 	// position is the highest durable sequence this stream has sent or read
 	// through; -1 for a subscriber that reads no durable events. Pruning never
@@ -319,7 +320,7 @@ func (hub *liveHub) memberProjectionLocked(memberID string) LiveMember {
 	return member
 }
 
-func (hub *liveHub) register(sessionID string, position int64) (LiveRegistration, error) {
+func (hub *liveHub) register(sessionID string, position int64, person bool) (LiveRegistration, error) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	if len(hub.subscribers) >= hub.config.MaxSubscribers {
@@ -330,7 +331,7 @@ func (hub *liveHub) register(sessionID string, position int64) (LiveRegistration
 	wake := make(chan struct{}, 1)
 	durableWake := make(chan struct{}, 1)
 	done := make(chan struct{})
-	hub.subscribers[token] = &liveSubscriber{sessionID: sessionID, position: position, wake: wake, durableWake: durableWake, done: done}
+	hub.subscribers[token] = &liveSubscriber{person: person, sessionID: sessionID, position: position, wake: wake, durableWake: durableWake, done: done}
 	return LiveRegistration{token: token, wake: wake, durableWake: durableWake, done: done}, nil
 }
 
@@ -397,7 +398,11 @@ func (hub *liveHub) capture(registration LiveRegistration) (LiveSnapshot, error)
 		default:
 		}
 	}
-	return hub.snapshotLocked(), nil
+	snapshot := hub.snapshotLocked()
+	if !subscriber.person {
+		RedactWorkerActivitySnapshot(&snapshot)
+	}
+	return snapshot, nil
 }
 
 func (hub *liveHub) snapshot() LiveSnapshot {
@@ -433,7 +438,11 @@ func (hub *liveHub) drain(registration LiveRegistration) ([]LiveEvent, error) {
 	}
 	events := make([]LiveEvent, 0, len(subscriber.buffer))
 	for _, buffered := range subscriber.buffer {
-		events = append(events, cloneLiveEvent(buffered.event))
+		event := cloneLiveEvent(buffered.event)
+		if !subscriber.person && event.Member != nil {
+			RedactWorkerActivity(&event.Member.Member)
+		}
+		events = append(events, event)
 	}
 	subscriber.buffer = nil
 	subscriber.bytes = 0
@@ -619,4 +628,18 @@ func cloneMemberActivity(activity *MemberActivity) *MemberActivity {
 		copy.ObservedAt = &at
 	}
 	return &copy
+}
+
+// RedactWorkerActivity removes person-only activity without mutating shared worker data.
+func RedactWorkerActivity(member *Member) {
+	if member.Worker != nil {
+		worker := *member.Worker
+		worker.Activity = nil
+		member.Worker = &worker
+	}
+}
+func RedactWorkerActivitySnapshot(snapshot *LiveSnapshot) {
+	for i := range snapshot.Members {
+		RedactWorkerActivity(&snapshot.Members[i].Member)
+	}
 }

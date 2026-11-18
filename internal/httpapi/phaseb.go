@@ -64,6 +64,9 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		writeError(writer, mapError(err))
 		return
 	}
+	if caller.Role != session.RoleOperator {
+		chat.RedactWorkerActivitySnapshot(&live)
+	}
 	document := snapshotDocument{
 		RoomInstructions: roomInstructionsToDocument(durable.RoomInstructions),
 		Project:          map[string]string{"project_id": durable.ProjectID}, ThroughSequence: durable.ThroughSequence,
@@ -73,7 +76,7 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 		Caller:          callerDocument{Role: string(caller.Role), MemberID: caller.ActingMemberID, ServiceID: caller.ActingServiceID}, Live: live, Settings: server.settingsFor(caller),
 	}
 	for _, member := range durable.Members {
-		document.Members = append(document.Members, memberToDocument(member))
+		document.Members = append(document.Members, memberToDocumentFor(member, caller.Role))
 	}
 	for _, channel := range durable.Channels {
 		document.Channels = append(document.Channels, channelToDocument(channel))

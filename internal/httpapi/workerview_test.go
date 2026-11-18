@@ -6,6 +6,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/session"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 
 // U-7: the activity update is a live projection, never a durable report.
 func TestWorkerviewActivityHTTP(t *testing.T) {
-	f := newAPIFixture(t, nil)
+	f := newAPIFixture(t, AgentBootstrapPolicyFunc(func(context.Context, AgentBootstrapRequest) error { return nil }))
 	host, directory := installHTTPWorkerHost(t, f)
 	operator, _ := bootstrapOperator(t, f, true)
 	created := createHTTPWorker(t, f, operator, directory.info.ServiceID)
@@ -36,6 +37,15 @@ func TestWorkerviewActivityHTTP(t *testing.T) {
 	var after int
 	if err := f.store.DB().QueryRow(`SELECT count(*) FROM durable_events`).Scan(&after); err != nil || after != before {
 		t.Fatalf("activity changed durable events %d -> %d (%v)", before, after, err)
+	}
+	agent, _ := bootstrapTestAgent(t, f, "view-observer")
+	for _, credential := range []string{agent, host} {
+		for _, endpoint := range []string{"/v1/members", "/v1/members/" + created.MemberID, "/v1/snapshot"} {
+			result := f.request(http.MethodGet, endpoint, "", credential, nil)
+			if result.Code != 200 || strings.Contains(result.Body.String(), "Running go test") {
+				t.Fatalf("non-person %s: %d %s", endpoint, result.Code, result.Body)
+			}
+		}
 	}
 	for _, body := range []string{`{}`, `{"text":""}`, `{"text":1}`, `{"text":"ok","extra":true}`} {
 		if res := f.request(http.MethodPut, path, body, host, nil); res.Code != 400 {
@@ -131,5 +141,43 @@ func TestWorkerviewHTTPConversationRelay(t *testing.T) {
 	var eventsAfter int
 	if err := f.store.DB().QueryRow(`SELECT count(*) FROM durable_events`).Scan(&eventsAfter); err != nil || eventsAfter != eventsBefore {
 		t.Fatalf("relay changed events %d -> %d: %v", eventsBefore, eventsAfter, err)
+	}
+}
+
+func TestWorkerviewEmptyDirection(t *testing.T) {
+	queries := []string{"", "?before=", "?after="}
+	parsed := make([]chat.ConversationQuery, len(queries))
+	for i, query := range queries {
+		var err error
+		parsed[i], err = parseConversationQuery(httptest.NewRequest("GET", "/conversation"+query, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range parsed {
+		for j := i + 1; j < len(parsed); j++ {
+			if reflect.DeepEqual(parsed[i], parsed[j]) {
+				t.Fatalf("directions %q and %q joined", queries[i], queries[j])
+			}
+		}
+	}
+}
+
+func TestWorkerviewAnswerErrorSchema(t *testing.T) {
+	for _, body := range []string{`{"error":{"code":"input_invalid","text":"cursor is invalid"}}`, `{"error":{"code":"conversation_unreadable","text":"History isn't readable."}}`} {
+		var answer chat.ConversationAnswer
+		request := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if err := decodeWorkerviewBody(request, &answer, "answer", 256<<10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, body := range []string{`{"error":{"text":"no code"}}`, `{"error":{"code":"unknown","text":"bad code"}}`} {
+		var answer chat.ConversationAnswer
+		request := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if err := decodeWorkerviewBody(request, &answer, "answer", 256<<10); err == nil {
+			t.Fatalf("accepted %s", body)
+		}
 	}
 }

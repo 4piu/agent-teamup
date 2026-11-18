@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
 )
 
 type memberDocument struct {
@@ -49,6 +50,12 @@ type instructionDocument struct {
 }
 
 func memberToDocument(value chat.Member) memberDocument {
+	return memberToDocumentFor(value, session.RoleAgent)
+}
+func memberToDocumentFor(value chat.Member, role session.Role) memberDocument {
+	if role != session.RoleOperator {
+		chat.RedactWorkerActivity(&value)
+	}
 	var paused *bool
 	if value.Kind == chat.MemberAgent {
 		paused = &value.MailPaused

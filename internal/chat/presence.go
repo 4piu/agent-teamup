@@ -219,7 +219,7 @@ func (r *Repository) RegisterLive(ctx context.Context, credential session.Creden
 	if err != nil {
 		return LiveRegistration{}, snapshot, err
 	}
-	registration, err := r.live.register(snapshot.ID, -1)
+	registration, err := r.live.register(snapshot.ID, -1, snapshot.Role == session.RoleOperator)
 	if err == nil && snapshot.Role == session.RoleAgent && snapshot.ActingMemberID != "" {
 		// Registering the current session's stream is itself a reset
 		// sent after the registration is in place.
@@ -260,7 +260,7 @@ func (r *Repository) RegisterLiveCursor(ctx context.Context, credential session.
 	if reset {
 		position = watermark
 	}
-	registration, err := r.live.register(snapshot.ID, position)
+	registration, err := r.live.register(snapshot.ID, position, snapshot.Role == session.RoleOperator)
 	if err != nil {
 		return LiveRegistration{}, snapshot, LiveSnapshot{}, 0, false, err
 	}
@@ -296,7 +296,7 @@ func (r *Repository) RegisterExternalLive(subscriberID string) (LiveRegistration
 		return LiveRegistration{}, ErrForbidden
 	}
 	// Position 0 holds pruning until the stream reports where it starts.
-	return r.live.register(subscriberID, 0)
+	return r.live.register(subscriberID, 0, false)
 }
 
 // SetStreamPosition records how far an event stream has sent or read, so

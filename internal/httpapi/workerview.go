@@ -65,6 +65,7 @@ func parseConversationQuery(r *http.Request) (chat.ConversationQuery, error) {
 	}
 	_, b := values["before"]
 	_, a := values["after"]
+	query.BeforeSet, query.AfterSet = b, a
 	query.Before, query.After, query.Both = values.Get("before"), values.Get("after"), b && a
 	for name, vs := range values {
 		if (name != "before" && name != "after") || len(vs) != 1 {

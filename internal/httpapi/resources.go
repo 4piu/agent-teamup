@@ -41,7 +41,7 @@ type profileUpdateRequest struct {
 	Profile          string `json:"profile"`
 }
 
-func (server *Server) listMembers(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+func (server *Server) listMembers(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
 	values, err := server.repository.ListMembers(request.Context())
 	if err != nil {
 		writeError(writer, mapError(err))
@@ -49,18 +49,18 @@ func (server *Server) listMembers(writer http.ResponseWriter, request *http.Requ
 	}
 	documents := make([]memberDocument, 0, len(values))
 	for _, value := range values {
-		documents = append(documents, memberToDocument(value))
+		documents = append(documents, memberToDocumentFor(value, caller.Role))
 	}
 	writeJSON(writer, http.StatusOK, map[string]any{"members": documents})
 }
 
-func (server *Server) getMember(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+func (server *Server) getMember(writer http.ResponseWriter, request *http.Request, caller session.Session, _ chat.Actor) {
 	value, err := server.repository.GetMember(request.Context(), request.PathValue("member_id"))
 	if err != nil {
 		writeError(writer, mapError(err))
 		return
 	}
-	writeJSON(writer, http.StatusOK, memberToDocument(value))
+	writeJSON(writer, http.StatusOK, memberToDocumentFor(value, caller.Role))
 }
 
 func (server *Server) updateMember(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {

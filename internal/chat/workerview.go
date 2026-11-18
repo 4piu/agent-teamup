@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -22,16 +23,30 @@ type workerActivityRecord struct {
 }
 
 type ConversationQuery struct {
-	Before, After string
-	Both, Invalid bool
+	Before, After       string
+	Both, Invalid       bool
+	BeforeSet, AfterSet bool
 }
 
 type ConversationRead struct {
-	ReadID   string `json:"read_id"`
-	MemberID string `json:"member_id"`
-	Before   string `json:"before,omitempty"`
-	After    string `json:"after,omitempty"`
+	ReadID              string `json:"read_id"`
+	MemberID            string `json:"member_id"`
+	Before              string `json:"before,omitempty"`
+	After               string `json:"after,omitempty"`
+	BeforeSet, AfterSet bool   `json:"-"`
 }
+
+func (r ConversationRead) MarshalJSON() ([]byte, error) {
+	value := map[string]any{"read_id": r.ReadID, "member_id": r.MemberID}
+	if r.BeforeSet || r.Before != "" {
+		value["before"] = r.Before
+	}
+	if r.AfterSet || r.After != "" {
+		value["after"] = r.After
+	}
+	return json.Marshal(value)
+}
+
 type ConversationPage struct {
 	Conversation string             `json:"conversation"`
 	Items        []ConversationItem `json:"items"`
@@ -61,6 +76,7 @@ type ConversationAnswer struct {
 	Error *ConversationReadError `json:"error,omitempty"`
 }
 type ConversationReadError struct {
+	Code string `json:"code"`
 	Text string `json:"text"`
 }
 
@@ -116,6 +132,15 @@ func (r *Repository) PutWorkerActivity(ctx context.Context, actor Actor, host Ho
 	}
 	if text != nil && (!utf8.ValidString(*text) || utf8.RuneCountInString(*text) < 1 || utf8.RuneCountInString(*text) > 120) {
 		return workerError(400, "input_invalid", "text is invalid")
+	}
+	if text != nil {
+		worker, err := projectWorker(ctx, tx, memberID, r.clock.Now())
+		if err != nil {
+			return err
+		}
+		if worker == nil || worker.State != "running" || worker.SubState == nil || *worker.SubState != "busy" {
+			return nil
+		}
 	}
 	r.live.mu.Lock()
 	defer r.live.mu.Unlock()
@@ -211,7 +236,8 @@ func (r *Repository) beginConversationReadLocked(ctx context.Context, actor Acto
 		return nil, err
 	}
 	before, after := query.Before, query.After
-	if query.Both || before != "" && after != "" {
+	beforeSet, afterSet := query.BeforeSet || before != "", query.AfterSet || after != ""
+	if query.Both || beforeSet && afterSet {
 		return nil, workerError(400, "input_invalid", "Use before or after, not both.")
 	}
 	if query.Invalid || len(before) > 256 || len(after) > 256 || !utf8.ValidString(before+after) {
@@ -227,7 +253,7 @@ func (r *Repository) beginConversationReadLocked(ctx context.Context, actor Acto
 	r.ensureConversationRelayLocked()
 	r.expireConversationReadsLocked()
 	for _, pending := range r.conversationReads {
-		if pending.read.MemberID == memberID && pending.read.Before == before && pending.read.After == after && pending.sessionID == sessionID {
+		if pending.read.MemberID == memberID && pending.read.Before == before && pending.read.After == after && pending.read.BeforeSet == beforeSet && pending.read.AfterSet == afterSet && pending.sessionID == sessionID {
 			return pending, nil
 		}
 	}
@@ -238,7 +264,7 @@ func (r *Repository) beginConversationReadLocked(ctx context.Context, actor Acto
 	if err != nil {
 		return nil, err
 	}
-	pending := &pendingConversationRead{read: ConversationRead{id, memberID, before, after}, hostID: hostID, sessionID: sessionID, name: member.DisplayName, done: make(chan struct{}), expiresAt: r.clock.Now().Add(10 * time.Second)}
+	pending := &pendingConversationRead{read: ConversationRead{ReadID: id, MemberID: memberID, Before: before, After: after, BeforeSet: beforeSet, AfterSet: afterSet}, hostID: hostID, sessionID: sessionID, name: member.DisplayName, done: make(chan struct{}), expiresAt: r.clock.Now().Add(10 * time.Second)}
 	r.conversationReads[id] = pending
 	pending.timer = r.live.config.AfterFunc(10*time.Second, func() {
 		r.mu.Lock()
@@ -308,7 +334,11 @@ func (r *Repository) AnswerConversationRead(ctx context.Context, actor Actor, ho
 		return workerError(400, "input_invalid", "body is invalid")
 	}
 	if answer.Error != nil {
-		r.finishConversationReadLocked(p, ConversationPage{}, workerError(422, "conversation_unreadable", answer.Error.Text))
+		if answer.Error.Code == "input_invalid" {
+			r.finishConversationReadLocked(p, ConversationPage{}, workerError(400, "input_invalid", "cursor is invalid"))
+		} else {
+			r.finishConversationReadLocked(p, ConversationPage{}, workerError(422, "conversation_unreadable", answer.Error.Text))
+		}
 	} else {
 		r.finishConversationReadLocked(p, *answer.Page, nil)
 	}

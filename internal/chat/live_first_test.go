@@ -11,7 +11,7 @@ func TestLiveChangeRacingRegistrationIsInExactlyOneOfSnapshotAndBuffer(t *testin
 		hub.replaceMember(id, true, "session-"+id, true, Member{ID: id, Kind: MemberAgent, Membership: MemberActive})
 	}
 	add("before")
-	registration, err := hub.register("stream", 0)
+	registration, err := hub.register("stream", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

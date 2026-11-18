@@ -149,6 +149,7 @@ const workerviewSchemaDocument = `{
           "type": "object",
           "additionalProperties": false,
           "properties": {
+ "code": {"type":"string", "enum":["input_invalid","conversation_unreadable"]},
             "text": {
               "type": "string",
               "minLength": 1,
@@ -156,7 +157,7 @@ const workerviewSchemaDocument = `{
             }
           },
           "required": [
-            "text"
+            "code", "text"
           ]
         }
       },

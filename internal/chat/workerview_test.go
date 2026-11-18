@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -120,6 +121,15 @@ func TestWorkerviewActivityLifecycle(t *testing.T) {
 	if err := room.repo.PutWorkerActivity(room.ctx, actor, host, id, &text); err != nil {
 		t.Fatal(err)
 	}
+	busyReport := validWorkerReport()
+	busyState := "busy"
+	busyReport.SubState = &busyState
+	if err := room.repo.PutWorkerReport(room.ctx, actor, host, id, busyReport); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.PutWorkerActivity(room.ctx, actor, host, id, &text); err != nil {
+		t.Fatal(err)
+	}
 	room.repo.mu.Lock()
 	room.repo.endWorkerViewHostSessionLocked(host.HostID, "old-session")
 	room.repo.mu.Unlock()
@@ -227,7 +237,7 @@ func TestWorkerviewRelayRefusalsJoiningAndAnswers(t *testing.T) {
 		t.Fatalf("answer: %+v %v", pending[0].page, pending[0].err)
 	}
 	requireWorkerError(t, room.repo.AnswerConversationRead(room.ctx, hostActor, host, pending[0].read.ReadID, ConversationAnswer{Page: &page}), "not_found")
-	if err := room.repo.AnswerConversationRead(room.ctx, hostActor, host, pending[1].read.ReadID, ConversationAnswer{Error: &ConversationReadError{Text: "History isn't readable."}}); err != nil {
+	if err := room.repo.AnswerConversationRead(room.ctx, hostActor, host, pending[1].read.ReadID, ConversationAnswer{Error: &ConversationReadError{Code: "conversation_unreadable", Text: "History isn't readable."}}); err != nil {
 		t.Fatal(err)
 	}
 	requireWorkerError(t, pending[1].err, "conversation_unreadable")
@@ -335,4 +345,154 @@ func TestWorkerviewHostEndHookAndAbsoluteDeadline(t *testing.T) {
 	page := ConversationPage{Conversation: "c", Items: []ConversationItem{}}
 	requireWorkerError(t, room.repo.AnswerConversationRead(room.ctx, actor, host, pending.read.ReadID, ConversationAnswer{Page: &page}), "not_found")
 	requireWorkerError(t, pending.err, "host_no_answer")
+}
+
+// Alice's final U-7 arms: ignored idle writes and non-person live projection.
+func TestWorkerviewActivityFinalRulings(t *testing.T) {
+	room := newRoomFixture(t)
+	host, actor, id := workerviewWorker(t, room)
+	observer, err := room.repo.RegisterExternalLive("service:view-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.repo.UnregisterLive(observer)
+	text := "Writing"
+	if err := room.repo.PutWorkerActivity(room.ctx, actor, host, id, &text); err != nil {
+		t.Fatal(err)
+	}
+	events, err := room.repo.DrainLive(observer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Member != nil && event.Member.Member.Worker != nil && event.Member.Member.Worker.Activity != nil {
+			t.Error("service stream exposed activity")
+		}
+	}
+	snap, err := room.repo.CaptureLive(room.ctx, observer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range snap.Members {
+		if member.Member.Worker != nil && member.Member.Worker.Activity != nil {
+			t.Error("service snapshot exposed activity")
+		}
+	}
+	if err := room.repo.PutWorkerReport(room.ctx, actor, host, id, validWorkerReport()); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.PutWorkerActivity(room.ctx, actor, host, id, &text); err != nil {
+		t.Fatal(err)
+	}
+	member, err := room.repo.GetMember(room.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if member.Worker.Activity != nil {
+		t.Error("idle write retained activity")
+	}
+}
+
+func TestWorkerviewCursorErrorCode(t *testing.T) {
+	room := newRoomFixture(t)
+	host, actor, id := workerviewWorker(t, room)
+	pending, err := workerviewBegin(t, room, room.actor, id, ConversationQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.PollConversationReads(room.ctx, actor, host); err != nil {
+		t.Fatal(err)
+	}
+	var answer ConversationAnswer
+	if err := json.Unmarshal([]byte(`{"error":{"code":"input_invalid","text":"host text must not escape"}}`), &answer); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.repo.AnswerConversationRead(room.ctx, actor, host, pending.read.ReadID, answer); err != nil {
+		t.Fatal(err)
+	}
+	requireWorkerError(t, pending.err, "input_invalid")
+	var problem *WorkerError
+	if !errors.As(pending.err, &problem) || problem.Status != 400 || problem.Message != "cursor is invalid" {
+		t.Fatalf("cursor refusal: %+v", pending.err)
+	}
+}
+
+func TestWorkerviewAgentProjection(t *testing.T) {
+	room := newRoomFixture(t)
+	host, actor, id := workerviewWorker(t, room)
+	agent := mustAttachAgent(t, room, "view-observer")
+	observer, _, err := room.repo.RegisterLive(room.ctx, agent.Issued.Handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.repo.UnregisterLive(observer)
+	text := "Writing"
+	if err := room.repo.PutWorkerActivity(room.ctx, actor, host, id, &text); err != nil {
+		t.Fatal(err)
+	}
+	events, err := room.repo.DrainLive(observer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if event.Member != nil && event.Member.Member.Worker != nil && event.Member.Member.Worker.Activity != nil {
+			t.Fatal("agent stream exposed activity")
+		}
+	}
+	snap, err := room.repo.CaptureLive(room.ctx, observer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range snap.Members {
+		if member.Member.Worker != nil && member.Member.Worker.Activity != nil {
+			t.Fatal("agent snapshot exposed activity")
+		}
+	}
+}
+
+func TestWorkerviewRelayEmptyDirections(t *testing.T) {
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: (&fakeLiveScheduler{}).AfterFunc}})
+	host, actor, id := workerviewWorker(t, room)
+	queries := []ConversationQuery{{}, {BeforeSet: true}, {AfterSet: true}}
+	ids := map[string]bool{}
+	for _, query := range queries {
+		pending, err := workerviewBegin(t, room, room.actor, id, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ids[pending.read.ReadID] {
+			t.Fatal("different directions joined")
+		}
+		ids[pending.read.ReadID] = true
+		joined, err := workerviewBegin(t, room, room.actor, id, query)
+		if err != nil || joined != pending {
+			t.Fatal("identical direction did not join")
+		}
+	}
+	reads, err := room.repo.PollConversationReads(room.ctx, actor, host)
+	if err != nil || len(reads) != 3 {
+		t.Fatalf("reads: %+v %v", reads, err)
+	}
+	shapes := map[string]bool{}
+	for _, read := range reads {
+		encoded, err := json.Marshal(read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var object map[string]any
+		if err := json.Unmarshal(encoded, &object); err != nil {
+			t.Fatal(err)
+		}
+		shape := "newest"
+		if _, ok := object["before"]; ok {
+			shape = "before"
+		}
+		if _, ok := object["after"]; ok {
+			shape = "after"
+		}
+		if shapes[shape] {
+			t.Fatalf("lost empty direction: %s", encoded)
+		}
+		shapes[shape] = true
+	}
 }
