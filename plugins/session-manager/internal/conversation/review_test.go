@@ -105,29 +105,34 @@ func TestReviewPageJSONAndKeptLineBudgets(t *testing.T) {
 					t.Fatalf("items=%d json=%d", len(p.Items), len(raw))
 				}
 			})
-			t.Run("kept", func(t *testing.T) {
-				path := filepath.Join(t.TempDir(), "history.jsonl")
-				f, _ := os.Create(path)
-				for i := 0; i < 10; i++ {
-					raw := fmt.Sprintf(`{"type":"user.message","id":"%d","data":{"content":"small"},"padding":"`, i)
-					f.WriteString(raw + strings.Repeat("x", (1<<20)-len(raw)-3) + "\"}\n")
-				}
-				f.Close()
-				q := adapter.HistoryQuery{}
-				if direction == "after" {
-					q.After = cursor("s", 0)
-				}
-				var stats ReadStats
-				p, e := ReadJSONL(WithReadStats(context.Background(), &stats), path, "copilot", "s", q)
-				if e != nil {
-					t.Fatal(e)
-				}
-				// At the line budget, stop without materializing a ninth line.
-				// Two cache blocks allow final-newline and line-start lookahead.
-				if len(p.Items) != 8 || stats.LineBytesKept > 8*1024*1024 || stats.BytesRead > 8*1024*1024+64*1024 {
-					t.Fatalf("items=%d stats=%+v", len(p.Items), stats)
-				}
-			})
+			for _, lineBytes := range []int{1 << 20, 3 << 19} {
+				t.Run(fmt.Sprintf("kept-%d", lineBytes), func(t *testing.T) {
+					path := filepath.Join(t.TempDir(), "history.jsonl")
+					f, _ := os.Create(path)
+					for i := 0; i < 10; i++ {
+						raw := fmt.Sprintf(`{"type":"user.message","id":"%d","data":{"content":"small"},"padding":"`, i)
+						f.WriteString(raw + strings.Repeat("x", lineBytes-len(raw)-3) + "\"}\n")
+					}
+					f.Close()
+					q := adapter.HistoryQuery{}
+					if direction == "after" {
+						q.After = cursor("s", 0)
+					}
+					var stats ReadStats
+					p, e := ReadJSONL(WithReadStats(context.Background(), &stats), path, "copilot", "s", q)
+					if e != nil {
+						t.Fatal(e)
+					}
+					// 1.5 MiB lines must stop before the sixth would cross 8 MiB.
+					if len(p.Items) != (8*1024*1024)/lineBytes || stats.LineBytesKept > 8*1024*1024 {
+						t.Fatalf("items=%d stats=%+v", len(p.Items), stats)
+					}
+					// With exact 1 MiB lines, the immediate stop avoids reading a ninth.
+					if lineBytes == 1<<20 && stats.BytesRead > 8*1024*1024+64*1024 {
+						t.Fatalf("unnecessary line read: %+v", stats)
+					}
+				})
+			}
 		})
 	}
 }
