@@ -16,13 +16,13 @@ beforeAll(()=>{
 });
 let cleanup=()=>{};
 afterEach(()=>{cleanup();cleanup=()=>{};vi.restoreAllMocks();vi.useRealTimers();});
-async function mount(withAvatar=false){
+async function mount(withAvatar=false,onMessage=()=>{}){
  const controller=new RoomController({fetchJSON:async(path:string)=>path==='/api/v1/hosts'?{hosts:[host]}:{items:[],has_more:false},cancelLater:()=>{}} as unknown as RoomTransport);
  const room={...controller.current(),snapshot:{caller:{role:'operator',member_id:'human'},members:[member]} as RoomSnapshot};
  vi.spyOn(controller,'current').mockReturnValue(room);
  await controller.workers.refreshHosts();
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
- function Row(){const rowRef=useRef<HTMLLIElement>(null);return <li ref={rowRef} className="person">{withAvatar?<MemberAvatar member={member} controller={controller}/>:<button className="member-avatar-button">Avatar</button>}<span className="row-text">Ada</span><MemberMenu member={member} controller={controller} room={room} rowRef={rowRef} onMessage={()=>{}} onRemove={()=>{}}/></li>;}
+ function Row(){const rowRef=useRef<HTMLLIElement>(null);return <li ref={rowRef} className="person">{withAvatar?<MemberAvatar member={member} controller={controller}/>:<button className="member-avatar-button">Avatar</button>}<span className="row-text">Ada</span><MemberMenu member={member} controller={controller} room={room} rowRef={rowRef} onMessage={onMessage} onRemove={()=>{}}/></li>;}
  cleanup=()=>{act(()=>root.unmount());element.remove();controller.stop();};
  await act(async()=>root.render(<Row/>));
  return {element,avatar:element.querySelector<HTMLButtonElement>('.member-avatar-button')!,trigger:element.querySelector<HTMLButtonElement>('.member-actions button')!};
@@ -76,4 +76,20 @@ it('WU-7 a card dialog returns focus without reopening card, and next keyboard f
  expect(document.activeElement).toBe(avatar);expect(avatar.getAttribute('aria-expanded')).toBe('false');
  await act(async()=>avatar.blur());await act(async()=>avatar.focus());
  expect(avatar.getAttribute('aria-expanded')).toBe('true');
+});
+
+it.each(['trigger','context'])('WU-9 Message selection from %s preserves action-owned composer focus',async opening=>{
+ const composer=document.createElement('textarea');composer.setAttribute('aria-label','Message');document.body.append(composer);
+ try{
+  const {avatar,trigger}=await mount(false,()=>composer.focus());
+  await act(async()=>{
+   if(opening==='trigger')trigger.click();
+   else{avatar.focus();avatar.dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}));}
+  });
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,40));});
+  const message=[...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item=>item.textContent==='Message Ada')!;
+  await act(async()=>{message.focus();message.click();});
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,40));});
+  expect(document.activeElement).toBe(composer);
+ }finally{composer.remove();}
 });
