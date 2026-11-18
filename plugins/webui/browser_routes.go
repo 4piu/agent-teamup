@@ -1,0 +1,76 @@
+package webui
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+)
+
+//go:embed browser-route-allowlist.json
+var browserRouteAllowlistJSON []byte
+
+var browserRoutes = parseBrowserRouteAllowlist(browserRouteAllowlistJSON)
+
+type browserRoute struct {
+	method   string
+	segments []string
+}
+
+// Parse once at package initialization. A malformed rule must fail the build's
+// unit tests rather than silently granting or denying browser access.
+func parseBrowserRouteAllowlist(data []byte) []browserRoute {
+	refuse := func(reason string, args ...any) {
+		panic("browser-route-allowlist.json: " + fmt.Sprintf(reason, args...))
+	}
+	var file struct {
+		Comment string     `json:"comment"`
+		Allowed [][]string `json:"allowed"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		refuse("invalid JSON: %v", err)
+	}
+	if len(file.Allowed) == 0 {
+		refuse("allowed is empty")
+	}
+	routes := make([]browserRoute, 0, len(file.Allowed))
+	seen := make(map[[2]string]bool, len(file.Allowed))
+	for i, entry := range file.Allowed {
+		if len(entry) != 2 {
+			refuse("entry %d %q: expected [method, pattern]", i+1, entry)
+		}
+		method, pattern := entry[0], entry[1]
+		switch method {
+		case http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		default:
+			refuse("entry %d %q: invalid method", i+1, entry)
+		}
+		if !strings.HasPrefix(pattern, "/v1/") {
+			refuse("entry %d %q: pattern must start /v1/", i+1, entry)
+		}
+		segments := strings.Split(strings.TrimPrefix(pattern, "/v1/"), "/")
+		for _, segment := range segments {
+			if segment == "{}" {
+				continue
+			}
+			if strings.HasPrefix(segment, "{}:") {
+				verb := strings.TrimPrefix(segment, "{}:")
+				if verb != "" && !strings.ContainsAny(verb, "{}:") {
+					continue
+				}
+				refuse("entry %d %q: invalid action segment %q", i+1, entry, segment)
+			}
+			if segment == "" || segment == "." || segment == ".." || strings.ContainsAny(segment, "{}") {
+				refuse("entry %d %q: invalid literal segment %q", i+1, entry, segment)
+			}
+		}
+		key := [2]string{method, pattern}
+		if seen[key] {
+			refuse("entry %d %q: duplicate method and pattern", i+1, entry)
+		}
+		seen[key] = true
+		routes = append(routes, browserRoute{method: method, segments: segments})
+	}
+	return routes
+}

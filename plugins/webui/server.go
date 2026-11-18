@@ -27,6 +27,8 @@ import (
 // every third of this minimum, which keeps the room awake under any setting.
 const minimumIdleTimeout = 10 * time.Second
 
+const browserEventStreamRoute = "/v1/events"
+
 const (
 	browserCookieNamePrefix = "teamup_webui_"
 	randomTokenBytes        = 32
@@ -986,123 +988,33 @@ func passiveBrowserWrite(method, route string) bool {
 		strings.Count(route, "/") == 4
 }
 
-// messageReactionsRoute is /v1/messages/{message_id}/reactions, which the
-// browser reads (GET), adds to (POST) and removes from (DELETE with a JSON
-// body).
-func messageReactionsRoute(segments []string) bool {
-	return len(segments) == 3 && segments[0] == "messages" && segments[1] != "" && segments[2] == "reactions"
-}
-
-// questionBatchActionRoute is /v1/messages/{message_id}/question-batch:submit
-// or :withdraw, which the browser posts to answer or withdraw a Q&A batch.
-func questionBatchActionRoute(segments []string) bool {
-	return len(segments) == 3 && segments[0] == "messages" && segments[1] != "" &&
-		(segments[2] == "question-batch:submit" || segments[2] == "question-batch:withdraw")
-}
-
 func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 	if rawPath != "" || !strings.HasPrefix(route, "/v1/") || path.Clean(route) != route || strings.Contains(route, "//") {
 		return false, false
 	}
 	segments := strings.Split(strings.TrimPrefix(route, "/v1/"), "/")
-	if method == http.MethodPut && route == "/v1/session/human-status" {
-		return false, true
-	}
-	if len(segments) == 0 {
-		return false, false
-	}
-	if method == http.MethodGet {
-		switch segments[0] {
-		case "config":
-			return false, len(segments) == 1
-		case "diagnostics":
-			return false, len(segments) == 2 && segments[1] == "storage"
-		case "project":
-			return false, len(segments) == 1
-		// Decision: exact room-policy GET/PUT only, through existing browser checks.
-		// Serves: human policy editing; evidence: public revisioned room endpoint.
-		// Alternative: expose room/* (unneeded authority); cost: two allowlist entries.
-		case "room":
-			return false, len(segments) == 2 && segments[1] == "instructions"
-		case "snapshot":
-			return false, len(segments) == 1
-		case "events":
-			return len(segments) == 1, len(segments) == 1
-		case "members":
-			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "inbox" || segments[2] == "unread" || segments[2] == "dismissal" || segments[2] == "question-batches"))
-		case "hosts":
-			return false, len(segments) == 1
-		case "workers":
-			// WORKERVIEW: read-only; the upstream client has no response timeout,
-			// so the room's 10 s relay deadline can reach the browser (>= 12 s).
-			if len(segments) == 3 && segments[1] != "" && segments[2] == "conversation" {
-				return false, true
+	for _, rule := range browserRoutes {
+		if rule.method != method || len(rule.segments) != len(segments) {
+			continue
+		}
+		matched := true
+		for i, pattern := range rule.segments {
+			got := segments[i]
+			switch {
+			case pattern == "{}":
+				matched = got != ""
+			case strings.HasPrefix(pattern, "{}:"):
+				name, verb, found := strings.Cut(got, ":")
+				matched = found && name != "" && verb == strings.TrimPrefix(pattern, "{}:")
+			default:
+				matched = got == pattern
 			}
-			if len(segments) == 2 && segments[1] == "open-commands" {
-				return false, true
+			if !matched {
+				break
 			}
-			return false, (len(segments) == 3 || len(segments) == 4) && segments[1] != "" && segments[2] == "commands" && (len(segments) == 3 || segments[3] != "")
-		case "channels":
-			return false, len(segments) == 1 || len(segments) == 2 ||
-				(len(segments) == 3 && (segments[2] == "cohort" || segments[2] == "instructions"))
-		case "messages":
-			return false, len(segments) == 1 || len(segments) == 2 || messageReactionsRoute(segments)
-		case "plugin-releases":
-			return false, len(segments) == 1
-		case "plugins", "attachments":
-			return false, len(segments) == 1 || len(segments) == 2
 		}
-	}
-	if method == http.MethodDelete {
-		return false, len(segments) == 2 && (segments[0] == "attachments" || segments[0] == "plugin-packages") && segments[1] != "" || messageReactionsRoute(segments)
-	}
-	if method == http.MethodPatch {
-		return false, len(segments) == 2 && (segments[0] == "members" || segments[0] == "channels")
-	}
-	if method == http.MethodPut {
-		return false, (len(segments) == 2 && segments[0] == "room" && segments[1] == "instructions") ||
-			(len(segments) == 2 && segments[0] == "config" && segments[1] == "settings") ||
-			// Only the session manager's section: the agents-after-restart setting (PAGEPOLISH S-4).
-			(len(segments) == 3 && segments[0] == "config" && segments[1] == "plugins" && segments[2] == "teamup.session-manager") ||
-			(len(segments) == 3 && segments[0] == "members" && segments[2] == "profile") ||
-			(len(segments) == 3 && segments[0] == "channels" && (segments[2] == "cohort" || segments[2] == "instructions")) ||
-			(len(segments) == 3 && segments[0] == "plugins" && segments[2] == "enablement")
-	}
-	if method == http.MethodPost {
-		if route == "/v1/config:reload" || route == "/v1/plugin-releases:install" || route == "/v1/plugin-packages" {
-			return false, true
-		}
-		if len(segments) == 1 && (segments[0] == "channels" || segments[0] == "messages" || segments[0] == "session:use" || segments[0] == "workers") {
-			return false, true
-		}
-		if len(segments) == 3 && segments[0] == "workers" && segments[2] == "commands" {
-			return false, true
-		}
-		if len(segments) == 3 && segments[0] == "hosts" && segments[1] != "" && segments[2] == "candidates:refresh" {
-			return false, true
-		}
-		if messageReactionsRoute(segments) || questionBatchActionRoute(segments) {
-			return false, true
-		}
-		if len(segments) == 3 && segments[0] == "members" && (segments[2] == "inbox:seen" || segments[2] == "inbox:seen-through") {
-			return false, true
-		}
-		if len(segments) == 2 {
-			resource, action, found := strings.Cut(segments[1], ":")
-			if !found || resource == "" {
-				return false, false
-			}
-			switch segments[0] {
-			case "plugin-packages":
-				return false, action == "install"
-			case "members":
-				return false, action == "dismiss" || action == "detach-current-session"
-			case "channels":
-				return false, action == "archive" || action == "delete"
-			case "plugins":
-				return false, action == "disable" || action == "run" || action == "remove" || action == "stop" || action == "restart"
-			}
+		if matched {
+			return method == http.MethodGet && route == browserEventStreamRoute, true
 		}
 	}
 	return false, false
