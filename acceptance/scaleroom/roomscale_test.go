@@ -384,13 +384,17 @@ func rsBuildTemplate(t *testing.T, dir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	insQB, err := tx.Prepare(`INSERT INTO question_batches(message_id,answerer_member_id,state,questions_json,answers_json,created_sequence,closed_sequence,closed_by_member_id,closed_at_us,reply_status,reply_message_id) VALUES(?,?, 'answered','[]','[]',?,?,?,?, 'asker_unavailable', NULL)`)
+	insQB, err := tx.Prepare(`INSERT INTO question_batches(message_id,answerer_member_id,state,questions_json,answers_json,created_sequence,closed_sequence,closed_by_member_id,closed_at_us,reply_status,reply_message_id) VALUES(?,?, 'answered','[]','[]',?,?,?,?, 'sent', ?)`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for k := 0; k < rsAnswers; k++ {
 		i := rsBig + k*17 + 1 // message index in the small channels
-		if _, err := insQB.Exec("msg_"+hex26(int64(i+1)), person, msgSeqOf(i), msgSeqOf(i)+3, person, startUS+int64(i)*spanUS/int64(n)+5_000_000); err != nil {
+		reply := i + 1
+		if chanOf(reply) != chanOf(i) {
+			reply = i - 1
+		}
+		if _, err := insQB.Exec("msg_"+hex26(int64(i+1)), person, msgSeqOf(i), msgSeqOf(i)+3, person, startUS+int64(i)*spanUS/int64(n)+5_000_000, "msg_"+hex26(int64(reply+1))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -440,6 +444,7 @@ func rsBuildTemplate(t *testing.T, dir string) {
 		{"alphaterm elsewhere", count(`SELECT count(*) FROM messages WHERE channel_id<>? AND content_text LIKE '%alphaterm%'`, channels[0]), rsAlpha},
 		{"alphaterm in the big channel", count(`SELECT count(*) FROM messages WHERE channel_id=? AND content_text LIKE '%alphaterm%'`, channels[0]), 3},
 		{"answered batches", count(`SELECT count(*) FROM question_batches WHERE state='answered'`), rsAnswers},
+		{"answered batch replies in their batch's channel", count(`SELECT count(*) FROM question_batches q JOIN messages batch ON batch.message_id=q.message_id JOIN messages reply ON reply.message_id=q.reply_message_id WHERE q.state='answered' AND batch.channel_id=reply.channel_id`), rsAnswers},
 		{"open batches", count(`SELECT count(*) FROM question_batches WHERE state='open'`), 3},
 	}
 	for _, c := range checks {

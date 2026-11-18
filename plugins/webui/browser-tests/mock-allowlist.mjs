@@ -2,8 +2,8 @@ import {readFileSync} from "node:fs";
 import {dirname, join} from "node:path";
 import {fileURLToPath} from "node:url";
 
-// The routes the real proxy lets the browser reach, read from the checked-in file that a Go test keeps equal to the
-// proxy's own rule. A segment {} is one non-empty segment; {}:verb is a non-empty name, a colon and exactly that verb.
+// The routes the real proxy lets the browser reach, read from the checked-in file that is the proxy's rule. A segment
+// {} is one non-empty segment; {}:verb is a non-empty name, a colon and exactly that verb.
 const file = JSON.parse(readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), "browser-route-allowlist.json"), "utf8"));
 const allowed = file.allowed.map(([method, pattern]) => ({method, segments: pattern.replace(/^\/v1\//, "").split("/")}));
 

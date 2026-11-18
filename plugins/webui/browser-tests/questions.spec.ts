@@ -225,26 +225,21 @@ test("a refusal leaves the batch open with the draft kept and Submit available",
   expect((await ledger(request)).replies).toBe(0);
 });
 
-test("a dismissed asker gets the answers saved with an explicit no-reply outcome", async ({page, request}) => {
+test("removing the asker withdraws their open questions", async ({page, request}) => {
   await seed(request, [asked("msg_q1")]);
-  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
-  // The page prefers the live member list, so both lists say the asker is gone.
-  const dismiss = (member: {id: string}) => member.id === "human_peer" ? {...member, membership: "dismissed", dismissed_at: "2026-09-21T12:00:00Z"} : member;
-  snapshot.members = snapshot.members.map(dismiss);
-  snapshot.live.members = snapshot.live.members.map(dismiss);
-  await request.post(`${mock}/test/snapshot`, {data: snapshot});
   await load(page);
   await openQuestions(page);
   await page.locator(".question-row .ui-list-primary").click();
   const detail = inline(page);
-  await expect(page.locator(".question-inactive")).toContainText("no longer active");
   await detail.getByRole("radio", {name: /off/}).check();
   await detail.getByRole("checkbox", {name: "Linux"}).first().check();
   await detail.getByRole("textbox", {name: "Answer to question 3"}).fill("done");
-  await detail.getByRole("button", {name: "Submit answers", exact: true}).click();
-  await expect(detail).toContainText("Answers saved; asker is no longer active.");
-  await expect(detail.getByRole("button", {name: "Open the reply"})).toHaveCount(0);
-  expect((await ledger(request)).replies).toBe(0);
+  await expect.poll(async () => (await stored(page)).filter((key) => key.startsWith("qa-draft:")).length).toBe(1);
+  await request.post(`${mock}/test/qa-remove-asker`, {data: {message_id: "msg_q1"}});
+  await expect(detail).toContainText("Withdrawn by Remote Boss.");
+  await expect(page.locator(".question-inactive")).toContainText("no longer active");
+  await expect(detail.getByRole("button", {name: "Submit answers", exact: true})).toHaveCount(0);
+  await expect.poll(async () => (await stored(page)).filter((key) => key.startsWith("qa-draft:")).length).toBe(0);
 });
 
 test("the queue pages oldest first from the server, with the exact count and no history scan", async ({page, request}) => {

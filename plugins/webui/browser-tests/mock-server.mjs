@@ -562,6 +562,26 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     }
     return json(response, {ok: true});
   }
+  if (url.pathname === "/test/qa-remove-asker" && request.method === "POST") {
+    // QCLOSE in the room dismisses the asker and withdraws their open batch in
+    // one transaction. Keep both member projections and the batch on one sequence.
+    const {message_id} = await body(request);
+    const message = history.find((item) => item.id === message_id);
+    if (!message?.question_batch) return json(response, {error: "unknown message"}, 404);
+    const askerID = message.sender_member_id;
+    const asker = snapshot.live.members.find((member) => member.id === askerID);
+    if (!asker) return json(response, {error: "unknown asker"}, 404);
+    const sequence = snapshot.through_sequence + 1;
+    const dismiss = (member) => member.id === askerID ? {...member, membership: "dismissed", presence: "offline", dismissed_at: now, revision: member.revision + 1, updated_at: now} : member;
+    const dismissed = dismiss(asker);
+    snapshot = {...snapshot, through_sequence: sequence, members: snapshot.members.map(dismiss), live: {...snapshot.live, members: snapshot.live.members.map(dismiss)}};
+    message.question_batch = {...message.question_batch, state: "withdrawn", answers: null, sequence, closed_by_member_id: askerID, closed_at: now, reply_status: null, reply_message_id: null};
+    for (const stream of roomStreams) {
+      stream.write(`event: live.member\ndata: ${JSON.stringify(dismissed)}\n\n`);
+      stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence, event_type: "message.question_batch.updated", resource_type: "message", resource_id: message_id})}\n\n`);
+    }
+    return json(response, {ok: true, sequence});
+  }
   if (url.pathname === "/test/qa-script" && request.method === "POST") { for (const release of qaHeld.splice(0)) release(); qaScript = await body(request); qaLedger = []; qaOperations = new Map(); return json(response, {ok: true}); }
   if (url.pathname === "/test/qa-release" && request.method === "POST") { const release = qaHeld.shift(); release?.(); return json(response, {released: Boolean(release)}); }
   if (url.pathname === "/test/qa-held") return json(response, {held: qaHeld.length});
@@ -842,23 +862,18 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
       const sent = JSON.parse(text);
       const answers = message.question_batch.questions.map((question) => { const given = sent.answers.find((item) => item.question_id === question.id);
         return {question_id: question.id, choice_ids: question.choices.filter((choice) => given.choice_ids.includes(choice.id)).map((choice) => choice.id), text: given.text.trim() ? given.text : ""}; });
-      const asker = snapshot.members.find((member) => member.id === message.sender_member_id);
-      const unavailable = asker?.membership === "dismissed";
-      let replyID = null;
-      if (!unavailable) {
-        replyID = `msg_qa_reply_${history.length + 1}`;
-        snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
-        const lines = message.question_batch.questions.map((question, index) => { const answer = answers[index];
-          const labels = question.choices.filter((choice) => answer.choice_ids.includes(choice.id)).map((choice) => choice.label).join(", ");
-          return `${index + 1}. ${question.prompt}\n${labels ? `   Choice: ${labels}\n` : ""}${answer.text ? `   Answer:\n${answer.text}\n` : ""}`; });
-        history.push({id: replyID, accepted_sequence: snapshot.through_sequence, sender_member_id: "human_self", channel_id: message.channel_id, recipient_member_ids: [message.sender_member_id],
-          content: {format: "text/markdown", text: `Answers to your questions:\n\n${lines.join("\n")}`}, priority: "normal", reply_to_message_id: messageID, created_at: now,
-          read_state: [{member_id: message.sender_member_id, seen_at: null, reply_state: null, replied_at: null}], attachments: [], question_batch: null});
-        for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: replyID})}\n\n`);
-        entry.reply_created = true;
-      }
-      const sequence = close("answered", {answers, reply_status: unavailable ? "asker_unavailable" : "sent", reply_message_id: replyID});
-      result = {message_id: messageID, state: "answered", sequence, reply_status: unavailable ? "asker_unavailable" : "sent", reply_message_id: replyID};
+      const replyID = `msg_qa_reply_${history.length + 1}`;
+      snapshot = {...snapshot, through_sequence: snapshot.through_sequence + 1};
+      const lines = message.question_batch.questions.map((question, index) => { const answer = answers[index];
+        const labels = question.choices.filter((choice) => answer.choice_ids.includes(choice.id)).map((choice) => choice.label).join(", ");
+        return `${index + 1}. ${question.prompt}\n${labels ? `   Choice: ${labels}\n` : ""}${answer.text ? `   Answer:\n${answer.text}\n` : ""}`; });
+      history.push({id: replyID, accepted_sequence: snapshot.through_sequence, sender_member_id: "human_self", channel_id: message.channel_id, recipient_member_ids: [message.sender_member_id],
+        content: {format: "text/markdown", text: `Answers to your questions:\n\n${lines.join("\n")}`}, priority: "normal", reply_to_message_id: messageID, created_at: now,
+        read_state: [{member_id: message.sender_member_id, seen_at: null, reply_state: null, replied_at: null}], attachments: [], question_batch: null});
+      for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: replyID})}\n\n`);
+      entry.reply_created = true;
+      const sequence = close("answered", {answers, reply_status: "sent", reply_message_id: replyID});
+      result = {message_id: messageID, state: "answered", sequence, reply_status: "sent", reply_message_id: replyID};
     }
     if (key) qaOperations.set(key, {digest: text, result});
     entry.outcome = "committed";
