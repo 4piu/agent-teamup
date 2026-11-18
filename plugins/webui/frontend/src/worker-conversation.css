@@ -12,7 +12,7 @@
 .worker-conversation-note{font-size:var(--text-sm);color:var(--muted-foreground);margin:var(--space-2) 0}
 .worker-conversation-tool{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-sm)}
 .worker-conversation-summary{flex:1;min-width:0;overflow-wrap:anywhere}
-.worker-conversation-icon{flex:none}.worker-conversation-icon.running{display:inline-block;animation:worker-conversation-spin 1s linear infinite}
+.worker-conversation-icon{flex:none}.worker-conversation-icon.running{display:inline-block;animation:worker-conversation-spin var(--duration-spin) linear infinite}
 .worker-conversation-details{padding:var(--space-2) 0;font-size:var(--text-sm)}
 .worker-conversation-details pre{margin:var(--space-2) 0;padding:var(--space-2);background:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono)}
 .worker-conversation-jump.ui-button{position:absolute;bottom:var(--space-3);left:50%;transform:translateX(-50%);box-shadow:var(--shadow-md);white-space:nowrap}
