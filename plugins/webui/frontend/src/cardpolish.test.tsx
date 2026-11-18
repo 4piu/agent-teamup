@@ -133,3 +133,32 @@ describe('CARDPOLISH U-3',()=>{
   expect(document.querySelector('.usage-popover')).toBeNull();expect(document.activeElement).toBe(button);
  });
 });
+
+it('REVIEW CP-6 late role completion must preserve a newer details draft',async()=>{
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+ HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ HTMLDialogElement.prototype.close=function(){this.open=false;};
+ const {controller,room}=controllerFor(worker);
+ vi.spyOn(controller.workers,'refreshHosts').mockResolvedValue(undefined);
+ let complete!:(member:Member)=>void;
+ const profile=vi.spyOn(controller,'updateMemberProfile').mockImplementation(()=>new Promise<Member>(resolve=>{complete=resolve;}));
+ const host=document.createElement('div'),root=createRoot(host);document.body.append(host);
+ cleanup=()=>{act(()=>root.unmount());host.remove();controller.stop();};
+ await act(async()=>root.render(<MemberMenu member={worker} controller={controller} room={room} channelName="work" onMessage={()=>{}} onRemove={()=>{}}/>));
+ const menu=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b=>b.textContent===name)!;
+ const dialogButton=(name:string)=>[...document.querySelectorAll<HTMLButtonElement>('dialog button')].find(b=>b.textContent===name)!;
+ await act(async()=>menu('Make a coordinator').click());
+ expect(document.querySelector('dialog h2')?.textContent).toContain('Make Ada a coordinator?');
+ await act(async()=>dialogButton('Make coordinator').click());
+ expect(profile).toHaveBeenCalledOnce();
+ await act(async()=>dialogButton('Cancel').click());
+ expect(document.querySelector('dialog')).toBeNull();
+ await act(async()=>menu('Edit details').click());
+ const name=document.querySelector<HTMLInputElement>('dialog input')!;
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(name,'Unsaved Ada draft');name.dispatchEvent(new Event('input',{bubbles:true}));});
+ expect(document.querySelector('dialog h2')?.textContent).toBe('Edit Ada');
+ expect(name.value).toBe('Unsaved Ada draft');
+ await act(async()=>complete({...worker,profile:'coordinator',revision:2}));
+ expect(document.querySelector('dialog h2')?.textContent).toBe('Edit Ada');
+ expect(document.querySelector<HTMLInputElement>('dialog input')?.value).toBe('Unsaved Ada draft');
+});
