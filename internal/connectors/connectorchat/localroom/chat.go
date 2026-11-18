@@ -210,7 +210,7 @@ func (room *Room) sendWithAttachments(ctx context.Context, message []byte, key s
 		return nil, err
 	}
 	var response map[string]any
-	_, err = room.attemptOnSession(ctx, func(client *http.Client, handle string) error {
+	_, err = room.attemptOnSession(ctx, http.MethodPost, "/v1/messages", func(client *http.Client, handle string) error {
 		attemptCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		reader, writer := io.Pipe()

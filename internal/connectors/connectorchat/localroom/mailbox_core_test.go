@@ -32,9 +32,19 @@ func mailboxCoreClient(t *testing.T) (*Room, *chat.Repository, *atomic.Bool) {
 // one more agent conversation on the same core.
 func mailboxCoreRooms(t *testing.T) (*Room, *chat.Repository, *atomic.Bool, func(subject string) *Room) {
 	t.Helper()
+	return mailboxCoreRoomsObserved(t, nil)
+}
+
+func mailboxCoreRoomsObserved(t *testing.T, observe func(*http.Request)) (*Room, *chat.Repository, *atomic.Bool, func(string) *Room) {
+	t.Helper()
 	ctx := context.Background()
 	mux := http.NewServeMux()
-	endpoint := roomtest.NewServer(t, mux)
+	endpoint := roomtest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if observe != nil {
+			observe(r)
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	store, err := storage.Open(endpoint.ProjectID, filepath.Join(t.TempDir(), "state", "room.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +75,7 @@ func mailboxCoreRooms(t *testing.T) (*Room, *chat.Repository, *atomic.Bool, func
 		t.Helper()
 		options := testOptions()
 		options.Subject = subject
+		options.HeartbeatInterval = maximumHeartbeat
 		options.ProjectRoot, options.ExpectedRoomID = endpoint.ProjectRoot, endpoint.ProjectID
 		// The test-owned endpoint is already running; discovery must only
 		// Probe, not look for or launch an installed project executable.

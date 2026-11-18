@@ -39,7 +39,7 @@ func TestConnectionRetiresBeforeBootstrapAnswer(t *testing.T) {
 		return nil, errors.New("offline")
 	})
 	done := make(chan error, 1)
-	go func() { done <- room.establish(context.Background(), 1) }()
+	go func() { done <- room.establish(context.Background(), 1, "") }()
 	<-started
 	oldCurrent := room.IsCurrentSession(1)
 	oldErr := room.observeEvent(context.Background(), session{generation: 1}, serverEvent{kind: "connection.closed", data: `{"reason":"replaced"}`})
@@ -106,7 +106,7 @@ func TestConnectionRequestTriggerMatrix(t *testing.T) {
 	}{
 		{"success", nil, false}, {"401", &apiError{status: 401}, true},
 		{"unknown", &apiError{status: 409, code: "session_unknown"}, true},
-		{"stopping", &apiError{status: 503, code: "server_stopping"}, true},
+		{"stopping", &apiError{status: 503, code: "server_stopping"}, false},
 		{"seen503", &apiError{status: 503, code: "unavailable"}, false},
 		{"fetch500", &apiError{status: 500}, false},
 		{"other4xx", &apiError{status: 429}, false},
@@ -303,8 +303,8 @@ func TestConnectionActorCoalescesAndDiscardsRetiredFrames(t *testing.T) {
 	go func() { defer room.group.Done(); room.connectionLoop(ctx) }()
 	<-issued
 	old := session{generation: 1}
-	room.signalConnection(1)
-	room.signalConnection(room.SessionGeneration())
+	room.signalConnection(1, "the event stream ended")
+	room.signalConnection(room.SessionGeneration(), "the event stream ended")
 	if err := room.observeEvent(ctx, old, serverEvent{kind: "connection.closed", data: `{"reason":"replaced"}`}); err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestConnectionIssuedSessionSurvivesStatusAndSnapshotRetry(t *testing.T) {
 			})}
 			room := testRoom(client)
 			room.connectSession = func(context.Context, Options) (*http.Client, error) { return client, nil }
-			if err := room.establish(context.Background(), 1); err != nil {
+			if err := room.establish(context.Background(), 1, ""); err != nil {
 				t.Fatal(err)
 			}
 			if attaches != 1 || steps != 2 || deletes != 0 || room.SessionGeneration() != 2 {
@@ -400,7 +400,7 @@ func TestConnectionEveryFailedAttemptAdvancesGeneration(t *testing.T) {
 	room := testRoom(&http.Client{})
 	room.connectSession = func(context.Context, Options) (*http.Client, error) { return nil, errors.New("offline") }
 	for generation := uint64(1); generation < 4; generation++ {
-		if err := room.establish(context.Background(), generation); err == nil {
+		if err := room.establish(context.Background(), generation, ""); err == nil {
 			t.Fatal("offline attach succeeded")
 		}
 		if room.SessionGeneration() != generation+1 || room.IsCurrentSession(generation) {

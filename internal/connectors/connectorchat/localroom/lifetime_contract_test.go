@@ -130,7 +130,7 @@ func TestConnectionActorRecoveryRetiresBeforeBootstrapAndDoesNotReplay(t *testin
 		name   string
 		status int
 		code   string
-	}{{"unknown_session", 401, "session_unknown"}, {"server_stopping", 503, "server_stopping"}} {
+	}{{"unauthorized", 401, "unauthorized"}, {"unknown_session", 409, "session_unknown"}} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newActorLifetimeFixture(t)
 			f.callStatus, f.callCode = test.status, test.code

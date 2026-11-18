@@ -227,5 +227,10 @@ func reconnectable(err error) bool {
 		return false
 	}
 	var failure *apiError
-	return errors.As(err, &failure) && (failure.status == http.StatusUnauthorized || failure.code == "session_unknown" || failure.status == http.StatusServiceUnavailable && failure.code == "server_stopping")
+	return errors.As(err, &failure) && (failure.status == http.StatusUnauthorized || failure.code == "session_unknown")
+}
+
+func serverStopping(err error) bool {
+	var failure *apiError
+	return errors.As(err, &failure) && failure.status == http.StatusServiceUnavailable && failure.code == "server_stopping"
 }

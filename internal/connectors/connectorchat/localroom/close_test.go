@@ -50,7 +50,7 @@ func TestClosedRoomNeverReattaches(t *testing.T) {
 	if !errors.Is(err, errClosed) {
 		t.Fatalf("send after close = %v, want errClosed", err)
 	}
-	if err := room.establish(context.Background(), room.currentSession().generation); !errors.Is(err, errClosed) {
+	if err := room.establish(context.Background(), room.currentSession().generation, ""); !errors.Is(err, errClosed) {
 		t.Fatalf("establish after close = %v, want errClosed without bootstrap", err)
 	}
 	if reconnectable(errClosed) {

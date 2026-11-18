@@ -238,7 +238,7 @@ func TestSessionReplacementMovesTheSingleEventPump(t *testing.T) {
 	room := newDormantRoom(t, core)
 	waitDormant(t, "initial event stream", room.Connected)
 	initial := room.SessionGeneration()
-	room.signalConnection(initial)
+	room.signalConnection(initial, "the event stream ended")
 	waitDormant(t, "replacement event stream", func() bool {
 		core.mu.Lock()
 		streams := core.eventStreams
@@ -403,12 +403,13 @@ func TestRequestIntentHeaders(t *testing.T) {
 	}
 }
 
-// A passive request refused while the server drains goes dormant; it never
-// calls Ensure.
+// A passive request refused while the server drains retains its session; it
+// performs neither Probe nor Ensure until a reconnect trigger arrives.
 func TestPassiveDrainingRefusalNeverEnsures(t *testing.T) {
 	core := newFakeCore(t)
 	room := newDormantRoom(t, core)
-	_, ensuresAtStart, _, _ := core.counts()
+	probesAtStart, ensuresAtStart, sessionsAtStart, _ := core.counts()
+	generation := room.SessionGeneration()
 	room.mu.Lock()
 	room.session.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return responseWith(http.StatusServiceUnavailable, `{"error":{"code":"server_stopping","message":"stopping","details":{}}}`), nil
@@ -416,7 +417,12 @@ func TestPassiveDrainingRefusalNeverEnsures(t *testing.T) {
 	room.mu.Unlock()
 	core.setRunning(false)
 	_ = room.UpdateStatus(context.Background(), AgentStatus{Status: "unknown"})
-	waitDormant(t, "a probe", func() bool { probes, _, _, _ := core.counts(); return probes >= 2 })
+	if room.SessionGeneration() != generation || !room.Connected() || len(room.connectionSignal) != 0 {
+		t.Fatal("drain refusal retired the session")
+	}
+	if probes, _, sessions, _ := core.counts(); probes != probesAtStart || sessions != sessionsAtStart {
+		t.Fatalf("drain refusal discovered or bootstrapped: probes=%d sessions=%d", probes, sessions)
+	}
 	if _, ensures, _, _ := core.counts(); ensures != ensuresAtStart {
 		t.Fatal("a passive 503 led to Ensure")
 	}

@@ -407,14 +407,14 @@ func TestTerminalDecisionIsSerializedWithinEstablish(t *testing.T) {
 	useConnect(t, func(context.Context, Options) (*http.Client, error) { return bootstrap.client(), nil })
 	room := testRoom((&recordingClient{}).client())
 	generation := room.currentSession().generation
-	if err := room.establish(context.Background(), generation); !errors.Is(err, ErrNotEnrolled) || !errors.Is(err, errClosed) {
+	if err := room.establish(context.Background(), generation, ""); !errors.Is(err, ErrNotEnrolled) || !errors.Is(err, errClosed) {
 		t.Fatalf("first establish = %v", err)
 	}
 	// The fence is decided before establish returns.
 	if !room.isClosed() {
 		t.Fatal("terminal refusal was not decided atomically within establish")
 	}
-	if err := room.establish(context.Background(), generation); !errors.Is(err, errClosed) {
+	if err := room.establish(context.Background(), generation, ""); !errors.Is(err, errClosed) {
 		t.Fatalf("waiting establish = %v", err)
 	}
 	if n := bootstrap.count("POST /v1/sessions/agent "); n != 1 {

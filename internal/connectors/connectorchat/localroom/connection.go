@@ -22,7 +22,10 @@ const (
 	connectionStopped
 )
 
-type connectionSignal struct{ generation uint64 }
+type connectionSignal struct {
+	generation uint64
+	trigger    string
+}
 type connectionFrame struct {
 	generation uint64
 	event      serverEvent
@@ -151,7 +154,7 @@ const (
 // The §1 precedence applies while attaching/opening, not to ordinary route
 // retries. A refusal never falls through to a transport retry.
 func attachmentFailureAction(err error) attachmentAction {
-	if reconnectable(err) {
+	if reconnectable(err) || serverStopping(err) {
 		return freshAttachment
 	}
 	var failure *apiError
@@ -205,14 +208,14 @@ func (room *Room) retireGeneration() bool {
 	return true
 }
 
-func (room *Room) signalConnection(generation uint64) {
+func (room *Room) signalConnection(generation uint64, trigger string) {
 	room.mu.RLock()
 	defer room.mu.RUnlock()
 	if room.closed || room.connectionState != connectionConnected || !room.connected || room.session.generation != generation {
 		return
 	}
 	select {
-	case room.connectionSignal <- connectionSignal{generation}:
+	case room.connectionSignal <- connectionSignal{generation: generation, trigger: trigger}:
 	default:
 	}
 }
@@ -252,7 +255,7 @@ func (room *Room) retryAttachmentStep(ctx context.Context, current *session, ste
 	}
 }
 
-func (room *Room) attachUntilReady(ctx context.Context) error {
+func (room *Room) attachUntilReady(ctx context.Context, trigger string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if room.ctx != nil {
@@ -263,7 +266,8 @@ func (room *Room) attachUntilReady(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := room.establish(ctx, room.SessionGeneration())
+		err := room.establish(ctx, room.SessionGeneration(), trigger)
+		trigger = ""
 		if err == nil {
 			return nil
 		}
@@ -301,7 +305,7 @@ func (room *Room) connectionLoop(ctx context.Context) {
 	room.mu.Unlock()
 	for ctx.Err() == nil && !room.isClosed() {
 		if room.currentSession().client == nil || !room.sessionConnected() && room.currentSession().handle == "" {
-			if err := room.attachUntilReady(ctx); err != nil {
+			if err := room.attachUntilReady(ctx, ""); err != nil {
 				_ = room.finishFence()
 				return
 			}
@@ -327,7 +331,7 @@ func (room *Room) connectionLoop(ctx context.Context) {
 				return
 			}
 			if action == freshAttachment {
-				if err := room.attachUntilReady(ctx); err != nil {
+				if err := room.attachUntilReady(ctx, ""); err != nil {
 					_ = room.finishFence()
 					return
 				}
@@ -377,11 +381,15 @@ func (room *Room) connectionLoop(ctx context.Context) {
 			}
 		}()
 		reconnect := false
+		trigger := "the event stream ended"
 		for !reconnect && ctx.Err() == nil && !room.isClosed() {
 			select {
 			case <-ctx.Done():
 			case signal := <-room.connectionSignal:
 				reconnect = signal.generation == current.generation
+				if reconnect {
+					trigger = signal.trigger
+				}
 			case frame := <-frames:
 				if !room.IsCurrentSession(frame.generation) {
 					continue
@@ -415,7 +423,7 @@ func (room *Room) connectionLoop(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := room.attachUntilReady(ctx); err != nil {
+		if err := room.attachUntilReady(ctx, trigger); err != nil {
 			_ = room.finishFence()
 			return
 		}

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -154,7 +155,7 @@ func (room *Room) initializeWithSetup(setup, roomCtx context.Context) error {
 	room.group.Add(1)
 	go func() {
 		defer room.group.Done()
-		err := room.attachUntilReady(setup)
+		err := room.attachUntilReady(setup, "")
 		if err != nil && room.TerminalCause() != nil {
 			err = room.TerminalCause()
 		}
@@ -262,7 +263,7 @@ func dormantProbeInterval(root string) time.Duration {
 // establish is called only by the connection actor. It retires before the
 // first network operation, so even a replaced frame preceding the attach answer
 // cannot fence the successor. One invocation is one numbered attempt.
-func (room *Room) establish(ctx context.Context, observedGeneration uint64) error {
+func (room *Room) establish(ctx context.Context, observedGeneration uint64, trigger string) error {
 	if err := room.closedErr(); err != nil {
 		return err
 	}
@@ -271,6 +272,9 @@ func (room *Room) establish(ctx context.Context, observedGeneration uint64) erro
 	}
 	if !room.retireGeneration() {
 		return room.closedErr()
+	}
+	if trigger != "" {
+		room.LogDiagnostic(fmt.Sprintf("Reconnecting from session %d: %s.", observedGeneration, trigger))
 	}
 	current := room.currentSession()
 	ctx, cancel := context.WithCancel(ctx)
@@ -747,6 +751,7 @@ func (room *Room) nextConnectionBackoff() time.Duration {
 
 func (room *Room) heartbeat(ctx context.Context) {
 	ctx = connectorchat.Passive(ctx)
+	refusals := make(map[string]bool)
 	for {
 		room.mu.Lock()
 		interval := room.options.HeartbeatInterval
@@ -760,19 +765,31 @@ func (room *Room) heartbeat(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
-			requestCtx, cancel := context.WithTimeout(ctx, room.options.RequestTimeout)
-			generation := room.SessionGeneration()
-			err := room.do(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
-			var transportFailure *transportError
-			if requestCtx.Err() == nil && errors.As(err, &transportFailure) {
-				room.signalConnection(generation)
-			}
-			if err == nil {
-				err = room.putStatus(requestCtx)
-			}
-			cancel()
-			_ = err
+			room.heartbeatOnce(ctx, refusals)
 		}
+	}
+}
+
+// refusals belongs to the heartbeat worker and is reset only by success.
+func (room *Room) heartbeatOnce(ctx context.Context, refusals map[string]bool) {
+	requestCtx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
+	defer cancel()
+	generation, err := room.doOnSession(requestCtx, http.MethodPost, "/v1/session:heartbeat", nil, nil, nil)
+	var transportFailure *transportError
+	if requestCtx.Err() == nil && errors.As(err, &transportFailure) {
+		room.signalConnection(generation, "a heartbeat failed: "+transportFailure.cause.Error())
+	}
+	var refusal *apiError
+	if errors.As(err, &refusal) {
+		text := fmt.Sprintf("Heartbeat refused: %d %s.", refusal.status, refusal.code)
+		if !refusals[text] {
+			room.LogDiagnostic(text)
+			refusals[text] = true
+		}
+	}
+	if err == nil {
+		clear(refusals)
+		_ = room.putStatus(requestCtx)
 	}
 }
 
@@ -785,14 +802,14 @@ func (room *Room) do(ctx context.Context, method, path string, body []byte, head
 // response it returns, so a caller can tell an old session's late response
 // from one that followed a reattach.
 func (room *Room) doOnSession(ctx context.Context, method, path string, body []byte, headers map[string]string, target any) (uint64, error) {
-	return room.attemptOnSession(ctx, func(client *http.Client, handle string) error {
+	return room.attemptOnSession(ctx, method, path, func(client *http.Client, handle string) error {
 		return request(ctx, client, method, path, body, handle, headers, target)
 	})
 }
 
 // attemptOnSession executes exactly once under a generation fence. Only the
 // connection actor may attach; this call preserves the route's original result.
-func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *http.Client, handle string) error) (uint64, error) {
+func (room *Room) attemptOnSession(ctx context.Context, method, path string, attempt func(client *http.Client, handle string) error) (uint64, error) {
 	if err := room.closedErr(); err != nil {
 		return 0, err
 	}
@@ -816,7 +833,9 @@ func (room *Room) attemptOnSession(ctx context.Context, attempt func(client *htt
 	}
 	connectorchat.RecordOperationSettings(ctx, current.settings)
 	if ctx.Err() == nil && reconnectable(err) {
-		room.signalConnection(current.generation)
+		var failure *apiError
+		errors.As(err, &failure)
+		room.signalConnection(current.generation, fmt.Sprintf("%s %s answered %d %s", method, strings.SplitN(path, "?", 2)[0], failure.status, failure.code))
 	}
 	return current.generation, err
 }

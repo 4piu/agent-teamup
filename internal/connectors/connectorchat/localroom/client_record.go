@@ -49,7 +49,7 @@ func (room *Room) putClientRecord(ctx context.Context, revision int64, body []by
 	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
 	defer cancel()
 	var raw rawResponse
-	generation, err := room.attemptOnSession(ctx, func(client *http.Client, handle string) error {
+	generation, err := room.attemptOnSession(ctx, http.MethodPut, room.clientRecordPath(), func(client *http.Client, handle string) error {
 		if !room.IsCurrentSession(expectedGeneration) {
 			return errDeliveryGenerationChanged
 		}
