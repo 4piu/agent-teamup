@@ -18,7 +18,7 @@ it("WV-19 merges overlap and updated tool IDs in place, bounding the window to 5
   answer = page(1000); await store.latest();
   expect(store.current().items[0].id).toBe("1000"); expect(store.current().jumped).toBe(false);
 });
-it("WV-19 keeps at most 4 MiB of shown text and reloads from the retained page boundary", async () => {
+it("WV-19 drops whole pages at the item cap and retains their exact older boundary", async () => {
   const text = "é".repeat(4096);
   vi.useFakeTimers(); let start = 0;
   store = new WorkerConversation(async () => {const result = page(start,23); result.items = result.items.map(item => ({...item,text})); start+=23; return result;});
@@ -179,4 +179,21 @@ it("WV-20 idle reconnect while hidden is deferred until visible exactly once", a
   expect(read.mock.calls.at(-1)?.[0]).toEqual({after: "c:1"});
   store.configure(false, true, true); await flush();
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("WV-19 the byte cap acts independently below 500 items on legal pages", async () => {
+  let start = 1000;
+  const text = "é".repeat(8192);
+  store = new WorkerConversation(async () => {
+    const answer = page(start, 10); start -= 10;
+    answer.items = answer.items.map(item => ({...item, text}));
+    expect(new TextEncoder().encode(JSON.stringify(answer.items)).length).toBeLessThan(192 * 1024);
+    return answer;
+  });
+  store.configure(false, true, true); await flush();
+  for (let n = 0; n < 26; n++) await store.older();
+  expect(store.current().retainedCount).toBeLessThan(500);
+  const retainedBytes = store.current().items.reduce((sum, item) => sum + new TextEncoder().encode(item.text).length, 0);
+  expect(retainedBytes).toBeLessThanOrEqual(4 * 1024 * 1024);
+  expect(retainedBytes).toBeGreaterThan(3.75 * 1024 * 1024);
 });
