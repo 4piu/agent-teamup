@@ -690,7 +690,7 @@ export function App({controller, browserAccess}: AppProps) {
       <div className="mobile-actions">
 		<span className="question-badge-anchor">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
-		{(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</span>
+		{(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</span>
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
       <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => {setConfigFocus(0);setRuntimeOpen(true);}} />
@@ -704,13 +704,13 @@ export function App({controller, browserAccess}: AppProps) {
 	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
 	  <div className="channel-scroller">
       {snapshot?.caller.member_id && <ul className="personal-views">
-        <li><Button variant="ghost" type="button" className="channel-button for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
+        <li><Button variant="ghost" type="button" className="channel-button ui-text-action for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</Button>
-        </li><li><Button variant="ghost" type="button" className="channel-button for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
+        </li><li><Button variant="ghost" type="button" className="channel-button ui-text-action for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</Button></li>
-        <li><Button variant="ghost" type="button" className="channel-button for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
+        <li><Button variant="ghost" type="button" className="channel-button ui-text-action for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
-          {(room.questionCount ?? 0) > 0 && <span className="question-badge" role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</span>}</Button></li>
+          {(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</Button></li>
       </ul>}
       <section className="channels-section" aria-labelledby="channels-heading">
 	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
@@ -724,8 +724,8 @@ export function App({controller, browserAccess}: AppProps) {
           dragHandle={<DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />}
           badge={(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
             aria-label={`Jump to first unread in ${channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`}: ${room.inbox?.byChannel[channel.id]} unread messages`}
-            onClick={() => void jumpUnread(channel.id)}>{room.inbox?.byChannel[channel.id]}</Button>}>
-          <Button variant="ghost" className="channel-button" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
+            onClick={() => void jumpUnread(channel.id)}><Badge tone="accent" count>{room.inbox?.byChannel[channel.id]}</Badge></Button>}>
+          <Button variant="ghost" className="channel-button ui-text-action" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
               draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channel.id);
@@ -1072,7 +1072,7 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
   const label = receiptSummary(people.map(row => row.label), people.map(row => memberName(memberByID, row.id)));
   const list = <ReceiptList rows={people} memberByID={memberByID} />;
   const seenPeople = people.filter(row => row.label.main === "Seen" || row.label.main === "Replied");
-  const trigger = <Button variant="ghost" size="sm" className="receipt-trigger" aria-label={`${label}; show who`} onClick={narrow ? () => setSheet(true) : undefined}>
+  const trigger = <Button variant="ghost" size="sm" className="receipt-trigger ui-text-action" aria-label={`${label}; show who`} onClick={narrow ? () => setSheet(true) : undefined}>
     <span className="avatar-stack" aria-hidden="true">{seenPeople.slice(0, 3).map(row => <Avatar key={row.id} memberID={row.id} size={20} />)}</span><span>{label}</span></Button>;
   return <div className="read-state" aria-label="Read state">
     {people.length > 0 && (narrow

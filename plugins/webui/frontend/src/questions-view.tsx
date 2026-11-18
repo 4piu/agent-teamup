@@ -8,7 +8,7 @@ import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 import "./questions.css";
 import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
-import {Alert, Button, ListRow, Time, TruncatedText} from "./ui";
+import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";
 import {failureText} from "./failure";
 import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
 
@@ -177,7 +177,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
     <header className="list-page-header"><div><h2>Questions</h2><p>Question batches waiting for you and the ones you answered.</p></div><div className="segmented" role="group" aria-label="Show">
       <Button variant="ghost" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
-        {tab === "open" && (results?.total ?? 0) > 0 && <span className="question-count-badge" aria-label={`, ${results!.total} waiting`}>{results!.total}</span>}</Button>
+        {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
       <Button variant="ghost" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
     </div></header>
     {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}

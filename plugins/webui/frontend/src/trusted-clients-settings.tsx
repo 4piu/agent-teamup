@@ -4,7 +4,7 @@ import {createBrowserTransport} from "./transport";
 import {BrowserAccess} from "./browser-session";
 import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./trusted-clients";
 import {PairingCountdown} from "./pairing-countdown";
-import {Alert, Button, Dialog, FormRow, FormSection, Input, Select, Time} from "./ui";
+import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Select, Time} from "./ui";
 import {formatTime, type TimeOptions} from "./time-format";
 import {failureText} from "./failure";
 
@@ -182,7 +182,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
   return <li data-client-id={client.id}><div className="trusted-browser-row">
     <form className="trusted-browser-name-form" onSubmit={event => {event.preventDefault();void saveName();}}>
       <Input aria-label={`Name for ${client.name}`} title={client.name} value={name} disabled={pending} onChange={event => setName(event.target.value)} />
-      {current && <small className="trusted-browser-current">This browser</small>}
+      {current && <Badge className="trusted-browser-current">This browser</Badge>}
       {dirty && <><Button variant="outline" type="submit" disabled={pending}>Save</Button><Button variant="outline" type="button" disabled={pending} onClick={cancelName}>Cancel</Button></>}
     </form>
     <span className="trusted-browser-times">Added <Time value={client.created_at} /> · used <Time value={client.last_used_at} /> · {expiryText(client)}</span>

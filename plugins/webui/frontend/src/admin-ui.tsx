@@ -256,8 +256,8 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
     {changed && <div className="dialog-actions"><Button variant="outline" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
       <Button variant="default" className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale || Boolean(instructionRetry)}>{busy ? "Saving…" : "Save"}</Button></div>}
     {!channel.global && <div className="danger-zone">
-      <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button>
-      {owner && <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}
+      <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button>
+      {owner && <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}
     </div>}
     {confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))).then(settleFocus); }}>
@@ -413,7 +413,7 @@ function RemoveBYOCForm({member, controller, onDone}: {member: Member; controlle
     {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
     <div className="dialog-actions">
       <Button variant="outline" type="button" autoFocus disabled={busy} onClick={onDone}>Cancel</Button>
-      <Button variant="destructive" type="button" className="danger" disabled={busy} onClick={() => {
+      <Button variant="destructive" type="button" disabled={busy} onClick={() => {
         const body = dismissalRequest(submitted, request.revision, request.key);
         setSubmitted(body);
         void perform(() => controller.dismissMember(member.id, body)).then((done) => { if (done) onDone(); });

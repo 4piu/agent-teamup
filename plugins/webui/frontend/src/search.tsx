@@ -145,8 +145,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     </form>
     {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
       <div className="search-scope" role="group" aria-label="Where to search">
-        <label><Input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
-        <label><Input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
+        <label className="ui-choice"><Input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
+        <label className="ui-choice"><Input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
           This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
       </div>
     <p id={statusID} className="field-note" role="status" aria-live="polite">

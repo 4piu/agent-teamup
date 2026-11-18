@@ -5,7 +5,7 @@ import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import "./questions.css";
-import {Button, Dialog, Input, Textarea} from "./ui";
+import {Badge, Button, Dialog, Input, Textarea} from "./ui";
 
 /** What the form needs from the room controller. */
 export interface QuestionController extends QuestionActions {
@@ -123,7 +123,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     {withdrawKey ? <>
       <span className="result-unknown" role="status">{withdrawing ? "Withdrawing…" : "Withdraw outcome unknown."}</span>
       <Button variant="ghost" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</Button></>
-      : <Button variant="destructive" type="button" className="danger" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</Button>}
+      : <Button variant="destructive" type="button" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</Button>}
   </div>;
   const confirm = confirmWithdraw && <Dialog open actions="footer" title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
     onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></Dialog>;
@@ -133,7 +133,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     const bodyID = `${formID}-body`;
     return <section className="question-card" data-compact="true" aria-label={`Questions for ${names(batch.answerer_member_id)}`}>
       <Button variant="ghost" type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
-        <span>{summary}</span><span className="question-state" data-state={batch.state}>{stateLabel(batch)}</span></Button>
+        <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(batch)}</Badge></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />
         {outcome}{withdrawControls}{noticeLine}
@@ -144,7 +144,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
 
   const frozen = pending[0];
   return <section className="question-card" aria-label={answerer ? "Questions for you" : `Questions for ${names(batch.answerer_member_id)}`}>
-    <p className="question-heading"><span>{summary}</span><span className="question-state" data-state={batch.state}>{stateLabel(batch)}</span></p>
+    <p className="question-heading"><span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(batch)}</Badge></p>
     {!answering ? <><ReadOnlyQuestions batch={batch} answers={batch.answers} />{outcome}{withdrawControls}</>
       : frozen ? <>
         {/* Frozen: the oldest submission's answers, in the order Retry exact follows (E7). */}
@@ -178,11 +178,11 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
       const first = `${formID}-q${index}`;
       return <fieldset key={question.id} className="question">
         <legend><span className="question-number">{index + 1}.</span> <span className="question-prompt">{question.prompt}</span></legend>
-        {question.choices.map((choice, choiceIndex) => <label key={choice.id} className="question-choice">
+        {question.choices.map((choice, choiceIndex) => <label key={choice.id} className="question-choice ui-choice">
           <Input type={question.multi_select ? "checkbox" : "radio"} name={`${formID}-q${index}-choice`} id={choiceIndex === 0 ? first : undefined}
             checked={answer.choice_ids.includes(choice.id)} onChange={(event) => update(choose(draft, question, choice.id, event.target.checked))} />
           <span className="question-label">{choice.label}</span>
-          {choice.recommended && <span className="question-recommended">Recommended</span>}
+          {choice.recommended && <Badge className="question-recommended" tone="accent">Recommended</Badge>}
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
           <Button variant="ghost" type="button" className="question-link question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
@@ -207,7 +207,7 @@ function ReadOnlyQuestions({batch, answers}: {batch: QuestionBatch; answers: Que
             return <li key={choice.id} data-chosen={chosen}>
               <span className="question-mark" aria-hidden="true">{chosen ? "✓" : ""}</span>
               <span className="question-label">{choice.label}</span>
-              {choice.recommended && <span className="question-recommended">Recommended</span>}
+              {choice.recommended && <Badge className="question-recommended" tone="accent">Recommended</Badge>}
               {chosen && <span className="visually-hidden"> (chosen)</span>}
             </li>;
           })}

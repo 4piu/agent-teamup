@@ -188,6 +188,27 @@
 .ui-badge[data-tone=warning]{background:var(--notice-warning-bg);color:var(--notice-warning-ink)}
 .ui-badge[data-tone=danger]{background:var(--error-soft);color:var(--error-ink)}
 
+.ui-fact-list, .ui-meter-list { display: grid; align-items: baseline; }
+.ui-fact-list { grid-template-columns: max-content minmax(0, 1fr); }
+.ui-fact-list > .fact { display: contents; }
+.ui-fact-list dd { margin: 0; }
+
+.ui-meter-list {
+  width: fit-content;
+  max-width: 100%;
+  grid-template-columns: minmax(0, max-content) 6rem minmax(0, max-content);
+  gap: var(--space-1) var(--space-1_5);
+  font-variant-numeric: tabular-nums;
+}
+.ui-meter-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.ui-meter-row > :first-child, .ui-meter-row > :last-child { overflow-wrap: anywhere; }
+.ui-meter-row .limit-track { width: 100%; height: .375rem; border-radius: var(--radius-sm); }
+
 /* ListRow (artboard 2): one primary target stretched over the row; trailing actions sit above it. */
 .ui-list-row{position:relative;display:flex;align-items:flex-start;gap:var(--space-3);border-radius:var(--radius-lg);padding:var(--space-3) var(--space-3);list-style:none;min-width:0}
 .ui-list-row:hover,.ui-list-row[data-current],.ui-list-row:has(.ui-list-primary:focus-visible){background:var(--accent)}

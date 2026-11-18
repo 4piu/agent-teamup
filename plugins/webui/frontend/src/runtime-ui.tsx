@@ -2,10 +2,10 @@ import {useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObj
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
 import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
-import {IconButton} from "./icons";
+import {Icon, IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
-import {Alert, Button, Dialog, Input, Select, TruncatedText} from "./ui";
+import {Alert, Badge, Button, Dialog, Input, Select, TruncatedText} from "./ui";
 import {formatTime} from "./time-format";
 import {failureText} from "./failure";
 import {attachmentBytes} from "./bytes";
@@ -62,7 +62,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
         if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
         else if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); }
       }}>
-      {tabs.map((value) => <Button variant="ghost" key={value} id={`${id}-${value}-tab`} type="button" role="tab" aria-selected={shown === value}
+      {tabs.map((value) => <Button variant="ghost" className="ui-text-action" key={value} id={`${id}-${value}-tab`} type="button" role="tab" aria-selected={shown === value}
         aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</Button>)}
     </div>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
@@ -151,7 +151,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const newer = release && newerRelease(release.newest_version, plugin.observed_version);
       return <li key={plugin.plugin_id} className="plugin-row">
         <div><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
-        <span className="plugin-state" data-on={plugin.enabled && plugin.runtime_state === "running"}>{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</span>
+        <Badge className="plugin-state">{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>}
         {runtime.clientNotes?.[plugin.plugin_id] && <p className="hint">{runtime.clientNotes[plugin.plugin_id]}</p>}
         {plugin.enabled && !client && plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
@@ -243,7 +243,7 @@ function AvailablePlugin({release,pending,disabled,onInstall}: {release:PluginRe
   const [selected,setSelected] = useState(release.newest_version);
   const version = release.versions.includes(selected) ? selected : release.newest_version;
   const [name,purpose] = pluginNames[release.plugin_id] ?? [release.plugin_id, ""];
-  return <li className="plugin-row"><div><strong>{name}</strong><span className="hint"> {purpose}</span></div>{pending && <span className="plugin-state">Installing…</span>}
+  return <li className="plugin-row"><div><strong>{name}</strong><span className="hint"> {purpose}</span></div>{pending && <Badge className="plugin-state">Installing…</Badge>}
     <div className="plugin-actions"><Select aria-label="Version" value={version} disabled={disabled} onChange={event => setSelected(event.target.value)}>{release.versions.map(v => <option key={v} value={v}>{v}</option>)}</Select><Button variant="outline" disabled={disabled} onClick={() => onInstall(version)}>Install</Button></div>
   </li>;
 }
@@ -282,14 +282,14 @@ function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: Plu
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
-  return <details className="runtime-card"><summary>{plugin.plugin_id} · {plugin.state}{plugin.enabled ? " · enabled" : ""}</summary>
+  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><span>{plugin.plugin_id} · <Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></span></summary>
     <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{runningVersionText(plugin)}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{runtimeRowText(plugin)}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>
     {plugin.restart_needed && <p className="notice warning">An update is installed. Restarting this plugin applies it.</p>}
     {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
     {plugin.registration_changed && !plugin.restart_needed && <p className="notice warning">The selected bundle changed since this plugin was enabled.</p>}
-    {plugin.resource_disclosures && <details><summary>Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
+    {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
     {plugin.plugin_id === "teamup.discord-bridge" && <p>Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</p>}
     {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}{pending && <p role="status">Pending: {pending}</p>}

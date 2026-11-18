@@ -10,9 +10,6 @@
 .question-summary:hover, .question-summary:focus-visible { background: var(--accent); }
 .question-summary::after { content: "▸"; margin-left: auto; color: var(--muted-foreground); }
 .question-summary[aria-expanded="true"]::after { content: "▾"; }
-.question-state { font-weight: 500; color: var(--muted-foreground); }
-.question-state::before { content: "· "; }
-.question-state[data-state="open"] { color: var(--primary-ink); }
 
 .question-form { display: grid; gap: var(--space-2_5); margin: 0; }
 .question { display: grid; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -20,10 +17,9 @@
 .question-prompt, .question-label, .question-answer-text, .question-source { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .question-list .question-prompt { margin: 0; font-weight: 650; }
 .question-number { color: var(--muted-foreground); }
-.question-choice { display: flex; align-items: flex-start; gap: var(--space-2); min-height: 24px; cursor: pointer; }
-.question-choice input { margin: var(--space-1) 0 0; flex: none; width: 1rem; height: 1rem; }
-.question-recommended { flex: none; border: 1px solid var(--primary); color: var(--primary-ink); border-radius: 999px; font-size: var(--text-xs); font-weight: 650; padding: 0 var(--space-1_5); white-space: nowrap; align-self: flex-start; margin-top: var(--space-0_5); }
-.question-text { width: 100%; min-height: 2.6rem; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: var(--foreground); font: inherit; padding: var(--space-1_5) var(--space-2); box-sizing: border-box; }
+.question-choice { cursor: pointer; }
+.question-recommended { flex: none; }
+.question-text { width: 100%; }
 .question-link { border: 0; background: none; padding: 0; color: var(--primary-ink); font: inherit; font-size: var(--text-sm); text-decoration: underline; cursor: pointer; justify-self: start; min-height: 24px; }
 .question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5) var(--space-2_5); }
 .question-outcome, .question-pending, .question-storage { margin: 0; font-size: var(--text-sm); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); align-items: center; }
@@ -39,7 +35,6 @@
 
 .questions-view { display: grid; gap: var(--space-2_5); padding-top: var(--space-2); min-width: 0; align-content: start; }
 .questions-view > .segmented { justify-self: start; margin: 0; }
-.question-count-badge { background: var(--primary); border-radius: 999px; color: var(--primary-foreground); font-size: var(--text-xs); font-weight: 750; margin-left: var(--space-1_5); padding: 0 var(--space-1_5); }
 .question-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
 .question-row { display: flex; align-items: flex-start; gap: var(--space-1); min-width: 0; border-radius: var(--radius-md); }
 .question-row:hover, .question-row:focus-within { background: var(--accent); }
@@ -61,7 +56,6 @@
 /* The count of questions waiting for this person: a question mark with the
    number, on the Questions entry and on the phone Channels button. Never
    merged with a channel's unread count. */
-.question-badge { display: inline-flex; align-items: center; background: var(--primary); color: var(--primary-foreground); border-radius: 999px; font-size: var(--text-xs); font-weight: 750; line-height: 1; padding: var(--space-0_5) var(--space-2); white-space: nowrap; }
 .questions-nav { display: flex; align-items: center; gap: var(--space-2); }
 .questions-nav .question-badge { margin-left: auto; }
 .question-badge-anchor { position: relative; display: inline-flex; }
@@ -71,4 +65,3 @@
    conversation, not a dialog, where .primary has no style of its own. */
 .question-actions .primary { background: var(--primary); color: var(--primary-foreground); border: 1px solid var(--primary); border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-3); font: inherit; cursor: pointer; }
 .question-actions .primary:disabled { opacity: .6; cursor: not-allowed; }
-.question-choice input { width: var(--space-7); height: var(--space-7); flex: none; }

@@ -23,10 +23,9 @@
 .member-card-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 
 /* The facts: one two-column grid, the label on the left and its value on the right, with a bar above its text. */
-.member-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1_5) var(--space-4); margin: 0; font-size: var(--text-sm); }
-.member-facts .fact { display: contents; }
+.member-facts { gap: var(--space-1_5) var(--space-4); margin: 0; font-size: var(--text-sm); }
 .member-facts dt { color: var(--muted-foreground); }
-.member-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.member-facts dd { min-width: 0; overflow-wrap: anywhere; }
 /* The Copy button sits in the value's line without making the row taller than its label. */
 .member-facts .ui-truncated .ui-button { width: var(--space-6); height: var(--space-6); min-height: 0; }
 .member-facts .fact[data-historical="true"] dd { color: var(--muted-foreground); }
@@ -51,13 +50,12 @@
 
 .member-card .member-card-description[data-managed]{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .member-card-footer{justify-content:flex-start;gap:var(--space-2)}
-.member-usage{display:flex;flex-wrap:wrap;gap:var(--space-2)}
-.member-usage-segment{display:inline-flex;align-items:center;gap:var(--space-1);font-size:var(--text-xs);white-space:nowrap}
-.member-usage-meter{width:48px;flex:none}.member-usage-meter .limit-track{height:6px}.member-usage-meter .limit-text{display:none}
+.member-usage { font-size: var(--text-xs); }
+.member-usage-meter .limit-text { display: none; }
 .member-usage-segment[data-historical]{color:var(--muted-foreground)}
 .member-facts .fact[data-historical] .member-usage{color:var(--foreground)}
 .member-menu-separator{height:1px;background:var(--border);margin:var(--space-1) 0}
-.member-value-button.ui-button{max-width:100%;min-width:0;min-height:28px;padding:0 var(--space-1);gap:var(--space-1);border:0;background:transparent;color:inherit;font-weight:inherit;vertical-align:middle}
+.member-value-button.ui-button { max-width: calc(100% + 2 * var(--text-action-padding)); min-width: 0; gap: var(--space-1_5); background: transparent; color: inherit; font-weight: inherit; }
 .member-value-button.ui-button:hover,.member-value-button.ui-button:focus-visible{background:var(--muted)}
 .member-value-button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .member-value-button .icon{width:16px;height:16px;flex:none}

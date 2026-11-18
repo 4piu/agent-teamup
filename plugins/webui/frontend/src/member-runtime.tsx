@@ -134,9 +134,9 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
         {member.kind !== "human" && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</>}</Badge>}
-        {hosts && hostOffline(member, hosts) && <Badge tone="outline">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
+        {hosts && hostOffline(member, hosts) && <Badge tone="neutral">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
-        {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
+        {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
       </div>
     </div>
     {onClose && <IconButton icon="close" label="Close" variant="ghost" className="member-card-close" onClick={onClose} />}
@@ -157,7 +157,7 @@ export function MemberCardBody({member, formatTime: render, changes = {}}: {memb
   const facts = memberFacts(member, render ?? ((value) => <Time value={value} />));
   for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === "Model" ? 0 : facts[0]?.label === "Model" ? 1 : 0, 0, {label, value: "Not reported"});
   const note = sessionNote(member, facts, render ?? ((value) => <Time value={value} />));
-  return <><dl className="member-facts">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd>{changes[fact.label] ? <Button variant="ghost" className="member-value-button" aria-label={`${fact.label}: ${fact.value}`} aria-haspopup="dialog" data-tooltip={fact.label === "Model" ? "Change model" : "Change auto-compact limit"} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl>{note && <p className="member-card-note">{note}</p>}</>;
+  return <><dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={`${fact.label}: ${fact.value}`} aria-haspopup="dialog" data-tooltip={fact.label === "Model" ? "Change model" : "Change auto-compact limit"} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl>{note && <p className="member-card-note">{note}</p>}</>;
 }
 
 /** The single note about a card's values: an offline member's values, or some earlier session's, are stated once, not per field. */
@@ -190,9 +190,9 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
   }
   if (isManaged(member) && member.worker && !member.worker.limits.length) facts.push({label:"Limits",value:`not reported by ${adapterName(member.worker.adapter)}`});
   const windows = isManaged(member) ? member.worker?.limits ?? [] : runtime?.limits ?? [];
-  if (windows.length) facts.push({label: "Usage", historical: windows.some(window => window.historical), value: <span className="member-usage">{[...windows].sort((a,b) => usageOrder(a) - usageOrder(b) || a.window_minutes - b.window_minutes || a.bucket_id.localeCompare(b.bucket_id) || a.slot.localeCompare(b.slot)).map(window => {
+  if (windows.length) facts.push({label: "Usage", historical: windows.some(window => window.historical), value: <span className="member-usage ui-meter-list">{[...windows].sort((a,b) => usageOrder(a) - usageOrder(b) || a.window_minutes - b.window_minutes || a.bucket_id.localeCompare(b.bucket_id) || a.slot.localeCompare(b.slot)).map(window => {
     const label = limitLabel(window, windows);
-    return <span className="member-usage-segment" key={`${window.bucket_id}:${window.slot}`} data-historical={window.historical || undefined}>
+    return <span className="member-usage-segment ui-meter-row" key={`${window.bucket_id}:${window.slot}`} data-historical={window.historical || undefined}>
       <span>{label}</span><span className="member-usage-meter"><Bar label={`${label} limit`} percent={window.used_percent} hue={limitHue(window.used_percent)} valueText={limitText(window.used_percent, window.resets_at)} text={null}/></span>
       <span title={window.resets_at ? fullTime(window.resets_at) : undefined}>{Math.round(window.used_percent)}%{window.resets_at ? ` · ${formatTime(window.resets_at)}` : ""}</span>
     </span>;

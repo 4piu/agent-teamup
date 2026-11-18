@@ -129,7 +129,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
     {/* Below the body, where the folded text continues. */}
-    {foldable && <Button variant="ghost" type="button" className="fold-toggle" aria-expanded={expanded} aria-controls={bodyID}
+    {foldable && <Button variant="ghost" type="button" className="fold-toggle ui-text-action" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {
         const toggle = event.currentTarget;
         const article = toggle.closest("article");

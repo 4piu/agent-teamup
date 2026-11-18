@@ -80,13 +80,31 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
       if (!next) close();
     }}>
         <h3 ref={title} id={titleID} tabIndex={-1}>Usage</h3>
-        <ul aria-labelledby={titleID}>{lines.map(line => <li key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
-          <span>{line.app} · {line.window}</span>
-          <span role="meter" className="limit-track" aria-label={`${line.app} ${line.window} limit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
-            <span className="limit-fill" data-gradient style={{width: `${Math.min(100, Math.max(0, line.percent))}%`, "--limit-hue": limitHue(line.percent)} as React.CSSProperties}/>
-          </span>
-          <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : ` as of ${formatTime(line.observedAt)}`}</span>
-        </li>)}</ul>
+        <div className="ui-meter-list usage-apps">{[...groupUsage(lines)].map(([app, windows]) => {
+          const historical = windows.filter(line => !line.fresh);
+          const shared = historical.length > 1 && historical.every(line => line.observedAt === historical[0].observedAt) ? historical[0].observedAt : undefined;
+          return <section className="usage-app" key={app} aria-label={app}>
+            <h4>{app}</h4>
+            <ul aria-label={app}>{windows.map(line => <li className="ui-meter-row" key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
+              <span>{line.window === "weekly" ? "Weekly" : line.window}</span>
+              <span role="meter" className="limit-track" aria-label={`${line.app} ${line.window} limit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
+                <span className="limit-fill" data-gradient style={{width: `${Math.min(100, Math.max(0, line.percent))}%`, "--limit-hue": limitHue(line.percent)} as React.CSSProperties}/>
+              </span>
+              <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : shared ? "" : ` as of ${formatTime(line.observedAt)}`}</span>
+            </li>)}</ul>
+            {shared && <p className="usage-freshness" title={fullTime(shared)}>as of {formatTime(shared)}</p>}
+          </section>;
+        })}</div>
     </Popover>}
   </>;
+}
+
+function groupUsage(lines: UsageLine[]): Map<string, UsageLine[]> {
+  const groups = new Map<string, UsageLine[]>();
+  for (const line of lines) {
+    const group = groups.get(line.app);
+    if (group) group.push(line);
+    else groups.set(line.app, [line]);
+  }
+  return groups;
 }
