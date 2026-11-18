@@ -400,6 +400,10 @@ func (t *turns) native() {
 func (t *turns) turn(f landed, cancel chan struct{}) {
 	// Claude says it took the prompt into a turn (the host's Seen evidence, SEEN-1).
 	emit(map[string]any{"type": "command_lifecycle", "state": "started", "command_uuid": f.uuid, "session_id": t.session})
+	if strings.Contains(f.text, "(WORKERVIEW)") {
+		t.workerview(f, cancel)
+		return
+	}
 	// A frame carrying (BUSY<n>) keeps the turn open for n seconds, then
 	// records that the turn finished (records/turn-done-<n>.json); the model
 	// makes no Teamup call meanwhile (LINKLOST A-3, IDLEHOLD A-3). (LONG) is a

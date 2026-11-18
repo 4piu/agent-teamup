@@ -1,0 +1,147 @@
+import {expect,test} from "@playwright/test";
+import {chmodSync,readFileSync,writeFileSync} from "node:fs";
+import {dirname,join,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {WorkerviewRoom,panel,edge,scroller} from "./workerview-fixture";
+import {personRow,openMemberCard,closeMemberCard} from "./member-card-helpers";
+
+const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
+let room:WorkerviewRoom;
+test.beforeEach(async({},info)=>{
+  room=new WorkerviewRoom(`wv-${info.project.name}-${info.testId.replace(/\W/g,"").slice(-16)}`,plugin);
+  await room.setup(plugin);
+});
+test.afterEach(async({},info)=>{
+  if(room){writeFileSync(join(room.evidence,"case.json"),JSON.stringify({title:info.title,status:info.status,errors:info.errors.map(e=>e.message)},null,2));await room.cleanup();}
+});
+
+test("B-1 real host: shell then edit reaches row, card, conversation and idle",async({page})=>{
+  const w=await room.create("WORKERVIEW scripted worker");await room.load(page);
+  const view=await room.open(page,w);
+  await room.say(w);
+  const shell="Running printf WORKERVIEW_SHELL";
+  await expect(view.getByText(`${w.name} is working · ${shell}`,{exact:true})).toBeVisible({timeout:3000});
+  await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible({timeout:3000});
+  await view.getByRole("button",{name:"Close",exact:true}).click();
+  await room.showMembers(page);const row=personRow(page,w.name);
+  await expect(row.getByText(shell,{exact:true})).toBeVisible();
+  await expect(row.getByText(shell,{exact:true})).toHaveAttribute("title",shell);
+  const card=await openMemberCard(page,row);await expect(card.getByText(shell,{exact:true})).toBeVisible();await closeMemberCard(page);
+  const again=await room.open(page,w);room.release(w,"edit");
+  await expect(again.getByText(`${w.name} is working · Editing workerview.txt`,{exact:true})).toBeVisible({timeout:3000});
+  await expect(again.getByText("workerview.txt",{exact:true})).toBeVisible({timeout:3000});
+  expect(readFileSync(join(room.project,"workerview.txt"),"utf8")).toBe("WORKERVIEW_EDIT");
+  await again.getByRole("button",{name:"Close",exact:true}).click();await room.showMembers(page);
+  await expect(row.getByText("Editing workerview.txt",{exact:true})).toBeVisible();
+  const editCard=await openMemberCard(page,row);await expect(editCard.getByText("Editing workerview.txt",{exact:true})).toBeVisible();await closeMemberCard(page);
+  const last=await room.open(page,w);room.release(w,"finish");await room.waitState(w.member,"running","idle");
+  await expect(last.getByText(`${w.name} is idle`,{exact:true})).toBeVisible();
+  await expect(last.getByText("WORKERVIEW complete",{exact:true})).toBeVisible();
+  await expect(last.getByRole("button",{name:"Details",exact:true})).toHaveCount(2);
+  await last.getByRole("button",{name:"Details",exact:true}).first().click();
+  await expect(last.getByRole("button",{name:"Details",exact:true}).first()).toHaveAttribute("aria-expanded","true");
+  await expect(last.getByText("Input",{exact:true})).toBeVisible();await expect(last.getByText("Output",{exact:true})).toBeVisible();
+  await last.getByRole("button",{name:"Close",exact:true}).click();await room.showMembers(page);
+  await expect(row.getByText("Editing workerview.txt",{exact:true})).toHaveCount(0);
+});
+
+test("B-2 5000 items page on scroll, evict from far end and consume 600 new items without duplicates",async({page})=>{
+  const w=await room.create("WORKERVIEW long worker");await room.say(w);await room.waitState(w.member,"running","busy");
+  room.seed(w,1,5000);await room.load(page);const view=await room.open(page,w);
+  const visibleItems=()=>view.getByText(/^WORKERVIEW item \d{5}/);
+  await expect(view.getByText(/^WORKERVIEW item 05000/)).toBeVisible();
+  const requests:string[]=[];page.on("request",r=>{if(new URL(r.url()).pathname.endsWith(`/workers/${w.member}/conversation`))requests.push(r.url());});
+  for(let n=0;n<6;n++) {const before=await visibleItems().first().innerText();await edge(view,"top");await expect.poll(()=>visibleItems().first().innerText()).not.toBe(before);expect(await visibleItems().count()).toBeLessThanOrEqual(500);}
+  expect(requests.some(r=>new URL(r).searchParams.has("before"))).toBe(true);
+  await expect(view.getByRole("button",{name:"Jump to latest",exact:true})).toBeVisible();
+  await view.getByRole("button",{name:"Jump to latest",exact:true}).click();await expect(view.getByText(/^WORKERVIEW item 05000/)).toBeVisible();
+  // Position inside the loaded page, beyond its older-page trigger region.
+  const list=await scroller(view);await list.evaluate(el=>{el.scrollTop=Math.max(el.clientHeight*1.5,el.scrollHeight-el.clientHeight*2);el.dispatchEvent(new Event("scroll",{bubbles:true}));});
+  room.seed(w,5001,100,"",true);await expect(view.getByRole("button",{name:"New activity",exact:true})).toBeVisible({timeout:10000});
+  await view.getByRole("button",{name:"New activity",exact:true}).click();await expect(view.getByText(/^WORKERVIEW item 05100/)).toBeVisible();
+  room.seed(w,5101,500,"",true);await expect(view.getByText(/^WORKERVIEW item 05600/)).toBeVisible({timeout:20000});
+  expect(await visibleItems().count()).toBeLessThanOrEqual(500);
+  const texts=await visibleItems().allTextContents();expect(new Set(texts).size).toBe(texts.length);
+  expect(texts).not.toContain(expect.stringMatching(/^WORKERVIEW item 05000/));
+  await expect.poll(()=>list.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThanOrEqual(3);
+  // Server-returned IDs must also be unique; duplicate page IDs may not silently
+  // disappear just because the DOM de-duplicates them.
+  const read=await room.coreCall<any>("GET",`/v1/workers/${w.member}/conversation`,undefined,room.operator);
+  expect(read.status).toBe(200);const ids=read.body.items.map((i:any)=>i.id);expect(new Set(ids).size).toBe(ids.length);
+  room.release(w,"edit");room.release(w,"finish");
+});
+
+test("B-3 stopped worker has a readable saved conversation",async({page})=>{
+  const w=await room.create("WORKERVIEW stopped worker");room.seed(w,1,3);await room.command(w.member,"stop");await room.waitState(w.member,"stopped");
+  await room.load(page);const view=await room.open(page,w);
+  await expect(view.getByText(`${w.name} isn't running. This is its saved conversation.`,{exact:true})).toBeVisible();
+  await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
+  await expect(view.getByText("Start of the conversation",{exact:true})).toBeVisible();
+});
+
+test("B-3 open panel follows host offline and reconnect without reads while offline",async({page})=>{
+  const w=await room.create("WORKERVIEW offline worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
+  const calls:string[]=[];page.on("request",r=>{if(new URL(r.url()).pathname.endsWith(`/workers/${w.member}/conversation`))calls.push(r.url());});
+  room.teamup("plugin","disable","teamup.session-manager","--yes","--json");
+  await expect(view.getByText(`${w.name}'s machine isn't connected.`,{exact:true})).toBeVisible();
+  const count=calls.length;await page.waitForTimeout(2300);expect(calls.length).toBe(count);
+  await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
+  room.teamup("plugin","enable","teamup.session-manager","--json");
+  await expect(view.getByText(`${w.name}'s machine isn't connected.`,{exact:true})).toHaveCount(0,{timeout:60000});
+});
+
+test("B-3 cleared worker replaces the open panel when its next turn begins",async({page})=>{
+  const w=await room.create("WORKERVIEW cleared worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
+  await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();await room.command(w.member,"clear");await room.waitState(w.member,"running","idle");
+  await room.say(w);await expect(view.getByText(`${w.name} started a new conversation.`,{exact:true})).toBeVisible({timeout:10000});
+  await expect(view.getByText(/^WORKERVIEW item 00003/)).toHaveCount(0);
+  await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();room.release(w,"edit");room.release(w,"finish");
+});
+
+test("B-3 unreadable history preserves items, shows exact Alert and Try again recovers",async({page})=>{
+  const w=await room.create("WORKERVIEW unreadable worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
+  await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
+  // A live read fails three times while the same panel and prior items stay.
+  await room.say(w);await room.waitState(w.member,"running","busy");chmodSync(w.history,0);
+  try {await expect(view.getByRole("alert")).toContainText("Claude Code's history couldn't be read.",{timeout:12000});
+    await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
+    await expect(view.getByRole("button",{name:"Try again",exact:true})).toBeVisible();
+    const alert=view.getByRole("alert"),close=view.getByRole("button",{name:"Close",exact:true});
+    const a=await alert.boundingBox(),b=await close.boundingBox();await edge(view,"top");
+    expect(await alert.boundingBox()).toEqual(a);expect(await close.boundingBox()).toEqual(b);
+    chmodSync(w.history,0o600);await view.getByRole("button",{name:"Try again",exact:true}).click();
+    await expect(view.getByRole("alert")).toHaveCount(0);await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
+  } finally {chmodSync(w.history,0o600);room.release(w,"edit");room.release(w,"finish");}
+});
+
+test("B-4 desktop and 390px: only items scroll, header and status stay pinned, Details expands in place",async({page})=>{
+  const w=await room.create("WORKERVIEW layout worker");room.seed(w,1,100);
+  const tool={type:"assistant",uuid:"layout-tool",message:{role:"assistant",content:[{type:"tool_use",id:"layout-tool-id",name:"Bash",input:{command:"printf layout"}}]}};
+  const fs=await import("node:fs");fs.appendFileSync(w.history,JSON.stringify(tool)+"\n");
+  await room.load(page);const view=await room.open(page,w);const box=await view.boundingBox();expect(box).not.toBeNull();
+  if(test.info().project.name==="phone")expect(box!.width).toBe(390);else expect(box!.width).toBe(560);
+  expect(box!.height).toBe(page.viewportSize()!.height);
+  const header=view.getByRole("button",{name:"Close",exact:true});const status=view.getByText(`${w.name} is idle`,{exact:true});
+  const a=await header.boundingBox(),b=await status.boundingBox();await edge(view,"top");
+  expect(await header.boundingBox()).toEqual(a);expect(await status.boundingBox()).toEqual(b);
+  const list=await scroller(view);expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1)).toBe(true);
+  await edge(view,"bottom");const details=view.getByRole("button",{name:"Details",exact:true});await details.click();await expect(details).toHaveAttribute("aria-expanded","true");
+  await expect(view.getByText("Input",{exact:true})).toBeVisible();await expect(view.getByText("Output",{exact:true})).toBeVisible();
+  expect(await header.boundingBox()).toEqual(a);expect(await status.boundingBox()).toEqual(b);
+  await page.screenshot({path:join(room.evidence,"panel.png")});
+  await header.click();await room.showMembers(page);await expect(personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true})).toBeFocused();
+});
+
+test("B-5 operator sees Conversation while running or stopped, and never when its host is offline",async({page})=>{
+  const w=await room.create("WORKERVIEW menu worker");await room.load(page);
+  for(const state of ["running","stopped"]) {
+    if(state==="stopped")await room.command(w.member,"stop");
+    await room.showMembers(page);await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();
+    await expect(page.getByRole("menuitem",{name:"Conversation",exact:true})).toBeVisible();await page.keyboard.press("Escape");
+  }
+  room.teamup("plugin","disable","teamup.session-manager","--yes","--json");
+  await expect(personRow(page,w.name)).toContainText("Host offline");
+  await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();
+  await expect(page.getByRole("menuitem",{name:"Conversation",exact:true})).toHaveCount(0);
+});

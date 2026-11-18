@@ -1,0 +1,7 @@
+import {defineConfig,devices} from "@playwright/test";
+export default defineConfig({testDir:".",testMatch:["workerview.real.spec.ts","workerview-conformance.spec.ts"],fullyParallel:true,workers:2,retries:0,
+  timeout:120000,expect:{timeout:7000},outputDir:process.env.WORKERVIEW_OUTPUT,
+  reporter:process.env.WORKERVIEW_REPORT?[["line"],["json",{outputFile:process.env.WORKERVIEW_REPORT}]]:[["line"]],
+  use:{browserName:"chromium",trace:"retain-on-failure",screenshot:"only-on-failure",actionTimeout:8000},
+  projects:[{name:"desktop",use:{viewport:{width:1280,height:900}}},
+    {name:"phone",testIgnore:"workerview-conformance.spec.ts",use:{...devices["Desktop Chrome"],viewport:{width:390,height:844},isMobile:true,hasTouch:true}}]});
