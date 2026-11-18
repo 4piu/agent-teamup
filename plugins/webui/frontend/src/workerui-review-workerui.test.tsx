@@ -8,7 +8,7 @@ import {RoomController} from './state';
 import type {RoomTransport} from './transport';
 import type {Member,RoomSnapshot,WorkerHost} from './types';
 const member={id:'mem_a',display_name:'Ada',kind:'agent',control_mode:'managed',membership:'active',presence:'online',runtime:null,description:'',revision:1,profile:'worker',worker:{host_id:'svc_a',adapter:'claude-stream-json',state:'running',sub_state:'idle',limits:[],autocompact:null,model:null,effort:null,context:null,reason:null,reported_at:'2026-11-18T00:00:00Z'}} as unknown as Member;
-const host={host_id:'svc_a'} as WorkerHost;
+const host={host_id:'svc_a',report:{adapters:[{adapter:'claude-stream-json',capabilities:{change_model:true},models:[{model:'sonnet',efforts:[]}]}]}} as unknown as WorkerHost;
 beforeAll(()=>{
  Object.defineProperty(globalThis,'IS_REACT_ACT_ENVIRONMENT',{value:true,configurable:true});
  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -62,14 +62,14 @@ it('WU-6a ArrowDown enters card and Escape closes with avatar focused',async()=>
  await act(async()=>avatar.focus());
  expect(avatar.getAttribute('aria-expanded')).toBe('true');
  await act(async()=>avatar.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true})));
- expect(document.activeElement?.getAttribute('aria-label')).toBe('Edit details');
+ expect(document.activeElement?.getAttribute('aria-label')).toBe('Model: Not reported');
  await act(async()=>document.activeElement!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));
  expect(document.activeElement).toBe(avatar);expect(avatar.getAttribute('aria-expanded')).toBe('false');
 });
 it('WU-7 a card dialog returns focus without reopening card, and next keyboard focus opens it',async()=>{
  const {avatar}=await mount(true);const matches=avatar.matches.bind(avatar);vi.spyOn(avatar,'matches').mockImplementation(selector=>selector===':focus-visible'?true:matches(selector));
  await act(async()=>avatar.focus());
- await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Edit details"]')!.click());
+ await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Model: Not reported"]')!.click());
  expect(avatar.getAttribute('aria-expanded')).toBe('false');
  await act(async()=>document.querySelector<HTMLButtonElement>('dialog button')!.focus());
  await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('dialog button')].find(b=>b.textContent==='Cancel')!.click());

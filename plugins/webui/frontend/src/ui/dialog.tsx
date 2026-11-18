@@ -15,10 +15,10 @@ import {TruncatedText} from "./truncated-text";
  * `actions` says how it is dismissed. "close-button" (the default) puts a × beside the title. "footer" ends it with
  * buttons: with a `confirmLabel` it asks to confirm, Cancel first and focused, then the confirm button; without one it
  * has a single Close, focused. "none" leaves the buttons to its content (a form with its own Save and Cancel).
- * `headerActions` sit beside the title.
+ * `headerActions` sit beside the title; `headerFooter` holds content below it inside the header.
  */
-export function Dialog({open = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
-  onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; confirmBusy?: boolean; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode}) {
+export function Dialog({open = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions, headerFooter}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
+  onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; confirmBusy?: boolean; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode; headerFooter?: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const titleID = useId();
@@ -76,7 +76,7 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
     onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }} {...tabLoop}>
     <header><div><h2 id={titleID}><TruncatedText text={title} /></h2>{context !== undefined && <p className="ui-dialog-context">{context}</p>}</div>{headerActions}
-      {actions === "close-button" && <IconButton ref={closeRef} icon="close" label="Close" variant="ghost" onClick={onClose} />}</header>
+      {actions === "close-button" && <IconButton ref={closeRef} icon="close" label="Close" variant="ghost" onClick={onClose} />}{headerFooter}</header>
     {children}
     {actions === "footer" && <div className="dialog-actions">
       <Button variant="outline" autoFocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</Button>

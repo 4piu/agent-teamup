@@ -28,14 +28,15 @@ import {cardOffers, MemberCardBody} from './member-runtime';
 const hosts=[{host_id:'host',report:{adapters:[{adapter:'claude-stream-json',capabilities:{change_model:true,compact:true,stop_task:true},autocompact:{min:1,max:100}}]}}] as unknown as import('./types').WorkerHost[];
 it.each(['starting','running','recovering','limited','stopped','needs_you'])("WU-4, WU-6 offers in %s",state=>{
  const item={...member,worker:{...member.worker!,state}};
- expect(cardOffers(item,true,true,true,hosts)).toEqual({details:true,model:state==='running',autocompact:true,conversation:true,commands:true});
- expect(cardOffers(item,false,false,true,hosts)).toEqual({details:false,model:false,autocompact:false,conversation:false,commands:false});
- expect(cardOffers(item,true,true,true,[])).toEqual({details:false,model:false,autocompact:false,conversation:false,commands:true});
+ expect(cardOffers(item,true,true,hosts)).toEqual({model:state==='running',autocompact:true,conversation:true,commands:true});
+ expect(cardOffers(item,false,true,hosts)).toEqual({model:false,autocompact:false,conversation:false,commands:false});
+ expect(cardOffers(item,true,true,[])).toEqual({model:false,autocompact:false,conversation:false,commands:true});
 });
 it("WU-4 a missing editable value says Not reported; historical note follows all facts",()=>{
- const markup=renderToStaticMarkup(<MemberCardBody member={member} edits={{Model:<button>model</button>,'Auto-compact':<button>compact</button>}}/>);
- expect(markup).toContain('<dt>Model</dt><dd>Not reported<button>model</button>');
- expect(markup).toContain('<dt>Auto-compact</dt><dd>Not reported<button>compact</button>');
+ const markup=renderToStaticMarkup(<MemberCardBody member={member} changes={{Model:()=>{},'Auto-compact':()=>{}}}/>);
+ expect(markup).toContain('aria-label="Model: Not reported"');
+ expect(markup).toContain('aria-haspopup="dialog"');
+ expect(markup).toContain('aria-label="Auto-compact: Not reported"');
  expect(markup.indexOf('</dl>')).toBeLessThan(markup.indexOf('Some values below'));
 });
 
@@ -52,10 +53,12 @@ it.each(['starting','running','recovering','limited','stopped','needs_you',null]
  const workers={...controller.workers.current(),hosts,hostsLoaded:true};vi.spyOn(controller.workers,'current').mockReturnValue(workers);
  try{
  const markup=renderToStaticMarkup(<BoundMemberCard member={item} controller={controller} onAction={()=>{}}/>);
- expect(markup).toContain('aria-label="Edit details"');expect(markup).toContain('>Commands</button>');
+ expect(markup).not.toContain('aria-label="Edit details"');expect(markup).not.toContain('>Commands</button>');
+ expect((markup.match(/member-card-footer/g)||[])).toHaveLength(1);
  expect(markup).not.toContain('>History<');expect(markup).not.toContain('>Managed<');expect(markup).not.toContain('>Online<');
  expect(markup.indexOf('A long description')).toBeLessThan(markup.indexOf('<dl'));
  expect(markup.indexOf('</dl>')).toBeLessThan(markup.indexOf('member-card-footer'));
- expect(markup.includes('>Open conversation</button>')).toBe(state!==null);
+ expect(markup.includes('>Conversation</button>')).toBe(state!==null);
+ expect(markup.includes('>Actions</button>')).toBe(state===null);
  }finally{controller.stop();vi.restoreAllMocks();}
 });

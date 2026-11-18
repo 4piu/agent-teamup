@@ -43,12 +43,12 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose, 
     const unsubscribe = controller.subscribe(() => {if (removed()) {onClose(); queueMicrotask(focusRoster);}});
     return () => {unsubscribe(); if (removed()) queueMicrotask(focusRoster);};
   }, [controller, member.id, onClose]);
-  return <Dialog title={member.display_name} className="worker-conversation-panel" returnTo={returnTo} onClose={onClose}>
-    <div ref={strip}><Tabs aria-label={`${member.display_name} views`} onKeyDown={event=>{
+  return <Dialog title={member.display_name} className="worker-conversation-panel" returnTo={returnTo} onClose={onClose} headerFooter={
+    <div className="worker-panel-tabs" ref={strip}><Tabs aria-label={`${member.display_name} views`} onKeyDown={event=>{
       const current=tabs.indexOf(selected);
       const next=event.key==="ArrowRight" ? (current+1)%tabs.length : event.key==="ArrowLeft" ? (current+tabs.length-1)%tabs.length : event.key==="Home" ? 0 : event.key==="End" ? tabs.length-1 : -1;
       if(next<0)return;event.preventDefault();setSelected(tabs[next]);strip.current?.querySelector<HTMLElement>(`[data-view="${tabs[next]}"]`)?.focus();
-    }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?"Conversation":"Actions"}</Tab>)}</Tabs></div>
+    }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?"Conversation":"Actions"}</Tab>)}</Tabs></div>}>
     <div className="worker-panel-tab" role="tabpanel" id={`${base}-${selected}-panel`} aria-labelledby={`${base}-${selected}`}>
       {selected==="conversation" ? <WorkerConversationContent member={member} controller={controller} returnTo={returnTo} onClose={onClose}/> : <WorkerCardCommands member={member} controller={controller}/>}
     </div>
@@ -166,13 +166,12 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
         {(view.loading === "older" || view.loading === "latest") ? <p className="worker-conversation-note">Loading…</p> : view.loaded && view.older === null && <p className="worker-conversation-note">Start of the conversation</p>}
         {view.loadEarlier && <Button variant="outline" size="sm" disabled={Boolean(view.loading)} onClick={() => void store.older()}>Load earlier</Button>}
         <ol>{turns.map(turn=><li key={turn.id} className="worker-conversation-turn">
-          {turn.prompt && <ConversationEntry item={turn.prompt} running={false} expanded={false}/>}
-          <ol>{turn.parts.map((part,index)=>{
+          {turn.prompt && <><div className="worker-conversation-divider">{turn.prompt.at && <span><Time value={turn.prompt.at}/></span>}</div><ol><ConversationEntry item={turn.prompt} running={false} expanded={false}/></ol></>}
+          <ol>{turn.parts.map(part=>{
             const id=part.items[0].id,group=part.items[0].kind==="tool" && part.items.length>1;
             const expanded=toggles.groups[id]??part.running;
-            const label=(part.items[0].kind==="reply" || part.items[0].kind==="tool") && !turn.parts.slice(0,index).some(prior=>prior.items[0].kind==="reply" || prior.items[0].kind==="tool");
             const rows=part.items.map(item=><ConversationEntry key={item.id} item={item} running={busy && !view.jumped && view.items.indexOf(item)>lastPrompt} expanded={toggles.rows[item.id]??false} onToggle={button=>toggle("rows",item.id,toggles.rows[item.id]??false,button)}/>);
-            return <li key={id} className="worker-conversation-part">{label && <strong className="worker-conversation-label">{member.display_name}</strong>}<ol>{group ? <ToolGroup part={part} expanded={expanded} onToggle={button=>toggle("groups",id,expanded,button)}>{rows}</ToolGroup> : rows}</ol></li>;
+            return <li key={id} className="worker-conversation-part"><ol>{group ? <ToolGroup part={part} expanded={expanded} onToggle={button=>toggle("groups",id,expanded,button)}>{rows}</ToolGroup> : rows}</ol></li>;
           })}</ol>
         </li>)}</ol>
       </div>
@@ -181,7 +180,7 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
         else if (scroller.current) {scroller.current.scrollTop = scroller.current.scrollHeight; following.current = true; store.setAtBottom(true); setNewActivity(false);}
       }}>{view.jumped ? "Jump to latest" : "New activity"}</Button>}
     </div>
-    <footer className="worker-conversation-status">{conversationStatus(member, !online)}</footer>
+    <footer className="worker-conversation-status"><span className="worker-conversation-status-dot" aria-hidden="true" data-state={!online?"warning":busy?"busy":member.worker?.state==="running"?"idle":"warning"}/>{conversationStatus(member, !online)}</footer>
   </>;
 }
 const bytes = new TextEncoder();
@@ -244,7 +243,6 @@ const ConversationEntry = memo(function ConversationEntry({item, running, expand
       </div>
       <div id={id} hidden={!expanded} className="worker-conversation-details"><strong>Input</strong><pre tabIndex={0}>{tool.input}</pre><CutNote text={tool.input} full={tool.input_bytes}/><strong>Output</strong><pre tabIndex={0}>{tool.output}</pre><CutNote text={tool.output} full={tool.output_bytes}/></div>
     </> : item.kind==="prompt" ? <div className="worker-conversation-request">
-      <strong className="worker-conversation-label">Asked{item.at && <> · <Time value={item.at}/></>}</strong>
       <p className="worker-conversation-prompt">{item.text}</p><CutNote text={item.text??""} full={item.text_bytes}/>
     </div> : <><div className="markdown"><RenderedHTML html={html}/></div><CutNote text={item.text??""} full={item.text_bytes}/></>}
   </li>;

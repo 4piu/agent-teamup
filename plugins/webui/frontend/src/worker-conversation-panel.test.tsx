@@ -107,21 +107,21 @@ it("WV-19 an unfilled panel reads ten older pages then offers Load earlier",asyn
   const earlier=[...document.querySelectorAll("button")].find(button=>button.textContent==="Load earlier")!;expect(earlier).toBeDefined();
   await act(async()=>earlier.click());expect(fetchJSON.mock.calls.filter(([path])=>path.includes("/conversation")).length).toBe(21);
 });
-it("WU-8 Commands makes no conversation reads, discards pages and starts a fresh window on return",async()=>{
+it("WU-8 Actions makes no conversation reads, discards pages and starts a fresh window on return",async()=>{
  const {controller,fetchJSON}=controllerWith();
  let fail=true;
  fetchJSON.mockImplementation(async path=>path==="/api/v1/hosts"?{hosts:[host]}:path.includes("/commands")?(fail?Promise.reject(new Error("failed")):{items:[],has_more:false}):newest);
  await controller.workers.refreshHosts();
  await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} initialTab="commands" onClose={()=>{}}/>,controller);
  expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/conversation'))).toHaveLength(0);
- expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load the commands.");
+ expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load the actions.");
  fail=false;
  await act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Try again')!.click());
- expect(document.body.textContent).toContain('No commands yet.');
+ expect(document.body.textContent).toContain('No actions yet.');
  const select=async(name:string)=>act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b=>b.textContent===name)!.click());
  await select('Conversation');
  expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/conversation'))).toHaveLength(1);
- await select('Commands');await select('Conversation');
+ await select('Actions');await select('Conversation');
  expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/conversation'))).toHaveLength(2);
  expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/commands'))).toHaveLength(3);
 });
@@ -131,7 +131,7 @@ it("WU-13 to WU-17a groups tool runs, retains toggles through updates and resets
  const {controller,fetchJSON}=controllerWith([host],page);await controller.workers.refreshHosts();
  const {render}=await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
  expect(document.querySelectorAll('.worker-conversation-turn')).toHaveLength(1);
- expect(document.querySelectorAll('.worker-conversation-part>.worker-conversation-label')).toHaveLength(1);
+ expect(document.querySelectorAll('.worker-conversation-part>.worker-conversation-label')).toHaveLength(0);
  const group=()=>document.querySelector<HTMLButtonElement>('.worker-conversation-group-button')!;
  expect(group().textContent).toBe('Used 2 tools (1 failed)');expect(group().getAttribute('aria-expanded')).toBe('false');
  await act(async()=>group().click());
@@ -165,7 +165,7 @@ it("CP-9 to CP-11 header owns tabs, rounds own their times and status has a deco
  expect.soft(panel.querySelector('header [role="tablist"]')).not.toBeNull();
  const turns=panel.querySelectorAll('.worker-conversation-turn');
  expect.soft(turns[0].querySelector('.worker-conversation-divider')).toBeNull();
- expect.soft(turns[1].querySelector('.worker-conversation-divider time')?.getAttribute('datetime')).toBe('2026-11-18T10:00:00Z');
+ expect.soft(turns[1].querySelector('.worker-conversation-divider time')?.getAttribute('datetime')).toBe('2026-11-18T10:00:00.000Z');
  expect.soft(panel.querySelector('.worker-conversation-request')?.textContent).not.toContain('Asked');
  expect.soft(panel.querySelector('.worker-conversation-scroller')?.textContent).not.toContain('Ada');
  expect.soft(panel.querySelector('.worker-conversation-status-dot')?.getAttribute('aria-hidden')).toBe('true');
