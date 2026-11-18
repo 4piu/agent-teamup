@@ -2072,9 +2072,12 @@ describe("RoomController question batches", () => {
     await expect(controller.submitQuestionBatch("msg_q", "key-3", payload)).rejects.toBeInstanceOf(TransportResponseLostError);
   });
 
-  it.each([undefined, null, "unsupported"])("an answered result with status %s is uncertain", async (replyStatus) => {
-    const {controller} = await started([{message_id: "msg_q", state: "answered", sequence: 30, reply_status: replyStatus}]);
-    await expect(controller.submitQuestionBatch("msg_q", "invalid-result", {answers: []})).rejects.toBeInstanceOf(TransportResponseLostError);
+  // TIDYUP U-6 negative fixture: this unsupported result used to be accepted.
+  it.each([undefined, null, "unsupported", "asker_unavailable"])("an answered result with status %s is uncertain", async (replyStatus) => {
+    const {controller} = await started([{message_id: "msg_q", state: "answered", sequence: 30, reply_status: replyStatus, reply_message_id: "msg_reply"}]);
+    const result = controller.submitQuestionBatch("msg_q", "invalid-result", {answers: []});
+    await expect(result).rejects.toBeInstanceOf(TransportResponseLostError);
+    await expect(result).rejects.toMatchObject({cause: {message: "The room returned an invalid question result."}});
   });
 
   it("a source message found gone is dropped, remembered gone, and announced", async () => {
