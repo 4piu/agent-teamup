@@ -1878,7 +1878,7 @@ export class RoomController {
 function questionResult(result: QuestionBatchResult, messageID: string, state: QuestionBatchResult["state"]): QuestionBatchResult {
   // An unreadable success may still have committed: it is uncertain, like a lost response.
   if (typeof result !== "object" || result === null || result.message_id !== messageID || result.state !== state || !Number.isSafeInteger(result.sequence) ||
-    (state === "answered" && result.reply_status !== "sent" && result.reply_status !== "asker_unavailable")) {
+    (state === "answered" && result.reply_status !== "sent")) {
     throw new TransportResponseLostError(new Error("The room returned an invalid question result."));
   }
   return result;

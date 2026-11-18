@@ -295,7 +295,7 @@ export interface QuestionBatch {
   answers: QuestionAnswer[] | null;
   closed_by_member_id: string | null;
   closed_at: string | null;
-  reply_status: "sent" | "asker_unavailable" | null;
+  reply_status: "sent" | null;
   reply_message_id: string | null;
 }
 /** A submit or withdraw result; reply fields only for answered. */
@@ -303,7 +303,7 @@ export interface QuestionBatchResult {
   message_id: string;
   state: "answered" | "withdrawn";
   sequence: number;
-  reply_status?: "sent" | "asker_unavailable";
+  reply_status?: "sent";
   reply_message_id?: string | null;
 }
 /** One page of the caller's own answerer queue, oldest first. */

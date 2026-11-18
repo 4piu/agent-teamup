@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -26,10 +27,8 @@ const (
 	QuestionBatchSubmit   = "question_batch.submit"
 	QuestionBatchWithdraw = "question_batch.withdraw"
 
-	// ReplySent and ReplyAskerUnavailable say what an answered batch did
-	// with its generated reply.
-	ReplySent             = "sent"
-	ReplyAskerUnavailable = "asker_unavailable"
+	// ReplySent records that an answered batch admitted its generated reply.
+	ReplySent = "sent"
 )
 
 // ErrQuestionBatchClosed refuses any change to an answered or withdrawn
@@ -472,16 +471,16 @@ closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id 
 			if err != nil {
 				return err
 			}
-			var reply any
-			result.ReplyStatus = ReplyAskerUnavailable
-			if asker.Membership == MemberActive {
-				replyID, err := r.admitQuestionBatchReplyTx(ctx, tx, actor, member, channelID, messageID, askerID,
-					QuestionBatchReplyText(batch.Questions, normalized))
-				if err != nil {
-					return err
-				}
-				reply, result.ReplyStatus, result.ReplyMessageID = replyID, ReplySent, replyID
+			if asker.Membership != MemberActive {
+				log.Printf("question batch %s submit refused: asker %s is %s", messageID, askerID, asker.Membership)
+				return fmt.Errorf("%w: question batch %s: asker %s is not active", ErrInvariant, messageID, askerID)
 			}
+			replyID, err := r.admitQuestionBatchReplyTx(ctx, tx, actor, member, channelID, messageID, askerID,
+				QuestionBatchReplyText(batch.Questions, normalized))
+			if err != nil {
+				return err
+			}
+			result.ReplyStatus, result.ReplyMessageID = ReplySent, replyID
 			sequence, err := r.appendEventSequence(ctx, tx, actor, "message.question_batch.updated", "message", messageID, nil)
 			if err != nil {
 				return err
@@ -489,7 +488,7 @@ closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ? WHERE message_id 
 			if _, err := tx.ExecContext(ctx, `UPDATE question_batches SET state = 'answered', answers_json = ?,
 closed_sequence = ?, closed_by_member_id = ?, closed_at_us = ?, reply_status = ?, reply_message_id = ?
 WHERE message_id = ? AND state = 'open'`, string(answersJSON), sequence, member.ID, now.UnixMicro(),
-				result.ReplyStatus, reply, messageID); err != nil {
+				result.ReplyStatus, replyID, messageID); err != nil {
 				return fmt.Errorf("answer question batch: %w", err)
 			}
 			result.State, result.Sequence = QuestionBatchAnswered, sequence
@@ -559,6 +558,10 @@ WHERE project_id = ? AND actor_scope = ? AND operation = ? AND idempotency_key =
 	var result QuestionBatchResult
 	if err := json.Unmarshal([]byte(recorded), &result); err != nil {
 		return QuestionBatchResult{}, false, fmt.Errorf("%w: question batch request result: %v", ErrInvariant, err)
+	}
+	if result.State == QuestionBatchAnswered && (result.ReplyStatus != ReplySent || result.ReplyMessageID == "") {
+		log.Printf("question batch %s replay refused: unsupported recorded result", result.MessageID)
+		return QuestionBatchResult{}, false, fmt.Errorf("%w: question batch %s: unsupported recorded result", ErrInvariant, result.MessageID)
 	}
 	result.Replayed = true
 	return result, true, nil

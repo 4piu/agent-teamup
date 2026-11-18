@@ -110,8 +110,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
 
   const summary = `${questionCount(batch.questions.length)} for ${answerer ? "you" : names(batch.answerer_member_id)}`;
   const outcome = batch.state === "answered" ? <p className="question-outcome">
-      {batch.reply_status === "asker_unavailable" ? "Answers saved; asker is no longer active."
-        : `Answered by ${batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? batch.answerer_member_id)}.`}
+      {`Answered by ${batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? batch.answerer_member_id)}.`}
       {batch.reply_status === "sent" && batch.reply_message_id &&
         (replyGone ? <span className="question-open-failure" role="alert">This message isn't available.</span>
           : <Button variant="ghost" type="button" className="question-link" onClick={() => replyOpen.run(async () => { if (await openMessage(batch.reply_message_id!, message.channel_id) === false) setReplyGone(true); })}>Open the reply</Button>)}

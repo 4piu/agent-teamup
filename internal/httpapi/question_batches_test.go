@@ -166,11 +166,43 @@ func TestQuestionBatchHTTPRefusesExplicitNull(t *testing.T) {
 func TestQuestionBatchHTTPInactiveAskerIsInternalError(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	sent := askBatchHTTP(t, f, "qa-inactive", qaBatchJSON(f))
-	if _, err := f.api.store.DB().Exec(`UPDATE members SET status='dismissed' WHERE member_id=?`, f.agentMember); err != nil {
+	if _, err := f.api.store.DB().Exec(`UPDATE members SET status='dismissed', dismissed_at_us=updated_at_us WHERE member_id=?`, f.agentMember); err != nil {
 		t.Fatal(err)
 	}
 	r := f.api.request(http.MethodPost, "/v1/messages/"+sent.Message.ID+"/question-batch:submit", `{"answers":[{"question_id":"q1","choice_ids":["a"]},{"question_id":"q2","text":"x"}]}`, f.operator, map[string]string{"Idempotency-Key": "qa-inactive-submit"})
 	if r.Code != http.StatusInternalServerError || !strings.Contains(r.Body.String(), `"code":"internal_error"`) || !strings.Contains(r.Body.String(), "an internal server error occurred") {
 		t.Fatalf("submit = %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestQuestionBatchResultSchemaRequiresReplyExactlyWhenAnswered(t *testing.T) {
+	schema := compileContractSchema(t, "/components/schemas/QuestionBatchResult")
+	base := map[string]any{"message_id": "msg_00000000000000000000000000", "sequence": float64(1)}
+	for _, state := range []string{"answered", "withdrawn"} {
+		for _, status := range []bool{false, true} {
+			for _, reply := range []bool{false, true} {
+				value := map[string]any{}
+				for key, v := range base {
+					value[key] = v
+				}
+				value["state"] = state
+				if status {
+					value["reply_status"] = "sent"
+				}
+				if reply {
+					value["reply_message_id"] = "msg_00000000000000000000000004"
+				}
+				valid := state == "answered" && status && reply || state == "withdrawn" && !status && !reply
+				if err := schema.Validate(value); (err == nil) != valid {
+					t.Errorf("%v: valid=%v, error=%v", value, valid, err)
+				}
+			}
+		}
+	}
+	for _, reply := range []any{nil, float64(1)} {
+		value := map[string]any{"message_id": base["message_id"], "sequence": float64(1), "state": "answered", "reply_status": "sent", "reply_message_id": reply}
+		if err := schema.Validate(value); err == nil {
+			t.Errorf("accepted reply ID %v", reply)
+		}
 	}
 }

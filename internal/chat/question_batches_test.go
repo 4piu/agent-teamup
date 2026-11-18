@@ -571,7 +571,7 @@ func TestQuestionBatchChannelDeletePurges(t *testing.T) {
 func TestQuestionBatchSubmitInactiveAskerIsInvariant(t *testing.T) {
 	room := newQARoom(t)
 	sent := room.ask(t, "invariant-ask", sampleBatch(room.boot.Human.ID))
-	if _, err := room.store.DB().Exec(`UPDATE members SET status='dismissed' WHERE member_id=?`, room.asker.Member.ID); err != nil {
+	if _, err := room.store.DB().Exec(`UPDATE members SET status='dismissed', dismissed_at_us=updated_at_us WHERE member_id=?`, room.asker.Member.ID); err != nil {
 		t.Fatal(err)
 	}
 	var output bytes.Buffer
@@ -603,7 +603,10 @@ func TestQuestionBatchReplayRefusesUnsupportedResult(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result.ReplyStatus, result.ReplyMessageID = status, ""
+			result.ReplyStatus = status
+			if status == "sent" {
+				result.ReplyMessageID = ""
+			}
 			encoded, err := json.Marshal(result)
 			if err != nil {
 				t.Fatal(err)

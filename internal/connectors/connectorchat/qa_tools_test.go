@@ -111,7 +111,6 @@ func TestQuestionBatchToolsReportHonestly(t *testing.T) {
 	}
 	for want, result := range map[string]map[string]any{
 		"sent to the asker as msg_reply": {"message_id": "msg_q", "state": "answered", "sequence": 9, "reply_status": "sent", "reply_message_id": "msg_reply"},
-		"no longer active, so no reply":  {"message_id": "msg_q", "state": "answered", "sequence": 9, "reply_status": "asker_unavailable", "reply_message_id": nil},
 	} {
 		room := &questionRoom{result: result}
 		rendered, err := ExecuteQuestionBatchTool(ctx, room, ToolQuestionBatchSubmit, submit, reactionPresentation(4096))

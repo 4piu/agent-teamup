@@ -75,11 +75,7 @@ func questionBatchResultDocument(result chat.QuestionBatchResult) map[string]any
 	document := map[string]any{"message_id": result.MessageID, "state": result.State, "sequence": result.Sequence}
 	if result.State == chat.QuestionBatchAnswered {
 		document["reply_status"] = result.ReplyStatus
-		var reply any
-		if result.ReplyMessageID != "" {
-			reply = result.ReplyMessageID
-		}
-		document["reply_message_id"] = reply
+		document["reply_message_id"] = result.ReplyMessageID
 	}
 	return document
 }

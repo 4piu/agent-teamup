@@ -164,11 +164,11 @@ type QuestionAnswer struct {
 	Text       string   `json:"text"`
 }
 
-// TerminalQuestionBatchForMeasure fills a batch's largest fixed terminal
-// metadata (not its answers, unknown at send), so admission can check that
-// the receipt stays within max_tool_result_bytes once the batch closes.
+// TerminalQuestionBatchForMeasure fills the longest fixed terminal metadata
+// a batch can have (not its answers, unknown at send), so admission can check
+// that the receipt stays within max_tool_result_bytes once the batch closes.
 func TerminalQuestionBatchForMeasure(batch QuestionBatch, messageID string) QuestionBatch {
-	state, status, closedAt := "withdrawn", "asker_unavailable", "2006-01-02T15:04:05.999999999Z"
+	state, status, closedAt := "withdrawn", "sent", "2006-01-02T15:04:05.999999999Z"
 	answerer, reply := batch.AnswererMemberID, messageID
 	batch.State, batch.Sequence = state, math.MaxInt64
 	batch.ClosedByMemberID, batch.ClosedAt = &answerer, &closedAt

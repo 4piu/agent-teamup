@@ -242,8 +242,6 @@ func ExecuteQuestionBatchTool(ctx context.Context, room MailboxQuestionBatchRoom
 	switch {
 	case receipt.State == "withdrawn":
 		text = fmt.Sprintf("Withdrew the questions on %s (sequence %d).", receipt.MessageID, receipt.Sequence)
-	case receipt.ReplyStatus == "asker_unavailable":
-		text = fmt.Sprintf("Answered the questions on %s (sequence %d). Your answers are saved; the asker is no longer active, so no reply was sent.", receipt.MessageID, receipt.Sequence)
 	default:
 		text = fmt.Sprintf("Answered the questions on %s (sequence %d); your answers were sent to the asker as %s.", receipt.MessageID, receipt.Sequence, receipt.ReplyMessageID)
 	}
@@ -418,11 +416,7 @@ func writeRenderedQuestionBatch(text *strings.Builder, message *renderMessage, l
 		if batch.ClosedAt != nil {
 			when = " at " + batch.ClosedAt.UTC().Format("2006-01-02 15:04 UTC")
 		}
-		if batch.ReplyStatus == "asker_unavailable" {
-			fmt.Fprintf(text, "Answered by %s%s; the asker was no longer active, so no reply was sent.\n", name(batch.ClosedByMemberID), when)
-		} else {
-			fmt.Fprintf(text, "Answered by %s%s; reply %s.\n", name(batch.ClosedByMemberID), when, batch.ReplyMessageID)
-		}
+		fmt.Fprintf(text, "Answered by %s%s; reply %s.\n", name(batch.ClosedByMemberID), when, batch.ReplyMessageID)
 	case "withdrawn":
 		fmt.Fprintf(text, "Withdrawn by %s.\n", name(batch.ClosedByMemberID))
 	}
