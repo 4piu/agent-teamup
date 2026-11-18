@@ -197,3 +197,32 @@ it("WV-19 the byte cap acts independently below 500 items on legal pages", async
   expect(retainedBytes).toBeLessThanOrEqual(4 * 1024 * 1024);
   expect(retainedBytes).toBeGreaterThan(3.75 * 1024 * 1024);
 });
+
+it("WV-19 overlapping OpenCode after pages retain contiguous history through eviction and before", async () => {
+  vi.useFakeTimers();
+  const overlapping = (start: number, count: number): ConversationPage => ({...page(start, count), newer: `c:${start + count - 1}`});
+  const read = vi.fn(async (query: {before?: string; after?: string}) => {
+    if (query.before) return overlapping(Number(query.before.split(":")[1]) - 100, 100);
+    if (query.after) return overlapping(Number(query.after.split(":")[1]), 99);
+    return overlapping(400, 100);
+  });
+  store = new WorkerConversation(read); store.configure(true, true, true); await flush();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(store.current().retainedCount).toBeLessThanOrEqual(500);
+  await store.older();
+  const ids = store.current().items.map(item => Number(item.id));
+  expect(ids.slice(1).flatMap((id, index) => id === ids[index] + 1 ? [] : [[ids[index], id]])).toEqual([]);
+  expect(new Set(ids).size).toBe(ids.length);
+});
+
+it("WV-19 dropping newest pages preserves their items shared with retained older pages", async () => {
+  const read = async (query: {before?: string; after?: string}) => query.before ? page(Number(query.before.split(":")[1]) - 98, 99) : page(1000);
+  store = new WorkerConversation(read); store.configure(false, true, true); await flush();
+  for (let n = 0; n < 5; n++) await store.older();
+  expect(store.current().jumped).toBe(true);
+  expect(store.current().items.at(-1)?.id).toBe("1000");
+  await store.older();
+  expect(store.current().items.at(-1)?.id).toBe("902");
+  const ids = store.current().items.map(item => Number(item.id));
+  expect(ids.slice(1).flatMap((id, index) => id === ids[index] + 1 ? [] : [[ids[index], id]])).toEqual([]);
+});
