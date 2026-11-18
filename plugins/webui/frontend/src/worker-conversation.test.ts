@@ -21,12 +21,12 @@ it("WV-19 merges overlap and updated tool IDs in place, bounding the window to 5
 it("WV-19 keeps at most 4 MiB of shown text and reloads from the retained page boundary", async () => {
   const text = "é".repeat(4096);
   vi.useFakeTimers(); let start = 0;
-  store = new WorkerConversation(async () => {const result = page(start); result.items = result.items.map(item => ({...item,text})); start+=100; return result;});
+  store = new WorkerConversation(async () => {const result = page(start,23); result.items = result.items.map(item => ({...item,text})); start+=23; return result;});
   store.configure(true, true, true); await flush();
-  await vi.advanceTimersByTimeAsync(12000);
+  await vi.advanceTimersByTimeAsync(44000);
   expect(store.current().items).toHaveLength(500);
   expect(store.current().items.reduce((sum,item) => sum + new TextEncoder().encode(item.text).length, 0)).toBeLessThanOrEqual(4*1024*1024);
-  expect(store.current().older).toBe("c:200");
+  expect(store.current().older).toBe("c:23");
 });
 it("WV-20 has one read in flight, stops hidden/offline polling and makes the final idle read", async () => {
   vi.useFakeTimers(); let resolve!: (page: ConversationPage) => void;
@@ -36,8 +36,8 @@ it("WV-20 has one read in flight, stops hidden/offline polling and makes the fin
   resolve(page(0)); await flush();
   await vi.advanceTimersByTimeAsync(2000); expect(read).toHaveBeenCalledTimes(2);
   expect(read.mock.calls[1]?.[0]).toEqual({after: "c:100"});
-  store.configure(false, true, true); resolve(page(100)); await flush();
-  expect(read).toHaveBeenCalledTimes(3); resolve(page(200)); await flush();
+  store.configure(false, true, true); resolve(page(100,99)); await flush();
+  expect(read).toHaveBeenCalledTimes(3); resolve(page(200,99)); await flush();
   await vi.advanceTimersByTimeAsync(10000); expect(read).toHaveBeenCalledTimes(3);
   store.configure(true, true, false); await vi.advanceTimersByTimeAsync(6000); expect(read).toHaveBeenCalledTimes(3);
   store.configure(true, false, true); await vi.advanceTimersByTimeAsync(6000); expect(read).toHaveBeenCalledTimes(3);
@@ -96,4 +96,57 @@ it("a failed final read shows its error, because an idle worker has no automatic
   store=new WorkerConversation(async()=>{if(fail)throw new HTTPError(504,{error:{code:"host_no_answer",message:"Ada's machine didn't answer in time. Try again."}});return page(0);});
   store.configure(true,true,true);await flush();fail=true;store.configure(false,true,true);await flush();
   expect(store.current().error).toBe("Ada's machine didn't answer in time. Try again.");expect(store.current().items).toHaveLength(100);
+});
+it("WV-19 holds unmatched results in the bound and merges only result fields into calls",async()=>{
+  const result={id:"tool",kind:"tool" as const,at:null,tool:{name:"",summary:"",input:"",input_bytes:0,status:"done" as const,output:"PASS",output_bytes:4}};
+  let answer:ConversationPage={...page(100,0),items:[result]};
+  store=new WorkerConversation(async()=>answer);store.configure(false,true,true);await flush();
+  expect(store.current().items).toEqual([]);
+  answer={...page(0,0),items:[{...result,tool:{...result.tool,name:"shell",summary:"go test",input:"go test",input_bytes:7,status:"running",output:"",output_bytes:0}}]};
+  await store.older();expect(store.current().items).toHaveLength(1);expect(store.current().items[0].tool).toMatchObject({name:"shell",summary:"go test",input:"go test",status:"done",output:"PASS"});
+});
+it("WV-20 pauses live reads while Jump is shown, then resumes from the newest page",async()=>{
+  vi.useFakeTimers();let answer=page(500);const read=vi.fn(async()=>answer);
+  store=new WorkerConversation(read);store.configure(true,true,true);await flush();
+  for(let start=400;start>=0;start-=100){answer=page(start);await store.older();}
+  const count=read.mock.calls.length;await vi.advanceTimersByTimeAsync(6000);expect(read).toHaveBeenCalledTimes(count);
+  answer=page(1000,2);await store.latest();await vi.advanceTimersByTimeAsync(2000);expect(read.mock.calls.length).toBe(count+2);
+});
+it("WV-20 a rejected before cursor reads newest and shows the replacement notice",async()=>{
+  let fail=false;const read=vi.fn(async(query:{before?:string;after?:string})=>{if(fail&&query.before)throw new HTTPError(400,{error:{code:"input_invalid",message:"cursor is invalid"}});return fail?{...page(900,1),conversation:"new"}:page(100);});
+  store=new WorkerConversation(read);store.configure(false,true,true);await flush();fail=true;await store.older();await flush();
+  expect(read.mock.calls.at(-1)?.[0]).toEqual({});expect(store.current().items[0].id).toBe("900");expect(store.current().replaced).toBe(true);expect(store.current().error).toBeUndefined();
+});
+it("WV-20 clear discards a pending old read and reloads the newest conversation",async()=>{
+  vi.useFakeTimers(); let calls=0; let answer=page(0,1); let finish!: (page:ConversationPage)=>void; let pendingSignal!:AbortSignal;
+  store=new WorkerConversation(async(_query,signal)=>{if(++calls===2){pendingSignal=signal;return new Promise(resolve=>{finish=resolve;});}return answer;});
+  store.configure(true,true,true);await flush();await vi.advanceTimersByTimeAsync(2000);
+  answer={...page(900,1),conversation:"new"};store.cleared();await flush();expect(pendingSignal.aborted).toBe(true);
+  expect(store.current().items[0].id).toBe("900");expect(store.current().replaced).toBe(true);
+  finish(page(200,1));await flush();expect(store.current().items[0].id).toBe("900");
+});
+it("WV-19 automatic filling stops at ten before reads until Load earlier is chosen",async()=>{
+  let position=100;const read=vi.fn(async()=>page(position--,0));store=new WorkerConversation(read);store.configure(false,true,true);await flush();
+  for(let i=0;i<15;i++)await store.fillOlder();
+  expect(read).toHaveBeenCalledTimes(11);expect(store.current().loadEarlier).toBe(true);
+  await store.older();expect(read).toHaveBeenCalledTimes(12);expect(store.current().loadEarlier).toBe(false);
+});
+it.each([true,false])("WV-20 full after page atBottom=%s reloads newest or offers Jump",async(bottom)=>{
+  vi.useFakeTimers();let answer=page(0,1);const read=vi.fn(async()=>answer);store=new WorkerConversation(read);store.setAtBottom(bottom);store.configure(true,true,true);await flush();
+  answer=page(100);await vi.advanceTimersByTimeAsync(2000);
+  if(bottom){expect(read).toHaveBeenCalledTimes(3);expect(store.current().items[0].id).toBe("100");}
+  else{expect(read).toHaveBeenCalledTimes(2);expect(store.current().items[0].id).toBe("0");expect(store.current().jumped).toBe(true);}
+});
+it("WV-19 counts hidden result-only items toward the 500-item cap",async()=>{
+  const results=(start:number):ConversationPage=>({...page(start),items:page(start).items.map(item=>({id:item.id,kind:"tool",at:null,tool:{name:"",summary:"",status:"done",input:"",input_bytes:0,output:"ok",output_bytes:2}}))});
+  let answer=results(500);store=new WorkerConversation(async()=>answer);store.configure(false,true,true);await flush();
+  for(let start=400;start>=0;start-=100){answer=results(start);await store.older();}
+  expect(store.current().retainedCount).toBe(500);expect(store.current().items).toHaveLength(0);expect(store.current().jumped).toBe(true);
+});
+it("WV-19 result-only arrivals keep the shown call input and a repeated call keeps its known result",async()=>{
+  vi.useFakeTimers();const call={id:"tool",kind:"tool" as const,at:null,tool:{name:"shell",summary:"go test",status:"running" as const,input:"go test",input_bytes:7,output:"",output_bytes:0}};
+  let answer:ConversationPage={...page(100,0),items:[call]};store=new WorkerConversation(async()=>answer);store.configure(true,true,true);await flush();
+  answer={...page(200,0),items:[{...call,tool:{name:"",summary:"",input:"",input_bytes:0,status:"done",output:"PASS",output_bytes:4}}]};await vi.advanceTimersByTimeAsync(2000);
+  expect(store.current().items[0].tool).toMatchObject({name:"shell",input:"go test",status:"done",output:"PASS"});
+  answer={...page(0,0),items:[call]};await store.older();expect(store.current().items[0].tool?.status).toBe("done");expect(store.current().items).toHaveLength(1);
 });

@@ -1,7 +1,6 @@
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import type {RoomController} from "./state";
 import type {ConversationItem, Member} from "./types";
-import {attachmentBytes} from "./bytes";
 import {renderMarkdown} from "./markdown";
 import {RenderedHTML} from "./message-row";
 import {hostOffline, workerActivity, workerBusy} from "./member-row-state";
@@ -43,6 +42,27 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose}:
   }), [store]);
   const view = useSyncExternalStore(subscribe, store.current, store.current);
   const prior = useRef({conversation: "", loaded: false});
+  const command = workers.commands[workers.latest[member.id]];
+  const lastCommand = useRef(command ? `${command.command_id}:${command.state}` : "");
+  useEffect(() => {
+    const key = command ? `${command.command_id}:${command.state}` : "";
+    if (key === lastCommand.current) return;
+    lastCommand.current = key;
+    if (command?.kind === "clear" && command.state === "done") store.cleared();
+  }, [command, store]);
+  useEffect(() => {
+    const removed = () => {
+      const room = controller.current();
+      const members = room.live?.members ?? room.snapshot?.members;
+      return members !== undefined && !members.some(item => item.id === member.id && item.membership !== "dismissed" && !item.dismissed_at);
+    };
+    const focusRoster = () => {
+      const heading = document.getElementById("roster-heading");
+      if (heading) {heading.tabIndex = -1; heading.focus({preventScroll: true});}
+    };
+    const unsubscribe = controller.subscribe(() => {if (removed()) {onClose(); queueMicrotask(focusRoster);}});
+    return () => {unsubscribe(); if (removed()) queueMicrotask(focusRoster);};
+  }, [controller, member.id, onClose]);
   useEffect(() => {const change = () => setVisible(document.visibilityState === "visible"); document.addEventListener("visibilitychange", change); return () => document.removeEventListener("visibilitychange", change);}, []);
   useEffect(() => {store.configure(busy, online, visible);}, [store, busy, online, visible]);
   useEffect(() => () => store.dispose(), [store]);
@@ -64,53 +84,69 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose}:
       if ((view.arrival === "live" || view.arrival === "final") && !following.current) setNewActivity(true);
     }
     anchor.current = undefined;
+    store.setAtBottom(following.current);
     lastItems.current = view.items;
     prior.current = {conversation: view.conversation, loaded: view.loaded};
   }, [view.items, view.conversation, view.loaded]);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element && element.clientHeight > 0 && element.scrollHeight <= element.clientHeight && !view.loading) void store.fillOlder();
+  }, [store, view.items, view.older, view.loading, view.loaded, view.loadEarlier]);
   useEffect(() => {
     const element = scroller.current;
     const content = element?.querySelector("ol");
     if (!element || !content || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {if (following.current) element.scrollTop = element.scrollHeight;});
+    const observer = new ResizeObserver(() => {
+      if (following.current) element.scrollTop = element.scrollHeight;
+      if (element.clientHeight > 0 && element.scrollHeight <= element.clientHeight) void store.fillOlder();
+    });
     observer.observe(content);
     return () => observer.disconnect();
-  }, []);
+  }, [store]);
   const scroll = () => {
     const element = scroller.current;
     if (!element) return;
     following.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 48;
+    store.setAtBottom(following.current);
     if (following.current) setNewActivity(false);
-    if (element.scrollTop <= element.clientHeight && view.older && !view.loading && !view.error) void store.older();
+    if (element.scrollTop <= element.clientHeight && view.older && !view.loading && !view.error && !view.loadEarlier) {
+      if (element.scrollHeight <= element.clientHeight) void store.fillOlder();
+      else void store.older();
+    }
   };
+  const lastPrompt = view.items.reduce((last, item, index) => item.kind === "prompt" ? index : last, -1);
   return <Dialog title={`${member.display_name} · Conversation`} className="worker-conversation-panel" returnTo={returnTo} onClose={onClose}>
     {view.error && <Alert tone="error" title={view.error} action={{label: "Try again", onClick: () => void store.retry()}} />}
     <div className="worker-conversation-content">
       <div ref={scroller} className="worker-conversation-scroller" tabIndex={0} role="region" aria-label="Conversation" onScroll={scroll}>
         {view.replaced && <p className="worker-conversation-note">{member.display_name} started a new conversation.</p>}
         {(view.loading === "older" || view.loading === "latest") ? <p className="worker-conversation-note">Loading…</p> : view.loaded && view.older === null && <p className="worker-conversation-note">Start of the conversation</p>}
-        <ol>{view.items.map(item => <ConversationEntry key={item.id} item={item} name={member.display_name}/>)}</ol>
+        {view.loadEarlier && <Button variant="outline" size="sm" disabled={Boolean(view.loading)} onClick={() => void store.older()}>Load earlier</Button>}
+        <ol>{view.items.map((item, index) => <ConversationEntry key={item.id} item={item} name={member.display_name} running={busy && index > lastPrompt}/>)}</ol>
       </div>
       {(view.jumped || newActivity) && <Button className="worker-conversation-jump" variant="outline" onClick={() => {
         if (view.jumped) {void store.latest();}
-        else if (scroller.current) {scroller.current.scrollTop = scroller.current.scrollHeight; following.current = true; setNewActivity(false);}
+        else if (scroller.current) {scroller.current.scrollTop = scroller.current.scrollHeight; following.current = true; store.setAtBottom(true); setNewActivity(false);}
       }}>{view.jumped ? "Jump to latest" : "New activity"}</Button>}
     </div>
     <footer className="worker-conversation-status">{conversationStatus(member, !online)}</footer>
   </Dialog>;
 }
 const bytes = new TextEncoder();
+export const conversationBytes = (size: number): string => size < 1024 ? `${size} bytes` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
 function CutNote({text, full}: {text: string; full?: number}) {
   const shown = bytes.encode(text).length;
-  return full !== undefined && full > shown ? <p className="worker-conversation-note">Shown {attachmentBytes(shown)} of {attachmentBytes(full)}.</p> : null;
+  return full !== undefined && full > shown ? <p className="worker-conversation-note">Shown {conversationBytes(shown)} of {conversationBytes(full)}.</p> : null;
 }
-const ConversationEntry = memo(function ConversationEntry({item, name}: {item: ConversationItem; name: string}) {
+const ConversationEntry = memo(function ConversationEntry({item, name, running}: {item: ConversationItem; name: string; running: boolean}) {
   const [expanded, setExpanded] = useState(false);
   const html = useMemo(() => item.kind === "reply" ? renderMarkdown(item.text ?? "") : "", [item.kind, item.text]);
   const tool = item.tool;
+  const status = tool?.status === "running" && !running ? undefined : tool?.status;
   return <li data-conversation-item={item.id} data-kind={item.kind}>
     {item.kind === "gap" ? <p className="worker-conversation-note">{item.text}</p> : item.kind === "tool" && tool ? <>
       <div className="worker-conversation-tool">
-        <span role="img" aria-label={{running: "Running", done: "Done", failed: "Failed"}[tool.status]} className={`worker-conversation-icon ${tool.status}`}><span aria-hidden="true">{{running: "◌", done: "✓", failed: "×"}[tool.status]}</span></span>
+        {status ? <span role="img" aria-label={{running: "Running", done: "Done", failed: "Failed"}[status]} className={`worker-conversation-icon ${status}`}><span aria-hidden="true">{{running: "◌", done: "✓", failed: "×"}[status]}</span></span> : <span className="worker-conversation-note">No result shown</span>}
         <span className="worker-conversation-summary">{tool.summary}</span>
         <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>Details</Button>
       </div>

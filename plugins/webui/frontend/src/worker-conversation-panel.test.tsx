@@ -2,7 +2,7 @@
 import {StrictMode, act} from "react";
 import {createRoot} from "react-dom/client";
 import {afterEach, beforeAll, expect, it, vi} from "vitest";
-import {WorkerConversationPanel, conversationStatus} from "./worker-conversation-panel";
+import {WorkerConversationPanel, conversationStatus, conversationBytes} from "./worker-conversation-panel";
 import {MemberMenu} from "./member-menu";
 import {MemberCardHeader} from "./member-runtime";
 import {RoomController} from "./state";
@@ -21,9 +21,9 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close = function() {this.open=false;};
 });
 let cleanup=()=>{};
-afterEach(()=>{cleanup();cleanup=()=>{};vi.useRealTimers();});
+afterEach(()=>{cleanup();cleanup=()=>{};vi.useRealTimers();vi.restoreAllMocks();});
 function controllerWith(hosts: WorkerHost[] = [host], result = newest) {
-  const fetchJSON=vi.fn(async(path:string) => path==="/api/v1/hosts" ? {hosts} : result);
+  const fetchJSON=vi.fn(async(path:string):Promise<unknown> => path==="/api/v1/hosts" ? {hosts} : result);
   const controller=new RoomController({fetchJSON,cancelLater:()=>{}} as unknown as RoomTransport);
   return {controller,fetchJSON};
 }
@@ -44,7 +44,7 @@ it("WV-18 renders prompt text, safe Markdown, and a tool disclosure with explici
   const details=[...document.querySelectorAll("button")].find(button=>button.textContent==="Details")!;
   expect(details.getAttribute("aria-expanded")).toBe("false");expect(document.querySelector(".worker-conversation-details")).toBeNull();
   await act(async()=>details.click());expect(details.getAttribute("aria-expanded")).toBe("true");
-  expect(document.querySelector(".worker-conversation-details")?.textContent).toContain("Shown 7 B of 2.9 KB.");
+  expect(document.querySelector(".worker-conversation-details")?.textContent).toContain("Shown 7 bytes of 2.9 KB.");
   expect([...document.querySelectorAll("pre")].map(pre=>pre.textContent)).toEqual(["go test","OK"]);
 });
 it.each([
@@ -67,4 +67,40 @@ it("WV-21 status follows busy, idle, stopped and offline",()=>{
   expect(conversationStatus({...member,worker:{...member.worker!,sub_state:"idle"}},false)).toBe("Ada is idle");
   expect(conversationStatus({...member,worker:{...member.worker!,state:"stopped"}},false)).toBe("Ada isn't running. This is its saved conversation.");
   expect(conversationStatus(member,true)).toBe("Ada's machine isn't connected.");
+});
+it("WV-19 unresolved tools stop spinning after a following prompt or the worker leaving busy",async()=>{
+  const call=newest.items[2];const result={...newest,items:[{...call,id:"old"},newest.items[0],call]};
+  const {controller}=controllerWith([host],result);await controller.workers.refreshHosts();
+  const {render}=await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
+  expect(document.querySelector('[data-conversation-item="old"]')?.textContent).toContain("No result shown");expect(document.querySelectorAll('[aria-label="Running"]')).toHaveLength(1);
+  await render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:"idle"}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+  expect(document.querySelectorAll('[aria-label="Running"]')).toHaveLength(0);expect([...document.querySelectorAll('[data-kind="tool"]')].every(item=>item.textContent?.includes("No result shown"))).toBe(true);
+});
+it("WV-20 a done Clear observed by the command owner reloads the open idle panel",async()=>{
+  const {controller,fetchJSON}=controllerWith();await controller.workers.refreshHosts();
+  await mount(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:"idle"}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
+  fetchJSON.mockImplementation(async(path:string)=>path.endsWith("/commands")?{command_id:"clear_1",member_id:member.id,kind:"clear",state:"done",args:{},sender:{kind:"operator",member_id:null},created_at:"2026-11-18T00:00:00Z",finished_at:"2026-11-18T00:01:00Z",result_text:null} : {...newest,conversation:"new",items:[{id:"new",kind:"reply",text:"New conversation reply",at:null}]});
+  await act(async()=>{await controller.workers.submit(member.id,"clear",{},"clear-key");});
+  expect(document.querySelector(".worker-conversation-scroller")?.textContent).toContain("Ada started a new conversation.");expect(document.querySelector('[data-conversation-item="new"]')).not.toBeNull();
+});
+it("WV-20 closing after removal returns focus to the roster heading",async()=>{
+  const {controller}=controllerWith();await controller.workers.refreshHosts();
+  const heading=document.createElement("h2");heading.id="roster-heading";document.body.append(heading);const onClose=vi.fn();
+  await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={onClose}/>,controller);
+  const current=controller.current.bind(controller);controller.current=()=>({...current(),live:{members:[],runtime:{state:"running"},captured_at:"2026-11-18T00:00:00Z"}} as ReturnType<RoomController["current"]>);
+  // Model the row disappearing in the same commit as the live removal.
+  cleanup();cleanup=()=>{};await Promise.resolve();expect(document.activeElement).toBe(heading);heading.remove();
+});
+it("WV-18 cut sizes use bytes below 1 KB and one decimal above",()=>{
+  expect(conversationBytes(7)).toBe("7 bytes");expect(conversationBytes(1024)).toBe("1.0 KB");expect(conversationBytes(1024*1024)).toBe("1.0 MB");
+});
+it("WV-19 an unfilled panel reads ten older pages then offers Load earlier",async()=>{
+  vi.spyOn(HTMLElement.prototype,"clientHeight","get").mockReturnValue(100);
+  vi.spyOn(HTMLElement.prototype,"scrollHeight","get").mockReturnValue(0);
+  let position=100;const {controller,fetchJSON}=controllerWith();
+  fetchJSON.mockImplementation(async(path:string)=>path==="/api/v1/hosts"?{hosts:[host]}:{conversation:"c",items:[],older:`c:${position--}`,newer:"c:100",replaced:false});await controller.workers.refreshHosts();
+  await mount(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:"idle"}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
+  expect(fetchJSON.mock.calls.filter(([path])=>path.includes("/conversation")).length).toBe(11);
+  const earlier=[...document.querySelectorAll("button")].find(button=>button.textContent==="Load earlier")!;expect(earlier).toBeDefined();
+  await act(async()=>earlier.click());expect(fetchJSON.mock.calls.filter(([path])=>path.includes("/conversation")).length).toBe(21);
 });

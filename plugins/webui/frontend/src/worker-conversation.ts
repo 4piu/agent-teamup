@@ -16,14 +16,24 @@ function sameItem(left: ConversationItem, right: ConversationItem): boolean {
   return left.id === right.id && left.kind === right.kind && left.at === right.at && left.text === right.text && left.text_bytes === right.text_bytes &&
     (left.tool === right.tool || Boolean(left.tool && right.tool && left.tool.name === right.tool.name && left.tool.summary === right.tool.summary && left.tool.status === right.tool.status && left.tool.input === right.tool.input && left.tool.output === right.tool.output && left.tool.input_bytes === right.tool.input_bytes && left.tool.output_bytes === right.tool.output_bytes));
 }
+export const resultOnly = (item: ConversationItem): boolean => item.kind === "tool" && item.tool?.name === "" && item.tool.summary === "";
+function mergeItem(previous: ConversationItem, incoming: ConversationItem): ConversationItem {
+  if (!previous.tool || !incoming.tool) return sameItem(previous, incoming) ? previous : incoming;
+  let merged = incoming;
+  if (resultOnly(incoming)) merged = {...previous, tool: {...previous.tool, status: incoming.tool.status, output: incoming.tool.output, output_bytes: incoming.tool.output_bytes}};
+  else if (resultOnly(previous) || incoming.tool.status === "running" && previous.tool.status !== "running")
+    merged = {...incoming, tool: {...incoming.tool, status: previous.tool.status, output: previous.tool.output, output_bytes: previous.tool.output_bytes}};
+  return sameItem(previous, merged) ? previous : merged;
+}
 interface Entry {item: ConversationItem; before: string | null}
 export interface ConversationView {
   items: ConversationItem[]; older: string | null; newer: string; conversation: string;
   loading?: Direction; arrival?: Direction; loaded: boolean; error?: string; replaced: boolean; jumped: boolean;
+  loadEarlier: boolean; retainedCount: number;
 }
-/** A window of item text, with page boundaries retained only for its shown items. */
+/** Bounded shown items and unmatched results, retaining only their page boundaries. */
 export class WorkerConversation {
-  private state: ConversationView = {items: [], older: null, newer: "", conversation: "", loaded: false, replaced: false, jumped: false};
+  private state: ConversationView = {items: [], older: null, newer: "", conversation: "", loaded: false, replaced: false, jumped: false, loadEarlier: false, retainedCount: 0};
   private entries: Entry[] = [];
   private listeners = new Set<() => void>();
   private request?: {abort: AbortController; mode: Direction};
@@ -31,78 +41,111 @@ export class WorkerConversation {
   private busy = false;
   private online = false;
   private visible = true;
+  private atBottom = true;
   private disposed = false;
   private finalRead = false;
+  private pendingLatest = false;
+  private replacement = false;
+  private fillReads = 0;
   private failures = 0;
   private retryMode: Direction = "latest";
   constructor(private readonly read: (query: {before?: string; after?: string}, signal: AbortSignal) => Promise<ConversationPage>) {}
   current = () => this.state;
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   private patch(patch: Partial<ConversationView>) {this.state = {...this.state, ...patch}; this.listeners.forEach(listener => listener());}
+  private syncTimer() {
+    const polling = !this.disposed && this.online && this.visible && this.busy && !this.state.jumped;
+    if (!polling && this.timer) {clearInterval(this.timer); this.timer = undefined;}
+    if (polling && !this.timer) this.timer = setInterval(() => {void this.load("live");}, 2000);
+  }
   configure(busy: boolean, online: boolean, visible: boolean) {
     this.disposed = false;
     const returned = !this.online && online;
-    if (this.busy && !busy) this.finalRead = true;
+    if (this.busy && !busy && !this.state.jumped) this.finalRead = true;
     this.busy = busy; this.online = online; this.visible = visible;
     if (!online && this.request) {this.request.abort.abort(); this.request = undefined; this.patch({loading: undefined});}
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
-    if (online && visible && busy) this.timer = setInterval(() => {void this.load("live");}, 2000);
-    if (online && !this.state.loaded && !this.request && returned) void this.load("latest");
-    else if (online && visible && this.state.loaded && (this.finalRead || returned)) void this.load(this.finalRead || !busy ? "final" : "live");
+    this.syncTimer();
+    if (online && this.pendingLatest) {this.pendingLatest = false; void this.load("latest");}
+    else if (online && !this.state.loaded && returned) void this.load("latest");
+    else if (online && visible && this.state.loaded && !this.state.jumped && (this.finalRead || returned)) void this.load(this.finalRead || !busy ? "final" : "live");
   }
+  setAtBottom(bottom: boolean) {this.atBottom = bottom;}
   latest = () => this.load("latest");
-  older = () => this.load("older");
+  older = () => {this.fillReads = 1; this.patch({loadEarlier: false}); return this.load("older");};
+  fillOlder = () => {
+    if (this.request || !this.online || !this.state.loaded || !this.state.older || this.state.error || this.state.loadEarlier) return Promise.resolve();
+    if (this.fillReads >= 10) {this.patch({loadEarlier: true}); return Promise.resolve();}
+    ++this.fillReads;
+    return this.load("older");
+  };
+  cleared = () => {
+    this.request?.abort.abort(); this.request = undefined;
+    this.replacement = true; this.finalRead = false; this.pendingLatest = !this.online;
+    if (this.online) void this.load("latest");
+  };
   retry = () => this.load(this.retryMode);
   private async load(mode: Direction) {
-    if (this.disposed || !this.online || this.request || mode === "older" && !this.state.older || (mode === "live" || mode === "final") && (!this.visible || !this.state.loaded)) return;
+    const after = mode === "live" || mode === "final";
+    if (this.disposed || !this.online || this.request || mode === "older" && !this.state.older || after && (!this.visible || !this.state.loaded || this.state.jumped)) return;
     const query = mode === "older" ? {before: this.state.older!} : mode === "latest" ? {} : {after: this.state.newer};
     const request = {abort: new AbortController(), mode}; this.request = request;
-    // A live read begun after the transition also answers the final-read request.
-    if (mode === "live" || mode === "final") this.finalRead = false;
+    if (after) this.finalRead = false;
     this.patch({loading: mode});
     try {
       const page = await this.read(query, request.abort.signal);
       if (this.disposed || this.request !== request) return;
       this.failures = 0;
-      this.accept(page, mode);
+      if (after && !page.replaced && (page.items.length >= 100 || encoder.encode(JSON.stringify(page.items)).length >= 192 * 1024)) {
+        if (this.atBottom) this.pendingLatest = true;
+        else {this.finalRead = false; this.patch({jumped: true});}
+      } else this.accept(page, mode);
       this.patch({error: undefined, loaded: true});
+      this.syncTimer();
     } catch (error) {
       if (this.disposed || this.request !== request) return;
-      this.retryMode = mode;
-      // Only periodic reads have a next tick to retry silently (WV-22).
-      // The single read on leaving busy is an ordinary failed read.
-      if (mode !== "live" || ++this.failures >= 3) this.patch({error: conversationFailure(error)});
+      const answer = localAnswer(error);
+      const code = (answer?.document as {error?: {code?: string}} | undefined)?.error?.code;
+      if (mode === "older" && answer?.status === 400 && code === "input_invalid") {this.replacement = true; this.pendingLatest = true;}
+      else {
+        this.retryMode = mode;
+        // Only periodic reads have a next tick to retry silently (WV-22).
+        if (mode !== "live" || ++this.failures >= 3) this.patch({error: conversationFailure(error)});
+      }
     } finally {
       if (this.request === request) {
         this.request = undefined;
         this.patch({loading: undefined});
-        if (this.finalRead && this.online && this.visible && this.state.loaded) void this.load("final");
+        if (this.pendingLatest && this.online) {this.pendingLatest = false; void this.load("latest");}
+        else if (this.finalRead && this.online && this.visible && this.state.loaded && !this.state.jumped) void this.load("final");
       }
     }
   }
   private accept(page: ConversationPage, mode: Direction) {
     const reset = mode === "latest" || page.replaced;
+    if (reset) this.fillReads = 0;
     const incoming = new Map(page.items.map(item => [item.id, item]));
-    const existingIDs = new Set(this.entries.map(entry => entry.item.id));
-    const added = page.items.filter(item => !existingIDs.has(item.id)).map(item => ({item, before: page.older}));
-    const updated = this.entries.map(entry => {
+    const existing = new Map((reset ? [] : this.entries).map(entry => [entry.item.id, entry]));
+    // A held result moves to its call's position when the older call arrives.
+    const moved = new Set([...incoming].filter(([id, item]) => existing.has(id) && resultOnly(existing.get(id)!.item) && !resultOnly(item)).map(([id]) => id));
+    const added = [...incoming.values()].filter(item => !existing.has(item.id) || moved.has(item.id)).map(item => ({item: existing.has(item.id) ? mergeItem(existing.get(item.id)!.item, item) : item, before: page.older}));
+    const updated = (reset ? [] : this.entries).filter(entry => !moved.has(entry.item.id)).map(entry => {
       const item = incoming.get(entry.item.id);
-      return item && !sameItem(item, entry.item) ? {...entry, item} : entry;
+      return item ? {...entry, item: mergeItem(entry.item, item)} : entry;
     });
-    this.entries = reset ? [...incoming.values()].map(item => ({item, before: page.older})) : mode === "older" ? [...added, ...updated] : [...updated, ...added];
+    this.entries = reset ? added : mode === "older" ? [...added, ...updated] : [...updated, ...added];
     let older = reset || mode === "older" ? page.older : this.state.older;
     let jumped = reset ? false : this.state.jumped;
     let bytes = this.entries.reduce((sum, entry) => sum + conversationItemBytes(entry.item), 0);
     while (this.entries.length > 500 || bytes > 4 * 1024 * 1024) {
       const removed = mode === "older" ? this.entries.pop()! : this.entries.shift()!;
       bytes -= conversationItemBytes(removed.item);
-      if (mode === "older") jumped = true;
+      if (mode === "older") {jumped = true; this.finalRead = false;}
       else older = this.entries[0]?.before ?? page.older;
     }
-    const shown = this.entries.map(entry => entry.item);
+    const shown = this.entries.filter(entry => !resultOnly(entry.item)).map(entry => entry.item);
     const items = !reset && shown.length === this.state.items.length && shown.every((item, index) => item === this.state.items[index]) ? this.state.items : shown;
-    this.patch({arrival: reset ? "latest" : mode, items, older, newer: mode === "older" && !reset ? this.state.newer : page.newer, conversation: page.conversation, replaced: page.replaced || !reset && this.state.replaced, jumped});
+    this.patch({arrival: reset ? "latest" : mode, items, older, newer: mode === "older" && !reset ? this.state.newer : page.newer, conversation: page.conversation, replaced: page.replaced || this.replacement || !reset && this.state.replaced, jumped, retainedCount: this.entries.length, ...(reset ? {loadEarlier: false} : {})});
+    if (reset) this.replacement = false;
   }
   dispose() {this.disposed = true; if (this.timer) clearInterval(this.timer); this.request?.abort.abort(); this.request = undefined; this.online = false; this.timer = undefined;}
 }

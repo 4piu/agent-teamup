@@ -61,7 +61,7 @@ export function rowStatus(member: Member, pending?: Pick<WorkerCommand, "kind" |
     fact: RowFact | undefined;
 } {
     const badge = memberBadge(member, pending);
-    const text = isManaged(member) ? workerActivity(member) : badge.label.startsWith("Working") ? member.runtime?.title?.text : undefined;
+    const text = workerActivity(member) ?? (badge.label.startsWith("Working") ? member.runtime?.title?.text : undefined);
     return {badge, fact: text ? {kind: "task", text, warn: false} : undefined};
 }
 export const workerBusy = (member: Member): boolean => isManaged(member) && member.worker?.state === "running" && member.worker.sub_state === "busy";
