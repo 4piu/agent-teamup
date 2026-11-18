@@ -67,12 +67,11 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
   const highest = Math.max(...(fresh.length ? fresh : lines).map(line => line.percent));
   const warn = lines.some(line => line.warn);
   return <>
-    <Button ref={setAnchor} variant="ghost" size="icon" className="usage-gauge" aria-label={`Usage: ${highest}% highest`} aria-haspopup="dialog" aria-expanded={open} data-tooltip={`Usage: ${highest}% highest`} data-warn={warn || undefined} data-historical={!fresh.length || undefined}
+    <Button ref={setAnchor} variant="ghost" size="icon" className="usage-gauge" aria-label={`Usage: ${highest}% highest`} aria-haspopup="dialog" aria-expanded={open} data-warn={warn || undefined} data-historical={!fresh.length || undefined}
       onPointerEnter={enter} onPointerLeave={leave} onClick={() => {clear(); if (pinned) close(); else {setPinned(true); setOpen(true);}}}>
       <Icon name="gauge" percent={highest}/>
     </Button>
-    {open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={next => {if (!next) close();}}>
-      <div onPointerEnter={enter} onPointerLeave={leave}>
+    {open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={next => {if (!next) close();}}>
         <h3 ref={title} id={titleID} tabIndex={-1}>Usage</h3>
         <ul aria-labelledby={titleID}>{lines.map(line => <li key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
           <span>{line.app} · {line.window}</span>
@@ -81,7 +80,6 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
           </span>
           <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : ` as of ${formatTime(line.observedAt)}`}</span>
         </li>)}</ul>
-      </div>
     </Popover>}
   </>;
 }
