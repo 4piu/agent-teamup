@@ -19,7 +19,7 @@ export function conversationStatus(member: Member, offline: boolean): string {
   return `${name} isn't running. This is its saved conversation.`;
 }
 
-interface ScrollAnchor {id?: string; top: number; offset: number; bottom: boolean; pressed?: HTMLElement}
+interface ScrollAnchor {id?: string; group: boolean; top: number; offset: number; bottom: boolean; pressed?: HTMLElement}
 type PanelProps = {member: Member; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void; initialTab?: "conversation" | "commands"};
 export function WorkerConversationPanel({member, controller, returnTo, onClose, initialTab="conversation"}: PanelProps) {
   const workers=useWorkers(controller);
@@ -70,7 +70,7 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
     if(!element)return;
     const top=element.getBoundingClientRect().top;
     const first=pressed ?? [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].find(item=>!item.closest("[hidden]") && item.getBoundingClientRect().bottom>top);
-    anchor.current={id:first?.dataset.conversationItem,top:first?first.getBoundingClientRect().top-top:0,offset:element.scrollTop,bottom:pressed?false:following.current,pressed};
+    anchor.current={id:first?.dataset.conversationItem,group:Boolean(first?.dataset.conversationGroup),top:first?first.getBoundingClientRect().top-top:0,offset:element.scrollTop,bottom:pressed?false:following.current,pressed};
   };
   const subscribe = useCallback((notify: () => void) => store.subscribe(() => {
     if (!anchor.current) {
@@ -115,8 +115,11 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
       setNewActivity(false);
     } else if (place) {
       const visible = [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].filter(item => !item.closest("[hidden]"));
-      const first = place.pressed?.isConnected ? place.pressed : visible.find(item => item.dataset.conversationItem === place.id)
-        ?? visible.find(item => item.getAttribute("aria-expanded") === "false" && item.dataset.conversationGroup?.split(" ").includes(place.id ?? ""));
+      // A group header shares its first tool's ID; retain which kind was captured.
+      const row = visible.find(item => !item.dataset.conversationGroup && item.dataset.conversationItem === place.id);
+      const group = visible.find(item => item.dataset.conversationGroup?.split(" ").includes(place.id ?? ""));
+      const first = place.pressed?.isConnected ? place.pressed : place.group ? group ?? row
+        : row ?? (group?.getAttribute("aria-expanded") === "false" ? group : undefined);
       if (first) element.scrollTop += first.getBoundingClientRect().top - element.getBoundingClientRect().top - place.top;
       else element.scrollTop = place.offset;
       following.current = !view.jumped && element.scrollHeight - element.scrollTop - element.clientHeight <= 48;
