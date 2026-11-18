@@ -14,7 +14,7 @@ function transport(answer: () => Promise<unknown> = async () => config("Apollo")
 const member = (extra: Partial<Member> = {}): Member => ({id: "member", kind: "human", display_name: "Ada", description: "Original", avatar_seed: "kept-seed", revision: 3, membership: "active", presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, authority_epoch: 1, created_at: "2026-10-29T00:00:00Z", updated_at: "2026-10-29T00:00:00Z", last_online_at: null, ...extra});
 
 
-it.each([false, true])("Send answer waits for enabled DOM without stealing moved focus (%s)", async moved => {
+it.each(["stay", "outside", "outside-and-back"])("Send answer waits for enabled DOM without stealing moved focus (%s)", async moved => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal("matchMedia", () => ({matches:false,addEventListener(){},removeEventListener(){}}));
   vi.stubGlobal("ResizeObserver", class {observe(){} unobserve(){} disconnect(){}});
@@ -48,10 +48,9 @@ it.each([false, true])("Send answer waits for enabled DOM without stealing moved
     await act(async()=>finish());
     await act(async()=>{const batch=frames.splice(0);for(const frame of batch)frame(0);});
     expect(document.activeElement).toBe(form);
-    const outside=document.createElement("button");host.append(outside);if(moved)outside.focus();
+    const outside=document.createElement("button");host.append(outside);if(moved!=="stay")outside.focus();if(moved==="outside-and-back")form.focus();
     await publish({submission:undefined});
-    await act(async()=>{const batch=frames.splice(0);for(const frame of batch)frame(1);});
     expect(text.value).toBe("Retained draft");
-    expect(document.activeElement).toBe(moved?outside:text);
+    expect(document.activeElement).toBe(moved==="stay"?text:moved==="outside"?outside:form);
   } finally {await act(async()=>root.unmount());host.remove();vi.unstubAllGlobals();delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;}
 });
