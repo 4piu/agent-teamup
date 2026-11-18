@@ -78,3 +78,5 @@ export function channelDraftChanges(global: boolean, base: ChannelDraft, draft: 
   const cohort = !global && !(base.ids.length === draft.ids.length && base.ids.every((id) => draft.ids.includes(id)));
   return {metadata, instruction, cohort, any: metadata || instruction || cohort};
 }
+
+export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? "It can no longer manage channels, members, room instructions or workers." : "It can then manage channels, members, room instructions and workers. Plugins remain under the room owner's control.";

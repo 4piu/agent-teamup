@@ -742,7 +742,7 @@ export function App({controller, browserAccess}: AppProps) {
       {self && <div className="self-profile" aria-label="Your profile">
         {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
         {humanStatus.error && <p className="status-error" role="alert"><span>{humanStatus.error}</span><IconButton icon="close" label="Dismiss status error" onClick={humanStatus.dismissError} /></p>}
-        <MemberMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} onRemove={removal.open} />
+        <MemberMenu profileMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} onRemove={removal.open} />
       </div>}
     </div>
     <PanelResizer panel="channels" label="Resize channels" width={panels.widths.channels} onResize={(width) => panels.set("channels", width)} />

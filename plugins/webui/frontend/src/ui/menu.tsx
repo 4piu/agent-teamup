@@ -1,9 +1,10 @@
 import {Menu as BaseMenu} from "@base-ui/react/menu";
-import {useId, type ReactElement, type ReactNode} from "react";
+import {Fragment, useId, type ReactElement, type ReactNode} from "react";
 import {Icon, type IconName} from "../icons";
 
 export interface MenuItem {
   id: string;
+  separatorBefore?: boolean;
   label: string;
   icon?: IconName;
   /** Not selectable and skipped by the keyboard. */
@@ -20,20 +21,20 @@ export interface MenuItem {
  * trigger. It is not modal, so the page behind keeps scrolling and the menu follows its trigger.
  */
 /** `note` is plain text above the items (with its own button, if it needs one), for something the person should read before choosing. */
-export function Menu({trigger, items, onSelect, onOpenChange, className, note}: {trigger: ReactElement; items: MenuItem[]; onSelect: (id: string) => void;
-  onOpenChange?: (open: boolean) => void; className?: string; note?: ReactNode}) {
+export function Menu({trigger, items, onSelect, onOpenChange, className, note, open, point}: {trigger: ReactElement; items: MenuItem[]; onSelect: (id: string) => void;
+  onOpenChange?: (open: boolean) => void; className?: string; note?: ReactNode; open?: boolean; point?: {x: number; y: number}}) {
   const base = useId();
-  return <BaseMenu.Root onOpenChange={(open) => onOpenChange?.(open)}>
+  return <BaseMenu.Root open={open} onOpenChange={(open) => onOpenChange?.(open)}>
     <BaseMenu.Trigger render={trigger} />
-    <BaseMenu.Portal keepMounted><BaseMenu.Positioner className="ui-positioner" sideOffset={4} collisionPadding={8}>
+    <BaseMenu.Portal keepMounted><BaseMenu.Positioner className="ui-positioner" align={point ? "start" : undefined} sideOffset={point ? 0 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : undefined}>
       <BaseMenu.Popup className={`ui-popup ui-menu${className ? ` ${className}` : ""}`}>
         {note && <div className="ui-menu-note" role="status">{note}</div>}
-        {items.map((item) => <BaseMenu.Item key={item.id} className="ui-menu-item" data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
+        {items.map((item) => <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator"/>}<BaseMenu.Item className="ui-menu-item" data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
           aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => onSelect(item.id)}
           aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
           {item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
-        </BaseMenu.Item>)}
+        </BaseMenu.Item></Fragment>)}
       </BaseMenu.Popup>
     </BaseMenu.Positioner></BaseMenu.Portal>
   </BaseMenu.Root>;

@@ -748,7 +748,7 @@ export class RoomController {
   }
 
   async dismissal(memberID: string): Promise<Dismissal> { return this.transport.fetchJSON<Dismissal>(`/api/v1/members/${encodeURIComponent(memberID)}/dismissal`); }
-  async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body)); }
+  async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<Member> { const member = await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body); this.applyMember(member); return member; }
 
   /**
    * A write returns the changed resource, which the caller applies (P-4); nothing else is read. A refused write reads the

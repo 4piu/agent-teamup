@@ -18,18 +18,17 @@ export function adapterOffer(member: Member, hosts: WorkerHost[]): AdapterOffer 
 /** Whether Clear archives the old conversation in the worker's app (SCALEHOST R-10): the adapter offer lists `archive`. */
 export const archivesOnClear = (member: Member, hosts: WorkerHost[]): boolean => hosts.find(host => host.host_id === member.worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === member.worker?.adapter)?.remove_options.includes("archive") ?? false;
 /** W3b D-R21: lifecycle cells gated by the matching adapter's offer. */
-export function workerActions(member: Member, hostOffline: boolean, offer: AdapterOffer): Array<"start" | "stop" | "stop_task" | "clear" | "compact" | "change_model" | "change_autocompact"> {
+export function workerActions(member: Member, hostOffline: boolean, offer: AdapterOffer): Array<"start" | "stop" | "stop_task" | "clear" | "compact"> {
     if (!isManaged(member) || !member.worker || hostOffline) return [];
     let actions: ReturnType<typeof workerActions>;
     switch (member.worker.state) {
         case "starting": case "recovering": actions = ["stop"]; break;
-        case "running": actions = member.worker.sub_state === "busy" ? ["stop", ...(offer.stop_task ? ["stop_task" as const] : []), ...(offer.change_model ? ["change_model" as const] : [])] : ["stop", "clear", ...(offer.compact ? ["compact" as const] : []), ...(offer.change_model ? ["change_model" as const] : [])]; break;
+        case "running": actions = member.worker.sub_state === "busy" ? [...(offer.stop_task ? ["stop_task" as const] : []), "stop"] : ["stop", "clear", ...(offer.compact ? ["compact" as const] : [])]; break;
         case "limited": actions = ["start", "stop"]; break;
         case "stopped": actions = ["start"]; break;
         case "needs_you": actions = ["start", "stop", "clear"]; break;
         default: actions = []; break;
     }
-    if (offer.autocompact) actions.push("change_autocompact");
     return actions;
 }
 /** Managed state comes only from the host's member report; mail pause does not stop the app. */
@@ -66,4 +65,4 @@ export function rowStatus(member: Member, pending?: Pick<WorkerCommand, "kind" |
 }
 export const workerBusy = (member: Member): boolean => isManaged(member) && member.worker?.state === "running" && member.worker.sub_state === "busy";
 export const workerActivity = (member: Member): string | undefined => workerBusy(member) ? member.worker?.activity?.text : undefined;
-export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => [isManaged(member) ? "Managed" : "BYOC", app].filter(Boolean).join(" · ");
+export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => isManaged(member) ? app : ["BYOC", app].filter(Boolean).join(" · ");

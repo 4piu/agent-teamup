@@ -1,12 +1,14 @@
-import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
+import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import type {RoomController} from "./state";
 import type {ConversationItem, Member} from "./types";
 import {renderMarkdown} from "./markdown";
 import {RenderedHTML} from "./message-row";
 import {hostOffline, workerActivity, workerBusy} from "./member-row-state";
 import {useWorkers} from "./worker-ui";
+import {WorkerCardCommands} from "./member-runtime";
+import {conversationTurns, type ConversationPart} from "./worker-conversation-turns";
 import {WorkerConversation} from "./worker-conversation";
-import {Alert, Button, Dialog} from "./ui";
+import {Alert, Button, Dialog, Tab, Tabs, Time} from "./ui";
 import "./worker-conversation.css";
 
 export function conversationStatus(member: Member, offline: boolean): string {
@@ -17,39 +19,17 @@ export function conversationStatus(member: Member, offline: boolean): string {
   return `${name} isn't running. This is its saved conversation.`;
 }
 
-interface ScrollAnchor {id?: string; top: number; offset: number; bottom: boolean}
-export function WorkerConversationPanel({member, controller, returnTo, onClose}: {member: Member; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void}) {
-  const workers = useWorkers(controller);
-  const online = workers.hostsLoaded && !hostOffline(member, workers.hosts);
-  const busy = workerBusy(member);
-  const [visible, setVisible] = useState(document.visibilityState === "visible");
-  const [newActivity, setNewActivity] = useState(false);
-  const store = useMemo(() => new WorkerConversation((query, signal) => controller.workerConversation(member.id, query, signal)), [controller, member.id]);
-  const scroller = useRef<HTMLDivElement>(null);
-  const anchor = useRef<ScrollAnchor | undefined>(undefined);
-  const following = useRef(true);
-  const lastItems = useRef(store.current().items);
-  const subscribe = useCallback((notify: () => void) => store.subscribe(() => {
-    if (lastItems.current !== store.current().items && !anchor.current) {
-      const element = scroller.current;
-      if (element) {
-        const top = element.getBoundingClientRect().top;
-        const first = [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].find(item => item.getBoundingClientRect().bottom > top);
-        anchor.current = {id: first?.dataset.conversationItem, top: first ? first.getBoundingClientRect().top - top : 0, offset: element.scrollTop, bottom: following.current};
-      }
-    }
-    notify();
-  }), [store]);
-  const view = useSyncExternalStore(subscribe, store.current, store.current);
-  const prior = useRef({conversation: "", loaded: false});
-  const command = workers.commands[workers.latest[member.id]];
-  const lastCommand = useRef(command ? `${command.command_id}:${command.state}` : "");
-  useEffect(() => {
-    const key = command ? `${command.command_id}:${command.state}` : "";
-    if (key === lastCommand.current) return;
-    lastCommand.current = key;
-    if (command?.kind === "clear" && command.state === "done") store.cleared();
-  }, [command, store]);
+interface ScrollAnchor {id?: string; top: number; offset: number; bottom: boolean; pressed?: HTMLElement}
+type PanelProps = {member: Member; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void; initialTab?: "conversation" | "commands"};
+export function WorkerConversationPanel({member, controller, returnTo, onClose, initialTab="conversation"}: PanelProps) {
+  const workers=useWorkers(controller);
+  const [tabs] = useState(() => [
+    ...(controller.current().snapshot?.caller.role === "operator" && member.control_mode === "managed" && member.worker && workers.hostsLoaded && !hostOffline(member,workers.hosts) ? ["conversation" as const] : []),
+    ...(controller.current().snapshot?.caller.role === "operator" ? ["commands" as const] : [])
+  ]);
+  const [selected,setSelected]=useState(()=>tabs.includes(initialTab)?initialTab:tabs[0]);
+  const base=useId(), strip=useRef<HTMLDivElement>(null);
+  useEffect(()=>{const frame=requestAnimationFrame(()=>strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());return()=>cancelAnimationFrame(frame);},[]);
   useEffect(() => {
     const removed = () => {
       const room = controller.current();
@@ -63,31 +43,88 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose}:
     const unsubscribe = controller.subscribe(() => {if (removed()) {onClose(); queueMicrotask(focusRoster);}});
     return () => {unsubscribe(); if (removed()) queueMicrotask(focusRoster);};
   }, [controller, member.id, onClose]);
+  return <Dialog title={member.display_name} className="worker-conversation-panel" returnTo={returnTo} onClose={onClose}>
+    <div ref={strip}><Tabs aria-label={`${member.display_name} views`} onKeyDown={event=>{
+      const current=tabs.indexOf(selected);
+      const next=event.key==="ArrowRight" ? (current+1)%tabs.length : event.key==="ArrowLeft" ? (current+tabs.length-1)%tabs.length : event.key==="Home" ? 0 : event.key==="End" ? tabs.length-1 : -1;
+      if(next<0)return;event.preventDefault();setSelected(tabs[next]);strip.current?.querySelector<HTMLElement>(`[data-view="${tabs[next]}"]`)?.focus();
+    }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?"Conversation":"Commands"}</Tab>)}</Tabs></div>
+    <div className="worker-panel-tab" role="tabpanel" id={`${base}-${selected}-panel`} aria-labelledby={`${base}-${selected}`}>
+      {selected==="conversation" ? <WorkerConversationContent member={member} controller={controller} returnTo={returnTo} onClose={onClose}/> : <WorkerCardCommands member={member} controller={controller}/>}
+    </div>
+  </Dialog>;
+}
+function WorkerConversationContent({member, controller, onClose}: PanelProps) {
+  const workers = useWorkers(controller);
+  const online = workers.hostsLoaded && !hostOffline(member, workers.hosts);
+  const busy = workerBusy(member);
+  const [visible, setVisible] = useState(document.visibilityState === "visible");
+  const [newActivity, setNewActivity] = useState(false);
+  const store = useMemo(() => new WorkerConversation((query, signal) => controller.workerConversation(member.id, query, signal)), [controller, member.id]);
+  const scroller = useRef<HTMLDivElement>(null);
+  const anchor = useRef<ScrollAnchor | undefined>(undefined);
+  const following = useRef(true);
+  const lastItems = useRef(store.current().items);
+  const capture = (pressed?: HTMLElement) => {
+    const element=scroller.current;
+    if(!element)return;
+    const top=element.getBoundingClientRect().top;
+    const first=pressed ?? [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].find(item=>!item.closest("[hidden]") && item.getBoundingClientRect().bottom>top);
+    anchor.current={id:first?.dataset.conversationItem,top:first?first.getBoundingClientRect().top-top:0,offset:element.scrollTop,bottom:pressed?false:following.current,pressed};
+  };
+  const subscribe = useCallback((notify: () => void) => store.subscribe(() => {
+    if (!anchor.current) {
+      capture();
+    }
+    notify();
+  }), [store]);
+  const view = useSyncExternalStore(subscribe, store.current, store.current);
+  const [toggles,setToggles]=useState<{version:number;rows:Record<string,boolean>;groups:Record<string,boolean>}>({version:0,rows:{},groups:{}});
+  if(toggles.version!==view.windowVersion)setToggles({version:view.windowVersion,rows:{},groups:{}});
+  const oldBusy=useRef(busy);
+  if(oldBusy.current!==busy){if(!anchor.current)capture();oldBusy.current=busy;}
+  useEffect(()=>{
+    const ids=new Set(view.items.map(item=>item.id));
+    setToggles(previous=>{
+      const rows=Object.fromEntries(Object.entries(previous.rows).filter(([id])=>ids.has(id))),groups=Object.fromEntries(Object.entries(previous.groups).filter(([id])=>ids.has(id)));
+      return Object.keys(rows).length===Object.keys(previous.rows).length && Object.keys(groups).length===Object.keys(previous.groups).length?previous:{...previous,rows,groups};
+    });
+  },[view.items]);
+  const toggle=(kind:"rows"|"groups",id:string,current:boolean,button:HTMLElement)=>{capture(button);setToggles(previous=>({...previous,[kind]:{...previous[kind],[id]:!current}}));};
+  const prior = useRef({conversation: "", loaded: false, version: -1});
+  const command = workers.commands[workers.latest[member.id]];
+  const lastCommand = useRef(command ? `${command.command_id}:${command.state}` : "");
+  useEffect(() => {
+    const key = command ? `${command.command_id}:${command.state}` : "";
+    if (key === lastCommand.current) return;
+    lastCommand.current = key;
+    if (command?.kind === "clear" && command.state === "done") store.cleared();
+  }, [command, store]);
   useEffect(() => {const change = () => setVisible(document.visibilityState === "visible"); document.addEventListener("visibilitychange", change); return () => document.removeEventListener("visibilitychange", change);}, []);
   useEffect(() => {store.configure(busy, online, visible);}, [store, busy, online, visible]);
   useEffect(() => () => store.dispose(), [store]);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
-    const reset = !prior.current.loaded || prior.current.conversation !== view.conversation || view.arrival === "latest";
+    const reset = !prior.current.loaded || prior.current.conversation !== view.conversation || prior.current.version !== view.windowVersion;
     const place = anchor.current;
     const changed = lastItems.current !== view.items;
     if (reset || place?.bottom && view.arrival !== "older") {
       element.scrollTop = element.scrollHeight;
       following.current = true;
       setNewActivity(false);
-    } else if (place && changed) {
-      const first = [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].find(item => item.dataset.conversationItem === place.id);
+    } else if (place) {
+      const first = place.pressed?.isConnected ? place.pressed : [...element.querySelectorAll<HTMLElement>("[data-conversation-item]")].find(item => !item.closest("[hidden]") && (item.dataset.conversationItem === place.id || item.dataset.conversationGroup?.split(" ").includes(place.id ?? "")));
       if (first) element.scrollTop += first.getBoundingClientRect().top - element.getBoundingClientRect().top - place.top;
       else element.scrollTop = place.offset;
       following.current = !view.jumped && element.scrollHeight - element.scrollTop - element.clientHeight <= 48;
-      if ((view.arrival === "live" || view.arrival === "final") && !following.current) setNewActivity(true);
+      if (changed && (view.arrival === "live" || view.arrival === "final") && !following.current) setNewActivity(true);
     }
     anchor.current = undefined;
     store.setAtBottom(following.current);
     lastItems.current = view.items;
-    prior.current = {conversation: view.conversation, loaded: view.loaded};
-  }, [view.items, view.conversation, view.loaded]);
+    prior.current = {conversation: view.conversation, loaded: view.loaded, version: view.windowVersion};
+  });
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element && element.clientHeight > 0 && element.scrollHeight <= element.clientHeight && !view.loading) void store.fillOlder();
@@ -114,15 +151,25 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose}:
       else void store.older();
     }
   };
-  const lastPrompt = view.items.reduce((last, item, index) => item.kind === "prompt" ? index : last, -1);
-  return <Dialog title={`${member.display_name} · Conversation`} className="worker-conversation-panel" returnTo={returnTo} onClose={onClose}>
+  const turns=conversationTurns(view.items,busy,view.jumped);
+  const lastPrompt = view.items.reduce((last,item,index)=>item.kind==="prompt"?index:last,-1);
+  return <>
     {view.error && <Alert tone="error" title={view.error} action={{label: "Try again", onClick: () => void store.retry()}} />}
     <div className="worker-conversation-content">
       <div ref={scroller} className="worker-conversation-scroller" tabIndex={0} role="region" aria-label="Conversation" onScroll={scroll}>
         {view.replaced && <p className="worker-conversation-note">{member.display_name} started a new conversation.</p>}
         {(view.loading === "older" || view.loading === "latest") ? <p className="worker-conversation-note">Loading…</p> : view.loaded && view.older === null && <p className="worker-conversation-note">Start of the conversation</p>}
         {view.loadEarlier && <Button variant="outline" size="sm" disabled={Boolean(view.loading)} onClick={() => void store.older()}>Load earlier</Button>}
-        <ol>{view.items.map((item, index) => <ConversationEntry key={item.id} item={item} name={member.display_name} running={busy && index > lastPrompt}/>)}</ol>
+        <ol>{turns.map(turn=><li key={turn.id} className="worker-conversation-turn">
+          {turn.prompt && <ConversationEntry item={turn.prompt} running={false} expanded={false}/>}
+          <ol>{turn.parts.map((part,index)=>{
+            const id=part.items[0].id,group=part.items[0].kind==="tool" && part.items.length>1;
+            const expanded=toggles.groups[id]??part.running;
+            const label=(part.items[0].kind==="reply" || part.items[0].kind==="tool") && !turn.parts.slice(0,index).some(prior=>prior.items[0].kind==="reply" || prior.items[0].kind==="tool");
+            const rows=part.items.map(item=><ConversationEntry key={item.id} item={item} running={busy && !view.jumped && view.items.indexOf(item)>lastPrompt} expanded={toggles.rows[item.id]??false} onToggle={button=>toggle("rows",item.id,toggles.rows[item.id]??false,button)}/>);
+            return <li key={id} className="worker-conversation-part">{label && <strong className="worker-conversation-label">{member.display_name}</strong>}<ol>{group ? <ToolGroup part={part} expanded={expanded} onToggle={button=>toggle("groups",id,expanded,button)}>{rows}</ToolGroup> : rows}</ol></li>;
+          })}</ol>
+        </li>)}</ol>
       </div>
       {(view.jumped || newActivity) && <Button className="worker-conversation-jump" variant="outline" onClick={() => {
         if (view.jumped) {void store.latest();}
@@ -130,7 +177,7 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose}:
       }}>{view.jumped ? "Jump to latest" : "New activity"}</Button>}
     </div>
     <footer className="worker-conversation-status">{conversationStatus(member, !online)}</footer>
-  </Dialog>;
+  </>;
 }
 const bytes = new TextEncoder();
 export const conversationBytes = (size: number): string => size < 1024 ? `${size} bytes` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
@@ -138,8 +185,16 @@ function CutNote({text, full}: {text: string; full?: number}) {
   const shown = bytes.encode(text).length;
   return full !== undefined && full > shown ? <p className="worker-conversation-note">Shown {conversationBytes(shown)} of {conversationBytes(full)}.</p> : null;
 }
-const ConversationEntry = memo(function ConversationEntry({item, name, running}: {item: ConversationItem; name: string; running: boolean}) {
-  const [expanded, setExpanded] = useState(false);
+function Chevron({expanded}: {expanded:boolean}) {return <span className="worker-conversation-chevron" data-expanded={expanded || undefined} aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5"/></svg></span>;}
+function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;expanded:boolean;onToggle:(button:HTMLElement)=>void;children:React.ReactNode}) {
+  const id=useId();
+  return <li className="worker-conversation-group">
+    <Button className="worker-conversation-group-button" variant="ghost" data-conversation-item={part.items[0].id} data-conversation-group={part.items.map(item=>item.id).join(" ")} aria-expanded={expanded} aria-controls={id} onClick={event=>onToggle(event.currentTarget)}>Used {part.items.length} tools{part.failed?` (${part.failed} failed)`:""}<Chevron expanded={expanded}/></Button>
+    <ol id={id} hidden={!expanded}>{children}</ol>
+  </li>;
+}
+const ConversationEntry = memo(function ConversationEntry({item, running, expanded, onToggle}: {item: ConversationItem; running: boolean; expanded:boolean; onToggle?:(button:HTMLElement)=>void}) {
+  const id=useId(),button=useRef<HTMLButtonElement>(null);
   const html = useMemo(() => item.kind === "reply" ? renderMarkdown(item.text ?? "") : "", [item.kind, item.text]);
   const tool = item.tool;
   const status = tool?.status === "running" && !running ? undefined : tool?.status;
@@ -147,14 +202,13 @@ const ConversationEntry = memo(function ConversationEntry({item, name, running}:
     {item.kind === "gap" ? <p className="worker-conversation-note">{item.text}</p> : item.kind === "tool" && tool ? <>
       <div className="worker-conversation-tool">
         {status ? <span role="img" aria-label={{running: "Running", done: "Done", failed: "Failed"}[status]} className={`worker-conversation-icon ${status}`}><span aria-hidden="true">{{running: "◌", done: "✓", failed: "×"}[status]}</span></span> : <span className="worker-conversation-note">No result shown</span>}
-        <span className="worker-conversation-summary">{tool.summary}</span>
-        <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>Details</Button>
+        <span className="worker-conversation-summary" onClick={()=>button.current && onToggle?.(button.current)}>{tool.summary}</span>
+        <Button ref={button} className="worker-tool-details" variant="ghost" size="icon" aria-label="Details" data-tooltip={expanded?"Hide details":"Show details"} aria-expanded={expanded} aria-controls={id} onClick={event=>onToggle?.(event.currentTarget)}><Chevron expanded={expanded}/></Button>
       </div>
-      {expanded && <div className="worker-conversation-details"><strong>Input</strong><pre tabIndex={0}>{tool.input}</pre><CutNote text={tool.input} full={tool.input_bytes}/><strong>Output</strong><pre tabIndex={0}>{tool.output}</pre><CutNote text={tool.output} full={tool.output_bytes}/></div>}
-    </> : <>
-      <strong className="worker-conversation-label">{item.kind === "prompt" ? "Asked" : name}</strong>
-      {item.kind === "reply" ? <div className="markdown"><RenderedHTML html={html}/></div> : <p className="worker-conversation-prompt">{item.text}</p>}
-      <CutNote text={item.text ?? ""} full={item.text_bytes}/>
-    </>}
+      <div id={id} hidden={!expanded} className="worker-conversation-details"><strong>Input</strong><pre tabIndex={0}>{tool.input}</pre><CutNote text={tool.input} full={tool.input_bytes}/><strong>Output</strong><pre tabIndex={0}>{tool.output}</pre><CutNote text={tool.output} full={tool.output_bytes}/></div>
+    </> : item.kind==="prompt" ? <div className="worker-conversation-request">
+      <strong className="worker-conversation-label">Asked{item.at && <> · <Time value={item.at}/></>}</strong>
+      <p className="worker-conversation-prompt">{item.text}</p><CutNote text={item.text??""} full={item.text_bytes}/>
+    </div> : <><div className="markdown"><RenderedHTML html={html}/></div><CutNote text={item.text??""} full={item.text_bytes}/></>}
   </li>;
 });

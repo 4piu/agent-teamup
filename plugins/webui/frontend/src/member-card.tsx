@@ -1,4 +1,5 @@
 import {useEffect, useId, useMemo, useRef, useState} from "react";
+import {useCardAction} from "./member-card-actions";
 import {Avatar} from "./avatar";
 import {avatarName, CardMachine} from "./member-card-state";
 import {BoundMemberCard} from "./member-runtime";
@@ -27,6 +28,10 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const pointer = useRef("mouse");
+  const pressStarted = useRef(0);
+  const suppressReturn = useRef(false);
+  const returnTo = useRef<HTMLElement | null>(null);
+  returnTo.current = anchor;
   const id = useId();
   const shown = useRef(false);
   const machine = useMemo(() => new CardMachine(realTimers, (value) => { shown.current = value; setOpen(value); }), []);
@@ -38,33 +43,50 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [open, narrow, machine, anchor]);
+  const action = useCardAction(member, controller, returnTo, () => {suppressReturn.current=true;machine.outside();setOpen(false);}, () => {suppressReturn.current=true;});
+  useEffect(() => {
+    const row=anchor?.closest(".person");
+    const close=()=>{machine.outside();setOpen(false);};
+    row?.addEventListener("member-card-close",close);
+    return()=>row?.removeEventListener("member-card-close",close);
+  }, [anchor,machine]);
   const showCard = open && !narrow;
   return <>
     <Button variant="ghost" size="icon" ref={setAnchor} className="member-avatar-button" aria-label={avatarName(member)} aria-haspopup={narrow ? "dialog" : "true"} aria-expanded={open}
       aria-describedby={showCard ? id : undefined}
-      onPointerDown={(event) => { pointer.current = event.pointerType; }}
+      onPointerDown={(event) => { pointer.current = event.pointerType; pressStarted.current = performance.now(); }}
       onPointerEnter={(event) => { if (!narrow) machine.hoverEnter(event.pointerType); }} onPointerLeave={(event) => { if (!narrow) machine.hoverLeave(event.pointerType); }}
-      onFocus={(event) => { if (!narrow) machine.focus(event.currentTarget.matches(":focus-visible")); }} onBlur={(event) => { if (!narrow && !(event.relatedTarget as Element | null)?.closest?.(".member-card")) machine.blur(); }}
+      onFocus={(event) => { if (action.active) return; if (suppressReturn.current) {suppressReturn.current=false;return;} if (!narrow) machine.focus(event.currentTarget.matches(":focus-visible")); }} onBlur={(event) => { if (!narrow && !(event.relatedTarget as Element | null)?.closest?.(".member-card")) machine.blur(); }}
       onKeyDown={(event) => {
+        if (event.key === "ArrowDown" && !narrow && shown.current) {
+          const first=document.getElementById(id)?.querySelector<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']");
+          if(first){event.preventDefault();first.focus();}return;
+        }
         // Tab from the avatar goes on to the row's next control; the card is a description, and its actions are in the menu.
         if (event.key !== "Tab" || event.shiftKey || narrow || !shown.current) return;
         const next = nextStop(event.currentTarget);
         if (next) { event.preventDefault(); next.focus(); }
       }}
-      onClick={() => { if (narrow) setOpen(true); else machine.activate(pointer.current); pointer.current = "mouse"; }}>
+      onClick={() => { if (pointer.current === "touch" && performance.now() - pressStarted.current >= 500) return; if (narrow) setOpen(true); else machine.activate(pointer.current); pointer.current = "mouse"; }}>
       <Avatar memberID={member.id} size={36} />
       <i className="presence-dot" data-online={member.presence === "online"} aria-hidden="true" />
     </Button>
+    {action.dialog}
     {narrow
       ? open && <Sheet title={member.display_name} className="member-sheet" onClose={() => setOpen(false)} returnTo={{current: anchor}}
-          header={(titleID) => <div className="member-sheet-header"><BoundMemberCard member={member} controller={controller} titleID={titleID} part="header" onClose={() => setOpen(false)} /></div>}>
-          <BoundMemberCard member={member} controller={controller} part="rest" onClose={() => setOpen(false)} />
+          header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={() => setOpen(false)} /></div>}>
+          <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={() => setOpen(false)} />
         </Sheet>
       : showCard && <Popover anchor={anchor} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" initialFocus={false} finalFocus={false}
           onOpenChange={(next) => { if (!next) machine.outside(); }}>
           <div id={id} className="member-card-content" onPointerEnter={() => machine.cardEnter()} onPointerLeave={() => machine.cardLeave()}
-            onFocus={() => machine.cardFocusIn()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
-            <BoundMemberCard member={member} controller={controller} />
+            onKeyDown={event=>{
+              if(event.key!=="Tab")return;
+              const controls=[...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']")];
+              if(event.shiftKey && document.activeElement===controls[0]){event.preventDefault();anchor?.focus();}
+              else if(!event.shiftKey && document.activeElement===controls.at(-1) && anchor){const next=nextStop(anchor);if(next){event.preventDefault();next.focus();machine.outside();}}
+            }} onFocus={() => machine.cardFocusIn()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
+            <BoundMemberCard onAction={action.choose} member={member} controller={controller} />
           </div>
         </Popover>}
   </>;
@@ -73,19 +95,20 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
 /** The same card anchored to a non-avatar control, such as a mention chip. */
 export function MemberCardPopover({member, controller, anchor, open, onClose}: {member: Member; controller: RoomController; anchor: React.RefObject<HTMLElement | null>; open: boolean; onClose: () => void}) {
   const narrow = useNarrow();
+  const action = useCardAction(member, controller, anchor, onClose);
   useEffect(() => {
     if (!open || narrow) return;
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); onClose(); anchor.current?.focus(); } };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [open, narrow, onClose, anchor]);
-  if (!open) return null;
-  if (narrow) return <Sheet title={member.display_name} className="member-sheet" onClose={onClose} returnTo={anchor}
-    header={(titleID) => <div className="member-sheet-header"><BoundMemberCard member={member} controller={controller} titleID={titleID} part="header" onClose={onClose} /></div>}>
-    <BoundMemberCard member={member} controller={controller} part="rest" onClose={onClose} />
-  </Sheet>;
-  return <Popover anchor={anchor.current} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" finalFocus={anchor}
+  if (!open) return action.dialog;
+  if (narrow) return <>{action.dialog}<Sheet title={member.display_name} className="member-sheet" onClose={onClose} returnTo={anchor}
+    header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={onClose} /></div>}>
+    <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={onClose} />
+  </Sheet></>;
+  return <>{action.dialog}<Popover anchor={anchor.current} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" finalFocus={anchor}
     onOpenChange={(next) => { if (!next) onClose(); }}>
-    <div className="member-card-content"><BoundMemberCard member={member} controller={controller} /></div>
-  </Popover>;
+    <div className="member-card-content"><BoundMemberCard onAction={action.choose} member={member} controller={controller} /></div>
+  </Popover></>;
 }

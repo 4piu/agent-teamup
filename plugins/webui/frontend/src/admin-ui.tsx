@@ -1,5 +1,5 @@
-import {useEffect, useId, useRef, useState, type RefObject} from "react";
-import {adminBodies, channelDraftChanges, channelNameProblem, dismissalRequest, roomPermissions} from "./admin";
+import {useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject} from "react";
+import {adminBodies, channelDraftChanges, channelNameProblem, dismissalRequest, roomPermissions, profileChangeExplanation} from "./admin";
 import {AvatarImage, randomSeed} from "./avatar";
 import {IconButton} from "./icons";
 import {AttachmentList} from "./attachments";
@@ -274,6 +274,11 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
  * draft and asks to review the current values first.
  */
 export function MemberDetailsForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
+  const room = useSyncExternalStore(listener=>controller.subscribe(listener),()=>controller.current(),()=>controller.current());
+  const roleAllowed = Boolean(room.snapshot && roomPermissions(room.snapshot).coordinatorAssignment && member.kind === "agent" && member.membership !== "dismissed" && !member.dismissed_at);
+  const [roleOpen,setRoleOpen]=useState(false), [roleBusy,setRoleBusy]=useState(false), [roleError,setRoleError]=useState<string>();
+  const roleButton=useRef<HTMLButtonElement>(null);
+  const coordinator=member.profile === "coordinator";
   const [nameError, setNameError] = useState<string>();
   const nameID = useId(), descriptionID = useId();
   const bytes = (value: string) => new TextEncoder().encode(value).length;
@@ -302,7 +307,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   const pictureChanged = choice !== pictureBase.current;
   const changed = metadataChanged || pictureChanged;
   const needsReview = stale && changed;
-  return <form className="compact-form" onSubmit={async (event) => {
+  return <><form className="compact-form" onSubmit={async (event) => {
     event.preventDefault();
     if (busy || needsReview) return;
     const invalidName = !name.replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, "") || bytes(name) > 128;
@@ -338,11 +343,30 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
       <Button variant="outline" type="button" onClick={() => setOptions(pictureOptions(choice))}>More pictures</Button>
       <p className="field-note">Shown to everyone using this project's Web UI.</p>
     </fieldset>
+    {roleAllowed && <div className="member-role-row"><span>Role: {coordinator ? "Coordinator" : "Worker"}</span><Button ref={roleButton} type="button" variant="outline" onClick={()=>{setRoleError(undefined);setRoleOpen(true);}}>{coordinator?"Make a worker":"Make a coordinator"}</Button></div>}
     {needsReview && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
     {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
     <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Cancel</Button><Button variant="default" className="primary" disabled={busy || needsReview} type="submit">Save</Button></div>
-  </form>;
+  </form>
+  {roleOpen && <Dialog title={`Make ${member.display_name} a ${coordinator ? "worker" : "coordinator"}?`} actions="footer" confirmLabel={coordinator ? "Make worker" : "Make coordinator"} confirmBusy={roleBusy} returnTo={roleButton} onClose={()=>setRoleOpen(false)} onConfirm={async()=>{
+    if(roleBusy)return;
+    const revision=member.revision;
+    const own=revision===base.current.revision;
+    if(own)ownSave.current=revision+1;
+    setRoleBusy(true);setRoleError(undefined);
+    try {
+      const updated = await controller.updateMemberProfile(member.id,adminBodies.profile(member,coordinator?"worker":"coordinator"));
+      if(own && base.current.revision===revision) {
+        base.current.revision=updated.revision;
+        ownSave.current=updated.revision;
+      }
+      setRoleOpen(false);
+    } catch(cause) {if(own)ownSave.current=undefined;setRoleError(failureText(cause));}
+    finally{setRoleBusy(false);}
+  }}><p>{profileChangeExplanation(coordinator)}</p>{roleError && <Alert tone="error" title={roleError}/>}</Dialog>}
+  </>;
+
 }
 
 /** The default and kept pictures first, then fresh random ones: one row of seven. */

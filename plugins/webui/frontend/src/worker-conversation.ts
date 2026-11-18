@@ -26,13 +26,14 @@ function mergeItem(previous: ConversationItem, incoming: ConversationItem): Conv
 interface PageBoundary {before: string | null; ids: Set<string>}
 interface Entry {item: ConversationItem}
 export interface ConversationView {
+  windowVersion: number;
   items: ConversationItem[]; older: string | null; newer: string; conversation: string;
   loading?: Direction; arrival?: Direction; loaded: boolean; error?: string; replaced: boolean; jumped: boolean;
   loadEarlier: boolean; retainedCount: number;
 }
 /** A bounded page window and a separate FIFO of unmatched result updates. */
 export class WorkerConversation {
-  private state: ConversationView = {items: [], older: null, newer: "", conversation: "", loaded: false, replaced: false, jumped: false, loadEarlier: false, retainedCount: 0};
+  private state: ConversationView = {windowVersion: 0, items: [], older: null, newer: "", conversation: "", loaded: false, replaced: false, jumped: false, loadEarlier: false, retainedCount: 0};
   private entries: Entry[] = [];
   private pages: PageBoundary[] = [];
   private aside = new Map<string, ConversationItem>();
@@ -177,7 +178,7 @@ export class WorkerConversation {
     for (const item of incoming.values()) if (resultOnly(item) && !shownIDs.has(item.id)) this.aside.set(item.id, item);
     while (this.aside.size > 100) this.aside.delete(this.aside.keys().next().value!);
     const items = !reset && shown.length === this.state.items.length && shown.every((item, index) => item === this.state.items[index]) ? this.state.items : shown;
-    this.patch({arrival: reset ? "latest" : mode, items, older, newer: mode === "older" && !reset ? this.state.newer : page.newer, conversation: page.conversation, replaced: page.replaced || this.replacement || !reset && this.state.replaced, jumped, retainedCount: this.entries.length, ...(reset ? {loadEarlier: false} : {})});
+    this.patch({windowVersion: this.state.windowVersion + (reset ? 1 : 0), arrival: reset ? "latest" : mode, items, older, newer: mode === "older" && !reset ? this.state.newer : page.newer, conversation: page.conversation, replaced: page.replaced || this.replacement || !reset && this.state.replaced, jumped, retainedCount: this.entries.length, ...(reset ? {loadEarlier: false} : {})});
     if (reset) this.replacement = false;
   }
   dispose() {this.disposed = true; if (this.timer) clearInterval(this.timer); this.request?.abort.abort(); this.request = undefined; this.online = false; this.timer = undefined;}

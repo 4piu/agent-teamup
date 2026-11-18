@@ -25,7 +25,7 @@ export class CardMachine {
   private cancel(): void { if (this.timer !== undefined) { this.timers.clear(this.timer); this.timer = undefined; } }
   private later(open: boolean, ms: number): void { this.cancel(); this.timer = this.timers.set(() => { this.timer = undefined; this.set(open); }, ms); }
   hoverEnter(pointer: string): void { if (pointer === "touch") return; if (this.open) this.cancel(); else this.later(true, hoverDelayMs); }
-  hoverLeave(pointer: string): void { if (pointer === "touch") return; if (this.open) this.later(false, graceMs); else this.cancel(); }
+  hoverLeave(pointer: string): void { if (pointer === "touch") return; if (this.open && !this.focusWithin) this.later(false, graceMs); else this.cancel(); }
   cardEnter(): void { this.overCard = true; this.cancel(); }
   cardLeave(): void { this.overCard = false; if (!this.focusWithin) this.later(false, graceMs); }
   cardFocusIn(): void { this.focusWithin = true; this.cancel(); }

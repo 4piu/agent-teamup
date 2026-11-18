@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { adminBodies, roomPermissions } from "./admin";
+import { roomPermissions } from "./admin";
 import { MemberDetailsForm } from "./admin-ui";
 import { IconButton, type IconName } from "./icons";
-import { Alert, Dialog, Menu, type MenuItem } from "./ui";
+import { Dialog, Menu, type MenuItem } from "./ui";
 import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureText } from "./failure";
@@ -11,12 +11,6 @@ import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, worker
 import "./dialog-results.css";
 import {WorkerConversationPanel} from "./worker-conversation-panel";
 type MenuDialog = {
-    kind: "confirm";
-    title: string;
-    text: string[];
-    confirmLabel: string;
-    run: () => Promise<unknown>;
-} | {
     kind: "worker";
     operation: WorkerKind;
     label: string;
@@ -25,15 +19,12 @@ type MenuDialog = {
 } | {
     kind: "details";
 } | {
-    kind: "model";
-} | {
-    kind: "autocompact";
-} | {
     kind: "explain";
     title: string;
     text: string;
 };
 interface MenuAction {
+    separatorBefore?: boolean;
     icon: IconName;
     label: string;
     unavailable?: string;
@@ -46,13 +37,13 @@ export interface MenuOrder {
     downUnavailable?: string;
 }
 export const orderActions = (order: MenuOrder): MenuAction[] => [{ icon: "up", label: "Move up", unavailable: order.upUnavailable, run: order.up }, { icon: "down", label: "Move down", unavailable: order.downUnavailable, run: order.down }];
-export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? "It can no longer manage channels, members, room instructions or workers." : "It can then manage channels, members, room instructions and workers. Plugins remain under the room owner's control.";
+export {profileChangeExplanation} from "./admin";
 /** Offer precisely the W3 D-R21 lifecycle cells, in the existing menu order. */
 export function managedActions(member: Member, hosts: WorkerHost[], choose: (operation: WorkerKind, label: string) => void): MenuAction[] {
     const allowed = workerActions(member, workerHostOffline(member, hosts), adapterOffer(member, hosts));
-    return ([["play", "Start", "start"], ["stop", "Stop", "stop"], ["stop", "Stop current task", "stop_task"], ["conversation", "Clear conversation", "clear"], ["conversation", "Compact", "compact"], ["model", "Change model", "change_model"], ["model", "Change auto-compact limit", "change_autocompact"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => { const shown = operation === "start" && member.worker?.state === "limited" ? "Try now" : label; return { icon, label: shown, run: () => choose(operation, shown) }; });
+    return ([["play", "Start", "start"], ["stop", "Stop current task", "stop_task"], ["stop", "Stop", "stop"], ["conversation", "Clear conversation", "clear"], ["conversation", "Compact", "compact"]] as const).filter(([, , operation]) => allowed.includes(operation)).map(([icon, label, operation]) => { const shown = operation === "start" && member.worker?.state === "limited" ? "Try now" : label; return { icon, label: shown, run: () => choose(operation, shown) }; });
 }
-export function MemberMenu({ member, room, controller, onMessage, onRemove, channelName, order }: {
+export function MemberMenu({ member, room, controller, onMessage, onRemove, channelName, order, rowRef, profileMenu = false }: {
     member: Member;
     room: RoomView;
     controller: RoomController;
@@ -61,49 +52,77 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     channelName?: string;
     preload?: boolean;
     order?: MenuOrder;
+    rowRef?: RefObject<HTMLLIElement | null>;
+    profileMenu?: boolean;
 }) {
     const [open, setOpen] = useState(false), [dialog, setDialog] = useState<MenuDialog>();
+    const [point, setPoint] = useState<{x:number; y:number}>();
     const opener = useRef<HTMLButtonElement>(null);
     const workers = useWorkers(controller), snapshot = room.snapshot, permissions = snapshot ? roomPermissions(snapshot) : undefined, self = snapshot?.caller.member_id === member.id;
     useEffect(() => { if (open || dialog)
         void controller.workers.refreshHosts(); }, [controller, open, Boolean(dialog)]);
-    const chooseWorker = (operation: WorkerKind, label: string) => setDialog(operation === "change_autocompact" ? {kind: "autocompact"} : operation === "change_model" ? { kind: "model" } : { kind: "worker", operation, label });
+    const chooseWorker = (operation: WorkerKind, label: string) => setDialog({kind: "worker", operation, label});
     const hostOffline = workers.hostsLoaded && member.control_mode === "managed" && Boolean(member.worker) && !workers.hosts.some(host => host.host_id === member.worker!.host_id);
-    const actions: MenuAction[] = order && !hostOffline ? orderActions(order) : [];
-    if (!self && !hostOffline)
-        actions.push({ icon: "message", label: channelName ? `Message ${member.display_name} in # ${channelName}` : `Message ${member.display_name}`, run: () => onMessage(member) });
-    if (member.kind === "agent" && snapshot?.caller.role === "operator") {
-        const operation = member.mail_paused ? "resume" : "pause", label = member.mail_paused ? "Resume room delivery" : "Pause room delivery";
-        actions.push({ icon: member.mail_paused ? "play" : "pause", label, run: () => chooseWorker(operation, label) });
-        actions.push(...managedActions(member, workers.hosts, chooseWorker));
-        if (member.control_mode === "managed" && member.worker && workers.hostsLoaded && !hostOffline)
-            actions.push({icon: "conversation", label: "Conversation", run: () => setDialog({kind: "conversation"})});
-    }
+    const actions: MenuAction[] = [];
+    const addGroup = (group: MenuAction[]) => {if (group.length) actions.push(...group.map((item,index) => ({...item,separatorBefore: index === 0 && actions.length > 0})));};
+    const operator = snapshot?.caller.role === "operator";
     const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
-    if (permissions?.roomAdministration && !dismissed) {
-        if (!hostOffline)
-            actions.push({ icon: "edit", label: "Edit details", run: () => setDialog({ kind: "details" }) });
-        if (!hostOffline && permissions.coordinatorAssignment && member.kind === "agent") {
-            const coordinator = member.profile === "coordinator";
-            actions.push({ icon: "role", label: coordinator ? "Make a worker" : "Make a coordinator", run: () => setDialog({ kind: "confirm", title: coordinator ? `Make ${member.display_name} a worker?` : `Make ${member.display_name} a coordinator?`, confirmLabel: coordinator ? "Make worker" : "Make coordinator", text: [profileChangeExplanation(coordinator)], run: () => controller.updateMemberProfile(member.id, adminBodies.profile(member, coordinator ? "worker" : "coordinator")) }) });
-        }
-        if (!self)
-            actions.push({ icon: "remove", label: "Remove from room", run: () => onRemove(member, opener.current) });
+    const opens: MenuAction[] = [];
+    if (!profileMenu && !self && operator && member.control_mode === "managed" && member.worker && workers.hostsLoaded && !hostOffline)
+      opens.push({icon:"conversation",label:"Open conversation",run:()=>setDialog({kind:"conversation"})});
+    if (!self && !hostOffline) opens.push({icon:"message",label:channelName ? `Message ${member.display_name} in # ${channelName}` : `Message ${member.display_name}`,run:()=>onMessage(member)});
+    addGroup(opens);
+    if (!self && operator && member.kind === "agent") addGroup(managedActions(member,workers.hosts,chooseWorker));
+    const roomActions: MenuAction[] = [];
+    if (!self && operator && member.kind === "agent") {
+      const operation = member.mail_paused ? "resume" : "pause", label = member.mail_paused ? "Resume room delivery" : "Pause room delivery";
+      roomActions.push({icon:member.mail_paused?"play":"pause",label,run:()=>chooseWorker(operation,label)});
     }
+    if (order && !hostOffline) roomActions.push(...orderActions(order));
+    addGroup(roomActions);
+    if (permissions?.roomAdministration && !dismissed) {
+      // The profile line keeps UI-15's single Edit profile action.
+      if (profileMenu && self && !hostOffline) addGroup([{icon:"edit",label:"Edit details",run:()=>setDialog({kind:"details"})}]);
+      if (!self) addGroup([{icon:"remove",label:"Remove from room",run:()=>onRemove(member,opener.current)}]);
+    }
+    useEffect(() => {
+      const row = rowRef?.current;
+      if (!row || !actions.length) return;
+      let press: {x:number;y:number;timer:ReturnType<typeof setTimeout>} | undefined;
+      let suppressClick = false, touch = false;
+      const cancel = () => {if (press) clearTimeout(press.timer);press=undefined;};
+      const show = (at?: {x:number;y:number}) => {row.dispatchEvent(new Event("member-card-close"));setPoint(at);setOpen(true);};
+      const context = (event: MouseEvent) => {
+        if (touch && (event.target as Element).closest(".member-avatar-button")) {event.preventDefault();suppressClick=true;return;}
+        event.preventDefault(); cancel(); show({x:event.clientX,y:event.clientY});
+      };
+      const key = (event: KeyboardEvent) => {
+        if ((event.key === "ContextMenu" || event.key === "F10" && event.shiftKey) && (event.target as Element).closest(".member-avatar-button, .member-actions")) {event.preventDefault();show();}
+      };
+      const down = (event: PointerEvent) => {
+        touch=event.pointerType === "touch";
+        suppressClick=false;
+        if (!touch || (event.target as Element).closest(".member-avatar-button, .member-actions")) return;
+        cancel();suppressClick=false;
+        const x=event.clientX,y=event.clientY;
+        press={x,y,timer:setTimeout(()=>{suppressClick=true;press=undefined;show({x,y});},500)};
+      };
+      const move = (event: PointerEvent) => {if(press && Math.hypot(event.clientX-press.x,event.clientY-press.y)>=10)cancel();};
+      const click = (event: MouseEvent) => {if(suppressClick){event.preventDefault();event.stopPropagation();suppressClick=false;}};
+      row.addEventListener("contextmenu",context);row.addEventListener("keydown",key);row.addEventListener("pointerdown",down);row.addEventListener("pointermove",move);row.addEventListener("pointerup",cancel);row.addEventListener("pointercancel",cancel);row.addEventListener("click",click,true);
+      return()=>{cancel();row.removeEventListener("contextmenu",context);row.removeEventListener("keydown",key);row.removeEventListener("pointerdown",down);row.removeEventListener("pointermove",move);row.removeEventListener("pointerup",cancel);row.removeEventListener("pointercancel",cancel);row.removeEventListener("click",click,true);};
+    }, [rowRef, actions.length]);
     const choose = (action: MenuAction) => action.unavailable ? setDialog({ kind: "explain", title: `${action.label} is not available`, text: action.unavailable }) : action.run();
     const close = () => setDialog(undefined);
     if (!actions.length)
         return null;
-    const items: MenuItem[] = actions.map(action => ({ id: action.label, label: action.label, icon: action.icon, unavailable: Boolean(action.unavailable) }));
+    const items: MenuItem[] = actions.map(action => ({ id: action.label, label: action.label, icon: action.icon, unavailable: Boolean(action.unavailable), separatorBefore: action.separatorBefore }));
     return <div className="member-actions">
-  {self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])}/> : <Menu className="member-menu" onOpenChange={setOpen} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
+  {profileMenu && self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])}/> : <Menu className="member-menu" open={open} point={point} onOpenChange={next=>{setOpen(next);if(next) rowRef?.current?.dispatchEvent(new Event("member-card-close"));else setPoint(undefined);}} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
         choose(action); }} trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`}/>}/>}
   {dialog?.kind === "conversation" && <WorkerConversationPanel member={member} controller={controller} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{dialog.text}</p></Dialog>}
-  {dialog?.kind === "confirm" && <ConfirmDialog dialog={dialog} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}
-  {dialog?.kind === "model" && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s model`} onClose={close} actions="none"><ChangeModelForm member={member} controller={controller} onDone={close}/></Dialog>}
-  {dialog?.kind === "autocompact" && <Dialog open returnTo={opener} title={`Change ${member.display_name}'s auto-compact limit`} onClose={close} actions="none"><ChangeAutocompactForm member={member} controller={controller} onDone={close}/></Dialog>}
   {dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
    {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}
    {dialog.operation === "clear" && <p>{member.display_name} starts a new conversation. The old conversation is {archivesOnClear(member, workers.hosts) ? "archived in" : "kept by"} {adapterName(member.worker!.adapter)}.</p>}
@@ -142,16 +161,4 @@ export function ChangeModelForm({ member, controller, onDone }: {
   <p>{whileBusy ? "Applies from its next turn. The task it's working on now finishes on its current model." : "Applies to its next turns; the conversation and its history stay the same."}</p>
   <WorkerModelFields adapter={choices} model={model} effort={effort} onModel={value => { setModel(value); setEffort(""); }} onEffort={setEffort}/>
  </WorkerCommandForm>;
-}
-function ConfirmDialog({ dialog, returnTo, onClose }: {
-    dialog: Extract<MenuDialog, {
-        kind: "confirm";
-    }>;
-    returnTo: RefObject<HTMLElement | null>;
-    onClose: () => void;
-}) {
-    const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
-    return <Dialog open actions="footer" returnTo={returnTo} title={dialog.title} confirmLabel={dialog.confirmLabel} confirmBusy={busy} onClose={onClose} onConfirm={() => { setBusy(true); setError(undefined); dialog.run().then(onClose, cause => { setError(failureText(cause)); setBusy(false); }); }}>
-  {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error"/>}{dialog.text.map(line => <p key={line}>{line}</p>)}
- </Dialog>;
 }
