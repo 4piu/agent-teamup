@@ -71,7 +71,14 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
       onPointerEnter={enter} onPointerLeave={leave} onClick={() => {clear(); if (pinned) close(); else {setPinned(true); setOpen(true);}}}>
       <Icon name="gauge" percent={highest}/>
     </Button>
-    {open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={next => {if (!next) close();}}>
+    {open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={(next, details) => {
+      // The external gauge owns its toggle. A touch compatibility mousedown
+      // must not dismiss it before the gauge's click can read the pinned state.
+      if (details.reason === "outside-press" && details.event.target instanceof Node && anchor?.contains(details.event.target)) {
+        details.cancel(); return;
+      }
+      if (!next) close();
+    }}>
         <h3 ref={title} id={titleID} tabIndex={-1}>Usage</h3>
         <ul aria-labelledby={titleID}>{lines.map(line => <li key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
           <span>{line.app} · {line.window}</span>

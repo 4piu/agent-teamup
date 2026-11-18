@@ -1,5 +1,5 @@
 import {Popover as BasePopover} from "@base-ui/react/popover";
-import type {ReactElement, ReactNode, RefObject, PointerEventHandler} from "react";
+import type {ReactElement, ReactNode, RefObject, PointerEventHandler, ComponentProps} from "react";
 
 /**
  * Content anchored to a trigger or to any element: it flips and shifts to stay on screen, Escape and an outside click
@@ -8,9 +8,9 @@ import type {ReactElement, ReactNode, RefObject, PointerEventHandler} from "reac
  */
 export function Popover({trigger, anchor, children, label, open, onOpenChange, side, align, className, initialFocus, finalFocus, collisionBoundary, fallbackAxisSide, onPointerEnter, onPointerLeave}: {trigger?: ReactElement;
   onPointerEnter?: PointerEventHandler<HTMLDivElement>; onPointerLeave?: PointerEventHandler<HTMLDivElement>;
-  anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: (open: boolean) => void; side?: "top" | "bottom" | "left" | "right";
+  anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: ComponentProps<typeof BasePopover.Root>["onOpenChange"]; side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end"; className?: string; collisionBoundary?: Element | null; /** "none" keeps the popover on its side and lets it shrink, instead of moving beside its anchor when neither side fits (W5-9); unset keeps Base UI's default. */ fallbackAxisSide?: "start" | "end" | "none"; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
-  return <BasePopover.Root open={open} onOpenChange={onOpenChange ? (next) => onOpenChange(next) : undefined}>
+  return <BasePopover.Root open={open} onOpenChange={onOpenChange}>
     {trigger && <BasePopover.Trigger render={trigger} />}
     {/* Leave one CSS pixel inside a supplied boundary: Floating UI rounds its
         position to device pixels after collision handling. */}
