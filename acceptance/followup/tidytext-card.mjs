@@ -12,6 +12,8 @@ const result = {name};
 try {
   await page.goto(url);
   const code = page.getByRole('textbox', {name: 'Enter code', exact: true});
+  // The page shows either the pairing form or the connected app; wait for whichever comes first.
+  await expect(code.or(page.locator('.connection'))).toBeVisible({timeout: 15000});
   if (await code.isVisible()) {
     await code.fill(process.env.TT_CODE);
     await page.getByRole('button', {name: 'Pair browser', exact: true}).click();
