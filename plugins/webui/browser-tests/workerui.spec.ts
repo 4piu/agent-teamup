@@ -197,8 +197,12 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await serveConversation(page, () => threeTurns());
     const card = await openMemberCard(page, row(page));
     await card.getByRole("button", {name: "Conversation", exact: true}).click();
-    const box = (await sidePanel(page).boundingBox())!;
-    if (phone(page)) { expect(box.width).toBeCloseTo(390, 0); expect(box.height).toBeCloseTo(844, 0); } else { expect(box.width).toBeCloseTo(560, 0); expect(box.height).toBeCloseTo(900, 0); expect(box.x + box.width).toBeCloseTo(1280, 0); }
+    // CP-7 now slides the panel into place. Observe its final geometry with
+    // the original dimensions/tolerances, rather than one animation frame.
+    await expect(async () => {
+      const box = (await sidePanel(page).boundingBox())!;
+      if (phone(page)) { expect(box.width).toBeCloseTo(390, 0); expect(box.height).toBeCloseTo(844, 0); } else { expect(box.width).toBeCloseTo(560, 0); expect(box.height).toBeCloseTo(900, 0); expect(box.x + box.width).toBeCloseTo(1280, 0); }
+    }).toPass({timeout: 5_000});
   });
 
   test("host going offline keeps the Conversation tab with the offline text (WV-21)", async ({page, request}) => {
