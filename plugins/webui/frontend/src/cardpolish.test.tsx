@@ -13,7 +13,7 @@ import type {RoomTransport} from './transport';
 import type {Member, RoomSnapshot, WorkerHost, RuntimeLimitWindow} from './types';
 vi.mock('./ui/menu',()=>({Menu:({items,onSelect}:any)=><div role="menu">{items.map((item:any)=><button key={item.id} role="menuitem" data-separator={item.separatorBefore||undefined} onClick={()=>onSelect(item.id)}>{item.label}</button>)}</div>}));
 const at='2026-11-18T12:00:00Z';
-const worker:Member={id:'worker',display_name:'Ada',kind:'agent',profile:'worker',membership:'active',control_mode:'managed',presence:'online',revision:1,mail_paused:false,avatar_seed:null,runtime:null,description:'Description',worker:{activity:'Reading',adapter:'claude-stream-json',host_id:'host',state:'running',sub_state:'idle',model:'model',effort:'low',autocompact:'auto',context:null,limits:[],reason:null,reported_at:at}} as unknown as Member;
+const worker:Member={id:'worker',display_name:'Ada',kind:'agent',profile:'worker',membership:'active',control_mode:'managed',presence:'online',revision:1,mail_paused:false,avatar_seed:null,runtime:null,description:'Description',worker:{activity:{text:'Reading',since:at},adapter:'claude-stream-json',host_id:'host',state:'running',sub_state:'idle',model:'model',effort:'low',autocompact:'auto',context:null,limits:[],reason:null,reported_at:at}} as unknown as Member;
 const hosts=[{host_id:'host',report:{adapters:[{adapter:'claude-stream-json',capabilities:{change_model:true},autocompact:{min:1,max:100}}]}}] as unknown as WorkerHost[];
 let cleanup=()=>{};
 afterEach(()=>{cleanup();cleanup=()=>{};vi.restoreAllMocks();vi.unstubAllGlobals();});
@@ -63,6 +63,8 @@ describe('CARDPOLISH U-1',()=>{
   vi.spyOn(controller.workers,'current').mockReturnValue(view);
   const el=dom(renderToStaticMarkup(<BoundMemberCard member={member} controller={controller} onAction={()=>{}}/>));
   expect(Boolean(el.querySelector('[aria-label="Model: model · low"]'))).toBe(offered);
+  expect(el.querySelector('.member-card-head .worker-activity')).toBeNull();
+  expect(el.querySelector('.worker-activity')?.textContent).toBe('Reading');
   expect(Boolean(el.querySelector('[aria-label="Auto-compact: default"]'))).toBe(offered);
   if(!offered){expect(el.textContent).toContain('Modelmodel · low');expect(el.textContent).toContain('Auto-compactdefault');}
   controller.stop();
@@ -88,6 +90,15 @@ describe('CARDPOLISH U-2',()=>{
    await act(async()=>root.unmount());controller.stop();
   }
   vi.unstubAllGlobals();
+ });
+ it.each(['operator','agent'])('menu groups have the exact order for %s',async role=>{
+  const {controller,room}=controllerFor(worker,role);
+  const el=document.createElement('div'),root=createRoot(el);
+  await act(async()=>root.render(<MemberMenu member={worker} controller={controller} room={room} channelName="work" order={{up(){},down(){}}} onMessage={()=>{}} onRemove={()=>{}}/>));
+  const items=[...el.querySelectorAll('[role="menuitem"]')];
+  expect(items.map(x=>x.textContent)).toEqual(role==='operator'?['Open conversation','Message Ada in # work','Stop','Clear conversation','Edit details','Make a coordinator','Pause room delivery','Remove from room']:['Message Ada in # work','Edit details','Remove from room']);
+  expect(items.filter(x=>x.hasAttribute('data-separator')).map(x=>x.textContent)).toEqual(role==='operator'?['Stop','Edit details','Remove from room']:['Edit details','Remove from room']);
+  await act(async()=>root.unmount());controller.stop();
  });
  it('Edit details contains no role control',()=>{
   const {controller}=controllerFor(worker);
