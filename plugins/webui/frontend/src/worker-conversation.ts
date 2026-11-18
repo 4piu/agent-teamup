@@ -25,7 +25,8 @@ function mergeItem(previous: ConversationItem, incoming: ConversationItem): Conv
     merged = {...incoming, tool: {...incoming.tool, status: previous.tool.status, output: previous.tool.output, output_bytes: previous.tool.output_bytes}};
   return sameItem(previous, merged) ? previous : merged;
 }
-interface Entry {item: ConversationItem; before: string | null}
+interface PageBoundary {before: string | null}
+interface Entry {item: ConversationItem; page: PageBoundary}
 export interface ConversationView {
   items: ConversationItem[]; older: string | null; newer: string; conversation: string;
   loading?: Direction; arrival?: Direction; loaded: boolean; error?: string; replaced: boolean; jumped: boolean;
@@ -44,6 +45,7 @@ export class WorkerConversation {
   private atBottom = true;
   private disposed = false;
   private finalRead = false;
+  private reconnectRead = false;
   private pendingLatest = false;
   private replacement = false;
   private fillReads = 0;
@@ -61,13 +63,14 @@ export class WorkerConversation {
   configure(busy: boolean, online: boolean, visible: boolean) {
     this.disposed = false;
     const returned = !this.online && online;
+    if (returned && this.state.loaded && !this.state.jumped) this.reconnectRead = true;
     if (this.busy && !busy && !this.state.jumped) this.finalRead = true;
     this.busy = busy; this.online = online; this.visible = visible;
     if (!online && this.request) {this.request.abort.abort(); this.request = undefined; this.patch({loading: undefined});}
     this.syncTimer();
     if (online && this.pendingLatest) {this.pendingLatest = false; void this.load("latest");}
     else if (online && !this.state.loaded && returned) void this.load("latest");
-    else if (online && visible && this.state.loaded && !this.state.jumped && (this.finalRead || returned)) void this.load(this.finalRead || !busy ? "final" : "live");
+    else if (online && visible && this.state.loaded && !this.state.jumped && (this.finalRead || this.reconnectRead)) void this.load(this.finalRead || !busy ? "final" : "live");
   }
   setAtBottom(bottom: boolean) {this.atBottom = bottom;}
   latest = () => this.load("latest");
@@ -89,7 +92,7 @@ export class WorkerConversation {
     if (this.disposed || !this.online || this.request || mode === "older" && !this.state.older || after && (!this.visible || !this.state.loaded || this.state.jumped)) return;
     const query = mode === "older" ? {before: this.state.older!} : mode === "latest" ? {} : {after: this.state.newer};
     const request = {abort: new AbortController(), mode}; this.request = request;
-    if (after) this.finalRead = false;
+    if (after) {this.finalRead = false; this.reconnectRead = false;}
     this.patch({loading: mode});
     try {
       const page = await this.read(query, request.abort.signal);
@@ -116,18 +119,19 @@ export class WorkerConversation {
         this.request = undefined;
         this.patch({loading: undefined});
         if (this.pendingLatest && this.online) {this.pendingLatest = false; void this.load("latest");}
-        else if (this.finalRead && this.online && this.visible && this.state.loaded && !this.state.jumped) void this.load("final");
+        else if ((this.finalRead || this.reconnectRead) && this.online && this.visible && this.state.loaded && !this.state.jumped) void this.load(this.finalRead || !this.busy ? "final" : "live");
       }
     }
   }
   private accept(page: ConversationPage, mode: Direction) {
     const reset = mode === "latest" || page.replaced;
-    if (reset) this.fillReads = 0;
+    if (reset) {this.fillReads = 0; this.reconnectRead = false;}
     const incoming = new Map(page.items.map(item => [item.id, item]));
     const existing = new Map((reset ? [] : this.entries).map(entry => [entry.item.id, entry]));
     // A held result moves to its call's position when the older call arrives.
     const moved = new Set([...incoming].filter(([id, item]) => existing.has(id) && resultOnly(existing.get(id)!.item) && !resultOnly(item)).map(([id]) => id));
-    const added = [...incoming.values()].filter(item => !existing.has(item.id) || moved.has(item.id)).map(item => ({item: existing.has(item.id) ? mergeItem(existing.get(item.id)!.item, item) : item, before: page.older}));
+    const boundary: PageBoundary = {before: page.older};
+    const added = [...incoming.values()].filter(item => !existing.has(item.id) || moved.has(item.id)).map(item => ({item: existing.has(item.id) ? mergeItem(existing.get(item.id)!.item, item) : item, page: boundary}));
     const updated = (reset ? [] : this.entries).filter(entry => !moved.has(entry.item.id)).map(entry => {
       const item = incoming.get(entry.item.id);
       return item ? {...entry, item: mergeItem(entry.item, item)} : entry;
@@ -137,10 +141,16 @@ export class WorkerConversation {
     let jumped = reset ? false : this.state.jumped;
     let bytes = this.entries.reduce((sum, entry) => sum + conversationItemBytes(entry.item), 0);
     while (this.entries.length > 500 || bytes > 4 * 1024 * 1024) {
-      const removed = mode === "older" ? this.entries.pop()! : this.entries.shift()!;
-      bytes -= conversationItemBytes(removed.item);
-      if (mode === "older") {jumped = true; this.finalRead = false;}
-      else older = this.entries[0]?.before ?? page.older;
+      const farPage = (mode === "older" ? this.entries.at(-1) : this.entries[0])?.page;
+      // Never split a read page: its opaque older cursor must precede all its items.
+      if (!farPage || farPage === boundary) break;
+      this.entries = this.entries.filter(entry => {
+        if (entry.page !== farPage) return true;
+        bytes -= conversationItemBytes(entry.item);
+        return false;
+      });
+      if (mode === "older") {jumped = true; this.finalRead = false; this.reconnectRead = false;}
+      else older = this.entries[0]?.page.before ?? page.older;
     }
     const shown = this.entries.filter(entry => !resultOnly(entry.item)).map(entry => entry.item);
     const items = !reset && shown.length === this.state.items.length && shown.every((item, index) => item === this.state.items[index]) ? this.state.items : shown;

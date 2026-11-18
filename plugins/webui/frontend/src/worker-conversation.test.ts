@@ -24,9 +24,9 @@ it("WV-19 keeps at most 4 MiB of shown text and reloads from the retained page b
   store = new WorkerConversation(async () => {const result = page(start,23); result.items = result.items.map(item => ({...item,text})); start+=23; return result;});
   store.configure(true, true, true); await flush();
   await vi.advanceTimersByTimeAsync(44000);
-  expect(store.current().items).toHaveLength(500);
+  expect(store.current().items).toHaveLength(483);
   expect(store.current().items.reduce((sum,item) => sum + new TextEncoder().encode(item.text).length, 0)).toBeLessThanOrEqual(4*1024*1024);
-  expect(store.current().older).toBe("c:23");
+  expect(store.current().older).toBe("c:46");
 });
 it("WV-20 has one read in flight, stops hidden/offline polling and makes the final idle read", async () => {
   vi.useFakeTimers(); let resolve!: (page: ConversationPage) => void;
@@ -110,6 +110,7 @@ it("WV-20 pauses live reads while Jump is shown, then resumes from the newest pa
   store=new WorkerConversation(read);store.configure(true,true,true);await flush();
   for(let start=400;start>=0;start-=100){answer=page(start);await store.older();}
   const count=read.mock.calls.length;await vi.advanceTimersByTimeAsync(6000);expect(read).toHaveBeenCalledTimes(count);
+  store.configure(true,false,false);store.configure(true,true,false);store.configure(true,true,true);await flush();expect(read).toHaveBeenCalledTimes(count);
   answer=page(1000,2);await store.latest();await vi.advanceTimersByTimeAsync(2000);expect(read.mock.calls.length).toBe(count+2);
 });
 it("WV-20 a rejected before cursor reads newest and shows the replacement notice",async()=>{
@@ -149,4 +150,33 @@ it("WV-19 result-only arrivals keep the shown call input and a repeated call kee
   answer={...page(200,0),items:[{...call,tool:{name:"",summary:"",input:"",input_bytes:0,status:"done",output:"PASS",output_bytes:4}}]};await vi.advanceTimersByTimeAsync(2000);
   expect(store.current().items[0].tool).toMatchObject({name:"shell",input:"go test",status:"done",output:"PASS"});
   answer={...page(0,0),items:[call]};await store.older();expect(store.current().items[0].tool?.status).toBe("done");expect(store.current().items).toHaveLength(1);
+});
+
+it("WV-19 older navigation recovers the partially evicted page without a missing range", async () => {
+  vi.useFakeTimers();
+  const read = vi.fn(async (query: {before?: string; after?: string}) => {
+    if (query.before) return page(Number(query.before.split(":")[1]) - 100);
+    if (query.after) return page(Number(query.after.split(":")[1]), 99);
+    return page(400);
+  });
+  store = new WorkerConversation(read); store.configure(true, true, true); await flush();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(store.current().items[0].id).toBe("500");
+  expect(store.current().items).toHaveLength(495);
+  await store.older();
+  const ids = store.current().items.map(item => Number(item.id));
+  expect(ids.slice(1).flatMap((id, index) => id === ids[index] + 1 ? [] : [[ids[index], id]])).toEqual([]);
+});
+it("WV-20 idle reconnect while hidden is deferred until visible exactly once", async () => {
+  const read = vi.fn(async (_query: {before?: string; after?: string}) => page(0, 1));
+  store = new WorkerConversation(read); store.configure(false, true, true); await flush();
+  store.configure(false, true, false);
+  store.configure(false, false, false);
+  store.configure(false, true, false); await flush();
+  expect(read).toHaveBeenCalledTimes(1);
+  store.configure(false, true, true); await flush();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls.at(-1)?.[0]).toEqual({after: "c:1"});
+  store.configure(false, true, true); await flush();
+  expect(read).toHaveBeenCalledTimes(2);
 });
