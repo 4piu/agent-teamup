@@ -44,9 +44,10 @@ test("AUTORESUME L-15/R-37: limits show each window without links and mark histo
     await expect(second).toHaveAttribute("aria-valuetext", /^12% used, resets /);
     await expect(first).toHaveAttribute("aria-valuenow", "37");
     await expect(second).toHaveAttribute("aria-valuenow", "12");
-    await expect(usage.locator("[data-historical]")).toHaveCount(1);
-    await expect(second.locator("xpath=ancestor-or-self::*[@data-historical][1]")).toHaveCount(1);
-    await expect(first.locator("xpath=ancestor-or-self::*[@data-historical][1]")).toHaveCount(0);
+    // The fact itself reads as historical when any window is (WU-3); each segment carries its own mark.
+    const segment = (meter: typeof first) => meter.locator("xpath=ancestor::*[contains(@class,'member-usage-segment')][1]");
+    await expect(segment(second)).toHaveAttribute("data-historical", "true");
+    await expect(segment(first)).not.toHaveAttribute("data-historical", "true");
     await expect(usage.locator("a")).toHaveCount(0);
 });
 for (const adapter of ["claude-stream-json", "codex-app-server", "copilot-acp", "opencode-service"] as const)

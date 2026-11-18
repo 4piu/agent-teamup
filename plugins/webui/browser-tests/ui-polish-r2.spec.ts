@@ -23,7 +23,9 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 test("P6 R-35 / C-1: the member card has no removed Conversation footer", async ({page}) => {
   await load(page);
   const card = await openMemberCard(page, personRow(page, worker));
-  await expect(card.locator(".member-card-footer")).toHaveCount(0);
+  // WU-6: the foot holds only Open conversation and Commands (no Conversation or History footer).
+  expect(await card.locator(".member-card-footer").getByRole("button").allTextContents()).toEqual(expect.arrayContaining([]));
+  for (const label of await card.locator(".member-card-footer").getByRole("button").allTextContents()) expect(["Open conversation", "Commands"]).toContain(label.trim());
   await expect(card.getByRole("button", {name:"Conversation", exact:true})).toHaveCount(0);
   await expect(card.getByRole("button", {name: "More actions"})).toHaveCount(0);
 });

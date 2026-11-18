@@ -11,22 +11,23 @@ test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new W3Room(`w3-${in
 test.afterAll(async()=>{if(room)await room.cleanup();});
 const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:card.page().locator("dt",{hasText:new RegExp(`^${label}$`)})});
 const chips=(card:Locator)=>card.locator(".member-card-chips");
-const workerLabels=["Start","Stop","Clear conversation","Change model","Compact","Stop current task"];
+const workerLabels=["Start","Stop","Clear conversation","Compact","Stop current task"]; // WU-10: Change model is the card's ✎ now
 async function menu(page:Page,name:string,expected:string[]) {
   await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   // Menu mounting is asynchronous; assert readiness before the exact action set,
   // including the empty-worker-actions case. Preserve order and every action.
   const opened=page.getByRole("menu");await expect(opened).toBeVisible();
   await expect.poll(async()=> (await opened.getByRole("menuitem").allTextContents())
-    .filter(label=>workerLabels.includes(label.trim())).map(x=>x.trim())).toEqual(expected);
+    .filter(label=>workerLabels.includes(label.trim())).map(x=>x.trim())).toEqual(expected.filter(x=>x!=="Change model"));
   await page.keyboard.press("Escape");
 }
 async function reported(page:Page,name:string,patch:Record<string,unknown>={}) {
   const created=await room.create(name);await room.report(created.member_id,patch);await room.load(page);return created;
 }
 async function openedHistory(page:Page,name:string) {
-  const card=await room.card(page,name), button=card.getByRole("button",{name:"History",exact:true});
-  await expect(button).toHaveAttribute("aria-expanded","false");await button.click();await expect(button).toHaveAttribute("aria-expanded","true");return card;
+  // WU-6/WU-8: the card's Commands button opens the panel on its Commands tab; the history is that tab's list.
+  const card=await room.card(page,name);await card.getByRole("button",{name:"Commands",exact:true}).click();
+  const panel=page.getByRole("dialog",{name,exact:true});await expect(panel.getByRole("tab",{name:"Commands"})).toHaveAttribute("aria-selected","true");return panel;
 }
 async function resultHint(page:Page,member:string,outcome:string,text:string,result?:unknown) {
   // Observe the real pending read before making the terminal hint: the page
@@ -151,9 +152,10 @@ test("W3-15 R-21: empty History and failed read retain its button",async({page})
  let fail=false;
  await page.route(url=>url.pathname.endsWith(`/workers/${created.member_id}/commands`)&&url.searchParams.get("limit")==="20",route=>fail?route.fulfill({status:500,json:{error:{code:"internal_error",message:"fixture read failure"}}}):route.fulfill({json:{items:[],has_more:false}}));
  const card=await openedHistory(page,name);await expect(card.getByText("No commands yet.",{exact:true})).toBeVisible();
- const button=card.getByRole("button",{name:"History",exact:true});await button.click();fail=true;await button.click();
- await expect(card.getByText(`Couldn't load the history. ${failure}`,{exact:true})).toBeVisible();await expect(button).toBeEnabled();
- await button.click();await expect(button).toHaveAttribute("aria-expanded","false");
+ // WU-8: leaving Commands discards its pages; selecting it again re-reads. A failed read shows Try again, which re-reads the first page.
+ await card.getByRole("tab",{name:"Conversation"}).click();fail=true;await card.getByRole("tab",{name:"Commands"}).click();
+ await expect(card.getByText(`Couldn't load the commands. ${failure}`,{exact:true})).toBeVisible();
+ fail=false;await card.getByRole("button",{name:"Try again",exact:true}).click();await expect(card.getByText("No commands yet.",{exact:true})).toBeVisible();
 });
 test("W3-16 R-22: partial undo appears in alert and History, internal detail stays hidden",async({page})=>{
  const name="W3 Rollback",created=await reported(page,name);const card=await room.card(page,name);
@@ -164,8 +166,9 @@ test("W3-16 R-22: partial undo appears in alert and History, internal detail sta
  const alert=card.getByRole("alert").filter({hasText:`Clear conversation · Failed: ${text}`});await expect(alert).toContainText(text);
  expect((await alert.innerText()).split("Couldn't undo:")).toHaveLength(2);
  await expect(alert).not.toContainText("diagnostic");await expect(alert).not.toContainText("stop_old");await expect(alert).not.toContainText("app_error");
- await card.getByRole("button",{name:"History",exact:true}).click();
- const item=card.getByText("Clear conversation · Failed",{exact:true}).locator("..");await expect(item.getByText(text,{exact:true})).toHaveCount(1);
+ await card.getByRole("button",{name:"Commands",exact:true}).click();
+ const panel=page.getByRole("dialog",{name,exact:true});
+ const item=panel.getByText("Clear conversation · Failed",{exact:true}).locator("..");await expect(item.getByText(text,{exact:true})).toHaveCount(1);
  expect((await item.innerText()).split("Couldn't undo:")).toHaveLength(2);
  await expect(item).not.toContainText("diagnostic");await expect(item).not.toContainText("stop_old");await expect(item).not.toContainText("app_error");
 });

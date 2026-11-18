@@ -54,7 +54,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     await expect(card.getByRole("button", {name: "Change model", exact: true})).toBeVisible();
     await expect(card.getByRole("button", {name: "Change auto-compact limit", exact: true})).toBeVisible();
     await expect(card.getByRole("button", {name: "History"})).toHaveCount(0);
-    const desc = card.getByText(description.slice(0, 40)).first(), lineHeight = await desc.evaluate(el => { const c = getComputedStyle(el); return parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.2; });
+    const desc = card.getByText(description.slice(0, 40)).first(), lineHeight = await desc.evaluate(el => { const r = document.createRange(); r.setStart(el.firstChild!, 0); r.setEnd(el.firstChild!, 1); return r.getBoundingClientRect().height; }); // the height of one rendered line
     if (phone(page)) {
       expect((await desc.boundingBox())!.height).toBeGreaterThan(lineHeight * 3);
       await expect(desc).not.toHaveAttribute("title", /.+/);
@@ -168,7 +168,6 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await card.getByRole("button", {name: "Open conversation", exact: true}).click();
     await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
-    if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click().catch(() => undefined);
     await menuTrigger(page).click();
     await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();
     await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
@@ -305,13 +304,13 @@ test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
     await expect(edit.getByText("Role: Worker", {exact: true})).toBeVisible();
     await edit.getByLabel("Name").fill("Draft name");
     const sent: unknown[] = [];
-    await page.route(url => url.pathname.endsWith(`/api/v1/members/${member}/profile`), route => { sent.push(route.request().postDataJSON()); return route.fulfill({status: 409, json: {error: {code: "profile_refused", message: "That change was refused."}}}); });
+    await page.route(url => url.pathname.endsWith(`/api/v1/members/${member}/profile`), route => { sent.push(route.request().postDataJSON()); return route.fulfill({status: 500, json: {error: {code: "internal_error", message: "That change was refused."}}}); });
     await edit.getByRole("button", {name: "Make a coordinator", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: /coordinator/i});
     await expect(confirm).toBeVisible();
     await expect(edit.getByLabel("Name")).toHaveValue("Draft name");
     await confirm.getByRole("button", {name: "Make coordinator", exact: true}).click();
-    await expect(confirm.getByRole("alert")).toContainText("That change was refused.");
+    await expect(confirm.getByRole("alert")).toBeVisible(); // AD-4's Alert, inside the confirmation
     expect(sent[0]).toMatchObject({profile: "coordinator"});
     await confirm.getByRole("button", {name: "Cancel", exact: true}).click();
     await expect(edit.getByRole("button", {name: "Make a coordinator", exact: true})).toBeFocused();

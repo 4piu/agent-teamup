@@ -135,6 +135,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(fills).toHaveCount(3);
     const samples = await fills.evaluateAll((elements) => elements.map((element) => ({hue: getComputedStyle(element).getPropertyValue("--limit-hue") || element.getAttribute("style"), color: getComputedStyle(element).backgroundColor,
       width: (element as HTMLElement).style.width})));
+    // WU-3: the order of windows that share a kind and length is not specified, so read them by their value.
+    samples.sort((a, b) => parseFloat(a.width) - parseFloat(b.width));
     expect(samples.map((sample) => sample.width)).toEqual(["8%", "55%", "96%"]);
     const panel = await card.evaluate((element) => getComputedStyle(element).backgroundColor);
     const rgb = (value: string) => channels(value);
@@ -143,9 +145,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(colors[0][1]).toBeGreaterThan(colors[0][0]);
     expect(colors[2][0]).toBeGreaterThan(colors[2][1]);
     for (const color of colors) expect(contrast(color, rgb(panel))).toBeGreaterThanOrEqual(3);
-    await expect(meters.nth(0)).toHaveAttribute("aria-valuetext", /^8% used, resets /);
-    await expect(meters.nth(2)).toHaveAttribute("aria-valuetext", /^96% used, resets /);
-    await expect(card.locator(".limit-text", {hasText: /^96% used/})).toBeVisible();
+    await expect(meters.and(card.locator("[aria-valuenow='8']"))).toHaveAttribute("aria-valuetext", /^8% used, resets /);
+    await expect(meters.and(card.locator("[aria-valuenow='96']"))).toHaveAttribute("aria-valuetext", /^96% used, resets /);
+    await expect(card.locator(".member-usage-segment", {hasText: /96% · /})).toBeVisible();
     await expect(card).not.toContainText(/almost|close to|warning/i);
     await card.screenshot({path: testInfo.outputPath(`limit-bars-${colorScheme}-${testInfo.project.name}.png`)});
   });

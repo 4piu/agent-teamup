@@ -81,7 +81,7 @@ test("W3b-3 R-42/R-43: Codex busy Stop current task cancel and exact command; Cl
  // R-42/R-52: both adapters offer change_model; busy status does not remove it.
  for(const adapter of [codex,claude])expect(room.offers.find(offer=>offer.adapter===adapter)?.capabilities.change_model).toBe(true);
  const {name,member_id}=await worker(page,codex,{sub_state:"busy"});
- await exactActions(await openMenu(page,name),["Stop","Stop current task","Change model","Change auto-compact limit"]);
+ await exactActions(await openMenu(page,name),["Stop current task","Stop","Change model","Change auto-compact limit"]);
  await page.getByRole("menuitem",{name:"Stop current task",exact:true}).click();
  let dialog=page.getByRole("dialog",{name:`Stop current task for ${name}?`,exact:true});
  await expect(dialog.getByText("Codex stops what it's doing now. The conversation is kept.",{exact:true})).toBeVisible();
@@ -98,7 +98,7 @@ test("W3b-3 R-42/R-43: Codex busy Stop current task cancel and exact command; Cl
  await page.keyboard.press("Escape");
  await room.setOffers(room.offers.map(offer=>({...offer,capabilities:{...offer.capabilities,change_model:false}})));
  await room.load(page);
- await exactActions(await openMenu(page,name),["Stop","Stop current task","Change auto-compact limit"]);
+ await exactActions(await openMenu(page,name),["Stop current task","Stop","Change auto-compact limit"]);
  await page.keyboard.press("Escape");
  await exactActions(await openMenu(page,`W3b Claude busy ${serial}`),["Stop","Change auto-compact limit"]);
 
@@ -157,7 +157,7 @@ for(const value of [200000,"auto",null] as const)
 test(`W3b-7 R-45: card auto-compact fact for ${value}`,async({page})=>{
  const {name}=await worker(page,codex,{autocompact:value,...(value===null?{state:"stopped",sub_state:null}:{})});
  const card=await room.card(page,name),row=fact(page,card,"Auto-compact");
- if(value===null)await expect(row).toHaveCount(0);
+ if(value===null)await expect(row).toContainText("Not reported"); // WU-4: offered ✎ with no value shows Not reported
  else {
   await expect(row).toHaveText(`Auto-compact${value==="auto"?"Compacts at the app's default":"Compacts at 200k tokens"}`);
   await expect(fact(page,card,"Model").locator("xpath=following-sibling::*[1]")).toContainText("Auto-compact");

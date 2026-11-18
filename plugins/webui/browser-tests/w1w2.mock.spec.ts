@@ -1,3 +1,4 @@
+import {cardEdit} from "./member-card-helpers";
 import {expect, test, type Page} from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import {openPaired} from "./auth-helpers";
@@ -48,8 +49,7 @@ test("W1-7 R-7: stored milliseconds stay 90000", async ({page}) => {
 test("W1-9 R-9: member and description byte counters and avatar validation", async ({page}) => {
   await openPaired(page); const toggle = page.getByRole("button", {name: "Members", exact: true});
   if (page.viewportSize()!.width < 600) await toggle.click();
-  await page.getByRole("button", {name: "Actions for Codex 01a0b89d", exact: true}).click();
-  await page.getByRole("menuitem", {name: "Edit details", exact: true}).click();
+  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // WU-4: the ✎ after the name
   const panel = page.getByRole("dialog").filter({has: page.getByRole("textbox", {name: "Name", exact: true})});
   const name = panel.getByRole("textbox", {name: "Name", exact: true});
   await name.fill("é".repeat(65)); await panel.getByRole("textbox", {name: "Description", exact: true}).fill("🚀");
