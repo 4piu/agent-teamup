@@ -58,16 +58,16 @@ func (t *turns) workerview(f landed, cancel <-chan struct{}) {
 	record(map[string]any{"type": "user", "uuid": f.uuid, "message": map[string]any{"role": "user", "content": "WORKERVIEW scripted shell and edit"}})
 	frame("-shell", "assistant", []any{map[string]any{"type": "tool_use", "id": f.uuid + "-tool-shell", "name": "Bash", "input": map[string]any{"command": "printf WORKERVIEW_SHELL"}}})
 	output, err := exec.Command("sh", "-c", "printf WORKERVIEW_SHELL").CombinedOutput()
-	frame("-shell-result", "user", []any{map[string]any{"type": "tool_result", "tool_use_id": f.uuid + "-tool-shell", "content": string(output), "is_error": err != nil}})
 	if !wait("edit") {
 		return
 	}
+	frame("-shell-result", "user", []any{map[string]any{"type": "tool_result", "tool_use_id": f.uuid + "-tool-shell", "content": string(output), "is_error": err != nil}})
 	frame("-edit", "assistant", []any{map[string]any{"type": "tool_use", "id": f.uuid + "-tool-edit", "name": "Write", "input": map[string]any{"file_path": filepath.Join(t.cwd, "workerview.txt"), "content": "WORKERVIEW_EDIT"}}})
 	err = os.WriteFile(filepath.Join(t.cwd, "workerview.txt"), []byte("WORKERVIEW_EDIT"), 0600)
-	frame("-edit-result", "user", []any{map[string]any{"type": "tool_result", "tool_use_id": f.uuid + "-tool-edit", "content": "WORKERVIEW_EDIT", "is_error": err != nil}})
 	if !wait("finish") {
 		return
 	}
+	frame("-edit-result", "user", []any{map[string]any{"type": "tool_result", "tool_use_id": f.uuid + "-tool-edit", "content": "WORKERVIEW_EDIT", "is_error": err != nil}})
 	frame("-reply", "assistant", []any{map[string]any{"type": "text", "text": "WORKERVIEW complete"}})
 	emit(map[string]any{"type": "result", "subtype": "success", "terminal_reason": "completed", "is_error": false, "result": "WORKERVIEW complete", "session_id": t.session, "user_message_uuid": f.uuid})
 }
