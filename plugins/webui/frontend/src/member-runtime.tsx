@@ -6,7 +6,7 @@ import {failureText} from "./failure";
 import {Avatar} from "./avatar";
 import {connectorBuildDiffers, connectorBuildNote} from "./composition";
 import {limitHue} from "./member-card-state";
-import {cardChipText, hostOffline, isManaged, memberBadge} from "./member-row-state";
+import {cardChipText, hostOffline, isManaged, memberBadge, workerActivity} from "./member-row-state";
 import type {RoomController} from "./state";
 import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
@@ -128,6 +128,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
         <MemberPresence member={member}/>
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
       </div>
+      {workerActivity(member) && <p className="worker-activity" title={workerActivity(member)}>{workerActivity(member)}</p>}
     </div>
     {onClose && <IconButton icon="close" label="Close" variant="ghost" className="member-card-close" onClick={onClose} />}
   </div>;

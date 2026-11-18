@@ -1034,6 +1034,11 @@ func browserRouteAllowed(method, route, rawPath string) (bool, bool) {
 		case "hosts":
 			return false, len(segments) == 1
 		case "workers":
+			// WORKERVIEW: read-only; the upstream client has no response timeout,
+			// so the room's 10 s relay deadline can reach the browser (>= 12 s).
+			if len(segments) == 3 && segments[1] != "" && segments[2] == "conversation" {
+				return false, true
+			}
 			if len(segments) == 2 && segments[1] == "open-commands" {
 				return false, true
 			}

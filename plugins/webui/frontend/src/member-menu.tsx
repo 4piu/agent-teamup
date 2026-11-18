@@ -9,6 +9,7 @@ import { failureText } from "./failure";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
 import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
 import "./dialog-results.css";
+import {WorkerConversationPanel} from "./worker-conversation-panel";
 type MenuDialog = {
     kind: "confirm";
     title: string;
@@ -19,6 +20,8 @@ type MenuDialog = {
     kind: "worker";
     operation: WorkerKind;
     label: string;
+} | {
+    kind: "conversation";
 } | {
     kind: "details";
 } | {
@@ -73,6 +76,8 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
         const operation = member.mail_paused ? "resume" : "pause", label = member.mail_paused ? "Resume room delivery" : "Pause room delivery";
         actions.push({ icon: member.mail_paused ? "play" : "pause", label, run: () => chooseWorker(operation, label) });
         actions.push(...managedActions(member, workers.hosts, chooseWorker));
+        if (member.control_mode === "managed" && member.worker && workers.hostsLoaded && !hostOffline)
+            actions.push({icon: "conversation", label: "Conversation", run: () => setDialog({kind: "conversation"})});
     }
     const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
     if (permissions?.roomAdministration && !dismissed) {
@@ -93,6 +98,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     return <div className="member-actions">
   {self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])}/> : <Menu className="member-menu" onOpenChange={setOpen} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
         choose(action); }} trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`}/>}/>}
+  {dialog?.kind === "conversation" && <WorkerConversationPanel member={member} controller={controller} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{dialog.text}</p></Dialog>}
   {dialog?.kind === "confirm" && <ConfirmDialog dialog={dialog} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}

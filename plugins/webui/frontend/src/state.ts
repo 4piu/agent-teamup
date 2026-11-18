@@ -62,6 +62,7 @@ function validWorker(value:LiveMember["worker"]):boolean {
     (value.context === null || typeof value.context === "object" && value.context !== null && Number.isInteger(value.context.used_tokens) && value.context.used_tokens >= 0 && (value.context.window_tokens === null || Number.isInteger(value.context.window_tokens) && value.context.window_tokens >= 1)) &&
     typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service"].includes(value.adapter) &&
     (value.state==="limited" ? date(value.resumes_at) : value.resumes_at===null) &&
+    (value.activity === null || typeof value.activity === "object" && value.activity !== null && typeof value.activity.text === "string" && Array.from(value.activity.text).length >= 1 && Array.from(value.activity.text).length <= 120 && date(value.activity.since)) &&
     date(value.reported_at) && Array.isArray(value.limits) && value.limits.every(entry=>typeof entry==="object"&&entry!==null&&typeof entry.slot==="string"&&["five_hour","weekly","other"].includes(entry.kind)&&typeof entry.used_percent==="number"&&(entry.resets_at===null||date(entry.resets_at))&&date(entry.observed_at));
 }
 
@@ -741,6 +742,11 @@ export class RoomController {
   }
   async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body)); }
   async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
+  workerConversation(memberID: string, query: {before?: string; after?: string}, signal?: AbortSignal): Promise<import("./types").ConversationPage> {
+    const params = new URLSearchParams(query);
+    return this.transport.fetchJSON(`/api/v1/workers/${encodeURIComponent(memberID)}/conversation${params.size ? `?${params}` : ""}`, {signal});
+  }
+
   async dismissal(memberID: string): Promise<Dismissal> { return this.transport.fetchJSON<Dismissal>(`/api/v1/members/${encodeURIComponent(memberID)}/dismissal`); }
   async updateMemberProfile(memberID: string, body: {expected_revision: number; profile: "worker" | "coordinator"}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}/profile`, "PUT", body)); }
 

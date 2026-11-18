@@ -388,7 +388,7 @@ function deferred<T>() {
 describe("RoomController synchronization", () => {
   it.each([[null,true],[{used_tokens:0,window_tokens:null},true],[{used_tokens:80000,window_tokens:200000},true],[undefined,false],[{used_tokens:-1,window_tokens:2},false],[{used_tokens:1.5,window_tokens:2},false],[{used_tokens:1,window_tokens:0},false]] as const)("R-36 validates required worker context %j",async(context,accepted)=>{
     const transport=new FakeTransport(),value=snapshot(3);
-    value.members=[{...value.members[0],kind:"agent",mail_paused:false,control_mode:"managed",worker:{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,host_id:"svc_h",model:null,effort:null,context,resumes_at:null,limits:[],reported_at:"2026-10-30T00:24:00Z"}} as unknown as Member];
+    value.members=[{...value.members[0],kind:"agent",mail_paused:false,control_mode:"managed",worker:{activity:null,adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,host_id:"svc_h",model:null,effort:null,context,resumes_at:null,limits:[],reported_at:"2026-10-30T00:24:00Z"}} as unknown as Member];
     value.live.members=value.members;transport.responses=[value,page(2)];
     const controller=new RoomController(transport);await controller.start();
     expect(Boolean(controller.current().snapshot)).toBe(accepted);
@@ -514,7 +514,7 @@ describe("RoomController synchronization", () => {
 
   it("coalesces worker.state member reads and keeps a newer live report over a late read", async () => {
     const transport=new FakeTransport(),room=snapshot(3);
-    const worker={adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:"2026-10-29T14:00:00Z"};
+    const worker={activity:null,adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:"2026-10-29T14:00:00Z"};
     const member={...room.members[0],id:"mem_worker",kind:"agent" as const,mail_paused:false,control_mode:"managed" as const,worker};room.members.unshift(member);
     const first=deferred<Member>(),second=deferred<Member>();transport.memberReads.set("/api/v1/members/mem_worker",[first.promise,second.promise]);transport.responses=[room,page(2)];
     const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",{...live(),members:room.members});
@@ -2367,4 +2367,16 @@ it("PS-7 distinguishes ordinary snapshots from stream reconnect and room resync"
   t.runTimer(retry);const resumed=t.sources.at(-1)!;t.responses=[snapshot(2),page(1)];resumed.onopen?.();await settle();expect(revision()).toBe(2);resumed.onopen?.();expect(revision()).toBe(2);
   t.responses=[snapshot(3),page(3)];resumed.emit("live.snapshot",{...live(),cursor_reset:true,cursor:3});await settle();
   expect(revision()).toBe(3);c.stop();
+});
+
+it("WORKERVIEW applies activity-only live.member updates without changing the worker report timestamp", async () => {
+  const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
+  const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",live());
+  const worker={activity:null,adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"busy" as const,reason:null,host_id:"svc_host",model:"m",effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:"2026-11-18T00:00:00Z"};
+  const member={...snapshot(2).members[0],id:"mem_worker",kind:"agent",mail_paused:false,control_mode:"managed",worker};
+  source.emit("live.member",member);
+  source.emit("live.member",{...member,worker:{...worker,activity:{text:"Running go test ./...",since:"2026-11-18T00:01:00Z"}}});
+  expect(controller.current().live?.members.find(item=>item.id==="mem_worker")?.worker?.activity?.text).toBe("Running go test ./...");
+  expect(controller.current().connection).toBe("connected");
+  source.emit("live.member",member);expect(controller.current().live?.members.find(item=>item.id==="mem_worker")?.worker?.activity).toBeNull();controller.stop();
 });

@@ -59,5 +59,11 @@ export interface RowFact {
 export function rowStatus(member: Member, pending?: Pick<WorkerCommand, "kind" | "state">): {
     badge: RowBadge;
     fact: RowFact | undefined;
-} { const badge = memberBadge(member, pending); return { badge, fact: badge.label.startsWith("Working") && member.runtime?.title?.text ? { kind: "task", text: member.runtime.title.text, warn: false } : undefined }; }
+} {
+    const badge = memberBadge(member, pending);
+    const text = isManaged(member) ? workerActivity(member) : badge.label.startsWith("Working") ? member.runtime?.title?.text : undefined;
+    return {badge, fact: text ? {kind: "task", text, warn: false} : undefined};
+}
+export const workerBusy = (member: Member): boolean => isManaged(member) && member.worker?.state === "running" && member.worker.sub_state === "busy";
+export const workerActivity = (member: Member): string | undefined => workerBusy(member) ? member.worker?.activity?.text : undefined;
 export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => [isManaged(member) ? "Managed" : "BYOC", app].filter(Boolean).join(" · ");

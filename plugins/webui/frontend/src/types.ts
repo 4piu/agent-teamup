@@ -180,7 +180,15 @@ export interface WorkerCommand {
   created_at: string; finished_at: string | null;
 }
 export interface OpenCommand {command: WorkerCommand; member_name: string}
+export interface WorkerActivity {text: string; since: string}
+export interface ConversationItem {
+  id: string; kind: "prompt" | "reply" | "tool" | "gap"; at: string | null;
+  text?: string; text_bytes?: number;
+  tool?: {name: string; summary: string; status: "running" | "done" | "failed"; input: string; output: string; input_bytes: number; output_bytes: number};
+}
+export interface ConversationPage {conversation: string; items: ConversationItem[]; older: string | null; newer: string; replaced: boolean}
 export interface Worker {
+  activity: WorkerActivity | null;
   /** A state this page does not know is shown as its own word and never hides the member (AUTORESUME L-15). */
   state: "starting" | "running" | "recovering" | "limited" | "stopped" | "needs_you" | (string & {});
   sub_state: "idle" | "busy" | null; context: {used_tokens: number; window_tokens: number | null} | null; reason: string | null; host_id: string; adapter: HostAdapter["adapter"];
