@@ -222,14 +222,14 @@ for (const reduced of [false, true]) test(`CARDPOLISH B-5 motion and first-frame
   const group = panel.getByRole("button", {name: "Used 2 tools", exact: true}), before = (await group.boundingBox())!.y;
   await group.evaluate(el => {
     const root = el.parentElement!; (window as any).__cpGroupStyles = [];
-    const sample = () => {for (const node of root.querySelectorAll("*")) {const s = getComputedStyle(node); (window as any).__cpGroupStyles.push({property: s.transitionProperty, duration: s.transitionDuration});}};
+    const sample = () => {for (const node of root.querySelectorAll("*")) {const s = getComputedStyle(node); (window as any).__cpGroupStyles.push({property: s.transitionProperty, duration: s.transitionDuration, fast: s.getPropertyValue("--duration-fast")});}};
     root.addEventListener("click", () => requestAnimationFrame(sample), {once: true});
   });
   await group.click(); await expect(group).toHaveAttribute("aria-expanded", "true");
   await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(2);
-  const styles = await page.evaluate(() => (window as any).__cpGroupStyles as Array<{property: string; duration: string}>);
+  const styles = await page.evaluate(() => (window as any).__cpGroupStyles as Array<{property: string; duration: string; fast: string}>);
   if (reduced) for (const style of styles) for (const d of style.duration.split(",")) expect(ms(d)).toBeLessThanOrEqual(1);
-  else {expect(styles.some(s => /height|all/.test(s.property) && s.duration.split(",").some(d => ms(d) > 1))).toBe(true); expect(styles.some(s => /opacity|all/.test(s.property) && s.duration.split(",").some(d => ms(d) > 1))).toBe(true);}
+  else {expect(styles.some(s => /height|all/.test(s.property) && s.duration.split(",").some(d => Math.abs(ms(d) - ms(s.fast)) < 0.5 && ms(d) > 1))).toBe(true); expect(styles.some(s => /opacity|all/.test(s.property) && s.duration.split(",").some(d => Math.abs(ms(d) - ms(s.fast)) < 0.5 && ms(d) > 1))).toBe(true);}
   await page.waitForTimeout(300); expect(Math.abs((await group.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
   await group.click(); await expect(group).toHaveAttribute("aria-expanded", "false");
   await closesInstantly(page, panel);
