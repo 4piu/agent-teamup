@@ -21,14 +21,19 @@ type PathCache struct {
 
 func (c *PathCache) Codex(ctx context.Context, home, id string) (string, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if path := c.paths[id]; path != "" {
+	path := c.paths[id]
+	c.mu.Unlock()
+	if path != "" {
 		f, err := os.Open(path)
 		if err == nil {
 			f.Close()
 			return path, nil
 		}
-		delete(c.paths, id)
+		c.mu.Lock()
+		if c.paths[id] == path {
+			delete(c.paths, id)
+		}
+		c.mu.Unlock()
 	}
 	var found string
 	for _, dir := range []string{"sessions", "archived_sessions"} {
@@ -52,10 +57,12 @@ func (c *PathCache) Codex(ctx context.Context, home, id string) (string, error) 
 			return "", err
 		}
 		if found != "" {
+			c.mu.Lock()
 			if c.paths == nil {
 				c.paths = map[string]string{}
 			}
 			c.paths[id] = found
+			c.mu.Unlock()
 			return found, nil
 		}
 	}

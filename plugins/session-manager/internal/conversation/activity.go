@@ -101,7 +101,11 @@ func ToolText(app, name string, input json.RawMessage) string {
 	}
 	switch kind {
 	case "shell":
-		if cmd := str("command", "cmd"); cmd != "" {
+		cmd := commandText(data["command"])
+		if cmd == "" {
+			cmd = commandText(data["cmd"])
+		}
+		if cmd != "" {
 			return "Running " + chars(line(cmd), 80)
 		}
 		return "Running a command"
@@ -143,6 +147,9 @@ func ToolText(app, name string, input json.RawMessage) string {
 	case "search":
 		return "Searching"
 	}
+	if name == "" {
+		return "Using a tool"
+	}
 	return chars("Using "+line(name), 120)
 }
 func summary(app, name string, input json.RawMessage) string {
@@ -161,8 +168,9 @@ func summary(app, name string, input json.RawMessage) string {
 // ActivityObserver belongs to one launch and is called in native frame order.
 // Empty text is not a terminal event: the actor clears activity on turn end.
 type ActivityObserver struct {
-	App   string
-	names map[string]string
+	App    string
+	names  map[string]string
+	active map[string]bool
 }
 
 func (o *ActivityObserver) Observe(raw []byte) (string, bool) {
@@ -185,9 +193,9 @@ func (o *ActivityObserver) Observe(raw []byte) (string, bool) {
 				Type           string `json:"type"`
 				Tool           string `json:"tool"`
 				CommandActions []struct {
-					Command string `json:"command"`
+					Command json.RawMessage `json:"command"`
 				} `json:"commandActions"`
-				Command string          `json:"command"`
+				Command json.RawMessage `json:"command"`
 				Changes json.RawMessage `json:"changes"`
 			}
 		} `json:"params"`
@@ -232,7 +240,7 @@ func (o *ActivityObserver) Observe(raw []byte) (string, bool) {
 			}
 			if f.Method == "item/started" {
 				cmd := item.Command
-				if len(item.CommandActions) > 0 && item.CommandActions[0].Command != "" {
+				if len(item.CommandActions) > 0 && len(item.CommandActions[0].Command) > 0 {
 					cmd = item.CommandActions[0].Command
 				}
 				b, _ := json.Marshal(map[string]any{"command": cmd, "changes": item.Changes})
@@ -253,12 +261,19 @@ func (o *ActivityObserver) Observe(raw []byte) (string, bool) {
 		if f.Type == "session.tool.called" {
 			name := o.names[f.Data.ID]
 			delete(o.names, f.Data.ID)
+			if o.active == nil {
+				o.active = map[string]bool{}
+			}
+			if f.Data.ID != "" {
+				o.active[f.Data.ID] = true
+			}
 			return ToolText(o.App, name, f.Data.Input), true
 		}
 		if f.Type == "session.text.delta" {
 			return "Writing", true
 		}
-		if f.Type == "session.tool.success" || f.Type == "session.tool.failed" || f.Type == "session.tool.failure" {
+		if strings.HasPrefix(f.Type, "session.tool.") && f.Type != "session.tool.input.started" && f.Type != "session.tool.input.ended" && f.Type != "session.tool.called" && o.active[f.Data.ID] {
+			delete(o.active, f.Data.ID)
 			return "Thinking", true
 		}
 
@@ -313,4 +328,23 @@ func CopilotActivity(raw []byte) (string, bool) {
 		input, _ = json.Marshal(map[string]any{"changes": paths})
 	}
 	return ToolText("copilot", name, input), true
+}
+
+// commandText handles native string and argv forms without executing either.
+func commandText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var argv []string
+	if json.Unmarshal(raw, &argv) != nil {
+		return ""
+	}
+	if len(argv) >= 3 && (argv[1] == "-c" || argv[1] == "-lc") {
+		switch filepath.Base(argv[0]) {
+		case "sh", "bash", "dash", "zsh", "ksh", "fish", "csh", "tcsh":
+			return argv[2]
+		}
+	}
+	return strings.Join(argv, " ")
 }

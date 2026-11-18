@@ -2,6 +2,7 @@ package hostservice
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
@@ -83,11 +84,20 @@ func serveConversationReads(ctx context.Context, room conversationClient, readOn
 func readConversation(ctx context.Context, store *worker.HostStore, factories map[string]Factory, read teamup.ConversationRead) teamup.ConversationAnswer {
 	w, err := store.HistoryWorker(ctx, read.MemberID)
 	if err != nil {
-		return teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "conversation_unreadable", Text: "This machine has no record of this worker."}}
+		text := "This machine has no record of this worker."
+		if !errors.Is(err, sql.ErrNoRows) {
+			text = "The worker's history couldn't be read."
+			log.Printf("Conversation store %s: %v", read.MemberID, err)
+		}
+		return teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "conversation_unreadable", Text: text}}
+	}
+	if w.SubjectValue == nil || w.SubjectNamespace == nil {
+		return teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "conversation_unreadable", Text: appName(w.Adapter) + " has no saved history for this conversation."}}
 	}
 	factory, ok := factories[w.Adapter]
-	if !ok || w.SubjectValue == nil || w.SubjectNamespace == nil {
-		return teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "conversation_unreadable", Text: "This machine has no record of this worker."}}
+	if !ok {
+		log.Printf("Conversation %s: no factory for %s", read.MemberID, w.Adapter)
+		return teamup.ConversationAnswer{Error: &teamup.ConversationError{Code: "conversation_unreadable", Text: appName(w.Adapter) + "'s history couldn't be read."}}
 	}
 	page, err := factory().History(ctx, adapter.Subject{Namespace: *w.SubjectNamespace, Value: *w.SubjectValue}, w.Folder, adapter.HistoryQuery{Before: read.Before, After: read.After})
 	if err != nil {

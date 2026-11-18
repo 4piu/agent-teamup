@@ -180,6 +180,9 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 		p.Newer = encode(stop)
 		if initial.Offset > 0 || initial.Index != nil {
 			p.Older = encode(initial)
+			if initial.Scan == "a" {
+				p.Older = cursor(subject, initial.Origin)
+			}
 		}
 	} else {
 		if stop.Offset > 0 || stop.Index != nil || stop.Scan != "" {
@@ -188,6 +191,9 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 		p.Newer = cursor(subject, end)
 		if q.Before != "" {
 			p.Newer = encode(initial)
+			if initial.Scan == "b" {
+				p.Newer = cursor(subject, initial.Origin)
+			}
 		}
 	}
 	return p, nil
