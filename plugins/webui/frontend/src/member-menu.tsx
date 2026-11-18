@@ -115,7 +115,8 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
       return()=>{cancel();row.removeEventListener("contextmenu",context);row.removeEventListener("keydown",key);row.removeEventListener("pointerdown",down);row.removeEventListener("pointermove",move);row.removeEventListener("pointerup",cancel);row.removeEventListener("pointercancel",cancel);row.removeEventListener("click",click,true);};
     }, [rowRef, actions.length]);
     const choose = (action: MenuAction) => action.unavailable ? setDialog({ kind: "explain", title: `${action.label} is not available`, text: action.unavailable }) : action.run();
-    const close = () => setDialog(undefined);
+    // Async completions may outlive their dialog and must not close a newer one.
+    const close = () => setDialog(current => current === dialog ? undefined : current);
     if (!actions.length)
         return null;
     const items: MenuItem[] = actions.map(action => ({ id: action.label, label: action.label, icon: action.icon, unavailable: Boolean(action.unavailable), separatorBefore: action.separatorBefore }));
