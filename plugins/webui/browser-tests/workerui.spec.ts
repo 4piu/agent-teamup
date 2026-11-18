@@ -328,13 +328,13 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
     return {panel, reads};
   }
 
-  test("request blocks, one name label per turn, grouped tool runs and chevrons", async ({page}) => {
+  test("request boxes, time dividers, unlabelled output, grouped tool runs and chevrons", async ({page}) => {
     const {panel} = await openPanel(page, threeTurns);
-    const asked = panel.getByText(/^Asked · /);
+    const asked = panel.locator(".worker-conversation-turn > .worker-conversation-divider");
     await expect(asked).toHaveCount(3);
-    const block = asked.first().locator("xpath=ancestor::*[contains(@class,'request') or contains(@class,'prompt')][1]");
+    const block = panel.locator(".worker-conversation-request").first();
     expect(await block.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
-    await expect(panel.getByText(name, {exact: true})).toHaveCount(3 + 1); // header title and one label per turn
+    await expect(panel.getByText(name, {exact: true})).toHaveCount(1); // header title only
     await expect(panel.getByRole("button", {name: "Used 6 tools (1 failed)", exact: true})).toHaveAttribute("aria-expanded", "false");
     await expect(panel.getByRole("button", {name: "Used 2 tools", exact: true})).toBeVisible();
     await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(1); // the single tool of turn 2 only
@@ -381,7 +381,7 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
     const {panel} = await openPanel(page, () => history([{...prompt(1, long), text_bytes: 99999}, tool(1), tool(2), reply(4, "Reply 4"), tool(3)]));
     await expect(panel.getByRole("button", {name: "Used 2 tools", exact: true})).toBeVisible();
     await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(1);
-    const block = panel.getByText(/^Asked · /).locator("xpath=ancestor::*[contains(@class,'request') or contains(@class,'prompt')][1]");
+    const block = panel.locator(".worker-conversation-request").first();
     await expect(block).toContainText(/Shown \d+ bytes of/);
   });
 });

@@ -5,9 +5,10 @@ import {writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {mock, p6Fixture, p6Worker} from "./p6-fixture";
 import {memberCard, openMemberCard, personRow, closeMemberCard} from "./member-card-helpers";
-import {WorkerviewRoom} from "./workerview-fixture";
+import {WorkerviewRoom, scroller} from "./workerview-fixture";
+import {formatTime, fullTime} from "../frontend/src/time-format";
 
-// AT-323 frozen CARDPOLISH: B-1..B-5. Geometry/style use controlled wire data;
+// AT-323 frozen CARDPOLISH: B-1..B-6. Geometry/style use controlled wire data;
 // B-2 uses the shared real-room/real-host harness and the model-free Claude app.
 const workerID = "mem_worker1", workerName = "Worker " + "abcdefghij".repeat(5) + "xyz"; // 60 characters
 const humanName = "A person whose full name is deliberately long enough to wrap across several lines";
@@ -81,6 +82,65 @@ test.describe("CARDPOLISH B-2 real room", () => {
   test.afterEach(async ({}, info) => {
     if (room) {writeFileSync(join(room.evidence, "cardpolish.json"), JSON.stringify({title: info.title, status: info.status, errors: info.errors}, null, 2)); await room.cleanup();}
   });
+  for (const modality of ["pointer", "keyboard"] as const) test(`CARDPOLISH B-6 real panel header, rounds and status (${modality})`, async ({page}) => {
+    const w = await room.create("CARDPOLISH layout worker"), today = new Date(Date.now() - 7200000).toISOString(), earlier = new Date(Date.now() - 172800000).toISOString();
+    const reply = (id: string, text: string) => ({type: "assistant", uuid: id, timestamp: today, message: {role: "assistant", content: [{type: "text", text}]}});
+    const records: unknown[] = [reply("opening", "Opening output before a request")];
+    for (let n = 1; n <= 3; n++) {
+      records.push({type: "user", uuid: `cp-p${n}`, timestamp: n === 1 ? earlier : today, message: {role: "user", content: `Request ${n} as written\nsecond line **literal**`}});
+      if (n === 2) records.push({type: "user", uuid: "cp-compacted", isCompactSummary: true, message: {role: "user", content: "native compact summary"}});
+      records.push(reply(`cp-r${n}`, `Round ${n} output\n\n` + Array.from({length: 12}, (_, i) => `Output paragraph ${n}.${i}`).join("\n\n")));
+    }
+    writeFileSync(w.history, records.map(record => JSON.stringify(record)).join("\n") + "\n");
+    await room.load(page);
+    const trigger = personRow(page, w.name).getByRole("button", {name: `Actions for ${w.name}`, exact: true});
+    if (modality === "pointer") {await trigger.click(); await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();}
+    else {
+      await trigger.focus(); await page.keyboard.press("Shift+F10");
+      await expect(page.getByRole("menuitem", {name: "Open conversation", exact: true})).toBeFocused(); await page.keyboard.press("Enter");
+    }
+    const view = page.getByRole("dialog", {name: w.name, exact: true}), selected = view.getByRole("tab", {name: "Conversation", exact: true});
+    await expect(selected).toBeFocused(); await expect(view.getByText("Round 3 output", {exact: true})).toBeVisible();
+    const list = await scroller(view); await list.evaluate(el => {el.scrollTop = 0;});
+    await expect(view.getByText("Opening output before a request", {exact: true})).toBeVisible();
+    const header = await selected.evaluate(el => {
+      const title = document.getElementById(el.closest('[role="dialog"]')!.getAttribute("aria-labelledby")!)!;
+      let header: HTMLElement | null = el.parentElement;
+      while (header && !header.contains(title)) header = header.parentElement;
+      if (!header) throw new Error("No shared title/tab header");
+      const tab = el.getBoundingClientRect(), name = title.getBoundingClientRect(), bounds = header.getBoundingClientRect(), style = getComputedStyle(el), token = parseFloat(getComputedStyle(header).getPropertyValue("--space-2"));
+      const between = [...header.querySelectorAll("*")].filter(node => {const b = node.getBoundingClientRect(), s = getComputedStyle(node); return b.top >= name.bottom && b.bottom <= tab.top && (parseFloat(s.borderTopWidth) > 0 || parseFloat(s.borderBottomWidth) > 0);}).length;
+      const ring = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 || style.boxShadow !== "none";
+      const after = getComputedStyle(el, "::after");
+      return {gap: tab.top - name.bottom, token, between, tabBottom: tab.bottom, headerBottom: bounds.bottom, underline: parseFloat(style.borderBottomWidth) || parseFloat(after.height), ring};
+    });
+    expect.soft(header.gap).toBeGreaterThanOrEqual(-1); expect.soft(header.gap).toBeLessThanOrEqual(header.token + 1);
+    expect.soft(header.between).toBe(0); expect.soft(Math.abs(header.tabBottom - header.headerBottom)).toBeLessThanOrEqual(1);
+    expect.soft(header.underline).toBe(2); expect.soft(header.ring).toBe(modality === "keyboard");
+    const zone = await page.evaluate(() => ({locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}));
+    const turns = list.locator(".worker-conversation-turn"); await expect(turns).toHaveCount(4);
+    await expect.soft(turns.first().locator("time")).toHaveCount(0);
+    for (let n = 1; n <= 3; n++) {
+      const turn = turns.nth(n), request = turn.locator(".worker-conversation-request"), time = turn.locator("time");
+      await request.scrollIntoViewIfNeeded();
+      await expect.soft(time).toHaveCount(1); await expect.soft(time).toHaveAttribute("datetime", n === 1 ? earlier : today);
+      await expect.soft(time).toHaveText(formatTime(n === 1 ? earlier : today, zone)); await expect.soft(time).toHaveAttribute("title", fullTime(n === 1 ? earlier : today, zone));
+      await expect.soft(request).toHaveText(`Request ${n} as written\nsecond line **literal**`); await expect.soft(request.getByText(/Asked/)).toHaveCount(0); await expect.soft(request.locator("time")).toHaveCount(0);
+      const styles = await request.evaluate(el => {const s = getComputedStyle(el), probe = document.createElement("div"); probe.style.background = "var(--muted)"; el.append(probe); const muted = getComputedStyle(probe).backgroundColor; probe.remove(); return {background: s.backgroundColor, muted, radius: parseFloat(s.borderRadius)};});
+      expect.soft(styles.background).toBe(styles.muted); expect.soft(styles.radius).toBeGreaterThan(0);
+      if (await time.count()) {
+        const centred = await time.evaluate(el => {const line = el.parentElement!, a = el.getBoundingClientRect(), b = line.getBoundingClientRect(), s = getComputedStyle(line); return {offset: Math.abs(a.x+a.width/2-b.x-b.width/2), border: parseFloat(s.borderTopWidth)||parseFloat(getComputedStyle(line,"::before").borderTopWidth)||parseFloat(getComputedStyle(line,"::before").height)};});
+        expect.soft(centred.offset).toBeLessThanOrEqual(1); expect.soft(centred.border).toBe(1);
+      }
+    }
+    await expect.soft(list.getByText(w.name, {exact: true})).toHaveCount(0); await list.getByText("The conversation was compacted.", {exact: true}).scrollIntoViewIfNeeded(); await expect.soft(list.getByText("The conversation was compacted.", {exact: true})).toBeVisible();
+    await list.evaluate(el => {el.scrollTop = el.scrollHeight;});
+    const status = view.locator(".worker-conversation-status"); await expect(status).toHaveText(`${w.name} is idle`);
+    const statusStyle = await status.evaluate(el => {const s=getComputedStyle(el), probe=document.createElement("div"); probe.style.background="var(--muted)"; el.append(probe); const muted=getComputedStyle(probe).backgroundColor; probe.remove(); return {background:s.backgroundColor, muted, border:parseFloat(s.borderTopWidth), dots:[...el.querySelectorAll('[aria-hidden="true"]')].filter(node=>{const b=node.getBoundingClientRect();return Math.abs(b.width-8)<0.5&&Math.abs(b.height-8)<0.5;}).length};});
+    expect.soft(statusStyle.background).toBe(statusStyle.muted); expect.soft(statusStyle.background).not.toBe(await list.evaluate(el=>getComputedStyle(el).backgroundColor)); expect.soft(statusStyle.border).toBe(1); expect.soft(statusStyle.dots).toBe(1);
+    await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
+  });
+
   test("owner-run agent Edit details has no Role row and restores trigger focus", async ({page}) => {
     // Alice's addd44e ruling: B-2 edits an owner-run agent, not the room's sole human.
     const enrolled = await room.coreCall<any>("POST", "/v1/sessions/agent:join", {
