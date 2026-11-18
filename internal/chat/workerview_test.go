@@ -496,3 +496,42 @@ func TestWorkerviewRelayEmptyDirections(t *testing.T) {
 		shapes[shape] = true
 	}
 }
+
+func TestWorkerviewRelayReviewBoundaries(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	var delays []time.Duration
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: func(delay time.Duration, callback func()) LiveTimer {
+		delays = append(delays, delay)
+		return scheduler.AfterFunc(delay, callback)
+	}}})
+	host, actor, id := workerviewWorker(t, room)
+	delays = nil
+	before, err := workerviewBegin(t, room, room.actor, id, ConversationQuery{Before: "same"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := workerviewBegin(t, room, room.actor, id, ConversationQuery{After: "same"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before == after {
+		t.Fatal("before and after with the same cursor joined")
+	}
+	if !reflect.DeepEqual(delays, []time.Duration{10 * time.Second, 10 * time.Second}) {
+		t.Fatalf("read timer delays: %v", delays)
+	}
+	page := ConversationPage{Conversation: "c", Items: []ConversationItem{}, Newer: "c:1"}
+	requireWorkerError(t, room.repo.AnswerConversationRead(room.ctx, actor, host, before.read.ReadID, ConversationAnswer{Page: &page}), "not_found")
+	select {
+	case <-before.done:
+		t.Fatal("unhanded answer completed read")
+	default:
+	}
+	reads, err := room.repo.PollConversationReads(room.ctx, actor, host)
+	if err != nil || len(reads) != 2 {
+		t.Fatalf("poll after unhanded refusal: %+v %v", reads, err)
+	}
+	if err := room.repo.AnswerConversationRead(room.ctx, actor, host, before.read.ReadID, ConversationAnswer{Page: &page}); err != nil {
+		t.Fatal(err)
+	}
+}
