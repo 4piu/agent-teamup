@@ -375,7 +375,16 @@ for (const surface of surfaces) for (const theme of themes) {
     await page.screenshot({path: `${out}/shots/${tag}.png`});
     findings ??= await runDetectors(page, surface.scope ?? "body");
     writeFileSync(`${out}/findings/${tag}.json`, JSON.stringify({surface: surface.id, project: info.project.name, theme, findings}, null, 1));
-    if (theme === "dark") await expect(page).toHaveScreenshot(`${surface.id}.png`);
+    if (theme === "dark") {
+      try {
+        await expect(page).toHaveScreenshot(`${surface.id}.png`);
+      } finally {
+        // C-1: retain the settled assertion state even for a new reference on
+        // the runner's read-only checkout. The screenshot oracle stays above.
+        mkdirSync(`${out}/references/${info.project.name}`, {recursive: true});
+        await page.screenshot({path: `${out}/references/${info.project.name}/${surface.id}.png`, animations: "disabled", caret: "hide"});
+      }
+    }
   });
 }
 
