@@ -104,7 +104,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
     const list = await scroller(view); await list.evaluate(el => {el.scrollTop = 0;});
     await expect(view.getByText("Opening output before a request", {exact: true})).toBeVisible();
     const header = await selected.evaluate(el => {
-      const title = document.getElementById(el.closest('[role="dialog"]')!.getAttribute("aria-labelledby")!)!;
+      const title = document.getElementById(el.closest('dialog,[role="dialog"]')!.getAttribute("aria-labelledby")!)!;
       let header: HTMLElement | null = el.parentElement;
       while (header && !header.contains(title)) header = header.parentElement;
       if (!header) throw new Error("No shared title/tab header");
