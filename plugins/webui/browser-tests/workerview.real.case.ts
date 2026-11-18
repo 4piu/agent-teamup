@@ -1,8 +1,8 @@
 import {expect,test} from "@playwright/test";
-import {chmodSync,readFileSync,writeFileSync} from "node:fs";
+import {appendFileSync,chmodSync,readFileSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import {WorkerviewRoom,panel,edge,scroller} from "./workerview-fixture";
+import {WorkerviewRoom,panel,edge,scroller,prompt} from "./workerview-fixture";
 import {personRow,openMemberCard,closeMemberCard} from "./member-card-helpers";
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
@@ -86,6 +86,52 @@ test("B-2 5000 items page on scroll, evict from far end and consume 600 new item
   // disappear just because the DOM de-duplicates them.
   const read=await room.coreCall<any>("GET",`/v1/workers/${w.member}/conversation`,undefined,room.operator);
   expect(read.status).toBe(200);const ids=read.body.items.map((i:any)=>i.id);expect(new Set(ids).size).toBe(ids.length);
+  room.release(w,"edit");room.release(w,"finish");
+});
+
+test("B-2 late result for an evicted call stays aside and leaves a contiguous window",async({page})=>{
+  const w=await room.create("WORKERVIEW late result worker");await room.say(w);await room.waitState(w.member,"running","busy");
+  const toolID="workerview-dropped-call",summary="WORKERVIEW_LATE_DROPPED_CALL";
+  room.seed(w,1,499);
+  appendFileSync(w.history,JSON.stringify({type:"assistant",uuid:"late-call-record",message:{role:"assistant",content:[{type:"tool_use",id:toolID,name:"Bash",input:{command:summary}}]}})+"\n");
+  room.seed(w,500,100,"",true);
+  await room.load(page);const view=await room.open(page,w);
+  const items=()=>view.getByText(/^WORKERVIEW item \d{5}/);
+  const range=async(first:number,last:number)=>{
+    await expect.poll(()=>items().count()).toBe(last-first+1);
+    const numbers=(await items().allTextContents()).map(t=>Number(t.match(/WORKERVIEW item (\d{5})/)![1]));
+    expect(numbers).toEqual(Array.from({length:last-first+1},(_,i)=>first+i));
+    expect(numbers.length).toBeLessThanOrEqual(500);
+  };
+  await expect(view.getByText(/^WORKERVIEW item 00599/)).toBeVisible();await edge(view,"top");
+  await expect(view.getByText(summary,{exact:true})).toBeVisible();await edge(view,"bottom");
+  // Four partial after-pages (never a full page, which would replace the
+  // window) evict the oldest page, including this call, as a whole.
+  for(const start of [600,699,798,897]) {
+    room.seed(w,start,99,"",true);
+    await expect(view.getByText(new RegExp(`^WORKERVIEW item ${String(start+98).padStart(5,"0")}`))).toBeVisible({timeout:10000});
+  }
+  await expect(view.getByText(summary,{exact:true})).toHaveCount(0);
+  room.seed(w,996,4,"",true);await range(500,999);
+  const delivered:any[]=[];
+  page.on("response",async response=>{
+    const url=new URL(response.url());
+    if(url.pathname.endsWith(`/workers/${w.member}/conversation`)&&url.searchParams.has("after")&&response.status()===200) {
+      const answer=await response.json();delivered.push(...answer.items);
+    }
+  });
+  appendFileSync(w.history,[{type:"user",uuid:"late-result-record",message:{role:"user",content:[{type:"tool_result",tool_use_id:toolID,content:"WORKERVIEW_LATE_RESULT",is_error:true}]}},prompt(1000)].map(r=>JSON.stringify(r)).join("\n")+"\n");
+  // Prove the actual host delivered a result-only update. Dropping it at the
+  // reader would otherwise falsely satisfy the hidden-result UI assertion.
+  await expect.poll(()=>delivered.find(i=>i.id===toolID),{timeout:10000}).toMatchObject({kind:"tool",tool:{name:"",summary:"",input:"",input_bytes:0,status:"failed",output:"WORKERVIEW_LATE_RESULT"}});
+  await expect(view.getByText(/^WORKERVIEW item 01000/)).toBeVisible();
+  // One new prompt crosses 500; dropping the oldest 100-item page leaves
+  // 600..1000. The result joins no page and creates no empty tool row or gap.
+  await range(600,1000);await expect(view.getByRole("button",{name:"Details",exact:true})).toHaveCount(0);
+  await expect(view.getByText("WORKERVIEW_LATE_RESULT",{exact:true})).toHaveCount(0);
+  await expect(view.getByText(summary,{exact:true})).toHaveCount(0);
+  await edge(view,"top");await expect(view.getByText(/^WORKERVIEW item 00500/)).toBeVisible();
+  await range(500,999);await expect(view.getByRole("button",{name:"Jump to latest",exact:true})).toBeVisible();
   room.release(w,"edit");room.release(w,"finish");
 });
 
