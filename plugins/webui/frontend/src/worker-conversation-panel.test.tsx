@@ -156,3 +156,22 @@ it("WU-16 a group follows running defaults until the reader toggles it",async()=
  await render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
  expect(group().getAttribute('aria-expanded')).toBe('true');
 });
+
+it("CP-9 to CP-11 header owns tabs, rounds own their times and status has a decorative state dot",async()=>{
+ const page={...newest,items:[{id:'opening',kind:'reply' as const,text:'Opening',at:null},{...newest.items[0],at:'2026-11-18T10:00:00Z'},newest.items[1]]};
+ const {controller}=controllerWith([host],page);await controller.workers.refreshHosts();
+ const {render}=await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
+ const panel=document.querySelector('.worker-conversation-panel')!;
+ expect.soft(panel.querySelector('header [role="tablist"]')).not.toBeNull();
+ const turns=panel.querySelectorAll('.worker-conversation-turn');
+ expect.soft(turns[0].querySelector('.worker-conversation-divider')).toBeNull();
+ expect.soft(turns[1].querySelector('.worker-conversation-divider time')?.getAttribute('datetime')).toBe('2026-11-18T10:00:00Z');
+ expect.soft(panel.querySelector('.worker-conversation-request')?.textContent).not.toContain('Asked');
+ expect.soft(panel.querySelector('.worker-conversation-scroller')?.textContent).not.toContain('Ada');
+ expect.soft(panel.querySelector('.worker-conversation-status-dot')?.getAttribute('aria-hidden')).toBe('true');
+ expect.soft(panel.querySelector('.worker-conversation-status-dot')?.getAttribute('data-state')).toBe('busy');
+ await render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ expect.soft(panel.querySelector('.worker-conversation-status-dot')?.getAttribute('data-state')).toBe('idle');
+ await render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,state:'stopped'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ expect(panel.querySelector('.worker-conversation-status-dot')?.getAttribute('data-state')).toBe('warning');
+});
