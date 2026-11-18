@@ -1,7 +1,7 @@
 .worker-activity{margin:var(--space-1) 0 0;font-size:var(--text-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted-foreground)}
 .ui-dialog.worker-conversation-panel{position:fixed;inset:0 0 0 auto;margin:0;width:560px;max-width:100vw;height:100dvh;max-height:100dvh;box-sizing:border-box;border-radius:0;padding:0;overflow:hidden;gap:0}
 .ui-dialog.worker-conversation-panel[open]{display:flex;flex-direction:column}
-.ui-dialog.worker-conversation-panel>header{flex:none;padding:var(--frame-padding) var(--frame-padding) 0;background:var(--card);border-bottom:1px solid var(--border);min-width:0;margin-bottom:0}
+.ui-dialog.worker-conversation-panel>header{flex:none;padding:var(--frame-padding) var(--frame-padding) 0;background:var(--card);border-bottom:1px solid var(--border);min-width:0;margin-bottom:0;row-gap:var(--space-1)}
 .worker-panel-tabs{grid-column:1/-1;min-width:0;margin-bottom:-1px}
 .worker-panel-tabs>.ui-tabs{border:0}
 
@@ -25,6 +25,7 @@
 @keyframes worker-conversation-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.worker-conversation-icon.running{animation:none}}
 @media(max-width:640px){.ui-dialog.worker-conversation-panel{width:100vw}}
+@media(hover:none){.ui-dialog.worker-conversation-panel>header{row-gap:0}}
 .worker-panel-tab{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
 .worker-panel-tab>.ui-alert{flex:none;margin:var(--space-3) var(--space-4)}
 .worker-panel-tab>.worker-history{overflow:auto;padding:var(--space-4)}

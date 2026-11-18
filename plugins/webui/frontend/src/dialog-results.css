@@ -11,8 +11,11 @@ div.dialog-result > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
 
 /* Add agent's operation-defining controls share one disabled fieldset; it
    lays them out exactly as the form does. */
-.add-agent-entry { display: grid; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
-.agent-choice-status:empty { display: none; }
+.add-agent-entry { display: grid; gap: var(--field-gap); min-width: 0; margin: 0; padding: 0; border: 0; }
+.agent-choice-status[role="alert"]:empty { display: none; }
+.agent-choice-status[role="status"] { min-height: var(--leading-base); }
+.add-agent-input { position: relative; min-width: 0; }
+.add-agent-input > .agent-choice-status { position: absolute; inset-block-start: 0; inset-inline-end: 0; max-width: 65%; font-size: var(--text-sm); color: var(--destructive); }
 .agent-app { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent-choice-status { margin: 0; line-height: var(--leading-base); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

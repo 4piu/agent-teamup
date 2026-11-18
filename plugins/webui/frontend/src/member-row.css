@@ -12,7 +12,8 @@
      hidden (not removed, so nothing moves), on hover or keyboard focus. */
   .person-head { position: relative; grid-template-columns: minmax(min(7ch, 35%), 1fr) minmax(0, auto); }
   .person-head .member-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); min-width: 2rem; }
-  .person-head .member-actions .ui-button { opacity: 0; }
+  .person-head .member-actions .ui-button { position: relative; isolation: isolate; opacity: 0; min-width: 2rem; min-height: 2rem; background: transparent; }
+  .person-head .member-actions .ui-button:hover::before { content: ""; position: absolute; z-index: calc(var(--z-base) - 1); inset: var(--space-0_5); border-radius: var(--radius-md); background: var(--accent); }
   /* The dot keeps the same 2rem hover target as the menu that replaces it. */
   .person-presence-dot.ui-badge { min-width: 2rem; justify-content: flex-end; }
   .person:hover .member-actions .ui-button, .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { opacity: 1; }

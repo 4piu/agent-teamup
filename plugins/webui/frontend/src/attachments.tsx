@@ -137,8 +137,8 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
     <Icon name="attachment" />
     {item.removed ? <span className="attachment-name" title={item.file_name}><TruncatedText text={item.file_name} filename /> · removed</span> : <>
       <div className="attachment-file"><div className="attachment-file-title">
-      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
-        : <a className="attachment-name" title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}><TruncatedText text={item.file_name} filename /></a>}
+      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" aria-label={item.file_name} title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
+        : <a className="attachment-name" aria-label={item.file_name} title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}><TruncatedText text={item.file_name} filename /></a>}
       <small>{attachmentBytes(item.size_bytes)}</small>
       </div>{details}</div>
       <FileDownload url={url} name={item.file_name} />

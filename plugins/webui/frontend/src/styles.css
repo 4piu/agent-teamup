@@ -266,6 +266,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .model-list-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-2); }
 .model-list-choice .icon-button { margin-bottom: var(--space-0_5); }
 .compact-form input, .compact-form select, .compact-form textarea { width: 100%; }
+.compact-form textarea { min-height: 6rem; }
 /* A destructive button keeps its warning colour on the panel, never on the
    browser's own button grey, which fails contrast in the dark theme. */
 /* Checkbox rows meet the 24px target size. */
@@ -331,6 +332,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
   .drawer-close { display: inline-block; color: var(--foreground); }
   .drawer-scrim { display: block; position: fixed; z-index: calc(var(--z-sticky) + 5); inset: 0; width: 100%; border: 0; background: var(--scrim); }
   .composer { max-height: 40%; }
+  .app-shell:has(.drawer-scrim) .composer { z-index: var(--z-base); }
 }
 @media (max-width: 35rem) {
   .topbar > div:first-child { flex: 1; }
@@ -415,7 +417,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .composer { font-weight: 400; }
 .recipients-field .to-label { flex: none; display: flex; align-items: center; min-height: var(--recipient-height); color: var(--muted-foreground); font-size: var(--text-sm); font-weight: 600; }
 .recipient-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; list-style: none; }
-.recipient-chips li { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-0_5); padding: 0 var(--space-0_5) 0 var(--space-2); border: 1px solid var(--border); border-radius: 999px; font-size: var(--text-sm); }
+.recipient-chips li { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-0_5); padding: 0 var(--space-0_5) 0 var(--space-2); outline: 1px solid var(--border); outline-offset: -1px; border-radius: 999px; font-size: var(--text-sm); }
 .recipient-chips li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recipient-chips .icon-button { flex: none; min-width: 1.5rem; min-height: 1.5rem; padding: 0; }
 .recipient-chips .icon { width: .8rem; height: .8rem; }
@@ -432,6 +434,8 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 
 /* Focus moved into view never stops under the floating jump button. */
 .messages-region { scroll-padding-bottom: var(--space-14); scroll-padding-top: var(--space-2); }
+/* The left-aligned fold control clears the floating jump button on the right. */
+.messages-region:has(.fold-toggle:focus) { scroll-padding-bottom: 0; }
 /* In a pane too short to scroll comfortably (a landscape phone), a floating
    button would cover the messages themselves; End still jumps to the latest. */
 .message-pane { container-type: size; container-name: message-pane; }
@@ -452,10 +456,11 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .ui-dialog.add-agent { width: min(28rem, calc(100vw - 2rem)); }
 /* C-031/P-10: header, result and actions stay pinned around the scrolling choices. */
 .ui-dialog.add-agent[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); max-height: calc(100dvh - var(--space-8)); overflow: hidden; }
-.ui-dialog.add-agent > .compact-form { display: flex; flex-direction: column; min-height: 0; margin: 0; overflow: hidden; }
-.add-agent-content { min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: var(--field-gap); }
-.add-agent-result { max-height: 33dvh; overflow-y: auto; }
+.ui-dialog.add-agent > .compact-form { display: flex; flex-direction: column; min-height: 0; margin: 0; overflow: hidden; gap: 0; }
+.add-agent-content { min-height: 0; overflow-y: auto; display: grid; align-content: start; }
+.add-agent-result { flex: none; max-height: 33dvh; overflow-y: auto; }
 .ui-dialog.add-agent .dialog-actions { flex: none; align-items: center; margin: 0; }
+.add-agent-result + .dialog-actions { padding-top: var(--space-1); }
 .ui-dialog.add-agent > p { font-size: var(--text-sm); white-space: nowrap; }
 .ui-dialog .compact-form, .ui-dialog .compact-form label { grid-template-columns: minmax(0, 1fr); }
 .compact-form fieldset:has(.check-label) { min-width: 0; margin-inline: 0; padding-inline: 0; border-inline: 0; }
@@ -524,13 +529,13 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 @media (hover: hover) {
   .channel-scroller .channels-section > ul > li:hover .channel-button,
   .channel-scroller .channels-section > ul > li:focus-within .channel-button,
-  .channel-scroller .channels-section > ul > li[data-menu-open="true"] .channel-button { padding-right: var(--space-8); }
+  .channel-scroller .channels-section > ul > li[data-menu-open="true"] .channel-button { padding-right: var(--space-10); }
   .channel-row:hover .channel-actions, .channel-row:focus-within .channel-actions, .channel-row[data-menu-open="true"] .channel-actions { display: inline-flex; }
 }
 @media (hover: none) {
   .channel-row { -webkit-touch-callout: none; }
   .channel-row[data-current="true"] { min-height: 2.75rem; }
-  .channel-scroller .channels-section > ul > li[data-current="true"] .channel-button { padding-right: var(--space-14); }
+  .channel-scroller .channels-section > ul > li[data-current="true"] .channel-button { padding-right: calc(var(--space-14) + var(--space-1)); }
   .channel-row[data-current="true"] .channel-actions { display: inline-flex; width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
 }
 .field-note { color: var(--muted-foreground); font-size: var(--text-xs); margin: 0; display: block; }
@@ -539,7 +544,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 /* The composer text grows automatically up to 40% of the viewport. */
 .composer { padding-block: var(--space-1_5); gap: var(--space-1); max-height: none; }
 .composer > .hint { margin-top: var(--space-1); }
-.composer textarea { width: 100%; max-height: 40dvh; overflow-y: auto; font-weight: 400; field-sizing: fixed; }
+.composer textarea { width: 100%; min-height: max(2.6rem, var(--hit-height)); max-height: 40dvh; overflow-y: auto; font-weight: 400; line-height: var(--leading-base); }
 .recipients-field {
   --recipient-height: max(var(--control-height), var(--hit-height));
   position: relative;
@@ -713,6 +718,15 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 }
 @media (max-width: 600px) {
   .banner-actions, .banner-actions .mobile-actions { gap: var(--space-1); }
+}
+@media (max-height: 30rem) {
+  .composer { max-height: 50%; }
+}
+@media (min-width: 35rem) and (max-width: 52rem) and (max-height: 30rem) {
+  .topbar { flex-wrap: nowrap; }
+  .topbar .project-name { max-width: 25%; }
+  .banner-search { flex: 1 1 0; order: 0; }
+  .banner-actions { flex: none; }
 }
 .for-you { padding-top: var(--space-2); }
 .for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -888,7 +902,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .trusted-browser-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"name expiry ." "times times .";align-items:end;gap:var(--space-1) var(--space-3);}
 .trusted-browser-row .trusted-browser-name-form {grid-area:name;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:var(--space-1);}
 .trusted-browser-name-form input, .trusted-browser-current {grid-column:1 / -1;min-width:0;}
-.trusted-browser-current {grid-row:1;justify-self:start;}
+.trusted-browser-current {grid-row:1;justify-self:start;flex-shrink:0;}
 .trusted-browser-name-form .ui-button {justify-self:start;}
 .trusted-browser-times {grid-area:times;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--text-xs);color:var(--muted-foreground);}
 .trusted-browser-expiry {grid-area:expiry;display:grid;gap:var(--space-1);font-size:var(--text-sm);color:var(--muted-foreground);}
