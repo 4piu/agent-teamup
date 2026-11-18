@@ -156,7 +156,12 @@ function events(request, response, event, value, quiet = false) {
 // Like the real core, a member whose live state changed is sent on the open
 // streams as a live.member event, besides the durable invalidation.
 function publishSnapshot(value, notify = true) {
-  for(const list of [value.members,value.live?.members])for(const member of list??[])if(member.avatar_seed===undefined)member.avatar_seed=null;
+  for(const list of [value.members,value.live?.members])for(const member of list??[]) {
+    if(member.avatar_seed===undefined)member.avatar_seed=null;
+    // WORKERVIEW's live worker document requires an explicit null when idle.
+    // Older test controls construct reports without this new projection field.
+    if(member.worker&&typeof member.worker==="object"&&member.worker.activity===undefined)member.worker.activity=null;
+  }
   const before = new Map((snapshot.live?.members ?? []).map((member) => [member.id, JSON.stringify(member)]));
   snapshot = value;
   if (!notify) return;

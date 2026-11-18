@@ -74,7 +74,7 @@ export function demoRoom() {
 // adapters are capability data only; the demo never starts an app or model.
 export const demoHostID = "svc_00000000000000000000000001";
 export function demoWorker(adapter, state, sub_state) {
-  return {adapter, state, sub_state, autocompact:state === "stopped" ? null : "auto", reason:null, host_id:demoHostID,
+  return {adapter, state, sub_state, activity:null, autocompact:state === "stopped" ? null : "auto", reason:null, host_id:demoHostID,
     model:adapter === "claude-stream-json" ? "claude-opus-5-5" : "opencode/big-pickle",
     effort:adapter === "claude-stream-json" ? "high" : null, context:adapter === "opencode-service" ? {used_tokens:40000,window_tokens:null} : null, resumes_at:null, limits:[], reported_at:now};
 }
