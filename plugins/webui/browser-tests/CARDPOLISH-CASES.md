@@ -1,6 +1,6 @@
 # AT-323 CARDPOLISH browser cases
 
-Changelog: 2026-11-18 — added abb789c B-6 and migrated six tester-owned unit files; adopted Alice's addd44e B-2 owner-run-agent ruling; corrected visible-popup sampling; tester-first cases and migrations from main 007b7fe3.
+Changelog: 2026-11-18 — added abb789c B-6; removed duplicate frontend unit migrations under Dave's ownership ruling; adopted Alice's addd44e B-2 owner-run-agent ruling; corrected visible-popup sampling; tester-first cases and migrations from main 007b7fe3.
 
 Authority: `dev-notes/implementation/2026-11-18-cardpolish-worker-card-polish-contract-claude.md`, Alice's freeze 3084408 with addd44e and abb789c in-place rulings.
 
@@ -26,4 +26,4 @@ Fail-first proof is retained at `~/Documents/Project/teamup-work/logs/cardpolish
 
 B-6 failing-on-main proof is in `~/Documents/Project/teamup-work/logs/cardpolish/step1-extension/`. All four new keys fail on unchanged main product/assets at 48a097c1. Initial native-dialog observer errors are retained separately and excluded from product proof. The exact command is `npm run test:browser -- cardpolish.spec.ts --grep 'CARDPOLISH B-6'`. The old WORKERUI conversation cases now expect time dividers and only the header name.
 
-Tester unit migrations cover member-menu, workerui, workerui-role, workerui-review-workerui, workerui-review-mention-role and worker-conversation-panel. CP-6 removes the embedded role-with-edit-draft interaction; its replacements exercise standalone Cancel/confirm with current revision, canonical role-menu updates, and absence of a Role row in Edit details. Touch-only movement retains exact groups and unavailable-item assertions; desktop self-row menus are absent. Focus-return cases use the Model value dialog. Uma owns member-runtime, usage-summary, worker-ui and her new cardpolish unit file. Focused checks use a disposable archive of developer source be5dfe49 with only these tester files overlaid; these are migration checks, not acceptance or full-suite evidence.
+Frontend unit migrations belong to Uma. Per Dave's ownership ruling, the tester range contains only browser-tests paths; the six frontend unit changes and their focused overlay checks are excluded from this delivery. The original mixed commits and evidence are preserved outside the worktree for provenance. B-6's browser code is unchanged from the failing-on-main run at 48a097c1.
