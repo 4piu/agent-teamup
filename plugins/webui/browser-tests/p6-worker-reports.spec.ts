@@ -24,7 +24,9 @@ for (const [state, sub, badge] of [
   // leftover processes and last-turn surfaces are explicitly deleted by R-35.
   await expect(row.locator('[data-kind="leftover"], [data-kind="last-turn"]')).toHaveCount(0);
   const card = await openMemberCard(page, row);
-  await expect(card.getByRole("button", {name:"Conversation", exact:true})).toHaveCount(0);
+  // CP-4 / WV-17: every reported state on an online host offers the single
+  // Conversation foot button. Opening the card must not open its panel.
+  await expect(card.getByRole("button", {name:"Conversation", exact:true})).toBeVisible();
   await expect(page.locator(".conversation-panel")).toHaveCount(0);
 });
 
