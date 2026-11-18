@@ -122,7 +122,9 @@ func TestReviewPageJSONAndKeptLineBudgets(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				if len(p.Items) != 8 || stats.LineBytesKept > 8*1024*1024 {
+				// At the line budget, stop without materializing a ninth line.
+				// Two cache blocks allow final-newline and line-start lookahead.
+				if len(p.Items) != 8 || stats.LineBytesKept > 8*1024*1024 || stats.BytesRead > 8*1024*1024+64*1024 {
 					t.Fatalf("items=%d stats=%+v", len(p.Items), stats)
 				}
 			})
