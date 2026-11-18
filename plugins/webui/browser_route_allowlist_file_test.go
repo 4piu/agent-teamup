@@ -50,9 +50,8 @@ func routeInFile(file allowlistFile, method, route string) bool {
 	return false
 }
 
-// The checked-in allowlist file and browserRouteAllowed agree on every listed route, on each of those routes with another
-// method, with a segment added or removed, and on every path the allowlist test spells out.
-func TestBrowserRouteAllowlistFileMatchesTheProxyRule(t *testing.T) {
+func readAllowlist(t *testing.T) allowlistFile {
+	t.Helper()
 	data, err := os.ReadFile("browser-route-allowlist.json")
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +63,21 @@ func TestBrowserRouteAllowlistFileMatchesTheProxyRule(t *testing.T) {
 	if len(file.Allowed) == 0 {
 		t.Fatal("the allowlist file lists nothing")
 	}
-	methods := []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+	return file
+}
+
+func TestBrowserRouteAllowlistEveryEntryAllowed(t *testing.T) {
+	for _, entry := range readAllowlist(t).Allowed {
+		route := strings.ReplaceAll(entry[1], "{}", "x1")
+		stream, allowed := browserRouteAllowed(entry[0], route, "")
+		wantStream := entry[0] == http.MethodGet && route == "/v1/events"
+		if !allowed || stream != wantStream {
+			t.Errorf("%s %s: allowed=%t stream=%t, want allowed=true stream=%t", entry[0], route, allowed, stream, wantStream)
+		}
+	}
+}
+
+func allowlistProbes(file allowlistFile) map[string]bool {
 	probes := map[string]bool{}
 	for _, entry := range file.Allowed {
 		concrete := strings.ReplaceAll(entry[1], "{}", "x1")
@@ -78,21 +91,103 @@ func TestBrowserRouteAllowlistFileMatchesTheProxyRule(t *testing.T) {
 		probes[known.path] = true
 	}
 	for _, route := range []string{"/v1", "/v1/", "/v1/members/x1:other", "/v1/members/:dismiss", "/v1/../control/status", "/v1/members//room-actions",
-		"/v1/deliveries", "/v1/events/extra", "/v1/sessions/operator", "/v1/session", "/v1/managed/members/x1:fence-deliveries"} {
+		"/v1/deliveries", "/v1/events/extra", "/v1/sessions/operator", "/v1/session", "/v1/managed/members/x1:fence-deliveries",
+		"/v1/workers/x1/conversation/extra", "/v1/plugin-packages/x1:remove", "/v1/plugin-packages/x1:y:install"} {
 		probes[route] = true
 	}
-	for route := range probes {
-		for _, method := range methods {
-			_, real := browserRouteAllowed(method, route, "")
+	return probes
+}
+
+func TestBrowserRouteAllowlistNothingElseAllowed(t *testing.T) {
+	file := readAllowlist(t)
+	for route := range allowlistProbes(file) {
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodHead, http.MethodOptions} {
+			stream, real := browserRouteAllowed(method, route, "")
 			if filed := routeInFile(file, method, route); filed != real {
-				t.Errorf("%s %s: file says %t, browserRouteAllowed says %t", method, route, filed, real)
+				t.Errorf("%s %s: file says %t, proxy says %t", method, route, filed, real)
+			}
+			if want := real && method == http.MethodGet && route == "/v1/events"; stream != want {
+				t.Errorf("%s %s: stream=%t, want %t", method, route, stream, want)
 			}
 		}
 	}
-	for _, entry := range file.Allowed {
-		route := strings.ReplaceAll(entry[1], "{}", "x1")
-		if _, real := browserRouteAllowed(entry[0], route, ""); !real {
-			t.Errorf("listed route %s %s is refused by browserRouteAllowed", entry[0], entry[1])
+}
+
+// Every distinct page call under /api/v1, with query strings removed and
+// dynamic segments replaced by concrete samples. Keep this table with client changes.
+var pageCalls = [][2]string{
+	// state.ts (including roomMutation), attachments.tsx.
+	{"POST", "/v1/session:use"},
+	{"PUT", "/v1/session/human-status"},
+	{"GET", "/v1/messages/x1"},
+	{"GET", "/v1/messages"},
+	{"POST", "/v1/messages"},
+	{"GET", "/v1/messages/x1/reactions"},
+	{"POST", "/v1/messages/x1/reactions"},
+	{"DELETE", "/v1/messages/x1/reactions"},
+	{"POST", "/v1/messages/x1/question-batch:submit"},
+	{"POST", "/v1/messages/x1/question-batch:withdraw"},
+	{"GET", "/v1/members/x1"},
+	{"PATCH", "/v1/members/x1"},
+	{"POST", "/v1/members/x1:dismiss"},
+	{"GET", "/v1/members/x1/dismissal"},
+	{"PUT", "/v1/members/x1/profile"},
+	{"GET", "/v1/members/x1/question-batches"},
+	{"GET", "/v1/members/x1/inbox"},
+	{"GET", "/v1/members/x1/unread"},
+	{"POST", "/v1/members/x1/inbox:seen"},
+	{"POST", "/v1/members/x1/inbox:seen-through"},
+	{"POST", "/v1/channels"},
+	{"PATCH", "/v1/channels/x1"},
+	{"POST", "/v1/channels/x1:archive"},
+	{"POST", "/v1/channels/x1:delete"},
+	{"PUT", "/v1/channels/x1/cohort"},
+	{"GET", "/v1/channels/x1/instructions"},
+	{"PUT", "/v1/channels/x1/instructions"},
+	{"GET", "/v1/workers/x1/conversation"},
+	{"GET", "/v1/snapshot"},
+	{"GET", "/v1/events"},
+	{"GET", "/v1/attachments"},
+	{"GET", "/v1/attachments/x1"},
+	{"DELETE", "/v1/attachments/x1"},
+	// config-settings.ts, project.ts, agents-after-restart.tsx, room-instructions.ts.
+	{"GET", "/v1/config"},
+	{"PUT", "/v1/config/settings"},
+	{"POST", "/v1/config:reload"},
+	{"PUT", "/v1/config/plugins/teamup.session-manager"},
+	{"GET", "/v1/room/instructions"},
+	{"PUT", "/v1/room/instructions"},
+	// runtime.ts, including releaseChange and pluginAction.
+	{"POST", "/v1/plugin-packages"},
+	{"DELETE", "/v1/plugin-packages/x1"},
+	{"POST", "/v1/plugin-packages/x1:install"},
+	{"GET", "/v1/plugin-releases"},
+	{"POST", "/v1/plugin-releases:install"},
+	{"GET", "/v1/plugins"},
+	{"POST", "/v1/plugins/x1:remove"},
+	{"PUT", "/v1/plugins/x1/enablement"},
+	{"POST", "/v1/plugins/x1:disable"},
+	{"POST", "/v1/plugins/x1:stop"},
+	{"POST", "/v1/plugins/x1:restart"},
+	{"GET", "/v1/diagnostics/storage"},
+	// worker-commands.ts.
+	{"GET", "/v1/workers/x1/commands"},
+	{"GET", "/v1/workers/x1/commands/x1"},
+	{"POST", "/v1/workers"},
+	{"POST", "/v1/workers/x1/commands"},
+	{"GET", "/v1/workers/open-commands"},
+	{"GET", "/v1/hosts"},
+	{"POST", "/v1/hosts/x1/candidates:refresh"},
+}
+
+func TestBrowserRouteAllowlistEveryPageCallAllowed(t *testing.T) {
+	file := readAllowlist(t)
+	for _, call := range pageCalls {
+		if !routeInFile(file, call[0], call[1]) {
+			t.Errorf("page call %s %s is absent from the file", call[0], call[1])
+		}
+		if _, allowed := browserRouteAllowed(call[0], call[1], ""); !allowed {
+			t.Errorf("page call %s %s is refused by the proxy", call[0], call[1])
 		}
 	}
 }
