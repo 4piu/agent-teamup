@@ -298,3 +298,41 @@ func TestWorkerviewRelayCancelledCallerAndLongPollWake(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestWorkerviewHostEndHookAndAbsoluteDeadline(t *testing.T) {
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	host, actor, id := workerviewWorker(t, room)
+	text := "Writing"
+	if err := room.repo.PutWorkerActivity(room.ctx, actor, host, id, &text); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := workerviewBegin(t, room, room.actor, id, ConversationQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pending.expiresAt.Equal(room.clock.Now().Add(10 * time.Second)) {
+		t.Fatal("deadline isn't ten seconds")
+	}
+	if err := room.repo.ExpireHostCommands(room.ctx, host.HostID, actor.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	requireWorkerError(t, pending.err, "host_not_connected")
+	member, err := room.repo.GetMember(room.ctx, id)
+	if err != nil || member.Worker.Activity != nil {
+		t.Fatalf("host-end hook retained activity: %+v %v", member, err)
+	}
+	pending, err = workerviewBegin(t, room, room.actor, id, ConversationQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := room.repo.PollConversationReads(room.ctx, actor, host); err != nil {
+		t.Fatal(err)
+	}
+	// The expiry callback is deliberately not fired. A late answer must still
+	// be refused if it acquires the room lock before the queued callback.
+	room.clock.Advance(10 * time.Second)
+	page := ConversationPage{Conversation: "c", Items: []ConversationItem{}}
+	requireWorkerError(t, room.repo.AnswerConversationRead(room.ctx, actor, host, pending.read.ReadID, ConversationAnswer{Page: &page}), "not_found")
+	requireWorkerError(t, pending.err, "host_no_answer")
+}

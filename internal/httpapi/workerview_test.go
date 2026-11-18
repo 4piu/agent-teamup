@@ -2,9 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/session"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // U-7: the activity update is a live projection, never a durable report.
@@ -56,5 +60,76 @@ func TestWorkerviewConversationHTTPRefusals(t *testing.T) {
 	res = f.request(http.MethodGet, path, "", operator, nil)
 	if res.Code != 404 || !strings.Contains(res.Body.String(), "No such worker.") {
 		t.Fatalf("missing: %d %s", res.Code, res.Body)
+	}
+}
+
+func TestWorkerviewHTTPConversationRelay(t *testing.T) {
+	f := newAPIFixture(t, nil)
+	host, directory := installHTTPWorkerHost(t, f)
+	operator, _ := bootstrapOperator(t, f, true)
+	created := createHTTPWorker(t, f, operator, directory.info.ServiceID)
+	path := "/v1/workers/" + created.MemberID + "/conversation"
+	// Presence of both empty cursors is still invalid.
+	for _, query := range []string{"?before=&after=", "?before=a&before=b", "?after=" + strings.Repeat("a", 257), "?unknown=x"} {
+		if res := f.request(http.MethodGet, path+query, "", operator, nil); res.Code != 400 || !strings.Contains(res.Body.String(), `"code":"input_invalid"`) {
+			t.Fatalf("query %s: %d %s", query, res.Code, res.Body)
+		}
+	}
+	if res := f.request(http.MethodGet, path, "", host, nil); res.Code != 403 {
+		t.Fatalf("host may read: %d %s", res.Code, res.Body)
+	}
+	var eventsBefore int
+	if err := f.store.DB().QueryRow(`SELECT count(*) FROM durable_events`).Scan(&eventsBefore); err != nil {
+		t.Fatal(err)
+	}
+	readResult := make(chan *httptest.ResponseRecorder, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	go func() {
+		req := httptest.NewRequest(http.MethodGet, path+"?before=c%3A100", nil).WithContext(ctx)
+		req.Header.Set("Authorization", session.AuthorizationScheme+" "+operator)
+		res := httptest.NewRecorder()
+		f.handler.ServeHTTP(res, req)
+		readResult <- res
+	}()
+	// The host poll may start first: the relay must wake it on admission.
+	req := httptest.NewRequest(http.MethodGet, "/v1/hosts/self/conversation-reads", nil).WithContext(ctx)
+	req.Header.Set("Authorization", session.AuthorizationScheme+" "+host)
+	res := httptest.NewRecorder()
+	f.handler.ServeHTTP(res, req)
+	var polled struct {
+		Reads []chat.ConversationRead `json:"reads"`
+	}
+	decodeResponse(t, res, &polled)
+	if res.Code != 200 || len(polled.Reads) != 1 || polled.Reads[0].MemberID != created.MemberID || polled.Reads[0].Before != "c:100" {
+		t.Fatalf("poll: %d %s", res.Code, res.Body)
+	}
+	answerPath := "/v1/hosts/self/conversation-reads/" + polled.Reads[0].ReadID
+	for _, body := range []string{`{}`, `{"page":{}}`, `{"error":{"text":""}}`, `{"error":{"text":"x"},"page":{}}`, `{"error":{"text":"x","extra":true}}`} {
+		if res := f.request(http.MethodPost, answerPath, body, host, nil); res.Code != 400 {
+			t.Fatalf("invalid answer %s: %d %s", body, res.Code, res.Body)
+		}
+	}
+	if res := f.request(http.MethodPost, answerPath, `{"error":{"text":"`+strings.Repeat("x", 256<<10)+`"}}`, host, nil); res.Code != 413 {
+		t.Fatalf("oversize: %d %s", res.Code, res.Body)
+	}
+	body := `{"page":{"conversation":"c","items":[{"id":"p1","kind":"prompt","at":null,"text":"Asked text","text_bytes":10}],"older":null,"newer":"c:100","replaced":false}}`
+	if res := f.request(http.MethodPost, answerPath, body, host, nil); res.Code != 204 {
+		t.Fatalf("answer: %d %s", res.Code, res.Body)
+	}
+	select {
+	case answer := <-readResult:
+		if answer.Code != 200 || !strings.Contains(answer.Body.String(), `"text":"Asked text"`) || !strings.Contains(answer.Body.String(), `"older":null`) {
+			t.Fatalf("read: %d %s", answer.Code, answer.Body)
+		}
+	case <-ctx.Done():
+		t.Fatal("read never answered")
+	}
+	if res := f.request(http.MethodPost, answerPath, body, host, nil); res.Code != 404 {
+		t.Fatalf("answered twice: %d %s", res.Code, res.Body)
+	}
+	var eventsAfter int
+	if err := f.store.DB().QueryRow(`SELECT count(*) FROM durable_events`).Scan(&eventsAfter); err != nil || eventsAfter != eventsBefore {
+		t.Fatalf("relay changed events %d -> %d: %v", eventsBefore, eventsAfter, err)
 	}
 }
