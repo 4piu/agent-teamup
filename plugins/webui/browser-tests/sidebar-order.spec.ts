@@ -110,7 +110,7 @@ test("Alt+↓ and Alt+↑ move a focused channel row, save at once and announce 
   expect(testInfo.project.name).toBe("desktop");
 });
 
-test("a channel moves one place by drag or, on touch, its row menu, and a member by its menu", async ({page, request}) => {
+test("a channel and member move one place by drag or, on touch, row menus", async ({page, request}) => {
   await load(page);
   await moveChannel(page, "# webui", "Move up", "# reviews");
   await showChannels(page);
@@ -126,7 +126,18 @@ test("a channel moves one place by drag or, on touch, its row menu, and a member
   const before = await memberNames(page).allTextContents();
   const first = memberRow(page, before[0]);
   await first.getByRole("button", {name: `Actions for ${before[0]}`}).click();
-  await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
+  if (phone(page)) {
+    await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
+  } else {
+    // CP-5: member menu moves belong only to touch. Keep the same saved-order
+    // oracle through the desktop drag control after checking both are absent.
+    for (const name of ["Move up", "Move down"]) await expect(page.getByRole("menuitem", {name, exact:true})).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await first.hover();
+    const next = memberRow(page, before[1]);
+    const height = (await next.boundingBox())!.height;
+    await first.getByRole("button", {name:`Drag ${before[0]} to reorder`}).dragTo(next, {targetPosition:{x:60,y:height-2}});
+  }
   await expect(memberNames(page)).toHaveText([before[1], before[0], ...before.slice(2)]);
   await savedRevision(request, 2, page);
   expect((await saved(request)).document.members).toHaveLength(before.length);
