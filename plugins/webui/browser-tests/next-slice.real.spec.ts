@@ -1,3 +1,4 @@
+import {cardEdit} from "./member-card-helpers";
 import {expect,test,type Page,type Locator} from "@playwright/test";
 import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -26,7 +27,7 @@ async function target(){
 }
 async function edit(page:Page,name="Avatar target"){
  const toggle=page.getByRole("button",{name:"Members",exact:true});if(page.viewportSize()!.width<600&&await toggle.getAttribute("aria-expanded")!=="true")await toggle.click();
- await page.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Edit details",exact:true}).click();
+ await cardEdit(page,name,"Edit details");
  const dialog=page.getByRole("dialog",{name:`Edit ${name}`,exact:true});await expect(dialog,"setup: real member form").toBeVisible();return page.getByRole("dialog").filter({has:page.getByRole("group",{name:"Picture",exact:true})});
 }
 async function choose(dialog:Locator){const picture=dialog.getByRole("radio",{name:"Picture 3",exact:true});const src=await picture.evaluate(input=>input.closest("label")!.querySelector("img")!.src);await picture.check();return src;}

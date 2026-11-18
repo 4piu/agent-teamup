@@ -2,7 +2,7 @@ import {expect, test, type Page, type Locator} from "@playwright/test";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {W3Room} from "./w3-real-fixture";
-import {personRow} from "./member-card-helpers";
+import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 
 // P7 W-3b, dev-notes 3738429 + 99a348b, p7-w3b.yaml.
 // Real core, committed shipping assets, model-free protocol host; no native app.
@@ -21,14 +21,26 @@ async function worker(page:Page,adapter=codex,patch:Record<string,unknown>={}) {
  await room.report(created.member_id,{adapter,model:adapter===codex?"gpt-5.6":room.model,...patch});
  await room.load(page);return {...created,name};
 }
+let lastMenuFor="";
 async function openMenu(page:Page,name:string) {
+ lastMenuFor=name;
  await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
  const menu=page.getByRole("menu");await expect(menu).toBeVisible();return menu;
 }
+// WU-10/WU-4: the menu holds the Run actions; Change model and Change auto-compact limit are the card's ✎ now.
+// `expected` keeps the old combined list: its Change entries are checked as ✎ on the card, in the same order.
 async function exactActions(menu:Locator,expected:string[]) {
- await expect.poll(async()=>(await menu.getByRole("menuitem").allTextContents()).map(x=>x.trim()).filter(x=>labels.includes(x))).toEqual(expected);
+ const edits=["Change model","Change auto-compact limit"],page=menu.page();
+ await expect.poll(async()=>(await menu.getByRole("menuitem").allTextContents()).map(x=>x.trim()).filter(x=>labels.includes(x))).toEqual(expected.filter(x=>!edits.includes(x)));
+ for(const label of edits)await expect(menu.getByRole("menuitem",{name:label,exact:true})).toHaveCount(0);
+ await page.keyboard.press("Escape");
+ const card=await openMemberCard(page,personRow(page,lastMenuFor));
+ await expect.poll(async()=>(await card.getByRole("button").allTextContents()).length>=0&&(await Promise.all(edits.map(async label=>await card.getByRole("button",{name:label,exact:true}).count()>0?label:""))).filter(Boolean)).toEqual(expected.filter(x=>edits.includes(x)));
+ await page.keyboard.press("Escape");await expect(card).toHaveCount(0);
+ await personRow(page,lastMenuFor).getByRole("button",{name:`Actions for ${lastMenuFor}`,exact:true}).click();await expect(page.getByRole("menu")).toBeVisible();
 }
 async function choose(page:Page,name:string,label:string) {
+ if(label.startsWith("Change ")){await cardEdit(page,name,label as "Change model"|"Change auto-compact limit");return page.locator("dialog[open]");}
  const menu=await openMenu(page,name);await menu.getByRole("menuitem",{name:label,exact:true}).click();
  return page.locator("dialog[open]");
 }

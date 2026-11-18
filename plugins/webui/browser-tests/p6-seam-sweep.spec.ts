@@ -3,7 +3,7 @@
 import {expect, test, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {mock, openP6Add, p6Command, p6Fixture} from "./p6-fixture";
-import {personRow} from "./member-card-helpers";
+import {cardEdit, personRow} from "./member-card-helpers";
 
 // Alice c6cd7f8/bf9c095: R-35, R-46, D-R8 and D-R36.
 // Caller-boundary evidence only; room/host admission is independently tested.
@@ -137,8 +137,11 @@ test(`P6 sweep R-35: ${kind} unknown is verbatim result_text`, async ({page, req
   await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", control_mode:"managed", worker}});
   await request.post(`${mock}/test/worker-script`, {data:[{kind, state:"unknown", result_text:text}]});
   await people(page);
-  await personRow(page, "opencode-worker a1b2c3").getByRole("button", {name:"Actions for opencode-worker a1b2c3", exact:true}).click();
-  await page.getByRole("menuitem", {name:action, exact:true}).click();
+  if (kind === "change_model") await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // WU-4: the ✎ on the card
+  else {
+    await personRow(page, "opencode-worker a1b2c3").getByRole("button", {name:"Actions for opencode-worker a1b2c3", exact:true}).click();
+    await page.getByRole("menuitem", {name:action, exact:true}).click();
+  }
   const dialog = page.locator("dialog[open]");
   await dialog.getByRole("button", {name:submit, exact:true}).click();
   await expect(dialog.getByText(text, {exact:true})).toBeVisible();

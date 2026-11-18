@@ -1,4 +1,5 @@
 import {seedDemoWorker} from "./worker-preconditions";
+import {cardEdit} from "./member-card-helpers";
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired, expectPageConnected} from "./auth-helpers";
@@ -151,7 +152,7 @@ test("an open action menu floats above everything, fully on screen", async ({pag
 test("a managed worker's actions stay steady while the runtime refreshes", async ({page, request}) => {
   // P7 D-R21: this action requires an idle, capable worker.
   await seedDemoWorker(page, "mem_worker2", "idle");
-  // Owner, 2026-10-14: Pause and Change model flickered every 2 s.
+  // Owner, 2026-10-14: Pause and Change model flickered every 2 s. WU-10: Change model is the card's ✎ now; the menu's Run group is the steady oracle.
   let hostReads = 0;
   await page.route(url=>url.pathname.endsWith("/api/v1/hosts"), async (route) => {
     if (route.request().method() !== "GET") return route.continue();
@@ -163,7 +164,7 @@ test("a managed worker's actions stay steady while the runtime refreshes", async
   await expect.poll(() => hostReads).toBeGreaterThanOrEqual(1);
   const row = await openMenu(page, "claude-live 6b4ffc41");
   const beforeRefresh = hostReads;
-  const model = page.getByRole("menuitem", {name: "Change model"});
+  const model = page.getByRole("menuitem", {name: "Stop", exact: true});
   await expect(model).toHaveAttribute("aria-disabled", "false");
   await row.evaluate((element) => {
     const changes: string[] = [];
@@ -183,8 +184,7 @@ test("a managed worker's actions stay steady while the runtime refreshes", async
 test("saving an agent's details shows no warning on the way to closing", async ({page}) => {
   // Owner, 2026-10-14: an orange warning flashed while the dialog closed.
   await loadDemo(page);
-  const row = await openMenu(page, "opencode-worker a1b2c3");
-  await page.getByRole("menuitem", {name: "Edit details"}).click();
+  await cardEdit(page, "opencode-worker a1b2c3", "Edit details"); // WU-4
   const dialog = page.getByRole("dialog", {name: "Edit opencode-worker a1b2c3"});
   await dialog.evaluate((element) => {
     const seen: string[] = [];
@@ -229,7 +229,7 @@ test("a byoc agent's delivery menu works when no host is reported", async ({page
 
 test("P6 R-27/R-46: Change model uses reported choices and closes on exact done",async({page,request})=>{
   await seedDemoWorker(page, "mem_worker1", "idle");
-await loadDemo(page);await openMenu(page,"opencode-worker a1b2c3");await page.getByRole("menuitem",{name:"Change model"}).click();const dialog=page.getByRole("dialog",{name:"Change opencode-worker a1b2c3's model"});await page.waitForTimeout(500);await expect(dialog).toBeVisible();const model=select(dialog,"Model");await expect(model.locator('option[value="opencode/big-pickle"]')).toHaveText("opencode/big-pickle");await model.selectOption("opencode/big-pickle");await expect(model).toHaveValue("opencode/big-pickle");await expect(select(dialog,"Effort")).toHaveCount(0);await dialog.getByRole("button",{name:"Change model",exact:true}).click();await expect(dialog).toContainText("Changing model…");const [command]=await commands(request);expect(command).toMatchObject({member_id:"mem_worker1",kind:"change_model",args:{model:"opencode/big-pickle",effort:null}});await request.post(`${mock}/test/finish-command`,{data:{command_id:command.command_id,state:"done"}});await expect(dialog).toHaveCount(0);
+await loadDemo(page);await cardEdit(page,"opencode-worker a1b2c3","Change model");const dialog=page.getByRole("dialog",{name:"Change opencode-worker a1b2c3's model"});await page.waitForTimeout(500);await expect(dialog).toBeVisible();const model=select(dialog,"Model");await expect(model.locator('option[value="opencode/big-pickle"]')).toHaveText("opencode/big-pickle");await model.selectOption("opencode/big-pickle");await expect(model).toHaveValue("opencode/big-pickle");await expect(select(dialog,"Effort")).toHaveCount(0);await dialog.getByRole("button",{name:"Change model",exact:true}).click();await expect(dialog).toContainText("Changing model…");const [command]=await commands(request);expect(command).toMatchObject({member_id:"mem_worker1",kind:"change_model",args:{model:"opencode/big-pickle",effort:null}});await request.post(`${mock}/test/finish-command`,{data:{command_id:command.command_id,state:"done"}});await expect(dialog).toHaveCount(0);
 });
 
 test("P6 R-30: Pause confirmation submits after its menu closes",async({page,request})=>{
@@ -239,8 +239,7 @@ await loadDemo(page);await openMenu(page,"claude-live 6b4ffc41");await page.getB
 
 test("Edit details renames a member through a dialog", async ({page, request}) => {
   await loadDemo(page);
-  const menu = await openMenu(page, "Codex 01a0b89d");
-  await page.getByRole("menuitem", {name: "Edit details"}).click();
+  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // WU-4
   const dialog = page.getByRole("dialog", {name: "Edit Codex 01a0b89d"});
   await dialog.getByRole("textbox", {name: "Name"}).fill("Codex reviewer");
   await dialog.getByRole("button", {name: "Save"}).click();
@@ -260,10 +259,10 @@ test("Remove from room explains, confirms with Cancel focused, and removes", asy
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.path).toBe("/api/v1/members/human_peer:dismiss");
 });
 
-test("the owner makes an agent a coordinator from its menu", async ({page, request}) => {
+test("the owner makes an agent a coordinator from Edit details", async ({page, request}) => {
   await loadDemo(page);
-  const menu = await openMenu(page, "Codex 01a0b89d");
-  await page.getByRole("menuitem", {name: "Make a coordinator"}).click();
+  await cardEdit(page, "Codex 01a0b89d", "Edit details");
+  await page.getByRole("dialog", {name: "Edit Codex 01a0b89d"}).getByRole("button", {name: "Make a coordinator", exact: true}).click(); // WU-12
   await page.getByRole("dialog", {name: "Make Codex 01a0b89d a coordinator?"}).getByRole("button", {name: "Make coordinator"}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.body?.profile).toBe("coordinator");
 });

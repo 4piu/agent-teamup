@@ -237,10 +237,10 @@ test("B-5 operator sees Conversation while running or stopped, and never when it
   for(const state of ["running","stopped"]) {
     if(state==="stopped")await room.command(w.member,"stop");
     await room.showMembers(page);await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();
-    await expect(page.getByRole("menuitem",{name:"Conversation",exact:true})).toBeVisible();await page.keyboard.press("Escape");
+    await expect(page.getByRole("menuitem",{name:"Open conversation",exact:true})).toBeVisible();await page.keyboard.press("Escape");
   }
   room.teamup("plugin","disable","teamup.session-manager","--yes","--json");
   await expect(personRow(page,w.name)).toContainText("Host offline");
   await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();
-  await expect(page.getByRole("menuitem",{name:"Conversation",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("menuitem",{name:"Open conversation",exact:true})).toHaveCount(0);
 });

@@ -1,3 +1,4 @@
+import {cardEdit} from "./member-card-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -32,9 +33,7 @@ async function settings(page: Page) {
 }
 async function editCodex(page: Page) {
   await members(page);
-  const member = page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"});
-  await member.getByRole("button", {name: "Actions for Codex 01a0b89d", exact: true}).click();
-  await page.getByRole("menuitem", {name: "Edit details", exact: true}).click();
+  await cardEdit(page, "Codex 01a0b89d", "Edit details"); // WU-4: the ✎ after the name
   return page.getByRole("dialog").filter({has:page.getByRole("group",{name:"Picture",exact:true})});
 }
 function pictureWrites(page: Page) {

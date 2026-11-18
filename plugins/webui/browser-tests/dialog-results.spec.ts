@@ -1,4 +1,5 @@
 import {seedDemoWorker} from "./worker-preconditions";
+import {cardEdit} from "./member-card-helpers";
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired} from "./auth-helpers";
@@ -147,8 +148,7 @@ test("P6 R-11: lost admission stays frozen and explicit retry repeats the same r
 });
 
 async function changeModel(page:Page) {
-  await page.locator("#roster-panel .person").filter({hasText:"opencode-worker a1b2c3"}).getByRole("button", {name:"Actions for opencode-worker a1b2c3"}).click();
-  await page.getByRole("menuitem", {name:"Change model",exact:true}).click();
+  await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // WU-4: the ✎ on the card
   return page.getByRole("dialog", {name:"Change opencode-worker a1b2c3's model",exact:true});
 }
 // Explicit service-backed model-list refresh/retry/dismiss is retired. Its

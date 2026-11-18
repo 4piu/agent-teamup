@@ -1,7 +1,7 @@
 import {expect, test} from "@playwright/test";
 import {mock, p6Command, p6Fixture, p6Worker} from "./p6-fixture";
 import {openPaired} from "./auth-helpers";
-import {openMemberCard, personRow} from "./member-card-helpers";
+import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 
 const member = "mem_worker1", name = "opencode-worker a1b2c3";
 test.afterEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
@@ -14,9 +14,7 @@ for (const adapter of ["claude-stream-json", "codex-app-server", "opencode-servi
     await f.member({control_mode:"managed", worker:{...p6Worker("running", "busy"), adapter}});
     await openPaired(page);
     if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
-    await personRow(page, name).getByRole("button", {name:`Actions for ${name}`, exact:true}).click();
-    await expect(page.getByRole("menuitem", {name:"Change model", exact:true})).toBeVisible();
-    await page.getByRole("menuitem", {name:"Change model", exact:true}).click();
+    await cardEdit(page, name, "Change model"); // WU-4: the ✎ on the card
     const dialog = page.getByRole("dialog", {name:`Change ${name}'s model`, exact:true});
     await expect(dialog).toContainText("Applies from its next turn. The task it's working on now finishes on its current model.");
     await dialog.getByRole("combobox", {name:"Model", exact:true}).selectOption("model-no-levels");

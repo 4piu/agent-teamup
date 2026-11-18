@@ -1,5 +1,5 @@
 import {seedDemoWorker} from "./worker-preconditions";
-import {closeMemberCard, openMemberCard} from "./member-card-helpers";
+import {cardEdit, closeMemberCard, openMemberCard} from "./member-card-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
@@ -10,8 +10,7 @@ async function load(page: Page) {
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
 }
 async function changeModel(page: Page) {
-  await page.locator("#roster-panel .person").filter({hasText:"opencode-worker a1b2c3"}).getByRole("button", {name:"Actions for opencode-worker a1b2c3"}).click();
-  await page.getByRole("menuitem", {name:"Change model", exact:true}).click();
+  await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // WU-4: the ✎ on the card
   return page.getByRole("dialog", {name:"Change opencode-worker a1b2c3's model", exact:true});
 }
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);});

@@ -6,7 +6,7 @@ import {personRow} from "./member-card-helpers";
 
 export type WVWorker = {member: string; name: string; conversation: string; history: string};
 export const prompt = (n: number, extra="") => ({type:"user",uuid:`wv-p-${n}`,timestamp:"2026-11-18T00:00:00Z",message:{role:"user",content:`WORKERVIEW item ${String(n).padStart(5,"0")} ${extra}`}});
-export const panel = (page: Page,name: string) => page.getByRole("dialog",{name:`${name} · Conversation`,exact:true});
+export const panel = (page: Page,name: string) => page.getByRole("dialog",{name,exact:true});
 export async function scroller(view: Locator) {
   const all=view.locator("*");
   for(let i=0;i<await all.count();i++) {
@@ -98,6 +98,6 @@ export class WorkerviewRoom extends W6RealRoom {
   async showMembers(page:Page) {if(!await page.locator("#roster-panel").isVisible())await page.getByRole("button",{name:"Members",exact:true}).click();}
   async open(page:Page,w:WVWorker) {
     await this.showMembers(page);await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();
-    await page.getByRole("menuitem",{name:"Conversation",exact:true}).click();await expect(panel(page,w.name)).toBeVisible();return panel(page,w.name);
+    await page.getByRole("menuitem",{name:"Open conversation",exact:true}).click();await expect(panel(page,w.name)).toBeVisible();return panel(page,w.name);
   }
 }

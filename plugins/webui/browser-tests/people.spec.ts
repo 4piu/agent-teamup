@@ -41,7 +41,7 @@ test("an agent row shows the presence dot and an activity line; the details are 
 test("the card lists the rest in plain words, with bars that also state their numbers", async ({page}) => {
   await loadDemo(page);
   const card = await openMemberCard(page, person(page, "Claude 98d7fe32"));
-  for (const label of ["Activity", "Delivery", "Model", "Context", "5-hour limit", "Weekly limit", "Subagents", "Compaction", "Branch", "Folder", "Conversation"]) {
+  for (const label of ["Activity", "Model", "Context", "Usage", "Subagents", "Compaction", "Branch", "Folder", "Conversation"]) {
     await expect(card.locator("dt", {hasText: new RegExp(`^${label}$`)})).toHaveCount(1);
   }
   await expect(card.getByText("384.5k of 1M tokens (38%)")).toBeVisible();

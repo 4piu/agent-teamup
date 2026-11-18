@@ -14,5 +14,5 @@ test("B-5 page fixture: a non-operator has no Conversation on an online managed 
   if(!await personRow(page,worker.display_name).isVisible())await page.getByRole("button",{name:"Members",exact:true}).click();
   await expect(personRow(page,worker.display_name)).not.toContainText("Host offline");
   await personRow(page,worker.display_name).getByRole("button",{name:`Actions for ${worker.display_name}`,exact:true}).click();
-  await expect(page.getByRole("menu")).toBeVisible();await expect(page.getByRole("menuitem",{name:"Conversation",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("menu")).toBeVisible();await expect(page.getByRole("menuitem",{name:"Open conversation",exact:true})).toHaveCount(0);
 });

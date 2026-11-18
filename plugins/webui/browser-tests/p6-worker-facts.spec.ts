@@ -37,15 +37,17 @@ test("AUTORESUME L-15/R-37: limits show each window without links and mark histo
     await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, resumes_at:null, limits } } });
     await load(page);
     const card = await openMemberCard(page, personRow(page, name));
-    const first = fact(page, card, "5-hour limit"), second = fact(page, card, "Weekly limit");
-    await expect(first).toContainText("37% used, resets");
-    await expect(second).toContainText("12% used, resets");
-    await expect(first.getByRole("meter", {name:"5-hour limit",exact:true})).toHaveAttribute("aria-valuenow", "37");
-    await expect(second.getByRole("meter", {name:"Weekly limit",exact:true})).toHaveAttribute("aria-valuenow", "12");
-    await expect(first).not.toHaveAttribute("data-historical", "true");
-    await expect(second).toHaveAttribute("data-historical", "true");
-    await expect(first.locator("a")).toHaveCount(0);
-    await expect(second.locator("a")).toHaveCount(0);
+    // WU-3: one Usage fact, one segment per window; a historical window greys its own segment.
+    const usage = fact(page, card, "Usage");
+    const first = usage.getByRole("meter", {name:"5-hour limit",exact:true}), second = usage.getByRole("meter", {name:"Weekly limit",exact:true});
+    await expect(first).toHaveAttribute("aria-valuetext", /^37% used, resets /);
+    await expect(second).toHaveAttribute("aria-valuetext", /^12% used, resets /);
+    await expect(first).toHaveAttribute("aria-valuenow", "37");
+    await expect(second).toHaveAttribute("aria-valuenow", "12");
+    await expect(usage.locator("[data-historical]")).toHaveCount(1);
+    await expect(second.locator("xpath=ancestor-or-self::*[@data-historical][1]")).toHaveCount(1);
+    await expect(first.locator("xpath=ancestor-or-self::*[@data-historical][1]")).toHaveCount(0);
+    await expect(usage.locator("a")).toHaveCount(0);
 });
 for (const adapter of ["claude-stream-json", "codex-app-server", "copilot-acp", "opencode-service"] as const)
     test(`AUTORESUME L-15/R-37: empty limits names ${adapter}'s app`, async ({ page, request }) => {
