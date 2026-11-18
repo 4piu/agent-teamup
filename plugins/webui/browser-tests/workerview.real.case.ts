@@ -115,8 +115,12 @@ test("B-3 unreadable history preserves items, shows exact Alert and Try again re
   const w=await room.create("WORKERVIEW unreadable worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
   await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
   // A live read fails three times while the same panel and prior items stay.
-  await room.say(w);await room.waitState(w.member,"running","busy");chmodSync(w.history,0);
-  try {await expect(view.getByRole("alert")).toContainText("Claude Code's history couldn't be read.",{timeout:12000});
+  await room.say(w);await room.waitState(w.member,"running","busy");
+  let failed=0;page.on("response",r=>{if(new URL(r.url()).pathname.endsWith(`/workers/${w.member}/conversation`)&&r.status()===422)failed++;});
+  chmodSync(w.history,0);
+  try {
+    for(const count of [1,2]) {await expect.poll(()=>failed,{timeout:7000}).toBe(count);await expect(view.getByRole("alert")).toHaveCount(0);}
+    await expect(view.getByRole("alert")).toContainText("Claude Code's history couldn't be read.",{timeout:12000});
     await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
     await expect(view.getByRole("button",{name:"Try again",exact:true})).toBeVisible();
     const alert=view.getByRole("alert"),close=view.getByRole("button",{name:"Close",exact:true});
@@ -128,9 +132,11 @@ test("B-3 unreadable history preserves items, shows exact Alert and Try again re
 });
 
 test("B-4 desktop and 390px: only items scroll, header and status stay pinned, Details expands in place",async({page})=>{
-  const w=await room.create("WORKERVIEW layout worker");room.seed(w,1,100);
+  const w=await room.create("WORKERVIEW layout worker");room.seed(w,1,100,"**literal prompt**");
   const tool={type:"assistant",uuid:"layout-tool",message:{role:"assistant",content:[{type:"tool_use",id:"layout-tool-id",name:"Bash",input:{command:"printf layout"}}]}};
-  const fs=await import("node:fs");fs.appendFileSync(w.history,JSON.stringify(tool)+"\n");
+  const result={type:"user",uuid:"layout-result",message:{role:"user",content:[{type:"tool_result",tool_use_id:"layout-tool-id",content:"layout failed",is_error:true}]}};
+  const reply={type:"assistant",uuid:"layout-reply",message:{role:"assistant",content:[{type:"text",text:"**formatted reply** <script>window.workerviewUnsafe=true</script>"}]}};
+  const fs=await import("node:fs");fs.appendFileSync(w.history,[tool,result,reply].map(x=>JSON.stringify(x)).join("\n")+"\n");
   await room.load(page);const view=await room.open(page,w);const box=await view.boundingBox();expect(box).not.toBeNull();
   if(test.info().project.name==="phone")expect(box!.width).toBe(390);else expect(box!.width).toBe(560);
   expect(box!.height).toBe(page.viewportSize()!.height);
@@ -139,7 +145,11 @@ test("B-4 desktop and 390px: only items scroll, header and status stay pinned, D
   expect(await header.boundingBox()).toEqual(a);expect(await status.boundingBox()).toEqual(b);
   const list=await scroller(view);expect(await list.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
   expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1)).toBe(true);
-  await edge(view,"bottom");const details=view.getByRole("button",{name:"Details",exact:true});await details.click();await expect(details).toHaveAttribute("aria-expanded","true");
+  await edge(view,"bottom");await expect(view.getByText(/WORKERVIEW item 00100 \*\*literal prompt\*\*/)).toBeVisible();
+  await expect(view.locator("strong").filter({hasText:"formatted reply"})).toBeVisible();
+  expect(await page.evaluate(()=>Boolean((window as any).workerviewUnsafe))).toBe(false);
+  await expect(view.getByLabel("Failed",{exact:true})).toBeVisible();
+  const details=view.getByRole("button",{name:"Details",exact:true});await details.click();await expect(details).toHaveAttribute("aria-expanded","true");
   await expect(view.getByText("Input",{exact:true})).toBeVisible();await expect(view.getByText("Output",{exact:true})).toBeVisible();
   expect(await header.boundingBox()).toEqual(a);expect(await status.boundingBox()).toEqual(b);
   await page.screenshot({path:join(room.evidence,"panel.png")});

@@ -20,8 +20,10 @@ oracles. Tests are independent of developer units U-1–U-5, U-7 and U-8.
 | B-3b | The host disconnects with the panel open, then returns. | Exact disconnected text, existing items retained, no conversation read during an observed >2 s offline period; offline status clears on real host reconnect. |
 | B-3c | Clear the worker while idle and while busy, then remove it with its panel open. | Command completion replaces the idle or busy panel immediately; exact new-conversation text, old items removed; a later turn appears; removal closes the panel and focuses the roster heading. |
 | B-3d | History becomes unreadable during live reads, then readable again. | Real file permission fault; after three failed live reads one Alert with exact Claude Code failure and Try again, old items retained; retry recovers. Alert and header stay pinned while items scroll. |
-| B-4 | Use the panel on desktop and a 390 px phone. | 560 px side sheet/full-screen phone, viewport height; only item area scrolls, pinned header/footer, no document scrolling, Details expands with aria-expanded and Input/Output, Close returns focus; screenshots retained. B-3d covers pinned Alert. |
+| B-4 | Use the panel on desktop and a 390 px phone. | 560 px side sheet/full-screen phone, viewport height; only item area scrolls, pinned header/footer, no document scrolling, Details expands with aria-expanded and Input/Output, prompt Markdown stays literal, reply Markdown is sanitized, failed tool icon is named, Close returns focus; screenshots retained. B-3d covers pinned Alert. |
 | B-5 | Only the operator can open Conversation, and only while the managed worker's host is online. | Real operator running/stopped and real offline host. Non-operator menu uses the existing page fixture's role projection, with a seeded online managed worker, as Alice ruled. Actual route refusal remains separate in U-9 and Bob's U-8. |
+
+Dedicated `.case.ts` files are collected by `playwright.workerview.config.ts` only, so the general browser gate does not invoke this real-host harness without its private binaries and homes.
 
 All browser cases run on desktop and phone; conformance runs once on desktop.
 Each case has its own real room, private homes, ports, files and evidence. Two
