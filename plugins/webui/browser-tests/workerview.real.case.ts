@@ -43,7 +43,8 @@ test("B-1 real host: shell then edit reaches row, card, conversation and idle",a
   await expect(last.getByRole("button",{name:"Details",exact:true})).toHaveCount(2);
   await last.getByRole("button",{name:"Details",exact:true}).first().click();
   await expect(last.getByRole("button",{name:"Details",exact:true}).first()).toHaveAttribute("aria-expanded","true");
-  await expect(last.getByText("Input",{exact:true})).toBeVisible();await expect(last.getByText("Output",{exact:true})).toBeVisible();
+  // Closed rows may keep their body mounted but hidden; exactly the opened row shows Input and Output.
+  await expect(last.getByText("Input",{exact:true}).filter({visible:true})).toHaveCount(1);await expect(last.getByText("Output",{exact:true}).filter({visible:true})).toHaveCount(1);
   await last.getByRole("button",{name:"Close",exact:true}).click();await room.showMembers(page);
   await expect(row.getByText("Editing workerview.txt",{exact:true})).toHaveCount(0);
 });
