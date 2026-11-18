@@ -34,6 +34,7 @@ export class WorkerviewRoom extends W6RealRoom {
     for(const file of ["manifest.json","THIRD_PARTY_NOTICES.txt"])copyFileSync(join(repo,"plugins/session-manager",file),join(bundle,file));
     copyFileSync(process.env.WORKERVIEW_HOST_BIN!,join(bundle,"teamup-session-manager"));
     copyFileSync(process.env.WORKERVIEW_FAKE_CLAUDE!,fake);this.records=join(this.root,"bin","records");
+    mkdirSync(join(this.project,".teamup/config/plugins"),{recursive:true,mode:0o700});
     writeFileSync(join(this.project,".teamup/config/plugins/teamup.session-manager.json"),JSON.stringify({claude_binary:fake,codex_binary:"/bin/false",copilot_binary:"/bin/false",opencode_binary:"/bin/false",teamup_binary:this.manager}),{mode:0o600});
     writeFileSync(join(this.project,".teamup/config/templates.json"),JSON.stringify({wv:{adapter:"claude-stream-json",model:"sonnet",reasoning_effort:"medium"}}),{mode:0o600});
     this.teamup("install",bundle);this.teamup("config","reload");this.teamup("plugin","enable","teamup.session-manager","--json");

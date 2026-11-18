@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build candidate Go consumers of committed shipping assets; run real rooms."""
 import argparse, hashlib, json, os, pathlib, shutil, subprocess, time
+import yaml
 p=argparse.ArgumentParser()
 for name in ['head','scratch','evidence','node-modules','interface']:p.add_argument('--'+name,required=True)
 p.add_argument('--grep');a=p.parse_args();repo=pathlib.Path(__file__).resolve().parents[2]
@@ -13,7 +14,6 @@ def allowed(r):return r['load']<12 and r['ram']>=4e9 and r['disk']>=5e9
 assert allowed(resources()),'resource floor not met'
 a.scratch.mkdir(parents=True,mode=0o700);a.evidence.mkdir(parents=True,exist_ok=True);(a.evidence/'cases').mkdir(exist_ok=True)
 for name in ['home','config','cache','data','state','runtime','tmp','rooms','inputs']:(a.scratch/name).mkdir()
-import yaml
 (a.scratch/'inputs/interface.json').write_text(json.dumps(yaml.safe_load(a.interface.read_text())))
 manifest={'head':a.head,'interface_sha256':hashlib.sha256(a.interface.read_bytes()).hexdigest(),'started':time.time(),'gates':[]}
 build_env={k:v for k,v in os.environ.items() if not k.startswith(('TEAMUP_','OPENCODE','CLAUDE_CODE_'))};build_env.update(GOWORK='off',GOTOOLCHAIN='local',GOPROXY='off',GOSUMDB='off',TMPDIR=str(a.scratch/'tmp'))
