@@ -88,7 +88,14 @@ test("T-5a the picker has the layout sheet's regions and no blank top, unexplain
   const scrolling = await picker.evaluate(element => [...element.querySelectorAll<HTMLElement>("*")].filter(child => child.scrollHeight > child.clientHeight + 1 && ["auto", "scroll"].includes(getComputedStyle(child).overflowY)).map(child => child.closest("[data-region]")?.getAttribute("data-region") ?? child.className));
   expect(scrolling, "exactly one region scrolls: the body").toEqual(["body"]);
   for (const region of ["search", "categories", "body", "footer"]) await expect(picker.locator(`[data-region="${region}"]`)).toHaveCount(1);
-  expect(Math.round((await box(picker.locator('[data-region="footer"]'))).height), "footer 48 px").toBe(48);
+  const footer = picker.locator('[data-region="footer"]');
+  await searchField(page).focus();
+  await expect(footer).toBeEmpty();
+  await expect(footer).toBeHidden();
+  await picker.locator('[data-emoji]').first().focus();
+  await expect(footer).not.toBeEmpty();
+  await expect(footer).toBeVisible();
+  expect(Math.round((await box(footer)).height), "populated footer 48 px").toBe(48);
   await info.attach("picker.png", {body: await picker.screenshot(), contentType: "image/png"});
 });
 

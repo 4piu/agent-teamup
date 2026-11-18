@@ -48,6 +48,15 @@ async function expectGeometry(page: Page, label: string) {
   const box = (await dialog.boundingBox())!;
   expect(box.x, `${label}: left`).toBeGreaterThanOrEqual(-0.5); expect(box.y, `${label}: top`).toBeGreaterThanOrEqual(-0.5);
   expect(box.x + box.width, `${label}: right`).toBeLessThanOrEqual(view.width + 0.5); expect(box.y + box.height, `${label}: bottom`).toBeLessThanOrEqual(view.height + 0.5);
+  // SP-1 / R-5: an empty preview occupies no space; the populated footer
+  // keeps the same viewport and ordering oracle as the other pinned regions.
+  const footer = dialog.locator('[data-region="footer"]');
+  await searchField(page).focus();
+  await expect(footer).toBeEmpty();
+  await expect(footer).toBeHidden();
+  await dialog.locator('[data-emoji]').first().focus();
+  await expect(footer).not.toBeEmpty();
+  await expect(footer).toBeVisible();
   const parts: Record<string, NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>> = {};
   for (const region of ["search", "categories", "body", "footer"]) parts[region] = (await dialog.locator(`[data-region="${region}"]`).boundingBox())!;
   for (const [name, part] of Object.entries(parts)) {
