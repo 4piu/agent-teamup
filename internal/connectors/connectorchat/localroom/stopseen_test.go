@@ -17,14 +17,15 @@ import (
 
 // U-1: real repository and HTTP handler; only the endpoint belongs to the test.
 func TestStopSeenHeartbeatDuringDrainKeepsSession(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
 	var bootstraps atomic.Int32
 	room, repo, ready, _ := mailboxCoreRoomsObserved(t, func(r *http.Request) {
 		if r.Method == "POST" && r.URL.Path == "/v1/sessions/agent" {
 			bootstraps.Add(1)
 		}
 	})
+	// Bound the scenario after storage/server setup, which is slower under -race.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	channels, err := repo.ListChannels(ctx, chat.EventViewer{})
 	if err != nil {
 		t.Fatal(err)
