@@ -134,7 +134,6 @@ var pageCalls = [][2]string{
 	{"GET", "/v1/members/x1/dismissal"},
 	{"PUT", "/v1/members/x1/profile"},
 	{"GET", "/v1/members/x1/question-batches"},
-	{"GET", "/v1/members/x1/inbox"},
 	{"GET", "/v1/members/x1/unread"},
 	{"POST", "/v1/members/x1/inbox:seen"},
 	{"POST", "/v1/members/x1/inbox:seen-through"},
@@ -230,18 +229,18 @@ func TestBrowserRouteAllowlistRejectsInvalidFiles(t *testing.T) {
 	}{
 		{"json", "{", "invalid JSON"},
 		{"empty", `{"allowed":[]}`, "allowed is empty"},
-		{"method", `{"allowed":[["HEAD","/v1/members"]]}`, "entry 1"},
-		{"prefix", `{"allowed":[["GET","/members"]]}`, "entry 1"},
-		{"empty segment", `{"allowed":[["GET","/v1/members//inbox"]]}`, "entry 1"},
-		{"named placeholder", `{"allowed":[["GET","/v1/members/{x}"]]}`, "entry 1"},
-		{"empty verb", `{"allowed":[["POST","/v1/members/{}:"]]}`, "entry 1"},
-		{"colon in verb", `{"allowed":[["POST","/v1/members/{}:x:y"]]}`, "entry 1"},
-		{"dot", `{"allowed":[["GET","/v1/."]]}`, "entry 1"},
-		{"dot dot", `{"allowed":[["GET","/v1/.."]]}`, "entry 1"},
-		{"literal brace", `{"allowed":[["GET","/v1/a}"]]}`, "entry 1"},
-		{"missing pattern", `{"allowed":[["GET"]]}`, "entry 1"},
-		{"extra field", `{"allowed":[["GET","/v1/members","extra"]]}`, "entry 1"},
-		{"duplicate", `{"allowed":[["GET","/v1/members"],["GET","/v1/members"]]}`, "entry 2"},
+		{"method", `{"allowed":[["HEAD","/v1/members"]]}`, "entry 1|invalid method"},
+		{"prefix", `{"allowed":[["GET","/members"]]}`, "entry 1|pattern must start /v1/"},
+		{"empty segment", `{"allowed":[["GET","/v1/members//inbox"]]}`, "entry 1|invalid literal segment"},
+		{"named placeholder", `{"allowed":[["GET","/v1/members/{x}"]]}`, "entry 1|invalid literal segment"},
+		{"empty verb", `{"allowed":[["POST","/v1/members/{}:"]]}`, "entry 1|invalid action segment"},
+		{"colon in verb", `{"allowed":[["POST","/v1/members/{}:x:y"]]}`, "entry 1|invalid action segment"},
+		{"dot", `{"allowed":[["GET","/v1/."]]}`, "entry 1|invalid literal segment"},
+		{"dot dot", `{"allowed":[["GET","/v1/.."]]}`, "entry 1|invalid literal segment"},
+		{"literal brace", `{"allowed":[["GET","/v1/a}"]]}`, "entry 1|invalid literal segment"},
+		{"missing pattern", `{"allowed":[["GET"]]}`, "entry 1|expected [method, pattern]"},
+		{"extra field", `{"allowed":[["GET","/v1/members","extra"]]}`, "entry 1|expected [method, pattern]"},
+		{"duplicate", `{"allowed":[["GET","/v1/members"],["GET","/v1/members"]]}`, "entry 2|duplicate method and pattern"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer func() {
@@ -250,8 +249,13 @@ func TestBrowserRouteAllowlistRejectsInvalidFiles(t *testing.T) {
 					t.Fatal("invalid file did not panic")
 				}
 				message := fmt.Sprint(failure)
-				if !strings.HasPrefix(message, "browser-route-allowlist.json: ") || !strings.Contains(message, tc.reason) {
-					t.Errorf("panic %q does not identify file and reason %q", message, tc.reason)
+				if !strings.HasPrefix(message, "browser-route-allowlist.json: ") {
+					t.Errorf("panic %q does not identify the file", message)
+				}
+				for _, reason := range strings.Split(tc.reason, "|") {
+					if !strings.Contains(message, reason) {
+						t.Errorf("panic %q does not identify %q", message, reason)
+					}
 				}
 			}()
 			parseBrowserRouteAllowlist([]byte(tc.document))
