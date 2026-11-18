@@ -25,6 +25,9 @@ afterEach(()=>{cleanup();cleanup=()=>{};vi.useRealTimers();vi.restoreAllMocks();
 function controllerWith(hosts: WorkerHost[] = [host], result = newest) {
   const fetchJSON=vi.fn(async(path:string):Promise<unknown> => path==="/api/v1/hosts" ? {hosts} : result);
   const controller=new RoomController({fetchJSON,cancelLater:()=>{}} as unknown as RoomTransport);
+  const current=controller.current.bind(controller);
+  let previous: ReturnType<RoomController["current"]>, cached: ReturnType<RoomController["current"]>;
+  controller.current=()=>{const value=current();if(value!==previous){previous=value;cached={...value,snapshot:{caller:{role:"operator",member_id:"mem_h"},members:[member]} as RoomSnapshot};}return cached;};
   return {controller,fetchJSON};
 }
 async function mount(node: React.ReactNode, controller: RoomController) {
@@ -36,13 +39,13 @@ async function mount(node: React.ReactNode, controller: RoomController) {
 it("WV-18 renders prompt text, safe Markdown, and a tool disclosure with explicit cuts",async()=>{
   const {controller}=controllerWith();await controller.workers.refreshHosts();
   await mount(<StrictMode><WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/></StrictMode>,controller);
-  expect(document.querySelector("h2")?.textContent).toBe("Ada · Conversation");
+  expect(document.querySelector("h2")?.textContent).toBe("Ada");
   expect(document.querySelector('[data-kind="prompt"]')?.textContent).toContain("**plain**\n<script>bad()</script>");
   expect(document.querySelector('[data-kind="reply"] strong:not(.worker-conversation-label)')?.textContent).toBe("reply");
   expect(document.querySelector("script")).toBeNull(); expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
   expect(document.querySelector('[aria-label="Running"]')).not.toBeNull();
-  const details=[...document.querySelectorAll("button")].find(button=>button.textContent==="Details")!;
-  expect(details.getAttribute("aria-expanded")).toBe("false");expect(document.querySelector(".worker-conversation-details")).toBeNull();
+  const details=[...document.querySelectorAll("button")].find(button=>button.getAttribute("aria-label")==="Details")!;
+  expect(details.getAttribute("aria-expanded")).toBe("false");expect(document.querySelector(".worker-conversation-details")?.hasAttribute("hidden")).toBe(true);
   await act(async()=>details.click());expect(details.getAttribute("aria-expanded")).toBe("true");
   expect(document.querySelector(".worker-conversation-details")?.textContent).toContain("Shown 7 bytes of 2.9 KB.");
   expect([...document.querySelectorAll("pre")].map(pre=>pre.textContent)).toEqual(["go test","OK"]);
@@ -52,9 +55,9 @@ it.each([
 ] as const)("WV-17 menu role=%s mode=%s online=%s offers Conversation=%s",async(role,mode,online,expected)=>{
   const {controller}=controllerWith(online?[host]:[]);await controller.workers.refreshHosts();
   const snapshot={caller:{role,member_id:"mem_h"},members:[]} as unknown as RoomSnapshot;
-  const {element}=await mount(<MemberMenu member={{...member,control_mode:mode}} room={{...controller.current(),snapshot}} controller={controller} onMessage={()=>{}} onRemove={()=>{}}/>,controller);
+  const {element}=await mount(<MemberMenu member={{...member,control_mode:mode}} room={{...controller.current(),snapshot}} controller={controller} onMessage={()=>{}} onRemove={()=>{}} order={{up:()=>{},down:()=>{}}}/>,controller);
   await act(async()=>element.querySelector<HTMLButtonElement>('[aria-label="Actions for Ada"]')?.click());
-  expect([...document.querySelectorAll('[role="menuitem"]')].some(item=>item.textContent==="Conversation")).toBe(expected);
+  expect([...document.querySelectorAll('[role="menuitem"]')].some(item=>item.textContent==="Open conversation")).toBe(expected);
 });
 it("WV-16 card activity is a single task line with the whole text as its tooltip",async()=>{
   const {controller}=controllerWith();const {element,render}=await mount(<MemberCardHeader member={member}/>,controller);
@@ -103,4 +106,53 @@ it("WV-19 an unfilled panel reads ten older pages then offers Load earlier",asyn
   expect(fetchJSON.mock.calls.filter(([path])=>path.includes("/conversation")).length).toBe(11);
   const earlier=[...document.querySelectorAll("button")].find(button=>button.textContent==="Load earlier")!;expect(earlier).toBeDefined();
   await act(async()=>earlier.click());expect(fetchJSON.mock.calls.filter(([path])=>path.includes("/conversation")).length).toBe(21);
+});
+it("WU-8 Commands makes no conversation reads, discards pages and starts a fresh window on return",async()=>{
+ const {controller,fetchJSON}=controllerWith();
+ let fail=true;
+ fetchJSON.mockImplementation(async path=>path==="/api/v1/hosts"?{hosts:[host]}:path.includes("/commands")?(fail?Promise.reject(new Error("failed")):{items:[],has_more:false}):newest);
+ await controller.workers.refreshHosts();
+ await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} initialTab="commands" onClose={()=>{}}/>,controller);
+ expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/conversation'))).toHaveLength(0);
+ expect(document.querySelector('[role="alert"]')?.textContent).toContain("Couldn't load the commands.");
+ fail=false;
+ await act(async()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Try again')!.click());
+ expect(document.body.textContent).toContain('No commands yet.');
+ const select=async(name:string)=>act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(b=>b.textContent===name)!.click());
+ await select('Conversation');
+ expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/conversation'))).toHaveLength(1);
+ await select('Commands');await select('Conversation');
+ expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/conversation'))).toHaveLength(2);
+ expect(fetchJSON.mock.calls.filter(([path])=>path.includes('/commands'))).toHaveLength(3);
+});
+it("WU-13 to WU-17a groups tool runs, retains toggles through updates and resets after Clear",async()=>{
+ const tool=(id:string,status:'done'|'failed'|'running')=>({...newest.items[2],id,tool:{...newest.items[2].tool!,status,summary:id}});
+ const page={...newest,items:[newest.items[0],tool('a','done'),tool('b','failed'),newest.items[1],tool('c','done')]};
+ const {controller,fetchJSON}=controllerWith([host],page);await controller.workers.refreshHosts();
+ const {render}=await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
+ expect(document.querySelectorAll('.worker-conversation-turn')).toHaveLength(1);
+ expect(document.querySelectorAll('.worker-conversation-part>.worker-conversation-label')).toHaveLength(1);
+ const group=()=>document.querySelector<HTMLButtonElement>('.worker-conversation-group-button')!;
+ expect(group().textContent).toBe('Used 2 tools (1 failed)');expect(group().getAttribute('aria-expanded')).toBe('false');
+ await act(async()=>group().click());
+ const details=()=>document.querySelector<HTMLButtonElement>('[data-kind="tool"][data-conversation-item="a"] [aria-label="Details"]')!;
+ await act(async()=>details().click());expect(details().getAttribute('aria-expanded')).toBe('true');
+ await render(<WorkerConversationPanel member={{...member,display_name:'Ada renamed'}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ expect(group().getAttribute('aria-expanded')).toBe('true');expect(details().getAttribute('aria-expanded')).toBe('true');
+ fetchJSON.mockImplementation(async path=>path.endsWith('/commands')?{command_id:'clear',member_id:member.id,kind:'clear',state:'done',args:{},sender:{kind:'operator',member_id:null},created_at:'2026-11-18T00:00:00Z',finished_at:'2026-11-18T00:01:00Z',result_text:null}:page);
+ await act(async()=>{await controller.workers.submit(member.id,'clear',{},'reset-key');});
+ expect(group().getAttribute('aria-expanded')).toBe('false');expect(details().getAttribute('aria-expanded')).toBe('false');
+});
+it("WU-16 a group follows running defaults until the reader toggles it",async()=>{
+ const page={...newest,items:[newest.items[0],newest.items[2],{...newest.items[2],id:'second'}]};
+ const {controller}=controllerWith([host],page);await controller.workers.refreshHosts();
+ const {render}=await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
+ const group=()=>document.querySelector<HTMLButtonElement>('.worker-conversation-group-button')!;
+ expect(group().getAttribute('aria-expanded')).toBe('true');
+ await render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ expect(group().getAttribute('aria-expanded')).toBe('false');
+ await act(async()=>group().click());
+ await render(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ await render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,sub_state:'idle'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
+ expect(group().getAttribute('aria-expanded')).toBe('true');
 });

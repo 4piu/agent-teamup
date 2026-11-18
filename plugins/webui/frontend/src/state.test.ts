@@ -984,7 +984,7 @@ describe("room administration synchronization", () => {
     transport.responses = [snapshot(2), page(1)];
     const controller = new RoomController(transport);
     await controller.start();
-    const invoke = async (action: () => Promise<void>) => {
+    const invoke = async (action: () => Promise<unknown>) => {
       transport.responses.push({}, snapshot(3), page(2));
       await action();
     };

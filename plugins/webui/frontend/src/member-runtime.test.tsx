@@ -39,7 +39,7 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(facts["App"]).toBeUndefined();
     expect(appName(agent(full))).toBe("Claude Code 2.1.0");
     expect(text(facts["Context"].value)).toBe("76k of 200k tokens (38%)");
-    expect(text(facts["5-hour limit"].value)).toMatch(/^72% used, resets \S+ \d+:\d\d [AP]M$/);
+    expect(text(facts.Usage.value)).toMatch(/^5-hour72% · \S+ \d+:\d\d [AP]M$/);
     expect(text(facts["Model"].value)).toBe("claude-opus-5-5 · high");
     expect(facts["Kind"]).toBeUndefined();
     } finally { clock.mockRestore(); }
@@ -77,14 +77,16 @@ describe("the profile card keeps every detail that left the row", () => {
     const facts = label(old);
     expect(facts["Branch"].historical).toBe(true);
     expect(facts["Model"].historical).toBe(false);
-    expect(renderToStaticMarkup(<MemberCardBody member={old} />)).toMatch(/Some values below are from an earlier session\.[\s\S]*data-historical="true"><dt>Branch<\/dt><dd>old<\/dd>/);
+    expect(renderToStaticMarkup(<MemberCardBody member={old} />)).toMatch(/data-historical="true"><dt>Branch<\/dt><dd>old<\/dd>[\s\S]*Some values below are from an earlier session\./);
     expect(renderToStaticMarkup(<MemberCardBody member={old} />).match(/earlier session/g)).toHaveLength(1);
   });
   it("names bucket and slot only when windows of one kind would share a label", () => {
     const window = (bucket: string, slot: string, kind: "weekly" | "five_hour") => ({...item, bucket_id: bucket, bucket_label: null, slot, kind,
       window_minutes: kind === "weekly" ? 10080 : 300, used_percent: 50, resets_at: null});
     const facts = label(agent({...emptyRuntime, limits: [window("codex", "primary", "weekly"), window("spark", "secondary", "weekly"), window("codex", "primary", "five_hour")]}));
-    expect(Object.keys(facts)).toEqual(expect.arrayContaining(["Weekly limit (codex primary)", "Weekly limit (spark secondary)", "5-hour limit"]));
+    expect(text(facts.Usage.value)).toContain("Weekly (codex primary)");
+    expect(text(facts.Usage.value)).toContain("Weekly (spark secondary)");
+    expect(text(facts.Usage.value)).toContain("5-hour");
   });
   it("renders each usage limit as a meter whose value reads '72% used, resets <time>'", () => {
     const markup = renderToStaticMarkup(<MemberCardBody member={agent(full)} />);
@@ -101,14 +103,14 @@ it("P6 managed facts show only the confirmed model and the worker's own limit wi
  const now="2026-10-29T14:00:00Z",window={bucket_id:"claude",bucket_label:null,slot:"five_hour",kind:"five_hour" as const,window_minutes:300,used_percent:72,resets_at:"2026-10-29T16:00:00Z",observed_at:now,source:"claude.stream",historical:false};
  const worker={activity:null,adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:"confirmed",effort:"high",autocompact:null,context:null,resumes_at:null,limits:[window],reported_at:now};
  const member=agent(runtime("old-runtime"),{control_mode:"managed",worker});
- const facts=label(member);expect(text(facts.Model.value)).toBe("confirmed · high");expect(facts["5-hour limit"]).toBeDefined();expect(facts.Limits).toBeUndefined();
+ const facts=label(member);expect(text(facts.Model.value)).toBe("confirmed · high");expect(facts.Usage).toBeDefined();expect(facts.Limits).toBeUndefined();
  expect(text(label({...member,worker:{...worker,limits:[]}}).Limits.value)).toBe("not reported by Claude Code");
 });
 
 it("a managed worker's limit window is greyed when its observation is historical",()=>{
  const now="2026-10-29T14:00:00Z",window={bucket_id:"claude",bucket_label:null,slot:"weekly",kind:"weekly" as const,window_minutes:10080,used_percent:17,resets_at:null,observed_at:now,source:"claude.stream",historical:true};
  const worker={activity:null,adapter:"claude-stream-json" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_h",model:null,effort:null,autocompact:null,context:null,resumes_at:null,limits:[window],reported_at:now};
- expect(label(agent(null,{control_mode:"managed",worker}))["Weekly limit"].historical).toBe(true);
+ expect(label(agent(null,{control_mode:"managed",worker})).Usage.historical).toBe(true);
 });
 
 it("L-15 a limited worker's card says when it resumes, without repeating the reason",async()=>{

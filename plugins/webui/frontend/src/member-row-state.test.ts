@@ -18,18 +18,15 @@ describe.each([allOffer, noOffer])("W3b D-R21 worker action table %j", offer => 
     ] as const)("report %j offline=%s", (report, offline, actions) => {
         const expected: string[] = [...actions];
         if (report && !offline) {
-            if (report.state === "running" && report.sub_state === "busy" && offer.stop_task) expected.push("stop_task")
-            if (report.state === "running" && report.sub_state === "busy" && offer.change_model) expected.push("change_model");
+            if (report.state === "running" && report.sub_state === "busy" && offer.stop_task) expected.unshift("stop_task")
             if (report.state === "running" && report.sub_state === "idle") {
                 if (offer.compact) expected.push("compact");
-                if (offer.change_model) expected.push("change_model");
             }
-            if (offer.autocompact) expected.push("change_autocompact");
         }
         expect(workerActions({...agent, worker: report}, offline, offer)).toEqual(expected);
     });
     it("treats null sub_state as idle and excludes BYOC", () => {
-        expect(workerActions({...agent, worker: {...worker, sub_state: null}}, false, offer)).toEqual(["stop", "clear", ...(offer.compact ? ["compact"] : []), ...(offer.change_model ? ["change_model"] : []), ...(offer.autocompact ? ["change_autocompact"] : [])]);
+        expect(workerActions({...agent, worker: {...worker, sub_state: null}}, false, offer)).toEqual(["stop", "clear", ...(offer.compact ? ["compact"] : [])]);
         expect(workerActions({...agent, control_mode: "byoc"}, false, offer)).toEqual([]);
     });
 });
@@ -43,7 +40,7 @@ it("W3b adapter offer uses matching static capabilities even when unavailable", 
 describe("P6 report-based roster state", () => {
     it.each([["starting", null, "Starting"], ["running", "busy", "Working"], ["running", "idle", "Idle"], ["recovering", null, "Recovering"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const)("%s/%s reads %s regardless of room presence", (state, sub_state, label) => { expect(memberBadge({ ...agent, worker: { ...worker, state, sub_state } }).label).toBe(label); });
     it("null report waits for an admission, and mail pause does not change the app state", () => { expect(memberBadge({ ...agent, worker: null }).label).toBe("Not reported yet"); expect(memberBadge({ ...agent, mail_paused: true }).label).toBe("Working · mail paused"); });
-    it("ownership comes solely from control_mode and host presence is separate", () => { expect(isManaged(agent)).toBe(true); expect(isManaged({ ...agent, control_mode: "byoc" })).toBe(false); expect(hostOffline(agent, [])).toBe(true); expect(hostOffline(agent, [{ host_id: "svc_host" } as WorkerHost])).toBe(false); expect(cardChipText(agent, "Claude Code")).toBe("Managed · Claude Code"); });
+    it("ownership comes solely from control_mode and host presence is separate", () => { expect(isManaged(agent)).toBe(true); expect(isManaged({ ...agent, control_mode: "byoc" })).toBe(false); expect(hostOffline(agent, [])).toBe(true); expect(hostOffline(agent, [{ host_id: "svc_host" } as WorkerHost])).toBe(false); expect(cardChipText(agent, "Claude Code")).toBe("Claude Code"); });
     it("retains human and BYOC state words and only a current task fact", () => { expect(memberBadge({ ...agent, kind: "human", human_status: undefined, presence: "online" }).label).toBe("Online"); expect(memberBadge({ ...agent, control_mode: "byoc" }).label).toBe("Offline"); expect(rowStatus({ ...agent, control_mode: "byoc", presence: "online", activity: {status: "busy", historical: false} as Member["activity"], runtime: { title: { text: "Review patch" } } as Member["runtime"] }).fact?.text).toBe("Review patch"); expect(rowStatus({ ...agent, worker: { ...worker, state: "stopped" } }).fact).toBeUndefined(); });
 });
 
@@ -63,7 +60,7 @@ describe("AUTORESUME L-15 limited workers", () => {
     const limited = {...agent, worker: {...worker, state: "limited", sub_state: null, reason: "Claude Code reached its usage limit.", resumes_at: "2026-10-29T16:00:00Z"} as Worker} as Member;
     it("shows the Limit reached badge in a warning tone", () => expect(memberBadge(limited)).toEqual({label: "Limit reached", tone: "warning"}));
     it("offers Start (shown as Try now) and Stop, then the actions offered in every state", () => {
-        expect(workerActions(limited, false, allOffer)).toEqual(["start", "stop", "change_autocompact"]);
+        expect(workerActions(limited, false, allOffer)).toEqual(["start", "stop"]);
         expect(workerActions(limited, false, noOffer)).toEqual(["start", "stop"]);
     });
     it("shows an unknown state's own word, keeps the member and offers no lifecycle cells", () => {

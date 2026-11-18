@@ -6,7 +6,7 @@ import { autocompactChoice, WorkerCommandForm, WorkerCommandStatus, workerFailur
 import { RoomController } from "./state";
 import { HTTPError, TransportResponseLostError, type RoomTransport } from "./transport";
 import type { WorkerCommand } from "./types";
-import { WorkerCardCommands } from "./member-runtime";
+import { WorkerCardCommands, WorkerCardResult } from "./member-runtime";
 import type { Member } from "./types";
 let cleanup = () => { };
 it("W3b auto-compact accepts default and inclusive bounds, rejecting non-integer syntax", () => {
@@ -98,7 +98,7 @@ it("W3 card expires a hinted result after ten seconds and clears its timer on un
     let unmounted = false;
     cleanup = () => {if (!unmounted) act(() => root.unmount()); controller.stop(); element.remove(); vi.useRealTimers();};
     await controller.workers.refreshLatest("mem_a");
-    await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
+    await act(async () => root.render(<WorkerCardResult member={{id: "mem_a"} as Member} controller={controller}/>));
     expect(element.querySelector('[role="alert"]')).toBeNull();
     current = {...current, state: "refused", result_text: "The worker is already running."};
     await act(async () => {controller.workers.commandEvent("mem_a", current.command_id); await controller.workers.refreshLatest("mem_a");});
@@ -130,8 +130,7 @@ it("W3 history pages twenty at a time, retains older commands on hints and shows
     document.body.append(element);
     cleanup = () => {act(() => root.unmount()); controller.stop(); element.remove();};
     await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
-    expect(fetchJSON).not.toHaveBeenCalled();
-    await act(async () => element.querySelector("button")!.click());
+    expect(fetchJSON).toHaveBeenCalled();
     expect(element.querySelectorAll("li")).toHaveLength(20);
     expect(element.textContent).toContain("Clear conversation · Failed");
     expect(element.textContent).toContain("by the command line");
@@ -157,10 +156,8 @@ it("W3 history keeps its button after a failed read and can reopen an empty hist
     document.body.append(element);
     cleanup = () => {act(() => root.unmount()); controller.stop(); element.remove();};
     await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
-    await act(async () => element.querySelector("button")!.click());
-    expect(element.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load the history. Something went wrong on this page. Reload it.");
-    expect(element.querySelector("button")!.textContent).toBe("History");
-    await act(async () => element.querySelector("button")!.click());
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load the commands. Something went wrong on this page. Reload it.");
+    expect(element.querySelector("button")!.textContent).toBe("Try again");
     await act(async () => element.querySelector("button")!.click());
     expect(element.textContent).toContain("No commands yet.");
     expect(element.querySelector('[role="alert"]')).toBeNull();
@@ -174,7 +171,6 @@ it("W3 History omits null, empty and whitespace result lines and preserves nonem
     document.body.append(element);
     cleanup = () => {act(() => root.unmount()); controller.stop(); element.remove();};
     await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
-    await act(async () => element.querySelector("button")!.click());
     const rows = [...element.querySelectorAll("li")];
     expect(rows.map(row => row.querySelectorAll(":scope > p").length)).toEqual([2, 2, 2, 3]);
     expect(rows[3].querySelector("p:last-child")!.textContent).toBe(values[3]);

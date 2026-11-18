@@ -31,7 +31,7 @@ it("seam menu waits for the first host read before applying offline restrictions
  const snapshot={members:[],caller:{role:"operator",member_id:"mem_h"}} as unknown as RoomSnapshot;
  await act(async()=>root.render(<MemberMenu member={{...member,display_name:"Ada",membership:"active",profile:"worker"}} room={{...controller.current(),snapshot}} controller={controller} onMessage={()=>{}} onRemove={()=>{}}/>));
  await act(async()=>element.querySelector("button")!.click());
- expect([...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent)).toContain("Edit details");
+ expect([...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent)).toContain("Message Ada");
  await act(async()=>resolve({hosts:[]}));
  await vi.waitFor(()=>expect([...document.querySelectorAll('[role="menuitem"]')].map(item=>item.textContent)).toEqual(["Pause room delivery","Remove from room"]));
 });
@@ -43,4 +43,35 @@ it("AUTORESUME L-15 a limited worker's Start is shown as Try now and still sends
   expect(actions.map(action => action.label)).toEqual(["Try now", "Stop"]);
   actions[0].run();
   expect(choose).toHaveBeenCalledWith("start", "Try now");
+});
+it.each(['operator','member'])("WU-L3 exact groups for %s; unavailable moves remain selectable",async role=>{
+ const hosts=[{host_id:'svc_a',report:{adapters:[{adapter:'claude-stream-json',capabilities:{stop_task:true,compact:true}}]}}] as unknown as WorkerHost[];
+ const controller=new RoomController({fetchJSON:async()=>({hosts}),cancelLater:()=>{}} as unknown as RoomTransport);
+ await controller.workers.refreshHosts();
+ const snapshot={members:[],caller:{role,member_id:'human'}} as unknown as RoomSnapshot;
+ const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
+ cleanup=()=>{act(()=>root.unmount());controller.stop();element.remove();};
+ await act(async()=>root.render(<MemberMenu member={{...member,display_name:'Ada',membership:'active'}} room={{...controller.current(),snapshot}} controller={controller} channelName="work" order={{up:()=>{},down:()=>{},upUnavailable:'Already first'}} onMessage={()=>{}} onRemove={()=>{}}/>));
+ await act(async()=>element.querySelector('button')!.click());
+ const items=[...document.querySelectorAll('[role="menuitem"]')];
+ expect(items.map(x=>x.textContent)).toEqual(role==='operator'?['Open conversation','Message Ada in # work','Stop current task','Stop','Pause room delivery','Move up','Move down','Remove from room']:['Message Ada in # work','Move up','Move down']);
+ expect(document.querySelectorAll('[role="separator"]')).toHaveLength(role==='operator'?3:1);
+ expect(items.find(x=>x.textContent==='Move up')?.getAttribute('aria-disabled')).toBe('true');
+});
+it.each([true,false])('WU-10 own roster row has moves only (moves=%s)',async moves=>{
+ const controller=new RoomController({fetchJSON:async()=>({hosts:[]}),cancelLater:()=>{}} as unknown as RoomTransport);
+ const snapshot={members:[],caller:{role:'operator',member_id:'mem_a'}} as unknown as RoomSnapshot;
+ const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
+ cleanup=()=>{act(()=>root.unmount());controller.stop();element.remove();};
+ await act(async()=>root.render(<MemberMenu member={{...member,control_mode:'byoc',display_name:'Ada',membership:'active'}} room={{...controller.current(),snapshot}} controller={controller} order={moves?{up:()=>{},down:()=>{}}:undefined} onMessage={()=>{}} onRemove={()=>{}}/>));
+ if(moves){await act(async()=>element.querySelector('button')!.click());expect([...document.querySelectorAll('[role="menuitem"]')].map(x=>x.textContent)).toEqual(['Move up','Move down']);}
+ else expect(element.querySelector('button')).toBeNull();
+});
+it('WU-10 the profile line keeps its single Edit profile button',async()=>{
+ const controller=new RoomController({fetchJSON:async()=>({hosts:[]}),cancelLater:()=>{}} as unknown as RoomTransport);
+ const snapshot={members:[],caller:{role:'operator',member_id:'mem_a'}} as unknown as RoomSnapshot;
+ const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
+ cleanup=()=>{act(()=>root.unmount());controller.stop();element.remove();};
+ await act(async()=>root.render(<MemberMenu profileMenu member={{...member,kind:'human',control_mode:null,worker:null,display_name:'Ada',membership:'active'}} room={{...controller.current(),snapshot}} controller={controller} onMessage={()=>{}} onRemove={()=>{}}/>));
+ expect(element.querySelector('button')?.getAttribute('aria-label')).toBe('Edit profile');
 });

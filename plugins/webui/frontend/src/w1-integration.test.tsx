@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+const emptyRoom = {};
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {renderToStaticMarkup} from "react-dom/server";
@@ -59,18 +60,18 @@ describe("W-1 integration R-8/R-9",()=>{
   expect(writes.at(-1)).toEqual({expected_revision:"new-opaque",values:{display_name:"Kept draft"}});
  });
  it.each(["   ","\u200b\u200c\u200d","\u2060\ufeff","é".repeat(65)])("rejects empty/over-byte member names while keeping drafts: %j",async value=>{
-  const updateMember=vi.fn(async()=>{});await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
+  const updateMember=vi.fn(async()=>{});await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{subscribe: () => () => {}, current: () => emptyRoom, updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
   await fill(host.querySelector("input")!,value);await submit();expect(updateMember).not.toHaveBeenCalled();expect(host.textContent).toContain("Enter a name of up to 128 bytes.");expect(host.querySelector("input")!.value).toBe(value);
  });
  it("counts UTF-8 bytes in name and description and maps room 400",async()=>{
   const updateMember=vi.fn(async()=>{throw new HTTPError(400,{error:{message:"invalid member display metadata"}});});
-  await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
+  await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{subscribe: () => () => {}, current: () => emptyRoom, updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
   await fill(host.querySelectorAll("input")[0],"Éva");await fill(host.querySelectorAll("input")[1],"é");
   expect(host.textContent).toContain("4/128");expect(host.textContent).toContain("2/4096");await submit();expect(host.textContent).toContain("The room refused these details. Check the name and description.");
  });
  it("uses the picker and shows the seed sentence only for a room seed refusal",async()=>{
   const updateMember=vi.fn(async()=>{throw new HTTPError(400,{error:{code:"invalid_request",message:"avatar_seed must be 1 to 64 letters, digits, - or _"}});});
-  await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
+  await act(async()=>root.render(<MemberDetailsForm member={person()} controller={{subscribe: () => () => {}, current: () => emptyRoom, updateMember} as unknown as RoomController} onDone={vi.fn()}/>));
   await act(async()=>host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1].click());await submit();
   expect(updateMember).toHaveBeenCalled();expect(host.textContent).toContain("Use 1–64 letters, numbers, hyphens or underscores.");
  });

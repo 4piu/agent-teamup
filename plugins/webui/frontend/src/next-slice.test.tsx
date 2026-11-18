@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+const emptyRoom = {};
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {renderToStaticMarkup} from "react-dom/server";
@@ -130,7 +131,7 @@ describe("R-10 member details transaction", () => {
   afterEach(async () => { if (root) await act(async () => root!.unmount()); root = undefined; host.remove(); delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT; });
   const mount = async (value: Member, update: ReturnType<typeof vi.fn>, done = vi.fn()) => {
     root ??= createRoot(host);
-    await act(async () => root!.render(<MemberDetailsForm member={value} controller={{updateMember: update} as unknown as RoomController} onDone={done} />));
+    await act(async () => root!.render(<MemberDetailsForm member={value} controller={{subscribe: () => () => {}, current: () => emptyRoom, updateMember: update} as unknown as RoomController} onDone={done} />));
     return done;
   };
   const choose = async () => { const radio = host.querySelectorAll<HTMLInputElement>('input[type="radio"]')[2]; await act(async () => radio.click()); return radio; };
