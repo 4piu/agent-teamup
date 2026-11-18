@@ -163,7 +163,7 @@ func (hub *liveHub) replaceMemberWithPublication(memberID string, online bool, s
 		member = metadata[0]
 	}
 	hub.members[memberID] = liveMemberState{online: online, sessionID: sessionID, active: active, member: member}
-	if record, ok := hub.workerActivities[memberID]; ok && (!active || member.Worker == nil || member.Worker.HostID != record.hostID || member.Worker.State != "running" || member.Worker.SubState == nil || *member.Worker.SubState != "busy") {
+	if record, ok := hub.workerActivities[memberID]; ok && (!active || !workerRunningBusy(member.Worker) || member.Worker.HostID != record.hostID) {
 		delete(hub.workerActivities, memberID)
 		publish = true
 	}

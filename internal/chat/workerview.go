@@ -10,6 +10,11 @@ import (
 	"unicode/utf8"
 )
 
+// workerRunningBusy is the sole room-side busy predicate (WV-12a).
+func workerRunningBusy(w *Worker) bool {
+	return w != nil && w.State == "running" && w.SubState != nil && *w.SubState == "busy"
+}
+
 // WorkerActivity is an ephemeral display value, separate from the durable report.
 type WorkerActivity struct {
 	Text  string    `json:"text"`
@@ -136,7 +141,7 @@ func (r *Repository) PutWorkerActivity(ctx context.Context, actor Actor, host Ho
 		if err != nil {
 			return err
 		}
-		if worker == nil || worker.State != "running" || worker.SubState == nil || *worker.SubState != "busy" {
+		if !workerRunningBusy(worker) {
 			return nil
 		}
 	}

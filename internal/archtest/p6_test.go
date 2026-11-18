@@ -1,7 +1,9 @@
 package archtest
 
 import (
+	"bytes"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -68,6 +70,31 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 	bad = append(bad, p6ChangeKeyMisuse(file)...)
 	for _, decl := range file.Decls {
 		fn, _ := decl.(*ast.FuncDecl)
+		// WV-12a permits exactly this busy predicate and its two activity callers.
+		// All other state decisions remain forbidden, as before this seam.
+		if fn != nil && fn.Name.Name == "workerRunningBusy" {
+			var declaration bytes.Buffer
+			err := format.Node(&declaration, token.NewFileSet(), fn)
+			if err != nil || filepath.ToSlash(filepath.Clean(path)) != "../chat/workerview.go" || declaration.String() != workerviewBusyDeclaration {
+				bad = append(bad, "WV-12a busy predicate has another body, signature or location")
+			}
+			continue
+		}
+		calls := map[*ast.Ident]bool{}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "workerRunningBusy" {
+					calls[id] = true
+				}
+			}
+			return true
+		})
+		ast.Inspect(decl, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && id.Name == "workerRunningBusy" && (!calls[id] || !workerviewBusyCaller(path, fn)) {
+				bad = append(bad, "WV-12a busy predicate used outside its two activity callers")
+			}
+			return true
+		})
 		// Track Worker projections and aliases within each function. Incoming
 		// WorkerReport.State and WorkerCommand.State are separate authorities.
 		worker := map[string]bool{}
@@ -118,7 +145,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				if id, ok := node.(*ast.Ident); ok && state[id.Name] {
 					found = true
 				}
-				if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "State" && fromWorker(sel.X) {
+				if sel, ok := node.(*ast.SelectorExpr); ok && (sel.Sel.Name == "State" || workerviewBusyCaller(path, fn) && sel.Sel.Name == "SubState") && fromWorker(sel.X) {
 					found = true
 				}
 				return true
@@ -220,6 +247,9 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				}
 			}
 			if filepath.Base(path) != "reply_deadlines.go" && fn != nil {
+				if comparison, ok := n.(*ast.BinaryExpr); ok && workerviewBusyCaller(path, fn) && isPredicate(comparison) && hasState(comparison) {
+					bad = append(bad, "WV-12a activity caller compares worker state directly")
+				}
 				var decision ast.Node
 				switch x := n.(type) {
 				case *ast.IfStmt:
@@ -410,4 +440,28 @@ func TestP6WorkerHoldCountBoundary(t *testing.T) {
 			}
 		})
 	}
+}
+
+// WV-12a's entire declaration is fixed; formatting ignores whitespace, not AST changes.
+const workerviewBusyDeclaration = "func workerRunningBusy(w *Worker) bool {\n\treturn w != nil && w.State == \"running\" && w.SubState != nil && *w.SubState == \"busy\"\n}"
+
+func workerviewBusyCaller(path string, fn *ast.FuncDecl) bool {
+	if fn == nil || fn.Recv == nil || len(fn.Recv.List) != 1 {
+		return false
+	}
+	pointer, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	receiver, ok := pointer.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	switch filepath.ToSlash(filepath.Clean(path)) {
+	case "../chat/workerview.go":
+		return fn.Name.Name == "PutWorkerActivity" && receiver.Name == "Repository"
+	case "../chat/live.go":
+		return fn.Name.Name == "replaceMemberWithPublication" && receiver.Name == "liveHub"
+	}
+	return false
 }
