@@ -29,6 +29,11 @@ func TestQuestionReplyMigration(t *testing.T) {
 			}
 			mustExec(t, db, `INSERT INTO question_batches(message_id,answerer_member_id,state,questions_json,answers_json,created_sequence,closed_sequence,closed_by_member_id,closed_at_us,reply_status,reply_message_id) VALUES(?,?,'answered','[]','[]',3,5,?,1,?,?)`, ids[2], testMemberB, testMemberB, status, reply)
 			before := schemaText(t, db)
+			const rowsJSON = `SELECT json_group_array(json_array(message_id,answerer_member_id,state,questions_json,answers_json,created_sequence,closed_sequence,closed_by_member_id,closed_at_us,reply_status,reply_message_id)) FROM (SELECT * FROM question_batches ORDER BY message_id)`
+			var beforeRows string
+			if err := db.QueryRow(rowsJSON).Scan(&beforeRows); err != nil {
+				t.Fatal(err)
+			}
 			if err := old.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -46,7 +51,7 @@ func TestQuestionReplyMigration(t *testing.T) {
 					t.Fatal("failed migration changed the schema")
 				}
 				assertSingleText(t, db, `SELECT reply_status FROM question_batches WHERE state='answered'`, status)
-				assertSingleInt(t, db, `SELECT count(*) FROM question_batches`, 3)
+				assertSingleText(t, db, rowsJSON, beforeRows)
 				return
 			}
 			if err != nil {
@@ -54,6 +59,7 @@ func TestQuestionReplyMigration(t *testing.T) {
 			}
 			defer current.Close()
 			db = current.DB()
+			assertSingleText(t, db, rowsJSON, beforeRows)
 			assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 50)
 			for _, state := range []string{"open", "withdrawn", "answered"} {
 				assertSingleInt(t, db, `SELECT count(*) FROM question_batches WHERE state='`+state+`'`, 1)
