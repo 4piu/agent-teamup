@@ -8,7 +8,8 @@ p.add_argument('--grep');a=p.parse_args();repo=pathlib.Path(__file__).resolve().
 for key in ['scratch','evidence','node_modules','interface']:setattr(a,key,pathlib.Path(getattr(a,key)).resolve())
 assert not a.scratch.exists(),'scratch must be new'
 assert a.node_modules.is_dir() and a.interface.is_file()
-assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()==subprocess.check_output(['git','rev-parse',a.head],cwd=repo,text=True).strip(),'run from requested head'
+a.head=subprocess.check_output(['git','rev-parse',a.head],cwd=repo,text=True).strip()
+assert subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()==a.head,'run from requested head'
 def resources():return {'load':os.getloadavg()[0],'ram':int(next(x.split()[1] for x in pathlib.Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:')))*1024,'disk':shutil.disk_usage(a.scratch.parent).free}
 def allowed(r):return r['load']<12 and r['ram']>=4e9 and r['disk']>=5e9
 assert allowed(resources()),'resource floor not met'
