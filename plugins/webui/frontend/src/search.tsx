@@ -134,7 +134,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       if (!stale && answered(results)) return;
       void run(false);
     }}>
-      <Input ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"
+      <Input className="ui-input" ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"
         aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? `${statusID}-popup` : undefined}
         onFocus={() => { if (!expanded) expand(); }} onClick={expand}
         onKeyDown={(event) => { if (event.key === "ArrowDown" && expanded) {
@@ -145,8 +145,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     </form>
     {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
       <div className="search-scope" role="group" aria-label="Where to search">
-        <label className="ui-choice"><Input type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
-        <label className="ui-choice"><Input type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
+        <label className="ui-choice"><Input className="ui-choice-mark" type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
+        <label className="ui-choice"><Input className="ui-choice-mark" type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
           This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
       </div>
     <p id={statusID} className="field-note" role="status" aria-live="polite">

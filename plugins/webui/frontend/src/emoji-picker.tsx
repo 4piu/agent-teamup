@@ -86,7 +86,7 @@ export function EmojiPickerBody({searchRef, ...pick}: {searchRef: RefObject<HTML
   const leave = () => setPreview(undefined);
   return <>
     <label className="emoji-search" data-region="search"><Icon name="search" />
-      <Input ref={searchRef} type="search" value={query} autoFocus placeholder="Search emoji" aria-label="Search emoji" onChange={(event) => {
+      <Input className="ui-input" ref={searchRef} type="search" value={query} autoFocus placeholder="Search emoji" aria-label="Search emoji" onChange={(event) => {
         if (!searching && event.target.value.trim() !== "") savedScroll.current = scroller.current?.scrollTop ?? 0;
         setQuery(event.target.value);
       }} onKeyDown={(event) => {

@@ -100,7 +100,7 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
     <h1>Teamup</h1>
     {!receipt && <>
       <label htmlFor="pairing-code">Enter code</label>
-      <Input ref={codeInput} id="pairing-code" className="pairing-code-input" aria-label="Enter code" placeholder="XXXX-XXXX" autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
+      <Input ref={codeInput} id="pairing-code" className="ui-input pairing-code-input" aria-label="Enter code" placeholder="XXXX-XXXX" autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
         aria-invalid={!!codeError || undefined} aria-describedby={codeError ? "pairing-code-help pairing-code-error" : "pairing-code-help"} value={code}
         onChange={event => {setCode(event.target.value);setCodeError("");}} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={() => {composing.current = false;}}
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />
@@ -165,7 +165,7 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
     <h1>Name this device</h1>
     <form className="device-name-form" onSubmit={event => {event.preventDefault();void save();}}>
       <label htmlFor="device-name">Browser name</label>
-      <Input ref={nameInput} id="device-name" aria-label="Browser name" autoFocus autoComplete="off" value={name} onChange={event => {setName(event.target.value);setConfirmed(false);}}
+      <Input className="ui-input" ref={nameInput} id="device-name" aria-label="Browser name" autoFocus autoComplete="off" value={name} onChange={event => {setName(event.target.value);setConfirmed(false);}}
         aria-describedby={error ? "device-name-error" : undefined} disabled={pending || blocked} />
       <Button variant="outline" type="submit" disabled={pending || blocked || !!uncertain || !!store.errors.list || !store.value}>{pending ? "Saving…" : "Save and continue"}</Button>
     </form>

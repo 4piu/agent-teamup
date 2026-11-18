@@ -209,7 +209,7 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
       : runtime.compaction.last_finished_at ? <>Last finished {time(runtime.compaction.last_finished_at)}</> : "Not running"});
   }
   if (runtime?.branch) facts.push({label: "Branch", value: runtime.branch.name, historical: runtime.branch.historical});
-  if (runtime?.cwd) facts.push({label: "Folder", historical: runtime.cwd.historical, value: <TruncatedText text={runtime.cwd.path} middle mono copyLabel="Copy folder path" />});
+  if (runtime?.cwd) facts.push({label: "Folder", historical: runtime.cwd.historical, value: <TruncatedText text={runtime.cwd.path} middle copyLabel="Copy folder path" />});
   if (runtime?.title && runtime.title.text !== null) facts.push({label: "Conversation", value: runtime.title.text, historical: runtime.title.historical});
   if (human) {
     if (member.human_status?.automatic) facts.push({label: "Status", value: "Set automatically"});

@@ -21,7 +21,7 @@ export function AutocompactFields({app, range, value, onChange, placeholder}: {a
         {value.selection === "" && <option value="" disabled>Choose</option>}
         <option value="auto">At {app}'s default</option><option value="limit">At a set limit</option></>}
     </Select></label>
-    <label>Limit (tokens)<Input type="text" inputMode="numeric" disabled={!limited} value={limited ? value.text : ""} aria-invalid={Boolean(problem)} onChange={event => onChange({...value, text: event.target.value})}/></label>
+    <label>Limit (tokens)<Input className="ui-input" type="text" inputMode="numeric" disabled={!limited} value={limited ? value.text : ""} aria-invalid={Boolean(problem)} onChange={event => onChange({...value, text: event.target.value})}/></label>
     <p className="agent-choice-status" role="alert">{problem}</p></>;
 }
 export const adapterName = (adapter: string) => ({ "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode" }[adapter] ?? adapter);

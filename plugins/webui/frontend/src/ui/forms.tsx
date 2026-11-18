@@ -7,15 +7,10 @@ export const Radio=forwardRef<HTMLInputElement,ChoiceProps>(function Radio(props
 export const Checkbox=forwardRef<HTMLInputElement,ChoiceProps>(function Checkbox(props,ref){return <Choice ref={ref} type="checkbox" {...props}/>;});
 export const Switch=forwardRef<HTMLInputElement,ChoiceProps>(function Switch({className="",...props},ref){return <label className={`ui-switch ${className}`.trim()}><input ref={ref} type="checkbox" role="switch" {...props}/><span aria-hidden="true"/><b>{props.label}</b></label>;});
 
-/** The native input keeps its attributes and uses the kit chrome for fields and selection marks. */
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input({className = "", type, ...props}, ref) {
-  const chrome = type === "checkbox" || type === "radio" ? "ui-choice-mark" : type === "file" || type === "hidden" ? "" : "ui-input";
-  return <input ref={ref} type={type} className={`${chrome} ${className}`.trim()} {...props} />;
-});
-
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea({className = "", ...props}, ref) {
-  return <textarea ref={ref} className={`ui-input ui-textarea ${className}`.trim()} {...props} />;
-});
+/** A native input that passes its attributes and ref through to the field. */
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(props, ref) { return <input ref={ref} {...props} />; });
+/** A native textarea that passes its attributes and ref through to the field. */
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(props, ref) { return <textarea ref={ref} {...props} />; });
 
 interface FieldChrome { /** Omit it only when the control is named some other way (`aria-label`, `aria-labelledby`). */ label?: string; /** Show the label to assistive technology only. */ hideLabel?: boolean; help?: ReactNode; error?: ReactNode }
 

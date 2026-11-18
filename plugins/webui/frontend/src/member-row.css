@@ -1,8 +1,8 @@
 /* The Members list row (artboard 1): avatar, name, one status chip, at most one fact line with its time pinned. The ⋯ menu and
    the drag handle show on hover or keyboard focus on a pointer device; on touch the ⋯ is always shown and there is no handle. */
-.person { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-2_5); padding: var(--space-2_5); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+.person { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-2_5); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
 .person-body { min-width: 0; display: grid; gap: var(--space-0_5); }
-.person-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1_5); min-width: 0; }
+.person-head { display: grid; grid-template-columns: minmax(min(7ch, 35%), 1fr) minmax(0, auto) auto; align-items: center; gap: var(--space-1_5); min-width: 0; }
 .person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
 .person-badge { flex: none; }
 .person-presence-dot.ui-badge { padding: 0; border: 0; background: transparent; }
@@ -10,7 +10,7 @@
 @media (hover: hover) {
   /* Pointer: no column is kept for the hidden ⋯. It sits over the badge's place at the row's right edge and shows, with the badge
      hidden (not removed, so nothing moves), on hover or keyboard focus. */
-  .person-head { position: relative; grid-template-columns: minmax(0, 1fr) auto; }
+  .person-head { position: relative; grid-template-columns: minmax(min(7ch, 35%), 1fr) minmax(0, auto); }
   .person-head .member-actions { position: absolute; right: 0; top: 50%; transform: translateY(-50%); min-width: 2rem; }
   .person-head .member-actions .ui-button { opacity: 0; }
   /* The dot keeps the same 2rem hover target as the menu that replaces it. */
@@ -22,7 +22,7 @@
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
 
 /* The fact: only its text shortens; the time stays at the right and is never cut. */
-.person-fact { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; margin: 0; font-size: var(--text-xs); color: var(--muted-foreground); }
+.person-fact { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; margin: 0; font-size: var(--text-sm); color: var(--muted-foreground); }
 .person-fact-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-fact-dot, .person-fact-time { flex: none; white-space: nowrap; }
 .person-fact[data-warn] { color: var(--notice-warning-ink); }

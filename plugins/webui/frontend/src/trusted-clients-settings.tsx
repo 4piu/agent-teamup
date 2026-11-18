@@ -181,7 +181,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
   };
   return <li data-client-id={client.id}><div className="trusted-browser-row">
     <form className="trusted-browser-name-form" onSubmit={event => {event.preventDefault();void saveName();}}>
-      <Input aria-label={`Name for ${client.name}`} title={client.name} value={name} disabled={pending} onChange={event => setName(event.target.value)} />
+      <Input className="ui-input" aria-label={`Name for ${client.name}`} title={client.name} value={name} disabled={pending} onChange={event => setName(event.target.value)} />
       {current && <Badge className="trusted-browser-current">This browser</Badge>}
       {dirty && <><Button variant="outline" type="submit" disabled={pending}>Save</Button><Button variant="outline" type="button" disabled={pending} onClick={cancelName}>Cancel</Button></>}
     </form>

@@ -35,7 +35,8 @@
 .worker-conversation-turn>ol,.worker-conversation-part>ol{display:grid;gap:var(--space-2)}
 .worker-conversation-request{background:var(--muted);border-radius:var(--radius-lg);padding:var(--space-3)}
 .worker-conversation-turn>ol+ol{margin-top:var(--space-3)}
-.worker-conversation-group>ol{padding-left:var(--space-4);display:grid;gap:var(--space-2)}
+.worker-conversation-group { padding: var(--space-2); border-radius: var(--radius-md); background: var(--muted); }
+.worker-conversation-group>ol{padding-left:var(--space-3);display:grid;gap:var(--space-2)}
 .worker-conversation-group>ol[hidden],.worker-conversation-details[hidden]{display:none}
 .worker-conversation-group-button.ui-button{font-size:var(--text-sm);gap:var(--space-2);padding:var(--space-1) 0;min-height:0}
 .worker-conversation-chevron{display:inline-flex;transition:transform var(--duration-fast);width:16px;height:16px}

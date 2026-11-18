@@ -179,14 +179,14 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
       return <fieldset key={question.id} className="question">
         <legend><span className="question-number">{index + 1}.</span> <span className="question-prompt">{question.prompt}</span></legend>
         {question.choices.map((choice, choiceIndex) => <label key={choice.id} className="question-choice ui-choice">
-          <Input type={question.multi_select ? "checkbox" : "radio"} name={`${formID}-q${index}-choice`} id={choiceIndex === 0 ? first : undefined}
+          <Input className="ui-choice-mark" type={question.multi_select ? "checkbox" : "radio"} name={`${formID}-q${index}-choice`} id={choiceIndex === 0 ? first : undefined}
             checked={answer.choice_ids.includes(choice.id)} onChange={(event) => update(choose(draft, question, choice.id, event.target.checked))} />
           <span className="question-label">{choice.label}</span>
           {choice.recommended && <Badge className="question-recommended" tone="accent">Recommended</Badge>}
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
           <Button variant="ghost" type="button" className="question-link question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
-        <Textarea className="question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
+        <Textarea className="ui-input ui-textarea question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
           aria-label={question.choices.length === 0 ? `Answer to question ${index + 1}` : `Your own answer to question ${index + 1}`}
           placeholder={question.choices.length === 0 ? "Answer" : "Your own answer"} onChange={(event) => update(setText(draft, question, event.target.value))} />
       </fieldset>;

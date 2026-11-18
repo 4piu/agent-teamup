@@ -16,7 +16,7 @@ export function ModelPickerView({label, models, value, query, onQuery, onChange,
   const typed = query.trim();
   return <div className="model-picker" role="group" aria-label={label}>
     <span className="model-picker-label" aria-hidden="true">{label}</span>
-    <Input type="search" aria-label={`Search ${label.toLowerCase()}s`} placeholder="Search models" value={query} onChange={(event) => onQuery(event.target.value)} />
+    <Input className="ui-input" type="search" aria-label={`Search ${label.toLowerCase()}s`} placeholder="Search models" value={query} onChange={(event) => onQuery(event.target.value)} />
     <div className="model-picker-list" role="listbox" aria-label={label}>
       {defaultLabel && !typed && <Button variant="ghost" type="button" role="option" aria-selected={value === ""} className="model-picker-row" onClick={() => onChange("")}>{defaultLabel}</Button>}
       {groups.map((group) => <div key={group.provider} role="group" aria-label={group.provider} className="model-picker-group">

@@ -20,16 +20,14 @@
   .config-settings .ui-form-label-text, .config-settings .ui-form-label label { overflow-wrap: anywhere; }
 }
 /* PAGETIDY: entry metadata on the left, human-unit fields on the right. */
-.config-entry .ui-form-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
 .config-entry .ui-form-label label { font-weight: 700; }
 .config-key-hint { display: block; margin-top: var(--space-1); font-size: var(--text-xs); color: var(--muted-foreground); }
 .config-entry-form { flex-wrap: wrap; }
+.config-entry-form:has(> .ui-select) { display: grid; grid-template-columns: minmax(0, 12rem) max-content; }
+.config-entry-form:has(> .ui-select) > :not(input, select) { grid-column: 1 / -1; justify-self: start; }
 .config-entry .config-entry-form > input { flex: 0 1 12rem; max-width: 12rem; width: 100%; }
 .config-entry .config-entry-form > select { width: auto; max-width: 100%; }
 .config-entry-form .config-save-status:empty { display: none; }
-@media (max-width: 640px) {
-  .config-entry .ui-form-row { grid-template-columns: 1fr; }
-}
 
 .config-toolbar > .config-read-error { flex: 1; min-width: 0; }
 

@@ -74,7 +74,7 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
   const content = <dialog ref={ref} className={`ui-dialog${className ? ` ${className}` : ""}`} aria-labelledby={titleID}
     onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
     onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }} {...tabLoop}>
-    <header><div className="ui-dialog-heading"><h2 id={titleID}>{title}</h2>{context !== undefined && <p className="ui-dialog-context">{context}</p>}</div>{headerActions}
+    <header><div className="ui-dialog-heading"><h2 id={titleID} title={title}>{title}</h2>{context !== undefined && <p className="ui-dialog-context">{context}</p>}</div>{headerActions}
       {actions === "close-button" && <IconButton ref={closeRef} icon="close" label="Close" variant="ghost" onClick={onClose} />}{headerFooter !== undefined && <div className="ui-dialog-header-footer">{headerFooter}</div>}</header>
     {children}
     {actions === "footer" && <div className="dialog-actions">

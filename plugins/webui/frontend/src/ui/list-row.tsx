@@ -13,6 +13,8 @@ export interface ListRowProps {
   /** Navigation: the primary target is an `<a href>`. `onActivate` makes it a ghost Button; without either it is static text. */
   href?: string;
   onActivate?: () => void;
+  /** Preserve the end of a filename in the shortened title. */
+  filenameTitle?: boolean;
   /** Beside the title: `# channel`, a Badge. */
   meta?: ReactNode;
   /** The body, clamped to two lines. */
@@ -36,9 +38,9 @@ export interface ListRowProps {
  * stretched over the whole row by `::after`, so a click anywhere activates it; trailing actions are siblings above that area,
  * never nested inside it. Tab reaches the primary target, then each trailing action; the row shows the focus ring.
  */
-export function ListRow({media, title, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
+export function ListRow({media, title, filenameTitle, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
   const label = summary ? `${title}: ${firstLine(summary)}` : undefined;
-  const titleNode = title.length > 40 ? <TruncatedText text={title}/> : title;
+  const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : title;
   const primary = href !== undefined
     ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>
     : onActivate ? <Button variant="ghost" className="ui-list-primary" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>

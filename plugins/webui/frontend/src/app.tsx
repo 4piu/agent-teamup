@@ -856,13 +856,13 @@ export function App({controller, browserAccess}: AppProps) {
         <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { markAddressing(); rememberPriority(next); setPriority(next); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
-          {unavailableRecipients.map((memberID) => <label key={memberID}><Input type="checkbox" disabled={composeLocked} checked onChange={() => { markAddressing(); setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
+          {unavailableRecipients.map((memberID) => <label className="ui-choice" key={memberID}><Input className="ui-choice-mark" type="checkbox" disabled={composeLocked} checked onChange={() => { markAddressing(); setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { markDraft(); setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
         {!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
-        <Textarea id="composer-text" ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
+        <Textarea className="ui-input ui-textarea" id="composer-text" rows={1} ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
           aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
           onSelect={event=>{if (composeLocked) return; const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
           onBlur={()=>setMentionOpen(false)} onChange={(event) => { if (composeLocked) return; const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
@@ -891,6 +891,7 @@ export function App({controller, browserAccess}: AppProps) {
             }
           }}
           aria-describedby="composer-keys" required={files.length === 0} />
+        <p id="composer-keys" className="hint">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
         {room.submission?.state === "sending" && files.length > 0 && <progress aria-label="Upload progress" max={room.submission.progress?.total}
           value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
@@ -904,7 +905,6 @@ export function App({controller, browserAccess}: AppProps) {
         {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}
         <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
         <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} limits={attachmentPolicy.limits} />
-          <p id="composer-keys" className="visually-hidden">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
           {room.submission?.state === "sending"
             ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
             : <IconButton className="send-button" type="submit" icon="send" label="Send message" data-tooltip={sendKey.choice === "enter" ? "Send message (Enter)" : "Send message (Ctrl/⌘+Enter)"} disabled={!canSubmit} />}</div>

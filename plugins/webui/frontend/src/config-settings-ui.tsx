@@ -103,7 +103,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     {entry.unit === "format" ? <p className="config-value">{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
         ? <Switch id={id} aria-label={entry.label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
-        : <Input id={id} aria-label={entry.label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
+        : <Input className="ui-input" id={id} aria-label={entry.label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
       {choices.length > 0 && <Select aria-label={`Unit for ${entry.label}`} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
       {entry.unit === "percent" && <span>%</span>}{entry.unit === "per_second" && <span>per second</span>}
       {entry.never_value !== null && <Switch aria-label="Never" label="Never" checked={never} disabled={saving} onChange={event=>{if (!dirty) setBase({entry,revision:document.revision});setNever(event.target.checked);setFailure(undefined);setSaved(false);}}/>}

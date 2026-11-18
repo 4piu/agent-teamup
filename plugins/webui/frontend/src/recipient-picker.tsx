@@ -117,7 +117,7 @@ export function RecipientPicker(props: Props) {
    const list = target.closest(".recipient-choices");
    if (list) {const at=target.getBoundingClientRect(), box=list.getBoundingClientRect();if(at.top<box.top)list.scrollTop-=box.top-at.top;else if(at.bottom>box.bottom)list.scrollTop+=at.bottom-box.bottom;}
   }}>
-  <Input ref={search} aria-label="Find recipient" placeholder="Find recipient" value={query} onChange={event => setQuery(event.target.value)}
+  <Input className="ui-input" ref={search} aria-label="Find recipient" placeholder="Find recipient" value={query} onChange={event => setQuery(event.target.value)}
    onKeyDown={event => {if(event.key === "Enter") {event.stopPropagation();if(!event.nativeEvent.isComposing)event.preventDefault();}}} />
   <div className="recipient-choices">{choices.everyone && <Button variant="ghost" type="button" data-recipient-id="*" title={choices.everyone} onClick={() => select("*")}>{choices.everyone}</Button>}
    {group("In channel",choices.inChannel)}{group("Not in channel",choices.notInChannel)}

@@ -90,9 +90,9 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
               <span role="meter" className="limit-track" aria-label={`${line.app} ${line.window} limit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
                 <span className="limit-fill" data-gradient style={{width: `${Math.min(100, Math.max(0, line.percent))}%`, "--limit-hue": limitHue(line.percent)} as React.CSSProperties}/>
               </span>
-              <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : shared ? "" : ` as of ${formatTime(line.observedAt)}`}</span>
+              <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : <span className={shared ? "visually-hidden" : undefined}> as of {formatTime(line.observedAt)}</span>}</span>
             </li>)}</ul>
-            {shared && <p className="usage-freshness" title={fullTime(shared)}>as of {formatTime(shared)}</p>}
+            {shared && <p className="usage-freshness" title={fullTime(shared)} aria-hidden="true">as of {formatTime(shared)}</p>}
           </section>;
         })}</div>
     </Popover>}

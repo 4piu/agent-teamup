@@ -65,6 +65,7 @@
   --input: oklch(0.922 0 0);
   /* Semantic colours stay ours: they carry meaning, not brand. */
   --success: #1d6b45;
+  --success-soft: color-mix(in srgb, var(--success) 10%, var(--background));
   --warning: #8b4a10; --warning-soft: #ffead5;
   --error-soft: #fff0f0; --error-border: #efb3b3; --error-ink: #741f1f; --error-solid: #b42318;
   --notice-warning-bg: #fff8e8; --notice-warning-border: #d6a05d; --notice-warning-ink: #8b4a10;

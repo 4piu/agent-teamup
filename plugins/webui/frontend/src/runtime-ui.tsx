@@ -198,7 +198,7 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
     <h4 id={`${addressID}-heading`}>Install a plugin</h4>
     <label htmlFor={addressID}>Package address</label>
     <div className="plugin-source-controls">
-      <Input id={addressID} type="text" placeholder="https://…" value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
+      <Input className="ui-input" id={addressID} type="text" placeholder="https://…" value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
       <Button variant="outline" disabled={disabled || !runtime.packageAddress} onClick={() => void controller.runtime.checkPackageAddress()}>Check</Button>
       <Button variant="outline" disabled={disabled} onClick={() => file.current?.click()}>Choose a file…</Button>
       <Input ref={file} type="file" hidden disabled={disabled} accept=".tar.gz,.tgz,application/gzip" onChange={event => {

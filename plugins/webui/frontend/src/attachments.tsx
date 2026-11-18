@@ -109,7 +109,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
     {!limits && error && <p className="validation-error" role="alert">Couldn't check file limits. <Button variant="ghost" type="button" onClick={retry}>Retry</Button></p>}
     {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
-      const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span>{file.name}<small>{attachmentBytes(file.size)}</small></span></>;
+      const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span className="draft-file-label"><TruncatedText text={file.name} filename /><small>{attachmentBytes(file.size)}</small></span></>;
       return <li key={chipKey(file)} data-error={limits && file.size > limits.max_attachment_bytes}>
       {kind === "image" ? <Button variant="ghost" type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
         : <a className="draft-file" title={file.name} aria-label={`${kind === "text" ? "Preview" : "Download"} ${file.name}`} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
@@ -135,10 +135,10 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
   const url = useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   return <div ref={root} tabIndex={-1} className="attachment-item" data-attachment-id={item.id}>
     <Icon name="attachment" />
-    {item.removed ? <span className="attachment-name" title={item.file_name}>{item.file_name} · removed</span> : <>
+    {item.removed ? <span className="attachment-name" title={item.file_name}><TruncatedText text={item.file_name} filename /> · removed</span> : <>
       <div className="attachment-file"><div className="attachment-file-title">
-      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name}/></Button>
-        : <a className="attachment-name" title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}>{item.file_name}</a>}
+      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
+        : <a className="attachment-name" title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}><TruncatedText text={item.file_name} filename /></a>}
       <small>{attachmentBytes(item.size_bytes)}</small>
       </div>{details}</div>
       <FileDownload url={url} name={item.file_name} />
@@ -166,7 +166,7 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??"deleted channel";
   const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
   return <>
-    <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} onActivate={activate}
+    <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={activate}
       meta={<span className="attachment-details"><span>{sender} · # {channel}</span><Time value={item.created_at}/></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{error}</span> : undefined}
       trailing={<><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>showOpen.run(()=>showMessage(item))}/>
@@ -213,7 +213,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </Select></label></div>
     <label className="attachment-search"><Icon name="search" />
-      <Input type="search" value={q} maxLength={200} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} /></label></div>
+      <Input className="ui-input" type="search" value={q} maxLength={200} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} /></label></div>
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
     {loading && !page && <p className="empty" role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p className="empty">{applied ? `No files match "${applied}".` : "No attachments."}</p>}

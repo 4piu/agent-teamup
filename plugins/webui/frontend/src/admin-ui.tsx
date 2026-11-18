@@ -100,9 +100,9 @@ function CreateChannel({disabled, pending, submit, onCancel}: {disabled: boolean
     // A refusal leaves the typed values and puts the cursor back in Name, under the Alert (UI round 2, C-8).
     else requestAnimationFrame(() => requestAnimationFrame(() => nameField.current?.focus()));
   }}>
-    <label>Name<Input ref={nameField} maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
-    <label>Description<Input maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
-    <label>Instruction<Textarea disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
+    <label>Name<Input className="ui-input" ref={nameField} maxLength={128} disabled={disabled} value={name} onChange={(event) => setName(event.target.value)} /></label>
+    <label>Description<Input className="ui-input" maxLength={4096} disabled={disabled} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+    <label>Instruction<Textarea className="ui-input ui-textarea" disabled={disabled} value={instruction} placeholder="What agents in this channel should follow (optional)" onChange={(event) => setInstruction(event.target.value)} /></label>
     <div className="dialog-actions"><Button variant="outline" type="button" onClick={onCancel}>Cancel</Button>
       <Button variant="default" className="primary" disabled={disabled || pending} type="submit">Create</Button></div>
   </form>;
@@ -220,12 +220,12 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
   const settleFocus = (done: boolean) => { if (done) requestAnimationFrame(() => requestAnimationFrame(() => { if (focusLost()) focusFallback(); })); };
   const authorName = (id: string) => snapshot.members.find((member) => member.id === id)?.display_name ?? id;
   return <form ref={formRef} className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <label>Name<Input disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
-    <label>Description<Input disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
+    <label>Name<Input className="ui-input" disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
+    <label>Description<Input className="ui-input" disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
     {metadataStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current name: ${channel.name}; description: ${channel.description || "none"}.`}
       secondaryAction={{label: "Use theirs", onClick: () => { setName(channel.name); setDescription(channel.description ?? ""); metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; redrawReview(value => value + 1); }}}
       action={{label: "Keep mine", onClick: () => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}} />}
-    <label>Instruction<span className="field-note">Revision {instruction?.revision ?? 0}</span><Textarea aria-label="Instruction" readOnly={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
+    <label>Instruction<span className="field-note">Revision {instruction?.revision ?? 0}</span><Textarea className="ui-input ui-textarea" aria-label="Instruction" readOnly={busy} value={instructionText} placeholder="What agents in this channel should follow" onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
     {instruction && instruction.revision > 0 && <p className="field-note">Last updated by {instruction.author_member_id ? authorName(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></p>}
     {instructionStale && <Alert tone="warning" title={changedElsewhere}
       action={{label:"Reload",onClick:() => void perform(async () => {
@@ -233,8 +233,8 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
         instructionBase.current = {revision:latest.revision,text:latest.text};setInstructionText(latest.text);setInstructionConflict(false);redrawReview(value => value + 1);
       })}} />}
     {!channel.global && <fieldset disabled={busy}><legend>Agents in this channel</legend>
-      {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label">
-        <Input type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> <TruncatedText text={member.display_name} /></label>)}
+      {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label ui-choice">
+        <Input className="ui-choice-mark" type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> <TruncatedText text={member.display_name} /></label>)}
       {cohortStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current agents: ${cohort.map(authorName).join(", ") || "none"}.`}
         secondaryAction={{label: "Use theirs", onClick: () => { setCohortIDs(cohort); cohortBase.current = {revision: channel.revision, ids: cohort}; redrawReview(value => value + 1); }}}
         action={{label: "Keep mine", onClick: () => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}} />}
@@ -321,10 +321,10 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
     }
     onDone();
   }}>
-    <label htmlFor={nameID}>Name</label><Input id={nameID} autoFocus readOnly={busy} value={name} aria-describedby={`${nameID}-count${nameError ? ` ${nameID}-error` : ""}`} aria-invalid={!!nameError} onChange={event => {setName(event.target.value);setNameError(undefined);}} />
+    <label htmlFor={nameID}>Name</label><Input className="ui-input" id={nameID} autoFocus readOnly={busy} value={name} aria-describedby={`${nameID}-count${nameError ? ` ${nameID}-error` : ""}`} aria-invalid={!!nameError} onChange={event => {setName(event.target.value);setNameError(undefined);}} />
     <p id={`${nameID}-count`} className="field-note">{bytes(name)}/128</p>
     {nameError && <p id={`${nameID}-error`} role="alert" className="validation-error">{nameError}</p>}
-    <label htmlFor={descriptionID}>Description</label><Input id={descriptionID} readOnly={busy} value={description} aria-describedby={`${descriptionID}-count`} onChange={event => setDescription(event.target.value)} />
+    <label htmlFor={descriptionID}>Description</label><Input className="ui-input" id={descriptionID} readOnly={busy} value={description} aria-describedby={`${descriptionID}-count`} onChange={event => setDescription(event.target.value)} />
     <p id={`${descriptionID}-count`} className="field-note">{bytes(description)}/4096</p>
     {/* R-10: the member document owns the shared picture choice. */}
     <fieldset className="picture-field" disabled={busy}><legend>Picture</legend>

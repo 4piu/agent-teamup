@@ -71,7 +71,7 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
   };
   return <form className="room-policy-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
     <p className="field-note">Revision {current.revision}</p>
-    <Textarea aria-label="Room instructions" placeholder={current.revision === 0 ? "Not yet set" : "Cleared"} value={text} readOnly={busy} onChange={event => {setText(event.target.value);setSaved(false);}} />
+    <Textarea className="ui-input ui-textarea" aria-label="Room instructions" placeholder={current.revision === 0 ? "Not yet set" : "Cleared"} value={text} readOnly={busy} onChange={event => {setText(event.target.value);setSaved(false);}} />
     {stale && !busy && <section className="room-policy-review" aria-label="Review current room instructions">
       <Attribution value={current} snapshot={snapshot} /><PolicyText value={current} />
       <Alert tone="warning" title={changedElsewhere} detail={<Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>Reload</Button>}/>

@@ -3,9 +3,9 @@
    the theme variables, so both themes follow. Long prompts, labels and
    answers wrap inside their box instead of overflowing it. */
 
-.question-card { margin-top: var(--space-1_5); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-2) var(--space-2_5); display: grid; gap: var(--space-2); min-width: 0; max-width: 46rem; }
-.question-card[data-compact="true"] { padding: var(--space-1) var(--space-1_5); }
-.question-heading, .question-summary { display: flex; align-items: center; gap: var(--space-2); margin: 0; min-width: 0; font-size: var(--text-sm); font-weight: 650; }
+.question-card { margin-top: var(--space-1_5); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3); display: grid; gap: var(--space-2); min-width: 0; max-width: 46rem; }
+.question-card[data-compact="true"] { padding: var(--space-2); }
+.question-heading, .question-summary { display: flex; align-items: center; gap: var(--space-1); margin: 0; min-width: 0; font-size: var(--text-sm); font-weight: 650; }
 .question-summary { width: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: var(--text-sm); font-weight: 650; text-align: left; padding: var(--space-1) var(--space-1); cursor: pointer; border-radius: var(--radius-md); }
 .question-summary:hover, .question-summary:focus-visible { background: var(--accent); }
 .question-summary::after { content: "▸"; margin-left: auto; color: var(--muted-foreground); }
@@ -36,7 +36,7 @@
 .questions-view { display: grid; gap: var(--space-2_5); padding-top: var(--space-2); min-width: 0; align-content: start; }
 .questions-view > .segmented { justify-self: start; margin: 0; }
 .question-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
-.question-row { display: flex; align-items: flex-start; gap: var(--space-1); min-width: 0; border-radius: var(--radius-md); }
+.question-row { border-radius: var(--radius-md); }
 .question-row:hover, .question-row:focus-within { background: var(--accent); }
 .question-row-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2_5); text-align: left; background: none; border: 0; border-radius: var(--radius-md); padding: var(--space-2); color: inherit; font: inherit; cursor: pointer; }
 .question-row-body { display: grid; gap: var(--space-1); min-width: 0; }
@@ -58,8 +58,8 @@
    merged with a channel's unread count. */
 .questions-nav { display: flex; align-items: center; gap: var(--space-2); }
 .questions-nav .question-badge { margin-left: auto; }
-.question-badge-anchor { position: relative; display: inline-flex; }
-.question-badge-anchor .question-badge { position: absolute; top: -.35rem; right: -.45rem; pointer-events: none; }
+.question-badge-anchor { display: inline-flex; align-items: center; gap: var(--space-1); }
+.question-badge-anchor .question-badge { pointer-events: none; }
 
 /* The primary actions here (Submit answers, Retry exact submission) sit in the
    conversation, not a dialog, where .primary has no style of its own. */

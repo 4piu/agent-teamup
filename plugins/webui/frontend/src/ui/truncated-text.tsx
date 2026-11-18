@@ -10,11 +10,14 @@ export function splitMiddle(text: string, tail = 14): {head: string; tail: strin
 /**
  * A shortened value that keeps the whole of it: the whole text stays in the document (CSS clips it), so it is the accessible name
  * and what is copied, and it is the `title`. `copy` adds a Copy action (for a path or an ID). `middle` keeps the end visible (a
- * path, an ID); otherwise the end is cut.
+ * path, an ID). For a filename, the extension stays visible even when a short name needs clipping.
  */
-export function TruncatedText({text, middle, mono, copyLabel, className}: {text: string; middle?: boolean; mono?: boolean; copyLabel?: string; className?: string}) {
+export function TruncatedText({text, middle, filename, mono, copyLabel, className}: {text: string; middle?: boolean; filename?: boolean; mono?: boolean; copyLabel?: string; className?: string}) {
   const [copied, setCopied] = useState<"copied" | "failed">();
-  const parts = middle ? splitMiddle(text) : {head: text, tail: ""};
+  const extensionStart = filename ? text.lastIndexOf(".") : -1;
+  const parts = extensionStart > 0 && extensionStart < text.length - 1
+    ? {head: text.slice(0, extensionStart), tail: text.slice(extensionStart)}
+    : middle || filename ? splitMiddle(text) : {head: text, tail: ""};
   const copy = async () => {
     try { await navigator.clipboard.writeText(text); setCopied("copied"); } catch { setCopied("failed"); }
   };
