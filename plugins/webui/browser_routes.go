@@ -56,7 +56,7 @@ func parseBrowserRouteAllowlist(data []byte) []browserRoute {
 			}
 			if strings.HasPrefix(segment, "{}:") {
 				verb := strings.TrimPrefix(segment, "{}:")
-				if verb != "" && !strings.ContainsAny(verb, "{}:") {
+				if verb != "" && verb != "." && verb != ".." && !strings.ContainsAny(verb, "{}:") {
 					continue
 				}
 				refuse("entry %d %q: invalid action segment %q", i+1, entry, segment)
