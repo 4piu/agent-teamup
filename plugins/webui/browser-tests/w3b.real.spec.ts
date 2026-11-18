@@ -13,8 +13,8 @@ let room:W3Room,serial=0;
 test.beforeAll(async({},info)=>{test.setTimeout(180000);room=new W3Room(`w3b-${info.project.name}-${info.workerIndex}`,plugin);await room.setup(plugin);});
 test.beforeEach(async()=>{await room.resetOffers();});
 test.afterAll(async()=>{if(room)await room.cleanup();});
-const select=(dialog:Locator,label:string)=>dialog.getByRole("combobox",{name:label,exact:true});
-const field=(dialog:Locator,label:string)=>dialog.getByRole("textbox",{name:label,exact:true});
+const select=(dialog:Locator,label:string)=>dialog.getByRole("combobox",{name:label==="Change model"?/^Model: /:/^Auto-compact: /});
+const field=(dialog:Locator,label:string)=>dialog.getByRole("textbox",{name:label==="Change model"?/^Model: /:/^Auto-compact: /});
 const fact=(page:Page,card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
 async function worker(page:Page,adapter=codex,patch:Record<string,unknown>={}) {
  const name=`W3b ${++serial}`,created=await room.create(name,false,adapter);
@@ -35,7 +35,7 @@ async function exactActions(menu:Locator,expected:string[]) {
  for(const label of edits)await expect(menu.getByRole("menuitem",{name:label,exact:true})).toHaveCount(0);
  await page.keyboard.press("Escape");
  const card=await openMemberCard(page,personRow(page,lastMenuFor));
- await expect.poll(async()=>(await card.getByRole("button").allTextContents()).length>=0&&(await Promise.all(edits.map(async label=>await card.getByRole("button",{name:label,exact:true}).count()>0?label:""))).filter(Boolean)).toEqual(expected.filter(x=>edits.includes(x)));
+ await expect.poll(async()=>(await card.getByRole("button").allTextContents()).length>=0&&(await Promise.all(edits.map(async label=>await card.getByRole("button",{name:label==="Change model"?/^Model: /:/^Auto-compact: /}).count()>0?label:""))).filter(Boolean)).toEqual(expected.filter(x=>edits.includes(x)));
  await page.keyboard.press("Escape");await expect(card).toHaveCount(0);
  await personRow(page,lastMenuFor).getByRole("button",{name:`Actions for ${lastMenuFor}`,exact:true}).click();await expect(page.getByRole("menu")).toBeVisible();
 }
@@ -159,7 +159,7 @@ test(`W3b-7 R-45: card auto-compact fact for ${value}`,async({page})=>{
  const card=await room.card(page,name),row=fact(page,card,"Auto-compact");
  if(value===null)await expect(row).toContainText("Not reported"); // WU-4: offered ✎ with no value shows Not reported
  else {
-  await expect(row).toHaveText(`Auto-compact${value==="auto"?"Compacts at the app's default":"Compacts at 200k tokens"}`);
+  await expect(row).toHaveText(`Auto-compact${value==="auto"?"default":"200k tokens"}`);
   await expect(fact(page,card,"Model").locator("xpath=following-sibling::*[1]")).toContainText("Auto-compact");
  }
 });

@@ -259,10 +259,10 @@ test("Remove from room explains, confirms with Cancel focused, and removes", asy
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.path).toBe("/api/v1/members/human_peer:dismiss");
 });
 
-test("the owner makes an agent a coordinator from Edit details", async ({page, request}) => {
+test("the owner makes an agent a coordinator from the member menu", async ({page, request}) => {
   await loadDemo(page);
-  await cardEdit(page, "Codex 01a0b89d", "Edit details");
-  await page.getByRole("dialog", {name: "Edit Codex 01a0b89d"}).getByRole("button", {name: "Make a coordinator", exact: true}).click(); // WU-12
+  await openMenu(page, "Codex 01a0b89d");
+  await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click(); // CP-6
   await page.getByRole("dialog", {name: "Make Codex 01a0b89d a coordinator?"}).getByRole("button", {name: "Make coordinator"}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.body?.profile).toBe("coordinator");
 });

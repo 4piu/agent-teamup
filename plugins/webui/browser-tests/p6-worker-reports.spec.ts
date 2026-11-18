@@ -60,5 +60,5 @@ test("P6 I2 / I7: host.updated makes the last state historical and removes host-
   await page.keyboard.press("Escape");
   // WU-4: while the host is offline the card offers no ✎ for model or auto-compact limit.
   const offlineCard = await openMemberCard(page, row);
-  for (const label of ["Change model", "Change auto-compact limit"]) await expect(offlineCard.getByRole("button", {name:label, exact:true})).toHaveCount(0);
+  for (const label of ["Change model", "Change auto-compact limit"]) await expect(offlineCard.getByRole("button", {name:label === "Change model" ? /^Model: / : /^Auto-compact: /})).toHaveCount(0);
 });

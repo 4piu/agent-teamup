@@ -50,26 +50,26 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     const card = await openMemberCard(page, row(page));
     // WU-2: no presence word or Managed chip for an online managed worker; the chip is the app.
     await expect(card.locator(".member-card-chips")).not.toContainText(/Managed|Online/);
-    await expect(card.getByRole("button", {name: "Edit details", exact: true})).toBeVisible();
-    await expect(card.getByRole("button", {name: "Change model", exact: true})).toBeVisible();
-    await expect(card.getByRole("button", {name: "Change auto-compact limit", exact: true})).toBeVisible();
+    await expect(card.getByRole("button", {name: "Edit details", exact: true})).toHaveCount(0);
+    await expect(card.getByRole("button", {name: /^Model: /})).toBeVisible();
+    await expect(card.getByRole("button", {name: /^Auto-compact: /})).toBeVisible();
     await expect(card.getByRole("button", {name: "History"})).toHaveCount(0);
     const desc = card.getByText(description.slice(0, 40)).first(), lineHeight = await desc.evaluate(el => { const r = document.createRange(); r.setStart(el.firstChild!, 0); r.setEnd(el.firstChild!, 1); return r.getBoundingClientRect().height; }); // the height of one rendered line
     if (phone(page)) {
       expect((await desc.boundingBox())!.height).toBeGreaterThan(lineHeight * 3);
       await expect(desc).not.toHaveAttribute("title", /.+/);
-      for (const label of ["Edit details", "Change model", "Change auto-compact limit"]) { const box = (await card.getByRole("button", {name: label, exact: true}).boundingBox())!; expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); }
+      for (const label of [/^Model: /, /^Auto-compact: /]) { const box = (await card.getByRole("button", {name: label}).boundingBox())!; expect(box.width).toBeGreaterThanOrEqual(44); expect(box.height).toBeGreaterThanOrEqual(44); }
     } else {
       expect((await desc.boundingBox())!.height).toBeLessThanOrEqual(lineHeight * 2 + 4); // the range height is the glyph box, a line box is about a pixel taller; a third line would add a full line
       expect((await desc.boundingBox())!.height).toBeGreaterThan(lineHeight * 1.5); // two lines show
       await expect(desc).toHaveAttribute("title", description);
-      const box = (await card.getByRole("button", {name: "Change model", exact: true}).boundingBox())!; expect(box.width).toBeCloseTo(28, 0);
+      const box = (await card.getByRole("button", {name: /^Model: /}).boundingBox())!; expect(box.height).toBeGreaterThanOrEqual(28);
     }
     // WL1 order: header, badge, description, activity/pending, facts, foot.
     const tops = async (...els: Locator[]) => Promise.all(els.map(async e => (await e.first().boundingBox())!.y));
-    const order = await tops(card.getByRole("button", {name: "Edit details", exact: true}), card.getByText(description.slice(0, 40)), fact(card, "Model").locator("dt"), fact(card, "Auto-compact").locator("dt"), card.getByRole("button", {name: "Open conversation", exact: true}));
+    const order = await tops(card.locator(".member-card-name"), card.getByText(description.slice(0, 40)), fact(card, "Model").locator("dt"), fact(card, "Auto-compact").locator("dt"), card.getByRole("button", {name: "Conversation", exact: true}));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    await expect(card.getByRole("button", {name: "Commands", exact: true})).toBeVisible();
+    await expect(card.locator(".member-card-footer").getByRole("button")).toHaveCount(1);
     await expect(fact(card, "Delivery")).toHaveCount(0); // WU-5: only while paused
     await expect(fact(card, "Limits")).toContainText("not reported by"); // WU-3: no windows
   });
@@ -112,14 +112,11 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     const card = memberCard(page);
     await expect(card).toBeVisible();
     await page.keyboard.press("ArrowDown");
-    await expect(card.getByRole("button", {name: "Edit details", exact: true})).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(card).toBeVisible(); // stays open while focus is within it
-    await expect(card.getByRole("button", {name: "Change model", exact: true})).toBeFocused();
-    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Change auto-compact limit", exact: true})).toBeFocused();
+    await expect(card.getByRole("button", {name: /^Model: /})).toBeFocused();
+    await expect(card).toBeVisible();
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: /^Auto-compact: /})).toBeFocused();
     await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Copy folder path"})).toBeFocused(); // every focusable element in the card is a control (WU-6a)
-    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Open conversation", exact: true})).toBeFocused();
-    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Commands", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab"); await expect(card.getByRole("button", {name: "Conversation", exact: true})).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(card).toHaveCount(0);
     await expect(avatar).not.toBeFocused();
@@ -147,18 +144,18 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     const conversation = await serveConversation(page, () => threeTurns());
     const avatar = row(page).locator(".member-avatar-button");
     let card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Commands", exact: true}).click();
+    await card.getByRole("button", {name: "Conversation", exact: true}).click();
+    await sidePanel(page).getByRole("tab", {name: "Actions", exact: true}).click();
     await expect(memberCard(page)).toHaveCount(0); // WU-7: the card closes first
     const strip = tabs(page);
-    await expect(strip.getByRole("tab", {name: "Commands"})).toHaveAttribute("aria-selected", "true");
-    await expect(strip.getByRole("tab", {name: "Commands"})).toBeFocused();
-    expect(conversation).toHaveLength(0); // the Conversation tab makes no reads while Commands is selected
+    await expect(strip.getByRole("tab", {name: "Actions"})).toHaveAttribute("aria-selected", "true");
+    await expect(strip.getByRole("tab", {name: "Actions"})).toBeFocused();
     await expect.poll(() => commands.reads.some(url => /limit=20/.test(url))).toBe(true);
     await page.keyboard.press("ArrowLeft");
     await expect(strip.getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("tabpanel")).toBeVisible();
     await expect.poll(() => conversation.length).toBeGreaterThan(0);
-    await page.keyboard.press("End"); await expect(strip.getByRole("tab", {name: "Commands"})).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("End"); await expect(strip.getByRole("tab", {name: "Actions"})).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Home"); await expect(strip.getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
     await sidePanel(page).getByRole("button", {name: "Close", exact: true}).click();
     await expect(sidePanel(page)).toHaveCount(0);
@@ -166,7 +163,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await expect(memberCard(page)).toHaveCount(0); // WU-7: the return does not reopen the card
     // The card's Open conversation: Conversation tab; the menu's: same, and Close returns to the trigger.
     card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    await card.getByRole("button", {name: "Conversation", exact: true}).click();
     await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
     await menuTrigger(page).click();
@@ -181,7 +178,8 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     const commands = await commandsFixture(page);
     await serveConversation(page, () => threeTurns());
     const card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Commands", exact: true}).click();
+    await card.getByRole("button", {name: "Conversation", exact: true}).click();
+    await sidePanel(page).getByRole("tab", {name: "Actions", exact: true}).click();
     await expect(sidePanel(page).getByText(/stop/i).first()).toBeVisible();
     const before = commands.reads.length;
     await request.post(`${mock}/test/p6-event`, {data: {event_type: "worker.command", resource_type: "member", resource_id: member, correlation_id: "cmd_00000000000000000000000002"}});
@@ -189,8 +187,8 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await page.unroute(() => true).catch(() => undefined);
     await page.route(url => url.pathname.endsWith(`/api/v1/workers/${member}/commands`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
     await sidePanel(page).getByRole("tab", {name: "Conversation"}).click();
-    await sidePanel(page).getByRole("tab", {name: "Commands"}).click();
-    await expect(sidePanel(page).getByText(/^Couldn't load the commands\./)).toBeVisible();
+    await sidePanel(page).getByRole("tab", {name: "Actions"}).click();
+    await expect(sidePanel(page).getByText(/^Couldn't load the actions\./)).toBeVisible();
     await expect(sidePanel(page).getByRole("button", {name: "Try again", exact: true})).toBeVisible();
   });
 
@@ -198,7 +196,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await load(page);
     await serveConversation(page, () => threeTurns());
     const card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    await card.getByRole("button", {name: "Conversation", exact: true}).click();
     const box = (await sidePanel(page).boundingBox())!;
     if (phone(page)) { expect(box.width).toBeCloseTo(390, 0); expect(box.height).toBeCloseTo(844, 0); } else { expect(box.width).toBeCloseTo(560, 0); expect(box.height).toBeCloseTo(900, 0); expect(box.x + box.width).toBeCloseTo(1280, 0); }
   });
@@ -207,7 +205,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     const fixture = await load(page);
     await serveConversation(page, () => threeTurns());
     const card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    await card.getByRole("button", {name: "Conversation", exact: true}).click();
     fixture.hosts = [];
     await request.post(`${mock}/test/p6-event`, {data: {event_type: "host.updated", resource_type: "host", resource_id: "svc_00000000000000000000000001"}});
     await expect(sidePanel(page).getByText(`${name}'s machine isn't connected.`, {exact: true})).toBeVisible();
@@ -222,8 +220,8 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
     const menu = page.getByRole("menu");
     const labels = (await itemsOf(menu)).map(label => label.replace(/^(Message [^#]*?)( in # .*)?$/, "$1").trim());
     // Busy worker, adapter offers no stop_task or compact: Open | Run: Stop | Room | Remove.
-    expect(labels).toEqual(["Open conversation", `Message ${name}`, "Stop", "Pause room delivery", "Move up", "Move down", "Remove from room"]);
-    for (const gone of ["Change model", "Change auto-compact limit", "Edit details", "Make a coordinator", "Make a worker"]) await expect(menu.getByRole("menuitem", {name: gone, exact: true})).toHaveCount(0);
+    expect(labels).toEqual(["Open conversation", `Message ${name}`, "Stop", "Edit details", "Make a coordinator", "Pause room delivery", ...(phone(page) ? ["Move up", "Move down"] : []), "Remove from room"]);
+    for (const gone of ["Change model", "Change auto-compact limit", "Make a worker"]) await expect(menu.getByRole("menuitem", {name: gone, exact: true})).toHaveCount(0);
     await expect(menu.getByRole("separator")).toHaveCount(3); // Open | Run | Room | Remove
   });
 
@@ -289,40 +287,26 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
 });
 
 test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
-  test("each ✎ opens today's dialog; Make a coordinator confirms over Edit details with the draft intact", async ({page}) => {
+  test("role confirmation opens alone from the menu and preserves failure/cancel focus", async ({page}) => {
     await load(page, {}, p6Worker("running", "idle"));
-    let card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Change model", exact: true}).click();
-    await expect(page.getByRole("dialog", {name: /^Change /})).toBeVisible();
-    await page.keyboard.press("Escape");
-    card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Change auto-compact limit", exact: true}).click();
-    await expect(page.getByRole("dialog", {name: `Change ${name}'s auto-compact limit`})).toBeVisible();
-    await page.keyboard.press("Escape");
-    card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Edit details", exact: true}).click();
-    const edit = page.getByRole("dialog", {name: `Edit ${name}`, exact: true});
-    await expect(edit.getByText("Role: Worker", {exact: true})).toBeVisible();
-    await edit.getByLabel("Name").fill("Draft name");
+    await menuTrigger(page).click();
+    await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
+    const confirm = page.getByRole("dialog", {name: /coordinator/i});
+    await expect(page.getByRole("dialog")).toHaveCount(1);
     const sent: unknown[] = [];
     await page.route(url => url.pathname.endsWith(`/api/v1/members/${member}/profile`), route => { sent.push(route.request().postDataJSON()); return route.fulfill({status: 500, json: {error: {code: "internal_error", message: "That change was refused."}}}); });
-    await edit.getByRole("button", {name: "Make a coordinator", exact: true}).click();
-    const confirm = page.getByRole("dialog", {name: /coordinator/i});
-    await expect(confirm).toBeVisible();
-    await expect(edit.getByLabel("Name")).toHaveValue("Draft name");
     await confirm.getByRole("button", {name: "Make coordinator", exact: true}).click();
-    await expect(confirm.getByRole("alert")).toBeVisible(); // AD-4's Alert, inside the confirmation
+    await expect(confirm.getByRole("alert")).toBeVisible();
     expect(sent[0]).toMatchObject({profile: "coordinator"});
     await confirm.getByRole("button", {name: "Cancel", exact: true}).click();
-    await expect(edit.getByRole("button", {name: "Make a coordinator", exact: true})).toBeFocused();
-    await expect(edit.getByRole("button", {name: "Save", exact: true})).toBeEnabled(); // the draft's own change, not the role
+    await expect(menuTrigger(page)).toBeFocused();
   });
 
   test("a busy worker keeps the ✎ for the model, and a worker with no reported model shows Not reported", async ({page}) => {
     await load(page, {}, {...p6Worker("running", "idle"), model: null, effort: null, autocompact: null});
     const card = await openMemberCard(page, row(page));
     await expect(fact(card, "Model")).toContainText("Not reported");
-    await expect(fact(card, "Model").getByRole("button", {name: "Change model", exact: true})).toBeVisible();
+    await expect(fact(card, "Model").getByRole("button", {name: /^Model: /})).toBeVisible();
   });
 
   test("the role row is absent for a person, and ✎ Edit details is absent on a removed member", async ({page}) => {
@@ -338,7 +322,7 @@ test.describe("B-5 the conversation (WU-13 to WU-18)", () => {
     await load(page);
     const reads = await serveConversation(page, body);
     const card = await openMemberCard(page, row(page));
-    await card.getByRole("button", {name: "Open conversation", exact: true}).click();
+    await card.getByRole("button", {name: "Conversation", exact: true}).click();
     const panel = sidePanel(page);
     await expect(panel.getByText("Reply 4")).toBeVisible();
     return {panel, reads};

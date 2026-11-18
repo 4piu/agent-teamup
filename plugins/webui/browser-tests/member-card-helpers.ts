@@ -22,8 +22,13 @@ export async function closeMemberCard(page: Page) {
   await expect(memberCard(page)).toHaveCount(0);
 }
 
-/** WU-4: a setting is changed where it is shown. Opens the member's card and presses the ✎ with this label (WORKERUI, AT-321). */
+/** CP-2 / CP-6: settings open from their value; member details from the row menu. */
 export async function cardEdit(page: Page, name: string, label: "Change model" | "Change auto-compact limit" | "Edit details") {
-  const card = await openMemberCard(page, personRow(page, name));
-  await card.getByRole("button", {name: label, exact: true}).click();
+  if (label === "Edit details") {
+    await personRow(page, name).getByRole("button", {name: `Actions for ${name}`, exact: true}).click();
+    await page.getByRole("menuitem", {name: label, exact: true}).click();
+  } else {
+    const card = await openMemberCard(page, personRow(page, name));
+    await card.getByRole("button", {name: label === "Change model" ? /^Model: / : /^Auto-compact: /}).click();
+  }
 }

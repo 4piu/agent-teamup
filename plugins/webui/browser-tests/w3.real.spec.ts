@@ -26,8 +26,8 @@ async function reported(page:Page,name:string,patch:Record<string,unknown>={}) {
 }
 async function openedHistory(page:Page,name:string) {
   // WU-6/WU-8: the card's Commands button opens the panel on its Commands tab; the history is that tab's list.
-  const card=await room.card(page,name);await card.getByRole("button",{name:"Commands",exact:true}).click();
-  const panel=page.getByRole("dialog",{name,exact:true});await expect(panel.getByRole("tab",{name:"Commands"})).toHaveAttribute("aria-selected","true");return panel;
+  const card=await room.card(page,name);await card.getByRole("button",{name:"Conversation",exact:true}).click();await page.getByRole("tab",{name:"Actions",exact:true}).click();
+  const panel=page.getByRole("dialog",{name,exact:true});await expect(panel.getByRole("tab",{name:"Actions"})).toHaveAttribute("aria-selected","true");return panel;
 }
 async function resultHint(page:Page,member:string,outcome:string,text:string,result?:unknown) {
   // Observe the real pending read before making the terminal hint: the page
@@ -151,11 +151,11 @@ test("W3-15 R-21: empty History and failed read retain its button",async({page})
  await test.info().attach("W3-15-method.json",{body:JSON.stringify({empty:"fault-injected",error:"fault-injected 500",authority:"6c8d6b2",route:`GET /v1/workers/${created.member_id}/commands?limit=20`}),contentType:"application/json"});
  let fail=false;
  await page.route(url=>url.pathname.endsWith(`/workers/${created.member_id}/commands`)&&url.searchParams.get("limit")==="20",route=>fail?route.fulfill({status:500,json:{error:{code:"internal_error",message:"fixture read failure"}}}):route.fulfill({json:{items:[],has_more:false}}));
- const card=await openedHistory(page,name);await expect(card.getByText("No commands yet.",{exact:true})).toBeVisible();
+ const card=await openedHistory(page,name);await expect(card.getByText("No actions yet.",{exact:true})).toBeVisible();
  // WU-8: leaving Commands discards its pages; selecting it again re-reads. A failed read shows Try again, which re-reads the first page.
- await card.getByRole("tab",{name:"Conversation"}).click();fail=true;await card.getByRole("tab",{name:"Commands"}).click();
- await expect(card.getByText(`Couldn't load the commands. ${failure}`,{exact:true})).toBeVisible();
- fail=false;await card.getByRole("button",{name:"Try again",exact:true}).click();await expect(card.getByText("No commands yet.",{exact:true})).toBeVisible();
+ await card.getByRole("tab",{name:"Conversation"}).click();fail=true;await card.getByRole("tab",{name:"Actions"}).click();
+ await expect(card.getByText(`Couldn't load the actions. ${failure}`,{exact:true})).toBeVisible();
+ fail=false;await card.getByRole("button",{name:"Try again",exact:true}).click();await expect(card.getByText("No actions yet.",{exact:true})).toBeVisible();
 });
 test("W3-16 R-22: partial undo appears in alert and History, internal detail stays hidden",async({page})=>{
  const name="W3 Rollback",created=await reported(page,name);const card=await room.card(page,name);
@@ -166,7 +166,7 @@ test("W3-16 R-22: partial undo appears in alert and History, internal detail sta
  const alert=card.getByRole("alert").filter({hasText:`Clear conversation · Failed: ${text}`});await expect(alert).toContainText(text);
  expect((await alert.innerText()).split("Couldn't undo:")).toHaveLength(2);
  await expect(alert).not.toContainText("diagnostic");await expect(alert).not.toContainText("stop_old");await expect(alert).not.toContainText("app_error");
- await card.getByRole("button",{name:"Commands",exact:true}).click();
+ await card.getByRole("button",{name:"Conversation",exact:true}).click();await page.getByRole("tab",{name:"Actions",exact:true}).click();
  const panel=page.getByRole("dialog",{name,exact:true});
  const item=panel.getByText("Clear conversation · Failed",{exact:true}).locator("..");await expect(item.getByText(text,{exact:true})).toHaveCount(1);
  expect((await item.innerText()).split("Couldn't undo:")).toHaveLength(2);

@@ -113,7 +113,7 @@ try {
   }
   const env = {HOME: '/s/home', TMPDIR: '/s/tmp', XDG_CONFIG_HOME: '/s/config', XDG_CACHE_HOME: '/s/cache', XDG_DATA_HOME: '/s/data', XDG_STATE_HOME: '/s/state', XDG_RUNTIME_DIR: '/s/runtime', PLAYWRIGHT_BROWSERS_PATH: '/ms-playwright', TEAMUP_BROWSER_SHARDS: raw,
     TEAMUP_W6_MANAGER_BIN: '/inputs/teamup', TEAMUP_W6_CORE_BIN: '/inputs/teamup-core', TEAMUP_W6_WEBUI_BIN: '/inputs/teamup-webui', TEAMUP_W3_HOST_BIN: '/inputs/teamup-fu-fixture-service', TEAMUP_W6_SESSION_MANAGER_BUNDLE: '/inputs/session-manager', TEAMUP_W6_PRODUCT_PLUGIN_ROOT: '/w/plugins/webui', TEAMUP_W6_PRODUCT_HEAD: head, TEAMUP_W6_SCRATCH_ROOT: '/s/rooms',
-    PLAINWORDS_CLOCK_BIN: '/inputs/clock-webui', PLAINWORDS_MISSING_BIN: '/inputs/missing-webui', PLAINWORDS_HOST_DRIVER: '/inputs/plainwords-host-test'};
+    WORKERVIEW_HOST_BIN: '/inputs/session-manager/teamup-session-manager', WORKERVIEW_FAKE_CLAUDE: '/inputs/fake-claude', PLAINWORDS_CLOCK_BIN: '/inputs/clock-webui', PLAINWORDS_MISSING_BIN: '/inputs/missing-webui', PLAINWORDS_HOST_DRIVER: '/inputs/plainwords-host-test'};
   if (process.env.TEAMUP_MOCK_PORT !== undefined) env.TEAMUP_MOCK_PORT = process.env.TEAMUP_MOCK_PORT;
   container = `teamup-browser-${randomUUID()}`;
   command = ['run', '--rm', '--init', '--name', container, '--network', 'host', '--cpus', '4', '--memory', process.env.TEAMUP_BROWSER_MEMORY ?? '10g', '--shm-size', '1g', '--user', `${process.getuid()}:${process.getgid()}`,

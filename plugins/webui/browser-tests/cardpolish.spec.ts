@@ -1,0 +1,218 @@
+import {expect, test, type Locator, type Page} from "@playwright/test";
+import {dirname, join, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {writeFileSync} from "node:fs";
+import {openPaired} from "./auth-helpers";
+import {mock, p6Fixture, p6Worker} from "./p6-fixture";
+import {memberCard, openMemberCard, personRow, closeMemberCard} from "./member-card-helpers";
+import {WorkerviewRoom} from "./workerview-fixture";
+
+// AT-323 frozen CARDPOLISH: B-1..B-5. Geometry/style use controlled wire data;
+// B-2 uses the shared real-room/real-host harness and the model-free Claude app.
+const workerID = "mem_worker1", workerName = "Worker " + "abcdefghij".repeat(5) + "xyz"; // 60 characters
+const humanName = "A person whose full name is deliberately long enough to wrap across several lines";
+const phone = (page: Page) => page.viewportSize()!.width < 640;
+const fact = (card: Locator, label: string) => card.locator(".fact").filter({has: card.page().locator("dt", {hasText: new RegExp(`^${label}$`)})});
+const limit = (used = 42) => ({bucket_id: "claude", bucket_label: null, slot: "five_hour", kind: "five_hour", window_minutes: 300, used_percent: used, resets_at: new Date(Date.now() + 3600000).toISOString(), observed_at: new Date().toISOString(), source: "test", historical: false});
+async function load(page: Page, sub = "idle", usage = false) {
+  const fixture = await p6Fixture(page);
+  await fixture.member({display_name: workerName, control_mode: "managed", profile: "worker", description: "CARDPOLISH current description", worker: {...p6Worker("running", sub), limits: usage ? [limit()] : []}});
+  const snapshot = await (await page.request.get(`${mock}/test/snapshot`)).json();
+  for (const list of [snapshot.members, snapshot.live.members]) Object.assign(list.find((m: any) => m.id === "human_peer"), {display_name: humanName});
+  await page.request.post(`${mock}/test/snapshot`, {data: snapshot});
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click();
+  return fixture;
+}
+const gauge = (page: Page, n = 42) => page.getByRole("button", {name: `Usage: ${n}% highest`, exact: true});
+const usage = (page: Page) => page.getByRole("heading", {name: "Usage", level: 3, exact: true}).locator("..");
+
+for (const sub of ["idle", "busy"]) test(`CARDPOLISH B-1 ${sub}: header alignment, ellipsis, value geometry and keyboard`, async ({page}) => {
+  await load(page, sub);
+  const row = personRow(page, workerName), card = await openMemberCard(page, row);
+  const name = card.locator(".member-card-name"), identity = card.locator(".member-card-identity");
+  const avatar = card.locator(".avatar").first(), badge = card.locator(".badge").first();
+  await expect(name).toHaveAttribute("title", workerName);
+  const geometry = await name.evaluate(el => {const s = getComputedStyle(el); return {overflow: el.scrollWidth > el.clientWidth, lines: el.getBoundingClientRect().height / parseFloat(s.lineHeight), ellipsis: s.textOverflow, nowrap: s.whiteSpace};});
+  expect(geometry.overflow).toBe(true); expect(geometry.ellipsis).toBe("ellipsis"); expect(geometry.nowrap).toBe("nowrap");
+  const a = (await avatar.boundingBox())!, i = (await identity.boundingBox())!, b = (await badge.boundingBox())!, n = (await name.boundingBox())!;
+  expect(a.width).toBeCloseTo(40, 0); expect(a.height).toBeCloseTo(40, 0);
+  if (i.height <= a.height) expect(Math.abs(i.y + i.height / 2 - a.y - a.height / 2)).toBeLessThanOrEqual(1);
+  else expect(Math.abs(i.y - a.y)).toBeLessThanOrEqual(1);
+  expect(Math.abs(b.x - n.x)).toBeLessThanOrEqual(1);
+  expect(await identity.locator(".badge").count()).toBeGreaterThan(0);
+  const header = (await card.locator(".member-card-head").boundingBox())!;
+  expect((await card.getByText("CARDPOLISH current description", {exact: true}).boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
+  await expect(card.locator('[data-icon="edit"], .member-fact-edit')).toHaveCount(0);
+  for (const [label, tooltip] of [["Model", "Change model"], ["Auto-compact", "Change auto-compact limit"]]) {
+    const value = fact(card, label).getByRole("button", {name: new RegExp(`^${label}: `)});
+    await expect(value).toHaveAttribute("aria-haspopup", "dialog");
+    await expect(value).toHaveAttribute("data-tooltip", tooltip);
+    const v = (await value.boundingBox())!, term = (await fact(card, label).locator("dt").boundingBox())!;
+    expect(v.y).toBeLessThan(term.y + term.height); expect(v.y + v.height).toBeGreaterThan(term.y);
+    expect(v.height).toBeGreaterThanOrEqual(phone(page) ? 44 : 28);
+    if (phone(page)) expect(v.width).toBeGreaterThanOrEqual(44);
+  }
+  if (!phone(page)) {
+    await closeMemberCard(page); await row.locator(".member-avatar-button").focus(); await page.keyboard.press("ArrowDown");
+    await expect(memberCard(page).getByRole("button", {name: /^Model: /})).toBeFocused();
+  }
+});
+test("CARDPOLISH B-1 person: full long name wraps", async ({page}) => {
+  await load(page); const card = await openMemberCard(page, personRow(page, humanName)), name = card.locator(".member-card-name");
+  await expect(name).toHaveText(humanName);
+  const metrics = await name.evaluate(el => {const range = document.createRange(); range.selectNodeContents(el); return {lines: [...range.getClientRects()].map(r => r.y), clipped: el.scrollWidth > el.clientWidth, ellipsis: getComputedStyle(el).textOverflow};});
+  expect(new Set(metrics.lines).size).toBeGreaterThan(1); expect(metrics.clipped).toBe(false); expect(metrics.ellipsis).not.toBe("ellipsis");
+});
+
+test.describe("CARDPOLISH B-2 real room", () => {
+  let room: WorkerviewRoom;
+  test.setTimeout(120000);
+  test.beforeEach(async ({}, info) => {
+    const plugin = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    room = new WorkerviewRoom(`cp-${info.project.name}-${info.testId.replace(/\W/g, "").slice(-10)}`, plugin);
+    await room.setup(plugin);
+  });
+  test.afterEach(async ({}, info) => {
+    if (room) {writeFileSync(join(room.evidence, "cardpolish.json"), JSON.stringify({title: info.title, status: info.status, errors: info.errors}, null, 2)); await room.cleanup();}
+  });
+  test("value dialogs, standalone role confirmation, real profile PUT and device menu", async ({page}) => {
+    const w = await room.create("CARDPOLISH real worker"); await room.load(page);
+    const row = personRow(page, w.name), trigger = row.getByRole("button", {name: `Actions for ${w.name}`, exact: true});
+    for (const state of ["idle", "busy"]) {
+      if (state === "busy") {await room.say(w); await room.waitState(w.member, "running", "busy");}
+      for (const [prefix, title] of [[/^Model: /, `Change ${w.name}'s model`], [/^Auto-compact: /, `Change ${w.name}'s auto-compact limit`]] as const) {
+        const card = await openMemberCard(page, row); await card.getByRole("button", {name: prefix}).click();
+        await expect(page.getByRole("dialog", {name: title, exact: true})).toBeVisible(); await page.keyboard.press("Escape");
+      }
+    }
+    room.release(w, "edit"); room.release(w, "finish"); await room.waitState(w.member, "running", "idle");
+    // The person-edit arm of B-2 awaits Alice's actor ruling (see CARDPOLISH-CASES.md).
+    const openMenu = async () => {
+      if (phone(page)) {
+        const box = (await row.boundingBox())!, client = await page.context().newCDPSession(page), at = {x: box.x + box.width / 2, y: box.y + box.height / 2};
+        await client.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [at]}); await page.waitForTimeout(650);
+        await client.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); await client.detach();
+      } else await row.click({button: "right"});
+      await expect(page.getByRole("menu")).toBeVisible();
+      for (const move of ["Move up", "Move down"]) await expect(page.getByRole("menuitem", {name: move, exact: true})).toHaveCount(phone(page) ? 1 : 0);
+    };
+    await openMenu(); await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
+    const confirm = page.getByRole("dialog", {name: `Make ${w.name} a coordinator?`, exact: true});
+    await expect(confirm).toBeVisible(); await expect(page.getByRole("dialog")).toHaveCount(1);
+    await expect(page.getByRole("dialog", {name: `Edit ${w.name}`, exact: true})).toHaveCount(0);
+    await confirm.getByRole("button", {name: "Cancel", exact: true}).click(); await expect(trigger).toBeFocused();
+    await openMenu(); await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
+    const sent = page.waitForRequest(r => r.method() === "PUT" && new URL(r.url()).pathname.endsWith(`/members/${w.member}/profile`));
+    await confirm.getByRole("button", {name: "Make coordinator", exact: true}).click(); expect((await sent).postDataJSON()).toMatchObject({profile: "coordinator"});
+    await expect(confirm).toHaveCount(0); expect((await room.member(w.member)).profile).toBe("coordinator");
+    await openMenu(); await expect(page.getByRole("menuitem", {name: "Make a worker", exact: true})).toBeVisible();
+  });
+});
+
+test("CARDPOLISH B-3 one foot and Conversation / Actions tabs, empty and failed actions", async ({page}) => {
+  const fixture = await load(page); const panel = page.getByRole("dialog", {name: workerName, exact: true});
+  const card = await openMemberCard(page, personRow(page, workerName));
+  await expect(card.locator(".member-card-footer").getByRole("button")).toHaveText(["Conversation"]);
+  await card.getByRole("button", {name: "Conversation", exact: true}).click();
+  await expect(panel.getByRole("tab")).toHaveText(["Conversation", "Actions"]);
+  await expect(panel.getByRole("tab", {name: "Conversation", exact: true})).toHaveAttribute("aria-selected", "true");
+  await panel.getByRole("tab", {name: "Actions", exact: true}).click(); await expect(panel.getByText("No actions yet.", {exact: true})).toBeVisible();
+  await page.keyboard.press("Escape"); fixture.hosts = [];
+  await page.request.post(`${mock}/test/p6-event`, {data: {event_type: "host.updated", resource_type: "host", resource_id: "svc_00000000000000000000000001"}});
+  await expect(personRow(page, workerName)).toContainText("Host offline");
+  const offline = await openMemberCard(page, personRow(page, workerName));
+  await expect(offline.locator(".member-card-footer").getByRole("button")).toHaveText(["Actions"]);
+  await offline.getByRole("button", {name: "Actions", exact: true}).click();
+  await expect(panel.getByRole("tab")).toHaveText(["Actions"]); await expect(panel.getByRole("tab")).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
+});
+
+test("CARDPOLISH B-3 failed actions keep Try again", async ({page}) => {
+  await load(page);
+  await page.route(url => url.pathname.endsWith(`/workers/${workerID}/commands`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
+  const card = await openMemberCard(page, personRow(page, workerName)); await card.getByRole("button", {name: "Conversation", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: workerName, exact: true}); await panel.getByRole("tab", {name: "Actions", exact: true}).click();
+  await expect(panel.getByText("Couldn't load the actions. The host did not answer.", {exact: true})).toBeVisible(); await expect(panel.getByRole("button", {name: "Try again", exact: true})).toBeVisible();
+});
+
+test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows", async ({page}) => {
+  const fixture = await load(page, "idle", true), button = gauge(page);
+  await expect(button).toBeVisible(); await expect(page.locator("#roster-panel .usage-block")).toHaveCount(0);
+  if (!phone(page)) {
+    await button.hover(); await expect(usage(page)).toBeVisible();
+    const pop = (await usage(page).boundingBox())!; await page.mouse.move(pop.x + pop.width / 2, pop.y + pop.height / 2);
+    await page.waitForTimeout(250); await expect(usage(page)).toBeVisible();
+    await page.evaluate(() => {const heading = [...document.querySelectorAll("h3")].find(el => el.textContent === "Usage")!; const root = heading.parentElement!;
+      (window as any).__cpLeave = 0; root.addEventListener("pointerleave", () => {(window as any).__cpLeave = performance.now();}, {once: true});
+      (window as any).__cpGone = new Promise<number>(resolve => {const obs = new MutationObserver(() => {if (!root.isConnected) {obs.disconnect(); resolve(performance.now() - (window as any).__cpLeave);}}); obs.observe(document.body, {childList: true, subtree: true});});
+    });
+    await page.mouse.move(1, 1); await expect(usage(page)).toHaveCount(0);
+    const elapsed = await page.evaluate(() => (window as any).__cpGone); expect(elapsed).toBeGreaterThanOrEqual(100); expect(elapsed).toBeLessThanOrEqual(300);
+  }
+  await button.click(); await expect(usage(page)).toBeVisible(); await expect(page.getByRole("heading", {name: "Usage", level: 3, exact: true})).toBeFocused();
+  if (!phone(page)) {await page.mouse.move(1, 1); await page.waitForTimeout(350); await expect(usage(page)).toBeVisible();}
+  const box = (await usage(page).boundingBox())!; expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width); expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  const meter = usage(page).getByRole("meter", {name: "Claude 5-hour limit", exact: true}); await expect(meter).toHaveAttribute("aria-valuenow", "42");
+  await meter.evaluate(el => {(window as any).__cpMeter = el;});
+  await fixture.member({worker: {...p6Worker("running", "idle"), limits: [limit(67)]}});
+  await expect(gauge(page, 67)).toBeVisible(); await expect(meter).toHaveAttribute("aria-valuenow", "67"); expect(await meter.evaluate(el => el === (window as any).__cpMeter)).toBe(true);
+  if (phone(page)) {await gauge(page, 67).tap(); await expect(usage(page)).toHaveCount(0); await gauge(page, 67).tap();}
+  await page.keyboard.press("Escape"); await expect(usage(page)).toHaveCount(0); await expect(gauge(page, 67)).toBeFocused();
+});
+
+// Observe the first rendering opportunity after insertion, before Playwright's actionability wait settles motion.
+async function watchOpening(page: Page, selector: string) {
+  await page.evaluate(selector => {
+    (window as any).__cpFirst = null;
+    const sample = () => {const root = document.querySelector(selector); if (!root) return;
+      requestAnimationFrame(() => {if ((window as any).__cpFirst) return; const all = [root];
+        const durations = all.flatMap(el => {const s = getComputedStyle(el); return [...s.animationDuration.split(","), ...s.transitionDuration.split(",")].map(v => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000));});
+        const s = getComputedStyle(root); (window as any).__cpFirst = {text: root.textContent, duration: Math.max(...durations), fast: s.getPropertyValue("--duration-fast"), normal: s.getPropertyValue("--duration-normal")}; observer.disconnect();});
+    }; const observer = new MutationObserver(sample); observer.observe(document.body, {childList: true, subtree: true}); sample();
+  }, selector);
+}
+const ms = (v: string) => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000);
+async function opening(page: Page, root: Locator, text: string, reduced: boolean, token: "fast" | "normal" = "fast") {
+  await expect.poll(() => page.evaluate(() => (window as any).__cpFirst)).not.toBeNull();
+  const first = await page.evaluate(() => (window as any).__cpFirst); expect(first.text).toContain(text);
+  if (reduced) expect(first.duration).toBeLessThanOrEqual(1); else expect(first.duration).toBeCloseTo(ms(first[token]), 0);
+  await expect(root).toBeVisible();
+}
+async function closesInstantly(page: Page, root: Locator) {
+  await page.keyboard.press("Escape");
+  // Closing may unmount synchronously. If retained, there can be no timed exit.
+  if (await root.count()) expect(await root.evaluate(el => el.getAnimations({subtree: true}).filter(a => a.playState === "running").length)).toBe(0);
+  await expect(root).toHaveCount(0);
+}
+for (const reduced of [false, true]) test(`CARDPOLISH B-5 motion and first-frame text reduced=${reduced}`, async ({page}) => {
+  await page.emulateMedia({reducedMotion: reduced ? "reduce" : "no-preference"}); await load(page, "idle", true);
+  await watchOpening(page, ".member-card, .member-sheet"); const card = await openMemberCard(page, personRow(page, workerName));
+  await opening(page, card, workerName, reduced); await closesInstantly(page, card);
+  await watchOpening(page, '[role="menu"]'); await personRow(page, workerName).getByRole("button", {name: `Actions for ${workerName}`, exact: true}).click();
+  await opening(page, page.getByRole("menu"), "Edit details", reduced); await closesInstantly(page, page.getByRole("menu"));
+  await watchOpening(page, '.ui-popover:has(h3)'); await gauge(page).click(); await opening(page, usage(page), "Claude", reduced); await closesInstantly(page, usage(page));
+  await page.route(url => url.pathname.endsWith(`/workers/${workerID}/conversation`), route => route.fulfill({json: {conversation: "cp", older: null, newer: "cp:end", replaced: false, items: [
+    {id: "p1", kind: "prompt", at: null, text: "Current request", text_bytes: 15},
+    ...[1, 2].map(n => ({id: `t${n}`, kind: "tool", at: null, tool: {name: "Bash", summary: `step ${n}`, status: "done", input: "in", output: "out", input_bytes: 2, output_bytes: 3}})),
+    {id: "r1", kind: "reply", at: null, text: "Current reply", text_bytes: 13}]}}));
+  await openMemberCard(page, personRow(page, workerName)); await watchOpening(page, '.worker-conversation-panel');
+  await memberCard(page).getByRole("button", {name: "Conversation", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: workerName, exact: true}); await opening(page, panel, workerName, reduced, "normal");
+  await expect(panel.getByText("Current reply", {exact: true})).toBeVisible();
+  const group = panel.getByRole("button", {name: "Used 2 tools", exact: true}), before = (await group.boundingBox())!.y;
+  await group.evaluate(el => {
+    const root = el.parentElement!; (window as any).__cpGroupStyles = [];
+    const sample = () => {for (const node of root.querySelectorAll("*")) {const s = getComputedStyle(node); (window as any).__cpGroupStyles.push({property: s.transitionProperty, duration: s.transitionDuration});}};
+    root.addEventListener("click", () => requestAnimationFrame(sample), {once: true});
+  });
+  await group.click(); await expect(group).toHaveAttribute("aria-expanded", "true");
+  await expect(panel.getByRole("button", {name: "Details", exact: true})).toHaveCount(2);
+  const styles = await page.evaluate(() => (window as any).__cpGroupStyles as Array<{property: string; duration: string}>);
+  if (reduced) for (const style of styles) for (const d of style.duration.split(",")) expect(ms(d)).toBeLessThanOrEqual(1);
+  else {expect(styles.some(s => /height|all/.test(s.property) && s.duration.split(",").some(d => ms(d) > 1))).toBe(true); expect(styles.some(s => /opacity|all/.test(s.property) && s.duration.split(",").some(d => ms(d) > 1))).toBe(true);}
+  await page.waitForTimeout(300); expect(Math.abs((await group.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
+  await group.click(); await expect(group).toHaveAttribute("aria-expanded", "false");
+  await closesInstantly(page, panel);
+});

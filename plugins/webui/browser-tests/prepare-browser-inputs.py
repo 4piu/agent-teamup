@@ -6,7 +6,7 @@ env={k:v for k,v in os.environ.items() if not k.startswith('TEAMUP_')};env.updat
 (I/'session-manager').mkdir(exist_ok=True)
 (I/'assets-missing.go').write_text('package webui\nimport "embed"\nvar assets embed.FS\n')
 (I/'assetless-overlay.json').write_text(json.dumps({'Replace':{str(P/'assets.go'):str(I/'assets-missing.go')}}))
-builds=[(W,'teamup','./cmd/teamup',[]),(W,'teamup-core','./cmd/teamup-core',[]),(P,'teamup-webui','./cmd/teamup-webui',[]),(W,'teamup-fu-fixture-service','./acceptance/followup/fixture-service',['-tags=acceptance']),(W/'plugins/session-manager','session-manager/teamup-session-manager','./cmd/teamup-session-manager',[]),(P,'clock-webui','./browser-tests/plainwords-clock',[]),(P,'missing-webui','./cmd/teamup-webui',['-overlay',str(I/'assetless-overlay.json')])]
+builds=[(W,'fake-claude','./acceptance/followup/fake-claude',['-tags=acceptance']),(W,'teamup','./cmd/teamup',[]),(W,'teamup-core','./cmd/teamup-core',[]),(P,'teamup-webui','./cmd/teamup-webui',[]),(W,'teamup-fu-fixture-service','./acceptance/followup/fixture-service',['-tags=acceptance']),(W/'plugins/session-manager','session-manager/teamup-session-manager','./cmd/teamup-session-manager',[]),(P,'clock-webui','./browser-tests/plainwords-clock',[]),(P,'missing-webui','./cmd/teamup-webui',['-overlay',str(I/'assetless-overlay.json')])]
 with (O/'build.log').open('w') as log:
  for cwd,target,source,flags in builds:
   cmd=['go','build','-p=2',*flags,'-o',str(I/target),source];log.write(repr(cmd)+'\n');log.flush();subprocess.run(cmd,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)

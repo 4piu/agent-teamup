@@ -67,7 +67,7 @@ test("A-1 real room session ended outside launcher repairs send and card once",a
   const text=`PLAINWORDS one admission ${test.info().project.name}`;
   expect((await send(page,text)).status()).toBe(201);await expect(page.getByText(text,{exact:true})).toHaveCount(1);
   const cardRead=page.waitForResponse(r=>r.request().method()==="GET"&&new URL(r.url()).pathname.endsWith(`/workers/${worker.member_id}/commands`));
-  const view=await card(page,name);await view.getByRole("button",{name:"Commands",exact:true}).click();expect((await cardRead).status()).toBe(200);const panel=page.getByRole("dialog",{name,exact:true});await expect(panel.getByRole("tab",{name:"Commands"})).toHaveAttribute("aria-selected","true");await expect(panel).not.toContainText(serverText);await panel.getByRole("button",{name:"Close",exact:true}).click();await expect(panel).toHaveCount(0);await noDenied(page);
+  const view=await card(page,name);await view.getByRole("button",{name:"Conversation",exact:true}).click();await page.getByRole("tab",{name:"Actions",exact:true}).click();expect((await cardRead).status()).toBe(200);const panel=page.getByRole("dialog",{name,exact:true});await expect(panel.getByRole("tab",{name:"Actions"})).toHaveAttribute("aria-selected","true");await expect(panel).not.toContainText(serverText);await panel.getByRole("button",{name:"Close",exact:true}).click();await expect(panel).toHaveCount(0);await noDenied(page);
   expect(endWrite).toBe(false);expect(endRead).toBe(false);
   const writes=records.filter((r:any)=>r.path==="/v1/messages"&&r.method==="POST") as any[];
   expect(writes.map(r=>r.status)).toEqual([401,201]);expect(writes[0].body).toBe(writes[1].body);expect(writes[0].key).toBe(writes[1].key);
@@ -144,7 +144,7 @@ test("A-5 host-owned undo sentence appears once in card and History",async({page
   writeFileSync(join(w.evidence,"host-driver.log"),native);const result=JSON.parse(readFileSync(file,"utf8"));const text=result.text;
   expect(text).toContain("Couldn't undo: restarting the previous conversation (Claude Code returned an error).");
   const alert=view.getByRole("alert").filter({hasText:text});await expect(alert).toBeVisible();expect((await alert.innerText()).split("Couldn't undo:")).toHaveLength(2);
-  await view.getByRole("button",{name:"Commands",exact:true}).click();const panel=page.getByRole("dialog",{name,exact:true});const history=panel.getByText("Clear conversation · Failed",{exact:true}).locator("..");
+  await view.getByRole("button",{name:"Conversation",exact:true}).click();await page.getByRole("tab",{name:"Actions",exact:true}).click();const panel=page.getByRole("dialog",{name,exact:true});const history=panel.getByText("Clear conversation · Failed",{exact:true}).locator("..");
   await expect(history.getByText(text,{exact:true})).toHaveCount(1);expect((await history.innerText()).split("Couldn't undo:")).toHaveLength(2);
   await expect(panel).not.toContainText("restore_old");await expect(panel).not.toContainText("app_error");await expect(panel).not.toContainText("native restore refusal secret");
   records.push({method:"committed real host actor + refusing adapter, real room host result route, committed shipping assets",command:command.command_id,text});

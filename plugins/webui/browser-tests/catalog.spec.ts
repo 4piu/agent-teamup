@@ -190,15 +190,15 @@ export const surfaces: Surface[] = [
     const items = [item("p1", "prompt", {text: "Please run the package tests and fix what fails."}), item("r1", "reply", {at: null, text: "Running the tests now."}), tool(1), tool(2), tool(3, "failed"), tool(4), tool(5), tool(6), item("r2", "reply", {at: null, text: "One package failed; fixed."}), item("p2", "prompt", {text: "Thanks. Now the linter."}), tool(7), tool(8)];
     await page.route(url => url.pathname.endsWith("/conversation"), route => route.fulfill({json: {conversation: "c1", older: null, newer: "c1:end", replaced: false, items}}));
     await seedDemoWorker(page, "mem_worker1", "idle");
-    await card(page, worker); const row = page.locator(".member-card, .member-sheet"); await row.getByRole("button", {name: "Open conversation", exact: true}).click();
+    await card(page, worker); const row = page.locator(".member-card, .member-sheet"); await row.getByRole("button", {name: "Conversation", exact: true}).click();
     const panel = page.getByRole("dialog", {name: worker, exact: true}); await expect(panel.getByText("Asked", {exact: false}).first()).toBeVisible();
     await panel.getByRole("button", {name: /^Used 2 tools/}).click(); await page.waitForTimeout(300);
   }},
   {id: "worker-panel-commands", scope: '[role="dialog"]', open: async (page) => {
     const command = (n: number, kind: string, state: string) => ({command_id: `cmd_${String(n).padStart(26, "0")}`, member_id: "mem_worker1", kind, args: {}, sender: {kind: "operator", member_id: null}, state, result_text: null, created_at: "2026-11-18T05:00:00Z", finished_at: state === "pending" ? null : "2026-11-18T05:00:02Z"});
     await page.route(url => url.pathname.endsWith("/workers/mem_worker1/commands"), route => route.fulfill({json: {items: [command(3, "compact", "done"), command(2, "stop", "done"), command(1, "start", "done")], has_more: false}}));
-    await card(page, worker); const row = page.locator(".member-card, .member-sheet"); await row.getByRole("button", {name: "Commands", exact: true}).click();
-    const panel = page.getByRole("dialog", {name: worker, exact: true}); await expect(panel.getByRole("tab", {name: "Commands"})).toHaveAttribute("aria-selected", "true"); await page.waitForTimeout(300);
+    await card(page, worker); const row = page.locator(".member-card, .member-sheet"); await row.getByRole("button",{name:"Conversation",exact:true}).click();await page.getByRole("tab",{name:"Actions",exact:true}).click();
+    const panel = page.getByRole("dialog", {name: worker, exact: true}); await expect(panel.getByRole("tab", {name: "Actions"})).toHaveAttribute("aria-selected", "true"); await page.waitForTimeout(300);
   }},
   {id: "human-status-popover", scope: ".status-popover", open: async (page) => { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); await page.getByRole("button", {name: "Your status", exact: true}).click(); await expect(page.locator(".status-popover")).toBeVisible(); await page.waitForTimeout(300); }},
   {id: "dialog-remove-worker", scope: actionDialogScope, open: workerDialog("Remove from room")},
