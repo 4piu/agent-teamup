@@ -49,7 +49,19 @@ test("B-2 5000 items page on scroll, evict from far end and consume 600 new item
   const w=await room.create("WORKERVIEW long worker");await room.say(w);await room.waitState(w.member,"running","busy");
   room.seed(w,1,5000);await room.load(page);const view=await room.open(page,w);
   const visibleItems=()=>view.getByText(/^WORKERVIEW item \d{5}/);
+  // All seeded items are plain prompts. Observe committed DOM mutations as
+  // well as settled windows so a transient extra page cannot exceed 600.
+  await view.evaluate(root=>{
+    const sample=()=>{
+      const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let count=0;
+      while(walker.nextNode())if(/^WORKERVIEW item \d{5}/.test(walker.currentNode.textContent??""))count++;
+      (root as any).__wvMaximum=Math.max((root as any).__wvMaximum??0,count);
+    };
+    new MutationObserver(sample).observe(root,{childList:true,subtree:true,characterData:true});sample();
+  });
   const contiguous=async()=>{
+    await expect.poll(()=>visibleItems().count()).toBeLessThanOrEqual(500);
+    expect(await view.evaluate(root=>(root as any).__wvMaximum)).toBeLessThanOrEqual(600);
     const numbers=(await visibleItems().allTextContents()).map(t=>Number(t.match(/WORKERVIEW item (\d{5})/)![1]));
     expect(numbers.length).toBeGreaterThan(0);expect(numbers.length).toBeLessThanOrEqual(500);
     expect(numbers).toEqual(Array.from({length:numbers.at(-1)!-numbers[0]+1},(_,i)=>numbers[0]+i));
@@ -67,7 +79,6 @@ test("B-2 5000 items page on scroll, evict from far end and consume 600 new item
   room.seed(w,5601,99,"",true);await expect(view.getByRole("button",{name:"New activity",exact:true})).toBeVisible({timeout:10000});
   await view.getByRole("button",{name:"New activity",exact:true}).click();await expect(view.getByText(/^WORKERVIEW item 05699/)).toBeVisible();
   room.seed(w,5700,501,"",true);await expect(view.getByText(/^WORKERVIEW item 06200/)).toBeVisible({timeout:20000});
-  expect(await visibleItems().count()).toBeLessThanOrEqual(500);
   await contiguous();const texts=await visibleItems().allTextContents();expect(new Set(texts).size).toBe(texts.length);
   expect(texts).not.toContain(expect.stringMatching(/^WORKERVIEW item 05000/));
   await expect.poll(()=>list.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThanOrEqual(3);
