@@ -1,0 +1,59 @@
+{
+  "session": [
+    "ses_e13f9aca8ffecmh7pp25fJgfT8",
+    "/home/foo/Documents/Project/teamup-work/scratch/AT-320/opencode",
+    "2.2.7",
+    1794961199960,
+    1794961214161
+  ],
+  "rows": [
+    [
+      "msg_1ec06535e001MwE8aaAxToQQtQ",
+      4,
+      "user",
+      1794961199983,
+      1794961199983,
+      "{\"time\":{\"created\":1794961199983},\"text\":\"AT-320 native format probe. Do only this: say a short sentence, run exactly one shell command `printf AT320_NATIVE`, then use your file-edit tool to change probe.txt from before to after (do not use shell for the edit), then reply DONE. You may also use a read-file tool if needed. No other tools, no delegation, no room access.\"}"
+    ],
+    [
+      "msg_1ec0653740015fQnbTOFGgKg9K",
+      5,
+      "assistant",
+      1794961199992,
+      1794961202737,
+      "{\"time\":{\"created\":1794961199992,\"streamed\":1794961202723,\"completed\":1794961202736},\"agent\":\"build\",\"model\":{\"id\":\"hy4-flash-free\",\"providerID\":\"opencode-go\",\"variant\":\"none\"},\"content\":[{\"type\":\"text\",\"text\":\"I'll run the native format probe as specified.\"},{\"type\":\"tool\",\"id\":\"chatcmpl-tool-a9d0e9be7ad929c0\",\"name\":\"shell\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{\"command\":\"printf AT320_NATIVE\"},\"content\":[{\"type\":\"text\",\"text\":\"AT320_NATIVE\"}],\"metadata\":{\"status\":\"completed\",\"truncated\":false,\"exit\":0}},\"time\":{\"created\":1794961202506,\"ran\":1794961202721,\"completed\":1794961202735}}],\"finish\":\"tool-calls\",\"rawFinish\":\"tool_calls\",\"cost\":0,\"tokens\":{\"input\":7785,\"output\":26,\"reasoning\":0,\"cache\":{\"read\":1024,\"write\":0}}}"
+    ],
+    [
+      "msg_1ec065e36001l7B2jtLgFcKfT7",
+      14,
+      "assistant",
+      1794961202745,
+      1794961207284,
+      "{\"time\":{\"created\":1794961202745,\"streamed\":1794961207279,\"completed\":1794961207284},\"agent\":\"build\",\"model\":{\"id\":\"hy4-flash-free\",\"providerID\":\"opencode-go\",\"variant\":\"none\"},\"content\":[{\"type\":\"tool\",\"id\":\"chatcmpl-tool-865589f4b94acd80\",\"name\":\"read\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"probe.txt\"},\"content\":[{\"type\":\"text\",\"text\":\"Read file probe.txt, lines 1-1\\n1: before\"}],\"metadata\":{\"truncated\":false}},\"time\":{\"created\":1794961207097,\"ran\":1794961207278,\"completed\":1794961207283}}],\"finish\":\"tool-calls\",\"rawFinish\":\"tool_calls\",\"cost\":0,\"tokens\":{\"input\":659,\"output\":13,\"reasoning\":0,\"cache\":{\"read\":8192,\"write\":0}}}"
+    ],
+    [
+      "msg_1ec066ff9001OfwoXlhi7s6OKI",
+      21,
+      "assistant",
+      1794961207292,
+      1794961212607,
+      "{\"time\":{\"created\":1794961207292,\"streamed\":1794961212598,\"completed\":1794961212606},\"agent\":\"build\",\"model\":{\"id\":\"hy4-flash-free\",\"providerID\":\"opencode-go\",\"variant\":\"none\"},\"content\":[{\"type\":\"tool\",\"id\":\"chatcmpl-tool-93be328f059cfe58\",\"name\":\"edit\",\"executed\":false,\"state\":{\"status\":\"completed\",\"input\":{\"path\":\"probe.txt\",\"oldString\":\"before\",\"newString\":\"after\"},\"content\":[{\"type\":\"text\",\"text\":\"Edited probe.txt (1 replacement)\"}],\"metadata\":{\"files\":[{\"file\":\"probe.txt\",\"patch\":\"Index: probe.txt\\n===================================================================\\n--- probe.txt\\n+++ probe.txt\\n@@ -1,1 +1,1 @@\\n-before\\n+after\\n\",\"status\":\"modified\",\"additions\":1,\"deletions\":1}],\"truncated\":false}},\"time\":{\"created\":1794961212506,\"ran\":1794961212597,\"completed\":1794961212605}}],\"finish\":\"tool-calls\",\"rawFinish\":\"tool_calls\",\"cost\":0,\"tokens\":{\"input\":186,\"output\":27,\"reasoning\":0,\"cache\":{\"read\":8704,\"write\":0}}}"
+    ],
+    [
+      "msg_1ec0684c4001Zrqlw7EFGv22Ut",
+      28,
+      "assistant",
+      1794961212615,
+      1794961214162,
+      "{\"time\":{\"created\":1794961212615,\"streamed\":1794961214159,\"completed\":1794961214161},\"agent\":\"build\",\"model\":{\"id\":\"hy4-flash-free\",\"providerID\":\"opencode-go\",\"variant\":\"none\"},\"content\":[{\"type\":\"text\",\"text\":\"The native format probe is complete.\\n\\nDONE\"}],\"finish\":\"stop\",\"rawFinish\":\"stop\",\"cost\":0,\"tokens\":{\"input\":232,\"output\":10,\"reasoning\":0,\"cache\":{\"read\":8704,\"write\":0}}}"
+    ],
+    [
+      "msg_1ec068ad4001OW7CHQXNlqAaNS",
+      33,
+      "idle",
+      1794961214164,
+      1794961214165,
+      "{\"time\":{\"created\":1794961214164},\"outcome\":\"succeeded\"}"
+    ]
+  ]
+}
