@@ -21,8 +21,6 @@ function mergeItem(previous: ConversationItem, incoming: ConversationItem): Conv
   if (!previous.tool || !incoming.tool) return sameItem(previous, incoming) ? previous : incoming;
   let merged = incoming;
   if (resultOnly(incoming)) merged = {...previous, tool: {...previous.tool, status: incoming.tool.status, output: incoming.tool.output, output_bytes: incoming.tool.output_bytes}};
-  else if (resultOnly(previous) || incoming.tool.status === "running" && previous.tool.status !== "running")
-    merged = {...incoming, tool: {...incoming.tool, status: previous.tool.status, output: previous.tool.output, output_bytes: previous.tool.output_bytes}};
   return sameItem(previous, merged) ? previous : merged;
 }
 interface PageBoundary {before: string | null; ids: Set<string>}
@@ -32,11 +30,12 @@ export interface ConversationView {
   loading?: Direction; arrival?: Direction; loaded: boolean; error?: string; replaced: boolean; jumped: boolean;
   loadEarlier: boolean; retainedCount: number;
 }
-/** Bounded shown items and unmatched results, retaining only their page boundaries. */
+/** A bounded page window and a separate FIFO of unmatched result updates. */
 export class WorkerConversation {
   private state: ConversationView = {items: [], older: null, newer: "", conversation: "", loaded: false, replaced: false, jumped: false, loadEarlier: false, retainedCount: 0};
   private entries: Entry[] = [];
   private pages: PageBoundary[] = [];
+  private aside = new Map<string, ConversationItem>();
   private listeners = new Set<() => void>();
   private request?: {abort: AbortController; mode: Direction};
   private timer?: ReturnType<typeof setInterval>;
@@ -127,19 +126,22 @@ export class WorkerConversation {
   private accept(page: ConversationPage, mode: Direction) {
     const reset = mode === "latest" || page.replaced;
     if (reset) {this.fillReads = 0; this.reconnectRead = false;}
+    if (page.conversation !== this.state.conversation) this.aside.clear();
     const incoming = new Map(page.items.map(item => [item.id, item]));
     const existing = new Map((reset ? [] : this.entries).map(entry => [entry.item.id, entry]));
-    // A held result moves to its call's position when the older call arrives.
-    const moved = new Set([...incoming].filter(([id, item]) => existing.has(id) && resultOnly(existing.get(id)!.item) && !resultOnly(item)).map(([id]) => id));
-    const boundary: PageBoundary = {before: page.older, ids: new Set(incoming.keys())};
-    const added = [...incoming.values()].filter(item => !existing.has(item.id) || moved.has(item.id)).map(item => ({item: existing.has(item.id) ? mergeItem(existing.get(item.id)!.item, item) : item}));
-    const updated = (reset ? [] : this.entries).filter(entry => !moved.has(entry.item.id)).map(entry => {
-      const item = incoming.get(entry.item.id);
-      return item ? {...entry, item: mergeItem(entry.item, item)} : entry;
+    const full = new Map([...incoming].filter(([, item]) => !resultOnly(item)).map(([id, item]) => {
+      const held = this.aside.get(id);
+      if (held) {this.aside.delete(id); item = mergeItem(item, held);}
+      return [id, item];
+    }));
+    const boundary: PageBoundary = {before: page.older, ids: new Set(full.keys())};
+    const added = [...full.values()].filter(item => !existing.has(item.id)).map(item => ({item}));
+    const updated = (reset ? [] : this.entries).map(entry => {
+      const item = full.get(entry.item.id) ?? incoming.get(entry.item.id);
+      return item ? {item: mergeItem(entry.item, item)} : entry;
     });
     this.entries = reset ? added : mode === "older" ? [...added, ...updated] : [...updated, ...added];
-    this.pages = reset ? [] : this.pages;
-    if (incoming.size) this.pages = mode === "older" ? [boundary, ...this.pages] : [...this.pages, boundary];
+    this.pages = reset ? [boundary] : mode === "older" ? [boundary, ...this.pages] : [...this.pages, boundary];
     // Keep membership in every retained read page, including the repeated OpenCode cursor row.
     // Remove redundant metadata groups so unchanged live pages cannot grow memory indefinitely.
     const memberships = new Map<string, number>();
@@ -149,7 +151,7 @@ export class WorkerConversation {
       for (const id of group.ids) memberships.set(id, memberships.get(id)! - 1);
       return false;
     });
-    let older = reset || mode === "older" ? page.older : this.state.older;
+    let older = this.pages[0]?.before ?? page.older;
     let jumped = reset ? false : this.state.jumped;
     let bytes = this.entries.reduce((sum, entry) => sum + conversationItemBytes(entry.item), 0);
     while (this.entries.length > 500 || bytes > 4 * 1024 * 1024) {
@@ -168,7 +170,12 @@ export class WorkerConversation {
       if (mode === "older" && dropped) {jumped = true; this.finalRead = false; this.reconnectRead = false;}
       else if (mode !== "older") older = this.pages[0]?.before ?? page.older;
     }
-    const shown = this.entries.filter(entry => !resultOnly(entry.item)).map(entry => entry.item);
+    const shown = this.entries.map(entry => entry.item);
+    const shownIDs = new Set(shown.map(item => item.id));
+    // Status updates never give an old call positional membership in a later page.
+    // Include updates whose call was evicted by this same read.
+    for (const item of incoming.values()) if (resultOnly(item) && !shownIDs.has(item.id)) this.aside.set(item.id, item);
+    while (this.aside.size > 100) this.aside.delete(this.aside.keys().next().value!);
     const items = !reset && shown.length === this.state.items.length && shown.every((item, index) => item === this.state.items[index]) ? this.state.items : shown;
     this.patch({arrival: reset ? "latest" : mode, items, older, newer: mode === "older" && !reset ? this.state.newer : page.newer, conversation: page.conversation, replaced: page.replaced || this.replacement || !reset && this.state.replaced, jumped, retainedCount: this.entries.length, ...(reset ? {loadEarlier: false} : {})});
     if (reset) this.replacement = false;

@@ -138,18 +138,23 @@ it.each([true,false])("WV-20 full after page atBottom=%s reloads newest or offer
   if(bottom){expect(read).toHaveBeenCalledTimes(3);expect(store.current().items[0].id).toBe("100");}
   else{expect(read).toHaveBeenCalledTimes(2);expect(store.current().items[0].id).toBe("0");expect(store.current().jumped).toBe(true);}
 });
-it("WV-19 counts hidden result-only items toward the 500-item cap",async()=>{
-  const results=(start:number):ConversationPage=>({...page(start),items:page(start).items.map(item=>({id:item.id,kind:"tool",at:null,tool:{name:"",summary:"",status:"done",input:"",input_bytes:0,output:"ok",output_bytes:2}}))});
-  let answer=results(500);store=new WorkerConversation(async()=>answer);store.configure(false,true,true);await flush();
-  for(let start=400;start>=0;start-=100){answer=results(start);await store.older();}
-  expect(store.current().retainedCount).toBe(500);expect(store.current().items).toHaveLength(0);expect(store.current().jumped).toBe(true);
+it("WV-19 holds at most 100 results outside pages, oldest first, across Jump", async () => {
+  const call = (id: string) => ({id, kind: "tool" as const, at: null, tool: {name: "shell", summary: "run", status: "running" as const, input: "run", input_bytes: 3, output: "", output_bytes: 0}});
+  const results = (start: number): ConversationPage => ({...page(start), items: page(start).items.map(item => ({...call(item.id), tool: {name: "", summary: "", status: "done", input: "", input_bytes: 0, output: "ok", output_bytes: 2}}))});
+  let answer = results(500); store = new WorkerConversation(async () => answer); store.configure(false, true, true); await flush();
+  for (let start = 400; start >= 0; start -= 100) {answer = results(start); await store.older();}
+  expect(store.current().retainedCount).toBe(0); expect(store.current().items).toHaveLength(0); expect(store.current().jumped).toBe(false);
+  answer = {...page(0), items: page(0).items.map(item => call(item.id))}; await store.latest();
+  expect(store.current().items.filter(item => item.tool?.status === "done")).toHaveLength(100);
+  answer = {...page(100, 1), items: [call("100")]}; await store.latest();
+  expect(store.current().items[0].tool?.status).toBe("running");
 });
-it("WV-19 result-only arrivals keep the shown call input and a repeated call keeps its known result",async()=>{
+it("WV-19 result-only arrivals keep call input while a later full item replaces the item",async()=>{
   vi.useFakeTimers();const call={id:"tool",kind:"tool" as const,at:null,tool:{name:"shell",summary:"go test",status:"running" as const,input:"go test",input_bytes:7,output:"",output_bytes:0}};
   let answer:ConversationPage={...page(100,0),items:[call]};store=new WorkerConversation(async()=>answer);store.configure(true,true,true);await flush();
   answer={...page(200,0),items:[{...call,tool:{name:"",summary:"",input:"",input_bytes:0,status:"done",output:"PASS",output_bytes:4}}]};await vi.advanceTimersByTimeAsync(2000);
   expect(store.current().items[0].tool).toMatchObject({name:"shell",input:"go test",status:"done",output:"PASS"});
-  answer={...page(0,0),items:[call]};await store.older();expect(store.current().items[0].tool?.status).toBe("done");expect(store.current().items).toHaveLength(1);
+  answer={...page(0,0),items:[call]};await store.older();expect(store.current().items[0].tool?.status).toBe("running");expect(store.current().items).toHaveLength(1);
 });
 
 it("WV-19 older navigation recovers the partially evicted page without a missing range", async () => {
@@ -209,7 +214,12 @@ it("WV-19 overlapping OpenCode after pages retain contiguous history through evi
   store = new WorkerConversation(read); store.configure(true, true, true); await flush();
   await vi.advanceTimersByTimeAsync(10000);
   expect(store.current().retainedCount).toBeLessThanOrEqual(500);
+  expect(store.current().items[0].id).toBe("499");
+  expect(store.current().items.at(-1)?.id).toBe("989");
+  expect(store.current().older).toBe("c:499");
   await store.older();
+  expect(store.current().items[0].id).toBe("399");
+  expect(store.current().items.at(-1)?.id).toBe("891");
   const ids = store.current().items.map(item => Number(item.id));
   expect(ids.slice(1).flatMap((id, index) => id === ids[index] + 1 ? [] : [[ids[index], id]])).toEqual([]);
   expect(new Set(ids).size).toBe(ids.length);
@@ -225,4 +235,26 @@ it("WV-19 dropping newest pages preserves their items shared with retained older
   expect(store.current().items.at(-1)?.id).toBe("902");
   const ids = store.current().items.map(item => Number(item.id));
   expect(ids.slice(1).flatMap((id, index) => id === ids[index] + 1 ? [] : [[ids[index], id]])).toEqual([]);
+});
+
+it("WV-19 late results cannot pin a call across its evicted history range", async () => {
+  vi.useFakeTimers(); let reads = 0;
+  const call = {id: "400", kind: "tool" as const, at: null, tool: {name: "shell", summary: "long command", status: "running" as const, input: "long command", input_bytes: 12, output: "", output_bytes: 0}};
+  store = new WorkerConversation(async query => {
+    if (query.before || reads++ === 0) {const initial = page(400); initial.items[0] = call; return initial;}
+    if (reads <= 5) return page(500 + (reads - 2) * 99, 99);
+    const final = page(896, 98);
+    final.items.unshift({...call, tool: {...call.tool, name: "", summary: "", input: "", input_bytes: 0, status: "done", output: "done", output_bytes: 4}});
+    return final;
+  });
+  store.configure(true, true, true); await flush();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(store.current().retainedCount).toBeLessThanOrEqual(500);
+  expect(store.current().items.some(item => item.id === "400")).toBe(false);
+  expect(store.current().items[0].id).toBe("500");
+  expect(store.current().items.at(-1)?.id).toBe("993");
+  const ids = store.current().items.map(item => Number(item.id));
+  expect(ids.slice(1).flatMap((id, index) => id === ids[index] + 1 ? [] : [[ids[index], id]])).toEqual([]);
+  await store.older();
+  expect(store.current().items.find(item => item.id === "400")?.tool).toMatchObject({name: "shell", input: "long command", status: "done", output: "done"});
 });
