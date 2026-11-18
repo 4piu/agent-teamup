@@ -204,22 +204,26 @@ function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;exp
     const height=expanded ? element.scrollHeight : 0;
     element.style.height=`${height}px`;
     element.style.opacity=expanded ? "1" : "0";
-    element.style.setProperty("--tools-from-height", `${request.height}px`);
-    element.style.setProperty("--tools-to-height", `${height}px`);
-    element.style.setProperty("--tools-from-opacity", expanded ? "0" : "1");
-    element.style.setProperty("--tools-to-opacity", expanded ? "1" : "0");
     let active=true;
-    const finish=(event: AnimationEvent) => {
-      if(event.target!==element || event.animationName!=="worker-tools-toggle") return;
+    const finish=(event: TransitionEvent) => {
+      if(event.target!==element || event.propertyName!=="height") return;
       element.hidden=!expanded; element.removeAttribute("style"); group.current?.removeAttribute("data-motion");
       const scroller=element.closest<HTMLElement>(".worker-conversation-scroller");
       if(scroller && request.button.isConnected) scroller.scrollTop+=request.button.getBoundingClientRect().top-request.top;
     };
-    element.addEventListener("animationend",finish);
+    element.addEventListener("transitionend",finish);
     // Every layout effect (including the parent's final-layout anchor) finishes
-    // before the animation starts, in the same frame.
-    queueMicrotask(() => {if(active) group.current?.setAttribute("data-motion", "true");});
-    return () => {active=false; element.removeEventListener("animationend",finish); element.removeAttribute("style"); group.current?.removeAttribute("data-motion");};
+    // before the transition starts, in the same frame.
+    queueMicrotask(() => {
+      if(!active)return;
+      element.style.height=`${request.height}px`;
+      element.style.opacity=expanded ? "0" : "1";
+      element.getBoundingClientRect();
+      group.current?.setAttribute("data-motion", "true");
+      element.style.height=`${height}px`;
+      element.style.opacity=expanded ? "1" : "0";
+    });
+    return () => {active=false; element.removeEventListener("transitionend",finish); element.removeAttribute("style"); group.current?.removeAttribute("data-motion");};
   }, [expanded, part.running]);
   return <li ref={group} className="worker-conversation-group">
     <Button className="worker-conversation-group-button" variant="ghost" data-conversation-item={part.items[0].id} data-conversation-group={part.items.map(item=>item.id).join(" ")} aria-expanded={expanded} aria-controls={id} onClick={event=>{
