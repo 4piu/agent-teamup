@@ -292,7 +292,9 @@ test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
     await menuTrigger(page).click();
     await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: /coordinator/i});
-    await expect(page.getByRole("dialog")).toHaveCount(1);
+    // The phone Members drawer is also role=dialog; count action modals only.
+    await expect(page.locator("dialog.ui-dialog[open]")).toHaveCount(1);
+    await expect(page.getByRole("dialog", {name: /^Edit /})).toHaveCount(0);
     const sent: unknown[] = [];
     await page.route(url => url.pathname.endsWith(`/api/v1/members/${member}/profile`), route => { sent.push(route.request().postDataJSON()); return route.fulfill({status: 500, json: {error: {code: "internal_error", message: "That change was refused."}}}); });
     await confirm.getByRole("button", {name: "Make coordinator", exact: true}).click();
