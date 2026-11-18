@@ -261,10 +261,11 @@ type persistentRoom interface {
 type persistentRoomFactory func(context.Context, string, string) (persistentRoom, error)
 
 func newPersistentRoom(parent context.Context, subject, expectedRoomID string) (persistentRoom, error) {
-	return persistentRoomWithProfile(parent, subject, expectedRoomID, connectorchat.Profile{
-		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "OpenCode", Description: "",
-	})
+	return persistentRoomWithProfile(parent, subject, expectedRoomID, persistentRoomProfile())
+}
+
+func persistentRoomProfile() connectorchat.Profile {
+	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "OpenCode"}
 }
 
 func managedBootstrapProfile() connectorchat.Profile {

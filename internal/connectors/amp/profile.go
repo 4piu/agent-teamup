@@ -44,10 +44,7 @@ func RunHold(ctx context.Context, input io.Reader, output io.Writer, threadID, e
 	if err := verifyAmpRoomIntent(ctx, workingDirectory, expectedRoomID); err != nil {
 		return err
 	}
-	return hold.RunPinnedHoldSubject(ctx, input, output, threadID, connectorchat.Profile{
-		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "Amp", Description: "",
-	}, deliveryMethods, ValidThreadID, expectedRoomID)
+	return hold.RunPinnedHoldSubject(ctx, input, output, threadID, ampProfile(), deliveryMethods, ValidThreadID, expectedRoomID)
 }
 
 func verifyAmpRoomIntent(ctx context.Context, workingDirectory, expectedRoomID string) error {
@@ -59,4 +56,8 @@ func verifyAmpRoomIntent(ctx context.Context, workingDirectory, expectedRoomID s
 		return fmt.Errorf("Amp connector belongs to Teamup room %s, but this directory resolves to %s; reinstall the connector here", expectedRoomID, selected.Binding.ProjectID)
 	}
 	return nil
+}
+
+func ampProfile() connectorchat.Profile {
+	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Amp"}
 }

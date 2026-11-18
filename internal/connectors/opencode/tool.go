@@ -15,12 +15,13 @@ var sessionIDPattern = regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`)
 type room = connectorchat.ToolRoom
 type roomFactory func(context.Context, string) (room, error)
 
+func toolRoomProfile() connectorchat.Profile {
+	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "OpenCode"}
+}
+
 func newLocalRoom(parent context.Context, subject string) (room, error) {
 	return localroom.New(parent, localroom.Options{
-		Profile: connectorchat.Profile{
-			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-			DisplayPrefix: "OpenCode", Description: "",
-		},
+		Profile: toolRoomProfile(),
 		Subject: subject, InitialStatus: localroom.AgentStatus{Status: "unknown"},
 	})
 }
