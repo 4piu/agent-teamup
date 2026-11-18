@@ -106,11 +106,11 @@ describe("everyone else and closed batches", () => {
   });
 
   it("a closed batch is compact inline even for its answerer, and reads its answers", () => {
-    const closed = markup(message({state: "answered", sequence: 30, closed_by_member_id: "mem_human", closed_at: "2026-01-01T00:01:00Z", reply_status: "asker_unavailable", reply_message_id: null,
+    const closed = markup(message({state: "answered", sequence: 30, closed_by_member_id: "mem_human", closed_at: "2026-01-01T00:01:00Z", reply_status: "sent", reply_message_id: "msg_reply",
       answers: [{question_id: "q1", choice_ids: ["a"], text: ""}, {question_id: "q2", choice_ids: [], text: "none"}, {question_id: "q3", choice_ids: [], text: "line one\nline two"}]}), {storage: new MemoryStorage()});
     expect(closed).toContain(">answered<");
-    expect(closed).toContain("Answers saved; asker is no longer active.");
-    expect(closed).not.toContain("Open the reply");
+    expect(closed).toContain("Answered by you.");
+    expect(closed).toContain("Open the reply");
     expect(closed).toContain("line one\nline two");
   });
 

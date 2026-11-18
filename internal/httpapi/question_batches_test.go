@@ -162,3 +162,15 @@ func TestQuestionBatchHTTPRefusesExplicitNull(t *testing.T) {
 		t.Fatalf("submit with absent fields = %d %s", code, text)
 	}
 }
+
+func TestQuestionBatchHTTPInactiveAskerIsInternalError(t *testing.T) {
+	f := newMailboxAPIFixture(t)
+	sent := askBatchHTTP(t, f, "qa-inactive", qaBatchJSON(f))
+	if _, err := f.api.store.DB().Exec(`UPDATE members SET status='dismissed' WHERE member_id=?`, f.agentMember); err != nil {
+		t.Fatal(err)
+	}
+	r := f.api.request(http.MethodPost, "/v1/messages/"+sent.Message.ID+"/question-batch:submit", `{"answers":[{"question_id":"q1","choice_ids":["a"]},{"question_id":"q2","text":"x"}]}`, f.operator, map[string]string{"Idempotency-Key": "qa-inactive-submit"})
+	if r.Code != http.StatusInternalServerError || !strings.Contains(r.Body.String(), `"code":"internal_error"`) || !strings.Contains(r.Body.String(), "an internal server error occurred") {
+		t.Fatalf("submit = %d %s", r.Code, r.Body.String())
+	}
+}

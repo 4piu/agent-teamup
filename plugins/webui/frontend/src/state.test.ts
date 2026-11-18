@@ -2072,6 +2072,11 @@ describe("RoomController question batches", () => {
     await expect(controller.submitQuestionBatch("msg_q", "key-3", payload)).rejects.toBeInstanceOf(TransportResponseLostError);
   });
 
+  it.each([undefined, null, "unsupported"])("an answered result with status %s is uncertain", async (replyStatus) => {
+    const {controller} = await started([{message_id: "msg_q", state: "answered", sequence: 30, reply_status: replyStatus}]);
+    await expect(controller.submitQuestionBatch("msg_q", "invalid-result", {answers: []})).rejects.toBeInstanceOf(TransportResponseLostError);
+  });
+
   it("a source message found gone is dropped, remembered gone, and announced", async () => {
     const {transport, controller} = await started([queue([question("msg_q", 5)])]);
     await controller.questionBatches({state: "open"});

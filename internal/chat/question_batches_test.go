@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/settings"
+	"log"
 	"strings"
 	"sync"
 	"testing"
@@ -563,4 +565,65 @@ func TestQuestionBatchChannelDeletePurges(t *testing.T) {
 		t.Fatalf("withdraw after purge = %v", err)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM pragma_foreign_key_check", 0)
+}
+
+// TIDYUP U-1: bypass QCLOSE to expose an inconsistent open batch.
+func TestQuestionBatchSubmitInactiveAskerIsInvariant(t *testing.T) {
+	room := newQARoom(t)
+	sent := room.ask(t, "invariant-ask", sampleBatch(room.boot.Human.ID))
+	if _, err := room.store.DB().Exec(`UPDATE members SET status='dismissed' WHERE member_id=?`, room.asker.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	defer log.SetOutput(previous)
+	_, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, sent.Message.ID, "invariant-submit", completeAnswers())
+	want := fmt.Sprintf("question batch %s: asker %s is not active", sent.Message.ID, room.asker.Member.ID)
+	if !errors.Is(err, ErrInvariant) || !strings.Contains(err.Error(), want) {
+		t.Errorf("submit = %v, want invariant %q", err, want)
+	}
+	wantLog := fmt.Sprintf("question batch %s submit refused: asker %s is dismissed", sent.Message.ID, room.asker.Member.ID)
+	if !strings.Contains(output.String(), wantLog) || strings.Count(output.String(), "submit refused:") != 1 {
+		t.Errorf("log = %q", output.String())
+	}
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM question_batches WHERE message_id=? AND state='open' AND answers_json IS NULL`, 1, sent.Message.ID)
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM question_batch_requests`, 0)
+	assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE event_type='message.question_batch.updated'`, 0)
+	assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM messages WHERE reply_to_message_id=?`, 0, sent.Message.ID)
+}
+
+// TIDYUP U-2: ledger JSON is outside the table's reply CHECK.
+func TestQuestionBatchReplayRefusesUnsupportedResult(t *testing.T) {
+	for _, status := range []string{"asker_unavailable", "sent"} {
+		t.Run(status, func(t *testing.T) {
+			room := newQARoom(t)
+			sent := room.ask(t, "replay-ask", sampleBatch(room.boot.Human.ID))
+			result, err := room.repo.SubmitQuestionBatch(room.ctx, room.actor, sent.Message.ID, "replay-submit", completeAnswers())
+			if err != nil {
+				t.Fatal(err)
+			}
+			result.ReplyStatus, result.ReplyMessageID = status, ""
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := room.store.DB().Exec(`UPDATE question_batch_requests SET result_json=? WHERE message_id=?`, string(encoded), sent.Message.ID); err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&output)
+			defer log.SetOutput(previous)
+			_, err = room.repo.SubmitQuestionBatch(room.ctx, room.actor, sent.Message.ID, "replay-submit", completeAnswers())
+			if !errors.Is(err, ErrInvariant) {
+				t.Errorf("replay = %v", err)
+			}
+			if !strings.Contains(output.String(), "question batch "+sent.Message.ID+" replay refused: unsupported recorded result") {
+				t.Errorf("log = %q", output.String())
+			}
+			assertCountArgs(t, room.store.DB(), `SELECT count(*) FROM messages WHERE reply_to_message_id=?`, 1, sent.Message.ID)
+			assertCount(t, room.store.DB(), `SELECT count(*) FROM durable_events WHERE event_type='message.question_batch.updated'`, 1)
+		})
+	}
 }
