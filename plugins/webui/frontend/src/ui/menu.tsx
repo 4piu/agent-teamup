@@ -1,5 +1,6 @@
+import {useMovingAnchor} from "./moving-anchor";
 import {Menu as BaseMenu} from "@base-ui/react/menu";
-import {Fragment, useEffect, useId, useRef, type ReactElement, type ReactNode} from "react";
+import {Fragment, useEffect, useId, useRef, useState, type ReactElement, type ReactNode} from "react";
 import {Icon, type IconName} from "../icons";
 
 export interface MenuItem {
@@ -24,6 +25,9 @@ export interface MenuItem {
 export function Menu({trigger, items, onSelect, onOpenChange, className, note, open, point, focusFirst, finalFocus}: {trigger: ReactElement; items: MenuItem[]; onSelect: (id: string) => void;
   onOpenChange?: (open: boolean) => void; className?: string; note?: ReactNode; open?: boolean; point?: {x: number; y: number}; focusFirst?: boolean; finalFocus?: () => HTMLElement | null}) {
   const base = useId();
+  const [triggerElement, setTriggerElement] = useState<HTMLElement | null>(null);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const movingAnchor = useMovingAnchor(triggerElement, !point && (open ?? internalOpen));
   const popup = useRef<HTMLDivElement>(null);
   // Item actions own their resulting focus; only Escape requests an explicit return.
   const closeReason = useRef<string | undefined>(undefined);
@@ -32,9 +36,9 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
     const frame = requestAnimationFrame(() => popup.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus());
     return () => cancelAnimationFrame(frame);
   }, [open, focusFirst]);
-  return <BaseMenu.Root open={open} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;onOpenChange?.(open);}}>
-    <BaseMenu.Trigger render={trigger} />
-    <BaseMenu.Portal keepMounted><BaseMenu.Positioner positionMethod="fixed" className="ui-positioner" align={point ? "start" : undefined} sideOffset={point ? 0 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : undefined}>
+  return <BaseMenu.Root open={open} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;setInternalOpen(open);onOpenChange?.(open);}}>
+    <BaseMenu.Trigger ref={setTriggerElement} render={trigger} />
+    <BaseMenu.Portal keepMounted><BaseMenu.Positioner positionMethod="fixed" className="ui-positioner" align={point ? "start" : undefined} sideOffset={point ? 0 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
       <BaseMenu.Popup ref={popup} finalFocus={finalFocus ? () => closeReason.current === "escape-key" ? finalFocus() : false : undefined} className={`ui-popup ui-menu${className ? ` ${className}` : ""}`}>
         {note && <div className="ui-menu-note" role="status">{note}</div>}
         {items.map((item) => <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator"/>}<BaseMenu.Item className="ui-menu-item" data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}

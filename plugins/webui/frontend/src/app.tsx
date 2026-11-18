@@ -1,4 +1,4 @@
-import {returnFocusAfterSend} from "./compose-focus";
+import {useComposerSendFocus} from "./compose-focus";
 import {RecipientPicker} from "./recipient-picker";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
@@ -121,6 +121,7 @@ export function App({controller, browserAccess}: AppProps) {
   // empty draft (after a send) starts unmarked.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const beginSendFocus = useComposerSendFocus(composerRef);
   const composerSelection = useRef<number>(undefined);
   const preserveComposerLayout = useRef<(change: () => void) => void>((change) => change());
   const resizeComposer = useCallback((change: () => void) => preserveComposerLayout.current(change), []);
@@ -610,7 +611,7 @@ export function App({controller, browserAccess}: AppProps) {
     // text box or Send button to the page; a keyboard user gets it back in
     // the text box once the send settles.
     const form = event.currentTarget;
-    const focusedInComposer = form.contains(document.activeElement);
+    const finishFocus = beginSendFocus(form);
     setComposeError(undefined);
     try {
       await controller.submitMessage(request, files);
@@ -624,7 +625,7 @@ export function App({controller, browserAccess}: AppProps) {
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
       // CO-25 names its target. While the Send button was busy, focus may have been lent to the form (KEEPPLACE P-10); that is not the person's choice.
-      if (focusedInComposer && composerRef.current) returnFocusAfterSend(form, composerRef.current);
+      finishFocus();
     }
   };
 
@@ -632,7 +633,7 @@ export function App({controller, browserAccess}: AppProps) {
     const submittedVersion = submittedDraftVersions.current.get(channelID);
     // CO-25 covers the Retry answer as it covers the first Send.
     const form = composerRef.current?.form;
-    const focusedInComposer = Boolean(form?.contains(document.activeElement));
+    const finishFocus = beginSendFocus(form);
     try {
       const {message} = await controller.retryUncertainMessage(channelID);
       submittedDraftVersions.current.delete(channelID);
@@ -643,7 +644,7 @@ export function App({controller, browserAccess}: AppProps) {
         setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
       }
     } catch (error) { setComposeError(failureText(error)); }
-    finally { if (form && focusedInComposer && composerRef.current) returnFocusAfterSend(form, composerRef.current); }
+    finally { finishFocus(); }
   };
 
   const messageMember = (target: Member) => { markAddressing(); setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };

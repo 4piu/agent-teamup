@@ -1,3 +1,5 @@
+import {useMovingAnchor} from "./moving-anchor";
+import {useState} from "react";
 import {Popover as BasePopover} from "@base-ui/react/popover";
 import type {ReactElement, ReactNode, RefObject, PointerEventHandler, ComponentProps} from "react";
 
@@ -10,11 +12,14 @@ export function Popover({trigger, anchor, children, label, open, onOpenChange, s
   onPointerEnter?: PointerEventHandler<HTMLDivElement>; onPointerLeave?: PointerEventHandler<HTMLDivElement>;
   anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: ComponentProps<typeof BasePopover.Root>["onOpenChange"]; side?: "top" | "bottom" | "left" | "right";
   align?: "start" | "center" | "end"; className?: string; collisionBoundary?: Element | null; /** "none" keeps the popover on its side and lets it shrink, instead of moving beside its anchor when neither side fits (W5-9); unset keeps Base UI's default. */ fallbackAxisSide?: "start" | "end" | "none"; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
-  return <BasePopover.Root open={open} onOpenChange={onOpenChange}>
-    {trigger && <BasePopover.Trigger render={trigger} />}
+  const [triggerElement, setTriggerElement] = useState<HTMLElement | null>(null);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const movingAnchor = useMovingAnchor(anchor ?? triggerElement, open ?? internalOpen);
+  return <BasePopover.Root open={open} onOpenChange={(next, details) => {onOpenChange?.(next, details); if (!details.isCanceled) setInternalOpen(next);}}>
+    {trigger && <BasePopover.Trigger ref={setTriggerElement} render={trigger} />}
     {/* Leave one CSS pixel inside a supplied boundary: Floating UI rounds its
         position to device pixels after collision handling. */}
-    <BasePopover.Portal keepMounted><BasePopover.Positioner className="ui-positioner" anchor={anchor} side={side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={fallbackAxisSide ? {fallbackAxisSide} : undefined} collisionPadding={collisionBoundary ? 1 : 8}>
+    <BasePopover.Portal keepMounted><BasePopover.Positioner positionMethod="fixed" className="ui-positioner" anchor={movingAnchor} side={side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={fallbackAxisSide ? {fallbackAxisSide} : undefined} collisionPadding={collisionBoundary ? 1 : 8}>
       <BasePopover.Popup className={`ui-popup ui-popover${className ? ` ${className}` : ""}`} aria-label={label} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} initialFocus={initialFocus} finalFocus={finalFocus}>{children}</BasePopover.Popup>
     </BasePopover.Positioner></BasePopover.Portal>
   </BasePopover.Root>;
