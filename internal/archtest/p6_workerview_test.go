@@ -26,6 +26,8 @@ func TestP6WorkerviewBusyBoundary(t *testing.T) {
 		{"clear direct comparison", "../chat/live.go", `func (hub *liveHub) replaceMemberWithPublication(m Member) { if m.Worker.State == "running" {} }`, true},
 		{"activity computed comparison", "../chat/workerview.go", `func (r *Repository) PutWorkerActivity(w *Worker) { _ = w.State == "running" }`, true},
 		{"clear substate comparison", "../chat/live.go", `func (hub *liveHub) replaceMemberWithPublication(m Member) { if *m.Worker.SubState == "busy" {} }`, true},
+		{"third substate busy test", "../chat/workerview.go", `func third(w *Worker) { if w.SubState != nil && *w.SubState == "busy" {} }`, true},
+		{"member substate busy test", "../chat/members.go", `func (r *Repository) x(m Member) bool { return m.Worker.SubState != nil && *m.Worker.SubState == "busy" }`, true},
 		{"alias bypass", "../chat/workerview.go", `func third(w *Worker) { busy := workerRunningBusy; if busy(w) {} }`, true},
 		{"package alias", "../chat/workerview.go", `var busy = workerRunningBusy`, true},
 	} {

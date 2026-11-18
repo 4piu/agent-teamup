@@ -145,7 +145,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				if id, ok := node.(*ast.Ident); ok && state[id.Name] {
 					found = true
 				}
-				if sel, ok := node.(*ast.SelectorExpr); ok && (sel.Sel.Name == "State" || workerviewBusyCaller(path, fn) && sel.Sel.Name == "SubState") && fromWorker(sel.X) {
+				if sel, ok := node.(*ast.SelectorExpr); ok && (sel.Sel.Name == "State" || sel.Sel.Name == "SubState") && fromWorker(sel.X) {
 					found = true
 				}
 				return true
