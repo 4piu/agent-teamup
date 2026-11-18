@@ -48,7 +48,7 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose, 
       const current=tabs.indexOf(selected);
       const next=event.key==="ArrowRight" ? (current+1)%tabs.length : event.key==="ArrowLeft" ? (current+tabs.length-1)%tabs.length : event.key==="Home" ? 0 : event.key==="End" ? tabs.length-1 : -1;
       if(next<0)return;event.preventDefault();setSelected(tabs[next]);strip.current?.querySelector<HTMLElement>(`[data-view="${tabs[next]}"]`)?.focus();
-    }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?"Conversation":"Commands"}</Tab>)}</Tabs></div>
+    }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?"Conversation":"Actions"}</Tab>)}</Tabs></div>
     <div className="worker-panel-tab" role="tabpanel" id={`${base}-${selected}-panel`} aria-labelledby={`${base}-${selected}`}>
       {selected==="conversation" ? <WorkerConversationContent member={member} controller={controller} returnTo={returnTo} onClose={onClose}/> : <WorkerCardCommands member={member} controller={controller}/>}
     </div>
@@ -192,10 +192,42 @@ function CutNote({text, full}: {text: string; full?: number}) {
 }
 function Chevron({expanded}: {expanded:boolean}) {return <span className="worker-conversation-chevron" data-expanded={expanded || undefined} aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5"/></svg></span>;}
 function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;expanded:boolean;onToggle:(button:HTMLElement)=>void;children:React.ReactNode}) {
-  const id=useId();
-  return <li className="worker-conversation-group">
-    <Button className="worker-conversation-group-button" variant="ghost" data-conversation-item={part.items[0].id} data-conversation-group={part.items.map(item=>item.id).join(" ")} aria-expanded={expanded} aria-controls={id} onClick={event=>onToggle(event.currentTarget)}>Used {part.items.length} tools{part.failed?` (${part.failed} failed)`:""}<Chevron expanded={expanded}/></Button>
-    <ol id={id} hidden={!expanded}>{children}</ol>
+  const id=useId(), list=useRef<HTMLOListElement>(null), group=useRef<HTMLLIElement>(null);
+  const manual=useRef<{height:number;top:number;button:HTMLElement} | undefined>(undefined);
+  useLayoutEffect(() => {
+    const element=list.current, request=manual.current;
+    manual.current=undefined;
+    if (!element) return;
+    element.hidden=!expanded;
+    if (!request || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    // Put the final layout in place before the parent's WU-18 anchor measurement.
+    element.hidden=false;
+    const height=expanded ? element.scrollHeight : 0;
+    element.style.height=`${height}px`;
+    element.style.opacity=expanded ? "1" : "0";
+    element.style.setProperty("--tools-from-height", `${request.height}px`);
+    element.style.setProperty("--tools-to-height", `${height}px`);
+    element.style.setProperty("--tools-from-opacity", expanded ? "0" : "1");
+    element.style.setProperty("--tools-to-opacity", expanded ? "1" : "0");
+    let active=true;
+    const finish=(event: AnimationEvent) => {
+      if(event.target!==element || event.animationName!=="worker-tools-toggle") return;
+      element.hidden=!expanded; element.removeAttribute("style"); group.current?.removeAttribute("data-motion");
+      const scroller=element.closest<HTMLElement>(".worker-conversation-scroller");
+      if(scroller && request.button.isConnected) scroller.scrollTop+=request.button.getBoundingClientRect().top-request.top;
+    };
+    element.addEventListener("animationend",finish);
+    // Every layout effect (including the parent's final-layout anchor) finishes
+    // before the animation starts, in the same frame.
+    queueMicrotask(() => {if(active) group.current?.setAttribute("data-motion", "true");});
+    return () => {active=false; element.removeEventListener("animationend",finish); element.removeAttribute("style"); group.current?.removeAttribute("data-motion");};
+  }, [expanded, part.running]);
+  return <li ref={group} className="worker-conversation-group">
+    <Button className="worker-conversation-group-button" variant="ghost" data-conversation-item={part.items[0].id} data-conversation-group={part.items.map(item=>item.id).join(" ")} aria-expanded={expanded} aria-controls={id} onClick={event=>{
+      manual.current={height:list.current?.getBoundingClientRect().height ?? 0,top:event.currentTarget.getBoundingClientRect().top,button:event.currentTarget};
+      onToggle(event.currentTarget);
+    }}>Used {part.items.length} tools{part.failed?` (${part.failed} failed)`:""}<Chevron expanded={expanded}/></Button>
+    <ol ref={list} id={id} hidden={!expanded} aria-hidden={!expanded} inert={!expanded}>{children}</ol>
   </li>;
 }
 const ConversationEntry = memo(function ConversationEntry({item, running, expanded, onToggle}: {item: ConversationItem; running: boolean; expanded:boolean; onToggle?:(button:HTMLElement)=>void}) {

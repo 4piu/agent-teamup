@@ -156,10 +156,10 @@ it("W3 history keeps its button after a failed read and can reopen an empty hist
     document.body.append(element);
     cleanup = () => {act(() => root.unmount()); controller.stop(); element.remove();};
     await act(async () => root.render(<WorkerCardCommands member={{id: "mem_a"} as Member} controller={controller}/>));
-    expect(element.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load the commands. Something went wrong on this page. Reload it.");
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe("Couldn't load the actions. Something went wrong on this page. Reload it.");
     expect(element.querySelector("button")!.textContent).toBe("Try again");
     await act(async () => element.querySelector("button")!.click());
-    expect(element.textContent).toContain("No commands yet.");
+    expect(element.textContent).toContain("No actions yet.");
     expect(element.querySelector('[role="alert"]')).toBeNull();
 });
 

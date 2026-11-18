@@ -1,4 +1,8 @@
-import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {useEffect, useId, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {Button, Popover, useHoverNone} from "./ui";
+import {Icon} from "./icons";
+import {limitHue} from "./member-card-state";
+import {fullTime, formatTime} from "./time-format";
 import type {Member} from "./types";
 import type {Notice} from "./ui";
 import type {ConfigSettingsStore} from "./config-settings";
@@ -34,11 +38,50 @@ export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSe
   return {lines, notices};
 }
 
-/** The Usage block at the top of the roster panel: absent when no window exists. */
-export function UsageBlock({lines}: {lines: UsageLine[]}) {
-  if (lines.length === 0) return null;
-  return <section className="usage-block" aria-labelledby="usage-heading">
-    <h3 id="usage-heading">Usage</h3>
-    <ul>{lines.map((line) => <li key={line.key} data-warn={line.warn || undefined} data-historical={line.fresh ? undefined : "true"}>{line.text}</li>)}</ul>
-  </section>;
+/** The Members heading's usage gauge; the summary and warning notices share the same lines. */
+export function UsageMeter({lines}: {lines: UsageLine[]}) {
+  const touch = useHoverNone();
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false), [pinned, setPinned] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null), titleID = useId();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clear = () => { if (timer.current !== undefined) clearTimeout(timer.current); timer.current = undefined; };
+  const close = () => {clear(); setOpen(false); setPinned(false);};
+  const enter = () => {clear(); if (!touch) setOpen(true);};
+  const leave = () => {clear(); if (!touch && !pinned) timer.current = setTimeout(() => setOpen(false), 200);};
+  useEffect(() => () => clear(), []);
+  useEffect(() => {
+    if (open && pinned) title.current?.focus({preventScroll: true});
+  }, [open, pinned]);
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault(); event.stopPropagation(); close(); anchor?.focus({preventScroll: true});
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [open, anchor]);
+  if (!lines.length) return null;
+  const fresh = lines.filter(line => line.fresh);
+  const highest = Math.max(...(fresh.length ? fresh : lines).map(line => line.percent));
+  const warn = lines.some(line => line.warn);
+  return <>
+    <Button ref={setAnchor} variant="ghost" size="icon" className="usage-gauge" aria-label={`Usage: ${highest}% highest`} aria-haspopup="dialog" aria-expanded={open} data-tooltip={`Usage: ${highest}% highest`} data-warn={warn || undefined} data-historical={!fresh.length || undefined}
+      onPointerEnter={enter} onPointerLeave={leave} onClick={() => {clear(); if (pinned) close(); else {setPinned(true); setOpen(true);}}}>
+      <Icon name="gauge" percent={highest}/>
+    </Button>
+    {open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={next => {if (!next) close();}}>
+      <div onPointerEnter={enter} onPointerLeave={leave}>
+        <h3 ref={title} id={titleID} tabIndex={-1}>Usage</h3>
+        <ul aria-labelledby={titleID}>{lines.map(line => <li key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
+          <span>{line.app} · {line.window}</span>
+          <span role="meter" className="limit-track" aria-label={`${line.app} ${line.window} limit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
+            <span className="limit-fill" data-gradient style={{width: `${Math.min(100, Math.max(0, line.percent))}%`, "--limit-hue": limitHue(line.percent)} as React.CSSProperties}/>
+          </span>
+          <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : ` as of ${formatTime(line.observedAt)}`}</span>
+        </li>)}</ul>
+      </div>
+    </Popover>}
+  </>;
 }

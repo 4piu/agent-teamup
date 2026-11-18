@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { roomPermissions } from "./admin";
-import { MemberDetailsForm } from "./admin-ui";
+import { MemberDetailsForm, MemberProfileDialog } from "./admin-ui";
 import { IconButton, type IconName } from "./icons";
-import { Dialog, Menu, type MenuItem } from "./ui";
+import { Dialog, Menu, useHoverNone, type MenuItem } from "./ui";
 import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureText } from "./failure";
@@ -17,7 +17,7 @@ type MenuDialog = {
 } | {
     kind: "conversation";
 } | {
-    kind: "details";
+    kind: "details" | "profile";
 } | {
     kind: "explain";
     title: string;
@@ -55,6 +55,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     rowRef?: RefObject<HTMLLIElement | null>;
     profileMenu?: boolean;
 }) {
+    const touch = useHoverNone();
     const [open, setOpen] = useState(false), [dialog, setDialog] = useState<MenuDialog>();
     const [focusFirst, setFocusFirst] = useState(false);
     const [point, setPoint] = useState<{x:number; y:number}>();
@@ -75,15 +76,15 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     addGroup(opens);
     if (!self && operator && member.kind === "agent") addGroup(managedActions(member,workers.hosts,chooseWorker));
     const roomActions: MenuAction[] = [];
+    if (permissions?.roomAdministration && !dismissed && !hostOffline && (!self || profileMenu)) roomActions.push({icon:"edit",label:"Edit details",run:()=>setDialog({kind:"details"})});
+    if (!self && permissions?.coordinatorAssignment && member.kind === "agent" && !dismissed) roomActions.push({icon:"role",label:member.profile === "coordinator" ? "Make a worker" : "Make a coordinator",run:()=>setDialog({kind:"profile"})});
     if (!self && operator && member.kind === "agent") {
       const operation = member.mail_paused ? "resume" : "pause", label = member.mail_paused ? "Resume room delivery" : "Pause room delivery";
       roomActions.push({icon:member.mail_paused?"play":"pause",label,run:()=>chooseWorker(operation,label)});
     }
-    if (order && !hostOffline) roomActions.push(...orderActions(order));
+    if (touch && order && !hostOffline) roomActions.push(...orderActions(order));
     addGroup(roomActions);
     if (permissions?.roomAdministration && !dismissed) {
-      // The profile line keeps UI-15's single Edit profile action.
-      if (profileMenu && self && !hostOffline) addGroup([{icon:"edit",label:"Edit details",run:()=>setDialog({kind:"details"})}]);
       if (!self) addGroup([{icon:"remove",label:"Remove from room",run:()=>onRemove(member,opener.current)}]);
     }
     useEffect(() => {
@@ -123,6 +124,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
         choose(action); }} trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`}/>}/>}
   {dialog?.kind === "conversation" && <WorkerConversationPanel member={member} controller={controller} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{dialog.text}</p></Dialog>}
+  {dialog?.kind === "profile" && <MemberProfileDialog member={member} controller={controller} returnTo={opener} onClose={close}/>}
   {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}
   {dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
    {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}

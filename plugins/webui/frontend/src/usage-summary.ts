@@ -12,6 +12,9 @@ export interface UsageLine {
   /** `bucket_id` and `slot`: one window across every source (U-7). */
   key: string;
   text: string;
+  app: string;
+  window: string;
+  observedAt: string;
   /** The reset time when the reading is fresh and has one; the line's `title` and the notice body use it. */
   resetsAt: string | null;
   percent: number;
@@ -65,7 +68,7 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
     const head = `${app} · ${name} ${percent}%`;
     const text = isFresh ? `${head}${shown.resets_at ? `, resets ${formatTime(shown.resets_at, {now})}` : ""}` : `${head} as of ${formatTime(shown.observed_at, {now})}`;
     const warn = isFresh && percent >= warnPercent;
-    lines.push({window: shown, line: {key, text, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
+    lines.push({window: shown, line: {key, text, app, window: name, observedAt: shown.observed_at, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
       noticeTitle: `${app}'s ${name} limit is ${percent}% used.`,
       noticeDetail: shown.resets_at ? `It resets at ${formatTime(shown.resets_at, {now})}.` : undefined}});
   }

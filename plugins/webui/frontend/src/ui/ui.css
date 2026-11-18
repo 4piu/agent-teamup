@@ -109,3 +109,7 @@
 /* Theme palette changes commit before control-state transitions resume. */
 :root[data-theme-repainting],:root[data-theme-repainting] * { transition-property: none !important; }
 :root[data-theme-repainting]::before,:root[data-theme-repainting]::after,:root[data-theme-repainting] *::before,:root[data-theme-repainting] *::after { transition-property: none !important; }
+/* Only these anchored surfaces appear with motion; closing is immediate. */
+@keyframes anchored-appear{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:scale(1)}}
+.ui-menu[data-open],.member-card[data-open],.usage-popover[data-open]{transform-origin:var(--transform-origin);animation:anchored-appear var(--duration-fast) var(--ease)}
+.ui-menu[data-ending-style],.member-card[data-ending-style],.usage-popover[data-ending-style]{display:none;animation:none;transition:none}

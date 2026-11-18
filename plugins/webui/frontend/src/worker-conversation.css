@@ -38,3 +38,8 @@
 .worker-conversation-summary{cursor:pointer}
 @media(hover:none){.worker-tool-details.ui-button{width:44px;height:44px;min-height:44px}}
 @media(prefers-reduced-motion:reduce){.worker-conversation-chevron{transition:none}}
+@keyframes worker-panel-appear{from{transform:translateX(100%)}to{transform:translateX(0)}}
+.ui-dialog.worker-conversation-panel[open]{animation:worker-panel-appear var(--duration-normal) var(--ease)}
+@media(max-width:640px){@keyframes worker-panel-appear{from{transform:translateY(100%)}to{transform:translateY(0)}}}
+@keyframes worker-tools-toggle{from{height:var(--tools-from-height);opacity:var(--tools-from-opacity)}to{height:var(--tools-to-height);opacity:var(--tools-to-opacity)}}
+.worker-conversation-group[data-motion]>ol{overflow:hidden;animation:worker-tools-toggle var(--duration-fast) var(--ease)}

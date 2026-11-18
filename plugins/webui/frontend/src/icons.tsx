@@ -24,6 +24,8 @@ const paths = {
   more: <><circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" /></>,
   check: <path d="M5 12l4 4L19 6" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
+  "caret-down": <path d="m6 9 6 6 6-6" />,
+  gauge: <><path d="M4 19a10 10 0 1 1 16 0M12 12l5-5"/><circle cx="12" cy="12" r="1"/></>,
   down: <path d="M12 5v14M6 13l6 6 6-6" />,
   grip: <><circle cx="9" cy="6" r="1.1" /><circle cx="15" cy="6" r="1.1" /><circle cx="9" cy="12" r="1.1" /><circle cx="15" cy="12" r="1.1" /><circle cx="9" cy="18" r="1.1" /><circle cx="15" cy="18" r="1.1" /></>,
   pause: <path d="M9 5v14M15 5v14" />,
@@ -64,9 +66,9 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
-export function Icon({name}: {name: IconName}) {
+export function Icon({name, percent}: {name: IconName; percent?: number}) {
   return <svg className="icon" data-icon={name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
-    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
+    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{paths[name]}{name === "gauge" && percent !== undefined && <path className="usage-gauge-fill" d="M4 19a10 10 0 1 1 16 0" pathLength="100" strokeDasharray={`${Math.min(100, Math.max(0, percent))} 100`}/>}</svg>;
 }
 
 type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {

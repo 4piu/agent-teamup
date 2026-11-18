@@ -14,7 +14,7 @@
 .member-card-content { display: grid; gap: var(--space-2_5); min-width: 0; }
 .member-sheet-header { padding: 0 var(--space-4) var(--space-2); }
 .member-card-head { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
-.member-card-identity { display: grid; gap: var(--space-1); min-width: 0; flex: 1; }
+.member-card-identity { display: grid; gap: var(--space-1); min-width: 0; flex: 1; align-self: center; }
 .member-card-name { font-size: var(--text-base); overflow-wrap: anywhere; }
 .member-card-description { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .member-card-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -48,10 +48,8 @@
 .member-card-name-line{min-width:0}
 .member-card-head[data-managed] .member-card-name-line{display:flex;align-items:center;gap:var(--space-1)}
 .member-card-head[data-managed] .member-card-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-/* Keep the inline pencil with the name's last word while the rest wraps normally. */
-.member-card-head:not([data-managed]) .member-card-name::after{content:"\2060"}
-.member-fact-edit.ui-button{width:28px;min-width:28px;height:28px;min-height:0;flex:none;vertical-align:middle;padding:var(--space-1);margin-left:var(--space-1)}
-.member-card [data-managed] .member-card-description{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+.member-card .member-card-description[data-managed]{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .member-card-footer{justify-content:flex-start;gap:var(--space-2)}
 .member-usage{display:flex;flex-wrap:wrap;gap:var(--space-2)}
 .member-usage-segment{display:inline-flex;align-items:center;gap:var(--space-1);font-size:var(--text-xs);white-space:nowrap}
@@ -59,4 +57,8 @@
 .member-usage-segment[data-historical]{color:var(--muted-foreground)}
 .member-facts .fact[data-historical] .member-usage{color:var(--foreground)}
 .member-menu-separator{height:1px;background:var(--border);margin:var(--space-1) 0}
-@media(hover:none){.member-fact-edit.ui-button{width:44px;height:44px;min-height:44px}}
+.member-value-button.ui-button{max-width:100%;min-width:0;min-height:28px;padding:0 var(--space-1);gap:var(--space-1);border:0;background:transparent;color:inherit;font-weight:inherit;vertical-align:middle}
+.member-value-button.ui-button:hover,.member-value-button.ui-button:focus-visible{background:var(--muted)}
+.member-value-button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.member-value-button .icon{width:16px;height:16px;flex:none}
+@media(hover:none){.member-value-button.ui-button{min-width:44px;min-height:44px}}

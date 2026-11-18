@@ -49,7 +49,7 @@ import "./accent-presets.css";
 import "./styles.css";
 import {Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
-import {UsageBlock, useUsageSummary} from "./usage-ui";
+import {UsageMeter, useUsageSummary} from "./usage-ui";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
 import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
@@ -914,10 +914,9 @@ export function App({controller, browserAccess}: AppProps) {
 	<aside className="shell-landmark" aria-labelledby="roster-heading">
 	<PanelResizer panel="roster" label="Resize members" width={panels.widths.roster} onResize={(width) => panels.set("roster", width)} />
 	<div ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby={rosterOpen ? "roster-heading" : undefined} role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
-	  <div className="region-heading"><h2 id="roster-heading">Members</h2>
+	  <div className="region-heading"><h2 id="roster-heading">Members</h2><UsageMeter lines={usage.lines}/>
 	    {permissions?.managerOperations && <Menu trigger={<IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" />} items={[{id:"create",label:"Create agent"},{id:"add_existing",label:"Add existing conversation"}]} onSelect={id => setAddAgentOpen(id as "create" | "add_existing")} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
-      <UsageBlock lines={usage.lines} />
       <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) =>
         <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
           reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} onRemove={removal.open} />)}</ul>

@@ -1,4 +1,4 @@
-import {roomPermissions} from "./admin";
+import {Icon} from "./icons";
 import {memberContext} from "./composition";
 import {adapterName, newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
 import {MemberPresence} from "./member-presence";
@@ -25,12 +25,11 @@ export function appName(member: Pick<Member, "runtime">): string | undefined {
  * A member's profile card (artboards 1 and 6): who they are and how they are doing, from what Teamup observed, with the
  * actions at the foot. A popover on a wide screen and a sheet below 640 px put the same content in front of the person.
  */
-export type CardAction = "details" | "model" | "autocompact" | "conversation" | "commands";
-export function cardOffers(member: Member, operator: boolean, administrator: boolean, hostsLoaded: boolean, hosts: WorkerHost[]) {
+export type CardAction = "model" | "autocompact" | "conversation" | "commands";
+export function cardOffers(member: Member, operator: boolean, hostsLoaded: boolean, hosts: WorkerHost[]) {
   const online = hostsLoaded && !hostOffline(member, hosts);
   const offer = adapterOffer(member, hosts);
-  return {details: administrator && member.membership !== "dismissed" && !member.dismissed_at && !(hostsLoaded && hostOffline(member, hosts)),
-    model: operator && isManaged(member) && online && member.worker?.state === "running" && offer.change_model,
+  return {model: operator && isManaged(member) && online && member.worker?.state === "running" && offer.change_model,
     autocompact: operator && isManaged(member) && online && Boolean(member.worker) && offer.autocompact,
     conversation: operator && isManaged(member) && online && Boolean(member.worker), commands: operator && isManaged(member)};
 }
@@ -41,13 +40,13 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   const [, tick] = useState(0);
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
   const room = useSyncExternalStore(useCallback(listener => controller.subscribe(listener), [controller]), useCallback(() => controller.current(), [controller]), useCallback(() => controller.current(), [controller]));
-  const offers = cardOffers(member, room.snapshot?.caller.role === "operator", Boolean(room.snapshot && roomPermissions(room.snapshot).roomAdministration), workers.hostsLoaded, workers.hosts);
-  const edit = (action: CardAction, label: string) => onAction && <IconButton className="member-fact-edit" icon="edit" label={label} variant="ghost" onClick={() => onAction(action)}/>;
+  const offers = cardOffers(member, room.snapshot?.caller.role === "operator", workers.hostsLoaded, workers.hosts);
+  const change = (action: CardAction) => onAction ? () => onAction(action) : undefined;
   const pending = newestPendingCommand(workers.openCommands, member.id);
-  return <>{part !== "rest" && <MemberCardHeader member={member} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} edit={offers.details && edit("details", "Edit details")} />}
+  return <>{part !== "rest" && <MemberCardHeader member={member} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
     {part !== "header" && <>{pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}{isManaged(member) && <WorkerCardResult member={member} controller={controller}/>}
-      <MemberCardBody member={member} edits={{Model: offers.model ? edit("model", "Change model") : undefined, "Auto-compact": offers.autocompact ? edit("autocompact", "Change auto-compact limit") : undefined}}/>
-      {(offers.conversation || offers.commands) && <div className="member-card-footer">{offers.conversation && <Button size="sm" onClick={() => onAction?.("conversation")}>Open conversation</Button>}{offers.commands && <Button variant="outline" size="sm" onClick={() => onAction?.("commands")}>Commands</Button>}</div>}</>}</>;
+      <MemberCardBody member={member} changes={{Model: offers.model ? change("model") : undefined, "Auto-compact": offers.autocompact ? change("autocompact") : undefined}}/>
+      {(offers.conversation || offers.commands) && <div className="member-card-footer"><Button size="sm" onClick={() => onAction?.(offers.conversation ? "conversation" : "commands")}>{offers.conversation ? "Conversation" : "Actions"}</Button></div>}</>}</>;
 }
 
 const commandKinds: Record<string, string> = {create: "Create", add_existing: "Add existing conversation", pause: "Pause room delivery", resume: "Resume room delivery", start: "Start", stop: "Stop", clear: "Clear conversation", compact: "Compact", change_model: "Change model", change_autocompact: "Change auto-compact limit", stop_task: "Stop current task", remove: "Remove from room"};
@@ -109,8 +108,8 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
   }
   const sender = (command: WorkerCommand) => command.sender.kind === "operator" ? "by the command line" : room.snapshot?.members.find(item => item.id === command.sender.member_id && item.membership !== "dismissed" && !item.dismissed_at)?.display_name;
   return <section className="worker-history">
-        {error && <><p role="alert">Couldn't load the commands. {error}</p><Button variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>Try again</Button></>}
-        {!error && !loading && history.items.length === 0 && <p>No commands yet.</p>}
+        {error && <><p role="alert">Couldn't load the actions. {error}</p><Button variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>Try again</Button></>}
+        {!error && !loading && history.items.length === 0 && <p>No actions yet.</p>}
         <ol>{history.items.map(command => <li key={command.command_id}>
           <p>{commandKinds[command.kind]} · {commandStates[command.state]}</p>
           <p><Time value={command.created_at}/> · {command.sender.kind === "operator" ? sender(command) : sender(command) ? `by ${sender(command)}` : "by a removed member"}</p>
@@ -121,7 +120,7 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
 }
 
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
-export function MemberCardHeader({member, hosts, titleID, onClose, pending, edit}: {member: Member; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void; edit?: ReactNode}) {
+export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {member: Member; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
   const narrow = useNarrow();
   const badge = memberBadge(member, pending);
   const presenceOnly = badge.label === "Online" || badge.label === "Offline";
@@ -129,36 +128,36 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, edit
   const resumes = isManaged(member) && member.worker?.state === "limited" && member.worker.resumes_at ? member.worker.resumes_at : undefined;
   const app = appName(member);
   const chipText = cardChipText(member, app);
-  return <div className="member-card-head" data-managed={isManaged(member) || undefined}>
+  return <><div className="member-card-head" data-managed={isManaged(member) || undefined}>
     <Avatar memberID={member.id} size={40} />
     <div className="member-card-identity">
-      <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore>{member.display_name}</strong>{edit}</div>
-      {!isManaged(member) && member.description && <p className="member-card-description">{member.description}</p>}
+      <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
         {member.kind !== "human" && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</>}</Badge>}
         {hosts && hostOffline(member, hosts) && <Badge tone="outline">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
         {member.kind !== "human" && chipText && <Badge tone="outline">{chipText}</Badge>}
       </div>
-      {isManaged(member) && member.presence === "offline" && <MemberPresence member={member}/>}
-      {isManaged(member) && member.description && <p className="member-card-description" title={isManaged(member) && !narrow ? member.description : undefined}>{member.description}</p>}
-      {workerActivity(member) && <p className="worker-activity" title={workerActivity(member)}>{workerActivity(member)}</p>}
     </div>
     {onClose && <IconButton icon="close" label="Close" variant="ghost" className="member-card-close" onClick={onClose} />}
-  </div>;
+  </div>
+  {isManaged(member) && member.presence === "offline" && <MemberPresence member={member}/>}
+  {member.description && <p className="member-card-description" data-managed={isManaged(member) || undefined} title={isManaged(member) && !narrow ? member.description : undefined}>{member.description}</p>}
+  {workerActivity(member) && <p className="worker-activity" title={workerActivity(member)}>{workerActivity(member)}</p>}</>;
+
 }
 
 export function autocompactFact(value: "auto" | number | null): string | undefined {
-  return value === null ? undefined : value === "auto" ? "Compacts at the app's default" : `Compacts at ${Number((value / 1000).toFixed(3))}k tokens`;
+  return value === null ? undefined : value === "auto" ? "default" : `${Number((value / 1000).toFixed(3))}k tokens`;
 }
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
 /** What shows under the header: the one note about earlier sessions and the facts. */
-export function MemberCardBody({member, formatTime: render, edits = {}}: {member: Member; formatTime?: (value: string) => ReactNode; edits?: Record<string, ReactNode>}) {
+export function MemberCardBody({member, formatTime: render, changes = {}}: {member: Member; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
   const facts = memberFacts(member, render ?? ((value) => <Time value={value} />));
-  for (const [label,edit] of Object.entries(edits)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === "Model" ? 0 : facts[0]?.label === "Model" ? 1 : 0, 0, {label, value: "Not reported"});
+  for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === "Model" ? 0 : facts[0]?.label === "Model" ? 1 : 0, 0, {label, value: "Not reported"});
   const note = sessionNote(member, facts, render ?? ((value) => <Time value={value} />));
-  return <><dl className="member-facts">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd>{fact.value}{edits[fact.label]}</dd></div>)}</dl>{note && <p className="member-card-note">{note}</p>}</>;
+  return <><dl className="member-facts">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd>{changes[fact.label] ? <Button variant="ghost" className="member-value-button" aria-label={`${fact.label}: ${fact.value}`} aria-haspopup="dialog" data-tooltip={fact.label === "Model" ? "Change model" : "Change auto-compact limit"} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl>{note && <p className="member-card-note">{note}</p>}</>;
 }
 
 /** The single note about a card's values: an offline member's values, or some earlier session's, are stated once, not per field. */

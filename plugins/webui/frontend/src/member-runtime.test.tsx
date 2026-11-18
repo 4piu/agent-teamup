@@ -4,7 +4,7 @@ import {autocompactFact, appName, MemberCardBody, memberFacts} from "./member-ru
 import type {Member, MemberRuntime} from "./types";
 
 const at = "2026-10-16T12:00:00Z";
-it.each([[null, undefined], ["auto", "Compacts at the app's default"], [200000, "Compacts at 200k tokens"], [1000000, "Compacts at 1000k tokens"], [150500, "Compacts at 150.5k tokens"], [150001, "Compacts at 150.001k tokens"]] as const)("W3b auto-compact fact %s", (value, expected) => {
+it.each([[null, undefined], ["auto", "default"], [200000, "200k tokens"], [1000000, "1000k tokens"], [150500, "150.5k tokens"], [150001, "150.001k tokens"]] as const)("W3b auto-compact fact %s", (value, expected) => {
   expect(autocompactFact(value)).toBe(expected);
 });
 const item = {observed_at: at, source: "test", historical: false};

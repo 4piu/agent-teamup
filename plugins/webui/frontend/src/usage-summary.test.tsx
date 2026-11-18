@@ -1,7 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {UsageDismissals, usageLines, usageWarnPercent} from "./usage-summary";
-import {UsageBlock} from "./usage-ui";
+import {UsageMeter} from "./usage-ui";
 import type {Member, RuntimeLimitWindow} from "./types";
 
 const NOW = Date.parse("2026-11-10T12:00:00Z");
@@ -91,12 +91,14 @@ describe("the usage summary", () => {
     expect(usageWarnPercent([{key: "usage_warn_percent", running: "90"}])).toBe(80);
     expect(usageWarnPercent([{key: "usage_warn_percent", running: 90}])).toBe(90);
   });
-  it("renders the block with a level-3 heading, warning and greyed lines, and nothing without windows", () => {
-    expect(renderToStaticMarkup(<UsageBlock lines={[]} />)).toBe("");
-    const html = renderToStaticMarkup(<UsageBlock lines={usageLines([member("a", [win({used_percent: 85}), win({slot: "seven_day", kind: "weekly", window_minutes: 10080, observed_at: ago(30)})])], NOW, 80)} />);
-    expect(html).toContain("<h3");
-    expect(html).toContain(">Usage</h3>");
-    expect(html).toMatch(/data-warn="true"[^>]*>Claude · 5-hour 85%/);
-    expect(html).toMatch(/data-historical="true"[^>]*>Claude · weekly 42% as of /);
+  it("renders the gauge from the fresh maximum, or nothing without windows", () => {
+    expect(renderToStaticMarkup(<UsageMeter lines={[]} />)).toBe("");
+    const html = renderToStaticMarkup(<UsageMeter lines={usageLines([member("a", [win({used_percent: 85}), win({slot: "seven_day", kind: "weekly", window_minutes: 10080, used_percent: 99, observed_at: ago(30)})])], NOW, 80)} />);
+    expect(html).toContain('aria-label="Usage: 85% highest"');
+    expect(html).toContain('data-warn="true"');
+    expect(html).not.toContain('data-historical="true"');
+    const stale = renderToStaticMarkup(<UsageMeter lines={usageLines([member("a", [win({observed_at: ago(30)})])], NOW, 80)} />);
+    expect(stale).toContain('data-historical="true"');
+    expect(stale).not.toContain('data-warn="true"');
   });
 });
