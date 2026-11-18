@@ -3,48 +3,132 @@
 package main
 
 import (
- "context"
- "encoding/json"
- "fmt"
- "os"
- "strconv"
- "strings"
- "time"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
 
- "github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
- "github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
- "github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
 )
 
-type reader interface { History(context.Context,adapter.Subject,string,adapter.HistoryQuery)(adapter.HistoryPage,error) }
-type input struct { App,Home,Subject,Folder,Path string }
-type measurement struct { App,Page string; ElapsedMS float64; ReadBytes int64; Items,JSONBytes int; Older bool; ConversationOK bool; SizeBefore,SizeAfter int64; ModBefore,ModAfter string }
-func rchar()(int64,int,error) { raw,e:=os.ReadFile("/proc/self/io");if e!=nil{return 0,0,e};for _,line:=range strings.Split(string(raw),"\n"){if strings.HasPrefix(line,"rchar:"){n,e:=strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line,"rchar:")),10,64);return n,len(raw),e}};return 0,0,fmt.Errorf("no rchar") }
-func fail(e error){fmt.Fprintln(os.Stderr,e);os.Exit(1)}
-func main(){
- var in []input;if e:=json.NewDecoder(os.Stdin).Decode(&in);e!=nil{fail(e)}
- var out []measurement
- for _,v:=range in {
-  var r reader;var namespace string
-  switch v.App {
-  case "Claude Code": r=&claudeadapter.Adapter{Executable:"/bin/false",ConfigDir:v.Home,Project:v.Folder};namespace="claude-code-session-v1"
-  case "Codex": if e:=os.Setenv("CODEX_HOME",v.Home);e!=nil{fail(e)};r=&codexadapter.Adapter{Executable:"/bin/false",Project:v.Folder};namespace="codex"
-  default:fail(fmt.Errorf("unknown app %q",v.App))
-  }
-  q:=adapter.HistoryQuery{}
-  for _,name:=range []string{"newest","before"} {
-   s,e:=os.Stat(v.Path);if e!=nil{fail(e)}
-   n,own,e:=rchar();if e!=nil{fail(e)}
-   ctx,cancel:=context.WithTimeout(context.Background(),8*time.Second);start:=time.Now();p,e:=r.History(ctx,adapter.Subject{Namespace:namespace,Value:v.Subject},v.Folder,q);elapsed:=time.Since(start);cancel()
-   after,_,ioErr:=rchar();if e!=nil{fail(e)};if ioErr!=nil{fail(ioErr)}
-   end,e:=os.Stat(v.Path);if e!=nil{fail(e)}
-   encoded,e:=json.Marshal(p.Items);if e!=nil{fail(e)}
-   m:=measurement{App:v.App,Page:name,ElapsedMS:float64(elapsed.Microseconds())/1000,ReadBytes:after-n-int64(own),Items:len(p.Items),JSONBytes:len(encoded),Older:p.Older!="",ConversationOK:p.Conversation==v.Subject,SizeBefore:s.Size(),SizeAfter:end.Size(),ModBefore:s.ModTime().UTC().Format(time.RFC3339Nano),ModAfter:end.ModTime().UTC().Format(time.RFC3339Nano)}
-   out=append(out,m)
-   // Emit measurements even on an oracle failure, without any conversation text.
-   if elapsed>=300*time.Millisecond||m.ReadBytes>=8*1024*1024||len(p.Items)>100||len(encoded)>192*1024||!m.ConversationOK||p.Older=="" { _=json.NewEncoder(os.Stdout).Encode(out);fail(fmt.Errorf("U-6 bound/page failure on %s %s",v.App,name)) }
-   q=adapter.HistoryQuery{Before:p.Older}
-  }
- }
- if e:=json.NewEncoder(os.Stdout).Encode(out);e!=nil{fail(e)}
+type reader interface {
+	History(context.Context, adapter.Subject, string, adapter.HistoryQuery) (adapter.HistoryPage, error)
+}
+type input struct{ App, Home, Subject, Folder, Path string }
+type measurement struct {
+	App, Page             string
+	ElapsedMS             float64
+	ReadBytes             int64
+	Items, JSONBytes      int
+	Older                 bool
+	ConversationOK        bool
+	SizeBefore, SizeAfter int64
+	ModBefore, ModAfter   string
+}
+
+func rchar() (int64, int, error) {
+	raw, e := os.ReadFile("/proc/self/io")
+	if e != nil {
+		return 0, 0, e
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "rchar:") {
+			n, e := strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(line, "rchar:")), 10, 64)
+			return n, len(raw), e
+		}
+	}
+	return 0, 0, fmt.Errorf("no rchar")
+}
+
+// Encode exactly the public item fields rather than depending on optional
+// JSON tags on the in-process seam's structs.
+func wireItems(items []adapter.HistoryItem) []map[string]any {
+	out := make([]map[string]any, 0, len(items))
+	for _, i := range items {
+		m := map[string]any{"id": i.ID, "kind": i.Kind, "at": nil}
+		if !i.At.IsZero() {
+			m["at"] = i.At.UTC().Format(time.RFC3339Nano)
+		}
+		if i.Kind != "tool" {
+			m["text"] = i.Text
+			m["text_bytes"] = i.TextBytes
+		}
+		if t := i.Tool; t != nil {
+			m["tool"] = map[string]any{"name": t.Name, "summary": t.Summary, "status": t.Status, "input": t.Input, "output": t.Output, "input_bytes": t.InputBytes, "output_bytes": t.OutputBytes}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+func fail(e error) { fmt.Fprintln(os.Stderr, e); os.Exit(1) }
+func main() {
+	var in []input
+	if e := json.NewDecoder(os.Stdin).Decode(&in); e != nil {
+		fail(e)
+	}
+	var out []measurement
+	for _, v := range in {
+		var r reader
+		var namespace string
+		switch v.App {
+		case "Claude Code":
+			r = &claudeadapter.Adapter{Executable: "/bin/false", ConfigDir: v.Home, Project: v.Folder}
+			namespace = "claude-code-session-v1"
+		case "Codex":
+			if e := os.Setenv("CODEX_HOME", v.Home); e != nil {
+				fail(e)
+			}
+			r = &codexadapter.Adapter{Executable: "/bin/false", Project: v.Folder}
+			namespace = "codex"
+		default:
+			fail(fmt.Errorf("unknown app %q", v.App))
+		}
+		q := adapter.HistoryQuery{}
+		for _, name := range []string{"newest", "before"} {
+			s, e := os.Stat(v.Path)
+			if e != nil {
+				fail(e)
+			}
+			n, own, e := rchar()
+			if e != nil {
+				fail(e)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			start := time.Now()
+			p, e := r.History(ctx, adapter.Subject{Namespace: namespace, Value: v.Subject}, v.Folder, q)
+			elapsed := time.Since(start)
+			cancel()
+			after, _, ioErr := rchar()
+			if e != nil {
+				fail(e)
+			}
+			if ioErr != nil {
+				fail(ioErr)
+			}
+			end, e := os.Stat(v.Path)
+			if e != nil {
+				fail(e)
+			}
+			encoded, e := json.Marshal(wireItems(p.Items))
+			if e != nil {
+				fail(e)
+			}
+			m := measurement{App: v.App, Page: name, ElapsedMS: float64(elapsed.Microseconds()) / 1000, ReadBytes: after - n - int64(own), Items: len(p.Items), JSONBytes: len(encoded), Older: p.Older != "", ConversationOK: p.Conversation == v.Subject, SizeBefore: s.Size(), SizeAfter: end.Size(), ModBefore: s.ModTime().UTC().Format(time.RFC3339Nano), ModAfter: end.ModTime().UTC().Format(time.RFC3339Nano)}
+			out = append(out, m)
+			// Emit measurements even on an oracle failure, without any conversation text.
+			if elapsed >= 300*time.Millisecond || m.ReadBytes >= 8*1024*1024 || len(p.Items) > 100 || len(encoded) > 192*1024 || !m.ConversationOK || p.Older == "" {
+				_ = json.NewEncoder(os.Stdout).Encode(out)
+				fail(fmt.Errorf("U-6 bound/page failure on %s %s", v.App, name))
+			}
+			q = adapter.HistoryQuery{Before: p.Older}
+		}
+	}
+	if e := json.NewEncoder(os.Stdout).Encode(out); e != nil {
+		fail(e)
+	}
 }
