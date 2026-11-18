@@ -62,5 +62,8 @@ func (r *Repository) projectMemberLocked(ctx context.Context, database queryer, 
 		return fmt.Errorf("project member delivery state: %w", err)
 	}
 	member.Worker, err = projectWorker(ctx, database, member.ID, r.now())
+	r.live.mu.Lock()
+	r.live.projectWorkerActivityLocked(member)
+	r.live.mu.Unlock()
 	return err
 }

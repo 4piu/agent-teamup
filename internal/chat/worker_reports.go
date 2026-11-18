@@ -77,6 +77,7 @@ type WorkerReport struct {
 
 // Worker is the display-only projection of the latest accepted report.
 type Worker struct {
+	Activity    *WorkerActivity      `json:"activity"`
 	Autocompact any                  `json:"autocompact"`
 	Adapter     string               `json:"adapter"`
 	State       string               `json:"state"`

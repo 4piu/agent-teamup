@@ -739,6 +739,7 @@ func (r *Repository) ExpireHostCommands(ctx context.Context, hostID, sessionID s
 	defer r.notifyWorkerCutoffs(&committed)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.endWorkerViewHostSessionLocked(hostID, sessionID)
 	var cutoffs []workerCutoff
 	err := r.withWriteDuringDrain(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, workerCommandSelect+` WHERE target_host_id=? AND state='pending' AND kind<>'remove'

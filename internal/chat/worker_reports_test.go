@@ -117,7 +117,7 @@ func TestWorkerReportLatestHostAndCanonicalLiveProjection(t *testing.T) {
 	_ = json.Unmarshal(raw, &wire)
 	var worker map[string]json.RawMessage
 	_ = json.Unmarshal(wire["worker"], &worker)
-	if len(worker) != 12 || string(worker["autocompact"]) != "null" || string(worker["limits"]) != "[]" || string(worker["context"]) != `{"used_tokens":12,"window_tokens":null}` {
+	if len(worker) != 13 || string(worker["activity"]) != "null" || string(worker["autocompact"]) != "null" || string(worker["limits"]) != "[]" || string(worker["context"]) != `{"used_tokens":12,"window_tokens":null}` {
 		t.Fatalf("worker wire = %s", wire["worker"])
 	}
 }

@@ -28,6 +28,8 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now() }
 
 type Repository struct {
+	conversationReads          map[string]*pendingConversationRead
+	conversationWake           chan struct{}
 	store                      *storage.Store
 	sessions                   *session.Manager
 	clock                      Clock

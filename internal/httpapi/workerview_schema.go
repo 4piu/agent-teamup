@@ -1,0 +1,201 @@
+package httpapi
+
+import (
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"strings"
+	"sync"
+)
+
+// Request schemas from the WORKERVIEW interface. Validate host answers before
+// relaying them, including nested required fields and cursor/item bounds.
+const workerviewSchemaDocument = `{
+  "$defs": {
+    "activity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "conversation": {
+              "type": "string"
+            },
+            "items": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "maxLength": 256
+                  },
+                  "kind": {
+                    "enum": [
+                      "prompt",
+                      "reply",
+                      "tool",
+                      "gap"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "text_bytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "tool": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "summary": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "status": {
+                        "enum": [
+                          "running",
+                          "done",
+                          "failed"
+                        ]
+                      },
+                      "input": {
+                        "type": "string"
+                      },
+                      "output": {
+                        "type": "string"
+                      },
+                      "input_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "output_bytes": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "summary",
+                      "status",
+                      "input",
+                      "output",
+                      "input_bytes",
+                      "output_bytes"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "at"
+                ]
+              }
+            },
+            "older": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 256
+            },
+            "newer": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "replaced": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "conversation",
+            "items",
+            "older",
+            "newer",
+            "replaced"
+          ]
+        },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "text"
+          ]
+        }
+      },
+      "required": [],
+      "oneOf": [
+        {
+          "required": [
+            "page"
+          ]
+        },
+        {
+          "required": [
+            "error"
+          ]
+        }
+      ]
+    }
+  }
+}`
+
+var workerviewSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
+	document, err := jsonschema.UnmarshalJSON(strings.NewReader(workerviewSchemaDocument))
+	if err != nil {
+		return nil, err
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.AssertFormat()
+	const resource = "urn:teamup:workerview"
+	if err := compiler.AddResource(resource, document); err != nil {
+		return nil, err
+	}
+	schemas := make(map[string]*jsonschema.Schema)
+	for _, name := range []string{"activity", "answer"} {
+		schema, err := compiler.Compile(resource + "#/$defs/" + name)
+		if err != nil {
+			return nil, err
+		}
+		schemas[name] = schema
+	}
+	return schemas, nil
+})
