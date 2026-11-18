@@ -78,18 +78,22 @@ it('WU-7 a card dialog returns focus without reopening card, and next keyboard f
  expect(avatar.getAttribute('aria-expanded')).toBe('true');
 });
 
-it.each(['trigger','context'])('WU-9 Message selection from %s preserves action-owned composer focus',async opening=>{
+it.each(['trigger','context'].flatMap(opening=>[false,true].map(deferred=>({opening,deferred}))))('WU-9 Message selection from $opening preserves composer focus (deferred=$deferred)',async({opening,deferred})=>{
  const composer=document.createElement('textarea');composer.setAttribute('aria-label','Message');document.body.append(composer);
  try{
-  const {avatar,trigger}=await mount(false,()=>composer.focus());
+  const action=vi.fn(()=>{if(deferred)requestAnimationFrame(()=>composer.focus());else composer.focus();});
+  const {avatar,trigger}=await mount(false,action);
   await act(async()=>{
    if(opening==='trigger')trigger.click();
    else{avatar.focus();avatar.dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}));}
   });
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,40));});
   const message=[...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item=>item.textContent==='Message Ada')!;
-  await act(async()=>{message.focus();message.click();});
+  await act(async()=>message.focus());
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,40));});
+  await act(async()=>message.click());
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,40));});
+  expect(action).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(composer);
  }finally{composer.remove();}
 });

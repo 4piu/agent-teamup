@@ -25,18 +25,23 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
   onOpenChange?: (open: boolean) => void; className?: string; note?: ReactNode; open?: boolean; point?: {x: number; y: number}; focusFirst?: boolean; finalFocus?: () => HTMLElement | null}) {
   const base = useId();
   const popup = useRef<HTMLDivElement>(null);
+  // Item actions own their resulting focus; only Escape requests an explicit return.
+  const closeReason = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!open || !focusFirst) return;
     const frame = requestAnimationFrame(() => popup.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus());
     return () => cancelAnimationFrame(frame);
   }, [open, focusFirst]);
-  return <BaseMenu.Root open={open} onOpenChange={(open) => onOpenChange?.(open)}>
+  return <BaseMenu.Root open={open} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;onOpenChange?.(open);}}>
     <BaseMenu.Trigger render={trigger} />
     <BaseMenu.Portal keepMounted><BaseMenu.Positioner className="ui-positioner" align={point ? "start" : undefined} sideOffset={point ? 0 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : undefined}>
-      <BaseMenu.Popup ref={popup} finalFocus={finalFocus} className={`ui-popup ui-menu${className ? ` ${className}` : ""}`}>
+      <BaseMenu.Popup ref={popup} finalFocus={finalFocus ? () => closeReason.current === "escape-key" ? finalFocus() : false : undefined} className={`ui-popup ui-menu${className ? ` ${className}` : ""}`}>
         {note && <div className="ui-menu-note" role="status">{note}</div>}
         {items.map((item) => <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator"/>}<BaseMenu.Item className="ui-menu-item" data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
-          aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => onSelect(item.id)}
+          aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {
+            // Let the library finish its selection focus before the action moves it.
+            queueMicrotask(() => onSelect(item.id));
+          }}
           aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
           {item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
