@@ -235,6 +235,8 @@ func TestBrowserRouteAllowlistRejectsInvalidFiles(t *testing.T) {
 		{"named placeholder", `{"allowed":[["GET","/v1/members/{x}"]]}`, "entry 1|invalid literal segment"},
 		{"empty verb", `{"allowed":[["POST","/v1/members/{}:"]]}`, "entry 1|invalid action segment"},
 		{"colon in verb", `{"allowed":[["POST","/v1/members/{}:x:y"]]}`, "entry 1|invalid action segment"},
+		{"dot verb", `{"allowed":[["POST","/v1/members/{}:."]]}`, "entry 1|invalid action segment"},
+		{"dot dot verb", `{"allowed":[["POST","/v1/members/{}:.."]]}`, "entry 1|invalid action segment"},
 		{"dot", `{"allowed":[["GET","/v1/."]]}`, "entry 1|invalid literal segment"},
 		{"dot dot", `{"allowed":[["GET","/v1/.."]]}`, "entry 1|invalid literal segment"},
 		{"literal brace", `{"allowed":[["GET","/v1/a}"]]}`, "entry 1|invalid literal segment"},
