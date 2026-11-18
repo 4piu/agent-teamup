@@ -1,5 +1,7 @@
 # Catalog baseline mapping
 
+Changelog: 2026-11-18 — AT-323 CARDPOLISH retakes 42 dark references (32 desktop, 10 phone) and adds `usage-popover` for both viewports; every key is classified below. The 1% screenshot oracle is unchanged.
+
 Changelog: 2026-11-18 — AT-321 WORKERUI retakes seven dark references (desktop-1440 `member-card-worker`; phone-390 `member-card-worker`, `member-card-historical`, `member-card-human-long`, `member-menu`) and adds the `worker-panel-conversation` and `worker-panel-commands` scenes (desktop-1440, phone-390); see the AT-321 section at the end.
 
 Changelog: 2026-11-17 — AT-319 PAGETIDY retakes five dark references (desktop-1440 `settings-general`; phone-390 `settings-general`, `settings-attachments`, `human-status-popover`, `room-reply-chain`) and adds the `settings-room` scene (desktop-1440, phone-390); see the AT-319 section at the end.
@@ -180,3 +182,59 @@ Retaken from the stable actual of the unchanged screenshot assertion at the comp
 | phone-390 / member-menu | **Page rules:** the four groups of WU-L3 with separators (Open, Run, Room, Remove); `Change model`, `Change auto-compact limit`, `Edit details` and the role items are gone; Stop current task precedes Stop (WU-11). |
 | desktop-1440 and phone-390 / worker-panel-conversation | **New scene (WU-L2, WU-13 to WU-17):** two tabs, `Asked` blocks, one name label per turn, a closed `Used 6 tools (1 failed)` group, an open `Used 2 tools` group with its rows and round chevrons, the idle status line. The desktop panel is a 560 px side sheet, the phone panel full screen. |
 | desktop-1440 and phone-390 / worker-panel-commands | **New scene (WU-L2, WU-8):** Commands tab selected, three `· Done` lines newest first, no status line. |
+
+
+## AT-323 CARDPOLISH
+
+C-1 retakes at product `e5747d0a` and combined F-1/P2 fix `7d98c7b8`, using the pinned Playwright container at desktop 1440×900 and touch phone 390×844. Every reference was viewed by eye against CP-1–11; dark/light contact sheets and desktop/phone exploration were also reviewed. The frontend CSS is identical between those product heads.
+
+The 38 first-run mismatches use the stable actual PNG emitted by the unchanged screenshot assertion. Required references that passed within tolerance, plus the new popup, use captures of that same settled assertion state retained by the catalog (also when a missing reference cannot be written through the runner's read-only mount). No compositing or tolerance change. Missing-popup-reference EROFS errors are setup evidence, not product failures. First failures remain under `logs/cardpolish/stage1-e5747d0a`; `reference-manifest.json` records source paths, product heads, classification and SHA-256 per PNG.
+
+Exact-main control (`7b475c83`, identical tester overlay) passes all 17 selected desktop foreground scenes. A pixel comparison of each candidate/control image outside the roster (x<1058) is exactly zero: `outside-roster-comparison.json`. Small older-reference sidebar/foreground differences are inherited from main, not this change; no candidate-only foreground change is accepted. The first candidate/control jobs were externally interrupted during report assembly and are excluded from pass claims; their captures and interruption manifests are retained.
+
+| Dark key | Classification and visual review |
+|---|---|
+| desktop-1440 / composer-urgent | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / dialog-add-agent | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / dialog-add-existing | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / dialog-change-model | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / dialog-dismiss-member | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / dialog-image-viewer | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / dialog-remove-worker | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / emoji-picker | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / human-status-popover | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / member-card-historical | **Viewed:** CP-1–2: aligned historical identity and removed details pencil; retained activity and last-session notice. |
+| desktop-1440 / member-card-human-long | **Viewed:** CP-1–2: long person name wraps beside aligned avatar, details pencil removed; CP-7 header gauge and shifted roster. |
+| desktop-1440 / member-card-worker | **Viewed:** CP-1–4: aligned 40 px identity, status/app under name, value controls and default text, one Conversation footer; CP-7 header gauge replaces the roster Usage block. |
+| desktop-1440 / member-menu | **Viewed:** CP-6: grouped/reordered actions, Edit details and independent role action; moves absent on desktop. CP-7 roster Usage block replaced by header gauge. |
+| desktop-1440 / question-detail | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / recipient-picker | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-eight-recipients | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-for-you | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-global | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-image-attachment | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-long-channel | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-long-message | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-mentions | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-message-actions | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-questions | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-receipts-popover | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-reply-chain | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / room-urgent-and-low | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / roster | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / search-results | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / state-disconnected | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| desktop-1440 / usage-popover | **Viewed:** New CP-8 surface: header gauge opens Usage with the existing two stale windows, percentages, freshness text and mini-bars; phone popup stays within viewport. |
+| desktop-1440 / worker-panel-commands | **Viewed:** CP-4/CP-9: Actions replaces Commands; integrated title/tabs and selected underline; same three Done commands and no conversation status bar. |
+| desktop-1440 / worker-panel-conversation | **Viewed:** CP-4, CP-9–11/CP-L5: integrated title/tabs and Actions text, selected underline at header bottom, prompt-time dividers, rounded muted requests without Asked, plain replies without name labels, preserved open/closed tool groups, muted bordered status bar with dot. |
+| phone-390 / dialog-change-model | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| phone-390 / dialog-dismiss-member | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| phone-390 / dialog-remove-worker | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| phone-390 / member-card-historical | **Viewed:** CP-1–2: aligned historical identity and removed details pencil; retained activity and last-session notice. CP-7 background roster shift where visible. |
+| phone-390 / member-card-human-long | **Viewed:** CP-1–2: long person name wraps beside aligned avatar, details pencil removed; CP-7 header gauge and shifted roster. |
+| phone-390 / member-card-worker | **Viewed:** CP-1–4: aligned 40 px identity, status/app under name, value controls and default text, one Conversation footer; CP-7 header gauge replaces the roster Usage block. |
+| phone-390 / member-menu | **Viewed:** CP-6: grouped/reordered actions, Edit details and independent role action; moves retained on touch. CP-7 roster Usage block replaced by header gauge. |
+| phone-390 / roster | **Viewed:** CP-7 only: Members-header gauge replaces the roster Usage block; roster rows shift upward. Foreground scene content and controls retained. |
+| phone-390 / usage-popover | **Viewed:** New CP-8 surface: header gauge opens Usage with the existing two stale windows, percentages, freshness text and mini-bars; phone popup stays within viewport. |
+| phone-390 / worker-panel-commands | **Viewed:** CP-4/CP-9: Actions replaces Commands; integrated title/tabs and selected underline; same three Done commands and no conversation status bar. |
+| phone-390 / worker-panel-conversation | **Viewed:** CP-4, CP-9–11/CP-L5: integrated title/tabs and Actions text, selected underline at header bottom, prompt-time dividers, rounded muted requests without Asked, plain replies without name labels, preserved open/closed tool groups, muted bordered status bar with dot. |
