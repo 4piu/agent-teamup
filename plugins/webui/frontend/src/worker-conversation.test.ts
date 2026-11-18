@@ -258,3 +258,25 @@ it("WV-19 late results cannot pin a call across its evicted history range", asyn
   await store.older();
   expect(store.current().items.find(item => item.id === "400")?.tool).toMatchObject({name: "shell", input: "long command", status: "done", output: "done"});
 });
+
+it.each([false, true])("WV-19 preserves a null start cursor after a live page, append=%s", async append => {
+  vi.useFakeTimers(); let reads = 0;
+  const read = vi.fn(async (): Promise<ConversationPage> => reads++ === 0 ? page(0, 1) : {...page(1, append ? 1 : 0), older: "c:1"});
+  store = new WorkerConversation(read); store.configure(true, true, true); await flush();
+  expect(store.current().older).toBeNull();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(store.current().items[0].id).toBe("0");
+  expect(store.current().older).toBeNull();
+  await store.fillOlder(); await store.older();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+it("WV-19 the 101st held result evicts exactly the oldest result", async () => {
+  const result = (n: number) => ({id: `call-${n}`, kind: "tool" as const, at: null, tool: {name: "", summary: "", status: "done" as const, input: "", input_bytes: 0, output: "done", output_bytes: 4}});
+  let answer: ConversationPage = {...page(100), items: Array.from({length: 100}, (_, n) => result(n))};
+  store = new WorkerConversation(async () => answer); store.configure(false, true, true); await flush();
+  answer = {...page(0, 1), items: [result(100)]}; await store.older();
+  const call = (n: number) => ({...result(n), tool: {name: "shell", summary: "run", status: "running" as const, input: "run", input_bytes: 3, output: "", output_bytes: 0}});
+  answer = {...page(0, 2), items: [call(0), call(1)]}; await store.latest();
+  expect(store.current().items[0].tool?.status).toBe("running");
+  expect(store.current().items[1].tool?.status).toBe("done");
+});

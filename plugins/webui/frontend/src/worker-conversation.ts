@@ -151,7 +151,7 @@ export class WorkerConversation {
       for (const id of group.ids) memberships.set(id, memberships.get(id)! - 1);
       return false;
     });
-    let older = this.pages[0]?.before ?? page.older;
+    let older = this.pages.length ? this.pages[0].before : page.older;
     let jumped = reset ? false : this.state.jumped;
     let bytes = this.entries.reduce((sum, entry) => sum + conversationItemBytes(entry.item), 0);
     while (this.entries.length > 500 || bytes > 4 * 1024 * 1024) {
@@ -168,7 +168,7 @@ export class WorkerConversation {
         return false;
       });
       if (mode === "older" && dropped) {jumped = true; this.finalRead = false; this.reconnectRead = false;}
-      else if (mode !== "older") older = this.pages[0]?.before ?? page.older;
+      else if (mode !== "older") older = this.pages.length ? this.pages[0].before : page.older;
     }
     const shown = this.entries.map(entry => entry.item);
     const shownIDs = new Set(shown.map(item => item.id));
