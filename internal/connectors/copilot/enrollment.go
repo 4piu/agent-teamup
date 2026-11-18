@@ -13,7 +13,7 @@ const bridgeSetupTimeout = 20 * time.Second
 
 func copilotBYOCProfile() connectorchat.Profile {
 	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion,
-		SubjectNamespace: SubjectNamespace, DisplayPrefix: "Copilot", DisplayName: "Copilot worker", Description: "GitHub Copilot CLI BYOC conversation"}
+		SubjectNamespace: SubjectNamespace, DisplayPrefix: "Copilot", DisplayName: "Copilot worker", Description: ""}
 }
 
 func copilotEnrollmentHint(err error) error {
@@ -30,5 +30,5 @@ func copilotEnrollmentHint(err error) error {
 }
 
 func managedCopilotProfile() connectorchat.Profile {
-	return connectorchat.Profile{AdapterID: "copilot-acp", AdapterVersion: "1", SubjectNamespace: "copilot", DisplayPrefix: "Copilot", Description: "Managed Copilot conversation"}
+	return connectorchat.Profile{AdapterID: "copilot-acp", AdapterVersion: "1", SubjectNamespace: "copilot", DisplayPrefix: "Copilot", Description: ""}
 }

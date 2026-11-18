@@ -41,7 +41,7 @@ var errLocalRoomClosed = errors.New("Codex room is closed")
 
 func codexBYOCProfile() connectorchat.Profile {
 	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "Codex", Description: "Codex BYOC conversation"}
+		DisplayPrefix: "Codex", Description: ""}
 }
 
 func newLocalRoom(parent context.Context, subject, codexBinary, expectedRoomID string) (Room, error) {

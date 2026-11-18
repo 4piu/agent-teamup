@@ -46,7 +46,7 @@ func RunHold(ctx context.Context, input io.Reader, output io.Writer, threadID, e
 	}
 	return hold.RunPinnedHoldSubject(ctx, input, output, threadID, connectorchat.Profile{
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "Amp", Description: "Amp project-plugin thread",
+		DisplayPrefix: "Amp", Description: "",
 	}, deliveryMethods, ValidThreadID, expectedRoomID)
 }
 

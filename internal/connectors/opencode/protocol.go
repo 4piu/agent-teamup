@@ -263,14 +263,14 @@ type persistentRoomFactory func(context.Context, string, string) (persistentRoom
 func newPersistentRoom(parent context.Context, subject, expectedRoomID string) (persistentRoom, error) {
 	return persistentRoomWithProfile(parent, subject, expectedRoomID, connectorchat.Profile{
 		AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "OpenCode", Description: "OpenCode persistent project-plugin conversation",
+		DisplayPrefix: "OpenCode", Description: "",
 	})
 }
 
 func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{
 		AdapterID: "opencode-service", AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "OpenCode", Description: "Managed OpenCode conversation",
+		DisplayPrefix: "OpenCode", Description: "",
 	}
 }
 

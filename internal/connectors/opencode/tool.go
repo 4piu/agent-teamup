@@ -19,7 +19,7 @@ func newLocalRoom(parent context.Context, subject string) (room, error) {
 	return localroom.New(parent, localroom.Options{
 		Profile: connectorchat.Profile{
 			AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-			DisplayPrefix: "OpenCode", Description: "OpenCode project-plugin conversation",
+			DisplayPrefix: "OpenCode", Description: "",
 		},
 		Subject: subject, InitialStatus: localroom.AgentStatus{Status: "unknown"},
 	})

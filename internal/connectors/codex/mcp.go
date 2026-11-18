@@ -526,7 +526,7 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 func managedBootstrapProfile() connectorchat.Profile {
 	return connectorchat.Profile{
 		AdapterID: ManagedAdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "Codex", Description: "Managed Codex conversation",
+		DisplayPrefix: "Codex", Description: "",
 	}
 }
 

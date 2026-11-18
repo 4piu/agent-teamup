@@ -29,27 +29,27 @@ var profiles = map[string]Profile{
 	"cursor": {
 		Name: "cursor", DisplayName: "Cursor", AdapterID: "teamup.cursor", AdapterVersion: "1",
 		SubjectNamespace: "cursor", PromptMethodID: "cursor/execute-prompt",
-		Description: "Cursor CLI managed ACP conversation",
+		Description: "",
 	},
 	"grok": {
 		Name: "grok", DisplayName: "Grok Build", AdapterID: "teamup.grok-build", AdapterVersion: "1",
 		SubjectNamespace: "grok", PromptMethodID: "grok-build/execute-prompt",
-		Description: "Grok Build managed ACP conversation",
+		Description: "",
 	},
 	"kimi": {
 		Name: "kimi", DisplayName: "Kimi Code", AdapterID: "teamup.kimi-code", AdapterVersion: "1",
 		SubjectNamespace: "kimi", PromptMethodID: "kimi-code/execute-prompt",
-		Description: "Kimi Code managed ACP conversation",
+		Description: "",
 	},
 	"qwen": {
 		Name: "qwen", DisplayName: "Qwen Code", AdapterID: "teamup.qwen-code", AdapterVersion: "1",
 		SubjectNamespace: "qwen", PromptMethodID: "qwen-code/execute-prompt",
-		Description: "Qwen Code managed ACP conversation",
+		Description: "",
 	},
 	"pi": {
 		Name: "pi", DisplayName: "Pi", AdapterID: "teamup.pi", AdapterVersion: "1",
 		SubjectNamespace: "pi",
-		Description:      "Pi extension conversation",
+		Description:      "",
 		Methods: []hold.ManagedMethod{
 			{MethodID: "pi/start-wake", DisplayLabel: "Wake idle Pi", SuccessBoundary: "The extension handed a content-free wake-up to Pi; no message read or native acceptance is claimed.", ResponseKind: "queued", NativeAction: "start"},
 			{MethodID: "pi/follow-up", DisplayLabel: "Queue Pi wake-up", SuccessBoundary: "The extension handed a content-free follow-up wake-up to Pi; no message read or native acceptance is claimed.", ResponseKind: "queued", NativeAction: "queue"},

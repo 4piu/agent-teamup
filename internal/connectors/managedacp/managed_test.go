@@ -18,7 +18,7 @@ func TestProfilesAreExactAndComplete(t *testing.T) {
 	for name, namespace := range want {
 		profile, ok := Lookup(name)
 		if !ok || profile.Name != name || profile.SubjectNamespace != namespace || profile.AdapterID == "" ||
-			profile.AdapterVersion != "1" || profile.DisplayName == "" || (profile.PromptMethodID == "") == (len(profile.Methods) == 0) || profile.Description == "" {
+			profile.AdapterVersion != "1" || profile.DisplayName == "" || (profile.PromptMethodID == "") == (len(profile.Methods) == 0) || profile.Description != "" {
 			t.Fatalf("profile %q = %+v, present=%t", name, profile, ok)
 		}
 	}

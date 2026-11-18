@@ -63,7 +63,7 @@ func runManagedHoldSubject(ctx context.Context, input io.Reader, output io.Write
 	if validSubject == nil || !validSubject(subject) {
 		return errors.New("managed native subject or session ID is invalid")
 	}
-	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" {
+	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" {
 		return errors.New("managed ACP profile is incomplete")
 	}
 	support, methodIndex, err := managedNativeMethods(methods)

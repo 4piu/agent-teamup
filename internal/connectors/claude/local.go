@@ -15,7 +15,7 @@ const (
 )
 
 func managedBootstrapProfile() connectorchat.Profile {
-	return connectorchat.Profile{AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: managedSubjectNamespace, DisplayPrefix: "Claude", Description: "Claude managed conversation"}
+	return connectorchat.Profile{AdapterID: ManagedAdapterID, AdapterVersion: ManagedAdapterVersion, SubjectNamespace: managedSubjectNamespace, DisplayPrefix: "Claude", Description: ""}
 }
 func NewManagedLocalRoom(parent context.Context, subject, member string, link *managedlink.Link, projectRoot string) (Room, error) {
 	options := localroom.Options{ProjectRoot: projectRoot, Profile: managedBootstrapProfile(), Subject: subject, ManagedMemberID: member,
@@ -44,7 +44,7 @@ func NewBYOCLocalRoom(parent context.Context, subject, expectedRoomID string) (R
 	return newBYOCLocalRoom(parent, subject, expectedRoomID, connectorchat.NativeSupport{})
 }
 func byocProfile() connectorchat.Profile {
-	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: "Claude BYOC conversation"}
+	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, DisplayPrefix: "Claude", Description: ""}
 }
 
 func newBYOCLocalRoom(parent context.Context, subject, expectedRoomID string, support connectorchat.NativeSupport) (Room, error) {

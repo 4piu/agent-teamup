@@ -193,11 +193,11 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 
 	type memberDocument struct {
 		Members []struct {
-			ID          string `json:"id"`
-			Kind        string `json:"kind"`
-			Description string `json:"description"`
-			Presence    string `json:"presence"`
-			Membership  string `json:"membership"`
+			ID         string `json:"id"`
+			Kind       string `json:"kind"`
+			Name       string `json:"display_name"`
+			Presence   string `json:"presence"`
+			Membership string `json:"membership"`
 		} `json:"members"`
 	}
 	memberID := ""
@@ -210,7 +210,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, member := range members.Members {
-			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Presence != "offline") {
+			if member.Kind == "agent" && strings.HasPrefix(member.Name, "OpenCode ") && (member.Membership == "active" && member.Presence != "offline") {
 				memberID = member.ID
 			}
 		}
@@ -239,7 +239,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 		}
 		onlineAgents := 0
 		for _, member := range members.Members {
-			if member.Kind == "agent" && member.Description == "OpenCode persistent project-plugin conversation" && (member.Membership == "active" && member.Presence != "offline") {
+			if member.Kind == "agent" && strings.HasPrefix(member.Name, "OpenCode ") && (member.Membership == "active" && member.Presence != "offline") {
 				onlineAgents++
 			}
 		}
@@ -493,8 +493,8 @@ func joinOpenCodeSession(t *testing.T, harness *runtimeHarness, projectPath, ses
 	client := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
 	body, _ := json.Marshal(map[string]any{"connector_protocol": 1, "adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode",
 		"subject_value": sessionID, "display_name": "OpenCode " + sessionID[:8],
-		// The same description the bridge's profile carries: join sets it.
-		"description": "OpenCode persistent project-plugin conversation", "idempotency_key": key})
+		// The bridge profile carries an empty description.
+		"description": "", "idempotency_key": key})
 	if code, data := client.request(t, http.MethodPost, "/v1/sessions/agent:join", string(body), "", nil); code != http.StatusOK {
 		t.Fatalf("join OpenCode session %s: status=%d body=%s", sessionID, code, data)
 	}

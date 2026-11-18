@@ -50,3 +50,17 @@ func TestBootstrapStaticDisplayNameDoesNotChangeIdentity(t *testing.T) {
 		t.Fatalf("body=%s", body)
 	}
 }
+
+func TestBootstrapEmptyDescriptionIsSentAndAccepted(t *testing.T) {
+	body, err := BootstrapBody(Profile{AdapterID: "teamup.fixture", AdapterVersion: "1", SubjectNamespace: "fixture/session-v1", DisplayPrefix: "Fixture"}, "11111111-1111-4111-8111-111111111111")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]any
+	if json.Unmarshal(body, &value) != nil {
+		t.Fatalf("body=%s", body)
+	}
+	if d, ok := value["description"]; !ok || d != "" {
+		t.Fatalf("description=%v present=%v body=%s", d, ok, body)
+	}
+}

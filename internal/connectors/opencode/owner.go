@@ -104,7 +104,7 @@ func newBYOCOwner(parent context.Context, subject string, factory byocRoomFactor
 
 func byocProfile() connectorchat.Profile {
 	return connectorchat.Profile{AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace,
-		DisplayPrefix: "OpenCode", Description: "OpenCode persistent project-plugin conversation"}
+		DisplayPrefix: "OpenCode", Description: ""}
 }
 
 func byocOptions(subject, expectedRoomID string) localroom.Options {

@@ -80,7 +80,7 @@ func BootstrapBodyWithAuthority(profile Profile, subject string, managed *Manage
 			return nil, err
 		}
 	}
-	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || profile.Description == "" || len(subject) < 8 {
+	if profile.AdapterID == "" || profile.AdapterVersion == "" || profile.SubjectNamespace == "" || profile.DisplayPrefix == "" || len(subject) < 8 {
 		return nil, errors.New("complete connector profile and native subject are required")
 	}
 	displayName := profile.DisplayName
