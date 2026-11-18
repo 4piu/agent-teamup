@@ -66,7 +66,7 @@ test.describe("B-1 the card (WU-1 to WU-6a, WU-L1)", () => {
     }
     // WL1 order: header, badge, description, activity/pending, facts, foot.
     const tops = async (...els: Locator[]) => Promise.all(els.map(async e => (await e.first().boundingBox())!.y));
-    const order = await tops(card.getByRole("button", {name: "Edit details", exact: true}), card.getByText(description.slice(0, 40)), fact(card, "Model"), fact(card, "Auto-compact"), card.getByRole("button", {name: "Open conversation", exact: true}));
+    const order = await tops(card.getByRole("button", {name: "Edit details", exact: true}), card.getByText(description.slice(0, 40)), fact(card, "Model").locator("dt"), fact(card, "Auto-compact").locator("dt"), card.getByRole("button", {name: "Open conversation", exact: true}));
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     await expect(card.getByRole("button", {name: "Commands", exact: true})).toBeVisible();
     await expect(fact(card, "Delivery")).toHaveCount(0); // WU-5: only while paused
