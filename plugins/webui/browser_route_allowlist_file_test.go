@@ -2,6 +2,7 @@ package webui
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -219,6 +220,41 @@ func TestBrowserStorageDiagnosticsRoute(t *testing.T) {
 			if got != tc.want || stream {
 				t.Errorf("proxy: allowed=%t stream=%t, want allowed=%t stream=false", got, stream, tc.want)
 			}
+		})
+	}
+}
+
+func TestBrowserRouteAllowlistRejectsInvalidFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, document, reason string
+	}{
+		{"json", "{", "invalid JSON"},
+		{"empty", `{"allowed":[]}`, "allowed is empty"},
+		{"method", `{"allowed":[["HEAD","/v1/members"]]}`, "entry 1"},
+		{"prefix", `{"allowed":[["GET","/members"]]}`, "entry 1"},
+		{"empty segment", `{"allowed":[["GET","/v1/members//inbox"]]}`, "entry 1"},
+		{"named placeholder", `{"allowed":[["GET","/v1/members/{x}"]]}`, "entry 1"},
+		{"empty verb", `{"allowed":[["POST","/v1/members/{}:"]]}`, "entry 1"},
+		{"colon in verb", `{"allowed":[["POST","/v1/members/{}:x:y"]]}`, "entry 1"},
+		{"dot", `{"allowed":[["GET","/v1/."]]}`, "entry 1"},
+		{"dot dot", `{"allowed":[["GET","/v1/.."]]}`, "entry 1"},
+		{"literal brace", `{"allowed":[["GET","/v1/a}"]]}`, "entry 1"},
+		{"missing pattern", `{"allowed":[["GET"]]}`, "entry 1"},
+		{"extra field", `{"allowed":[["GET","/v1/members","extra"]]}`, "entry 1"},
+		{"duplicate", `{"allowed":[["GET","/v1/members"],["GET","/v1/members"]]}`, "entry 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				failure := recover()
+				if failure == nil {
+					t.Fatal("invalid file did not panic")
+				}
+				message := fmt.Sprint(failure)
+				if !strings.HasPrefix(message, "browser-route-allowlist.json: ") || !strings.Contains(message, tc.reason) {
+					t.Errorf("panic %q does not identify file and reason %q", message, tc.reason)
+				}
+			}()
+			parseBrowserRouteAllowlist([]byte(tc.document))
 		})
 	}
 }
