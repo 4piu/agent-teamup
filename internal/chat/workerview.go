@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"time"
 	"unicode/utf8"
-
-	"github.com/4piu/agent-teamup/internal/session"
 )
 
 // WorkerActivity is an ephemeral display value, separate from the durable report.
@@ -225,9 +223,6 @@ func (r *Repository) beginConversationReadLocked(ctx context.Context, actor Acto
 		return nil, err
 	}
 	defer tx.Rollback()
-	if actor.Role != session.RoleOperator {
-		return nil, workerError(403, "forbidden", "Only the room operator can read a worker's conversation.")
-	}
 	if err := r.authorizeRoomAdmin(ctx, tx, actor, true); err != nil {
 		return nil, workerError(403, "forbidden", "Only the room operator can read a worker's conversation.")
 	}

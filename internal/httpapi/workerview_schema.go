@@ -30,10 +30,29 @@ const workerviewSchemaDocument = `{
     "answer": {
       "type": "object",
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "page"
+          ]
+        },
+        {
+          "required": [
+            "error"
+          ]
+        }
+      ],
       "properties": {
         "page": {
           "type": "object",
           "additionalProperties": false,
+          "required": [
+            "conversation",
+            "items",
+            "older",
+            "newer",
+            "replaced"
+          ],
           "properties": {
             "conversation": {
               "type": "string"
@@ -44,12 +63,18 @@ const workerviewSchemaDocument = `{
               "items": {
                 "type": "object",
                 "additionalProperties": false,
+                "required": [
+                  "id",
+                  "kind",
+                  "at"
+                ],
                 "properties": {
                   "id": {
                     "type": "string",
                     "maxLength": 256
                   },
                   "kind": {
+                    "type": "string",
                     "enum": [
                       "prompt",
                       "reply",
@@ -74,6 +99,15 @@ const workerviewSchemaDocument = `{
                   "tool": {
                     "type": "object",
                     "additionalProperties": false,
+                    "required": [
+                      "name",
+                      "summary",
+                      "status",
+                      "input",
+                      "output",
+                      "input_bytes",
+                      "output_bytes"
+                    ],
                     "properties": {
                       "name": {
                         "type": "string"
@@ -83,6 +117,7 @@ const workerviewSchemaDocument = `{
                         "maxLength": 200
                       },
                       "status": {
+                        "type": "string",
                         "enum": [
                           "running",
                           "done",
@@ -103,23 +138,9 @@ const workerviewSchemaDocument = `{
                         "type": "integer",
                         "minimum": 0
                       }
-                    },
-                    "required": [
-                      "name",
-                      "summary",
-                      "status",
-                      "input",
-                      "output",
-                      "input_bytes",
-                      "output_bytes"
-                    ]
+                    }
                   }
-                },
-                "required": [
-                  "id",
-                  "kind",
-                  "at"
-                ]
+                }
               }
             },
             "older": {
@@ -136,44 +157,31 @@ const workerviewSchemaDocument = `{
             "replaced": {
               "type": "boolean"
             }
-          },
-          "required": [
-            "conversation",
-            "items",
-            "older",
-            "newer",
-            "replaced"
-          ]
+          }
         },
         "error": {
           "type": "object",
           "additionalProperties": false,
+          "required": [
+            "code",
+            "text"
+          ],
           "properties": {
- "code": {"type":"string", "enum":["input_invalid","conversation_unreadable"]},
+            "code": {
+              "type": "string",
+              "enum": [
+                "input_invalid",
+                "conversation_unreadable"
+              ]
+            },
             "text": {
               "type": "string",
               "minLength": 1,
               "maxLength": 500
             }
-          },
-          "required": [
-            "code", "text"
-          ]
+          }
         }
-      },
-      "required": [],
-      "oneOf": [
-        {
-          "required": [
-            "page"
-          ]
-        },
-        {
-          "required": [
-            "error"
-          ]
-        }
-      ]
+      }
     }
   }
 }`
