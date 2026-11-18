@@ -37,6 +37,9 @@ test("B-1 real host: shell then edit reaches row, card, conversation and idle",a
   const last=await room.open(page,w);room.release(w,"finish");await room.waitState(w.member,"running","idle");
   await expect(last.getByText(`${w.name} is idle`,{exact:true})).toBeVisible();
   await expect(last.getByText("WORKERVIEW complete",{exact:true})).toBeVisible();
+  // WU-16: shell then edit is a run of two tools; it is one closed group line once the worker is idle.
+  const group=last.getByRole("button",{name:"Used 2 tools",exact:true});await expect(group).toHaveAttribute("aria-expanded","false");
+  await expect(last.getByRole("button",{name:"Details",exact:true})).toHaveCount(0);await group.click();
   await expect(last.getByRole("button",{name:"Details",exact:true})).toHaveCount(2);
   await last.getByRole("button",{name:"Details",exact:true}).first().click();
   await expect(last.getByRole("button",{name:"Details",exact:true}).first()).toHaveAttribute("aria-expanded","true");
