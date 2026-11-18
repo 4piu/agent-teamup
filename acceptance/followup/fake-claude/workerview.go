@@ -43,7 +43,7 @@ func (t *turns) workerview(f landed, cancel <-chan struct{}) {
 		emit(v)
 	}
 	wait := func(stage string) bool {
-		for deadline := time.Now().Add(40 * time.Second); time.Now().Before(deadline); {
+		for deadline := time.Now().Add(120 * time.Second); time.Now().Before(deadline); {
 			if os.Remove(filepath.Join(t.records, "workerview-"+t.member+"-"+stage)) == nil {
 				return true
 			}

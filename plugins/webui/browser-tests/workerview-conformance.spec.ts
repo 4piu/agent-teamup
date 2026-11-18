@@ -34,8 +34,8 @@ test("U-9 four real routes and live.member worker.activity conform to frozen Ope
     const put=await room.coreCall("PUT",`/v1/hosts/self/workers/${worker.member_id}/activity`,activity,hostHandle);expect(put.status).toBe(204);
     const member=await room.coreCall<any>("GET",`/v1/members/${worker.member_id}`,undefined,room.operator);expect(member.status).toBe(200);
     component("WorkerActivity",member.body.worker.activity);expect(member.body.worker.activity.text).toBe(activity.text);
-    await expect.poll(()=>live.find(f=>f.event==="live.member"&&f.data.member?.id===worker.member_id&&f.data.member?.worker?.activity?.text===activity.text)).toBeTruthy();
-    const frame=live.find(f=>f.event==="live.member"&&f.data.member?.worker?.activity?.text===activity.text);component("WorkerActivity",frame.data.member.worker.activity);
+    await expect.poll(()=>live.find(f=>f.event==="live.member"&&f.data.id===worker.member_id&&f.data.worker?.activity?.text===activity.text)).toBeTruthy();
+    const frame=live.find(f=>f.event==="live.member"&&f.data.worker?.activity?.text===activity.text);component("WorkerActivity",frame.data.worker.activity);
     const before="wire-conversation:123";
     const reading=room.coreCall<any>("GET",`/v1/workers/${worker.member_id}/conversation?before=${encodeURIComponent(before)}`,undefined,room.operator);
     const poll=await room.coreCall<any>("GET","/v1/hosts/self/conversation-reads",undefined,hostHandle);
@@ -52,7 +52,7 @@ test("U-9 four real routes and live.member worker.activity conform to frozen Ope
     // Error branch exercises the answer's oneOf on the same real relay.
     const errorRead=room.coreCall<any>("GET",`/v1/workers/${worker.member_id}/conversation`,undefined,room.operator);
     const next=await room.coreCall<any>("GET","/v1/hosts/self/conversation-reads",undefined,hostHandle);expect(next.status).toBe(200);expect(next.body.reads).toHaveLength(1);
-    const error={error:{text:"Claude Code's history couldn't be read."}};component("ConversationAnswer",error);
+    const error={error:{code:"conversation_unreadable",text:"Claude Code's history couldn't be read."}};component("ConversationAnswer",error);
     expect((await room.coreCall("POST",`/v1/hosts/self/conversation-reads/${next.body.reads[0].read_id}`,error,hostHandle)).status).toBe(204);
     expect(await errorRead).toMatchObject({status:422,body:{error:{code:"conversation_unreadable",message:error.error.text}}});
     expect((await room.coreCall("PUT",`/v1/hosts/self/workers/${worker.member_id}/activity`,{text:null},hostHandle)).status).toBe(204);

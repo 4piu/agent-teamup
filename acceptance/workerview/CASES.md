@@ -2,6 +2,7 @@
 
 ## Changelog
 
+- 2026-11-18: adopt Alice's final rulings (7bc15d7), including B-5 role projection, idle/busy Clear, removal and paused live reads after eviction. Correct browser pairing readiness, message headers and direct live-member frames.
 - 2026-11-18: first tester case list and model-free real-room harness at product base 8d526f8c.
 
 The operator sees a worker's current activity, opens its saved conversation,
@@ -14,13 +15,13 @@ oracles. Tests are independent of developer units U-1–U-5, U-7 and U-8.
 | U-6 | Read the newest and preceding pages of the probe's largest Claude and Codex histories, without starting either app or writing its files. | Candidate adapter `History` seam, executables `/bin/false`; first newest then `before`; each answer <300 ms and <8 MiB actually read, ≤100 items and ≤192 KiB item JSON. `/proc/self/io` rchar delta measures all reads conservatively (the baseline counter-file read is subtracted); metadata before/after records growth without retaining owner text. No warm-up or retry. |
 | U-9 | Exercise all four routes with a real core and protocol host. Validate actual activity projection and a separate `live.member` stream, read delivery, a four-kind answer page and error answer against the frozen schemas. | The current interface YAML is normalized to JSON at invocation and its hash retained. The host owns its authenticated session. A real agent attempting a conversation read is refused before looking up a nonexistent worker. No mocked success route. |
 | B-1 | A busy worker runs a shell command then edits a file. Its roster row, card, panel tool rows and panel status follow; idle clears its activity and fetches the final reply. | Real core, real host, real adapter and proxy, shared model-free Claude stand-in. Stand-in executes `printf`, writes a file, appends native-shaped history records and emits live frames; two file barriers hold stages for observation. Panel tools and status observed within 3 s per stage; row/card contain exact text and tooltip. Details exposes Input and Output. The helper independently proves its stdout, actual effects and disk history before browser execution. |
-| B-2 | Scroll a 5,000-item history upward, exceed the retention window, jump to latest, scroll away and receive new activity, then receive 600 new items overall. | A real history file, real reader/relay, two-second live reads; `before` requests observed; ≤500 displayed prompt items, unique visible identities and wire IDs, oldest evicted, Jump to latest and New activity work; bottom-follow remains at bottom. |
+| B-2 | Scroll a 5,000-item history upward, exceed the retention window, jump to latest, scroll away and receive new activity, receive 600 new items while Jump to latest suspends reads and another 600 after returning. | A real history file, real reader/relay, two-second live reads; `before` requests observed; ≤500 displayed prompt items, unique visible identities and wire IDs, oldest evicted, Jump to latest and New activity work; bottom-follow remains at bottom. |
 | B-3a | A stopped worker's saved conversation opens. | Exact saved-conversation status, three stored prompts and Start of the conversation. |
 | B-3b | The host disconnects with the panel open, then returns. | Exact disconnected text, existing items retained, no conversation read during an observed >2 s offline period; offline status clears on real host reconnect. |
-| B-3c | Clear the worker while its panel is open, then start a new turn. | The next `after` gets `replaced`; exact new-conversation text, old items removed, current shell tool shown. |
+| B-3c | Clear the worker while idle and while busy, then remove it with its panel open. | Command completion replaces the idle or busy panel immediately; exact new-conversation text, old items removed; a later turn appears; removal closes the panel and focuses the roster heading. |
 | B-3d | History becomes unreadable during live reads, then readable again. | Real file permission fault; after three failed live reads one Alert with exact Claude Code failure and Try again, old items retained; retry recovers. Alert and header stay pinned while items scroll. |
 | B-4 | Use the panel on desktop and a 390 px phone. | 560 px side sheet/full-screen phone, viewport height; only item area scrolls, pinned header/footer, no document scrolling, Details expands with aria-expanded and Input/Output, Close returns focus; screenshots retained. B-3d covers pinned Alert. |
-| B-5 | Only the operator can open Conversation, and only while the managed worker's host is online. | Real operator running/stopped and real offline host. Non-operator browser setup is awaiting Alice's oracle ruling; it is not counted as covered by the real agent refusal in U-9. |
+| B-5 | Only the operator can open Conversation, and only while the managed worker's host is online. | Real operator running/stopped and real offline host. Non-operator menu uses the existing page fixture's role projection, with a seeded online managed worker, as Alice ruled. Actual route refusal remains separate in U-9 and Bob's U-8. |
 
 All browser cases run on desktop and phone; conformance runs once on desktop.
 Each case has its own real room, private homes, ports, files and evidence. Two
@@ -32,7 +33,7 @@ real model or live-room copy is used by B-1–B-5 or U-9.
 From the tester worktree, after committing the tester files:
 
 ```sh
-python acceptance/workerview/run-browser.py --head <exact-head> \
+/usr/bin/python3 acceptance/workerview/run-browser.py --head <exact-head> \
   --scratch <new-card-scratch-path> --evidence <new-card-log-path> \
   --node-modules <existing-webui-node-modules> \
   --interface <current-frozen-workerview.yaml>

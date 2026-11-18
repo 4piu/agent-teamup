@@ -54,12 +54,14 @@ test("B-2 5000 items page on scroll, evict from far end and consume 600 new item
   for(let n=0;n<6;n++) {const before=await visibleItems().first().innerText();await edge(view,"top");await expect.poll(()=>visibleItems().first().innerText()).not.toBe(before);expect(await visibleItems().count()).toBeLessThanOrEqual(500);}
   expect(requests.some(r=>new URL(r).searchParams.has("before"))).toBe(true);
   await expect(view.getByRole("button",{name:"Jump to latest",exact:true})).toBeVisible();
-  await view.getByRole("button",{name:"Jump to latest",exact:true}).click();await expect(view.getByText(/^WORKERVIEW item 05000/)).toBeVisible();
+  const stoppedReads=requests.length;room.seed(w,5001,600,"",true);
+  await page.waitForTimeout(2300);expect(requests.length).toBe(stoppedReads);
+  await view.getByRole("button",{name:"Jump to latest",exact:true}).click();await expect(view.getByText(/^WORKERVIEW item 05600/)).toBeVisible();
   // Position inside the loaded page, beyond its older-page trigger region.
   const list=await scroller(view);await list.evaluate(el=>{el.scrollTop=Math.max(el.clientHeight*1.5,el.scrollHeight-el.clientHeight*2);el.dispatchEvent(new Event("scroll",{bubbles:true}));});
-  room.seed(w,5001,100,"",true);await expect(view.getByRole("button",{name:"New activity",exact:true})).toBeVisible({timeout:10000});
-  await view.getByRole("button",{name:"New activity",exact:true}).click();await expect(view.getByText(/^WORKERVIEW item 05100/)).toBeVisible();
-  room.seed(w,5101,500,"",true);await expect(view.getByText(/^WORKERVIEW item 05600/)).toBeVisible({timeout:20000});
+  room.seed(w,5601,99,"",true);await expect(view.getByRole("button",{name:"New activity",exact:true})).toBeVisible({timeout:10000});
+  await view.getByRole("button",{name:"New activity",exact:true}).click();await expect(view.getByText(/^WORKERVIEW item 05699/)).toBeVisible();
+  room.seed(w,5700,501,"",true);await expect(view.getByText(/^WORKERVIEW item 06200/)).toBeVisible({timeout:20000});
   expect(await visibleItems().count()).toBeLessThanOrEqual(500);
   const texts=await visibleItems().allTextContents();expect(new Set(texts).size).toBe(texts.length);
   expect(texts).not.toContain(expect.stringMatching(/^WORKERVIEW item 05000/));
@@ -88,14 +90,25 @@ test("B-3 open panel follows host offline and reconnect without reads while offl
   await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();
   room.teamup("plugin","enable","teamup.session-manager","--json");
   await expect(view.getByText(`${w.name}'s machine isn't connected.`,{exact:true})).toHaveCount(0,{timeout:60000});
+  await expect.poll(()=>calls.filter(r=>new URL(r).searchParams.has("after")).length).toBe(1);
 });
 
-test("B-3 cleared worker replaces the open panel when its next turn begins",async({page})=>{
+test("B-3 Clear while idle replaces the open panel before its next turn",async({page})=>{
   const w=await room.create("WORKERVIEW cleared worker");room.seed(w,1,3);await room.load(page);const view=await room.open(page,w);
   await expect(view.getByText(/^WORKERVIEW item 00003/)).toBeVisible();await room.command(w.member,"clear");await room.waitState(w.member,"running","idle");
-  await room.say(w);await expect(view.getByText(`${w.name} started a new conversation.`,{exact:true})).toBeVisible({timeout:10000});
+  await expect(view.getByText(`${w.name} started a new conversation.`,{exact:true})).toBeVisible({timeout:10000});
   await expect(view.getByText(/^WORKERVIEW item 00003/)).toHaveCount(0);
-  await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();room.release(w,"edit");room.release(w,"finish");
+  await room.say(w);await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();room.release(w,"edit");room.release(w,"finish");
+});
+
+test("B-3 Clear while busy replaces the panel; removing the worker closes it",async({page})=>{
+  const w=await room.create("WORKERVIEW busy clear worker");await room.say(w);await room.waitState(w.member,"running","busy");
+  await room.load(page);const view=await room.open(page,w);await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toBeVisible();
+  await room.command(w.member,"clear");await expect(view.getByText(`${w.name} started a new conversation.`,{exact:true})).toBeVisible();
+  await expect(view.getByText("printf WORKERVIEW_SHELL",{exact:true})).toHaveCount(0);
+  const removed=await room.coreCall<any>("POST",`/v1/workers/${w.member}/commands`,{kind:"remove",args:{conversation:"keep"},idempotency_key:"wv-remove"},room.operator);
+  expect(removed.status,JSON.stringify(removed.body)).toBe(201);await expect(view).toHaveCount(0);
+  await expect(page.getByRole("heading",{name:"Members",exact:true})).toBeFocused();
 });
 
 test("B-3 unreadable history preserves items, shows exact Alert and Try again recovers",async({page})=>{

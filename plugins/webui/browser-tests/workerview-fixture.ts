@@ -2,7 +2,6 @@ import {expect, type Page, type Locator} from "@playwright/test";
 import {copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {W6RealRoom} from "./w6-real-fixture";
-import {pairFromTerminal} from "./auth-helpers";
 import {personRow} from "./member-card-helpers";
 
 export type WVWorker = {member: string; name: string; conversation: string; history: string};
@@ -78,10 +77,22 @@ export class WorkerviewRoom extends W6RealRoom {
     const snapshot=await this.coreCall<any>("GET","/v1/snapshot",undefined,this.operator);
     const channel=snapshot.body.channels.find((c:any)=>c.name==="global")?.id??snapshot.body.channels.find((c:any)=>c.kind==="global")?.id;
     expect(channel).toBeTruthy();
-    const r=await this.coreCall<any>("POST","/v1/messages",{channel_id:channel,recipient_member_ids:[w.member],priority:"normal",content:{format:"text/plain",text:"(WORKERVIEW) scripted shell and edit"},idempotency_key:`wv-say-${++this.serial}`},this.operator);
+    const r=await this.coreCall<any>("POST","/v1/messages",{channel_id:channel,recipient_member_ids:[w.member],priority:"normal",content:{format:"text/plain",text:"(WORKERVIEW) scripted shell and edit"}},this.operator,{"Idempotency-Key":`wv-say-${++this.serial}`});
     expect(r.status,JSON.stringify(r.body)).toBe(201);
   }
-  async load(page:Page) {await pairFromTerminal(page,this.launchURL,()=>this.browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await this.showMembers(page);}
+  async load(page:Page) {
+    await page.goto(this.launchURL);
+    const code=page.getByRole("textbox",{name:"Enter code",exact:true});
+    await expect(code.or(page.locator(".connection"))).toBeVisible();
+    if(await code.isVisible()) {
+      const codes=[...this.browserOutput.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];
+      expect(codes.length).toBeGreaterThan(0);await code.fill(codes.at(-1)![1]);
+      await page.getByRole("button",{name:"Pair browser",exact:true}).click();
+      await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("WORKERVIEW disposable browser");
+      await page.getByRole("button",{name:"Save and continue",exact:true}).click();
+    }
+    await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await this.showMembers(page);
+  }
   async showMembers(page:Page) {if(!await page.locator("#roster-panel").isVisible())await page.getByRole("button",{name:"Members",exact:true}).click();}
   async open(page:Page,w:WVWorker) {
     await this.showMembers(page);await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();

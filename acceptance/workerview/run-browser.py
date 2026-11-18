@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build candidate Go consumers of committed shipping assets; run real rooms."""
-import argparse, hashlib, json, os, pathlib, shutil, subprocess, time
+import argparse, hashlib, json, os, pathlib, shutil, subprocess, time, socket
 import yaml
 p=argparse.ArgumentParser()
 for name in ['head','scratch','evidence','node-modules','interface']:p.add_argument('--'+name,required=True)
@@ -29,7 +29,9 @@ try:
   if r.returncode:raise SystemExit(r.returncode)
  smoke=['python',str(repo/'acceptance/workerview/check-fake.py'),str(a.scratch/'inputs/fake-claude'),str(a.scratch/'fake-smoke'),str(a.evidence/'fake-smoke.json')]
  subprocess.run(smoke,check=True,timeout=30)
- env={'HOME':'/s/home','XDG_CONFIG_HOME':'/s/config','XDG_CACHE_HOME':'/s/cache','XDG_DATA_HOME':'/s/data','XDG_STATE_HOME':'/s/state','XDG_RUNTIME_DIR':'/s/runtime','TMPDIR':'/s/tmp','PLAYWRIGHT_BROWSERS_PATH':'/ms-playwright','TEAMUP_W6_MANAGER_BIN':'/s/inputs/teamup','TEAMUP_W6_CORE_BIN':'/s/inputs/teamup-core','TEAMUP_W6_WEBUI_BIN':'/s/inputs/teamup-webui','TEAMUP_W3_HOST_BIN':'/s/inputs/teamup-fu-fixture-service','WORKERVIEW_HOST_BIN':'/s/inputs/teamup-session-manager','WORKERVIEW_FAKE_CLAUDE':'/s/inputs/fake-claude','WORKERVIEW_INTERFACE':'/s/inputs/interface.json','TEAMUP_W6_SCRATCH_ROOT':'/s/rooms','TEAMUP_W6_EVIDENCE_ROOT':'/evidence/cases','TEAMUP_W6_PRODUCT_PLUGIN_ROOT':'/w/plugins/webui','TEAMUP_W6_PRODUCT_HEAD':a.head,'WORKERVIEW_OUTPUT':'/evidence/results','WORKERVIEW_REPORT':'/evidence/results.json'}
+ with socket.socket() as reserve:
+  reserve.bind(('127.0.0.1',0));mock_port=reserve.getsockname()[1]
+ env={'TEAMUP_MOCK_PORT':str(mock_port),'HOME':'/s/home','XDG_CONFIG_HOME':'/s/config','XDG_CACHE_HOME':'/s/cache','XDG_DATA_HOME':'/s/data','XDG_STATE_HOME':'/s/state','XDG_RUNTIME_DIR':'/s/runtime','TMPDIR':'/s/tmp','PLAYWRIGHT_BROWSERS_PATH':'/ms-playwright','TEAMUP_W6_MANAGER_BIN':'/s/inputs/teamup','TEAMUP_W6_CORE_BIN':'/s/inputs/teamup-core','TEAMUP_W6_WEBUI_BIN':'/s/inputs/teamup-webui','TEAMUP_W3_HOST_BIN':'/s/inputs/teamup-fu-fixture-service','WORKERVIEW_HOST_BIN':'/s/inputs/teamup-session-manager','WORKERVIEW_FAKE_CLAUDE':'/s/inputs/fake-claude','WORKERVIEW_INTERFACE':'/s/inputs/interface.json','TEAMUP_W6_SCRATCH_ROOT':'/s/rooms','TEAMUP_W6_EVIDENCE_ROOT':'/evidence/cases','TEAMUP_W6_PRODUCT_PLUGIN_ROOT':'/w/plugins/webui','TEAMUP_W6_PRODUCT_HEAD':a.head,'WORKERVIEW_OUTPUT':'/evidence/results','WORKERVIEW_REPORT':'/evidence/results.json'}
  modules=repo/'plugins/webui/node_modules'
  if not modules.exists():modules.mkdir();created_modules=True
  cmd=['docker','run','--rm','--init','--name',name,'--network','host','--user',str(os.getuid())+':'+str(os.getgid()),'--cpus','4','--memory','8g','--shm-size','1g','-v',str(repo)+':/w:ro','-v',str(a.node_modules)+':/w/plugins/webui/node_modules:ro','-v',str(a.scratch)+':/s','-v',str(a.evidence)+':/evidence','-w','/w/plugins/webui']
