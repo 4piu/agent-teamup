@@ -45,6 +45,12 @@ func TestWorkerviewActivityBurstAndTerminal(t *testing.T) {
 	pending := "Running must-be-dropped"
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Activity, Activity: &pending}})
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+	room.mu.Lock()
+	immediate := len(room.activities) == 4 && room.activities[3] == nil
+	room.mu.Unlock()
+	if !immediate {
+		t.Fatal("terminal null was not sent before advancing the throttle clock")
+	}
 	clock.advance(time.Second)
 	mustEvent(t, a, ActorEvent{Heartbeat: true})
 	room.mu.Lock()
