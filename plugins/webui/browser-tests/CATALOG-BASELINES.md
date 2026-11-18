@@ -1,5 +1,7 @@
 # Catalog baseline mapping
 
+Changelog: 2026-11-18 — AT-321 WORKERUI retakes seven dark references (desktop-1440 `member-card-worker`; phone-390 `member-card-worker`, `member-card-historical`, `member-card-human-long`, `member-menu`) and adds the `worker-panel-conversation` and `worker-panel-commands` scenes (desktop-1440, phone-390); see the AT-321 section at the end.
+
 Changelog: 2026-11-17 — AT-319 PAGETIDY retakes five dark references (desktop-1440 `settings-general`; phone-390 `settings-general`, `settings-attachments`, `human-status-popover`, `room-reply-chain`) and adds the `settings-room` scene (desktop-1440, phone-390); see the AT-319 section at the end.
 
 Changelog: 2026-11-10 — AT-305 SCENESETTLE retakes one dark reference (phone-390 `room-reply-chain`) from the settled actual: the open reached the latest message, so R-2 has marked the channel read and MB-9 offers `Next unread channel: # global`; the old reference caught the page before that marking (about 30% of runs on main). Alice's ruling 2026-11-10; see the AT-305 section at the end.
@@ -164,3 +166,17 @@ References are the actuals of the unchanged screenshot assertion on the pinned c
 | desktop-1440 and phone-390 / settings-room (new) | TD-10 to TD-13, TD-L2: the Room tab on the nominal room, with `Stop an unused room after` at 15 minutes so its Default line shows. The scene answers `GET /v1/config` with the full table (page route in `catalog.spec.ts`); the first capture is the scene's own screenshot. |
 
 All other scenes pass unchanged. The scene `dialog-channel-details` and the archive/delete dialogs now open through the row menu and the header's Edit channel button (TD-3, TD-5).
+
+## AT-321 WORKERUI
+
+Retaken from the stable actual of the unchanged screenshot assertion at the composed head (`workerui` 9b88c293 with the tester commits first), on the runner's pinned container route. Every pair was viewed by eye against the spec (C-1). Dark references only, as for every scene. `roster`, `member-card-human-long` on desktop, `member-card-historical` and `member-menu` on desktop pass within the 1% tolerance and keep their references.
+
+| Dark key | Classification |
+|---|---|
+| desktop-1440 / member-card-worker | **Page rules:** the card follows layout WU-L1: no `Managed` chip (the chip reads `OpenCode`), ✎ after the name and beside `Model`, `Usage` as one fact with a bar per window, `Open conversation` and `Commands` at the foot, no `History` button and no `Delivery · Active`. Card is shorter than the base. |
+| phone-390 / member-card-worker | Same rules in the sheet; ✎ boxes are 44 px, the foot buttons fill the width, windows wrap whole. |
+| phone-390 / member-card-historical | **Page rules:** ✎ `Edit details` after the name (WU-4), no presence word, `Offline · last seen` line and the session note under the facts (WU-L1/WU-3). |
+| phone-390 / member-card-human-long | **Page rules, ruling (a) (Alice 2026-11-18):** only the ✎ `Edit details` is added, after the name's last word; the long name still wraps in full. |
+| phone-390 / member-menu | **Page rules:** the four groups of WU-L3 with separators (Open, Run, Room, Remove); `Change model`, `Change auto-compact limit`, `Edit details` and the role items are gone; Stop current task precedes Stop (WU-11). |
+| desktop-1440 and phone-390 / worker-panel-conversation | **New scene (WU-L2, WU-13 to WU-17):** two tabs, `Asked` blocks, one name label per turn, a closed `Used 6 tools (1 failed)` group, an open `Used 2 tools` group with its rows and round chevrons, the idle status line. The desktop panel is a 560 px side sheet, the phone panel full screen. |
+| desktop-1440 and phone-390 / worker-panel-commands | **New scene (WU-L2, WU-8):** Commands tab selected, three `· Done` lines newest first, no status line. |
