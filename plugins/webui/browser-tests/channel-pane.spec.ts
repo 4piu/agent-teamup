@@ -107,6 +107,13 @@ test("an empty channel keeps its hint without a surrounding box", async ({page},
 });
 
 test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ shown left of the badge)", async ({page, request}, testInfo) => {
+  if (testInfo.project.name === "phone") {
+    // Keep the unread geometry fixture stable while opening the channel for its touch Actions button.
+    await page.getByRole("button", {name: "Settings", exact: true}).click();
+    const settings = page.getByRole("dialog", {name: "Settings", exact: true});
+    await settings.getByRole("checkbox", {name: "Mark messages as read on scroll", exact: true}).uncheck();
+    await settings.getByRole("button", {name: "Close", exact: true}).click();
+  }
   const name = "VeryLongChannelName".repeat(8).slice(0, 128);
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const message = {id: "msg_long_channel", accepted_sequence: snapshot.through_sequence + 1,
