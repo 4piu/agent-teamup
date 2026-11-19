@@ -99,6 +99,8 @@ test("TIDYTEXT B-2 TT-4 online agent with historical values: earlier-session not
 });
 
 test("TIDYTEXT B-3 TT-5 Settings General: absent project name is muted None", async ({page}) => {
+  // Use the mock server config, including running display_name; P6 stubs only worker settings.
+  await page.unrouteAll({behavior: "wait"});
   await page.request.post(`${mock}/test/project-config`, {data: {display_name: null}});
   await load(page);
   const dialog = await settings(page), value = dialog.locator(".project-name-value");
