@@ -6,9 +6,9 @@ describe("input mode (RINGFIT FR-2)", () => {
   afterEach(() => document.documentElement.removeAttribute("data-input"));
   it("follows the last key press or pointer down, ignoring bare modifiers", () => {
     const stop = installInputMode(document);
-    expect(document.documentElement.hasAttribute("data-input")).toBe(false);
+    expect(document.documentElement.getAttribute("data-input")).toBe("pointer");
     document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Shift", bubbles: true}));
-    expect(document.documentElement.hasAttribute("data-input")).toBe(false);
+    expect(document.documentElement.getAttribute("data-input")).toBe("pointer");
     document.body.dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", bubbles: true}));
     expect(document.documentElement.getAttribute("data-input")).toBe("keyboard");
     document.body.dispatchEvent(new Event("pointerdown", {bubbles: true}));

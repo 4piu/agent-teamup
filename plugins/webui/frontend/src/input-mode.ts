@@ -7,6 +7,8 @@ export function installInputMode(document: Document): () => void {
   const set = (mode: "keyboard" | "pointer") => {if (root.getAttribute("data-input") !== mode) root.setAttribute("data-input", mode);};
   const key = (event: KeyboardEvent) => {if (!modifierKeys.has(event.key)) set("keyboard");};
   const pointer = () => set("pointer");
+  // The attribute exists from the start, so the first key press changes a value and adds no DOM node.
+  if (!root.hasAttribute("data-input")) root.setAttribute("data-input", "pointer");
   document.addEventListener("keydown", key, true);
   document.addEventListener("pointerdown", pointer, true);
   return () => {document.removeEventListener("keydown", key, true);document.removeEventListener("pointerdown", pointer, true);};
