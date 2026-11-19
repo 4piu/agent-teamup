@@ -67,3 +67,35 @@ func TestAuthFailureWhileALandingIsQueuedNeedsYou(t *testing.T) {
 		t.Fatal(ended)
 	}
 }
+
+// TF-5: only an event that ends a turn is traced as ending one.
+func TestTurnEndsAreTracedOnlyForTurnsThatOpened(t *testing.T) {
+	var ended []string
+	a, _, _, _, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+		o.TurnEnded = func(request, outcome string) { ended = append(ended, request+":"+outcome) }
+	})
+	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+	// A start-up Idle names no request and follows no Busy: it ends nothing.
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+	if len(ended) != 0 {
+		t.Fatal(ended)
+	}
+	// A turn that opened and was limited.
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Limited, RequestID: "r1"}})
+	if strings.Join(ended, ",") != "r1:limited" {
+		t.Fatal(ended)
+	}
+	// An app that exits mid-turn ends that turn as failed, once.
+	a, _, _, _, _ = autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+		o.TurnEnded = func(request, outcome string) { ended = append(ended, request+":"+outcome) }
+	})
+	ended = nil
+	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
+	if strings.Join(ended, ",") != ":failed" {
+		t.Fatal(ended)
+	}
+}

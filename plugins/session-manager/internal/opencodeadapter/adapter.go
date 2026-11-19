@@ -588,6 +588,9 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 		if e.Kind == opencode.EventFailed {
 			ended.Failed = true
 			ended.Err = errors.New(e.Error)
+			if e.Error == "" {
+				ended.Err = errors.New("no error text")
+			}
 		}
 		publish(ended)
 		a.mu.Unlock()

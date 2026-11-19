@@ -83,7 +83,7 @@ func TestDeliveryTraceRecordsHowEachTurnEnded(t *testing.T) {
 		tr.handedOver("mem_a", r, nil)
 		tr.settled("mem_a", r, true, "")
 	}
-	tr.turnEnded("mem_a", "r1", "failed")
+	tr.turnEnded("mem_a", "r2", "failed")  // paired by request, not by age
 	tr.turnEnded("mem_a", "", "completed") // an app that names no request ends the oldest open turn
 	tr.turnEnded("mem_a", "r9", "limited") // no landing: no row
 	tr.close()
@@ -93,7 +93,7 @@ func TestDeliveryTraceRecordsHowEachTurnEnded(t *testing.T) {
 		_, text, _ := strings.Cut(l, " ")
 		texts = append(texts, text)
 	}
-	want := "mem_a land bat_r1 received|mem_a prompt bat_r1 sent to Codex|mem_a turn started for bat_r1|mem_a land bat_r2 received|mem_a prompt bat_r2 sent to Codex|mem_a turn started for bat_r2|mem_a turn ended for bat_r1: failed|mem_a turn ended for bat_r2: completed"
+	want := "mem_a land bat_r1 received|mem_a prompt bat_r1 sent to Codex|mem_a turn started for bat_r1|mem_a land bat_r2 received|mem_a prompt bat_r2 sent to Codex|mem_a turn started for bat_r2|mem_a turn ended for bat_r2: failed|mem_a turn ended for bat_r1: completed"
 	if strings.Join(texts, "|") != want {
 		t.Fatalf("got:\n%s", strings.Join(texts, "\n"))
 	}

@@ -145,22 +145,25 @@ type actorInput struct {
 }
 
 type Actor struct {
-	input             chan struct{}
-	inboxMu           sync.Mutex
-	inbox             []actorInput
-	done              chan struct{}
-	cancel            context.CancelFunc
-	store             *HostStore
-	app               adapter.Adapter
-	room              HostRoom
-	options           ActorOptions
-	worker            WorkerRecord
-	operation         *operationRecord
-	queue             []teamup.HostCommand
-	joined            bool
-	joinedAt          time.Time
-	cycleSinceUS      *int64
-	lostLinkNonce     string
+	input         chan struct{}
+	inboxMu       sync.Mutex
+	inbox         []actorInput
+	done          chan struct{}
+	cancel        context.CancelFunc
+	store         *HostStore
+	app           adapter.Adapter
+	room          HostRoom
+	options       ActorOptions
+	worker        WorkerRecord
+	operation     *operationRecord
+	queue         []teamup.HostCommand
+	joined        bool
+	joinedAt      time.Time
+	cycleSinceUS  *int64
+	lostLinkNonce string
+	// turnOpen is true from a Busy until the event that ends that turn; an
+	// event that names no request ends a traced turn only while it is set (TF-5).
+	turnOpen          bool
 	reportPending     bool
 	observedContext   *teamup.WorkerContext
 	contextDirty      bool
@@ -961,20 +964,29 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 			}
 		}()
 	}
-	if a.options.TurnEnded != nil {
-		switch {
-		case e.Kind == adapter.Idle && e.Failed, e.Kind == adapter.Error:
-			a.options.TurnEnded(e.RequestID, "failed")
-		case e.Kind == adapter.Idle:
-			a.options.TurnEnded(e.RequestID, "completed")
-		case e.Kind == adapter.Limited:
-			a.options.TurnEnded(e.RequestID, "limited")
+	if e.Kind == adapter.Busy {
+		a.turnOpen = true
+	}
+	if e.Kind == adapter.Idle || e.Kind == adapter.Limited || e.Kind == adapter.Error || e.Kind == adapter.Exited {
+		if a.options.TurnEnded != nil && (e.RequestID != "" || a.turnOpen) {
+			switch {
+			case e.Kind == adapter.Idle && !e.Failed:
+				a.options.TurnEnded(e.RequestID, "completed")
+			case e.Kind == adapter.Limited:
+				a.options.TurnEnded(e.RequestID, "limited")
+			default: // a failed Idle, an Error, or the app exiting mid-turn
+				a.options.TurnEnded(e.RequestID, "failed")
+			}
 		}
+		a.turnOpen = false
 	}
 	if e.Kind == adapter.Idle && e.Failed && a.options.Log != nil {
 		detail := e.TraceNote
 		if e.Err != nil && e.Err.Error() != "" {
 			detail = e.Err.Error()
+		}
+		if detail == "" {
+			detail = "no error text"
 		}
 		a.options.Log(fmt.Sprintf("worker %s: %s's turn failed: %s", a.worker.MemberID, a.options.AppName, detail))
 	}
