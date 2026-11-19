@@ -55,7 +55,8 @@ test("P6 R-36: cards keep room presence and historical activity apart from confi
   await people(page);
   const offline = await openProfile(page, personRow(page, "claude-live 6b4ffc41"));
   await expect(offline.locator(".member-presence")).toHaveText(/^Offline · last seen /);
-  await expect(offline.locator(".member-card-note")).toContainText("values below are from that session");
+  await expect(offline.locator(".member-card-note")).toHaveText("Values below are from the last session.");
+  await expect(offline.locator(".member-card-note time")).toHaveCount(0);
   await expect(offline.locator(".member-card-chips")).toContainText("Stopped");
   await expect(offline.locator(".fact").filter({has:page.locator("dt", {hasText:"Activity"})})).toHaveAttribute("data-historical", "true");
   await closeMemberCard(page);
