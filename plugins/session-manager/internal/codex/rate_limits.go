@@ -20,11 +20,16 @@ const UsageLimitExceeded = "usageLimitExceeded"
 const Unauthorized = "unauthorized"
 
 // UsageReadUnauthorized reports whether a usage read was refused because the
-// account isn't signed in (TURNFAIL TF-6): the app server's error says the
-// usage endpoint answered 401 Unauthorized.
+// account isn't signed in (TURNFAIL TF-6, SIGNEDOUT SO-1). Two shapes are
+// recorded: the usage endpoint's 401 Unauthorized, and JSON-RPC -32600 saying
+// account authentication is required to read rate limits.
 func UsageReadUnauthorized(err error) bool {
 	var rpc *ControllerError
-	return errors.As(err, &rpc) && strings.Contains(rpc.Message, "failed: 401 Unauthorized")
+	if !errors.As(err, &rpc) {
+		return false
+	}
+	return strings.Contains(rpc.Message, "failed: 401 Unauthorized") ||
+		(rpc.Code == -32600 && strings.HasPrefix(rpc.Message, "codex account authentication required"))
 }
 
 // RateLimitsRead is the model-free account read: the windows of every bucket
