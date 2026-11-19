@@ -24,6 +24,8 @@ func TestUsageReadUnauthorizedPredicate(t *testing.T) {
 	}{
 		{-32600, usageSignedOut, true},
 		{-32600, "invalid request", false},
+		{-32600, "codex account authentication required for this request", true},
+		{-32600, "upstream: " + usageSignedOut, false},
 		{-32603, usageSignedOut, false},
 	} {
 		if got := UsageReadUnauthorized(&ControllerError{Kind: ErrorRPC, Method: "account/rateLimits/read", Message: c.msg, Code: c.code}); got != c.want {
@@ -76,6 +78,50 @@ func TestUsagePollerReportsSignInRefusalOnce(t *testing.T) {
 			p.incoming <- []byte(`{"id":` + string(id) + `,"error":{"code":-32603,"message":` + string(msg) + `}}`)
 			synctest.Wait()
 		}
+		if len(reported) != 1 || !UsageReadUnauthorized(reported[0]) {
+			t.Fatal(reported)
+		}
+	})
+}
+
+// U-1 (SO-1): the poller reports a -32600 sign-in refusal once, publishes no windows, and ignores another -32600 message.
+func TestUsagePollerReportsSignedOutRefusalOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var reported []error
+		p := &usageTransport{incoming: make(chan []byte, 16), sent: make(chan map[string]json.RawMessage, 16), closed: make(chan struct{})}
+		c := newController(p, "", time.Second, true)
+		c.usage = func([]RuntimeLimitWindow) { t.Error("a refused read published windows") }
+		c.usageUnauthorized = func(err error) { reported = append(reported, err) }
+		go c.readLoop()
+		t.Cleanup(func() { c.Close(context.Background()); c.usagePoll.Wait() })
+		initialized := make(chan error, 1)
+		go func() { initialized <- c.initialize(context.Background()) }()
+		p.answer(p.next(t, "initialize"), `{"userAgent":"codex/0.165.0","platformOs":"linux","codexHome":"/home/test/.codex"}`)
+		p.next(t, "initialized")
+		if err := <-initialized; err != nil {
+			t.Fatal(err)
+		}
+		// A read nobody answers times out: nothing is reported.
+		p.next(t, "account/rateLimits/read")
+		time.Sleep(usagepoll.Timeout + time.Second)
+		synctest.Wait()
+		if len(reported) != 0 {
+			t.Fatal("a timeout was reported", reported)
+		}
+		answer := func(message string) {
+			c.usagePoll.Trigger()
+			synctest.Wait()
+			id := p.next(t, "account/rateLimits/read")
+			msg, _ := json.Marshal(message)
+			p.incoming <- []byte(`{"id":` + string(id) + `,"error":{"code":-32600,"message":` + string(msg) + `}}`)
+			synctest.Wait()
+		}
+		answer("invalid request")
+		if len(reported) != 0 {
+			t.Fatal("another -32600 message was reported", reported)
+		}
+		answer(usageSignedOut)
+		answer(usageSignedOut)
 		if len(reported) != 1 || !UsageReadUnauthorized(reported[0]) {
 			t.Fatal(reported)
 		}
