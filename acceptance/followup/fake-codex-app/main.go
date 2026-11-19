@@ -14,7 +14,9 @@
 //     this executable, so a case can see a deleted setup thread);
 //   - account/rateLimits/read: a JSON-RPC error whose message is the recorded 401
 //     text when the file `usage-401` sits beside this executable, otherwise a
-//     plain "not available" error.
+//     plain "not available" error; or, when the file `usage-signedout` sits beside
+//     it, the signed-out shape recorded 2026-11-19 (SIGNEDOUT): JSON-RPC -32600
+//     `codex account authentication required to read rate limits`.
 //
 // `--version` prints a version line; any other invocation exits 0.
 package main
@@ -212,6 +214,11 @@ func serve(conn net.Conn, dir string) {
 				_ = send(a)
 				continue
 			case "account/rateLimits/read":
+				if _, err := os.Stat(filepath.Join(dir, "usage-signedout")); err == nil {
+					a, _ := json.Marshal(map[string]any{"id": json.RawMessage(m.ID), "error": map[string]any{"code": -32600, "message": "codex account authentication required to read rate limits"}})
+					_ = send(a)
+					continue
+				}
 				text := "rate limits are not available"
 				if _, err := os.Stat(filepath.Join(dir, "usage-401")); err == nil {
 					text = recorded401
