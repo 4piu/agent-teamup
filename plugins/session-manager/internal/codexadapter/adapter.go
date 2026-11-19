@@ -65,10 +65,14 @@ var _ adapter.Adapter = (*Adapter)(nil)
 
 func (a *Adapter) ID() string { return codex.AdapterID }
 func (a *Adapter) launch(ctx context.Context, folder string, args []string, usage ...func([]codex.RuntimeLimitWindow)) (Native, error) {
+	return a.launchWith(ctx, folder, args, nil, usage...)
+}
+func (a *Adapter) launchWith(ctx context.Context, folder string, args []string, unauthorized func(error), usage ...func([]codex.RuntimeLimitWindow)) (Native, error) {
 	o := codex.LaunchOptions{Executable: a.Executable, Directory: folder, Args: args, Environment: os.Environ()}
 	if len(usage) > 0 {
 		o.Usage = usage[0]
 	}
+	o.UsageUnauthorized = unauthorized
 	if o.Executable == "" {
 		o.Executable = "codex"
 	}
@@ -236,7 +240,10 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	eventCtx, cancel := context.WithCancel(context.Background())
 	events, publish, relayDone := nativeEvents(eventCtx)
 	buckets := &limitBuckets{}
-	n, err := a.launch(ctx, l.Folder, args, func(ws []codex.RuntimeLimitWindow) { buckets.publish(ws, publish) })
+	n, err := a.launchWith(ctx, l.Folder, args, func(err error) {
+		// The usage read says the sign-in is gone: the same failure as a turn's unauthorized (TF-6).
+		publish(adapter.Event{Kind: adapter.Error, Err: &authFailure{text: nativeMessage(err).Error()}})
+	}, func(ws []codex.RuntimeLimitWindow) { buckets.publish(ws, publish) })
 	if err != nil {
 		cancel()
 		<-relayDone

@@ -3,8 +3,10 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
@@ -16,6 +18,14 @@ const UsageLimitExceeded = "usageLimitExceeded"
 // Unauthorized is the codexErrorInfo of a turn failed because the account is
 // signed out or its token can no longer be refreshed.
 const Unauthorized = "unauthorized"
+
+// UsageReadUnauthorized reports whether a usage read was refused because the
+// account isn't signed in (TURNFAIL TF-6): the app server's error says the
+// usage endpoint answered 401 Unauthorized.
+func UsageReadUnauthorized(err error) bool {
+	var rpc *ControllerError
+	return errors.As(err, &rpc) && strings.Contains(rpc.Message, "failed: 401 Unauthorized")
+}
 
 // RateLimitsRead is the model-free account read: the windows of every bucket
 // and whether the account may still run ordinary turns (nil when not said).
@@ -73,11 +83,18 @@ type rateLimitsResponse struct {
 func (r *rateLimitsResponse) received(at time.Time) { r.observedAt = at }
 
 func (c *Controller) startUsageReadings() {
-	logged := false
+	logged, reported := false, false
 	c.mu.Lock()
 	c.usagePoll = usagepoll.Start(c.done, func(ctx context.Context) bool {
 		read, err := c.ReadRateLimits(ctx)
 		if err != nil {
+			if UsageReadUnauthorized(err) {
+				if !reported && c.usageUnauthorized != nil && ctx.Err() == nil {
+					reported = true
+					c.usageUnauthorized(err)
+				}
+				return true
+			}
 			if !logged {
 				log.Printf("Codex usage read failed: %v", err)
 				logged = true

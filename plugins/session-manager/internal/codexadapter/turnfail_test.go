@@ -94,3 +94,26 @@ func TestCreateWithFailedSetupTurn(t *testing.T) {
 		})
 	}
 }
+
+// U-5 (TF-6): a usage read refused for sign-in reaches the host as an Error
+// classified auth_required, with no turn running.
+func TestUsageReadSignInRefusalIsAnAuthError(t *testing.T) {
+	n := &limitNative{notifyingNative: &notifyingNative{fakeNative: fake(), notices: make(chan codex.Notification)}}
+	var options codex.LaunchOptions
+	a := &Adapter{Project: "/project", Launch: func(_ context.Context, o codex.LaunchOptions) (Native, error) { options = o; return n, nil }}
+	l := adapter.Launch{Subject: adapter.Subject{Namespace: "codex", Value: threadID}, Folder: "/folder"}
+	events, err := a.Start(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Stop(context.Background(), l.Subject) })
+	<-events // the initial Idle
+	if options.UsageUnauthorized == nil {
+		t.Fatal("the usage hook is not set")
+	}
+	options.UsageUnauthorized(&codex.ControllerError{Kind: codex.ErrorRPC, Method: "account/rateLimits/read", Message: "failed to fetch codex rate limits: failed: 401 Unauthorized"})
+	e := <-events
+	if e.Kind != adapter.Error || a.Classify(e.Err) != adapter.AuthRequired || e.Err.Error() != "failed to fetch codex rate limits: failed: 401 Unauthorized" {
+		t.Fatalf("%+v", e)
+	}
+}

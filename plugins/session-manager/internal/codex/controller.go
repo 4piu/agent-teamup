@@ -34,14 +34,16 @@ var (
 
 type LaunchOptions struct {
 	// Usage receives model-free account reads and enables polling for this process.
-	Usage           func([]RuntimeLimitWindow)
-	Executable      string
-	Args            []string
-	Directory       string
-	Environment     []string
-	ExpectedVersion string
-	ConnectTimeout  time.Duration
-	CloseGrace      time.Duration
+	Usage func([]RuntimeLimitWindow)
+	// UsageUnauthorized is called once when a usage read is refused for sign-in (TURNFAIL TF-6).
+	UsageUnauthorized func(error)
+	Executable        string
+	Args              []string
+	Directory         string
+	Environment       []string
+	ExpectedVersion   string
+	ConnectTimeout    time.Duration
+	CloseGrace        time.Duration
 }
 
 type rpcResponse struct {
@@ -61,6 +63,7 @@ type pendingResponse struct {
 
 type Controller struct {
 	usage                func([]RuntimeLimitWindow)
+	usageUnauthorized    func(error)
 	usagePoll            *usagepoll.Poller
 	cmd                  *exec.Cmd
 	transport            messageTransport
@@ -155,6 +158,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	controller := newController(newLineTransport(stdout, stdin), expectedVersion, options.CloseGrace, false)
 	controller.cmd = cmd
 	controller.usage = options.Usage
+	controller.usageUnauthorized = options.UsageUnauthorized
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
