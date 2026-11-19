@@ -86,7 +86,7 @@ func TestTurnEndsAreTracedOnlyForTurnsThatOpened(t *testing.T) {
 	if strings.Join(ended, ",") != "r1:limited" {
 		t.Fatal(ended)
 	}
-	// An app that exits mid-turn ends that turn as failed, once.
+	// An app that exits mid-turn ends that turn as lost, once.
 	a, _, _, _, _ = autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
 		o.TurnEnded = func(request, outcome string) { ended = append(ended, request+":"+outcome) }
 	})
@@ -95,7 +95,30 @@ func TestTurnEndsAreTracedOnlyForTurnsThatOpened(t *testing.T) {
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
-	if strings.Join(ended, ",") != ":failed" {
+	if strings.Join(ended, ",") != ":lost" {
+		t.Fatal(ended)
+	}
+}
+
+// TF-5: stopping the worker with a turn open ends it as lost; an Error with no turn open writes no row.
+func TestStopWithATurnOpenEndsItLost(t *testing.T) {
+	var ended []string
+	a, _, app, _, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+		o.TurnEnded = func(request, outcome string) { ended = append(ended, request+":"+outcome) }
+	})
+	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+	app.class = adapter.AuthRequired
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Error, Err: errors.New("usage 401")}})
+	if len(ended) != 0 {
+		t.Fatal("an Error with no turn open wrote a row", ended)
+	}
+	a, _, _, _, _ = autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+		o.TurnEnded = func(request, outcome string) { ended = append(ended, request+":"+outcome) }
+	})
+	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("stop", "stop"))})
+	if strings.Join(ended, ",") != ":lost" {
 		t.Fatal(ended)
 	}
 }

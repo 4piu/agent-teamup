@@ -167,3 +167,27 @@ func TestUnixLaunchHelperProcess(t *testing.T) {
 	}
 	os.Exit(0)
 }
+
+// TURNFAIL TF-6: the launch the adapter uses carries the usage hooks to the controller.
+func TestLaunchUnixCarriesTheUsageHooks(t *testing.T) {
+	workspace := privateDir(t)
+	home := privateDir(t)
+	controller, err := LaunchUnix(testContext(t), LaunchOptions{
+		Executable:        os.Args[0],
+		Args:              []string{"-test.run=^TestUnixLaunchHelperProcess$", "--", "app-server"},
+		Directory:         workspace,
+		Environment:       append(os.Environ(), unixLaunchHelperEnvironment+"=1", "TEAMUP_TEST_CODEX_UNIX_HOME="+home),
+		ExpectedVersion:   PinnedVersion,
+		ConnectTimeout:    time.Second,
+		CloseGrace:        time.Second,
+		Usage:             func([]RuntimeLimitWindow) {},
+		UsageUnauthorized: func(error) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close(testContext(t))
+	if controller.usage == nil || controller.usageUnauthorized == nil {
+		t.Fatal("the launch dropped a usage hook")
+	}
+}

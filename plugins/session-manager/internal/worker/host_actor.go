@@ -806,6 +806,13 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	if value(w.SubjectValue) != value(a.worker.SubjectValue) || (a.worker.LaunchNonce != nil && w.LaunchNonce == nil) {
 		a.resetContext()
 	}
+	if w.State != "running" && a.turnOpen {
+		// The host stopped the worker, or its link was lost, with a turn open (TF-5).
+		a.turnOpen = false
+		if a.options.TurnEnded != nil {
+			a.options.TurnEnded("", "lost")
+		}
+	}
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
 	if w.State != "running" || value(w.SubState) != "busy" {
@@ -974,7 +981,9 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 				a.options.TurnEnded(e.RequestID, "completed")
 			case e.Kind == adapter.Limited:
 				a.options.TurnEnded(e.RequestID, "limited")
-			default: // a failed Idle, an Error, or the app exiting mid-turn
+			case e.Kind == adapter.Exited:
+				a.options.TurnEnded(e.RequestID, "lost")
+			default: // a failed Idle, or an Error the app reported
 				a.options.TurnEnded(e.RequestID, "failed")
 			}
 		}
