@@ -31,6 +31,13 @@ it.each(["connecting","lost","terminal"] as const)("IBF X-13 own profile is Offl
  expect(node.querySelector('.profile-label small')?.textContent).toBe("Offline");
  expect(node.querySelector('.declared-status-dot')?.getAttribute('data-status')).toBe("offline");
 });
+it("keeps automatic away visible in the connected user's own profile", () => {
+  const human: Member = {...member, kind: "human", presence: "online",
+    human_status: {state: "away", automatic: true, updated_at: "2026-10-30T00:00:00Z"}};
+  const node = dom(renderToStaticMarkup(<HumanProfile member={human} connection="connected"
+    choices={{minutes: 10, set: () => {}, choose: async () => {}, changing: false}} />));
+  expect(node.querySelector(".profile-label small")?.textContent).toBe("Online · Away (automatic)");
+});
 it("IBF X-12 secondary dialog styling cannot override a destructive action",()=>{
  const css=readFileSync("frontend/src/dialog-controls.css","utf8");
  const selector=css.slice(css.indexOf(".ui-dialog"),css.indexOf(" {",css.indexOf(".ui-dialog")));
