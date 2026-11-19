@@ -7,6 +7,7 @@ import {HTTPError, TransportResponseLostError} from "./transport";
 import {authMessage, BrowserStorageUnavailableError, browserStorage, locatorKey, proveLocator, readLocator, resolveEntry, storageNotice} from "./browser-entry";
 import {BrowserAccess} from "./browser-session";
 import {installThemeRepaint} from "./theme-repaint";
+import {installInputMode} from "./input-mode";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
@@ -42,6 +43,7 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
 }
 async function main() {
   installThemeRepaint(document);
+  installInputMode(document);
   const root = document.getElementById("root");
   if (!root) throw new Error("The Teamup page is incomplete.");
   const react = createRoot(root);

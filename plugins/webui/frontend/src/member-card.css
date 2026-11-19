@@ -26,6 +26,7 @@
 .member-facts { gap: var(--space-1_5) var(--space-4); margin: 0; font-size: var(--text-sm); }
 .member-facts dt { color: var(--muted-foreground); }
 .member-facts dd { min-width: 0; overflow-wrap: anywhere; }
+.member-facts dd[data-short] { white-space: nowrap; }
 /* The Copy button sits in the value's line without making the row taller than its label. */
 .member-facts .ui-truncated .ui-button { width: max(var(--space-6), var(--hit-height)); height: max(var(--space-6), var(--hit-height)); }
 .member-facts .fact[data-historical="true"] dd { color: var(--muted-foreground); }

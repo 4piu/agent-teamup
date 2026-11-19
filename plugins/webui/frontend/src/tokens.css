@@ -42,7 +42,7 @@
   --tooltip: oklch(0.22 0.01 170); --tooltip-foreground: oklch(0.97 0.005 170);
   --viewer-surface: oklch(0.2 0 0 / 80%); --viewer-bar: oklch(0.18 0 0); --viewer-foreground: #fff; --viewer-border: oklch(0.7 0 0);
   --on-deep-hover: oklch(1 0 0 / 12%);
-  --ring-width: 3px; --ring-offset: 2px;
+  --ring-width: 2px;
 
   color-scheme: light;
   /* shadcn/ui "new-york", neutral base (MIT): the colour roles. The accent is --primary (accent-presets.css). */

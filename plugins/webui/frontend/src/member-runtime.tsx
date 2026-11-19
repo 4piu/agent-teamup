@@ -152,12 +152,12 @@ export function autocompactFact(value: "auto" | number | null): string | undefin
 }
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
-/** What shows under the header: the one note about earlier sessions and the facts. */
+/** What shows under the header: the one note about earlier sessions, then the facts it describes. */
 export function MemberCardBody({member, formatTime: render, changes = {}}: {member: Member; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
   const facts = memberFacts(member, render ?? ((value) => <Time value={value} />));
   for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === "Model" ? 0 : facts[0]?.label === "Model" ? 1 : 0, 0, {label, value: "Not reported"});
   const note = sessionNote(member, facts);
-  return <><dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={`${fact.label}: ${fact.value}`} aria-haspopup="dialog" data-tooltip={fact.label === "Model" ? "Change model" : "Change auto-compact limit"} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl>{note && <p className="member-card-note">{note}</p>}</>;
+  return <>{note && <p className="member-card-note">{note}</p>}<dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd data-short={typeof fact.value === "string" && fact.value.length <= 20 ? "" : undefined}>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={`${fact.label}: ${fact.value}`} aria-haspopup="dialog" data-tooltip={fact.label === "Model" ? "Change model" : "Change auto-compact limit"} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl></>;
 }
 
 /** The single note about a card's values: an offline member's values, or some earlier session's, are stated once, not per field. */

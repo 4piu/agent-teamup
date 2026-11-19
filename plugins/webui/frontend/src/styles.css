@@ -5,14 +5,17 @@ body { margin: 0; min-width: 20rem; background: var(--background); overflow: hid
 .ui-gallery { min-height: 100dvh; overflow: auto; padding: var(--space-6); display: grid; align-content: start; gap: var(--space-5); background: var(--background); color: var(--foreground); }
 .ui-gallery h1,.ui-gallery h2,.ui-gallery p { margin: 0; }.ui-gallery section { display: grid; gap: var(--space-2); }.ui-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 button:not(.ui-button) { font: inherit; }
-button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
+/* RINGFIT FR-1/FR-2: a focus ring is drawn inside the element's box and only while the person uses the keyboard
+   (the root's data-input, input-mode.ts). With a pointer a text field shows its caret and a ring-coloured border. */
+:where(:root[data-input="keyboard"]) :focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-width) * -1); }
+:where(:root:not([data-input="keyboard"])) :focus-visible { outline: 0; }
+:where(:root:not([data-input="keyboard"])) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select):focus { border-color: var(--ring); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
 .app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) .35rem minmax(20rem, 1fr) .35rem minmax(12.5rem, var(--roster-w, 23.75rem)); height: 100dvh; min-height: 0; }
 .shell-landmark { display: contents; }
 .panel-resizer { justify-self: center; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; position: relative; z-index: calc(var(--z-base) + 2); }
 .panel-resizer::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border); }
 .panel-resizer:hover::after, .panel-resizer:focus-visible::after { width: 3px; margin-left: -1px; background: var(--primary); }
-.panel-resizer:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-offset) * -1); }
 .skip-links { position: absolute; }
 .skip-links a { position: absolute; z-index: var(--z-tooltip); left: -999rem; top: .5rem; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--card); color: var(--foreground); }
 .skip-links a:focus { left: .5rem; }
@@ -176,7 +179,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .composer .priority-field select { width: auto; max-width: 100%; }
 .composer label:has(textarea) { font-size: var(--text-sm); gap: var(--space-1); }
 .composer-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); }
-.attachment-picker { margin-right: auto; flex: none; }
+.attachment-picker { flex: none; }
 .attachment-file { flex: 1; min-width: 0; }
 .attachment-file-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-1_5); }
 .attachment-file-title small { font-size: var(--text-sm); color: var(--muted-foreground); white-space: nowrap; }
@@ -216,7 +219,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .disabled-reason { display: inline-flex; }
 .compact-form input[aria-invalid="true"] { border-color: var(--destructive); box-shadow: var(--shadow-error-ring); }
 /* While typing, the focus outline would cover the red (Codex-Reviewer, 2026-10-14). */
-.compact-form input[aria-invalid="true"]:focus, .compact-form input[aria-invalid="true"]:focus-visible { outline: var(--ring-width) solid var(--destructive); outline-offset: 0; }
+:root[data-input="keyboard"] .compact-form input[aria-invalid="true"]:focus-visible { outline-color: var(--destructive); }
 .notice.warning { border: 1px solid var(--notice-warning-border); background: var(--notice-warning-bg); color: var(--notice-warning-ink); }
 .send-button { justify-self: end; }
 .read-state { align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin-top: var(--space-1); }
@@ -260,7 +263,6 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .model-picker-row { display: block; width: 100%; min-height: 2rem; padding: var(--space-1_5) var(--space-2); border: 0; border-left: var(--space-1) solid transparent; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .model-picker-row:hover { background: var(--accent); color: var(--accent-foreground); }
 .model-picker .model-picker-row[aria-selected="true"] { background: var(--accent); color: var(--accent-foreground); font-weight: 650; border-left-color: var(--primary); }
-.model-picker-row:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
 .model-picker-empty, .model-picker-chosen { margin: 0; font-size: var(--text-xs); color: var(--muted-foreground); padding: var(--space-1_5) var(--space-2); }
 .model-picker-chosen { padding-inline: 0; }
 .model-list-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-2); }
@@ -574,7 +576,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .compact-form .picture-option { position: relative; display: block; font-weight: 400; cursor: pointer; border-radius: var(--radius-lg); padding: var(--space-0_5); border: 2px solid transparent; }
 .compact-form .picture-option input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .picture-option:has(input:checked) { border-color: var(--primary); }
-.picture-option:has(input:focus-visible) { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
+:root[data-input="keyboard"] .picture-option:has(input:focus-visible) { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-width) * -1); }
 .picture-option .member-avatar { display: block; }
 
 /* Settings: tabs for this browser's choices, plugins and diagnostics. */
@@ -587,6 +589,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
   padding-inline: var(--space-1);
 }
 .settings-tabs [role="tab"] {
+  position: relative;
   flex: none;
   white-space: nowrap;
   border: 0;
@@ -640,7 +643,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .accent-swatch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
 .accent-swatch .swatch { width: 1rem; height: 1rem; border-radius: 50%; background: var(--swatch); }
 .accent-swatch input:checked + .swatch { outline: var(--ring-width) solid var(--foreground); outline-offset: 1px; }
-.accent-swatch input:focus-visible + .swatch { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
+:root[data-input="keyboard"] .accent-swatch input:focus-visible + .swatch { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-width) * -1); }
 .webui-settings label { display: flex; align-items: center; gap: var(--space-2); }
 .webui-settings .settings-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 
@@ -660,7 +663,6 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 
 /* Message tables: compact, ruled, scrolling sideways when wide. */
 .table-scroll { overflow-x: auto; max-width: 100%; margin: var(--space-1_5) 0; }
-.table-scroll:focus-visible { outline: var(--ring-width) solid var(--ring); outline-offset: var(--ring-offset); }
 .table-scroll table { border-collapse: collapse; font-size: var(--text-sm); }
 .table-scroll th, .table-scroll td { border: 1px solid var(--border); padding: var(--space-1) var(--space-2); text-align: left; vertical-align: top; }
 .table-scroll th { background: var(--primary-soft); font-weight: 650; }
@@ -838,7 +840,6 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 
 .pairing-form button[type=submit] {background:var(--primary);color:var(--primary-foreground);border-color:var(--primary);min-height:2.3rem;font-weight:600;}
 .pairing-form button:disabled,.trusted-settings button:disabled {opacity:.6;}
-.pairing-form :focus-visible,.trusted-settings :focus-visible {outline: var(--ring-width) solid var(--ring);outline-offset: var(--ring-offset);}
 
 .trusted-browser-name-form input {text-overflow: ellipsis;}
 
@@ -856,7 +857,6 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .recipient-choices .member-avatar {flex:none;}
 .recipient-choices .recipient-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .recipient-choices p {font-size: var(--text-xs);color:var(--muted-foreground);margin: var(--space-1) var(--space-1_5);}
-.recipient-picker :focus-visible {outline: var(--ring-width) solid var(--ring);outline-offset: calc(var(--ring-offset) * -1);}
 
 /* Decision: a native code field, not separate slots or a caret engine. Serves:
    readable pairing/paste. Evidence: eight-symbol codes. Alternative: live
@@ -945,3 +945,19 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
   .plugin-source-controls > input[type="text"] { flex-basis: 100%; }
   .plugin-source-controls .ui-button { min-height: 44px; }
 }
+
+/* RINGFIT FR-5: the recipients start at the left and Priority sits at the row's right end, on the first line. */
+.composer-meta { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; margin-bottom: calc(var(--space-3) - var(--space-1)); }
+.composer-meta > .recipients-field { flex: 1 1 auto; }
+.composer-meta > .priority-field { flex: none; margin-left: auto; min-height: max(var(--control-height), var(--hit-height)); }
+/* RINGFIT FR-9: the key hint shares the toolbar line, between the attach and send buttons. */
+.composer-actions > .hint { flex: 1 1 0; min-width: 0; font-size: var(--text-sm); }
+/* RINGFIT FR-7: a message's attachment tile has two lines: icon and name, then the size and the actions. */
+.message-attachments .attachment-item { display: grid; grid-template-columns: 1rem minmax(0, 1fr); grid-auto-columns: auto; grid-auto-flow: row; align-items: center; column-gap: var(--space-1_5); row-gap: var(--space-1); }
+.message-attachments .attachment-file, .message-attachments .attachment-file-title { display: contents; }
+.message-attachments .attachment-item > .icon, .message-attachments .attachment-item > svg { grid-area: 1 / 1; align-self: center; }
+.message-attachments .attachment-item .attachment-name { grid-area: 1 / 2 / 2 / -1; min-width: 0; justify-self: start; max-width: 100%; align-self: center; }
+.message-attachments .attachment-item .attachment-file-title > small { grid-area: 2 / 1 / 3 / 3; align-self: center; }
+.message-attachments .attachment-item > .icon-button { grid-row: 2; align-self: center; }
+.message-attachments .attachment-file > :not(.attachment-file-title), .message-attachments .attachment-item > .validation-error { grid-column: 1 / -1; grid-row: 3; }
+.ui-truncated-text { gap: 0; }

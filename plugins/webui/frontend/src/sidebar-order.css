@@ -3,12 +3,14 @@
    failed or conflicting move. Channel details owns the single-pointer buttons;
    rows retain drag and Alt+↑ / Alt+↓. */
 
-.orderable { position: relative; }
-/* The handle sits in the panel margin, out of the row's flow; the member row's grid
-   keeps its two columns, with the avatar and the body placed explicitly. */
+/* RINGFIT FR-6: the handle sits in the row's own left padding, inside its border box, --space-1 from the border and
+   from what follows it. Every row in a list has that padding, so their text starts at the same x (SP-9). The handle is
+   out of the row's flow; the member row's grid keeps its two columns, with the avatar and the body placed explicitly. */
+.orderable { --drag-handle-width: 1.4rem; position: relative; }
+.person.orderable, .channel-row.orderable { padding-left: calc(var(--space-1) * 2 + var(--drag-handle-width)); }
 .person.orderable > .member-avatar-button { grid-column: 1; grid-row: 1; align-self: center; }
 .person.orderable > .person-body { grid-column: 2; grid-row: 1; }
-.orderable > .drag-handle { position: absolute; left: -1.2rem; top: 50%; transform: translateY(-50%); z-index: calc(var(--z-base) + 2); min-width: 1.4rem; min-height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: grab; opacity: 0; }
+.orderable > .drag-handle { position: absolute; left: var(--space-1); top: 50%; transform: translateY(-50%); z-index: calc(var(--z-base) + 2); min-width: var(--drag-handle-width); min-height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: grab; opacity: 0; }
 .orderable > .drag-handle:hover { background: none; }
 /* The dragged row is opaque and lifted, so it covers its neighbours instead of mixing its label with theirs. */
 .orderable[data-dragging="true"] { z-index: calc(var(--z-base) + 3); background: var(--card); box-shadow: var(--shadow-md); }
@@ -17,11 +19,6 @@
 .drag-handle[aria-disabled="true"] { cursor: default; opacity: .4; }
 .orderable:hover > .drag-handle, .orderable:focus-within > .drag-handle, .drag-handle:focus-visible { opacity: 1; }
 .orderable:hover > .drag-handle[aria-disabled="true"], .orderable:focus-within > .drag-handle[aria-disabled="true"] { opacity: .4; }
-/* The channel list scrolls (overflow clips at its padding box), so its handles
-   sit in a left gutter inside that box; a handle in the panel's outer margin
-   would be clipped and unreachable by the pointer. The members panel's gutter
-   is its own padding, which is already inside its scrolling box. */
-@media (hover: hover) { .channel-scroller { padding-left: var(--space-5); } }
 
 .position-explain { display: flex; align-items: center; gap: var(--space-1); margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 

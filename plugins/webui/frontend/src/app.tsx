@@ -891,7 +891,6 @@ export function App({controller, browserAccess}: AppProps) {
             }
           }}
           aria-describedby="composer-keys" required={files.length === 0} />
-        <p id="composer-keys" className="hint">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
         {room.submission?.state === "sending" && files.length > 0 && <progress aria-label="Upload progress" max={room.submission.progress?.total}
           value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
@@ -905,6 +904,7 @@ export function App({controller, browserAccess}: AppProps) {
         {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}
         <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
         <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} limits={attachmentPolicy.limits} />
+          <p id="composer-keys" className="hint">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
           {room.submission?.state === "sending"
             ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
             : <IconButton className="send-button" type="submit" icon="send" label="Send message" data-tooltip={sendKey.choice === "enter" ? "Send message (Enter)" : "Send message (Ctrl/⌘+Enter)"} disabled={!canSubmit} />}</div>

@@ -32,12 +32,12 @@ it.each(['starting','running','recovering','limited','stopped','needs_you'])("WU
  expect(cardOffers(item,false,true,hosts)).toEqual({model:false,autocompact:false,conversation:false,commands:false});
  expect(cardOffers(item,true,true,[])).toEqual({model:false,autocompact:false,conversation:false,commands:true});
 });
-it("WU-4 a missing editable value says Not reported; historical note follows all facts",()=>{
+it("WU-4 a missing editable value says Not reported; historical note is the first line, above its facts",()=>{
  const markup=renderToStaticMarkup(<MemberCardBody member={member} changes={{Model:()=>{},'Auto-compact':()=>{}}}/>);
  expect(markup).toContain('aria-label="Model: Not reported"');
  expect(markup).toContain('aria-haspopup="dialog"');
  expect(markup).toContain('aria-label="Auto-compact: Not reported"');
- expect(markup.indexOf('</dl>')).toBeLessThan(markup.indexOf('Some values below'));
+ expect(markup.indexOf('Some values below')).toBeLessThan(markup.indexOf('<dl'));
 });
 
 import {vi} from 'vitest';

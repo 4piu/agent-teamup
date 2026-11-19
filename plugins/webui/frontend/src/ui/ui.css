@@ -136,6 +136,8 @@
   background: transparent;
   color: var(--muted-foreground);
 }
+.ui-tab { position: relative; }
+.ui-tab:focus-visible, .settings-tabs [role="tab"]:focus-visible { z-index: calc(var(--z-base) + 1); }
 .ui-tab[aria-selected=true] { border-color: var(--primary); color: var(--foreground); }
 
 :where(.ui-button[data-variant=default]){background:var(--primary-ink);color:var(--primary-deep-foreground)}
@@ -197,7 +199,7 @@
 .ui-meter-list {
   width: fit-content;
   max-width: 100%;
-  grid-template-columns: minmax(0, max-content) 6rem minmax(0, max-content);
+  grid-template-columns: minmax(0, max-content) minmax(4rem, 6rem) max-content;
   gap: var(--space-1) var(--space-1_5);
   font-variant-numeric: tabular-nums;
 }
@@ -207,13 +209,14 @@
   grid-template-columns: subgrid;
   align-items: center;
 }
-.ui-meter-row > :first-child, .ui-meter-row > :last-child { overflow-wrap: anywhere; }
+.ui-meter-row > :first-child { overflow-wrap: anywhere; }
+.ui-meter-row > :last-child { white-space: nowrap; }
 .ui-meter-row .limit-track { width: 100%; height: .375rem; border-radius: var(--radius-sm); }
 
 /* ListRow (artboard 2): one primary target stretched over the row; trailing actions sit above it. */
 .ui-list-row{position:relative;display:flex;align-items:flex-start;gap:var(--space-3);border-radius:var(--radius-lg);padding:var(--space-3) var(--space-3);list-style:none;min-width:0}
 .ui-list-row:hover,.ui-list-row[data-current],.ui-list-row:has(.ui-list-primary:focus-visible){background:var(--accent)}
-.ui-list-row:has(.ui-list-primary:focus-visible){outline:var(--ring-width) solid var(--ring);outline-offset:calc(var(--ring-width) * -1)}
+:root[data-input="keyboard"] .ui-list-row:has(.ui-list-primary:focus-visible){outline:var(--ring-width) solid var(--ring);outline-offset:calc(var(--ring-width) * -1)}
 .ui-list-media{flex:none}.ui-list-main{flex:1;min-width:0;display:grid;gap:var(--space-0_5)}
 .ui-list-title-line{display:flex;align-items:baseline;gap:var(--space-1);min-width:0;line-height:var(--leading-sm)}
 .ui-list-title{font-weight:600;min-width:0}.ui-list-row[data-unread] .ui-list-title{font-weight:700}
@@ -254,10 +257,9 @@
   line-height: var(--control-leading);
 }
 .ui-input::placeholder { color: var(--muted-foreground); }
-:is(.ui-input, .ui-select, .ui-choice-mark, .ui-details-summary):focus-visible,
-.ui-switch input:focus-visible + span {
+:root[data-input="keyboard"] .ui-switch input:focus-visible + span {
   outline: var(--ring-width) solid var(--ring);
-  outline-offset: var(--ring-offset);
+  outline-offset: calc(var(--ring-width) * -1);
 }
 .ui-select {
   appearance: none;

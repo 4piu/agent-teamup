@@ -80,7 +80,7 @@ describe("the profile card keeps every detail that left the row", () => {
     const facts = label(old);
     expect(facts["Branch"].historical).toBe(true);
     expect(facts["Model"].historical).toBe(false);
-    expect(renderToStaticMarkup(<MemberCardBody member={old} />)).toMatch(/data-historical="true"><dt>Branch<\/dt><dd>old<\/dd>[\s\S]*Some values below are from an earlier session\./);
+    expect(renderToStaticMarkup(<MemberCardBody member={old} />)).toMatch(/Some values below are from an earlier session\.[\s\S]*data-historical="true"><dt>Branch<\/dt><dd[^>]*>old<\/dd>/);
     expect(renderToStaticMarkup(<MemberCardBody member={old} />).match(/earlier session/g)).toHaveLength(1);
   });
   it("names bucket and slot only when windows of one kind would share a label", () => {
