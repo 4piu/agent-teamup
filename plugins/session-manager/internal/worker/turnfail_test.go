@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -118,6 +119,26 @@ func TestStopWithATurnOpenEndsItLost(t *testing.T) {
 	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
 	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("stop", "stop"))})
+	if strings.Join(ended, ",") != ":lost" {
+		t.Fatal(ended)
+	}
+}
+
+// TF-5: a host-initiated stop with a turn open ends it as lost, so the next
+// launch's start-up Idle can't end it under the old batch.
+func TestHostStopWithATurnOpenEndsItLostOnce(t *testing.T) {
+	var ended []string
+	a, _, _, _, _ := autoresumeActor(t, runningLimitWorker(), func(o *ActorOptions) {
+		o.TurnEnded = func(request, outcome string) { ended = append(ended, request+":"+outcome) }
+	})
+	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+	// Every host stop of the app goes through stopApp; the worker stays running,
+	// as it does across a Clear's stop_old and start_app.
+	if err := a.stopApp(context.Background(), a.subject()); err != nil {
+		t.Fatal(err)
+	}
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}}) // the new launch's start-up Idle
 	if strings.Join(ended, ",") != ":lost" {
 		t.Fatal(ended)
 	}

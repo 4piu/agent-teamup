@@ -116,7 +116,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			w.Folder = folder
 		}
 	case "stop_old", "stop_app":
-		effectErr = a.app.Stop(ctx, a.subject())
+		effectErr = a.stopApp(ctx, a.subject())
 		if effectErr == nil {
 			a.appEvents = nil
 			a.joinAlarm.clear()
@@ -302,7 +302,7 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 	}
 	if op.Commit.State == "committed" {
 		if op.Kind == "start" || op.Kind == "clear" {
-			if e := a.app.Stop(ctx, a.subject()); e != nil {
+			if e := a.stopApp(ctx, a.subject()); e != nil {
 				return true, e
 			}
 			if e := a.loseApp(ctx, err); e != nil {
@@ -500,7 +500,7 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 		}
 		return err
 	case "start_app":
-		return a.app.Stop(ctx, a.subject())
+		return a.stopApp(ctx, a.subject())
 	case "stop_old":
 		if a.worker.RunSwitch != "run" {
 			return nil

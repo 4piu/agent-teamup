@@ -41,7 +41,7 @@ func (a *Actor) limitedProcessGone(ctx context.Context, stop bool) error {
 		return a.failLimitResume(ctx, nil)
 	}
 	if stop {
-		if err := a.app.Stop(ctx, a.subject()); err != nil {
+		if err := a.stopApp(ctx, a.subject()); err != nil {
 			return err
 		}
 	}
@@ -110,7 +110,7 @@ func limitWindows(windows []adapter.LimitWindow) []teamup.RuntimeLimitWindow {
 // Before the note lands, limited itself is the durable promise to resume.
 // A failed attempt changes only its stored deadline, using recovery backoff.
 func (a *Actor) failLimitResume(ctx context.Context, cause error) error {
-	if err := a.app.Stop(ctx, a.subject()); err != nil {
+	if err := a.stopApp(ctx, a.subject()); err != nil {
 		return err
 	}
 	a.appEvents = nil

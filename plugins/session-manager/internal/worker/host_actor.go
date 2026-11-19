@@ -87,7 +87,7 @@ func (a *Actor) launchCovered(start Startup) bool {
 // stopCoveredLaunch stops the app this actor launched for a covered command.
 func (a *Actor) stopCoveredLaunch(ctx context.Context) error {
 	if a.launched {
-		if err := a.app.Stop(ctx, a.subject()); err != nil {
+		if err := a.stopApp(ctx, a.subject()); err != nil {
 			return err
 		}
 		a.appEvents = nil
@@ -383,7 +383,7 @@ func (a *Actor) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			if a.worker.LaunchNonce != nil {
-				_ = a.app.Stop(context.Background(), a.subject())
+				_ = a.stopApp(context.Background(), a.subject())
 			}
 			return
 		case e, ok := <-a.appEvents:
@@ -786,6 +786,26 @@ func (a *Actor) signalInput() {
 	default:
 	}
 }
+
+// stopApp is the one place the host stops the app. A turn still open then is
+// lost to the trace, so a later start-up Idle can't end it (TF-5).
+func (a *Actor) stopApp(ctx context.Context, s adapter.Subject) error {
+	err := a.app.Stop(ctx, s)
+	a.endOpenTurn("lost")
+	return err
+}
+
+// endOpenTurn writes the end of the turn that is still open, if any.
+func (a *Actor) endOpenTurn(outcome string) {
+	if !a.turnOpen {
+		return
+	}
+	a.turnOpen = false
+	if a.options.TurnEnded != nil {
+		a.options.TurnEnded("", outcome)
+	}
+}
+
 func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) error {
 	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
 	if w.State != "limited" {
@@ -808,10 +828,7 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	}
 	if w.State != "running" && a.turnOpen {
 		// The host stopped the worker, or its link was lost, with a turn open (TF-5).
-		a.turnOpen = false
-		if a.options.TurnEnded != nil {
-			a.options.TurnEnded("", "lost")
-		}
+		a.endOpenTurn("lost")
 	}
 	changed := reportStateChanged(a.worker, w)
 	a.worker = w
@@ -1108,7 +1125,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	// classification. The Claude result retains that bounded evidence source.
 	closed := false
 	if e.Kind == adapter.Error && a.appEvents != nil {
-		if err := a.app.Stop(ctx, a.subject()); err != nil {
+		if err := a.stopApp(ctx, a.subject()); err != nil {
 			return err
 		}
 		a.appEvents = nil
@@ -1116,7 +1133,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	}
 	if e.Kind == adapter.Error && a.app.Classify(e.Err) != adapter.Recoverable {
 		if !closed {
-			if err := a.app.Stop(ctx, a.subject()); err != nil {
+			if err := a.stopApp(ctx, a.subject()); err != nil {
 				return err
 			}
 		}
@@ -1147,7 +1164,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 			if a.operation.Commit.State != "committed" {
 				return a.beginUndo(ctx, a.failureText(err))
 			}
-			if err := a.app.Stop(ctx, a.subject()); err != nil {
+			if err := a.stopApp(ctx, a.subject()); err != nil {
 				return err
 			}
 			if err := a.loseApp(ctx, e.Err); err != nil {
@@ -1157,7 +1174,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		}
 	}
 	if a.appEvents != nil || stopLiveProcess {
-		if err := a.app.Stop(ctx, a.subject()); err != nil {
+		if err := a.stopApp(ctx, a.subject()); err != nil {
 			return err
 		}
 		a.appEvents = nil

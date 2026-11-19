@@ -81,7 +81,7 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			stopErr := a.app.Stop(ctx, a.subject())
+			stopErr := a.stopApp(ctx, a.subject())
 			a.appEvents = nil
 			return "", errors.Join(plainError(joinFailureText(bound)), stopErr)
 		}
@@ -104,7 +104,7 @@ func (a *Actor) joinFailed(ctx context.Context) error {
 	if a.worker.State == "limited" && a.limitJoining {
 		return a.failLimitResume(ctx, plainError(joinFailureText(a.joinBound)))
 	}
-	if err := a.app.Stop(ctx, a.subject()); err != nil {
+	if err := a.stopApp(ctx, a.subject()); err != nil {
 		return err
 	}
 	a.appEvents = nil
