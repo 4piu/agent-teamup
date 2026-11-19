@@ -99,7 +99,7 @@ test("P-5 R-15 presence words occur only in detail while other badge words stay"
  for(const [state,label] of [["available","Available"],["busy","Busy"],["away","Away"]] as const){
   expect((await room.coreCall("PUT","/v1/session/human-status",{state,automatic:false},humanLease)).status,"setup: real declared human status").toBe(200);
   await expect(row.locator(".person-badge"),`P-5: retain ${label}`).toHaveText(label);
-  await expect(row.locator(".member-presence")).toContainText(`Online · ${label}`);
+  await expect(row.locator(".person-body > small > .member-presence")).toHaveText("Online");
   expect((await row.innerText()).match(/\bOnline\b/g),"P-5: Online occurs once").toHaveLength(1);
  }
  // Delivery follow-up: preserve real online agent activity badge words as well.

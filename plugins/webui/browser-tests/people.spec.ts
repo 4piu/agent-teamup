@@ -70,7 +70,9 @@ test("an offline member shows a hollow dot and no fact line; its retained state 
   await expect(offline.locator('.presence-dot[data-online="false"]')).toBeVisible();
   await expect(offline.locator(".person-badge")).toHaveText("Stopped");
   const card = await openMemberCard(page, offline);
-  await expect(card.locator(".member-card-note")).toContainText(/^Last seen online .* values below are from that session$/);
+  await expect(card.locator(".member-card-note")).toHaveText("Values below are from the last session.");
+  await expect(card.locator(".member-presence")).toHaveText(/^Offline · last seen .+$/);
+  await expect(card.locator(".member-card-note time")).toHaveCount(0);
   const activity = card.locator(".fact").filter({has: page.locator("dt", {hasText: /^Activity$/})});
   await expect(activity).toHaveAttribute("data-historical", "true");
   await expect(activity).toContainText("Observed ");

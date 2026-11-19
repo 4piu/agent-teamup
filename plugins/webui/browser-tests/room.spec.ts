@@ -390,7 +390,9 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   card=await openMemberCard(page,offline);
   await expect(fact(card,"Activity")).toHaveAttribute("data-historical","true");
   await expect(card.locator(".member-card-chips")).toContainText("Offline");
-  await expect(card.locator(".member-card-note")).toContainText("Last seen online");
+  await expect(card.locator(".member-card-note")).toHaveText("Values below are from the last session.");
+  await expect(card.locator(".member-presence")).toHaveText(/^Offline · last seen .+$/);
+  await expect(card.locator(".member-card-note time")).toHaveCount(0);
   await closeMemberCard(page);
   if(page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
   await clearDefaultRecipients(page);

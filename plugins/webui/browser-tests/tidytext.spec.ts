@@ -56,7 +56,7 @@ for (const [name, explanation] of [
   if (name === "Questions") {
     const show = pane.getByRole("group", {name: "Show", exact: true});
     await expect(show).toBeVisible();
-    await expect(show.getByRole("button", {name: "Open", exact: true})).toBeVisible();
+    await expect(show.getByRole("button", {name: "Needs your answer", exact: true})).toBeVisible();
     await expect(show.getByRole("button", {name: "Answered", exact: true})).toBeVisible();
   }
 });
@@ -66,13 +66,12 @@ for (const presence of ["online", "offline"] as const) test(`TIDYTEXT B-2 TT-3 b
     human_status: {state: "busy", automatic: false, updated_at: seen}});
   await members(page);
   const row = personRow(page, "Tidy busy person");
-  await expect(row.locator(".person-badge")).toHaveText("Busy");
+  if (presence === "online") await expect(row.locator(".person-badge")).toHaveText("Busy");
   const card = await openMemberCard(page, row);
-  for (const scope of [row, card]) {
-    const line = scope.locator(".member-presence");
+  for (const line of [row.locator(".person-body > small > .member-presence"), card.locator(".member-presence")]) {
     await expect.soft(line).toHaveText(presence === "online" ? "Online" : /^Offline · last seen .+$/);
     await expect.soft(line).not.toContainText(/Available|Busy|Away/);
-    await expect.soft(scope.locator(`time[datetime="${seen}"]`)).toHaveCount(presence === "offline" ? 1 : 0);
+    await expect.soft(line.locator(`time[datetime="${seen}"]`)).toHaveCount(presence === "offline" ? 1 : 0);
   }
 });
 
@@ -85,7 +84,7 @@ for (const lastSeen of [seen, null]) test(`TIDYTEXT B-2 TT-4 offline managed wor
   await expect.soft(card.locator(".member-card-note")).toHaveText("Values below are from the last session.");
   await expect.soft(card.locator(".member-presence")).toHaveText(lastSeen ? /^Offline · last seen .+$/ : "Offline");
   await expect.soft(card.locator(`time[datetime="${seen}"]`)).toHaveCount(lastSeen ? 1 : 0);
-  await expect.soft(row.locator(`time[datetime="${seen}"]`)).toHaveCount(lastSeen ? 1 : 0);
+  await expect.soft(row.locator(`.person-body > small time[datetime="${seen}"]`)).toHaveCount(lastSeen ? 1 : 0);
   await expect.soft(card.locator(".member-card-note time")).toHaveCount(0);
 });
 
