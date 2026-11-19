@@ -411,7 +411,7 @@ test("real core preserves exact browser admission and shows live read state", as
     const admitted = await admittedResponse.json() as MessageAdmissionResponse;
     expect(admitted).not.toHaveProperty("recipient_results");
     // P5 R-22/R-35 and interfaces/p5.yaml ReadState: no stored state field.
-    expect(admitted.message.read_state).toEqual([{member_id: memberID, seen_at: null, reply_state: null, replied_at: null}]);
+    expect(admitted.message.read_state).toEqual([{member_id: memberID, seen_at: null, reply_state: null, replied_at: null, owes_reply: false}]);
     const readArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: readText});
     await expect(readArticle).toBeVisible();
     await expect(readArticle.getByRole("button", {name: "Sent; show who", exact: true})).toBeVisible();
