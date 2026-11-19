@@ -119,6 +119,7 @@ func TestStopWithATurnOpenEndsItLost(t *testing.T) {
 	mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
 	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
 	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("stop", "stop"))})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}}) // a later Idle must not end the lost turn again
 	if strings.Join(ended, ",") != ":lost" {
 		t.Fatal(ended)
 	}
