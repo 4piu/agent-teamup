@@ -101,7 +101,7 @@ func TestAnotherErrorTypeIsIdleWithItsOnRecordNote(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			e := runTurn(t, nil, nl(userLine, turnStart, turnEnd, c.line), nil)
-			if e.Kind != adapter.Idle || e.TraceNote != c.note {
+			if e.Kind != adapter.Idle || e.TraceNote != c.note || !e.Failed {
 				t.Fatalf("%+v", e)
 			}
 		})
@@ -110,14 +110,14 @@ func TestAnotherErrorTypeIsIdleWithItsOnRecordNote(t *testing.T) {
 
 func TestAnErrorForAnotherMessageIsIdle(t *testing.T) {
 	e := runTurn(t, nil, nl(userLine, turnStart, turnEnd, otherLine), nil)
-	if e.Kind != adapter.Idle || e.TraceNote != "" {
+	if e.Kind != adapter.Idle || e.TraceNote != "" || e.Failed {
 		t.Fatalf("%+v", e)
 	}
 }
 
 func TestACleanTurnIsIdle(t *testing.T) {
 	e := runTurn(t, nil, nl(userLine, turnStart, turnEnd), nil)
-	if e.Kind != adapter.Idle || e.TraceNote != "" {
+	if e.Kind != adapter.Idle || e.TraceNote != "" || e.Failed {
 		t.Fatalf("%+v", e)
 	}
 }

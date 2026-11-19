@@ -137,6 +137,7 @@ func (l sessionLog) judge(requestID string) adapter.Event {
 			note += " · HTTP " + strconv.Itoa(status)
 		}
 		idle.TraceNote = note
+		idle.Failed = true
 	}
 	return idle
 }

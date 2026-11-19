@@ -584,7 +584,12 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 	a.executing, a.executionAsk = false, ""
 	if e.Kind != opencode.EventFailed || !limitFailure(e.ErrorType) {
 		a.busy = false
-		publish(adapter.Event{Kind: kind})
+		ended := adapter.Event{Kind: kind}
+		if e.Kind == opencode.EventFailed {
+			ended.Failed = true
+			ended.Err = errors.New(e.Error)
+		}
+		publish(ended)
 		a.mu.Unlock()
 		return
 	}

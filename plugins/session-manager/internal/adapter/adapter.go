@@ -65,6 +65,9 @@ type Event struct {
 	// traces it with worker/request identity without changing lifecycle behavior.
 	TraceNote string
 	Kind      EventKind
+	// Failed marks an Idle that ends a turn the app reported as failed
+	// (TURNFAIL TF-3); Err carries the app's error text for the host log.
+	Failed    bool
 	Err       error
 	RequestID string
 	// ResetAt is the end of the window that refused a Limited turn; zero when

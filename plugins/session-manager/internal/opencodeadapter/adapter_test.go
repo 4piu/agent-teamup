@@ -157,8 +157,16 @@ func TestLandAndEventLifecycle(t *testing.T) {
 	for _, kind := range []string{opencode.EventFailed, opencode.EventInterrupted} {
 		f.events <- opencode.ExecutionEvent{Kind: opencode.EventStarted, SessionID: sid}
 		event(t, es, adapter.Busy)
-		f.events <- opencode.ExecutionEvent{Kind: kind, SessionID: sid}
-		event(t, es, adapter.Idle)
+		f.events <- opencode.ExecutionEvent{Kind: kind, SessionID: sid, ErrorType: "unknown", Error: "unknown: it broke"}
+		select {
+		case e := <-es:
+			// TURNFAIL TF-3: only a failed execution is marked, with the app's text.
+			if e.Kind != adapter.Idle || e.Failed != (kind == opencode.EventFailed) || e.Failed && (e.Err == nil || e.Err.Error() != "unknown: it broke") {
+				t.Fatalf("%s: %+v", kind, e)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("missing event")
+		}
 	}
 	same, err := a.Attach(ctx, launch())
 	if err != nil || same != es {

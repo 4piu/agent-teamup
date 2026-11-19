@@ -28,12 +28,14 @@ type ActorOptions struct {
 	LimitRetryInterval func() time.Duration
 	TraceLimited       func(string, []json.RawMessage)
 	TraceNote          func(requestID, note string)
-	AppName            string
-	CapabilityRefusal  func(string) string
-	StartApp           func(context.Context, WorkerRecord) (string, error)
-	ModelStep          func(context.Context, string, WorkerRecord, json.RawMessage) (string, *string, error)
-	Environment        func(member, nonce string) []string
-	Log                func(string)
+	// TurnEnded records how the turn that took a landing ended: completed, failed or limited (TF-5).
+	TurnEnded         func(requestID, outcome string)
+	AppName           string
+	CapabilityRefusal func(string) string
+	StartApp          func(context.Context, WorkerRecord) (string, error)
+	ModelStep         func(context.Context, string, WorkerRecord, json.RawMessage) (string, *string, error)
+	Environment       func(member, nonce string) []string
+	Log               func(string)
 	// Landed reports the end of a queued landing (host.md §8): started when
 	// the app took the prompt into a turn, else dropped with the reason.
 	Landed func(requestID string, started bool, reason string)
@@ -959,6 +961,23 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 			}
 		}()
 	}
+	if a.options.TurnEnded != nil {
+		switch {
+		case e.Kind == adapter.Idle && e.Failed, e.Kind == adapter.Error:
+			a.options.TurnEnded(e.RequestID, "failed")
+		case e.Kind == adapter.Idle:
+			a.options.TurnEnded(e.RequestID, "completed")
+		case e.Kind == adapter.Limited:
+			a.options.TurnEnded(e.RequestID, "limited")
+		}
+	}
+	if e.Kind == adapter.Idle && e.Failed && a.options.Log != nil {
+		detail := e.TraceNote
+		if e.Err != nil && e.Err.Error() != "" {
+			detail = e.Err.Error()
+		}
+		a.options.Log(fmt.Sprintf("worker %s: %s's turn failed: %s", a.worker.MemberID, a.options.AppName, detail))
+	}
 	if (e.Kind == adapter.Idle || e.Kind == adapter.Limited || e.Kind == adapter.Error) && e.TraceNote != "" && a.options.TraceNote != nil {
 		a.options.TraceNote(e.RequestID, e.TraceNote)
 	}
@@ -1044,6 +1063,13 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		w.State = "running"
 		w.SubState = &sub
 		w.Reason = nil
+		switch {
+		case e.Kind == adapter.Idle && e.Failed:
+			// A failed turn that isn't the person's to fix stays visible until a later turn ends well (TF-3).
+			w.Reason = stringPtr(a.options.AppName + "'s last turn failed. The details are in the host's log.")
+		case e.Kind == adapter.Busy && a.worker.State == "running" && value(a.worker.Reason) == a.options.AppName+"'s last turn failed. The details are in the host's log.":
+			w.Reason = a.worker.Reason
+		}
 		w.RecoveringSinceUS = nil
 		if err := a.write(ctx, w, a.operation); err != nil {
 			return err

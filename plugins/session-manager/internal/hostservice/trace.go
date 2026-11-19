@@ -29,9 +29,13 @@ type deliveryTrace struct {
 	warned time.Time
 	// landings maps a land frame's request to its batch while it is in flight.
 	landMu   sync.Mutex
-	landings map[string]*landing // member + "/" + request id
-	apps     sync.Map            // member id -> app name
+	landings map[string]*landing      // member + "/" + request id
+	apps     sync.Map                 // member id -> app name
+	started  map[string][]startedTurn // member -> turns that took a landing and haven't ended; guarded by landMu
 }
+
+// startedTurn is a turn that took a landing and hasn't ended.
+type startedTurn struct{ key, batch string }
 
 // landing is one frame's rows so far. A native settlement can arrive before
 // the managed-link handler records the hand-over; it waits, so the rows stay
@@ -48,7 +52,7 @@ type settlement struct {
 }
 
 func newDeliveryTrace(workspace string) *deliveryTrace {
-	t := &deliveryTrace{log: log.Printf, landings: map[string]*landing{}}
+	t := &deliveryTrace{log: log.Printf, landings: map[string]*landing{}, started: map[string][]startedTurn{}}
 	path := filepath.Join(workspace, ".teamup", "logs", "plugins", "teamup.session-manager.trace")
 	t.writer = logrotate.New(path, func() logrotate.Policy { return logrotate.Policy{MaxBytes: traceMaxBytes, Keep: 1} }, traceWarnings{t, path})
 	return t
@@ -133,6 +137,10 @@ func (t *deliveryTrace) settleLocked(member, key string, l *landing, s settlemen
 	delete(t.landings, key)
 	if s.started {
 		t.line(member, "turn started for %s", l.batch)
+		if turns := t.started[member]; len(turns) >= 16 {
+			t.started[member] = turns[1:]
+		}
+		t.started[member] = append(t.started[member], startedTurn{key: key, batch: l.batch})
 		return
 	}
 	t.line(member, "land_dropped %s: %s", l.batch, logrotate.TraceText(s.reason))
@@ -163,5 +171,20 @@ func (t *deliveryTrace) turnNote(member, request, note string) {
 	}{request, note})
 	if err == nil {
 		t.line(member, "turn_note %s", raw)
+	}
+}
+
+// turnEnded records how the turn that took a landing ended (TF-5). An app
+// that doesn't name the request ends its oldest started turn.
+func (t *deliveryTrace) turnEnded(member, request, outcome string) {
+	t.landMu.Lock()
+	defer t.landMu.Unlock()
+	turns := t.started[member]
+	for i, turn := range turns {
+		if request == "" || turn.key == member+"/"+request {
+			t.started[member] = append(turns[:i:i], turns[i+1:]...)
+			t.line(member, "turn ended for %s: %s", turn.batch, outcome)
+			return
+		}
 	}
 }

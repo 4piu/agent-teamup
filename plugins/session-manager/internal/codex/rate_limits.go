@@ -13,6 +13,10 @@ import (
 // UsageLimitExceeded is the codexErrorInfo of a turn refused for the usage limit.
 const UsageLimitExceeded = "usageLimitExceeded"
 
+// Unauthorized is the codexErrorInfo of a turn failed because the account is
+// signed out or its token can no longer be refreshed.
+const Unauthorized = "unauthorized"
+
 // RateLimitsRead is the model-free account read: the windows of every bucket
 // and whether the account may still run ordinary turns (nil when not said).
 type RateLimitsRead struct {

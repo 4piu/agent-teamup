@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -186,7 +187,15 @@ func (a *Adapter) Create(ctx context.Context, folder string, template map[string
 	defer cancel()
 	turn, err := n.StartTurn(turnCtx, thread, uuid.NewString(), "Teamup created this conversation. Reply with OK.")
 	if err == nil {
-		_, err = n.WaitTurnTerminal(turnCtx, thread, turn.ID)
+		var done codex.Turn
+		if done, err = n.WaitTurnTerminal(turnCtx, thread, turn.ID); err == nil && done.Status == "failed" {
+			message, name := done.FailureInfo()
+			log.Printf("codex: the setup turn failed: %s", message)
+			if name == codex.Unauthorized {
+				return subject, &adapter.UserActionError{Text: "Sign in to Codex on this machine, then press Start.", Err: &authFailure{text: message}}
+			}
+			return subject, &messageError{text: "Codex didn't finish setting up the conversation."}
+		}
 	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -426,12 +435,21 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 			}
 			a.mu.Unlock()
 			if kind == adapter.Idle && value.Turn.Status == "failed" {
-				if _, name := value.Turn.FailureInfo(); name == codex.UsageLimitExceeded {
+				message, name := value.Turn.FailureInfo()
+				switch name {
+				case codex.UsageLimitExceeded:
 					a.publishLimited(ctx, n, publish, buckets, request, trace.take())
-					continue
+				case codex.Unauthorized:
+					publish(adapter.Event{Kind: adapter.Error, RequestID: request, Err: &authFailure{text: message}})
+				default:
+					if message == "" {
+						message = "no error text"
+					}
+					publish(adapter.Event{Kind: kind, RequestID: request, Failed: true, Err: errors.New(message)})
 				}
+				continue
 			}
-			publish(adapter.Event{Kind: kind})
+			publish(adapter.Event{Kind: kind, RequestID: request})
 		}
 	}
 }
@@ -680,6 +698,10 @@ func (a *Adapter) Classify(err error) adapter.Class {
 	if errors.Is(err, ErrConversationUnavailable) {
 		return adapter.ConversationUnavailable
 	}
+	var failure *authFailure
+	if errors.As(err, &failure) {
+		return adapter.AuthRequired
+	}
 	var preflight *codex.PreflightError
 	if errors.As(err, &preflight) && preflight.Code == codex.PreflightAuthRequired {
 		return adapter.AuthRequired
@@ -695,6 +717,12 @@ func (a *Adapter) Classify(err error) adapter.Class {
 	}
 	return adapter.Recoverable
 }
+
+// authFailure is a turn Codex failed because the account isn't signed in
+// (TURNFAIL TF-1); its text is the app's own message.
+type authFailure struct{ text string }
+
+func (e *authFailure) Error() string { return e.text }
 
 type messageError struct {
 	text  string

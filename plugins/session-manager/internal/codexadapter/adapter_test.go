@@ -23,6 +23,7 @@ type fakeNative struct {
 	start                               codex.StartOptions
 	resume                              codex.ResumeOptions
 	startErr, turnErr, waitErr, readErr error
+	waitTurn                            *codex.Turn // the terminal turn Create waits for; completed when nil
 	resumeErr                           error
 	thread                              codex.Thread
 	requestID, prompt                   string
@@ -53,7 +54,10 @@ func (n *fakeNative) WaitTurnTerminal(ctx context.Context, id, turn string) (cod
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 120*time.Second {
 		return codex.Turn{}, errors.New("missing onboarding bound")
 	}
-	return codex.Turn{ID: turnID, Status: "failed"}, n.waitErr
+	if n.waitTurn != nil {
+		return *n.waitTurn, n.waitErr
+	}
+	return codex.Turn{ID: turnID, Status: "completed"}, n.waitErr
 }
 func (n *fakeNative) DeleteThread(_ context.Context, id string) error {
 	n.calls = append(n.calls, "delete")
