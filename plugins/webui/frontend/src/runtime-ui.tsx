@@ -134,7 +134,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
   const available = releaseRead?.releases_state === "available";
   const allBusy = busy || Object.keys(runtime.pluginPending).length > 0;
   const confirmName = confirm && pluginName(confirm.plugin);
-  return <section aria-labelledby="plugin-list-heading"><h3 id="plugin-list-heading">Plugins</h3>
+  return <div className="plugin-settings">
     {runtime.releasesLoading ? <p role="status">Checking for Teamup releases…</p>
       : releaseRead?.releases_state === "none" ? <p role="status">No Teamup releases are available yet.</p>
       : releaseRead?.releases_state === "unreachable" ? <p role="status">Couldn't check for Teamup releases. <Button variant="outline" disabled={busy} onClick={() => void controller.runtime.refreshReleases()}>Retry</Button></p> : null}
@@ -182,7 +182,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       {confirm.version ? <PluginUpdateEffect pluginID={confirm.plugin.plugin_id} enabled={Boolean(confirm.plugin.enabled)} controller={controller} membersAvailable={membersAvailable}/>
         : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept. Its settings are kept, so installing it again restores them." : "It is turned off and removed from this project. Its settings are kept, so installing it again restores them."}</p>}
     </Dialog>}
-  </section>;
+  </div>;
 }
 
 function packageName(pack: StagedPackage) { return pluginNames[pack.plugin_id]?.[0] ?? pack.display_name; }

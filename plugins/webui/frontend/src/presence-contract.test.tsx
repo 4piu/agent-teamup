@@ -56,12 +56,12 @@ it("R-17 offers Pair browser before redemption", () => {
   expect(renderToStaticMarkup(<PairingView entry={{projectID:"p",publicPrefix:"/p/"}} onComplete={()=>{}}/>)).toContain(">Pair browser</button>");
 });
 
-it("R-15 renders the room's presence, last seen and a person's declared status", async () => {
+it("R-15 renders the room's presence and last seen without the declared status", async () => {
   const {MemberPresence} = await import("./member-presence");
   const member = {kind:"human",presence:"offline",last_online_at:null,human_status:status("busy")} as import("./types").Member;
-  expect(renderToStaticMarkup(<MemberPresence member={member}/>)).toContain("Offline · Busy");
+  expect(renderToStaticMarkup(<MemberPresence member={member}/>)).toContain(">Offline</span>");
   member.last_online_at = new Date(Date.now()-120_000).toISOString();
   const html = renderToStaticMarkup(<MemberPresence member={member}/>);
-  expect(html).toContain("last seen");expect(html).toContain("2 min");expect(html).toContain("Busy");
-  member.presence = "online";expect(renderToStaticMarkup(<MemberPresence member={member}/>)).toContain("Online · Busy");
+  expect(html).toContain("last seen");expect(html).toContain("2 min");expect(html).not.toContain("Busy");
+  member.presence = "online";expect(renderToStaticMarkup(<MemberPresence member={member}/>)).toContain(">Online</span>");
 });

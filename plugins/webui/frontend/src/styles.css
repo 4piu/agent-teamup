@@ -445,6 +445,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; margin-bottom: var(--space-2_5); }
 .segmented button { border: 0; background: transparent; color: var(--foreground); padding: var(--space-1_5) var(--space-3); cursor: pointer; }
 .segmented button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 650; }
+.plugin-settings > p:first-child { margin-block-start: 0; }
 .plugin-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
 .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-2_5) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .plugin-row > .hint, .plugin-row > .plugin-actions { grid-column: 1 / -1; }
@@ -647,6 +648,7 @@ button:focus-visible, [tabindex]:focus-visible { outline: var(--ring-width) soli
 .project-name { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .project-name h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .project-name-value { margin: 0; overflow-wrap: anywhere; }
+.project-name-value[data-unset] { color: var(--muted-foreground); }
 
 /* The draft's reply target, quoted like a posted reply. */
 .composer-reply { display: flex; align-items: center; gap: var(--space-1); margin-bottom: var(--space-1_5); }
@@ -881,8 +883,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 
 /* Shared list-page presentation (UI-3). */
 .list-page-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
-.list-page-header h2, .list-page-header p { margin: 0; }
-.list-page-header p { color: var(--muted-foreground); font-size: var(--text-sm); }
+.list-page-header p { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 .ui-list-row.search-result { border: 0; border-radius: var(--radius-lg); cursor: default; }
 .ui-list-row.search-result:hover { background: var(--accent); }
 .attachment-list-row .attachment-size { color: var(--muted-foreground); font-size: var(--text-sm); text-align: end; white-space: nowrap; }

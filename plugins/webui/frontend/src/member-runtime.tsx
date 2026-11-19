@@ -133,7 +133,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
     <div className="member-card-identity">
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
-        {member.kind !== "human" && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</>}</Badge>}
+        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Working")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : isManaged(member) && member.worker?.reason !== null && member.worker?.reason !== undefined ? ` · ${member.worker.reason}` : ""}</>}</Badge>}
         {hosts && hostOffline(member, hosts) && <Badge tone="neutral">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
         {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
@@ -156,14 +156,14 @@ type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?:
 export function MemberCardBody({member, formatTime: render, changes = {}}: {member: Member; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
   const facts = memberFacts(member, render ?? ((value) => <Time value={value} />));
   for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === "Model" ? 0 : facts[0]?.label === "Model" ? 1 : 0, 0, {label, value: "Not reported"});
-  const note = sessionNote(member, facts, render ?? ((value) => <Time value={value} />));
+  const note = sessionNote(member, facts);
   return <><dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={`${fact.label}: ${fact.value}`} aria-haspopup="dialog" data-tooltip={fact.label === "Model" ? "Change model" : "Change auto-compact limit"} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl>{note && <p className="member-card-note">{note}</p>}</>;
 }
 
 /** The single note about a card's values: an offline member's values, or some earlier session's, are stated once, not per field. */
-export function sessionNote(member: Member, facts: Fact[], time: (value: string) => ReactNode): ReactNode {
+function sessionNote(member: Member, facts: Fact[]): string | undefined {
   if (member.presence === "offline" && member.kind !== "human") {
-    return <>{member.last_online_at ? <>Last seen online {time(member.last_online_at)} · values below are from that session</> : "Values below are from the last session"}</>;
+    return "Values below are from the last session.";
   }
   return member.kind !== "human" && facts.some((fact) => fact.historical) ? "Some values below are from an earlier session." : undefined;
 }

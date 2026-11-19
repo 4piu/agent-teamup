@@ -15,7 +15,7 @@ it("P-5 keeps presence words in the detail line and preserves every other badge 
   const reorder: Reorder = {sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}),
     menuOrder: () => ({up: () => {}, down: () => {}})};
   try {
-    for (const [kind, presence, badgeText, detailText] of [["human", "online", "Busy", "Online · Busy"], ["human", "offline", "", "Offline · Busy"],
+    for (const [kind, presence, badgeText, detailText] of [["human", "online", "Busy", "Online"], ["human", "offline", "Busy", "Offline"],
       ["agent", "online", "Idle", "Online"], ["agent", "offline", "", "Offline"]] as const) {
       const host = document.createElement("div");
       host.innerHTML = renderToStaticMarkup(<MemberRow member={{...member, kind, presence, control_mode:kind === "agent" ? "byoc" : null, activity:{status:"idle",reason:null,observed_at:at,historical:false}}} controller={controller} room={controller.current()}

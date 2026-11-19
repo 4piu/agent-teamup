@@ -39,7 +39,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   const memberID = snapshot.caller.member_id;
 
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
-    <header className="list-page-header"><div><h2>For you</h2><p>Messages you sent, received, or that directly reply to yours, across all channels.</p></div>
+    <header className="list-page-header"><p>Messages you sent, received, or that directly reply to yours, across all channels.</p>
       {(unread ?? 0) > 0 && <Button variant="ghost" type="button" onClick={onMarkAll}>Mark all as read</Button>}</header>
     <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
     {goneNotice && <p role="alert" className="field-note">This message isn't available.</p>}

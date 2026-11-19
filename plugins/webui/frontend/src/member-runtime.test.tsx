@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {autocompactFact, appName, MemberCardBody, memberFacts} from "./member-runtime";
+import {autocompactFact, appName, MemberCardBody, MemberCardHeader, memberFacts} from "./member-runtime";
 import type {Member, MemberRuntime} from "./types";
 
 const at = "2026-10-16T12:00:00Z";
@@ -54,7 +54,8 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(text(offline["Activity"].value)).toBe(`Observed ${at}`);
     expect(offline["Activity"].historical).toBe(true);
     const markup = renderToStaticMarkup(<MemberCardBody member={agent(null, {presence: "offline", activity: {status: "idle", reason: null, observed_at: at, historical: true}})} />);
-    expect(markup).toContain("values below are from that session");
+    expect(markup).toContain("Values below are from the last session.");
+    expect(markup).not.toContain("Last seen online");
     for (const rendered of [markup, renderToStaticMarkup(<MemberCardBody member={agent(null)} />)]) expect(rendered).not.toMatch(/\bsince\b/i);
   });
   it("says nothing was observed for an online agent with no activity, and carries the reason and retry time", () => {
@@ -62,8 +63,10 @@ describe("the profile card keeps every detail that left the row", () => {
     const blocked = agent(null, {activity: {status: "unavailable", reason: {code: "quota", summary: "Quota exhausted", retry_at: at}, observed_at: at, historical: false}});
     expect(text(label(blocked)["Activity"].value)).toBe(`Observed ${at}Quota exhausted · until ${at}`);
   });
-  it("shows a person's status and no agent-only rows", () => {
+  it("shows a person's status beside presence and no agent-only rows", () => {
     const person = agent(null, {kind: "human", control_mode: null, activity: null, human_status: {state: "away", changed_at: at} as never});
+    const header = renderToStaticMarkup(<MemberCardHeader member={person} />);
+    expect(header).toMatch(/>Away<.*class="member-presence".*>Online<\/span><\/span>/);
     const facts = label(person);
     expect(facts["Kind"]).toBeUndefined();
     expect(facts["Status"]).toBeUndefined();

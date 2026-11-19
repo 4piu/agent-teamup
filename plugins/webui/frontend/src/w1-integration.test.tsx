@@ -28,11 +28,11 @@ async function fill(input:HTMLInputElement|HTMLTextAreaElement,value:string){awa
 async function submit(){await act(async()=>host.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));}
 
 describe("W-1 integration R-8/R-9",()=>{
- it("null project name leaves the header empty and says Project name: none",async()=>{
+ it("null project name leaves the header empty and shows None in Settings",async()=>{
   const store=new ProjectStore(wire());await store.load();
   const html=renderToStaticMarkup(<><ProjectName store={store}/><ProjectNameSettings store={store}/></>);
   const holder=document.createElement("div");holder.innerHTML=html;
-  expect(holder.querySelector("h1")?.textContent??"").toBe("");expect(holder.textContent).toContain("Project name: none");expect(holder.textContent).not.toContain("Teamup");
+  expect(holder.querySelector("h1")?.textContent??"").toBe("");expect(holder.querySelector(".project-name-value")?.textContent).toBe("None");expect(holder.textContent).not.toContain("Teamup");
  });
  it.each(["\u0000bad","x".repeat(129)])("rejects invalid project name before PUT: %j",async value=>{
   const fetchJSON=vi.fn(async()=>doc());const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));

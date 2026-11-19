@@ -175,7 +175,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     // The open list follows terminal truth at once, before its next read.
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
   return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
-    <header className="list-page-header"><div><h2>Questions</h2><p>Question batches waiting for you and the ones you answered.</p></div><div className="segmented" role="group" aria-label="Show">
+    <header className="list-page-header"><p>Question batches waiting for you and the ones you answered.</p><div className="segmented" role="group" aria-label="Show">
       <Button variant="ghost" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
       <Button variant="ghost" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>

@@ -76,7 +76,7 @@ export function ChannelPanel({room, controller, channelID, close, panelRef, show
   const instruction = snapshot?.instructions.find((value) => value.channel_id === channelID);
   const cohort = snapshot?.cohorts.find((value) => value.channel_id === channelID)?.member_ids ?? [];
   const archived = Boolean(channel && (channel.status === "archived" || channel.archived_at));
-  return <Dialog open dialogRef={panelRef} className="details-panel" title={channel ? `# ${channel.name}` : "Channel"} context={channel?.description} onClose={close}>
+  return <Dialog open dialogRef={panelRef} className="details-panel" title={channel ? `# ${channel.name}` : "Channel"} onClose={close}>
     {!channel ? <p role="status">This channel no longer exists.</p>
       : permissions?.roomAdministration && !archived
         ? <ChannelSettings key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} controller={controller} />
