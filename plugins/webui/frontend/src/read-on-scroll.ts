@@ -1,4 +1,5 @@
 import {useEffect, useRef} from "react";
+import {openModalSelector} from "./ui/modal";
 
 /** One message row of the window, as the scroller shows it. `top` is the row's top edge in the same units as `scrollerTop`. */
 export interface ReadRow { id: string; top: number; unread: boolean }
@@ -116,7 +117,7 @@ export class ReadOnScroll {
 export const bottomSlack = 48;
 
 export const documentAttending = (): boolean =>
-  document.visibilityState === "visible" && document.hasFocus() && !document.querySelector("dialog[open]:modal, [aria-modal='true']");
+  document.visibilityState === "visible" && document.hasFocus() && !document.querySelector(`${openModalSelector}, [aria-modal='true']`);
 
 /**
  * One model per channel view: created with the scroller, replaced when the channel changes, never in a cross view.

@@ -31,7 +31,7 @@ it('WU-7/WU-12 mention card follows the canonical member after standalone role c
   await act(async()=>[...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(b=>b.textContent==='Make a coordinator')!.click());
   await act(async()=>named('Make coordinator').click());
   expect(member.profile).toBe('coordinator');
-  expect(document.querySelector('dialog')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   await act(async()=>element.querySelector<HTMLButtonElement>('.mention-chip')!.click());
   expect(document.querySelector('.member-card,.member-sheet')?.textContent).toContain('Ada renamed');
   expect(document.querySelector('.member-card,.member-sheet')?.textContent).toContain('Updated description');

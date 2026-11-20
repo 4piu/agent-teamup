@@ -33,7 +33,7 @@ export function Sheet({open = true, title, header, children, onClose, returnTo, 
     if (start !== undefined && swipeCloses(start, event.clientY)) onClose();
   };
   return <SheetPart open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-    <SheetContent ref={popup} className={className} {...({open: open || undefined})} finalFocus={false} aria-labelledby={header ? titleID : undefined}>
+    <SheetContent ref={popup} className={className} {...({open: open || undefined})} finalFocus={false} {...(header ? {"aria-labelledby": titleID} : {})}>
       <div className="ui-sheet-grab flex touch-none justify-center pt-3 pb-2 cursor-grab" onPointerDown={(event) => { drag.current = event.clientY; event.currentTarget.setPointerCapture?.(event.pointerId); }} onPointerUp={end} onPointerCancel={() => { drag.current = undefined; }}>
         <span className="ui-sheet-handle h-1 w-10 rounded-full bg-border" aria-hidden="true" />
       </div>

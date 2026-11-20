@@ -1,4 +1,9 @@
+// @vitest-environment jsdom
 import {renderToStaticMarkup} from "react-dom/server";
+import {renderedMarkup} from "./test-render";
+
+// jsdom has no layout, so it has no scrollIntoView; the panels that scroll a section into view only need it to exist.
+Element.prototype.scrollIntoView = () => {};
 import {describe, expect, it, vi} from "vitest";
 import {OwnWording} from "./failure";
 import {codeCopied, codeCopyFailed, copyPairingCode, expiryOptions, expiryPresets, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
@@ -116,10 +121,10 @@ describe("the Settings tabs", () => {
     expect(settingsTabs(false, false)).toEqual(["webui"]);
     expect(settingsTabs(true, false)).toEqual(["webui", "room", "attachments", "plugins", "diagnostics"]);
   });
-  it("renders the Access tab beside General for a person who cannot administer plugins, with the access controls only there", () => {
+  it("renders the Access tab beside General for a person who cannot administer plugins, with the access controls only there", async () => {
     const controller = {current: () => ({connection: "connected", messages: [], hasMore: false, loadingOlder: false}), subscribe: () => () => undefined} as unknown as RoomController;
-    const panel = (shown: string) => renderToStaticMarkup(<SettingsPanel controller={controller} close={() => undefined} webui={<p>general-content</p>} access={<p>access-content</p>} attachments={null} />).includes(shown);
-    const markup = renderToStaticMarkup(<SettingsPanel controller={controller} close={() => undefined} webui={<p>general-content</p>} access={<p>access-content</p>} attachments={null} />);
+    const markup = await renderedMarkup(<SettingsPanel controller={controller} close={() => undefined} webui={<p>general-content</p>} access={<p>access-content</p>} attachments={null} />);
+    const panel = (shown: string) => markup.includes(shown);
     expect(markup.match(/role="tab"[^>]*>([^<]*)</g)?.map((tab) => tab.replace(/.*>/, "").replace("<", ""))).toEqual(["General", "Access"]);
     expect(panel("general-content")).toBe(true);
     expect(panel("access-content")).toBe(false);
@@ -128,13 +133,13 @@ describe("the Settings tabs", () => {
 
 const instructions = (patch: Partial<RoomInstructions> = {}): RoomInstructions => ({room_id: "room_1", text: "Work together clearly.", revision: 7, author_role: "operator", author_member_id: "mem_a", updated_at: "2026-10-16T12:00:00Z", ...patch});
 const snapshot = (role: "operator" | "agent" = "operator") => ({caller: {role, member_id: "mem_a"}, members: [{id: "mem_a", display_name: "Ada"}]} as unknown as RoomSnapshot);
-const instructionStore = (value: RoomInstructions) => ({subscribe: () => () => undefined, current: () => ({value}), load: async () => {}} as unknown as RoomInstructionsStore);
+const instructionStore = (value: RoomInstructions) => { const current = {value}; return {subscribe: () => () => undefined, current: () => current, load: async () => {}} as unknown as RoomInstructionsStore; };
 
 describe("room instructions in Settings", () => {
-  it.each(["operator","agent"] as const)("General retains instructions only for a non-operator (role=%s)", role => {
+  it.each(["operator","agent"] as const)("General retains instructions only for a non-operator (role=%s)", async role => {
     const roomSnapshot=snapshot(role);
-    const controller={current:()=>({snapshot:roomSnapshot}),subscribe:()=>()=>undefined} as unknown as RoomController;
-    const markup=renderToStaticMarkup(<SettingsPanel controller={controller} close={()=>undefined} webui={<p>Personal settings</p>} attachments={null}
+    const view={snapshot:roomSnapshot};const controller={current:()=>view,subscribe:()=>()=>undefined} as unknown as RoomController;
+    const markup=await renderedMarkup(<SettingsPanel controller={controller} close={()=>undefined} webui={<p>Personal settings</p>} attachments={null}
       generalInstructions={<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={roomSnapshot} grouped={false}/>} />);
     expect(markup.includes("Work together clearly.")).toBe(role!=="operator");
     expect(markup).not.toContain("<textarea");expect(markup).not.toContain(">Save<");

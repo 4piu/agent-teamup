@@ -17,8 +17,8 @@ it.each([false,true])('CP-6 role confirmation uses current revision, independent
  const button=(name:string)=>[...document.querySelectorAll('button')].find(b=>b.textContent===name)!;
  try{
  await act(async()=>render(1));
- expect(document.querySelector('dialog')?.textContent).toContain('Plugins remain under');
- expect(document.querySelector('dialog input')).toBeNull();
+ expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Plugins remain under');
+ expect(document.querySelector('[role="dialog"] input')).toBeNull();
  await act(async()=>button('Cancel').click());expect(profile).not.toHaveBeenCalled();expect(onDone).toHaveBeenCalledOnce();
  if(external)await act(async()=>render(2));
  await act(async()=>button('Make coordinator').click());

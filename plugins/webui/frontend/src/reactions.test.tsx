@@ -60,8 +60,8 @@ describe("message reactions", () => {
     const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false} time="now" fullTime="now"
       receipts={null} composeLocked onReply={() => undefined} reactionController={{} as RoomController} reactionsArchived />);
     expect(markup).not.toContain('aria-label="Add reaction"');
-    expect(markup).toMatch(/aria-label="Reply"[^>]*disabled=""/);
-    expect(markup).toMatch(/aria-label="Reply all"[^>]*disabled=""/);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Reply"/);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Reply all"/);
     expect(markup).toContain('aria-label="Copy message"');
   });
 

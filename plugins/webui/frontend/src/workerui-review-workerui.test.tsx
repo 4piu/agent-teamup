@@ -71,8 +71,8 @@ it('WU-7 a card dialog returns focus without reopening card, and next keyboard f
  await act(async()=>avatar.focus());
  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="Model: Not reported"]')!.click());
  expect(avatar.getAttribute('aria-expanded')).toBe('false');
- await act(async()=>document.querySelector<HTMLButtonElement>('dialog button')!.focus());
- await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('dialog button')].find(b=>b.textContent==='Cancel')!.click());
+ await act(async()=>document.querySelector<HTMLButtonElement>('[role="dialog"] button')!.focus());
+ await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(b=>b.textContent==='Cancel')!.click());
  expect(document.activeElement).toBe(avatar);expect(avatar.getAttribute('aria-expanded')).toBe('false');
  await act(async()=>avatar.blur());await act(async()=>avatar.focus());
  expect(avatar.getAttribute('aria-expanded')).toBe('true');

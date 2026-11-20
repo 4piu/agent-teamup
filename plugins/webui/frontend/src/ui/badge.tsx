@@ -9,8 +9,8 @@ export type BadgeTone = "neutral" | "accent" | "success" | "warning" | "danger" 
  */
 export function Badge({tone = "neutral", dot, busy, count, className, children, ...props}: HTMLAttributes<HTMLSpanElement> & {tone?: BadgeTone; dot?: boolean; busy?: boolean; count?: boolean}) {
   return <BadgePart tone={tone === "outline" ? "neutral" : tone} className={`ui-badge${className ? ` ${className}` : ""}`} data-tone={tone === "outline" ? "neutral" : tone} data-count={count || undefined} {...props}>
-    {dot && <span className="size-2 flex-none rounded-full bg-current" aria-hidden="true" />}
-    {busy && <span className="size-2.5 flex-none rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" aria-hidden="true" />}
+    {dot && <span className="ui-badge-dot size-2 flex-none rounded-full bg-current" aria-hidden="true" />}
+    {busy && <span className="ui-badge-spinner size-2.5 flex-none rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" aria-hidden="true" />}
     {children}
   </BadgePart>;
 }

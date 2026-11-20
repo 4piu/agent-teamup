@@ -1,3 +1,4 @@
+import {openModalSelector} from "./ui/modal";
 import {describe, expect, it} from "vitest";
 import {markEverythingText, nextUnreadChannel, overlayOpen} from "./mark-read";
 
@@ -26,7 +27,7 @@ describe("READSCROLL R-10 the confirmation text", () => {
 
 describe("READSCROLL R-12 an open overlay", () => {
   const root = (menus: Array<boolean | undefined>, dialog = false) => ({
-    querySelector: (selector: string) => selector === "dialog[open]" && dialog ? {} : null,
+    querySelector: (selector: string) => selector === openModalSelector && dialog ? {} : null,
     querySelectorAll: () => menus.map(visible => ({closest: () => null, checkVisibility: visible === undefined ? undefined : () => visible}))
   }) as unknown as ParentNode;
   it("ignores menus that stay mounted while closed", () => {

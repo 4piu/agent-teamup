@@ -28,7 +28,7 @@ async function setup() {
   return {store,fetchJSON,set:(value:ConfigDocument)=>{current=value;}};
 }
 it("S-1 shows the room's settings only: no plugin sections and no worker templates", async()=>{
-  const {fetchJSON}=await setup();expect([...host.querySelectorAll("h3")].map(el=>el.textContent)).toEqual(["Room","Messages","Delivery","Attachments","Usage","Logs and backups","Advanced"]);
+  const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Room","Messages","Delivery","Attachments","Usage","Logs and backups","Advanced"]);
   expect(field().textContent).not.toContain("Default:");expect(field().textContent).toContain("Applies at next start · running: 1000");
   expect(host.textContent).not.toContain("Edit plugins/");expect(host.textContent).not.toContain("Worker templates");
   expect(fetchJSON.mock.calls.map(([path])=>path)).not.toContain("/api/v1/plugins");

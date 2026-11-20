@@ -56,11 +56,13 @@ it("closing Settings returns focus once and preserves the next keyboard target a
   const details = host.querySelector<HTMLButtonElement>('button[aria-label="Edit channel"]')!;
   expect(settings).not.toBeNull(); expect(details).not.toBeNull();
   await act(async () => { settings.focus(); settings.click(); await settle(); });
-  const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+  // Base UI moves focus into the dialog in an animation frame, which this test holds back; let that frame run.
+  await act(async () => { const pending = [...frames.values()]; frames.clear(); for (const callback of pending) callback(0); await settle(); });
+  const dialog = document.querySelector<HTMLElement>("[role='dialog'][open]")!;
   expect(dialog).not.toBeNull();
   expect(dialog.contains(document.activeElement)).toBe(true);
-  await act(async () => { dialog.dispatchEvent(new Event("cancel", {bubbles: false, cancelable: true})); await settle(); });
-  expect(document.querySelector("dialog[open]")).toBeNull();
+  await act(async () => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true})); await settle(); });
+  expect(document.querySelector("[role='dialog'][open]")).toBeNull();
   expect(document.activeElement).toBe(settings);
   await act(async () => { details.focus(); await settle(); });
   expect(document.activeElement).toBe(details);

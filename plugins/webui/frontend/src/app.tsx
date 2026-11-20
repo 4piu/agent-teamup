@@ -47,6 +47,7 @@ import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./app.css";
+import {openModalSelector} from "./ui/modal";
 import {Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {UsageMeter, useUsageSummary} from "./usage-ui";
@@ -156,7 +157,7 @@ export function App({controller, browserAccess}: AppProps) {
     const close = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       // An open modal <dialog> handles its own Escape; the panel behind it stays.
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector(openModalSelector)) return;
 	  if (channelsOpen) { setChannelsOpen(false); restoreFocus(channelsButtonRef); }
 	  if (rosterOpen) { setRosterOpen(false); restoreFocus(rosterButtonRef); }
 	  if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
@@ -171,7 +172,7 @@ export function App({controller, browserAccess}: AppProps) {
     const slash = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       const target = event.target as HTMLElement | null;
-      if (target?.isContentEditable || target?.closest("input, textarea, select, dialog[open], [role='dialog']")) return;
+      if (target?.isContentEditable || target?.closest("input, textarea, select, [role='dialog']")) return;
       event.preventDefault();
       setSearchOpen(true);
       searchInputRef.current?.focus();
@@ -295,7 +296,7 @@ export function App({controller, browserAccess}: AppProps) {
     const press = (event: KeyboardEvent) => {
       if (event.key !== "n" && event.key !== "N" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
       const target = event.target as HTMLElement | null;
-      if (target?.isContentEditable || target?.closest("input, textarea, select, dialog[open], [role='dialog'], [role='menu']")) return;
+      if (target?.isContentEditable || target?.closest("input, textarea, select, [role='dialog'], [role='menu']")) return;
       if (overlayOpen()) return;
       event.preventDefault();
       if (nextKey.current.target) { nextKey.current.open(nextKey.current.target); return; }
@@ -983,7 +984,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		const around = (parent: Element | null, keep: Element) => parent
 			? [...parent.children].filter((element): element is HTMLElement => element instanceof HTMLElement && element !== keep && !element.matches(".panel-scrim, .drawer-scrim"))
 			: [];
-		const siblings = container instanceof HTMLDialogElement ? [] : [...around(scope.parentElement, scope), ...(scope === container ? [] : around(scope, container))];
+		const siblings = container.matches(openModalSelector) ? [] : [...around(scope.parentElement, scope), ...(scope === container ? [] : around(scope, container))];
 		const priorInert = siblings.map((element) => element.inert);
 		for (const sibling of siblings) sibling.inert = true;
 		const focusable = () => [...container.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [href], [tabindex]:not([tabindex='-1'])")]
@@ -992,7 +993,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			// which still has client rects in Chromium but takes no focus.
 			.filter((element) => element.getClientRects().length > 0 && (typeof element.checkVisibility !== "function" || element.checkVisibility()) && sequentiallyFocusable(element));
 		const trap = (event: KeyboardEvent) => {
-			if (event.key !== "Tab" || document.querySelector("dialog[open]")) return;
+			if (event.key !== "Tab" || document.querySelector(openModalSelector)) return;
 			const controls = focusable();
 			if (controls.length === 0) { event.preventDefault(); container.focus(); return; }
 			const first = controls[0]; const last = controls[controls.length - 1];
@@ -1002,7 +1003,7 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 		};
 		const contain = (event: FocusEvent) => {
 			// A menu or popover opened from inside the drawer is drawn in a portal; it belongs to the drawer while it is open.
-			if (container.contains(event.target as Node) || (event.target as Element).closest?.(".ui-popup") || document.querySelector("dialog[open]")) return;
+			if (container.contains(event.target as Node) || (event.target as Element).closest?.(".ui-popup") || document.querySelector(openModalSelector)) return;
 			(focusable()[0] ?? container).focus();
 		};
 		// The drawer is a focus region (KEEPPLACE): a control in it that is removed or unavailable hands focus on inside it.

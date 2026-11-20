@@ -68,7 +68,7 @@ describe.each(["keeper first", "dialog first"])("U-1: %s", (order) => {
     // Browser fix-up may leave the disabled control active until rendering;
     // the keeper must lend focus to the dialog in either case.
     await mutations(); drain(keeperFrames); await mutations();
-    expect(document.activeElement).toBe(document.querySelector("dialog"));
+    expect(document.activeElement).toBe(document.querySelector("[role='dialog']"));
     return returnRef;
   };
 

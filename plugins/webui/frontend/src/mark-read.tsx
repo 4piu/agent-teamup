@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {Alert, Button, Dialog} from "./ui";
+import {openModalSelector} from "./ui/modal";
 import {failureText} from "./failure";
 import type {MarkRequest} from "./state";
 import type {InboxView} from "./types";
@@ -19,7 +20,7 @@ export function nextUnreadChannel(order: string[], unread: Record<string, number
  * only while it is visible.
  */
 export function overlayOpen(root: ParentNode = document): boolean {
-  if (root.querySelector("dialog[open]")) return true;
+  if (root.querySelector(openModalSelector)) return true;
   return [...root.querySelectorAll<HTMLElement>("[role='menu']")].some(element => !element.closest?.("[hidden]") && (element.checkVisibility?.() ?? true));
 }
 
