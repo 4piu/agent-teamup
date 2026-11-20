@@ -972,9 +972,9 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 /* The viewer's toolbar is a dark surface in both themes: its outline buttons take the viewer's own colours (M). */
 .image-viewer-toolbar { --background: transparent; --border: var(--viewer-border); --input: var(--viewer-border); --foreground: var(--viewer-foreground); --accent: var(--viewer-border); }
 /* A narrow message column keeps the sender's whole name: the actions sit over the header's right end only while the row is hovered or focused (K). */
-@media (max-width: 70rem) {
+@media (min-width: 40.0625rem) and (max-width: 70rem) {
   .message-row header { position: relative; grid-template-columns: minmax(0, 1fr); }
-  .message-row header .actions-anchor { position: absolute; inset-block-start: 0; inset-inline-end: 0; grid-column: auto; background: var(--accent); }
+  .message-row header .actions-anchor { position: absolute; inset-block-start: 0; inset-inline-end: 0; grid-column: auto; z-index: var(--z-sticky); background: var(--accent); }
   .message-row:not(:hover):not(:focus-within) header .actions-anchor:not(:has([aria-expanded="true"])) { pointer-events: none; }
 }
 .settings-tab-cue { font-size: var(--text-2xl); }
