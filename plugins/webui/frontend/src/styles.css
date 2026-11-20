@@ -764,7 +764,7 @@ button:not(.ui-button) { font: inherit; }
 .attachment-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; justify-content: flex-start; }
 .attachment-item a { color: var(--primary); }
 button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; background: none; color: var(--primary); font: inherit; padding: 0; cursor: pointer; }
-.attachment-list-row .ui-list-title-line { display: grid; }
+.attachment-list-row .ui-list-title-line { display: grid !important; }
 .attachment-list-row .ui-list-primary { max-width: 100%; }
 .attachment-list-row .attachment-details { color: var(--muted-foreground); display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1_5); min-width: 0; font-size: var(--text-sm); }
 .attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--card); padding-bottom: var(--space-1); }
