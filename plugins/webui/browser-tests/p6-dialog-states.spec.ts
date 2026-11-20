@@ -8,21 +8,22 @@ const field = (dialog: Locator, name: string) => dialog.getByRole("textbox", { n
 type FirstFrame = {
     height: number;
     hasForm: boolean;
+    html: string;
     controls: string[];
 };
 async function captureFirstFrame(page: Page) {
     // The dialog is a Base UI popup (role=dialog), not a showModal() call: record its first appearance in the document, before paint.
     await page.addInitScript(() => {
         const record = () => {
-            const node = document.querySelector("[role=dialog]");
+            const node = document.querySelector("[role=dialog][data-slot=dialog-content][data-open]");
             if (!node || (window as unknown as {p6First?: FirstFrame}).p6First) return;
             (window as unknown as {p6First: FirstFrame}).p6First = {
-                height: node.getBoundingClientRect().height, hasForm: !!node.querySelector("form"),
+                html: node.outerHTML.slice(0, 400), height: node.getBoundingClientRect().height, hasForm: !!node.querySelector("form"),
                 controls: [...node.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
             };
         };
         // The first frame the dialog can be painted in: read at the animation frame after it joins the document.
-        new MutationObserver(() => { if (document.querySelector("[role=dialog]")) requestAnimationFrame(record); }).observe(document, {childList: true, subtree: true});
+        new MutationObserver(() => { if (document.querySelector("[role=dialog][data-slot=dialog-content][data-open]")) requestAnimationFrame(record); }).observe(document, {childList: true, subtree: true});
     });
 }
 async function placeholder(dialog: Locator, names: string[], text: string) {
@@ -71,7 +72,7 @@ for (const mode of ["create", "add_existing"] as const) {
                 const first = await page.evaluate(() => (window as unknown as {
                     p6First: FirstFrame;
                 }).p6First);
-                expect(first.hasForm).toBe(true);
+                expect(first.hasForm, first.html).toBe(true);
                 expect(first.controls.length).toBeGreaterThan(0);
                 // Both reads must be sent even when neither has answered.
                 await expect.poll(() => new Set(reads).size).toBe(2);
