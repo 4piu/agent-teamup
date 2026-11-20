@@ -85,9 +85,10 @@ button:not(.ui-button) { font: inherit; }
 .channels .region-heading { gap: var(--space-2); }
 .load-older { display: block; margin: 0 auto var(--space-4); border: 1px solid var(--border); border-radius: 999px; padding: var(--space-2) var(--space-4); background: var(--card); color: inherit; cursor: pointer; }
 .load-older:disabled { cursor: wait; opacity: .65; }
-.history-paging { display: flex; align-items: center; justify-content: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.history-paging { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2); max-width: 100%; margin-bottom: var(--space-4); }
 .history-paging .load-older { margin: 0; flex-shrink: 0; }
-.history-paging .error { font-size: var(--text-sm); min-width: 0; display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.history-paging .error { font-size: var(--text-sm); display: block; min-width: min(12rem, 100%); max-width: 100%; text-align: center; white-space: normal; overflow-wrap: anywhere; }
+.history-paging .error .icon-button { vertical-align: middle; margin-inline-start: var(--space-1); }
 .history-paging .error .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: var(--space-0_5); flex: none; }
 .message-list { display: flex; flex-direction: column; gap: 0; margin: var(--space-2) 0; }
 /* Compact message rows (polish phase 2). */

@@ -140,7 +140,6 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 
 .member-sheet[open]{transform-origin:center bottom}
 
-/* DS-12: an icon button that removes or revokes reads as destructive (text and icon in the error colour). */
 /* A button inside a list row's title (a sender, a name) is as tall as the line, so the title's clip does not cut it. */
 .ui-list-title:has(> .ui-button) { overflow-x: clip; overflow-y: visible; }
 .ui-list-title > .ui-button { height: auto; min-height: 0; padding-block: 0; max-width: 100%; }
