@@ -5,6 +5,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathS
 import {loadavg} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {defaultSource as fontSource, installFonts} from './container-fonts.mjs';
 
 const plugin = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = resolve(plugin, '../..');
@@ -84,7 +85,7 @@ const run = (command, args, options = {}) => new Promise((done, reject) => {
   child.once('error', reject);
   child.once('close', (code, signal) => done({code, signal}));
 });
-let code = 1, failure, command, imageID, head;
+let code = 1, failure, command, imageID, head, fonts;
 try {
   const previous = new Map();
   for (;;) {
@@ -103,6 +104,8 @@ try {
   head = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: repo, encoding: 'utf8'}).trim();
   scratch = mkdtempSync('/var/tmp/teamup-browser-');
   for (const folder of ['inputs', 'inputs/session-manager', 'home', 'tmp', 'config', 'cache', 'data', 'state', 'runtime', 'rooms']) mkdirSync(join(scratch, folder), {recursive: true, mode: 0o700});
+  // FONTFACE FF-2: TEAMUP_FONT_SOURCE is for the planted-checksum case on a scratch copy only.
+  fonts = installFonts(join(scratch, 'data/fonts'), process.env.TEAMUP_FONT_SOURCE ?? fontSource);
   timer = setInterval(() => {
     try {const value = resources(); if (!enough(value)) {floorFailure = value; stop();}}
     catch (error) {failure = `Resource recording failed: ${error.message}`; stop();}
@@ -144,7 +147,7 @@ finally {
     mkdirSync(dirname(manifest), {recursive: true}); writeFileSync(manifest, JSON.stringify(summary, null, 2));
     console.error(`Browser suite setup-failure: ${summary.setupFailure}; no verdict.`);
   }
-  writeFileSync(join(output, 'container-run.json'), JSON.stringify({head, suite, imageID, command, code, failure, floorFailure, stopped, resources: samples, cleanup: {remainingContainer, remainingPIDs, scratchRetained: remainingContainer || remainingPIDs.length ? scratch : null}}, null, 2));
+  writeFileSync(join(output, 'container-run.json'), JSON.stringify({head, suite, imageID, fonts, command, code, failure, floorFailure, stopped, resources: samples, cleanup: {remainingContainer, remainingPIDs, scratchRetained: remainingContainer || remainingPIDs.length ? scratch : null}}, null, 2));
   process.off('SIGINT', stop); process.off('SIGTERM', stop);
 }
 process.exitCode = code;

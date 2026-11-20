@@ -137,7 +137,9 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   shard.code = 0;
   shard.report = {status: 'passed', duration: 0, cases: []};
   shard.configResults = [];
+  if (shard.index === 1 && !shard.phase) await runFontProof(shard, baseEnv);
   for (const [index, step] of steps.entries()) {
+    if (shard.stopped) break;
     if (stopping()) {shard.stopped ??= 'runner interrupted'; break;}
     const output = index === 0 ? shard.output : join(shard.output, step.name);
     mkdirSync(output, {recursive: true});
@@ -175,6 +177,37 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   }
   shard.report.status = shard.stopped ? 'interrupted' : shard.code ? 'failed' : 'passed';
   writeFileSync(join(shard.output, 'cases.json'), JSON.stringify(shard.report, null, 2));
+}
+
+
+// FONTFACE FF-3: shard 1 runs one case before its cases that records which font Chromium renders at 400, 600 and 700. Inter at each
+// weight is required, or the shard stops and the run fails.
+const requiredFaces = {400: 'Inter-Regular', 600: 'Inter-SemiBold', 700: 'Inter-Bold'};
+function fontProofResult(path) {
+  if (!existsSync(path)) return {ok: false, reason: 'the font proof case produced no result'};
+  const {nodes} = JSON.parse(readFileSync(path, 'utf8'));
+  const rendered = {};
+  for (const [weight, face] of Object.entries(requiredFaces)) {
+    const fonts = nodes?.[weight]?.fonts ?? [];
+    rendered[weight] = {text: nodes?.[weight]?.text, fonts: fonts.map(font => ({family: font.familyName, face: font.postScriptName, glyphs: font.glyphCount, custom: font.isCustomFont}))};
+    if (!fonts.length || !fonts.every(font => font.familyName === 'Inter' && font.postScriptName === face)) {
+      return {ok: false, rendered, reason: `weight ${weight} renders ${fonts.map(font => `${font.familyName}/${font.postScriptName}`).join(', ') || 'nothing'}, not Inter/${face}`};
+    }
+  }
+  return {ok: true, rendered};
+}
+async function runFontProof(shard, baseEnv) {
+  const output = join(shard.output, 'fontface');
+  mkdirSync(output, {recursive: true});
+  const args = [playwright, 'test', '--config', 'browser-tests/playwright.fontface.config.ts'];
+  const child = spawn(process.execPath, args, {cwd: plugin, env: {...baseEnv, TEAMUP_BROWSER_OUTPUT_DIR: output}, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
+  shard.child = child;
+  const prefix = chunk => process.stdout.write(`[shard ${shard.index}/fontface] ${chunk}`);
+  child.stdout.on('data', prefix); child.stderr.on('data', prefix);
+  const code = await new Promise(done => {child.once('error', () => done(1)); child.once('close', value => done(value ?? 1));});
+  const result = fontProofResult(join(output, 'fontface.json'));
+  shard.fontProof = {...result, ok: result.ok && code === 0, exitCode: code};
+  if (!shard.fontProof.ok) shard.stopped = `font proof failed: ${result.reason ?? `exit code ${code}`}`;
 }
 
 function selectsDesktop(extra) {
@@ -266,7 +299,7 @@ async function main() {
     const failed = cases.filter(test => test.outcome === 'unexpected');
     const passed = !interrupted && !failure && merged && shards.length === count && allShards().every(s => s.code === 0 && !s.stopped) && !failed.length;
     const status = setupFailure ? 'setup-failure' : passed ? 'passed' : 'failed';
-    const summary = {status, verdict: setupFailure ? null : status, setupFailure, memory, suite, shards: count, startedAt: new Date(started).toISOString(), wallMilliseconds: Date.now() - started, resources, interrupted, merged, failure,
+    const summary = {status, verdict: setupFailure ? null : status, setupFailure, fontProof: shards[0]?.fontProof ?? null, memory, suite, shards: count, startedAt: new Date(started).toISOString(), wallMilliseconds: Date.now() - started, resources, interrupted, merged, failure,
       shardResults: allShards().map(s => ({shard: s.index, phase: s.phase ?? suite, port: s.port, pid: s.child?.pid, code: s.code, signal: s.signal, stopped: s.stopped, configs: s.configResults, trackedPIDs: [...s.owned.values()]})), cases, cleanup: {remainingPIDs: leftovers.map(p => p.pid)}};
     if (output) {mkdirSync(output, {recursive: true}); writeFileSync(join(output, 'manifest.json'), JSON.stringify(summary, null, 2));}
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
