@@ -19,8 +19,7 @@ export function Popover({trigger, anchor, children, label, open, onOpenChange, s
   const movingAnchor = useMovingAnchor(anchor ?? triggerElement, open ?? internalOpen);
   return <BasePopover.Root open={open} onOpenChange={(next, details) => {onOpenChange?.(next, details); if (!details.isCanceled) setInternalOpen(next);}}>
     {trigger && <BasePopover.Trigger ref={setTriggerElement} render={trigger} />}
-    {/* Leave one CSS pixel inside a supplied boundary: Floating UI rounds its
-        position to device pixels after collision handling. */}
+    {/* The popover stays 8 CSS pixels inside the viewport, or inside a supplied boundary (the page's popover inset). */}
     <BasePopover.Portal keepMounted><BasePopover.Positioner positionMethod="fixed" className="ui-positioner z-toast" anchor={movingAnchor} side={side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={fallbackAxisSide ? {fallbackAxisSide} : undefined} collisionPadding={8}>
       <BasePopover.Popup className={cn("ui-popup ui-popover max-w-popover p-3", popoverPopupClass, className)} aria-label={label} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} initialFocus={initialFocus} finalFocus={finalFocus}>{children}</BasePopover.Popup>
     </BasePopover.Positioner></BasePopover.Portal>
