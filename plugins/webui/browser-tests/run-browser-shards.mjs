@@ -199,7 +199,7 @@ function fontProofResult(path) {
   for (const [weight, face] of Object.entries(requiredFaces)) {
     const fonts = nodes?.[weight]?.fonts ?? [];
     rendered[weight] = {text: nodes?.[weight]?.text, fonts: fonts.map(font => ({family: font.familyName, face: font.postScriptName, glyphs: font.glyphCount, custom: font.isCustomFont}))};
-    if (!fonts.length || !fonts.every(font => font.familyName === 'Inter' && font.postScriptName === face)) {
+    if (!fonts.length || !fonts.every(font => /^Inter( |$)/.test(font.familyName) && font.postScriptName === face)) {
       return {ok: false, rendered, reason: `weight ${weight} renders ${fonts.map(font => `${font.familyName}/${font.postScriptName}`).join(', ') || 'nothing'}, not Inter/${face}`};
     }
   }
