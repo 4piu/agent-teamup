@@ -712,8 +712,8 @@ button:not(.ui-button) { font: inherit; }
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
 .status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1_5); padding: var(--space-1_5); border-top: 1px solid var(--border); font-size: var(--text-sm); }
 .status-popover select { max-width: 100%; }
-/* At desktop width the popover stays inside the 256 px sidebar and the away label and its minutes control keep one line. */
-@media (min-width: 1024px) { .status-popover { --popover-max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); } .status-popover label { flex-wrap: nowrap; white-space: nowrap; } }
+/* At desktop width the popover stays inside the 256 px sidebar; the away row stacks there (the control under its label, DS-14) and never squeezes the select. */
+@media (min-width: 1024px) { .status-popover { --popover-max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); } }
 .status-error { position: absolute; bottom: 100%; left: .5rem; right: .5rem; padding: var(--space-1_5); background: var(--card); color: var(--destructive); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--text-sm); display: flex; align-items: center; gap: var(--space-1); }
 .status-error > span { flex: 1; min-width: 0; }
 .search-dropdown .search-scope { margin-block: 0 var(--space-2); }
