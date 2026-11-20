@@ -40,6 +40,8 @@ export function caretLine(element: HTMLTextAreaElement): {top: number; bottom: n
 export function keepCaretInView(element: HTMLTextAreaElement): void {
   if (element.scrollHeight <= element.clientHeight + 1) return;
   const {top, bottom} = caretLine(element);
-  const next = scrollToShow(element.scrollTop, element.clientHeight, top, bottom + parseFloat(getComputedStyle(element).paddingBottom || "0") * (caretOffset(element.selectionStart, element.selectionEnd, element.selectionDirection ?? "none") === element.value.length ? 1 : 0));
+  const style = getComputedStyle(element);
+  // The line plus the box's inner padding on each side stays visible: the first line scrolls to the very top, the last to the bottom.
+  const next = scrollToShow(element.scrollTop, element.clientHeight, top - parseFloat(style.paddingTop || "0"), bottom + parseFloat(style.paddingBottom || "0"));
   if (next !== element.scrollTop) element.scrollTop = next;
 }
