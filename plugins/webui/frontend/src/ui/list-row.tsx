@@ -51,7 +51,7 @@ export function ListRow({media, title, filenameTitle, href, onActivate, meta, bo
     <ItemContent className="ui-list-main min-w-0 gap-0.5">
       <ItemTitle className="ui-list-title-line min-w-0 w-full items-baseline line-clamp-none"><span className={`ui-list-title min-w-0 ${unread ? "font-bold" : "font-semibold"}`}>{primary}</span>{meta}</ItemTitle>
       {body !== undefined && <ItemDescription className="ui-list-body text-foreground wrap-anywhere">{body}</ItemDescription>}
-      {footer !== undefined && <p className="ui-list-footer truncate text-xs text-muted-foreground">{footer}</p>}
+      {footer !== undefined && <p className="ui-list-footer text-xs text-muted-foreground">{footer}</p>}
     </ItemContent>
     {(time !== undefined || unread) && <div className="ui-list-side flex flex-none items-baseline gap-1.5 text-xs text-muted-foreground">{time !== undefined && <span className="ui-list-time">{time}</span>}{unread && <span className="ui-list-dot size-2 rounded-full bg-primary" role="img" aria-label="Unread" />}</div>}
     {trailing && <div className="ui-list-trailing relative z-base flex flex-none items-center gap-1">{trailing}</div>}

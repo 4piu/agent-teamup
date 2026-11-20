@@ -32,7 +32,7 @@ function Field({id, chrome, children}: {id: string; chrome: FieldChrome; childre
   const helpID = `${id}-help`, errorID = `${id}-error`;
   const described = [chrome.help !== undefined ? helpID : "", chrome.error ? errorID : ""].filter(Boolean).join(" ");
   return <FieldPart role={undefined} className="ui-field gap-1" data-invalid={chrome.error ? true : undefined}>
-    {chrome.label !== undefined && <FieldLabel htmlFor={id} className={chrome.hideLabel ? "visually-hidden" : undefined}>{chrome.label}</FieldLabel>}
+    {chrome.label !== undefined && <FieldLabel htmlFor={id} className={chrome.hideLabel ? "visually-hidden w-px!" : undefined}>{chrome.label}</FieldLabel>}
     {children({id, "aria-describedby": described || undefined, "aria-invalid": chrome.error ? true : undefined})}
     {chrome.help !== undefined && <FieldDescription id={helpID} className="ui-field-help">{chrome.help}</FieldDescription>}
     {chrome.error && <FieldError id={errorID} className="ui-field-error">{chrome.error}</FieldError>}

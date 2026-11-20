@@ -58,8 +58,8 @@ function DialogContent({
         render={<dialog />}
         data-slot="dialog-content"
         className={cn(
-          "ui-dialog text-sm outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none",
-          panel ? "z-overlay duration-normal" : "z-modal duration-fast",
+          "ui-dialog text-sm outline-none",
+          panel ? "z-overlay" : "z-modal",
           !panel && "rounded-lg border border-border bg-card p-(--frame-padding) text-card-foreground shadow-lg",
           className
         )}

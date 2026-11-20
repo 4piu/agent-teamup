@@ -14,7 +14,8 @@
 
 /* DS-4: our z-index and duration scales as utilities (Tailwind v4 has no theme namespace for them). */
 @utility max-h-menu { max-height: min(var(--available-height, 100dvh), calc(100dvh - var(--space-4))); }
-@utility max-w-popover { max-width: min(22rem, calc(100vw - var(--space-4))); }
+/* A popover is at most 22rem; a popover that sizes itself sets --popover-max-width (a utility would beat its own rule in the legacy layer). */
+@utility max-w-popover { max-width: var(--popover-max-width, min(22rem, calc(100vw - var(--space-4)))); }
 @utility grid-cols-icon-text { grid-template-columns: auto 1fr; }
 @utility max-h-sheet { max-height: 85dvh; }
 @utility z-base { z-index: var(--z-base); }

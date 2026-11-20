@@ -88,7 +88,7 @@
 /* A pressed button is translated, which makes it the containing block of the stretched ::after: the click on the row body would end outside it. */
 .ui-list-primary.ui-button:active{translate:none !important}
 /* Controls inside the row's body or title line sit above the stretched area, like the trailing actions. */
-.ui-list-row :is(.ui-list-body, .ui-list-title-line, .ui-list-footer) :is(button, a, input, select, [role="button"]):not(.ui-list-primary){position:relative;z-index:var(--z-base)}
+.ui-list-row :is(.ui-list-body, .ui-list-title-line, .ui-list-footer) :is(button, a, input, select, [role="button"]):not(.ui-list-primary){position:relative;z-index:calc(var(--z-base) + 1)}
 .ui-list-primary:focus-visible{outline:none}
 .ui-list-primary.ui-button{min-height:0;line-height:var(--leading-sm);padding:0;border:0;background:transparent;justify-content:flex-start;text-align:left;color:inherit;height:auto}
 
@@ -126,6 +126,8 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .ui-stack{display:grid;gap:var(--space-3);max-width:32rem}.ui-list{list-style:none;margin:0;padding:0;max-width:40rem}.ui-narrow{max-width:16rem}
 .ui-gallery-avatar{display:inline-flex;align-items:center;justify-content:center;width:2.25rem;height:2.25rem;border-radius:var(--radius-xl);background:var(--primary-soft);color:var(--primary-ink);font-size:var(--text-sm);font-weight:600}
 /* The title line is a flex row (the item part's own display is dropped when its line clamp is removed), so the title shrinks and a long one never widens the row. */
+/* The footer line is one ellipsized line (a row may let it wrap, as the attachment row does). */
+.ui-list-footer { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-list-title-line { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
 .ui-list-title { flex: 0 1 auto; max-width: 100%; overflow: hidden; }
 .ui-list-title-line > .ui-truncated { vertical-align: baseline; }

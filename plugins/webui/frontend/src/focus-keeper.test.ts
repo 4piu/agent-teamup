@@ -42,6 +42,22 @@ describe("removal hands focus on (P-9)", () => {
     $("#two").remove(); await tick();
     expect(focused()).toBe("d");
   });
+  it("hands focus on when the dialog itself takes focus after the removal (a modal dialog's own handling)", async () => {
+    html(`<main><dialog open id="d" tabindex="-1"><button id="one">one</button><button id="two">two</button><button id="three">three</button></dialog></main>`); keeper.start();
+    $("#two").focus(); $("#two").remove(); $("#d").focus(); await tick();
+    expect(focused()).toBe("three");
+  });
+  it("keeps the hand-on when the dialog takes focus once more just after it", async () => {
+    html(`<main><dialog open id="d" tabindex="-1"><button id="one">one</button><button id="two">two</button><button id="three">three</button></dialog></main>`); keeper.start();
+    $("#two").focus(); $("#two").remove(); $("#d").focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    frames.shift()!(); // the hand-on frame
+    expect(focused()).toBe("three");
+    $("#d").focus(); // the dialog's own handling, one frame later
+    expect(focused()).toBe("three");
+    await tick();
+    expect(focused()).toBe("three");
+  });
   it("when the region leaves too, uses the region's place in its own region", async () => {
     html(`<main><div id="pane" style="overflow-y:auto"><button id="p1">p1</button><section id="gone"><button id="in">in</button></section><button id="p2">p2</button></div></main>`); keeper.start();
     $("#in").focus(); $("#gone").remove(); await tick();

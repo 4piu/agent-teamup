@@ -112,11 +112,11 @@ button:not(.ui-button) { font: inherit; }
 .reaction-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5); color: var(--reaction-error-ink); font-size: var(--text-sm); margin: var(--space-1) 0 0; }
 .reaction-error button { color: inherit; }
 /* The emoji picker (PAGEPOLISH layout sheet): pinned search and category row, one scrolling body, pinned footer. */
-.reaction-popover { position: relative; display: flex; flex-direction: column; width: min(352px, calc(100vw - var(--space-4))); height: min(420px, 70dvh, var(--available-height, 420px)); overflow: hidden; padding: 0; border: 0; outline: 1px solid var(--border); }
+.reaction-popover { position: relative; display: flex; flex-direction: column; width: min(352px, calc(100vw - var(--space-4))); height: min(420px, 70dvh, var(--available-height, 420px)); overflow: hidden; padding: 0; border: 0; outline: 1px solid var(--border); --popover-max-width: min(352px, calc(100vw - var(--space-4))); }
 .reaction-popover > * { flex: none; }
 /* On a phone the picker is the screen's width: wider than the window leaves the positioner's 8 px edge padding, which the margin takes back. */
 @media (max-width: 35rem) {
-  .reaction-popover { width: 100vw; max-width: 100vw; margin-left: calc(var(--space-2) * -1); }
+  .reaction-popover { width: 100vw; --popover-max-width: 100vw; margin-left: calc(var(--space-2) * -1); }
 }
 .reaction-popover > p { margin: var(--space-3); }
 .emoji-search { position: relative; display: block; margin: var(--space-3) var(--space-3) 0; }
@@ -707,7 +707,7 @@ button:not(.ui-button) { font: inherit; }
 .profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--card); }
 .profile-label { min-width: 0; overflow: hidden; }
 .profile-label small { display: block; color: var(--muted-foreground); }
-.status-popover { width: max-content; max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); }
+.status-popover { width: max-content; --popover-max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); }
 .status-popover button { display: flex; align-items: center; gap: var(--space-2_5); width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
 .status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1_5); padding: var(--space-1_5); border-top: 1px solid var(--border); font-size: var(--text-sm); }

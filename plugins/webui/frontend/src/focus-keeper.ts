@@ -40,6 +40,7 @@ export class FocusKeeper {
   private mark: Range | null = null;
   /** P-10: the control that lent its focus to `region` while it is unavailable. */
   private lent: {control: HTMLElement; region: HTMLElement} | null = null;
+  private handed: HTMLElement | null = null;
   private pending = false;
   private observer: MutationObserver;
 
@@ -82,6 +83,12 @@ export class FocusKeeper {
   private readonly focusin = (event: Event) => {
     const target = event.target as HTMLElement | null;
     if (!target || target === this.doc.body) return;
+    // A modal dialog's own focus handling puts focus on the dialog when the control that held it is removed: that is the page losing
+    // focus, not the person moving it, so the place is still the removed control's.
+    if (this.fellBackToRegion(target)) { this.arm(); return; }
+    // The dialog takes focus once more just after a hand-on (its own handling of the removal): the hand-on stands.
+    const handed = this.handed;
+    if (handed && handed.isConnected && this.available(handed) && target.getAttribute("tabindex") === "-1" && target.matches(dialogSelector) && target.contains(handed)) { this.handed = null; handed.focus(); return; }
     this.last = target;
     this.mark = this.doc.createRange();
     this.mark.setStartAfter(target);
@@ -96,7 +103,13 @@ export class FocusKeeper {
    */
   private onPage(): boolean {
     const active = this.doc.activeElement;
-    return active === null || active === this.doc.body || (active === this.last && active instanceof HTMLElement && !this.available(active));
+    return active === null || active === this.doc.body || (active === this.last && active instanceof HTMLElement && !this.available(active)) || this.fellBackToRegion(active);
+  }
+
+  /** Focus is on a dialog (or drawer) that holds the removed control's place, and the dialog took it by script only. */
+  private fellBackToRegion(node: Element): boolean {
+    const mark = this.mark;
+    return Boolean(this.last && !this.last.isConnected && mark && node.getAttribute("tabindex") === "-1" && node.matches(dialogSelector) && node.contains(mark.startContainer));
   }
 
   private changed(records: MutationRecord[]): void {
@@ -147,7 +160,7 @@ export class FocusKeeper {
     if (!mark) return;
     const region = this.regionOf(mark.startContainer);
     const target = this.neighbour(region, mark);
-    if (target) target.focus(); else this.focusRegion(region);
+    if (target) { target.focus(); this.guard(target); } else this.focusRegion(region);
   }
 
   /** The nearest open dialog or drawer (a drawer marks itself `data-focus-region`); otherwise the nearest scrolling pane; otherwise the page's `main`. */
@@ -161,6 +174,12 @@ export class FocusKeeper {
       if (overflow === "auto" || overflow === "scroll" || overflow === "overlay") return element;
     }
     return this.doc.querySelector<HTMLElement>("main") ?? this.doc.body;
+  }
+
+  /** For two frames after a hand-on, a dialog taking focus by script does not take it back from the control it was handed to. */
+  private guard(target: HTMLElement): void {
+    this.handed = target;
+    this.env.frame(() => this.env.frame(() => { if (this.handed === target) this.handed = null; }));
   }
 
   /** The first able element after the place within the region, else the last before it. */

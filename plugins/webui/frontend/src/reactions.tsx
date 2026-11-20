@@ -128,7 +128,7 @@ function ReactionPicker({items, archived, pending, anchor, choose, close}: {item
   pending: boolean; anchor: HTMLElement; choose: (emoji: string, add: boolean) => void; close: () => void}) {
   const search = useRef<HTMLInputElement>(null);
   const existing = new Map(items.map((item) => [item.emoji, item]));
-  return <Popover label="Reactions" open anchor={anchor} side="bottom" align="end" fallbackAxisSide="none" className="reaction-popover p-0 max-w-none" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
+  return <Popover label="Reactions" open anchor={anchor} side="bottom" align="end" fallbackAxisSide="none" className="reaction-popover p-0" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
     {archived ? <p>This channel is archived. Reactions are read-only.</p>
       : <EmojiPickerBody searchRef={search} disabled={pending} own={(emoji) => existing.get(emoji)?.reacted_by_caller ?? false} choose={(emoji, own) => {choose(emoji, !own); close();}} />}
   </Popover>;
