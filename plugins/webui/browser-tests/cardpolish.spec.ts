@@ -116,7 +116,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
       return {gap: tab.top - name.bottom, token, between, tabBottom: tab.bottom, headerBottom: bounds.bottom, underline: after.content !== "none" ? parseFloat(after.height) : parseFloat(style.borderBottomWidth), ring};
     });
     check(header.gap).toBeGreaterThanOrEqual(-1); check(header.gap).toBeLessThanOrEqual(header.token + 1);
-    check(header.between).toBe(0); check(Math.abs(header.tabBottom - header.headerBottom)).toBeLessThanOrEqual(1);
+    check(header.between).toBe(0); check(Math.abs(header.tabBottom - header.headerBottom)).toBeLessThanOrEqual(1 + 1 / 64); // one layout unit: sub-pixel placement of the tab strip reads 1.000003 px
     check(header.underline).toBe(2); check(header.ring).toBe(modality === "keyboard");
     const zone = await page.evaluate(() => ({locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone}));
     const turns = list.locator(".worker-conversation-turn"); await expect(turns).toHaveCount(4);
