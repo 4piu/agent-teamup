@@ -15,3 +15,9 @@ export function cancelReply(restore: ReplyRestore | undefined, openChannelID: st
   if (hasDraftContent) return {kind: "keep"};
   return {kind: "set", addressing: defaults(openChannelID), clearDraftChannel: true};
 }
+
+// Reply and Reply all remember the person's own addressing only when no reply target is set: a Reply that replaces
+// a reply target keeps the memory from before the first Reply.
+export function rememberAddressing(existing: ReplyRestore | undefined, replyTargetSet: boolean, current: ReplyRestore): ReplyRestore | undefined {
+  return replyTargetSet ? existing : current;
+}

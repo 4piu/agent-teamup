@@ -1,6 +1,6 @@
 import {useComposerSendFocus} from "./compose-focus";
 import {keepCaretInView} from "./caret-view";
-import {cancelReply, type ReplyRestore} from "./reply-cancel";
+import {cancelReply, rememberAddressing, type ReplyRestore} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
@@ -585,7 +585,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (isTeamupMail(message)) { setComposeError(teamupRefusal); return; }
     markDraft();
     const reply = replyRecipients(message, snapshot, all, channelAudience, activeRecipientIDs);
-    replyRestore.current = {recipients, aggregate: recipientsAggregate, channelID: selected?.id};
+    replyRestore.current = rememberAddressing(replyRestore.current, replyTo !== undefined, {recipients, aggregate: recipientsAggregate, channelID: selected?.id});
     // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
     const everyone = reply.length === 1 && reply[0] === "*";
     setRecipients(everyone ? channelAudience : reply);
@@ -1263,7 +1263,6 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       // RC-2: every caret change leaves the caret's line in view.
       const followCaret = () => { if (element.ownerDocument.activeElement === element && !dragging) keepCaretInView(element); };
       element.ownerDocument.addEventListener("selectionchange", followCaret);
-      element.addEventListener("input", followCaret);
       element.addEventListener("pointerdown", start);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
@@ -1272,7 +1271,6 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       binding.current = {element, measure, dispose: () => {
         observer?.disconnect();
         element.ownerDocument.removeEventListener("selectionchange", followCaret);
-        element.removeEventListener("input", followCaret);
         element.removeEventListener("pointerdown", start);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
