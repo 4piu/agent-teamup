@@ -24,10 +24,11 @@ async function pressReply(page: Page) {
   await expect(page.locator(".composer-reply")).toBeVisible();
 }
 /** The ids the room admits when a message in `chn` is addressed to Everyone: its people plus the channel's agents (none in the demo's # webui). */
+/** The Everyone audience of # webui as the page builds it: the channel's members without the sender (the caller), as in every channel. */
 async function webuiAudience(request: import("@playwright/test").APIRequestContext) {
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const cohort = new Set<string>(snapshot.cohorts.find((c: {channel_id: string}) => c.channel_id === "chn_webui")?.member_ids ?? []);
-  return snapshot.members.filter((m: {kind: string; status?: string; id: string}) => m.kind !== "agent" || cohort.has(m.id)).map((m: {id: string}) => m.id) as string[];
+  return snapshot.members.filter((m: {kind: string; status?: string; id: string}) => m.id !== snapshot.caller.member_id && (m.kind !== "agent" || cohort.has(m.id))).map((m: {id: string}) => m.id) as string[];
 }
 
 test.beforeEach(async ({page, request}) => {
