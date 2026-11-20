@@ -83,7 +83,7 @@
 
 /* ListRow (artboard 2): one primary target stretched over the row; trailing actions sit above it. */
 :root[data-input="keyboard"] .ui-list-row:has(.ui-list-primary:focus-visible){outline:var(--ring-width) solid var(--ring);outline-offset:calc(var(--ring-width) * -1)}
-.ui-list-primary{color:inherit;text-decoration:none;font:inherit;font-weight:inherit;min-height:24px;min-width:24px}
+.ui-list-primary{height:auto;color:inherit;text-decoration:none;font:inherit;font-weight:inherit;min-height:24px;min-width:24px}
 .ui-list-primary::after{content:"";position:absolute;inset:0}
 .ui-list-primary:focus-visible{outline:none}
 .ui-list-primary.ui-button{min-height:0;line-height:var(--leading-sm);padding:0;border:0;background:transparent;justify-content:flex-start;text-align:left;color:inherit;height:auto}
@@ -142,3 +142,6 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 
 /* DS-12: an icon button that removes or revokes reads as destructive (text and icon in the error colour). */
 .ui-button.destructive-action, .ui-button.destructive-action:hover { color: var(--error-ink); }
+/* A button inside a list row's title (a sender, a name) is as tall as the line, so the title's clip does not cut it. */
+.ui-list-title:has(> .ui-button) { overflow-x: clip; overflow-y: visible; }
+.ui-list-title > .ui-button { height: auto; min-height: 0; padding-block: 0; max-width: 100%; }

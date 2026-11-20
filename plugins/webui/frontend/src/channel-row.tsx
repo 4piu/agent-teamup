@@ -1,3 +1,4 @@
+import {menuItemClass, menuPopupClass} from "@/components/ui/dropdown-menu";
 import {Menu as BaseMenu} from "@base-ui/react/menu";
 import {useEffect, useRef, useState, type ReactNode} from "react";
 import type {MenuOrder} from "./member-menu";
@@ -54,10 +55,10 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
       </span>
       {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={()=>setExplain(undefined)}/></p>}
     </li>
-    <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner" align="start" sideOffset={point?0:4} collisionPadding={8}
+    <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner z-toast" align="start" sideOffset={point?0:4} collisionPadding={8}
       anchor={point ? {getBoundingClientRect:()=>new DOMRect(point.x,point.y,0,0)} : undefined}>
-      <BaseMenu.Popup className="ui-popup ui-menu" finalFocus={link}>
-        {items.map(item=><BaseMenu.Item key={item.id} className="ui-menu-item" disabled={item.disabled} aria-disabled={Boolean(item.unavailable)}
+      <BaseMenu.Popup className={`ui-popup ui-menu max-w-(--available-width) min-w-48 ${menuPopupClass}`} finalFocus={link}>
+        {items.map(item=><BaseMenu.Item key={item.id} className={`ui-menu-item ${menuItemClass}`} disabled={item.disabled} aria-disabled={Boolean(item.unavailable)}
           data-unavailable={item.unavailable || undefined} onClick={()=>choose(item.id)}>
           {item.icon && <Icon name={item.icon}/>}<span>{item.label}</span>
         </BaseMenu.Item>)}
