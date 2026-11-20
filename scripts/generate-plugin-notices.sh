@@ -235,6 +235,22 @@ EOF
       printf '\n'
     done
   done <"$npm_list"
+  if [[ $plugin == webui ]]; then
+    # Code copied into the source tree, and a build-time stylesheet compiled into the assets: neither is in the production closure.
+    tw_license=$plugin_dir/node_modules/tw-animate-css/LICENSE
+    [[ -s $repo_dir/third_party/webui/shadcn-ui-LICENSE && -s $tw_license ]] || fail "shadcn/ui or tw-animate-css license is missing"
+    printf '\n===============================================================================\n'
+    printf 'Component: shadcn/ui parts (copied into frontend/src/components/ui and frontend/src/shadcn-variants.css)\n'
+    printf 'License file: third_party/webui/shadcn-ui-LICENSE\n'
+    printf '%s\n' '-------------------------------------------------------------------------------'
+    cat "$repo_dir/third_party/webui/shadcn-ui-LICENSE"
+    printf '\n===============================================================================\n'
+    printf 'Component: npm:tw-animate-css (animation utilities compiled into the stylesheet)\n'
+    printf 'License file: LICENSE\n'
+    printf '%s\n' '-------------------------------------------------------------------------------'
+    cat "$tw_license"
+    printf '\n'
+  fi
 } >"$temporary_output"
 
 chmod 0644 "$temporary_output"

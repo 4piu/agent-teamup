@@ -2,8 +2,9 @@ import * as React from "react"
 import { cn } from "cn"
 import { ChevronDownIcon } from "lucide-react"
 
-type NativeSelectProps = Omit<React.ComponentProps<"select">, "size"> & {
-  size?: "sm" | "default"
+type NativeSelectProps = React.ComponentProps<"select"> & {
+  /** The select's look (`size` stays the native number of visible rows). */
+  density?: "sm" | "default"
   /** For the box around the select; `className` goes to the select itself, as the kit's Select always took it. */
   wrapperClassName?: string
 }
@@ -11,7 +12,7 @@ type NativeSelectProps = Omit<React.ComponentProps<"select">, "size"> & {
 function NativeSelect({
   className,
   wrapperClassName,
-  size = "default",
+  density = "default",
   ...props
 }: NativeSelectProps) {
   return (
@@ -21,11 +22,11 @@ function NativeSelect({
         wrapperClassName
       )}
       data-slot="native-select-wrapper"
-      data-size={size}
+      data-size={density}
     >
       <select
         data-slot="native-select"
-        data-size={size}
+        data-size={density}
         className={cn("appearance-none rounded-md border border-input bg-background text-sm shadow-xs transition-colors duration-fast focus:border-ring select-none selection:bg-primary selection:text-primary-foreground placeholder:text-muted-foreground disabled:pointer-events-none disabled:cursor-not-allowed aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-[size=sm]:h-7 dark:bg-input/30 dark:hover:bg-input/50 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40", className)}
         {...props}
       />

@@ -1,4 +1,4 @@
-import {type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent} from "react";
+import {type ButtonHTMLAttributes, type ComponentProps, type KeyboardEvent} from "react";
 import {cn} from "cn";
 import {tabClass, tabStripClass} from "@/components/ui/tabs";
 
@@ -7,7 +7,7 @@ import {tabClass, tabStripClass} from "@/components/ui/tabs";
  * (only the selected tab is in the Tab order). A tab activates on click and on Enter or Space. A strip that handles the arrows itself
  * (it activates as focus moves) calls `preventDefault` and this stays out of its way.
  */
-export function Tabs({className, onKeyDown, ...props}: HTMLAttributes<HTMLDivElement>) {
+export function Tabs({className, onKeyDown, ...props}: ComponentProps<"div">) {
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;

@@ -5,7 +5,7 @@ import {NativeSelect} from "@/components/ui/native-select";
 import {Textarea as TextareaPart} from "@/components/ui/textarea";
 
 /** A select stays a native `<select>` (the same options and the phone's own picker), drawn as the shadcn native-select part. */
-export const Select=forwardRef<HTMLSelectElement,SelectHTMLAttributes<HTMLSelectElement>>(function Select({className="",...props},ref){return <NativeSelect ref={ref} className={`ui-select ${className}`.trim()} {...(props as Omit<typeof props,"size">)}/>;});
+export const Select=forwardRef<HTMLSelectElement,SelectHTMLAttributes<HTMLSelectElement>>(function Select({className="",...props},ref){return <NativeSelect ref={ref} className={`ui-select ${className}`.trim()} {...props}/>;});
 type ChoiceProps=Omit<InputHTMLAttributes<HTMLInputElement>,"type">&{label:ReactNode};
 /**
  * A checkbox, radio or switch is a native input (so a radio group keeps its arrow keys, name and form behaviour) drawn with the

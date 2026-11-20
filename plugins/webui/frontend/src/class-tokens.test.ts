@@ -9,7 +9,7 @@ const sources = walk().filter((file) => file.endsWith(".tsx") && !file.endsWith(
 
 describe("the token rule over class names (DS-8)", () => {
   it("refuses an arbitrary value and Tailwind's own z-index, shadow, duration, font-size and colour classes", () => {
-    for (const token of ["h-[3px]", "bg-[#fff]", "text-[13px]", "md:w-[calc(100%-1rem)]", "after:content-['']", "[mask-type:luminance]", "z-50", "-z-10", "hover:z-10", "shadow-xl", "duration-200", "delay-75", "text-3xl", "bg-red-500", "text-white", "border-black/10", "ring-blue-500/50"]) {
+    for (const token of ["h-[3px]", "bg-[#fff]", "text-[13px]", "md:w-[calc(100%-1rem)]", "after:content-['']", "[mask-type:luminance]", "z-50", "-z-10", "hover:z-10", "shadow-xl", "duration-200", "delay-75", "text-3xl", "bg-red-500", "text-white", "border-black/10", "ring-blue-500/50", "bg-mauve-500", "inset-shadow-sm", "drop-shadow-lg", "text-shadow-lg"]) {
       expect(classViolation(token), token).toBeTruthy();
     }
     expect(classFindings("planted.tsx", `export const A = () => <div className="flex h-[3px] z-50 bg-primary" />;`)).toEqual([
@@ -25,6 +25,13 @@ describe("the token rule over class names (DS-8)", () => {
   it("finds classes in className, cn and cva, and every string in a part", () => {
     expect(classFindings("a.tsx", `const x = cn("z-50", flag && "bg-[#fff]"); const y = <p className={\`mt-2 \${a} shadow-2xl\`} />; const z = "not a class z-50";`).map((f) => f.token)).toEqual(["z-50", "bg-[#fff]", "shadow-2xl"]);
     expect(classFindings("components/ui/a.tsx", `const z = "z-50";`, true).map((f) => f.token)).toEqual(["z-50"]);
+  });
+  it("resets Tailwind's default colour, shadow, text-size and font namespaces, so a class that is not one of our tokens makes no CSS (closed form)", () => {
+    const css = readFileSync(new URL("./shadcn.css", import.meta.url), "utf8");
+    const theme = readFileSync(new URL("../../node_modules/tailwindcss/theme.css", import.meta.url), "utf8");
+    const declared = new Set([...theme.matchAll(/^\s*--(color|shadow|inset-shadow|drop-shadow|text-shadow|text|font)-[\w-]+:/gm)].map((match) => match[1]));
+    expect([...declared].length).toBeGreaterThan(3);
+    for (const namespace of declared) expect(css, namespace).toMatch(new RegExp(`@theme \\{[^}]*--${namespace}-\\*: initial;`));
   });
   it("allows nothing without a reason", () => {
     for (const entry of classAllowList) { expect(entry.token.length).toBeGreaterThan(0); expect(entry.reason.trim().length, entry.token).toBeGreaterThan(10); }

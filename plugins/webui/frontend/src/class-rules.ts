@@ -12,11 +12,12 @@ export interface ClassFinding { file: string; line: number; token: string; rule:
 export interface Allowed { token: string; reason: string }
 export const classAllowList: Allowed[] = [];
 
-const palette = "(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone|black|white)";
+const palette = "(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|black|white)";
 const colourUtility = "(?:bg|text|border|border-[xytrblse]|ring|ring-offset|outline|fill|stroke|from|via|to|shadow|accent|caret|decoration|divide|placeholder)";
 const rules: {name: string; test: RegExp}[] = [
   {name: "z-index", test: /^-?z-(?:\d+|auto)$/},
   {name: "shadow", test: /^(?:inset-)?shadow-(?:xl|2xl|inner|2xs)$/},
+  {name: "shadow family", test: /^(?:inset-shadow|drop-shadow|text-shadow)(?:-|$)/},
   {name: "duration", test: /^(?:duration|delay)-\d+$/},
   {name: "font-size", test: /^text-(?:[3-9]xl)$/},
   {name: "colour", test: new RegExp(`^${colourUtility}-${palette}(?:-\\d{2,3})?(?:/\\d+)?$`)}

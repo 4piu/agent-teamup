@@ -5,7 +5,7 @@ import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
 import {Icon, IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
-import {Alert, Badge, Button, Dialog, Input, Select, TruncatedText} from "./ui";
+import {Alert, Badge, Button, Dialog, Input, Select, Tab, Tabs, TruncatedText} from "./ui";
 import {formatTime} from "./time-format";
 import {failureText} from "./failure";
 import {attachmentBytes} from "./bytes";
@@ -57,14 +57,17 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
     });
   };
   return <Dialog open dialogRef={panelRef} className="details-panel settings-panel" title="Settings" onClose={close} headerActions={headerActions}>
-    {tabs.length > 1 && <div className="settings-tabs-wrap"><div ref={tabStrip} onScroll={measureTabs} className="settings-tabs" role="tablist" aria-label="Settings sections"
+    {tabs.length > 1 && <div className="settings-tabs-wrap"><Tabs ref={tabStrip} onScroll={measureTabs} className="settings-tabs" aria-label="Settings sections"
       onKeyDown={(event) => {
+        // The strip activates a tab as focus moves (the kit's Tabs only move focus when this leaves the key alone).
         if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
         else if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); }
+        else if (event.key === "Home") { event.preventDefault(); move(-tabs.indexOf(shown)); }
+        else if (event.key === "End") { event.preventDefault(); move(tabs.length - 1 - tabs.indexOf(shown)); }
       }}>
-      {tabs.map((value) => <Button variant="ghost" className="ui-text-action" key={value} id={`${id}-${value}-tab`} type="button" role="tab" aria-selected={shown === value}
-        aria-controls={`${id}-panel`} tabIndex={shown === value ? 0 : -1} onClick={() => setTab(value)}>{tabNames[value]}</Button>)}
-    </div>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
+      {tabs.map((value) => <Tab key={value} id={`${id}-${value}-tab`} aria-selected={shown === value}
+        aria-controls={`${id}-panel`} onClick={() => setTab(value)}>{tabNames[value]}</Tab>)}
+    </Tabs>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? <>{webui}{!allowed && generalInstructions}</> : shown === "room" ? roomSettings : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
