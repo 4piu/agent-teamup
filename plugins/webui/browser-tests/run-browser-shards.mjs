@@ -124,7 +124,7 @@ async function reservePort(port = 0) {
 
 async function launch(shard, count, steps, extra, blobs, stopping) {
   if (shard.reservation) {await shard.reservation.release(); shard.reservation = undefined;}
-  if (stopping()) {shard.stopped = 'interrupted before starting'; return;}
+  if (stopping()) {shard.stopped = 'interrupted before starting'; if (!shard.phase && shard.index === 1) proofResolved(false); return;}
   const browserPath = process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), '.cache/ms-playwright');
   const home = join(shard.output, 'home');
   const folders = {HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), XDG_RUNTIME_DIR: join(home, 'runtime'), TMPDIR: join(home, 'tmp')};
@@ -142,7 +142,7 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   shard.configResults = [];
   if (!shard.phase) {
     // The other shards wait for the proof, so a wrong font stops the run before any case.
-    if (shard.index === 1) {await runFontProof(shard, baseEnv); proofResolved(shard.fontProof?.ok === true);}
+    if (shard.index === 1) {try {await runFontProof(shard, baseEnv);} finally {proofResolved(shard.fontProof?.ok === true);}}
     else if (!await proofDone) shard.stopped = 'font proof failed on shard 1';
   }
   for (const [index, step] of steps.entries()) {
@@ -283,7 +283,7 @@ async function main() {
     await Promise.all(shards.map(shard => launch(shard, count, steps, extra, blobs, () => interrupted)));
     // SCALEDISK shares a real-room fixture: run its three desktop cases once,
     // after the default shard barrier, preserving its separate config/oracle.
-    if (suite === 'browser' && selectsDesktop(extra) && !interrupted) {
+    if (suite === 'browser' && selectsDesktop(extra) && !interrupted && shards[0].fontProof?.ok) {
       const sidecar = {index: 1, phase: 'scaledisk', port: shards[0].port, output: join(root, 'scaledisk'), owned: new Map()};
       sidecars.push(sidecar);
       rmSync(sidecar.output, {recursive: true, force: true}); mkdirSync(sidecar.output, {recursive: true});
