@@ -7,8 +7,8 @@ export function scrollToShow(scrollTop: number, viewHeight: number, top: number,
   return scrollTop;
 }
 
-const MIRRORED = ["boxSizing", "fontFamily", "fontSize", "fontStyle", "fontWeight", "fontVariant", "letterSpacing", "lineHeight", "textTransform", "textIndent",
-  "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth", "tabSize"] as const;
+const MIRRORED = ["fontFamily", "fontSize", "fontStyle", "fontWeight", "fontVariant", "letterSpacing", "lineHeight", "textTransform", "textIndent",
+  "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "tabSize"] as const;
 
 /** Where the caret is: a backward selection (made upwards) has it at its start, any other at its end. */
 export function caretOffset(selectionStart: number, selectionEnd: number, direction: string): number {
@@ -22,18 +22,20 @@ export function caretLine(element: HTMLTextAreaElement): {top: number; bottom: n
   const mirror = doc.createElement("div");
   for (const key of MIRRORED) (mirror.style as unknown as Record<string, string>)[key] = style[key];
   Object.assign(mirror.style, {position: "absolute", visibility: "hidden", top: "0", left: "-9999px", height: "auto", overflow: "hidden",
-    whiteSpace: "pre-wrap", overflowWrap: "break-word", width: `${element.clientWidth + parseFloat(style.borderLeftWidth || "0") + parseFloat(style.borderRightWidth || "0")}px`});
+    whiteSpace: "pre-wrap", overflowWrap: "break-word", boxSizing: "border-box", width: `${element.clientWidth}px`});
   mirror.textContent = element.value.slice(0, caretOffset(element.selectionStart, element.selectionEnd, element.selectionDirection ?? "none"));
   const marker = doc.createElement("span");
   marker.textContent = "​";
   mirror.appendChild(marker);
   doc.body.appendChild(mirror);
   const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2 || 16;
-  // From the mirror's padding edge, where the box's scroll content starts, to the marker. offsetTop rounds to whole pixels,
-  // which adds up over many lines at a fractional line height, so the rectangles are used.
-  const top = marker.getBoundingClientRect().top - (mirror.getBoundingClientRect().top + mirror.clientTop);
+  // The line's bottom is the mirror's content height with the text up to the caret: line boxes stack exactly, at any leading, where the
+  // marker's own rectangle sits half the leading below the line's top. The mirror has the box's padding box (clientWidth, no border), so
+  // its top is the padding edge, where the box's scroll content starts; the rectangle is fractional where scrollHeight would round.
+  const bottom = mirror.getBoundingClientRect().height - parseFloat(style.paddingBottom || "0");
+  const top = bottom - lineHeight;
   mirror.remove();
-  return {top, bottom: top + lineHeight};
+  return {top, bottom};
 }
 
 /** Scroll the text box by the least amount that shows the caret's line; does nothing when the box doesn't scroll. */
