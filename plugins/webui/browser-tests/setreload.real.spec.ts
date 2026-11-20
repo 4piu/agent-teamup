@@ -35,7 +35,7 @@ test("SETRELOAD A-1 F-1..F-4: disk edits enable Reload; applied disables it; ref
     const initialRead = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/api/v1/config") && r.request().method() === "GET");
     const panel = await settings(page);
     expect((await initialRead).status()).toBe(200);
-    const header = panel.locator(":scope > header");
+    const header = panel.locator(":scope > .ui-dialog-header");
     const reload = header.getByRole("button", {name: "Reload", exact: true});
     await expect(reload, "F-2: freshly loaded files leave header Reload disabled").toBeDisabled();
 

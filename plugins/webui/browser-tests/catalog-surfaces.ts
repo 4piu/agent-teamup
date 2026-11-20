@@ -208,7 +208,7 @@ export const surfaces: Surface[] = [
     await expect(panel).toBeVisible(); await page.waitForTimeout(500);
     if (phone(page)) {
       // IBF C-031 / P6 R-46a: only the content area scrolls; header/footer stay visible.
-      await expect(panel.locator("header")).toBeInViewport({ratio: 1});
+      await expect(panel.locator(".ui-dialog-header")).toBeInViewport({ratio: 1});
       await expect(panel.locator(".dialog-actions")).toBeInViewport({ratio: 1});
       expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
     }
@@ -221,7 +221,7 @@ export const surfaces: Surface[] = [
     await page.getByRole("menuitem", {name: "Add existing conversation", exact: true}).click();
     const panel = dialog(page, "Add existing conversation");
     await expect(panel).toBeVisible(); await page.waitForTimeout(500);
-    await expect(panel.locator("header")).toBeInViewport({ratio: 1});
+    await expect(panel.locator(".ui-dialog-header")).toBeInViewport({ratio: 1});
     await expect(panel.locator(".dialog-actions")).toBeInViewport({ratio: 1});
     expect(await panel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
   }},

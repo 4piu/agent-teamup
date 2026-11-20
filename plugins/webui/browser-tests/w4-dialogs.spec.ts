@@ -27,7 +27,7 @@ for (const mode of ["create", "add_existing"] as const) {
       await viewport(page);
       const fixture = await p6Fixture(page);
       const dialog = await openP6Add(page, mode);
-      const close = dialog.locator("header").getByRole("button", {name:"Close", exact:true});
+      const close = dialog.locator(".ui-dialog-header").getByRole("button", {name:"Close", exact:true});
       await expect(close).toBeVisible();
       await expect(close).toBeFocused();
       await expect(close).toHaveAttribute("data-variant", "ghost");
@@ -49,7 +49,7 @@ for (const mode of ["create", "add_existing"] as const) {
     if (mode === "add_existing") await dialog.getByRole("combobox", {name:"Conversation", exact:true}).selectOption("existing-1");
     await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Layout worker");
     const choices = dialog.getByRole("region", {name:"Agent choices", exact:true});
-    const header = dialog.locator("header"), actions = dialog.locator(".dialog-actions");
+    const header = dialog.locator(".ui-dialog-header"), actions = dialog.locator(".dialog-actions");
     const dimensions = await dialog.evaluate(element => ({
       width:element.getBoundingClientRect().width, height:element.getBoundingClientRect().height,
       rem:parseFloat(getComputedStyle(document.documentElement).fontSize),

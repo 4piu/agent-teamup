@@ -63,7 +63,7 @@ test("P-3 R-5 room and channel instruction textareas use panel control width",as
 });
 test("P-4 R-3 Reload results stay in Settings header across every tab for ten seconds",async({page})=>{
  test.setTimeout(90000); // Three ten-second outcome oracles, plus real-room setup/teardown.
- await open(page);const panel=await settings(page),header=panel.locator(":scope > header"),file=resolve(room.project,".teamup/config/settings.json");
+ await open(page);const panel=await settings(page),header=panel.locator(":scope > .ui-dialog-header"),file=resolve(room.project,".teamup/config/settings.json");
  for(const outcome of ["unchanged","applied","refused"] as const){
   if(outcome!=="unchanged"){mkdirSync(dirname(file),{recursive:true});let original;try{original=JSON.parse(readFileSync(file,"utf8"));}catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;original={format_version:2};}writeFileSync(file,JSON.stringify({...original,connection_timeout_ms:outcome==="applied"?92000:"broken"}));}
   // SETRELOAD ruling 2026-11-10: unchanged files have no clickable Reload.
