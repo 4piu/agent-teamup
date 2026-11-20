@@ -29,7 +29,7 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
   const seen = member.presence === "offline" ? member.last_online_at : undefined;
   const declared = status ? ` · ${labels[status.state]}` : "";
   return <div className="human-profile">
-    <Popover label="Choose your status" side="top" align="start" className="status-popover" collisionBoundary={boundary} open={open} onOpenChange={setOpen}
+    <Popover label="Choose your status" side="top" align="start" className="status-popover max-w-none" collisionBoundary={boundary} open={open} onOpenChange={setOpen}
       trigger={<Button variant="ghost" ref={trigger} type="button" className="profile-status-button" aria-label="Your status" data-status={status?.state}
         disabled={!status || choices.changing} title={`${status ? labels[status.state] : "Status unavailable"} · ${presence}`}>
         <span className="profile-picture"><Avatar memberID={member.id} size={32} /><i className="declared-status-dot" data-status={online ? status?.state : "offline"} aria-hidden="true" /></span>
