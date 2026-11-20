@@ -8,7 +8,7 @@ import { cn } from "cn"
  * compact, ui.css), `sm` is compact whatever the surface, `icon` is the icon button of the surface and `icon-sm` the compact one.
  */
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent bg-clip-padding text-sm font-medium whitespace-nowrap transition-colors duration-fast select-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button rounded-md border border-transparent bg-clip-padding text-sm font-medium transition-colors duration-fast select-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -24,11 +24,12 @@ const buttonVariants = cva(
         link: "text-primary-ink underline underline-offset-4 hover:no-underline",
       },
       size: {
-        default: "h-control px-control",
-        sm: "h-7 min-h-(--hit-height) px-2",
-        lg: "h-11 px-4",
-        icon: "size-icon-button",
-        "icon-sm": "size-7 min-h-(--hit-height) min-w-(--hit-height)",
+        // The size, and the layout of the label and icon, are in the base layer (shadcn.css), so a screen that has not been rebuilt yet can still place its own button.
+        default: "",
+        sm: "",
+        lg: "",
+        icon: "",
+        "icon-sm": "",
       },
     },
     defaultVariants: {

@@ -24,7 +24,7 @@ export function ModelPickerView({label, models, value, query, onQuery, onChange,
         {group.rows.map((row) => <Button key={row.model} variant="ghost" type="button" role="option" aria-selected={value === row.model} aria-label={row.model}
           className="model-picker-row" onClick={() => onChange(row.model)}>{row.name}</Button>)}
       </div>)}
-      {groups.length === 0 && typed && <p className="model-picker-empty" role="status">No model matches “{typed}”. <Button variant="ghost" size="sm" type="button" onClick={() => onQuery("")}>Clear</Button></p>}
+      {groups.length === 0 && typed && <p className="model-picker-empty" role="status">No model matches “{typed}”. <Button variant="outline" size="sm" type="button" onClick={() => onQuery("")}>Clear</Button></p>}
     </div>
     {value && <p className="model-picker-chosen" role="status">Selected: {rowName(all.find((entry) => entry.model === value) ?? {model: value})}</p>}
   </div>;

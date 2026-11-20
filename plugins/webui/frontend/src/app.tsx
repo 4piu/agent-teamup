@@ -401,7 +401,7 @@ export function App({controller, browserAccess}: AppProps) {
   const failureAway = Boolean(unreadFailure) && (view !== "channel" || unreadFailure!.entry.channelID !== selected?.id);
   const unreadErrorBar = unreadFailure && !(failureAway && unreadFailure.hidden) ? <div className="unread-bar unread-navigation-error">
     {!unreadFailure.hidden && <span role="alert">{unreadFailure.message}</span>}
-    {unreadFailure.retry && <Button variant="ghost" type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadFailure.entry.channelID)}>Retry</Button>}
+    {unreadFailure.retry && <Button variant="outline" size="sm" type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadFailure.entry.channelID)}>Retry</Button>}
     {!unreadFailure.hidden && <IconButton icon="close" label="Dismiss unread navigation error" onClick={event => {
       const focused = document.activeElement === event.currentTarget;
       if (failureAway) setUnreadError(undefined);
@@ -781,7 +781,7 @@ export function App({controller, browserAccess}: AppProps) {
           const el=scroll.scrollerRef.current;
           if(el)controller.setFollowingLatest(el.scrollHeight-el.scrollTop-el.clientHeight<=48);
           historyAutoload.onScroll(); checkUnreadBoundary(); }} tabIndex={0}>
-        {room.hasMore && <div className="history-paging"><Button variant="ghost" className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
+        {room.hasMore && <div className="history-paging"><Button variant="outline" className="load-older" type="button" disabled={room.loadingOlder} onClick={async event => {
           const button = event.currentTarget;
           const focused = document.activeElement === button;
           if (focused) historyFocus.current = {button, channelID: room.selectedChannelID, navigation: messageNavigation.current};
@@ -805,7 +805,7 @@ export function App({controller, browserAccess}: AppProps) {
                 unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
                 reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined} settings={rowSettings} actions={rowActions} />;
             })}</ol>}
-        {room.hasNewer && <div className="history-paging"><Button variant="ghost" className="load-newer" type="button" disabled={room.loadingNewer} onClick={()=>void controller.loadNewer()}>
+        {room.hasNewer && <div className="history-paging"><Button variant="outline" className="load-newer" type="button" disabled={room.loadingNewer} onClick={()=>void controller.loadNewer()}>
           {room.loadingNewer?"Loading…":controller.newerError&&room.connection==="connected"?"Retry":"Load newer messages"}
         </Button>{controller.newerError&&room.connection==="connected"&&!controller.newerErrorHidden&&<span className="error" role="alert" title={controller.newerError}>
           Couldn't load newer messages.<IconButton icon="close" label="Dismiss newer history error" onClick={()=>controller.dismissNewerError()}/>

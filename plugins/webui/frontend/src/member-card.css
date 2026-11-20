@@ -19,8 +19,8 @@
 .member-card-description { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .member-card-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .member-card-close { flex: none; }
-.member-card-alert { font-size: var(--text-xs); }
-.member-card-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
+.member-card-alert { font-size: var(--text-sm); }
+.member-card-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 
 /* The facts: one two-column grid, the label on the left and its value on the right, with a bar above its text. */
 .member-facts { gap: var(--space-1_5) var(--space-4); margin: 0; font-size: var(--text-sm); }

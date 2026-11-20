@@ -9,7 +9,7 @@ import type {Channel, DismissBody, Dismissal, Member, RoomView} from "./types";
 import type {MenuOrder} from "./member-menu";
 import {Alert, Button, Dialog, Input, Select, Textarea, Time, TruncatedText} from "./ui";
 import {HTTPError} from "./transport";
-import {focusFallback, focusLost} from "./ui/focus-trap";
+import {focusFallback, focusLost} from "./ui/focus-return";
 import {failureText} from "./failure";
 import {WorkerCommandForm, WorkerCommandStatus, useWorkers} from "./worker-ui";
 import {changedElsewhere} from "./config-settings";

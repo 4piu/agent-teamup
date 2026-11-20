@@ -23,7 +23,7 @@ function EmojiButton({item: [emoji, name], ...pick}: {item: EmojiItem} & EmojiCh
 export function EmojiSections({sections, ids, refs, onClearRecent, ...pick}: {sections: readonly PickerSection[]; ids: string; refs?: (index: number, element: HTMLElement | null) => void;
   onClearRecent?: () => void} & EmojiChoice) {
   return <>{sections.map((section, index) => <section key={section.name} ref={refs && ((element) => refs(index, element))} className="emoji-section" role="group" aria-labelledby={`${ids}-${index}`}>
-    <h3 id={`${ids}-${index}`}><span>{section.name}</span>{section.name === recentName && onClearRecent && <Button variant="ghost" type="button" className="emoji-clear" onClick={onClearRecent}>Clear all</Button>}</h3>
+    <h3 id={`${ids}-${index}`}><span>{section.name}</span>{section.name === recentName && onClearRecent && <Button variant="outline" size="sm" type="button" className="emoji-clear" onClick={onClearRecent}>Clear all</Button>}</h3>
     <ul className="emoji-grid">{section.items.map((item) => <EmojiButton key={item[0]} item={item} {...pick} />)}</ul>
   </section>)}</>;
 }

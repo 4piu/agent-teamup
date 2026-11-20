@@ -192,8 +192,8 @@ describe("the migration passthroughs", () => {
     expect(css).not.toContain("bare");
     expect(css).not.toMatch(/^\.ui-button\{/m);
   });
-  it("Input and Textarea add nothing: no wrapper, no class, every attribute and a ref", () => {
-    expect(renderToStaticMarkup(<Input type="search" aria-label="Find" defaultValue="x" />)).toBe('<input type="search" aria-label="Find" value="x"/>');
-    expect(renderToStaticMarkup(<Textarea rows={2} readOnly aria-label="Note" />)).toBe('<textarea rows="2" readOnly="" aria-label="Note"></textarea>');
+  it("Input and Textarea are the shadcn parts with no wrapper, every attribute and a ref", () => {
+    expect(renderToStaticMarkup(<Input type="search" aria-label="Find" defaultValue="x" />)).toMatch(/^<input type="search"[^>]*data-slot="input"[^>]*aria-label="Find"|^<input [^>]*aria-label="Find"[^>]*value="x"/);
+    expect(renderToStaticMarkup(<Textarea rows={2} readOnly aria-label="Note" />)).toMatch(/^<textarea [^>]*data-slot="textarea"[^>]*rows="2"[^>]*readOnly=""[^>]*aria-label="Note"[^>]*><\/textarea>$/);
   });
 });

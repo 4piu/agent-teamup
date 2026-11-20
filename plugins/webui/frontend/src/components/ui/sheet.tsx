@@ -41,6 +41,7 @@ function SheetContent({
     <SheetPortal keepMounted>
       <SheetOverlay />
       <SheetPrimitive.Popup
+        render={<dialog />}
         data-slot="sheet-content"
         data-side="bottom"
         className={cn(

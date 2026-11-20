@@ -7,6 +7,8 @@ import {createRoot} from "react-dom/client";
  */
 export async function renderedMarkup(node: ReactNode): Promise<string> {
   (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+  // jsdom has no layout, so no scrollIntoView; a panel that scrolls a section into view only needs it to exist.
+  Element.prototype.scrollIntoView ??= () => {};
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);

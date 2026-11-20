@@ -19,7 +19,7 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   return <div className="config-toolbar">
     {view.error && <Alert className="config-read-error" tone="error" title={view.error} action={{label:"Retry",onClick:()=>void store.load()}}/>}
     {view.reloadText && <div className="config-reload-result" role="status" tabIndex={0}><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
-    <Button variant="ghost" className="ui-text-action" disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button>
+    <Button variant="outline" size="sm" disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button>
   </div>;
 }
 

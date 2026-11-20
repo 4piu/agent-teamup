@@ -20,7 +20,7 @@
 .orderable:hover > .drag-handle, .orderable:focus-within > .drag-handle, .drag-handle:focus-visible { opacity: 1; }
 .orderable:hover > .drag-handle[aria-disabled="true"], .orderable:focus-within > .drag-handle[aria-disabled="true"] { opacity: .4; }
 
-.position-explain { display: flex; align-items: center; gap: var(--space-1); margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
+.position-explain { display: flex; align-items: center; gap: var(--space-1); margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 
-.order-notice { margin: var(--space-1_5) 0; padding: var(--space-1_5) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.order-notice { margin: var(--space-1_5) 0; padding: var(--space-1_5) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .order-notice > span { flex: 1; min-width: 0; }

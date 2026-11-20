@@ -91,7 +91,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
       : runtime.storage && runtime.storage.attachments_bytes > runtime.storage.attachments_warn_bytes
         && <Alert tone="warning" title={`Attachments use ${attachmentBytes(runtime.storage.attachments_bytes)}. Nothing is removed automatically.`} className="storage-notice" />}
     {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel="Dismiss error" />}
-    <div className="runtime-toolbar"><Button variant="ghost" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>Refresh runtime</Button></div>
+    <div className="runtime-toolbar"><Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>Refresh runtime</Button></div>
     <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</section>
   </div>;
 }

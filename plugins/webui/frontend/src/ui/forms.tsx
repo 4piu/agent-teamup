@@ -16,10 +16,10 @@ export const Radio=forwardRef<HTMLInputElement,ChoiceProps>(function Radio(props
 export const Checkbox=forwardRef<HTMLInputElement,ChoiceProps>(function Checkbox(props,ref){return <Choice ref={ref} type="checkbox" {...props}/>;});
 export const Switch=forwardRef<HTMLInputElement,ChoiceProps>(function Switch({className="",label,...props},ref){return <label className={`ui-switch flex items-start gap-2 text-sm ${className}`.trim()}><input ref={ref} type="checkbox" role="switch" data-slot="switch" className="switch-input" {...props}/><span className="switch-track" aria-hidden="true"/><b className="font-normal">{label}</b></label>;});
 
-/** A native input that passes its attributes and ref through to the field. */
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(props, ref) { return <input ref={ref} {...props} />; });
-/** A native textarea that passes its attributes and ref through to the field. */
-export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(props, ref) { return <textarea ref={ref} {...props} />; });
+/** A text input, drawn as the shadcn input part; it passes its attributes and ref through. */
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(props, ref) { return <InputPart ref={ref} {...props} />; });
+/** A textarea, drawn as the shadcn textarea part; it passes its attributes and ref through (the composer owns its height). */
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(props, ref) { return <TextareaPart ref={ref} {...props} />; });
 
 interface FieldChrome { /** Omit it only when the control is named some other way (`aria-label`, `aria-labelledby`). */ label?: string; /** Show the label to assistive technology only. */ hideLabel?: boolean; help?: ReactNode; error?: ReactNode }
 

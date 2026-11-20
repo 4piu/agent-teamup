@@ -20,5 +20,5 @@ export function useOpenFailure(identity = ""): {failed: boolean; run: (open: () 
   };
   const open = failure && failure.identity === identity ? failure.action : undefined;
   return {failed: open !== undefined, run, clear: () => { attempt.current++; setFailure(undefined); },
-    retry: open ? <><span role="alert">{openFailureText}</span> <Button variant="ghost" type="button" className="open-failure-retry" onClick={() => run(open)}>Retry</Button></> : null};
+    retry: open ? <><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={() => run(open)}>Retry</Button></> : null};
 }

@@ -106,7 +106,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
   if (files.length === 0) return null;
   return <div className="draft-attachments">
     {!limits && loading && <p className="muted">Checking file limits…</p>}
-    {!limits && error && <p className="validation-error" role="alert">Couldn't check file limits. <Button variant="ghost" type="button" onClick={retry}>Retry</Button></p>}
+    {!limits && error && <p className="validation-error" role="alert">Couldn't check file limits. <Button variant="outline" size="sm" type="button" onClick={retry}>Retry</Button></p>}
     {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
       const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span className="draft-file-label"><TruncatedText text={file.name} filename /><small>{attachmentBytes(file.size)}</small></span></>;

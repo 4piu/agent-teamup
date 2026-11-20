@@ -16,7 +16,6 @@
 @utility max-w-popover { max-width: min(22rem, calc(100vw - var(--space-4))); }
 @utility grid-cols-icon-text { grid-template-columns: auto 1fr; }
 @utility max-h-sheet { max-height: 85dvh; }
-@utility max-h-field { max-height: 40dvh; }
 @utility z-base { z-index: var(--z-base); }
 @utility z-sticky { z-index: var(--z-sticky); }
 @utility z-dropdown { z-index: var(--z-dropdown); }
@@ -118,7 +117,7 @@
   @media (max-width: 40rem) { .form-row { grid-template-columns: minmax(0, 1fr); } }
 
   /* A checkbox or radio is a native input drawn as the shadcn checkbox and radio-group parts (DS-3: our tokens). */
-  .choice-mark { appearance: none; flex: none; display: inline-grid; place-items: center; width: 1rem; height: 1rem; margin: calc((var(--leading-sm) - var(--space-4)) / 2) 0 0; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--background); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease); }
+  .choice-mark { appearance: none; flex: none; display: inline-grid; place-items: center; width: 1rem; height: 1rem; --choice-offset: calc((var(--leading-sm) - var(--space-4)) / 2); margin: var(--choice-offset) 0 0; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--background); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease); }
   .choice-mark[type="radio"] { border-radius: 50%; }
   .choice-mark:checked { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
   .choice-mark:checked::before { content: ""; width: .5rem; height: .25rem; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
@@ -139,4 +138,27 @@
 @layer base {
   .ui-dialog { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: min(28rem, calc(100vw - var(--space-8))); max-height: calc(100dvh - var(--space-8)); overflow: auto; }
   .ui-dialog[hidden], .ui-sheet[hidden] { display: none; }
+}
+
+/* DS-5: one type scale. Page text is 14 px; 12 px is only for badges, counts, timestamps and keyboard hints. Headings are weight 600. */
+@layer base {
+  body { font-size: var(--text-sm); line-height: var(--leading-sm); }
+  h1, h2, h3, h4, h5, h6, legend { font-weight: 600; }
+  h3, legend { font-size: var(--text-base); line-height: var(--leading-base); }
+  h4 { font-size: var(--text-sm); }
+}
+
+/* The size and the layout of a part's label and icon, in the base layer: the part sets its look with utilities, and a screen that has not been rebuilt
+   yet can still place its own control with a legacy rule (a hidden drawer button, a row that is a button). They leave with the legacy sheets. */
+@layer base {
+  [data-slot="button"] { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: var(--space-1_5); white-space: nowrap; }
+  [data-slot="button"][data-size="default"] { height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding); }
+  [data-slot="button"][data-size="sm"] { height: var(--space-7); min-height: var(--hit-height); padding-inline: var(--space-2); }
+  [data-slot="button"][data-size="lg"] { height: calc(var(--space-10) + var(--space-1)); padding-inline: var(--space-4); }
+  [data-slot="button"][data-size="icon"] { width: max(var(--icon-button-size), var(--hit-height)); height: max(var(--icon-button-size), var(--hit-height)); padding: 0; }
+  [data-slot="button"][data-size="icon-sm"] { width: var(--space-7); height: var(--space-7); min-width: var(--hit-height); min-height: var(--hit-height); padding: 0; }
+  [data-slot="badge"] { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: var(--space-1); width: fit-content; height: var(--space-5); padding-inline: var(--space-1_5); white-space: nowrap; }
+  input[data-slot="input"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding); }
+  textarea[data-slot="textarea"] { display: flex; width: 100%; padding-block: var(--space-1); padding-inline: var(--control-padding); resize: vertical; max-height: 40dvh; }
+  select[data-slot="native-select"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding) var(--space-8); }
 }

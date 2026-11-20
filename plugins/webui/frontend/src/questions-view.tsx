@@ -154,13 +154,13 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const asker = memberByID.get(message.sender_member_id);
     return <section className="questions-view messages-region" aria-labelledby="question-detail-heading">
       <div className="question-detail-bar">
-        <Button variant="ghost" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</Button>
+        <Button variant="link" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</Button>
       </div>
       <h3 id="question-detail-heading" ref={detailHeading} tabIndex={-1} className="question-detail-heading">
         {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · no longer active</span>}</h3>
       <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? "deleted channel"}</span>
         <Time value={message.created_at} />
-        <Button variant="ghost" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>Open the message</Button>
+        <Button variant="link" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>Open the message</Button>
         {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}</p>
       {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">These questions were deleted with their channel.</p> : <>
         <div className="question-source" tabIndex={0}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</div>
@@ -175,9 +175,9 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
   return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
     <header className="list-page-header"><p>Question batches waiting for you and the ones you answered.</p><div className="segmented" role="group" aria-label="Show">
-      <Button variant="ghost" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
+      <Button variant={tab === "open" ? "secondary" : "outline"} type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
-      <Button variant="ghost" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
+      <Button variant={tab === "answered" ? "secondary" : "outline"} type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
     </div></header>
     {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}
     {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? "No questions waiting for you." : "No answered questions yet."}</p>}

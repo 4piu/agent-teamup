@@ -18,8 +18,8 @@ type PendingReaction = {emoji: string; add: boolean; key: string};
 export function ReactionError({failure, archived, pending, retry, dismiss}: {failure: PendingReaction & {message: string}; archived: boolean; pending: boolean;
   retry: () => void; dismiss: () => void}) {
   return <p className="reaction-error" role="alert"><span title={failure.message}>Couldn&apos;t {failure.add ? "add" : "remove"} {failure.emoji}.</span>
-    <Button variant="ghost" type="button" disabled={archived || pending} onClick={retry}>Retry</Button>
-    <Button variant="ghost" type="button" onClick={dismiss}>Dismiss</Button></p>;
+    <Button variant="outline" size="sm" type="button" disabled={archived || pending} onClick={retry}>Retry</Button>
+    <Button variant="outline" size="sm" type="button" onClick={dismiss}>Dismiss</Button></p>;
 }
 
 export function hasReactionRow(message: Message, failed = false): boolean {

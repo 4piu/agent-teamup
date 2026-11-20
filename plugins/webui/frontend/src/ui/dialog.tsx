@@ -2,7 +2,7 @@ import {useEffect, useRef, useState, type ReactNode, type RefObject} from "react
 import {Dialog as DialogPart, DialogContent, DialogFooter, DialogTitle} from "@/components/ui/dialog";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
-import {focusLost} from "./focus-trap";
+import {focusLost} from "./focus-return";
 import {captureFocusReturn} from "../focus-keeper";
 
 /** The side panels and the image viewer keep their own layout until their screens are rebuilt; they take no dialog chrome. */

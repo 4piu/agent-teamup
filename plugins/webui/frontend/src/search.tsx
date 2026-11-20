@@ -150,7 +150,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
       </div>
     <p id={statusID} className="field-note" role="status" aria-live="polite">
-      {openFailed ? <><span>{openFailureText}</span> <Button variant="ghost" type="button" onClick={() => void openResult(openFailed)}>Retry</Button></> : tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
+      {openFailed ? <><span>{openFailureText}</span> <Button variant="outline" size="sm" type="button" onClick={() => void openResult(openFailed)}>Retry</Button></> : tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
         : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "result" : "results"}`) : ""}
     </p>
     {notice && <p className="notice warning" role="alert">{notice}</p>}
