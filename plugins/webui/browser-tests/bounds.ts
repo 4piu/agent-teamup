@@ -207,6 +207,18 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     // BD-2a: a container whose content is wider than it (scroll width past client width by more than 1 px), whatever its overflow
     // except where it clips (that is `clipped`, or an intended ellipsis), is `outside` and names the widest child causing it.
     // Vertical scrolling is never a finding.
+    // What a person can see of an element: its own box only if it paints (border, background, shadow), plus its text and media.
+    // An invisible hit-target margin (a ghost button with negative margins) reaches past its container but shows nothing there.
+    const paints = (element: Element) => { const style = cs(element); return !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none"); };
+    const paintedRight = (element: Element): number => {
+      let right = paints(element) || ["IMG", "SVG", "CANVAS", "VIDEO"].includes(element.tagName.toUpperCase()) ? element.getBoundingClientRect().right : -Infinity;
+      const range = document.createRange();
+      for (const node of element.childNodes) {
+        if (node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "") { range.selectNodeContents(node); for (const rect of range.getClientRects()) right = Math.max(right, rect.right); }
+        else if (node.nodeType === Node.ELEMENT_NODE && visible(node as Element)) right = Math.max(right, paintedRight(node as Element));
+      }
+      return right;
+    };
     const containers = [...all];
     if (root === "body") containers.unshift(document.documentElement, document.body);
     for (const container of containers) {
@@ -222,7 +234,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
         if (!visible(child) || isLayer(child)) continue;
         const childStyle = cs(child);
         if (["absolute", "fixed"].includes(childStyle.position) || child.matches(scrollers)) continue;
-        const right = child.getBoundingClientRect().right;
+        const right = paintedRight(child);
         if (right > reach) { culprit = child; reach = right; }
       }
       if (!culprit) continue;
