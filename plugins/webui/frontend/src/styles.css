@@ -127,7 +127,7 @@ button:not(.ui-button) { font: inherit; }
 .emoji-categories button .icon { width: 20px; height: 20px; }
 .emoji-categories button:hover, .emoji-categories button:focus-visible { background: var(--accent); }
 .emoji-categories button[aria-current="true"] { border-bottom-color: var(--primary); color: var(--primary-ink); }
-.reaction-popover > .emoji-scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; position: relative; padding: 0 var(--space-3); }
+.reaction-popover > .emoji-scroller { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; position: relative; padding: 0 var(--space-3); scroll-padding-block-end: var(--space-12); }
 .emoji-section h3 { position: sticky; top: 0; z-index: var(--z-base); display: flex; justify-content: space-between; align-items: center; margin: 0; padding: var(--space-1_5) 0 var(--space-1); background: var(--popover); color: var(--muted-foreground); font-size: var(--text-sm); }
 .emoji-section:last-child { min-height: 18rem; }
 .emoji-clear { display: inline-flex; align-items: center; height: auto; min-height: 1.5rem; min-width: 1.5rem; padding: 0 var(--space-1); font-size: var(--text-sm); color: var(--primary-ink); }
@@ -707,11 +707,13 @@ button:not(.ui-button) { font: inherit; }
 .profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--card); }
 .profile-label { min-width: 0; overflow: hidden; }
 .profile-label small { display: block; color: var(--muted-foreground); }
-.status-popover { width: max-content; --popover-max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); }
+.status-popover { width: max-content; --popover-max-width: min(calc(100vw - 2rem), var(--available-width)); }
 .status-popover button { display: flex; align-items: center; gap: var(--space-2_5); width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
 .status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1_5); padding: var(--space-1_5); border-top: 1px solid var(--border); font-size: var(--text-sm); }
 .status-popover select { max-width: 100%; }
+/* At desktop width the popover stays inside the 256 px sidebar and the away label and its minutes control keep one line. */
+@media (min-width: 1024px) { .status-popover { --popover-max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); } .status-popover label { flex-wrap: nowrap; white-space: nowrap; } }
 .status-error { position: absolute; bottom: 100%; left: .5rem; right: .5rem; padding: var(--space-1_5); background: var(--card); color: var(--destructive); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--text-sm); display: flex; align-items: center; gap: var(--space-1); }
 .status-error > span { flex: 1; min-width: 0; }
 .search-dropdown .search-scope { margin-block: 0 var(--space-2); }
