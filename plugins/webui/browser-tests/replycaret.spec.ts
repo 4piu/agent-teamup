@@ -98,14 +98,15 @@ async function caretLine(page: Page) {
     const marker = document.createElement("span"); marker.textContent = "​"; mirror.append(marker);
     document.body.append(mirror);
     const lineHeight = parseFloat(style.lineHeight) || marker.getBoundingClientRect().height;
-    const top = marker.offsetTop - area.scrollTop, bottom = top + lineHeight;
+    // Line boxes stack exactly, so the line's bottom is the mirror's content bottom (the marker's own rectangle is the font's content area, half the leading off).
+    const bottom = mirror.scrollHeight - (parseFloat(style.paddingBottom) || 0) - area.scrollTop, top = bottom - lineHeight;
     mirror.remove();
     return {top, bottom, padTop: parseFloat(style.paddingTop) || 0, padBottom: parseFloat(style.paddingBottom) || 0, client: area.clientHeight, scrollable: area.scrollHeight > area.clientHeight + 1, maxed: area.getBoundingClientRect().height};
   });
 }
 async function expectCaretInside(page: Page, step: string) {
   const line = await caretLine(page);
-  // The mirror's offsetTop already counts the top padding, so the line with its padding above fits when top - padTop >= 0; below, bottom + padBottom <= client.
+  // The mirror's top counts the top padding, so the line with its padding above fits when top - padTop >= 0; below, bottom + padBottom <= client.
   expect(line.top - line.padTop, `${step}: caret line and its top padding ${JSON.stringify(line)}`).toBeGreaterThanOrEqual(-1);
   expect(line.bottom + line.padBottom, `${step}: caret line and its bottom padding ${JSON.stringify(line)}`).toBeLessThanOrEqual(line.client + 1);
 }
