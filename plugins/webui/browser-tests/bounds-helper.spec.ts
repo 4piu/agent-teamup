@@ -15,10 +15,12 @@ const clean = `
     .label { width: 90px; overflow: hidden; white-space: nowrap; }
     .strip { width: 240px; overflow: hidden; display: flex; gap: 4px; padding: 0; border: 1px solid #aaa; margin: 10px; }
     .tab { padding: 4px 8px; background: #ddd; }
+    .card { width: 200px; border: 1px solid #888; padding: 10px; margin: 20px 10px; }
   </style>
   <div class="dialog" id="dialog"><input class="field" id="input" value="name"></div>
   <div class="list" id="list"><div class="row" id="row1">One</div><div class="row" id="row2">Two</div></div>
   <div id="labelhost"><div class="label" id="label">short</div></div>
+  <div class="card" id="card"><div class="inner" id="inner">Inside</div></div>
   <div class="strip" id="strip"><span class="tab" id="tab1">Alpha</span><span class="tab" id="tab2">Beta</span></div>`;
 
 /** The four planted faults: spec A-1. */
@@ -58,6 +60,9 @@ test("A-1: each fault is found alone, and the fixes clear it", async ({page}) =>
     ["outside", `document.querySelector("#input").style.width = "calc(100% + 20px)"`],
     ["overlap", `document.querySelector("#row2").style.marginTop = "-8px"`],
     ["text-cut", `document.querySelector("#label").textContent = "A label that is much longer than its box"`],
+    ["outside", `document.querySelector("#inner").style.marginTop = "-22px"`], // a child 12 px above its bordered card (vertical)
+    ["outside", `document.querySelector("#inner").style.position = "absolute"; document.querySelector("#inner").style.top = "-30px"`], // a positioned one is measured too
+    ["overlap", `document.querySelector("#row2").style.marginTop = "-8px"; document.querySelector("#row2").style.transform = "translateY(0)"`], // a transform does not hide an overlap
     ["clipped", `document.querySelector("#tab2").style.boxShadow = "0 0 0 2px rgb(0, 100, 255)"`]
     ,["clipped", `document.querySelector("#tab2").style.outline = "2px solid rgb(0, 100, 255)"`]
   ];
@@ -71,7 +76,8 @@ test("A-1: each fault is found alone, and the fixes clear it", async ({page}) =>
   await page.evaluate(`
     const label = document.querySelector("#label"); label.textContent = "A label that is much longer than its box"; label.style.textOverflow = "ellipsis";
     document.querySelector("#tab2").style.boxShadow = "inset 0 0 0 2px rgb(0, 100, 255)";
-    document.querySelector("#row2").style.marginTop = "-3px";`);
+    document.querySelector("#row2").style.marginTop = "-3px";
+    document.querySelector("#card").style.borderColor = "transparent"; document.querySelector("#inner").style.marginTop = "-22px";`);
   expect(await boundsFindings(page, "limits")).toEqual([]);
 });
 

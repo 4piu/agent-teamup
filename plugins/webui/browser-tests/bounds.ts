@@ -66,6 +66,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     const rectOf = (element: Element) => { const box = element.getBoundingClientRect(); return {x: box.x, y: box.y, width: box.width, height: box.height}; };
     const px = (value: string) => parseFloat(value) || 0;
     const clear = (color: string) => /^(rgba\(0, 0, 0, 0\)|transparent)$/.test(color) || /\/ 0\)$/.test(color) || /^rgba\(.*, 0\)$/.test(color);
+    const paints = (element: Element) => { const style = cs(element); return !clear(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none" && !clear(style.getPropertyValue(`border-${side.toLowerCase()}-color`))); };
     const clippingValue = (value: string) => value === "hidden" || value === "clip";
     const scrollingValue = (value: string) => value === "auto" || value === "scroll";
     const isLayer = (element: Element) => element.matches(layers);
@@ -178,10 +179,9 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
 
       // BD-2 outside: past a parent that draws something and does not clip it.
       const parent = element.parentElement;
-      if (parent && parent !== document.body && parent !== top && !["absolute", "fixed"].includes(style.position) && style.display !== "contents") {
+      if (parent && parent !== document.body && parent !== top && style.display !== "contents") {
         const ps = cs(parent);
-        const draws = ["Top", "Right", "Bottom", "Left"].some((side) => px(ps.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && ps.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none")
-          || !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(ps.backgroundColor) || ps.backgroundImage !== "none" || (ps.boxShadow !== "none" && !/inset/.test(ps.boxShadow)) || ps.outlineStyle !== "none";
+        const draws = paints(parent) || ps.outlineStyle !== "none";
         if (draws && ps.display !== "contents" && ps.display !== "inline") {
           const frame = parent.getBoundingClientRect();
           const xOut = !clippingValue(ps.overflowX) && !scrollingValue(ps.overflowX) && (ring.right > frame.right + TOL || ring.left < frame.left - TOL);
@@ -210,7 +210,6 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     // Vertical scrolling is never a finding.
     // What a person can see of an element: its own box only if it paints (border, background, shadow), plus its text and media.
     // An invisible hit-target margin (a ghost button with negative margins) reaches past its container but shows nothing there.
-    const paints = (element: Element) => { const style = cs(element); return !clear(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none" && !clear(style.getPropertyValue(`border-${side.toLowerCase()}-color`))); };
     const paintedRight = (element: Element): number => {
       let right = paints(element) || ["IMG", "SVG", "CANVAS", "VIDEO"].includes(element.tagName.toUpperCase()) ? element.getBoundingClientRect().right : -Infinity;
       const range = document.createRange();
@@ -249,7 +248,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       const kids = [...parent.children].filter((child) => {
         if (!visible(child) || isLayer(child)) return false;
         const style = cs(child);
-        return ["static", "relative"].includes(style.position) && style.float === "none" && !["inline", "contents"].includes(style.display) && style.transform === "none" && !scrolledAway(child, child.getBoundingClientRect());
+        return ["static", "relative"].includes(style.position) && style.float === "none" && !["inline", "contents"].includes(style.display) && !scrolledAway(child, child.getBoundingClientRect());
       });
       for (let first = 0; first < kids.length; first++) {
         const a = kids[first].getBoundingClientRect();
