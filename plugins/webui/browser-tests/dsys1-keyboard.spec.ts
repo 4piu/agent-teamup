@@ -95,7 +95,14 @@ test("Member sheet: focus goes in on open, Escape closes it, focus returns to th
   await expect(page.locator("#roster-panel")).toBeVisible();
   const row = page.locator("#roster-panel .person").first();
   const opener = row.locator(".member-avatar-button");
+  const dialogs = page.getByRole("dialog");
+  const before = await dialogs.count();
   await opener.focus();
   await press(page, "Enter");
-  await expectFocusRules(page, opener, page.getByRole("dialog").last());
+  await expect(dialogs).toHaveCount(before + 1);
+  const sheet = dialogs.last();
+  await focusInside(page, sheet);
+  await press(page, "Escape");
+  await expect(dialogs).toHaveCount(before);
+  await expect(opener).toBeFocused();
 });
