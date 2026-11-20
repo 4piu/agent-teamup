@@ -52,7 +52,7 @@ export const sidewaysScrollers: Array<{selector: string; reason: string}> = [
   {selector: "[data-scroll]", reason: "marked as a deliberate sideways scroller in the page"}
 ];
 /** BD-5a: an interactive value's hover, focus or open background grows outward by its own padding (cancelled by an equal negative margin) so its text stays on the column's edge (page.md SP-2). Not a finding while the overshoot on each side is no more than the element's own padding on that side. */
-export const interactiveBleed = "button, a[href], summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [tabindex]";
+export const interactiveBleed = "button, a[href], summary, [role=button], [role=link], [role=tab], [role=menuitem], [tabindex]:not([tabindex=\"-1\"])";
 /** Middle truncation (SP-6) and other deliberate cuts: the element is allowed to hold more text than room. */
 const truncationSelector = ".ui-truncated-text, .ui-truncated-head, .ui-truncated-tail, .ui-truncated";
 
@@ -219,12 +219,17 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     // Vertical scrolling is never a finding.
     // What a person can see of an element: its own box only if it paints (border, background, shadow), plus its text and media.
     // An invisible hit-target margin (a ghost button with negative margins) reaches past its container but shows nothing there.
-    const paintedRight = (element: Element): number => {
+    // `edge` is the container's content edge; an interactive value inside it that bleeds no more than its own padding (BD-5a) shows nothing past it.
+    const paintedRight = (element: Element, edge: number): number => {
       let right = paints(element) || ["IMG", "SVG", "CANVAS", "VIDEO"].includes(element.tagName.toUpperCase()) ? element.getBoundingClientRect().right : -Infinity;
       const range = document.createRange();
       for (const node of element.childNodes) {
         if (node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "") { range.selectNodeContents(node); for (const rect of range.getClientRects()) right = Math.max(right, rect.right); }
-        else if (node.nodeType === Node.ELEMENT_NODE && visible(node as Element)) right = Math.max(right, paintedRight(node as Element));
+        else if (node.nodeType === Node.ELEMENT_NODE && visible(node as Element)) {
+          const child = node as Element;
+          const reach = paintedRight(child, edge);
+          if (!(reach > edge && withinOwnPadding(child, {left: 0, right: reach - edge, top: 0, bottom: 0}))) right = Math.max(right, reach);
+        }
       }
       return right;
     };
@@ -243,8 +248,8 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
         if (!visible(child) || isLayer(child)) continue;
         const childStyle = cs(child);
         if (["absolute", "fixed"].includes(childStyle.position) || child.matches(scrollers)) continue;
-        const right = paintedRight(child);
-        if (withinOwnPadding(child, {left: 0, right: Math.max(0, right - edge), top: 0, bottom: 0})) continue;
+        const right = paintedRight(child, edge);
+        if (right > edge && withinOwnPadding(child, {left: 0, right: right - edge, top: 0, bottom: 0})) continue;
         if (right > reach) { culprit = child; reach = right; }
       }
       if (!culprit) continue;

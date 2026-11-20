@@ -134,14 +134,32 @@ test("A-1 / BD-2a: an input wider than an auto-scrolling dialog body is one outs
 });
 
 test("BD-5a (page.md SP-2): an interactive value may bleed by its own padding, no more", async ({page}) => {
-  await page.setContent(`
-    <style> body { margin: 0; font: 14px sans-serif; } .col { width: 200px; border: 1px solid #888; margin: 20px; padding: 0; }
-      .value { display: block; padding: 4px; margin: 0 -4px; background: #ddd; border: 0; font: inherit; text-align: left; } </style>
-    <div class="col" id="col"><button class="value" id="value">Seen by 3</button></div>`);
-  expect(await boundsFindings(page, "SP-2 within padding")).toEqual([]);
-  await page.evaluate(`document.querySelector("#value").style.margin = "0 -9px"`);
-  const findings = await boundsFindings(page, "SP-2 beyond padding");
-  expect(findings.map((finding) => [finding.kind, finding.elements[0]])).toEqual([["outside", expect.stringContaining("button#value")]]);
-  await page.evaluate(`document.querySelector("#value").style.margin = "0 -4px"; document.querySelector("#value").style.padding = "4px"; document.querySelector("#value").style.display = "block"; document.querySelector("#value").setAttribute("role", ""); document.querySelector("#value").outerHTML = '<div id="value" style="padding:4px;margin:0 -4px;background:#ddd">Not interactive</div>'`);
-  expect((await boundsFindings(page, "SP-2 not interactive")).map((finding) => finding.kind)).toEqual(["outside"]);
+  // The column has no border, so the overshoot past it is exactly the negative margin. The value is a block `a[href]` that stretches,
+  // so it bleeds on the right as well as the left, and on the top and bottom.
+  const column = (inner: string) => `
+    <style> body { margin: 0; font: 14px sans-serif; } .col { width: 200px; margin: 20px; padding: 0; border: 0; background: #f4f4f4; display: flow-root; }
+      .v { display: block; padding: 4px; margin: -4px; background: #ddd; color: inherit; text-decoration: none; } .wrap { margin: 0; display: flow-root; } </style>
+    <div class="col" id="col">${inner}</div>`;
+  const kinds = async (name: string) => (await boundsFindings(page, name)).map((finding) => [finding.kind, finding.elements[0]]);
+  // Exactly its padding, on every side: nothing.
+  await page.setContent(column(`<a class="v" id="v" href="#">Seen by 3</a>`));
+  expect(await boundsFindings(page, "SP-2 exact")).toEqual([]);
+  // More than its padding (padding + 2 px): one finding naming the value.
+  await page.evaluate(`document.querySelector("#v").style.margin = "-6px"`);
+  expect(await kinds("SP-2 beyond")).toEqual([["outside", expect.stringContaining("a#v")]]);
+  // Vertically too: past its padding above and below, with nothing sideways.
+  await page.setContent(column(`<a class="v" id="v" href="#" style="margin: -6px 0">Seen by 3</a>`));
+  expect(await kinds("SP-2 vertical beyond")).toEqual([["outside", expect.stringContaining("a#v")]]);
+  // Nested inside a plain wrapper, as in a list: the same allowance, and the wrapper is not named.
+  await page.setContent(column(`<div class="wrap" id="wrap"><a class="v" id="v" href="#">Seen by 3</a></div>`));
+  expect(await boundsFindings(page, "SP-2 nested exact")).toEqual([]);
+  await page.evaluate(`document.querySelector("#v").style.margin = "-6px"`);
+  expect((await kinds("SP-2 nested beyond")).map(([kind]) => kind)).toContain("outside");
+  // Not interactive: no allowance. A programmatic focus target (tabindex -1) is not interactive either; a real tab stop is.
+  await page.setContent(column(`<div class="v" id="v">Plain</div>`));
+  expect((await kinds("SP-2 plain")).map(([kind]) => kind)).toEqual(["outside"]);
+  await page.setContent(column(`<div class="v" id="v" tabindex="-1">Focus target</div>`));
+  expect((await kinds("SP-2 tabindex -1")).map(([kind]) => kind)).toEqual(["outside"]);
+  await page.setContent(column(`<div class="v" id="v" tabindex="0">Tab stop</div>`));
+  expect(await boundsFindings(page, "SP-2 tabindex 0")).toEqual([]);
 });
