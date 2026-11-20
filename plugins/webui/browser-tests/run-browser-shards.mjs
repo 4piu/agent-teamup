@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {memorySnapshot, memorySummary} from './browser-memory.mjs';
 import {createServer} from 'node:net';
 import {availableParallelism, homedir, loadavg} from 'node:os';
-import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync, symlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -129,6 +129,9 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   const home = join(shard.output, 'home');
   const folders = {HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), XDG_STATE_HOME: join(home, 'state'), XDG_RUNTIME_DIR: join(home, 'runtime'), TMPDIR: join(home, 'tmp')};
   for (const path of Object.values(folders)) mkdirSync(path, {recursive: true, mode: 0o700});
+  // FONTFACE FF-2: the launcher installed the faces into the container's data home; each shard's own data home sees them.
+  const fonts = join(process.env.XDG_DATA_HOME ?? '', 'fonts');
+  if (process.env.XDG_DATA_HOME && existsSync(fonts) && !existsSync(join(folders.XDG_DATA_HOME, 'fonts'))) symlinkSync(fonts, join(folders.XDG_DATA_HOME, 'fonts'));
   const real = {TEAMUP_W6_SCRATCH_ROOT: join(process.env.TEAMUP_W6_SCRATCH_ROOT, `${shard.phase ?? 'default'}-s${shard.index}`), TEAMUP_W6_EVIDENCE_ROOT: join(shard.output, 'real-evidence')};
   for (const path of [real.TEAMUP_W6_SCRATCH_ROOT, real.TEAMUP_W6_EVIDENCE_ROOT].filter(Boolean)) mkdirSync(path, {recursive: true, mode: 0o700});
   const baseEnv = {...process.env, ...folders, ...real, PLAYWRIGHT_BROWSERS_PATH: browserPath,
@@ -137,7 +140,11 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   shard.code = 0;
   shard.report = {status: 'passed', duration: 0, cases: []};
   shard.configResults = [];
-  if (shard.index === 1 && !shard.phase) await runFontProof(shard, baseEnv);
+  if (!shard.phase) {
+    // The other shards wait for the proof, so a wrong font stops the run before any case.
+    if (shard.index === 1) {await runFontProof(shard, baseEnv); proofResolved(shard.fontProof?.ok === true);}
+    else if (!await proofDone) shard.stopped = 'font proof failed on shard 1';
+  }
   for (const [index, step] of steps.entries()) {
     if (shard.stopped) break;
     if (stopping()) {shard.stopped ??= 'runner interrupted'; break;}
@@ -182,6 +189,8 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
 
 // FONTFACE FF-3: shard 1 runs one case before its cases that records which font Chromium renders at 400, 600 and 700. Inter at each
 // weight is required, or the shard stops and the run fails.
+let proofResolved;
+const proofDone = new Promise(done => {proofResolved = done;});
 const requiredFaces = {400: 'Inter-Regular', 600: 'Inter-SemiBold', 700: 'Inter-Bold'};
 function fontProofResult(path) {
   if (!existsSync(path)) return {ok: false, reason: 'the font proof case produced no result'};
