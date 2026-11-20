@@ -65,6 +65,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     const cs = (element: Element) => { let value = styleOf.get(element); if (!value) { value = getComputedStyle(element); styleOf.set(element, value); } return value; };
     const rectOf = (element: Element) => { const box = element.getBoundingClientRect(); return {x: box.x, y: box.y, width: box.width, height: box.height}; };
     const px = (value: string) => parseFloat(value) || 0;
+    const clear = (color: string) => /^(rgba\(0, 0, 0, 0\)|transparent)$/.test(color) || /\/ 0\)$/.test(color) || /^rgba\(.*, 0\)$/.test(color);
     const clippingValue = (value: string) => value === "hidden" || value === "clip";
     const scrollingValue = (value: string) => value === "auto" || value === "scroll";
     const isLayer = (element: Element) => element.matches(layers);
@@ -209,7 +210,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     // Vertical scrolling is never a finding.
     // What a person can see of an element: its own box only if it paints (border, background, shadow), plus its text and media.
     // An invisible hit-target margin (a ghost button with negative margins) reaches past its container but shows nothing there.
-    const paints = (element: Element) => { const style = cs(element); return !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none"); };
+    const paints = (element: Element) => { const style = cs(element); return !clear(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none" && !clear(style.getPropertyValue(`border-${side.toLowerCase()}-color`))); };
     const paintedRight = (element: Element): number => {
       let right = paints(element) || ["IMG", "SVG", "CANVAS", "VIDEO"].includes(element.tagName.toUpperCase()) ? element.getBoundingClientRect().right : -Infinity;
       const range = document.createRange();
