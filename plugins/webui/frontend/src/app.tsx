@@ -1,4 +1,6 @@
 import {useComposerSendFocus} from "./compose-focus";
+import {keepCaretInView} from "./caret-view";
+import {cancelReply, type ReplyRestore} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
@@ -109,7 +111,7 @@ export function App({controller, browserAccess}: AppProps) {
   const submittedDraftVersions = useRef(new Map<string, number>());
   const [replyTo, setReplyTo] = useState<string>();
   // The addressing a reply replaced, put back by Cancel reply (F-4).
-  const replyRestore = useRef<{recipients: string[]; aggregate: boolean}>(undefined);
+  const replyRestore = useRef<ReplyRestore>(undefined);
   const [draftChannelID, setDraftChannelID] = useState<string>();
   const [composeError, setComposeError] = useState<string>();
   // Counts send attempts without a recipient; each restarts the shake.
@@ -583,7 +585,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (isTeamupMail(message)) { setComposeError(teamupRefusal); return; }
     markDraft();
     const reply = replyRecipients(message, snapshot, all, channelAudience, activeRecipientIDs);
-    replyRestore.current = {recipients, aggregate: recipientsAggregate};
+    replyRestore.current = {recipients, aggregate: recipientsAggregate, channelID: selected?.id};
     // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
     const everyone = reply.length === 1 && reply[0] === "*";
     setRecipients(everyone ? channelAudience : reply);
@@ -619,7 +621,7 @@ export function App({controller, browserAccess}: AppProps) {
       rememberRecipients(browserStorage, request.channel_id, request.recipient_member_ids);
       const unchanged = draftVersion.current === submittedVersion;
       setPriority((current) => priorityAfterSend(current, true, unchanged, readLastPriority()));
-      if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
+      if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); replyRestore.current = undefined; setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
     } catch (error) {
       if (controller.current().messageSubmissions?.[request.channel_id]?.state !== "uncertain") submittedDraftVersions.current.delete(request.channel_id);
       if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
@@ -640,7 +642,7 @@ export function App({controller, browserAccess}: AppProps) {
       rememberRecipients(browserStorage, message.channel_id, message.recipient_member_ids);
       if (submittedVersion !== undefined && submittedVersion === draftEditVersion.current) {
         const next = defaultRecipients(selected?.id);
-        setPriority((current) => priorityAfterSend(current, true, true, readLastPriority())); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined);
+        setPriority((current) => priorityAfterSend(current, true, true, readLastPriority())); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); replyRestore.current = undefined;
         setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
       }
     } catch (error) { setComposeError(failureText(error)); }
@@ -830,7 +832,7 @@ export function App({controller, browserAccess}: AppProps) {
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
-          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { markDraft(); setReplyTo(undefined); const restore = replyRestore.current; replyRestore.current = undefined; if (restore) { setRecipients(restore.recipients); setRecipientsAggregate(restore.aggregate); } composerRef.current?.focus(); if (!hasDraftContent) setDraftChannelID(undefined); }} /></div>}
+          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { const outcome = cancelReply(replyRestore.current, selected?.id, hasDraftContent, defaultRecipients); replyRestore.current = undefined; markDraft(); setReplyTo(undefined); if (outcome.kind === "set") { setRecipients(outcome.addressing.ids); setRecipientsAggregate(outcome.addressing.aggregate); } composerRef.current?.focus(); if (outcome.kind === "set" ? outcome.clearDraftChannel : !hasDraftContent) setDraftChannelID(undefined); }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
           aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">To</legend>
@@ -1224,8 +1226,10 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
             element.style.height = `${manualHeight.current}px`;
             return;
           }
+          const scrolled = element.scrollTop;
           element.style.height = "auto";
           element.style.height = `${Math.min(element.scrollHeight + 2, Math.round(window.innerHeight * 0.4))}px`;
+          element.scrollTop = scrolled;
         };
         if (keepConversation) preserveLayout(resize); else resize();
       };
@@ -1256,6 +1260,10 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
         if (Math.abs(nextWidth - width) > .5) { width = nextWidth; measure(); }
       });
       observer?.observe(element);
+      // RC-2: every caret change leaves the caret's line in view.
+      const followCaret = () => { if (element.ownerDocument.activeElement === element && !dragging) keepCaretInView(element); };
+      element.ownerDocument.addEventListener("selectionchange", followCaret);
+      element.addEventListener("input", followCaret);
       element.addEventListener("pointerdown", start);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
@@ -1263,6 +1271,8 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       window.visualViewport?.addEventListener("resize", measureViewport);
       binding.current = {element, measure, dispose: () => {
         observer?.disconnect();
+        element.ownerDocument.removeEventListener("selectionchange", followCaret);
+        element.removeEventListener("input", followCaret);
         element.removeEventListener("pointerdown", start);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
@@ -1272,6 +1282,7 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       measure();
     } else if (changedText) {
       binding.current?.measure();
+      if (element && element.ownerDocument.activeElement === element) keepCaretInView(element);
     }
   });
 }
