@@ -1,0 +1,237 @@
+import {expect, type Page, type TestInfo} from "@playwright/test";
+
+// BOUNDS: the layout-bounds check (spec BOUNDS BD-1 to BD-5). Given a page in a state it measures every visible element and
+// returns what sticks out of its container, is clipped by it, overlaps a sibling or has its text cut off. A finding fails the case;
+// the findings are attached to the test result as `layout-bounds.json`. Tester-owned.
+//
+// Kinds:
+//   outside   an element reaches more than 1 px past a parent that draws a border, background or ring (and does not clip it).
+//   clipped   an element reaches more than 1 px past the padding box of the nearest ancestor that clips (overflow hidden/clip) on that axis,
+//             or past the viewport sideways. Only partial cuts count: an element wholly outside is off-canvas (a closed drawer), not clipped.
+//   overlap   two in-flow siblings whose border boxes intersect by more than 1 px in both axes.
+//   text-cut  an element with its own text, overflow hidden/clip and more content than room, without an ellipsis, a line clamp or middle truncation.
+//
+// A focus ring or outline drawn outside the border box counts as part of its element; an inset ring never trips anything (page.md FR-1).
+
+export type BoundsKind = "outside" | "clipped" | "overlap" | "text-cut";
+export interface BoundsRect {x: number; y: number; width: number; height: number}
+export interface BoundsFinding {
+  kind: BoundsKind;
+  /** A selector path for each element involved (two for an overlap). */
+  elements: string[];
+  /** The element's own text, shortened, for each element involved. */
+  texts: string[];
+  /** The border box of each element involved; for the container of an outside/clipped finding, its second rect. */
+  rects: BoundsRect[];
+  width: number;
+  theme: string;
+  caseName: string;
+  note: string;
+  /** True for an element that is itself an intended layer or dot (BD-5); a finding with one is a false alarm. */
+  layer: boolean[];
+}
+
+/** BD-5: intended layers. A new exception is added only with a one-line reason here and is reviewed like an oracle change. */
+export const layerExceptions: Array<{selector: string; reason: string}> = [
+  {selector: "dialog, [role=dialog], .ui-sheet, .member-sheet", reason: "dialogs and sheets are drawn over the page"},
+  {selector: ".ui-popup, [role=menu], .ui-popover, .usage-popover, .status-popover, .reaction-popover", reason: "menus and popovers are drawn over the page"},
+  {selector: ".search-dropdown", reason: "the search results drop over the page"},
+  {selector: "[role=tooltip], .tooltip-layer", reason: "tooltips are drawn over the page"},
+  {selector: ".toast, [role=status][data-toast]", reason: "toasts are drawn over the page"},
+  {selector: ".presence-dot, .member-presence, .declared-status-dot, .worker-conversation-status-dot, .ui-list-dot, .ui-badge-dot, .person-fact-dot", reason: "a presence or status dot sits on its avatar or label, a badge on its icon"},
+  {selector: "[data-layer]", reason: "marked as an intended layer in the page"}
+];
+/** Deliberate clips: the container cuts its content on purpose and offers the rest another way. One-line reason each; reviewed like an oracle change. */
+export const intentionalClips: Array<{selector: string; reason: string}> = [
+  {selector: "[data-folded=\"true\"]", reason: "a long message is folded to a fixed height and has Show more"}
+];
+/** Middle truncation (SP-6) and other deliberate cuts: the element is allowed to hold more text than room. */
+const truncationSelector = ".ui-truncated-text, .ui-truncated-head, .ui-truncated-tail, .ui-truncated";
+
+/** Measures `scope` (the whole page by default) in its current state. */
+export async function boundsFindings(page: Page, caseName: string, scope = "body"): Promise<BoundsFinding[]> {
+  const layers = layerExceptions.map((entry) => entry.selector).join(", ");
+  return page.evaluate(({root, layers, clips, truncation, caseName}) => {
+    const top = document.querySelector(root);
+    if (!top) return [];
+    const TOL = 1;
+    const styleOf = new Map<Element, CSSStyleDeclaration>();
+    const cs = (element: Element) => { let value = styleOf.get(element); if (!value) { value = getComputedStyle(element); styleOf.set(element, value); } return value; };
+    const rectOf = (element: Element) => { const box = element.getBoundingClientRect(); return {x: box.x, y: box.y, width: box.width, height: box.height}; };
+    const px = (value: string) => parseFloat(value) || 0;
+    const clippingValue = (value: string) => value === "hidden" || value === "clip";
+    const scrollingValue = (value: string) => value === "auto" || value === "scroll";
+    const isLayer = (element: Element) => element.matches(layers);
+    const describe = (element: Element) => {
+      const parts: string[] = [];
+      for (let node: Element | null = element; node && node !== document.documentElement && parts.length < 5; node = node.parentElement) {
+        const id = node.id && !/^[«:]|^_r_|^radix|^base-ui/.test(node.id) ? `#${node.id}` : "";
+        const classes = [...node.classList].slice(0, 2).map((name) => `.${name}`).join("");
+        const role = node.getAttribute("role") ? `[role=${node.getAttribute("role")}]` : "";
+        parts.unshift(`${node.tagName.toLowerCase()}${id}${classes}${role}`);
+        if (id) break;
+      }
+      return parts.join(" > ");
+    };
+    const snippet = (element: Element) => (element.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 50);
+
+    // BD-1: what counts as visible.
+    const skipTags = new Set(["SCRIPT", "STYLE", "META", "LINK", "TITLE", "HEAD", "NOSCRIPT", "TEMPLATE", "BR", "WBR", "COL", "COLGROUP", "OPTION", "OPTGROUP"]);
+    const visibleCache = new Map<Element, boolean>();
+    const visible = (element: Element): boolean => {
+      const known = visibleCache.get(element);
+      if (known !== undefined) return known;
+      let answer = true;
+      const style = cs(element);
+      const box = element.getBoundingClientRect();
+      if (skipTags.has(element.tagName) || style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0 || box.width === 0 || box.height === 0) answer = false;
+      else if (element.hasAttribute("hidden") || element.getAttribute("aria-hidden") === "true" || element.matches(".visually-hidden, .sr-only") || (element.tagName === "DIALOG" && !(element as HTMLDialogElement).open)) answer = false;
+      else if (element.parentElement?.tagName === "DETAILS" && !(element.parentElement as HTMLDetailsElement).open && element.tagName !== "SUMMARY") answer = false; // the content of a closed disclosure is not shown
+      else if (element.parentElement && element.parentElement !== document.documentElement) answer = visible(element.parentElement);
+      visibleCache.set(element, answer);
+      return answer;
+    };
+    // A scroll container scrolled it out of sight: it does not intersect that container's box on the axis the container scrolls.
+    const scrolledAway = (element: Element, box: DOMRect) => {
+      for (let ancestor = element.parentElement; ancestor && ancestor !== document.body; ancestor = ancestor.parentElement) {
+        const style = cs(ancestor);
+        const frame = ancestor.getBoundingClientRect();
+        if (scrollingValue(style.overflowY) && (box.bottom <= frame.top || box.top >= frame.bottom)) return true;
+        if (scrollingValue(style.overflowX) && (box.right <= frame.left || box.left >= frame.right)) return true;
+      }
+      return false;
+    };
+
+    // A ring or outline drawn outside the border box is part of the element (FR-1); an inset one is not.
+    const extent = (element: Element, box: DOMRect) => {
+      const style = cs(element);
+      let left = 0, top = 0, right = 0, bottom = 0;
+      if (style.outlineStyle !== "none" && px(style.outlineWidth) > 0) {
+        const reach = Math.max(0, px(style.outlineWidth) + px(style.outlineOffset));
+        left = top = right = bottom = reach;
+      }
+      if (style.boxShadow && style.boxShadow !== "none") {
+        for (const shadow of style.boxShadow.split(/,(?![^(]*\))/)) {
+          if (/\binset\b/.test(shadow)) continue;
+          const numbers = (shadow.replace(/rgba?\([^)]*\)|oklab\([^)]*\)|oklch\([^)]*\)|color\([^)]*\)|lab\([^)]*\)|lch\([^)]*\)|hsla?\([^)]*\)/g, "").match(/-?\d*\.?\d+px/g) ?? []).map(px);
+          const [x = 0, y = 0, blur = 0, spread = 0] = numbers;
+          if (blur !== 0) continue; // a soft shadow is not a ring
+          left = Math.max(left, spread - x); right = Math.max(right, spread + x); top = Math.max(top, spread - y); bottom = Math.max(bottom, spread + y);
+        }
+      }
+      return {left: box.left - left, top: box.top - top, right: box.right + right, bottom: box.bottom + bottom};
+    };
+
+    const all = [...top.querySelectorAll("*")].filter((element) => visible(element));
+    const findings: Array<{kind: string; el: Element[]; rects: Array<{x: number; y: number; width: number; height: number}>; note: string}> = [];
+
+    // The ancestor that clips this element: for an absolute element only those at or above its containing block; none for a fixed one.
+    const clipper = (element: Element) => {
+      const position = cs(element).position;
+      if (position === "fixed") return null;
+      let ancestor = element.parentElement;
+      if (position === "absolute") {
+        while (ancestor && ancestor !== document.body) {
+          const style = cs(ancestor);
+          if (style.position !== "static" || style.transform !== "none" || style.filter !== "none" || /paint|layout|strict|content/.test(style.contain)) break;
+          ancestor = ancestor.parentElement;
+        }
+      }
+      for (; ancestor && ancestor !== document.body && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
+        const style = cs(ancestor);
+        if (style.overflowX !== "visible" || style.overflowY !== "visible") return ancestor;
+      }
+      return null;
+    };
+
+    for (const element of all) {
+      if (isLayer(element)) continue; // BD-5: a layer is drawn over the page, so only what is inside it is measured
+      const box = element.getBoundingClientRect();
+      if (scrolledAway(element, box)) continue;
+      const style = cs(element);
+      const ring = extent(element, box);
+
+      // BD-2 clipped.
+      const holder = clipper(element);
+      if (holder && holder.matches(clips)) {
+        // an intended clip
+      } else if (holder) {
+        const hs = cs(holder), frame = holder.getBoundingClientRect();
+        const inner = {left: frame.left + px(hs.borderLeftWidth), right: frame.right - px(hs.borderRightWidth), top: frame.top + px(hs.borderTopWidth), bottom: frame.bottom - px(hs.borderBottomWidth)};
+        const across = ring.right > inner.left && ring.left < inner.right && ring.bottom > inner.top && ring.top < inner.bottom;
+        const ellipsized = hs.textOverflow === "ellipsis"; // BD-4: an ellipsis is the intended cut sideways
+        const xCut = clippingValue(hs.overflowX) && !ellipsized && (ring.right > inner.right + TOL || ring.left < inner.left - TOL);
+        const yCut = clippingValue(hs.overflowY) && (ring.bottom > inner.bottom + TOL || ring.top < inner.top - TOL);
+        if (across && (xCut || yCut)) {
+          findings.push({kind: "clipped", el: [element, holder], rects: [rectOf(element), rectOf(holder)], note: `${xCut ? `${Math.round(Math.max(ring.right - inner.right, inner.left - ring.left))}px sideways` : `${Math.round(Math.max(ring.bottom - inner.bottom, inner.top - ring.top))}px vertically`} past ${describe(holder)}`});
+        }
+      } else if (style.position !== "fixed" && box.left < window.innerWidth && box.right > 0 && (ring.right > window.innerWidth + TOL || ring.left < -TOL)) {
+        findings.push({kind: "clipped", el: [element, document.documentElement], rects: [rectOf(element), {x: 0, y: 0, width: window.innerWidth, height: window.innerHeight}], note: `${Math.round(Math.max(ring.right - window.innerWidth, -ring.left))}px past the viewport`});
+      }
+
+      // BD-2 outside: past a parent that draws something and does not clip it.
+      const parent = element.parentElement;
+      if (parent && parent !== document.body && parent !== top && !["absolute", "fixed"].includes(style.position) && style.display !== "contents") {
+        const ps = cs(parent);
+        const draws = ["Top", "Right", "Bottom", "Left"].some((side) => px(ps.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && ps.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none")
+          || !/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(ps.backgroundColor) || ps.backgroundImage !== "none" || (ps.boxShadow !== "none" && !/inset/.test(ps.boxShadow)) || ps.outlineStyle !== "none";
+        if (draws && ps.display !== "contents" && ps.display !== "inline") {
+          const frame = parent.getBoundingClientRect();
+          const xOut = !clippingValue(ps.overflowX) && !scrollingValue(ps.overflowX) && (ring.right > frame.right + TOL || ring.left < frame.left - TOL);
+          const yOut = !clippingValue(ps.overflowY) && !scrollingValue(ps.overflowY) && (ring.bottom > frame.bottom + TOL || ring.top < frame.top - TOL);
+          if (xOut || yOut) findings.push({kind: "outside", el: [element, parent], rects: [rectOf(element), rectOf(parent)], note: `${xOut ? `${Math.round(Math.max(ring.right - frame.right, frame.left - ring.left))}px sideways` : `${Math.round(Math.max(ring.bottom - frame.bottom, frame.top - ring.top))}px vertically`} past ${describe(parent)}`});
+        }
+      }
+
+      // BD-4 text cut.
+      const hasText = [...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "");
+      if (hasText && style.display !== "inline" && !element.closest(truncation)) {
+        const xCut = clippingValue(style.overflowX) && element.scrollWidth > element.clientWidth + TOL;
+        const yCut = clippingValue(style.overflowY) && element.scrollHeight > element.clientHeight + TOL;
+        const clamp = (style as CSSStyleDeclaration & {webkitLineClamp?: string}).webkitLineClamp;
+        const lineClamp = Boolean(clamp && clamp !== "none") || (style.getPropertyValue("line-clamp") || "none") !== "none";
+        const ellipsis = style.textOverflow === "ellipsis";
+        // An ellipsis answers text cut sideways, a clamp text cut by lines.
+        if ((xCut && !ellipsis) || (yCut && !lineClamp)) {
+          findings.push({kind: "text-cut", el: [element], rects: [rectOf(element)], note: `content ${xCut ? `${element.scrollWidth}px wide in ${element.clientWidth}px` : `${element.scrollHeight}px high in ${element.clientHeight}px`}`});
+        }
+      }
+    }
+
+    // BD-3 overlap among in-flow siblings.
+    const parents = new Set<Element>();
+    for (const element of all) if (element.parentElement) parents.add(element.parentElement);
+    for (const parent of parents) {
+      const kids = [...parent.children].filter((child) => {
+        if (!visible(child) || isLayer(child)) return false;
+        const style = cs(child);
+        return ["static", "relative"].includes(style.position) && style.float === "none" && !["inline", "contents"].includes(style.display) && style.transform === "none" && !scrolledAway(child, child.getBoundingClientRect());
+      });
+      for (let first = 0; first < kids.length; first++) {
+        const a = kids[first].getBoundingClientRect();
+        for (let second = first + 1; second < kids.length; second++) {
+          const b = kids[second].getBoundingClientRect();
+          const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left), high = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (wide > TOL && high > TOL) findings.push({kind: "overlap", el: [kids[first], kids[second]], rects: [rectOf(kids[first]), rectOf(kids[second])], note: `overlap ${Math.round(wide)} x ${Math.round(high)}px`});
+        }
+      }
+    }
+
+    // One finding per fault: when an element's ancestor has a finding of the same kind, the ancestor's is the cause.
+    const outer = findings.filter((finding) => !findings.some((other) => other !== finding && other.kind === finding.kind && finding.kind !== "overlap" && other.el[0] !== finding.el[0] && other.el[0].contains(finding.el[0])));
+    const theme = document.documentElement.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    return outer.map((finding) => ({
+      kind: finding.kind as "outside", elements: finding.el.map(describe), texts: finding.el.map(snippet), rects: finding.rects,
+      width: window.innerWidth, theme, caseName, note: finding.note, layer: finding.el.map(isLayer)
+    }));
+  }, {root: scope, layers, clips: intentionalClips.map((entry) => entry.selector).join(", "), truncation: truncationSelector, caseName});
+}
+
+const line = (finding: BoundsFinding) => `${finding.kind} at ${finding.width}px ${finding.theme} in "${finding.caseName}": ${finding.elements.join("  |  ")} (${finding.note})`;
+
+/** Runs the check, attaches the findings as JSON and fails when there is any. */
+export async function expectLayoutBounds(page: Page, info: TestInfo, caseName = info.title, scope = "body"): Promise<void> {
+  const findings = await boundsFindings(page, caseName, scope);
+  if (findings.length > 0) await info.attach(`layout-bounds-${findings[0].width}-${findings[0].theme}.json`, {body: JSON.stringify(findings, null, 2), contentType: "application/json"});
+  expect(findings.map(line), "layout bounds").toEqual([]);
+}
