@@ -143,7 +143,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
       </div>{details}</div>
       <FileDownload url={url} name={item.file_name} />
       {actions}
-      {owner && <IconButton icon="trash" className="destructive-action" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
+      {owner && <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
       {imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}
       {confirm && <Dialog open actions="footer" title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" confirmVariant="destructive" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
@@ -170,7 +170,7 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
       meta={<span className="attachment-details"><span>{sender} · # {channel}</span><Time value={item.created_at}/></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{error}</span> : undefined}
       trailing={<><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>showOpen.run(()=>showMessage(item))}/>
-        <IconButton icon="trash" className="destructive-action" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
+        <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
     {image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}
     {confirm&&<Dialog actions="footer" title={`Remove ${item.file_name}?`} context="The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled." confirmLabel="Remove permanently" confirmVariant="destructive" onClose={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);setBusy(true);setError(undefined);void controller.removeAttachment(item.id).then(removed).catch(cause=>setError(attachmentFailure(cause))).finally(()=>setBusy(false));}}/>}
   </>;
