@@ -707,11 +707,10 @@ button:not(.ui-button) { font: inherit; }
 .profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--card); }
 .profile-label { min-width: 0; overflow: hidden; }
 .profile-label small { display: block; color: var(--muted-foreground); }
-.status-popover { width: max-content; max-width: min(calc(100vw - 2rem), var(--available-width)); }
+.status-popover { width: max-content; max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); }
 .status-popover button { display: flex; align-items: center; gap: var(--space-2_5); width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
 .status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1_5); padding: var(--space-1_5); border-top: 1px solid var(--border); font-size: var(--text-sm); }
-@media (min-width: 1024px) { .status-popover label { flex-wrap: nowrap; white-space: nowrap; } }
 .status-popover select { max-width: 100%; }
 .status-error { position: absolute; bottom: 100%; left: .5rem; right: .5rem; padding: var(--space-1_5); background: var(--card); color: var(--destructive); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--text-sm); display: flex; align-items: center; gap: var(--space-1); }
 .status-error > span { flex: 1; min-width: 0; }
@@ -938,7 +937,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 /* Search files occupy their own single, ellipsized line above the footer. */
 .banner-search .search-result .ui-list-body { display: block; }
 .search-files { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.search-files > svg { width: 16px; height: 16px; vertical-align: middle; margin-right: var(--space-1); }
+.search-files > svg { display: inline-block; width: 16px; height: 16px; vertical-align: middle; margin-right: var(--space-1); }
 
 .plugin-source { margin-top: var(--space-3); }
 .plugin-source-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -973,7 +972,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 /* SP-2: a text action under a message starts on the body's x: an empty picture stack leaves no gap before the label (L). */
 .receipt-trigger .avatar-stack:empty { display: none; }
 /* The viewer's toolbar is a dark surface in both themes: its outline buttons take the viewer's own colours (M). */
-.image-viewer-toolbar { --background: transparent; --border: var(--viewer-border); --input: var(--viewer-border); --foreground: var(--viewer-foreground); --accent: var(--viewer-border); }
+.image-viewer-toolbar { --background: transparent; --border: var(--viewer-border); --input: var(--viewer-border); --foreground: var(--viewer-foreground); --accent: var(--viewer-hover); }
 /* A narrow message column keeps the sender's whole name: the actions sit over the header's right end only while the row is hovered or focused (K). */
 @media (min-width: 40.0625rem) and (max-width: 70rem) {
   .message-row header { position: relative; grid-template-columns: minmax(0, 1fr); }

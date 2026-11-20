@@ -40,7 +40,7 @@
   /* Overlays and surfaces that are neither theme's card. */
   --scrim: oklch(0.1 0.02 170 / 50%); --scrim-light: oklch(0 0 0 / 20%); --scrim-strong: oklch(0 0 0 / 80%);
   --tooltip: oklch(0.22 0.01 170); --tooltip-foreground: oklch(0.97 0.005 170);
-  --viewer-surface: oklch(0.2 0 0 / 80%); --viewer-bar: oklch(0.18 0 0); --viewer-foreground: #fff; --viewer-border: oklch(0.7 0 0);
+  --viewer-surface: oklch(0.2 0 0 / 80%); --viewer-bar: oklch(0.18 0 0); --viewer-foreground: #fff; --viewer-border: oklch(0.7 0 0); --viewer-hover: oklch(0.32 0 0);
   --on-deep-hover: oklch(1 0 0 / 12%);
   --ring-width: 2px;
 

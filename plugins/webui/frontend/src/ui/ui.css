@@ -19,7 +19,7 @@
   --section-gap: var(--space-5);
   --attachment-width: 12rem;
 }
-:where(.ui-dialog > header, .ui-tabs, .settings-tabs) {
+:where(.ui-dialog > .ui-dialog-header, .ui-tabs, .settings-tabs) {
   --control-height: 1.75rem;
   --control-padding: var(--space-2);
   --text-control: var(--text-sm);
@@ -49,9 +49,9 @@
   vertical-align: baseline;
   font: inherit;
 }
-.ui-dialog > header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
-.ui-dialog > header > .ui-dialog-heading { flex: 1 1 0; min-width: 0; }
-.ui-dialog > header > .ui-dialog-header-footer { flex: 0 0 100%; min-width: 0; }
+.ui-dialog > .ui-dialog-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.ui-dialog > .ui-dialog-header > .ui-dialog-heading { flex: 1 1 0; min-width: 0; }
+.ui-dialog > .ui-dialog-header > .ui-dialog-header-footer { flex: 0 0 100%; min-width: 0; }
 .ui-dialog.details-panel { inset: 0 0 0 auto; width: min(48rem,96vw); max-width: 96vw; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border-width: 0 0 0 1px; }
 
 .ui-menu-item span{min-width:0;overflow-wrap:anywhere}.ui-menu-item{display:flex;align-items:center;gap:var(--space-1_5)}.ui-menu-item .icon{width:1rem;height:1rem;flex:none}
@@ -85,6 +85,10 @@
 :root[data-input="keyboard"] .ui-list-row:has(.ui-list-primary:focus-visible){outline:var(--ring-width) solid var(--ring);outline-offset:calc(var(--ring-width) * -1)}
 .ui-list-primary{height:auto;color:inherit;text-decoration:none;font:inherit;font-weight:inherit;min-height:24px;min-width:24px}
 .ui-list-primary::after{content:"";position:absolute;inset:0}
+/* A pressed button is translated, which makes it the containing block of the stretched ::after: the click on the row body would end outside it. */
+.ui-list-primary.ui-button:active{translate:none !important}
+/* Controls inside the row's body or title line sit above the stretched area, like the trailing actions. */
+.ui-list-row :is(.ui-list-body, .ui-list-title-line, .ui-list-footer) :is(button, a, input, select, [role="button"]):not(.ui-list-primary){position:relative;z-index:var(--z-base)}
 .ui-list-primary:focus-visible{outline:none}
 .ui-list-primary.ui-button{min-height:0;line-height:var(--leading-sm);padding:0;border:0;background:transparent;justify-content:flex-start;text-align:left;color:inherit;height:auto}
 
@@ -121,6 +125,8 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 /* Gallery layout helpers */
 .ui-stack{display:grid;gap:var(--space-3);max-width:32rem}.ui-list{list-style:none;margin:0;padding:0;max-width:40rem}.ui-narrow{max-width:16rem}
 .ui-gallery-avatar{display:inline-flex;align-items:center;justify-content:center;width:2.25rem;height:2.25rem;border-radius:var(--radius-xl);background:var(--primary-soft);color:var(--primary-ink);font-size:var(--text-sm);font-weight:600}
+/* The title line is a flex row (the item part's own display is dropped when its line clamp is removed), so the title shrinks and a long one never widens the row. */
+.ui-list-title-line { display: flex; }
 .ui-list-title { flex: 0 1 auto; max-width: 100%; overflow: hidden; }
 .ui-list-title-line > .ui-truncated { vertical-align: baseline; }
 .ui-list-primary { max-width: 100%; overflow: hidden; white-space: nowrap; }

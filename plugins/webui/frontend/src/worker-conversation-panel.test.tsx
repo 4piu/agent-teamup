@@ -162,7 +162,7 @@ it("CP-9 to CP-11 header owns tabs, rounds own their times and status has a deco
  const {controller}=controllerWith([host],page);await controller.workers.refreshHosts();
  const {render}=await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>,controller);
  const panel=document.querySelector('.worker-conversation-panel')!;
- expect.soft(panel.querySelector('header [role="tablist"]')).not.toBeNull();
+ expect.soft(panel.querySelector('.ui-dialog-header [role="tablist"]')).not.toBeNull();
  const turns=panel.querySelectorAll('.worker-conversation-turn');
  expect.soft(turns[0].querySelector('.worker-conversation-divider')).toBeNull();
  expect.soft(turns[1].querySelector('.worker-conversation-divider time')?.getAttribute('datetime')).toBe('2026-11-18T10:00:00.000Z');

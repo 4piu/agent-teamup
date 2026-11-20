@@ -42,7 +42,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
     <BaseMenu.Trigger ref={setTriggerElement} render={trigger} />
     {/* Keep the press point inside the menu gutter even when collision makes it open above. */}
     <BaseMenu.Portal keepMounted><BaseMenu.Positioner positionMethod="fixed" className="ui-positioner z-toast" align={point ? "start" : undefined} sideOffset={point ? -2 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
-      <BaseMenu.Popup ref={popup} finalFocus={finalFocus ? () => closeReason.current === "escape-key" ? finalFocus() : false : undefined} className={cn("ui-popup ui-menu max-w-(--available-width) min-w-48", menuPopupClass, className)}>
+      <BaseMenu.Popup ref={popup} tabIndex={0} finalFocus={finalFocus ? () => closeReason.current === "escape-key" ? finalFocus() : false : undefined} className={cn("ui-popup ui-menu max-w-(--available-width) min-w-48", menuPopupClass, className)}>
         {note && <div className="ui-menu-note m-0 px-2 py-1.5 text-sm wrap-anywhere text-muted-foreground" role="status">{note}</div>}
         {items.map((item) => <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<BaseMenu.Item className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
           aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {

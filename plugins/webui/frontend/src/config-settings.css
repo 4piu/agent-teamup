@@ -1,7 +1,7 @@
 .config-settings { min-width: 0; }
 .ui-dialog.settings-panel { display: flex; flex-direction: column; overflow: hidden; }
 .ui-dialog.settings-panel:not([open]) { display: none; }
-.settings-panel > header, .settings-panel > .settings-tabs-wrap { flex: none; }
+.settings-panel > .ui-dialog-header, .settings-panel > .settings-tabs-wrap { flex: none; }
 .settings-panel > .settings-body { flex: 1; min-height: 0; overflow: auto; }
 .config-toolbar { min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-left: auto; flex: 1; }
 .config-toolbar > button { flex: none; }

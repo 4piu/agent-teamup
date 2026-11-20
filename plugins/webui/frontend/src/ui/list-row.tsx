@@ -49,7 +49,7 @@ export function ListRow({media, title, filenameTitle, href, onActivate, meta, bo
   return <Item render={<li />} size="sm" className={`ui-list-row relative min-w-0 flex-nowrap items-start gap-3 rounded-lg px-3 py-3 hover:bg-accent data-current:bg-accent has-[.ui-list-primary:focus-visible]:bg-accent${className ? ` ${className}` : ""}`} data-unread={unread || undefined} data-current={current || undefined} {...dataAttributes}>
     {media && <ItemMedia className="ui-list-media">{media}</ItemMedia>}
     <ItemContent className="ui-list-main min-w-0 gap-0.5">
-      <ItemTitle className="ui-list-title-line min-w-0 w-full items-baseline gap-1 line-clamp-none"><span className={`ui-list-title min-w-0 ${unread ? "font-bold" : "font-semibold"}`}>{primary}</span>{meta}</ItemTitle>
+      <ItemTitle className="ui-list-title-line min-w-0 w-full items-baseline line-clamp-none"><span className={`ui-list-title min-w-0 ${unread ? "font-bold" : "font-semibold"}`}>{primary}</span>{meta}</ItemTitle>
       {body !== undefined && <ItemDescription className="ui-list-body text-foreground wrap-anywhere">{body}</ItemDescription>}
       {footer !== undefined && <p className="ui-list-footer truncate text-xs text-muted-foreground">{footer}</p>}
     </ItemContent>

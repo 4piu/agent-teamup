@@ -24,9 +24,9 @@
 @utility z-modal { z-index: var(--z-modal); }
 @utility z-toast { z-index: var(--z-toast); }
 @utility z-tooltip { z-index: var(--z-tooltip); }
-@utility duration-fast { transition-duration: var(--duration-fast); animation-duration: var(--duration-fast); }
-@utility duration-normal { transition-duration: var(--duration-normal); animation-duration: var(--duration-normal); }
-@utility duration-slow { transition-duration: var(--duration-slow); animation-duration: var(--duration-slow); }
+@utility duration-fast { --tw-duration: var(--duration-fast); --tw-animation-duration: var(--duration-fast); transition-duration: var(--duration-fast); animation-duration: var(--duration-fast); }
+@utility duration-normal { --tw-duration: var(--duration-normal); --tw-animation-duration: var(--duration-normal); transition-duration: var(--duration-normal); animation-duration: var(--duration-normal); }
+@utility duration-slow { --tw-duration: var(--duration-slow); --tw-animation-duration: var(--duration-slow); transition-duration: var(--duration-slow); animation-duration: var(--duration-slow); }
 
 @custom-variant dark {
   &:where([data-theme="dark"], [data-theme="dark"] *) { @slot; }
@@ -142,7 +142,8 @@
   .choice-mark:checked::before { content: ""; width: .5rem; height: .25rem; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
   .choice-mark[type="radio"]:checked::before { width: .375rem; height: .375rem; border: 0; border-radius: 50%; background: currentColor; transform: none; }
   .choice-mark:disabled, .switch-input:disabled + .switch-track { opacity: .5; cursor: not-allowed; }
-  .switch-input { position: absolute; opacity: 0; }
+  .ui-switch { position: relative; }
+  .switch-input { position: absolute; inset-block: 0; inset-inline-start: 0; width: 2rem; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
   .switch-track { position: relative; flex: none; width: 2rem; height: var(--leading-sm); border-radius: 999px; background: var(--muted-foreground); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease); }
   .switch-track::after { content: ""; position: absolute; top: 50%; left: var(--space-0_5); width: 1rem; height: 1rem; border-radius: 50%; background: var(--background); transform: translateY(-50%); transition: transform var(--duration-fast) var(--ease); }
   .switch-input:checked + .switch-track { background: var(--primary); }

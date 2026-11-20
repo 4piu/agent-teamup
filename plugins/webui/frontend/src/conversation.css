@@ -4,8 +4,8 @@
 .ui-dialog.conversation-panel:not([open]) { display: none; }
 .ui-dialog.conversation-panel::backdrop { background: var(--scrim); }
 @media (max-width: 40rem) { .ui-dialog.conversation-panel { width: 100vw; border-left: 0; } }
-.ui-dialog.conversation-panel > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); margin-bottom: 0; background: var(--card); }
-.ui-dialog.conversation-panel > header h2 { margin: 0; font-size: var(--text-base); overflow-wrap: anywhere; }
+.ui-dialog.conversation-panel > .ui-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); margin-bottom: 0; background: var(--card); }
+.ui-dialog.conversation-panel > .ui-dialog-header h2 { margin: 0; font-size: var(--text-base); overflow-wrap: anywhere; }
 .conversation-note { margin: var(--space-2) var(--space-4) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--muted-foreground); background: var(--card); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .conversation-note[data-kind="warn"] { border-color: var(--notice-warning-border); background: var(--notice-warning-bg); color: var(--notice-warning-ink); }
 .conversation-note[data-kind="history"] { border-style: dashed; }

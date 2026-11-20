@@ -15,7 +15,7 @@ it("IBF M-020 / P-8 opens on header Close when Reload precedes it", async () => 
       <input aria-label="A setting" />
     </Dialog>));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
-    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] header button[aria-label="Close"]'));
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] .ui-dialog-header button[aria-label="Close"]'));
   } finally {
     await act(async () => root.unmount());
     host.remove();
