@@ -45,13 +45,19 @@ export const layerExceptions: Array<{selector: string; reason: string}> = [
 export const intentionalClips: Array<{selector: string; reason: string}> = [
   {selector: "[data-folded=\"true\"]", reason: "a long message is folded to a fixed height and has Show more"}
 ];
+/** BD-2a: deliberate sideways scrollers. A container wider inside than outside is a finding unless it is one of these; one-line reason each, reviewed like an oracle change. */
+export const sidewaysScrollers: Array<{selector: string; reason: string}> = [
+  {selector: "pre, code, .table-scroll, .code-snippet", reason: "a code block or table scrolls sideways on purpose"},
+  {selector: "[role=tablist]", reason: "a tab strip scrolls sideways on purpose"},
+  {selector: "[data-scroll]", reason: "marked as a deliberate sideways scroller in the page"}
+];
 /** Middle truncation (SP-6) and other deliberate cuts: the element is allowed to hold more text than room. */
 const truncationSelector = ".ui-truncated-text, .ui-truncated-head, .ui-truncated-tail, .ui-truncated";
 
 /** Measures `scope` (the whole page by default) in its current state. */
 export async function boundsFindings(page: Page, caseName: string, scope = "body"): Promise<BoundsFinding[]> {
   const layers = layerExceptions.map((entry) => entry.selector).join(", ");
-  return page.evaluate(({root, layers, clips, truncation, caseName}) => {
+  return page.evaluate(({root, layers, clips, scrollers, truncation, caseName}) => {
     const top = document.querySelector(root);
     if (!top) return [];
     const TOL = 1;
@@ -198,6 +204,31 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       }
     }
 
+    // BD-2a: a container whose content is wider than it (scroll width past client width by more than 1 px), whatever its overflow
+    // except where it clips (that is `clipped`, or an intended ellipsis), is `outside` and names the widest child causing it.
+    // Vertical scrolling is never a finding.
+    const containers = [...all];
+    if (root === "body") containers.unshift(document.documentElement, document.body);
+    for (const container of containers) {
+      const style = cs(container);
+      if (["INPUT", "TEXTAREA", "SELECT", "IMG", "SVG", "CANVAS", "VIDEO"].includes(container.tagName.toUpperCase()) || style.display === "inline" || style.display === "contents") continue;
+      if (clippingValue(style.overflowX) && container !== document.documentElement && container !== document.body) continue;
+      if (container.matches(scrollers) || container.closest(scrollers) || container.matches(clips) || container.closest(truncation)) continue;
+      if (container.clientWidth === 0 || container.scrollWidth <= container.clientWidth + TOL) continue;
+      const frame = container.getBoundingClientRect();
+      const edge = frame.left + px(style.borderLeftWidth) + container.clientWidth;
+      let culprit: Element | null = null, reach = edge + TOL;
+      for (const child of container.children) {
+        if (!visible(child) || isLayer(child)) continue;
+        const childStyle = cs(child);
+        if (["absolute", "fixed"].includes(childStyle.position) || child.matches(scrollers)) continue;
+        const right = child.getBoundingClientRect().right;
+        if (right > reach) { culprit = child; reach = right; }
+      }
+      if (!culprit) continue;
+      findings.push({kind: "outside", el: [culprit, container], rects: [rectOf(culprit), rectOf(container)], note: `${Math.round(reach - edge)}px sideways past ${describe(container)}, which scrolls sideways`});
+    }
+
     // BD-3 overlap among in-flow siblings.
     const parents = new Set<Element>();
     for (const element of all) if (element.parentElement) parents.add(element.parentElement);
@@ -217,6 +248,8 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       }
     }
 
+    // The same pair reported by two rules is one finding.
+    for (let i = findings.length - 1; i >= 0; i--) if (findings.findIndex((other) => other.kind === findings[i].kind && other.el.length === findings[i].el.length && other.el.every((node, n) => node === findings[i].el[n])) < i) findings.splice(i, 1);
     // One finding per fault: when an element's ancestor has a finding of the same kind, the ancestor's is the cause.
     const outer = findings.filter((finding) => !findings.some((other) => other !== finding && other.kind === finding.kind && finding.kind !== "overlap" && other.el[0] !== finding.el[0] && other.el[0].contains(finding.el[0])));
     const theme = document.documentElement.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
@@ -224,7 +257,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       kind: finding.kind as "outside", elements: finding.el.map(describe), texts: finding.el.map(snippet), rects: finding.rects,
       width: window.innerWidth, theme, caseName, note: finding.note, layer: finding.el.map(isLayer)
     }));
-  }, {root: scope, layers, clips: intentionalClips.map((entry) => entry.selector).join(", "), truncation: truncationSelector, caseName});
+  }, {root: scope, layers, clips: intentionalClips.map((entry) => entry.selector).join(", "), scrollers: sidewaysScrollers.map((entry) => entry.selector).join(", "), truncation: truncationSelector, caseName});
 }
 
 const line = (finding: BoundsFinding) => `${finding.kind} at ${finding.width}px ${finding.theme} in "${finding.caseName}": ${finding.elements.join("  |  ")} (${finding.note})`;

@@ -112,3 +112,17 @@ test("A-3: on the real page no layer or dot is itself reported", async ({page}, 
   await expect(page.getByRole("dialog").last()).toBeVisible();
   expect(await layerFindings("A-3 dialog")).toEqual([]);
 });
+
+test("A-1 / BD-2a: an input wider than an auto-scrolling dialog body is one outside finding; deliberate scrollers are not", async ({page}) => {
+  await page.setContent(`
+    <style> body { margin: 0; font: 14px sans-serif; } .body { width: 300px; height: 80px; overflow: auto; box-sizing: border-box; padding: 10px; }
+      .field { display: block; width: 100%; box-sizing: border-box; } pre { width: 200px; overflow: auto; margin: 10px; } </style>
+    <div class="body" id="body"><input class="field" id="wide" value="name"></div>
+    <pre id="code">a very long line of code that goes well past the width of the block it is in, on purpose</pre>`);
+  expect(await boundsFindings(page, "BD-2a clean")).toEqual([]);
+  await page.evaluate(`document.querySelector("#wide").style.width = "calc(100% + 20px)"`);
+  const findings = await boundsFindings(page, "BD-2a planted");
+  expect(findings.map((finding) => [finding.kind, finding.elements[0], finding.elements[1]])).toEqual([["outside", expect.stringContaining("input#wide"), expect.stringContaining("div#body")]]);
+  await page.evaluate(`document.querySelector("#body").dataset.scroll = ""`);
+  expect(await boundsFindings(page, "BD-2a marked")).toEqual([]);
+});
