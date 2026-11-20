@@ -290,7 +290,7 @@ function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: Plu
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
-  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><span>{plugin.plugin_id} · <Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></span></summary>
+  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><span>{plugin.plugin_id} <Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></span></summary>
     <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{runningVersionText(plugin)}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{runtimeRowText(plugin)}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>

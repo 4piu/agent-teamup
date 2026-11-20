@@ -30,7 +30,7 @@ function DialogOverlay({
       forceRender
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-modal bg-scrim duration-fast data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none",
+        "fixed inset-0 isolate bg-scrim",
         className
       )}
       {...props}
@@ -53,12 +53,13 @@ function DialogContent({
 }) {
   return (
     <DialogPortal keepMounted>
-      <DialogOverlay />
+      <DialogOverlay className={panel ? "z-overlay" : "z-modal"} />
       <DialogPrimitive.Popup
         render={<dialog />}
         data-slot="dialog-content"
         className={cn(
-          "ui-dialog z-modal text-sm outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none",
+          "ui-dialog text-sm outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none",
+          panel ? "z-overlay" : "z-modal",
           !panel && "rounded-lg border border-border bg-card p-(--frame-padding) text-card-foreground shadow-lg",
           className
         )}

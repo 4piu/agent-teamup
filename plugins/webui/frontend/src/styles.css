@@ -980,3 +980,33 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .settings-tab-cue { font-size: var(--text-2xl); }
 /* A list row's title line: the meta after the name keeps a gap (the clamp reset makes the line a block, so its flex gap does not apply) (K). */
 .ui-list-title-line > :not(:first-child) { margin-inline-start: var(--space-1); }
+
+/* DS-5: a panel title is 18 px (the Members panel). */
+#roster-panel .region-heading h2 { font-size: var(--text-lg); line-height: var(--leading-lg); }
+/* E: the selected emoji category has the tabs indicator and a fill, not only its colour. */
+.emoji-categories button { position: relative; }
+.emoji-categories button[aria-current="true"] { background: var(--primary-soft); }
+.emoji-categories button[aria-current="true"]::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: var(--space-0_5); background: var(--primary); }
+.list-page-header .segmented { margin-block: var(--space-2); }
+/* G: a menu whose list scrolls shows a fade at the edge that has more (scroll shadows: the local layers cover the shadow when the list is at that end). */
+.ui-menu {
+  background:
+    linear-gradient(var(--popover) 30%, transparent) center top / 100% var(--space-6) no-repeat local,
+    linear-gradient(transparent, var(--popover) 70%) center bottom / 100% var(--space-6) no-repeat local,
+    linear-gradient(to bottom, var(--border), transparent) center top / 100% var(--space-2) no-repeat scroll,
+    linear-gradient(to top, var(--border), transparent) center bottom / 100% var(--space-2) no-repeat scroll,
+    var(--popover);
+}
+/* K: the file's name and size keep a gap before the download icon. */
+.attachment-file { margin-inline-end: var(--space-2); }
+/* M: the second line of an action in the Commands list is muted. */
+.worker-history li > p:nth-of-type(2) { color: var(--muted-foreground); }
+/* K: Add agent's scrolling content shows a fade at the edge that has more, above the pinned footer. */
+.add-agent-content {
+  background:
+    linear-gradient(var(--card) 30%, transparent) center top / 100% var(--space-6) no-repeat local,
+    linear-gradient(transparent, var(--card) 70%) center bottom / 100% var(--space-6) no-repeat local,
+    linear-gradient(to bottom, var(--border), transparent) center top / 100% var(--space-2) no-repeat scroll,
+    linear-gradient(to top, var(--border), transparent) center bottom / 100% var(--space-2) no-repeat scroll;
+}
+.plugin-source h4 { font-size: var(--text-base); line-height: var(--leading-base); }

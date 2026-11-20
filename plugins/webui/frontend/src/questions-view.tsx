@@ -175,9 +175,9 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
   return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
     <header className="list-page-header"><p>Question batches waiting for you and the ones you answered.</p><div className="segmented" role="group" aria-label="Show">
-      <Button variant={tab === "open" ? "secondary" : "outline"} type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
+      <Button variant={tab === "open" ? "default" : "outline"} type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
-      <Button variant={tab === "answered" ? "secondary" : "outline"} type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
+      <Button variant={tab === "answered" ? "default" : "outline"} type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
     </div></header>
     {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}
     {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? "No questions waiting for you." : "No answered questions yet."}</p>}
