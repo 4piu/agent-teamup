@@ -132,3 +132,16 @@ test("A-1 / BD-2a: an input wider than an auto-scrolling dialog body is one outs
   await page.evaluate(`document.querySelector("#body").dataset.scroll = ""`);
   expect(await boundsFindings(page, "BD-2a marked")).toEqual([]);
 });
+
+test("BD-5a (page.md SP-2): an interactive value may bleed by its own padding, no more", async ({page}) => {
+  await page.setContent(`
+    <style> body { margin: 0; font: 14px sans-serif; } .col { width: 200px; border: 1px solid #888; margin: 20px; padding: 0; }
+      .value { display: block; padding: 4px; margin: 0 -4px; background: #ddd; border: 0; font: inherit; text-align: left; } </style>
+    <div class="col" id="col"><button class="value" id="value">Seen by 3</button></div>`);
+  expect(await boundsFindings(page, "SP-2 within padding")).toEqual([]);
+  await page.evaluate(`document.querySelector("#value").style.margin = "0 -9px"`);
+  const findings = await boundsFindings(page, "SP-2 beyond padding");
+  expect(findings.map((finding) => [finding.kind, finding.elements[0]])).toEqual([["outside", expect.stringContaining("button#value")]]);
+  await page.evaluate(`document.querySelector("#value").style.margin = "0 -4px"; document.querySelector("#value").style.padding = "4px"; document.querySelector("#value").style.display = "block"; document.querySelector("#value").setAttribute("role", ""); document.querySelector("#value").outerHTML = '<div id="value" style="padding:4px;margin:0 -4px;background:#ddd">Not interactive</div>'`);
+  expect((await boundsFindings(page, "SP-2 not interactive")).map((finding) => finding.kind)).toEqual(["outside"]);
+});

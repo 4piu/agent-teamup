@@ -51,13 +51,15 @@ export const sidewaysScrollers: Array<{selector: string; reason: string}> = [
   {selector: "[role=tablist]", reason: "a tab strip scrolls sideways on purpose"},
   {selector: "[data-scroll]", reason: "marked as a deliberate sideways scroller in the page"}
 ];
+/** BD-5a: an interactive value's hover, focus or open background grows outward by its own padding (cancelled by an equal negative margin) so its text stays on the column's edge (page.md SP-2). Not a finding while the overshoot on each side is no more than the element's own padding on that side. */
+export const interactiveBleed = "button, a[href], summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [tabindex]";
 /** Middle truncation (SP-6) and other deliberate cuts: the element is allowed to hold more text than room. */
 const truncationSelector = ".ui-truncated-text, .ui-truncated-head, .ui-truncated-tail, .ui-truncated";
 
 /** Measures `scope` (the whole page by default) in its current state. */
 export async function boundsFindings(page: Page, caseName: string, scope = "body"): Promise<BoundsFinding[]> {
   const layers = layerExceptions.map((entry) => entry.selector).join(", ");
-  return page.evaluate(({root, layers, clips, scrollers, truncation, caseName}) => {
+  return page.evaluate(({root, layers, clips, bleed, scrollers, truncation, caseName}) => {
     const top = document.querySelector(root);
     if (!top) return [];
     const TOL = 1;
@@ -67,6 +69,12 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     const px = (value: string) => parseFloat(value) || 0;
     const clear = (color: string) => /^(rgba\(0, 0, 0, 0\)|transparent)$/.test(color) || /\/ 0\)$/.test(color) || /^rgba\(.*, 0\)$/.test(color);
     const paints = (element: Element) => { const style = cs(element); return !clear(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none" && !clear(style.getPropertyValue(`border-${side.toLowerCase()}-color`))); };
+    /** BD-5a: an interactive element whose overshoot on every side is within its own padding on that side (page.md SP-2). */
+    const withinOwnPadding = (element: Element, over: {left: number; right: number; top: number; bottom: number}) => {
+      if (!element.matches(bleed)) return false;
+      const style = cs(element);
+      return over.left <= px(style.paddingLeft) + TOL && over.right <= px(style.paddingRight) + TOL && over.top <= px(style.paddingTop) + TOL && over.bottom <= px(style.paddingBottom) + TOL;
+    };
     const clippingValue = (value: string) => value === "hidden" || value === "clip";
     const scrollingValue = (value: string) => value === "auto" || value === "scroll";
     const isLayer = (element: Element) => element.matches(layers);
@@ -186,7 +194,8 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
           const frame = parent.getBoundingClientRect();
           const xOut = !clippingValue(ps.overflowX) && !scrollingValue(ps.overflowX) && (ring.right > frame.right + TOL || ring.left < frame.left - TOL);
           const yOut = !clippingValue(ps.overflowY) && !scrollingValue(ps.overflowY) && (ring.bottom > frame.bottom + TOL || ring.top < frame.top - TOL);
-          if (xOut || yOut) findings.push({kind: "outside", el: [element, parent], rects: [rectOf(element), rectOf(parent)], note: `${xOut ? `${Math.round(Math.max(ring.right - frame.right, frame.left - ring.left))}px sideways` : `${Math.round(Math.max(ring.bottom - frame.bottom, frame.top - ring.top))}px vertically`} past ${describe(parent)}`});
+          const bled = withinOwnPadding(element, {left: Math.max(0, frame.left - ring.left), right: Math.max(0, ring.right - frame.right), top: Math.max(0, frame.top - ring.top), bottom: Math.max(0, ring.bottom - frame.bottom)});
+          if ((xOut || yOut) && !bled) findings.push({kind: "outside", el: [element, parent], rects: [rectOf(element), rectOf(parent)], note: `${xOut ? `${Math.round(Math.max(ring.right - frame.right, frame.left - ring.left))}px sideways` : `${Math.round(Math.max(ring.bottom - frame.bottom, frame.top - ring.top))}px vertically`} past ${describe(parent)}`});
         }
       }
 
@@ -235,6 +244,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
         const childStyle = cs(child);
         if (["absolute", "fixed"].includes(childStyle.position) || child.matches(scrollers)) continue;
         const right = paintedRight(child);
+        if (withinOwnPadding(child, {left: 0, right: Math.max(0, right - edge), top: 0, bottom: 0})) continue;
         if (right > reach) { culprit = child; reach = right; }
       }
       if (!culprit) continue;
@@ -269,7 +279,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
       kind: finding.kind as "outside", elements: finding.el.map(describe), texts: finding.el.map(snippet), rects: finding.rects,
       width: window.innerWidth, theme, caseName, note: finding.note, layer: finding.el.map(isLayer)
     }));
-  }, {root: scope, layers, clips: intentionalClips.map((entry) => entry.selector).join(", "), scrollers: sidewaysScrollers.map((entry) => entry.selector).join(", "), truncation: truncationSelector, caseName});
+  }, {root: scope, layers, clips: intentionalClips.map((entry) => entry.selector).join(", "), bleed: interactiveBleed, scrollers: sidewaysScrollers.map((entry) => entry.selector).join(", "), truncation: truncationSelector, caseName});
 }
 
 const line = (finding: BoundsFinding) => `${finding.kind} at ${finding.width}px ${finding.theme} in "${finding.caseName}": ${finding.elements.join("  |  ")} (${finding.note})`;
