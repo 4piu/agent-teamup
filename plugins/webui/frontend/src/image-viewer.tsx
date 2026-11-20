@@ -41,7 +41,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       <IconButton icon="plus" label="Zoom in" disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
       <Button variant="outline" type="button" disabled={unavailable} onClick={fit}>Fit</Button>
       <FileDownload url={url} name={name} />
-      <IconButton buttonRef={closeButton} icon="close" label="Close image" onClick={close} />
+      <IconButton buttonRef={closeButton} data-autofocus icon="close" label="Close image" onClick={close} />
     </div>
     <div ref={viewport} className="image-viewport" tabIndex={0} role="group" aria-label="Image view: drag or use arrow keys to pan; plus and minus to zoom; zero to fit"
       onKeyDown={(event) => {

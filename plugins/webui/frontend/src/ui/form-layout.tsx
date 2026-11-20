@@ -16,7 +16,7 @@ export function FormRow({label, help, htmlFor, radios, children, className}: {la
   const labelID = `${id}-label`, helpID = `${id}-help`;
   return <div className={`ui-form-row form-row${className ? ` ${className}` : ""}`}>
     <div className="ui-form-label grid content-start gap-1">
-      {htmlFor ? <FieldLabel id={labelID} htmlFor={htmlFor} className="w-auto">{label}</FieldLabel> : <span id={labelID} className="ui-form-label-text text-sm leading-sm font-medium">{label}</span>}
+      {htmlFor ? <FieldLabel id={labelID} htmlFor={htmlFor} className="w-auto">{label}</FieldLabel> : <span id={labelID} className="ui-form-label-text text-sm leading-sm font-medium text-foreground">{label}</span>}
       {help !== undefined && <FieldDescription id={helpID} className="ui-form-help">{help}</FieldDescription>}
     </div>
     <div className="ui-form-control grid min-w-0 content-start gap-2" {...(htmlFor ? {} : {role: radios ? "radiogroup" : "group", "aria-labelledby": labelID, "aria-describedby": help !== undefined ? helpID : undefined})}>{children}</div>
