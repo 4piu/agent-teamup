@@ -100,13 +100,14 @@ async function caretLine(page: Page) {
     const lineHeight = parseFloat(style.lineHeight) || marker.getBoundingClientRect().height;
     const top = marker.offsetTop - area.scrollTop, bottom = top + lineHeight;
     mirror.remove();
-    return {top, bottom, client: area.clientHeight, scrollable: area.scrollHeight > area.clientHeight + 1, maxed: area.getBoundingClientRect().height};
+    return {top, bottom, padTop: parseFloat(style.paddingTop) || 0, padBottom: parseFloat(style.paddingBottom) || 0, client: area.clientHeight, scrollable: area.scrollHeight > area.clientHeight + 1, maxed: area.getBoundingClientRect().height};
   });
 }
 async function expectCaretInside(page: Page, step: string) {
   const line = await caretLine(page);
-  expect(line.top, `${step}: caret line top ${JSON.stringify(line)}`).toBeGreaterThanOrEqual(-1);
-  expect(line.bottom, `${step}: caret line bottom ${JSON.stringify(line)}`).toBeLessThanOrEqual(line.client + 1);
+  // The mirror's offsetTop already counts the top padding, so the line with its padding above fits when top - padTop >= 0; below, bottom + padBottom <= client.
+  expect(line.top - line.padTop, `${step}: caret line and its top padding ${JSON.stringify(line)}`).toBeGreaterThanOrEqual(-1);
+  expect(line.bottom + line.padBottom, `${step}: caret line and its bottom padding ${JSON.stringify(line)}`).toBeLessThanOrEqual(line.client + 1);
 }
 
 test("A-4 (RC-2): the caret's line stays inside the text box after typing, Enter, arrows and a paste", async ({page}) => {
