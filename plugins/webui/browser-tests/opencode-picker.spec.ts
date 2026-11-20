@@ -1,5 +1,5 @@
 import {openPaired} from "./auth-helpers";
-import {expect,test,type APIRequestContext,type Locator,type Page} from "@playwright/test";
+import {expect,test,type APIRequestContext,type Locator,type Page} from "./csp-test";
 import {readFileSync} from "node:fs";
 import {dirname,join} from "node:path";
 import {fileURLToPath} from "node:url";

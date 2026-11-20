@@ -1,4 +1,4 @@
-import {expect,test,type Locator,type Page,type TestInfo} from "@playwright/test";
+import {expect,test,type Locator,type Page,type TestInfo} from "./csp-test";
 import {mkdirSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";

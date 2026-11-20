@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {mock, p6Command, p6Fixture, p6Worker} from "./p6-fixture";
 import {openPaired} from "./auth-helpers";
 import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";

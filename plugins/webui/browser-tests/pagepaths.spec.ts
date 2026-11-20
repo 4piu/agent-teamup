@@ -1,4 +1,4 @@
-import {expect,test,type Page} from '@playwright/test';
+import {expect,test,type Page} from './csp-test';
 import {openPaired} from './auth-helpers';
 import {control,trace,since,historyReads,messageReads,marker,seed,start,rows,shownIDs,attachments,attachmentAction,revealWithin,anchorOffset,summary,assertBadges,mock,paint} from './pagepaths-helpers';
 import {observeArrivalFrames,awaitArrivalFrames} from './arrival-frame-observer';

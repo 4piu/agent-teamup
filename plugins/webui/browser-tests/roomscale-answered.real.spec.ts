@@ -1,5 +1,5 @@
 import {pairFromTerminal} from "./auth-helpers";
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {request as unixRequest} from "node:http";

@@ -1,6 +1,6 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type APIRequestContext, type Page, type Route} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page, type Route} from "./csp-test";
 
 // Q&A in the browser (AT-25, contract §3-§6), against the mock room.
 // Decision: drive the real inline form and the Questions view and count what

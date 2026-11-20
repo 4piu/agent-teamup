@@ -1,6 +1,6 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // Phase 3 of the Web UI polish plan: people as structured status cards.

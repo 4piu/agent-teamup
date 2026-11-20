@@ -1,4 +1,4 @@
-import {expect,test} from "@playwright/test";
+import {expect,test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {clearDefaultRecipients,chooseRecipient} from "./composer-helpers";
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

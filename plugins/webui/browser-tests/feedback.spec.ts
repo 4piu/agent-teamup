@@ -1,7 +1,7 @@
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
 

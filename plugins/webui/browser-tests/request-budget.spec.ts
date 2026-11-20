@@ -1,4 +1,4 @@
-import {expect,test,type Page} from "@playwright/test";
+import {expect,test,type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 
 const port=process.env.TEAMUP_MOCK_PORT??"4179",mock=`http://127.0.0.1:${port}`;

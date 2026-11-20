@@ -1,6 +1,6 @@
 import {pairFromTerminal} from "./auth-helpers";
 import {W6RealRoom} from "./w6-real-fixture";
-import {expect, test, type BrowserContext, type Page, type TestInfo} from "@playwright/test";
+import {expect, test, type BrowserContext, type Page, type TestInfo} from "./csp-test";
 import {readFileSync} from "node:fs";
 import {dirname, resolve} from "node:path";
 import {fileURLToPath} from "node:url";

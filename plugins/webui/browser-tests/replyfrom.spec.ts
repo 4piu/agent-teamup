@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {receiptList} from "./message-actions";
 

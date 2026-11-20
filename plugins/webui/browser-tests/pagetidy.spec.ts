@@ -1,5 +1,5 @@
 // PAGETIDY (AT-319) B-4, the reader's arm: a person who cannot administer the room sees no Room tab and no Change button.
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

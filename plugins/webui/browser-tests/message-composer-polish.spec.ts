@@ -1,6 +1,6 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const payload = '  λ & <tag> "quoted" \\path\t\n\n';

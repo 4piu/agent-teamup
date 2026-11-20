@@ -1,7 +1,7 @@
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Locator, type Page, type APIRequestContext} from "@playwright/test";
+import {expect, test, type Locator, type Page, type APIRequestContext} from "./csp-test";
 import {openChannelDetails} from "./message-actions";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

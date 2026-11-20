@@ -1,4 +1,4 @@
-import {test, expect, type Page} from "@playwright/test";
+import {test, expect, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 async function openSettings(page:Page,theme:string) {

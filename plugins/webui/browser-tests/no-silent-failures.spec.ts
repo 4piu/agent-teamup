@@ -2,7 +2,7 @@ import {readMessageEnd} from "./seen-helpers";
 const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 

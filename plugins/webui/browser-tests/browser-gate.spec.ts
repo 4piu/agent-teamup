@@ -1,5 +1,5 @@
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 
 // AT-122: a trusted browser goes straight to the app. The overlay shows only for a failed connection (after one silent retry)
 // and for a browser that must pair again, never while an activation is running.

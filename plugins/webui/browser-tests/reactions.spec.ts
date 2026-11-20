@@ -1,7 +1,7 @@
 import {settleSeen} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type APIRequestContext, type Locator, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Locator, type Page} from "./csp-test";
 import {actionControl, messageAction, touchDevice} from "./message-actions";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

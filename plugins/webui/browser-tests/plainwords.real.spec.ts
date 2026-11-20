@@ -1,4 +1,4 @@
-import {test,expect,type Page} from "@playwright/test";
+import {test,expect,type Page} from "./csp-test";
 import {W3Room} from "./w3-real-fixture";
 import {W6RealRoom} from "./w6-real-fixture";
 import {pairFromTerminal} from "./auth-helpers";

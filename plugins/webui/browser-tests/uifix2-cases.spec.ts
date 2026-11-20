@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {settleSeen} from "./seen-helpers";
 

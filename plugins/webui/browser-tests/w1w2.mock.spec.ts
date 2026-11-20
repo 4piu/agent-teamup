@@ -1,5 +1,5 @@
 import {cardEdit} from "./member-card-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
 import {openPaired} from "./auth-helpers";
 import {settings, entry, profile, fit} from "./w1w2-helpers";

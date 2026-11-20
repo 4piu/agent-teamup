@@ -1,5 +1,5 @@
 import {cardEdit} from "./member-card-helpers";
-import {expect,test,type Page,type Locator} from "@playwright/test";
+import {expect,test,type Page,type Locator} from "./csp-test";
 import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {W6RealRoom} from "./w6-real-fixture";

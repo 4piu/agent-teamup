@@ -1,5 +1,5 @@
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 
 // The bell follows the browser's permission while the page stays open (owner's
 // Safari report, AT-16). Decision: change a mocked permission after load, then

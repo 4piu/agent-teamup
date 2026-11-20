@@ -1,7 +1,7 @@
 import {readToLatest} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 
 const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
 const scroller = (page: Page) => page.locator("#message-scroller");

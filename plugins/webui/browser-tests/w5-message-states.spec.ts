@@ -1,4 +1,4 @@
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {topAligned} from "./readscroll-fixture";
 import {receiptList, receiptsTrigger, touchDevice} from "./message-actions";

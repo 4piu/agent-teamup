@@ -1,4 +1,4 @@
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {appendFileSync, mkdirSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {observeArrivalFrames, awaitArrivalFrames, readArrivalFrames} from "./arrival-frame-observer";

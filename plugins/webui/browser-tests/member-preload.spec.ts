@@ -1,7 +1,7 @@
 import {cardEdit} from "./member-card-helpers";
 import {seedDemoWorker} from "./worker-preconditions";
 import {openPaired} from "./auth-helpers";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const worker = "claude-live 6b4ffc41", member="mem_worker2";
 const row=(page:Page)=>page.locator("#roster-panel .person").filter({hasText:worker});

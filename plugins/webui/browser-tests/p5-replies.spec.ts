@@ -1,6 +1,6 @@
 import {readMessageEnd} from "./seen-helpers";
 import {readFileSync} from "node:fs";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {receiptList, touchDevice} from "./message-actions";
 

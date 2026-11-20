@@ -2,7 +2,7 @@ import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {openMemberCard} from "./member-card-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
 import {actionControl, touchDevice} from "./message-actions";

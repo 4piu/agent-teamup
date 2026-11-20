@@ -1,4 +1,4 @@
-import {expect, test, type Page, type Locator} from "@playwright/test";
+import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 

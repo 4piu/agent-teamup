@@ -1,5 +1,5 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
 import {chooseStatus} from "./preference-controls";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

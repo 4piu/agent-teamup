@@ -1,5 +1,5 @@
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Locator} from "@playwright/test";
+import {expect, test, type Locator} from "./csp-test";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // Contract A5 item 4 (artboards 5 and 6): at 390 px the header Channels and Members buttons and every sheet's Close are at

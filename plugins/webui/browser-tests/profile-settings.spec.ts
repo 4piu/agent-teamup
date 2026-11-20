@@ -1,5 +1,5 @@
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
 
 

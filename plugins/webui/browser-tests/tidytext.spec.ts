@@ -1,4 +1,4 @@
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {mock, p6Fixture, p6Worker} from "./p6-fixture";
 import {openMemberCard, personRow} from "./member-card-helpers";

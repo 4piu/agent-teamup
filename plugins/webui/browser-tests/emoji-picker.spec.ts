@@ -1,7 +1,7 @@
 import {emojiSections} from "../frontend/src/emoji-data";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Locator, type Page} from "@playwright/test";
+import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice} from "./message-actions";
 
 // AT-61 / PAGEPOLISH E-1..E-7: the reaction picker by category, as an anchored, non-modal popover that closes like any popup.

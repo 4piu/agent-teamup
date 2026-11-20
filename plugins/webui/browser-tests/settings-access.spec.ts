@@ -2,7 +2,7 @@ const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients"
 const trustedPolicyURL = (url: URL) => url.pathname.endsWith("/trusted-clients/policy");
 const pairingCodeURL = (url: URL) => url.pathname.endsWith("/pairing-code");
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 
 // AT-40: Settings → Access (pairing code, trusted browsers, expiry presets),

@@ -1,5 +1,5 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {messageAction} from "./message-actions";
 import {openMemberCard, personRow} from "./member-card-helpers";

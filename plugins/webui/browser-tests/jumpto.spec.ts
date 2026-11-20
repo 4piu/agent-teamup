@@ -1,4 +1,4 @@
-import {expect,test} from '@playwright/test';
+import {expect,test} from './csp-test';
 import {attachmentAction,attachments,seed,start,revealWithin,marker,trace,since,historyReads,messageReads,rows,shownIDs,mock,paint,openDrawer,control} from './pagepaths-helpers';
 import {observeArrivalFrames,awaitArrivalFrames} from './arrival-frame-observer';
 import {topAligned} from './readscroll-fixture';

@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "./csp-test";
 import { p6Fixture, p6Host, openP6Add, mock } from "./p6-fixture";
 // R-46/R-46a at dev-notes a828197. These are caller cases; real-server
 // acceptance requires the reviewed combined candidate and committed assets.

@@ -1,5 +1,5 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 
 import {openChannelDetails, openRowMenu} from "./message-actions";
 

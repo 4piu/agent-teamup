@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {boundsFindings} from "./bounds";
 import {openPaired} from "./auth-helpers";
 

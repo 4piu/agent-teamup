@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {openChannelDetails} from "./message-actions";
 

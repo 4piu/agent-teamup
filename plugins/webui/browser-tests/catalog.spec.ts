@@ -1,7 +1,7 @@
 import {settleSeen} from "./seen-helpers";
 import {watchCatalogMailbox} from "./catalog-mailbox";
 import {dialog, expectChannelSettled, prepareWorkerCard, seedCatalogRoom, settleOpening, settleScroll, surfaces, useMock} from "./catalog-surfaces";
-import {expect, test, type Locator, type Page, type TestInfo} from "@playwright/test";
+import {expect, test, type Locator, type Page, type TestInfo} from "./csp-test";
 import {mkdirSync, readdirSync, readFileSync, writeFileSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {runDetectors, detectorNames, type Finding} from "./detectors";

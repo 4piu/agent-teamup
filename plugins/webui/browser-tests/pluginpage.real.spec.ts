@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {cpSync, readFileSync, readlinkSync, renameSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {join} from "node:path";

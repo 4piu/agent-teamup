@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 
 // Amendment A3: the roster's default width is 380 px, a stored width is kept, and the conversation keeps its minimum.

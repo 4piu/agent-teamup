@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {axeFindings, pageFindings, type Finding} from "./detectors";
 
 // Each detector has one passing and one failing fixture page (UI-7 §9). The pages are static HTML, so no room is needed.

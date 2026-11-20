@@ -1,4 +1,4 @@
-import {expect,test,type Page,type BrowserContext}from "@playwright/test";
+import {expect,test,type Page,type BrowserContext}from './csp-test';
 import {spawn,execFileSync,type ChildProcess}from "node:child_process";
 import {createConnection}from "node:net";
 import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,appendFileSync}from "node:fs";

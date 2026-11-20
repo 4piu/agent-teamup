@@ -1,5 +1,5 @@
 import {readToLatest} from "./readscroll-test-setup";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {arrive, expectConnected, mock, paint, readLog, rows, scroller, seedBusyRoom, type Seeded} from "./pagescale-helpers";
 import {topAligned} from "./readscroll-fixture";

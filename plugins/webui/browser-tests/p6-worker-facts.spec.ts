@@ -1,4 +1,4 @@
-import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
+import { expect, test, type Page, type APIRequestContext } from "./csp-test";
 import { openPaired } from "./auth-helpers";
 import { openMemberCard, closeMemberCard, personRow } from "./member-card-helpers";
 import { mock, p6Command } from "./p6-fixture";

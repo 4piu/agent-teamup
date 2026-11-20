@@ -1,4 +1,4 @@
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {mock, openP6Add, p6Fixture} from "./p6-fixture";
 
 // P6 I9 / R-46 and R-37. These browser cases intentionally fail against

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./csp-test";
 import { p6Fixture, openP6Add, mock } from "./p6-fixture";
 // D-R8 (dev-notes 121eedc): count Unicode code points, not UTF-8 bytes
 // or UTF-16 code units. This is a wire/caller check, not room admission proof.

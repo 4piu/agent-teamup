@@ -1,6 +1,6 @@
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {p5Receipt} from "./p5-receipt-fixture";
 

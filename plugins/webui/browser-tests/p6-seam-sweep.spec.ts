@@ -1,6 +1,6 @@
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {mock, openP6Add, p6Command, p6Fixture} from "./p6-fixture";
 import {cardEdit, personRow} from "./member-card-helpers";

@@ -1,6 +1,6 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 
 // Phase 5 of the Web UI polish plan: channel details and settings from the
 // conversation header, and a new channel from the channel list.

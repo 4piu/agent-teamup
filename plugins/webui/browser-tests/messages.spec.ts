@@ -1,7 +1,7 @@
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {actionControl} from "./message-actions";
 
 // Phase 2 of the Web UI polish plan: compact message rows, formatting,

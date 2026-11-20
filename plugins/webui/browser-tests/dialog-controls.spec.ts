@@ -1,7 +1,7 @@
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {channels} from "../frontend/src/color";
-import {expect, test, type Locator} from "@playwright/test";
+import {expect, test, type Locator} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const style = (element: Locator) => element.evaluate(node => {

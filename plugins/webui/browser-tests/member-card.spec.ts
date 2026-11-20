@@ -1,6 +1,6 @@
 import {channels} from "../frontend/src/color";
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {closeMemberCard, memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 // AT-46: the presence dot, the activity line, the profile card and the limit bars.

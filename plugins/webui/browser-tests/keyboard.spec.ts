@@ -1,7 +1,7 @@
 import {settleSeen, watchSeen} from "./seen-helpers";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {touchDevice} from "./message-actions";
 import {latestBeforeUnread, seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
 import {topAligned} from "./readscroll-fixture";

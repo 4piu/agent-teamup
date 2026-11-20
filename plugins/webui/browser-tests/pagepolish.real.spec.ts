@@ -1,5 +1,5 @@
 // PAGEPOLISH (AT-303) T-5 to T-9: a real room and Web UI, desktop and phone. Cases: pagepolish-cases.md.
-import {expect, test, type Locator, type Page} from "@playwright/test";
+import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice, openChannelDetails} from "./message-actions";
 import {AGENT, PolishRoom, seedRoom, sendWithFiles} from "./pagepolish-fixture";
 

@@ -1,7 +1,7 @@
 import {readToLatest} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import {createHash} from "node:crypto";
-import {expect, test} from "@playwright/test";
+import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 
 // P7 A6.4 and A9.2: stream loss has one notice; it recovers automatically.

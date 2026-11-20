@@ -2,7 +2,7 @@
 // files' names and shows a files line. Oracles: spec AS-1, AS-2, AS-3, AS-5.
 // Matching semantics themselves are proven by the real-core chat tests (U-2).
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {p5Receipt} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

@@ -1,7 +1,7 @@
 const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients");
 const trustedPolicyURL = (url: URL) => url.pathname.endsWith("/trusted-clients/policy");
 const pairingCodeURL = (url: URL) => url.pathname.endsWith("/pairing-code");
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix="/test-launch/";
 async function fixture(page:Page,p=prefix){return (await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(p)}`)).json();}
 async function pair(page:Page,name="My browser",p=prefix){

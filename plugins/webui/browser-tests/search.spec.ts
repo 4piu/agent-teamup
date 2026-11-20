@@ -2,7 +2,7 @@ import {p5Receipt} from "./p5-receipt-fixture";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const panel = (page: Page) => page.getByRole("dialog", {name: "Search messages", exact: true});

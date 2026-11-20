@@ -1,7 +1,7 @@
 import {seedDemoRead} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

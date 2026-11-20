@@ -5,7 +5,7 @@ import {cardEdit} from "./member-card-helpers";
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Locator, type Page} from "@playwright/test";
+import {expect, test, type Locator, type Page} from "./csp-test";
 
 // The restructure the owner approved (2026-10-13): no Room admin or
 // Runtime / Workers drawers. Channel settings live in Channel details;

@@ -1,6 +1,6 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {cycleTheme} from "./preference-controls";
 import {actionControl, messageAction, touchDevice} from "./message-actions";

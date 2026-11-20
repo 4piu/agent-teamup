@@ -1,7 +1,7 @@
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 
 // AT-62 C1 (with AT-57's presets): the Appearance setting, six accent presets in both themes, and the semantic colours
 // that must not move with them.

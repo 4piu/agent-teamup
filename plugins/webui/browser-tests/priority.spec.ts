@@ -1,5 +1,5 @@
 import {openPaired} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 
 // AT-51: the composer offers Low, Normal and Urgent; the selected option's
 // effect is the field's tooltip and accessible description; the priority

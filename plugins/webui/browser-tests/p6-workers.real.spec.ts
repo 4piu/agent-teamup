@@ -1,6 +1,6 @@
 import {openMemberCard,closeMemberCard} from "./member-card-helpers";
 import {pairW1W2FromTerminal as pairFromTerminal} from "./w1w2-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {chooseStatus, openProjectRename} from "./preference-controls";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";

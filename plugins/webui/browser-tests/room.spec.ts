@@ -1,7 +1,7 @@
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
-import {expect, test, type Locator, type Page} from "@playwright/test";
+import {expect, test, type Locator, type Page} from "./csp-test";
 import {closeMemberCard, openMemberCard} from "./member-card-helpers";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 // ca46296 M-090/M-091: event fixtures share this origin in both affected tests.

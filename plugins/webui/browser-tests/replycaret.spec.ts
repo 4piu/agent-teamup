@@ -1,5 +1,5 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {expect, test, type Page} from "@playwright/test";
+import {expect, test, type Page} from "./csp-test";
 import {messageAction} from "./message-actions";
 
 // REPLYCARET (AT-329): RC-1 Cancel reply restores addressing only where it was
