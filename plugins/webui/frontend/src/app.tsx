@@ -1261,8 +1261,18 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       });
       observer?.observe(element);
       // RC-2: every caret change leaves the caret's line in view.
-      const followCaret = () => { if (element.ownerDocument.activeElement === element && !dragging) keepCaretInView(element); };
+      // selectionchange arrives in a later task than the key press that moved the caret, so a key's release follows the caret too; a
+      // caret already followed (same selection, same scroll height) is not measured again.
+      let followed = "";
+      const followCaret = () => {
+        if (element.ownerDocument.activeElement !== element || dragging) return;
+        const state = `${element.selectionStart}:${element.selectionEnd}:${element.selectionDirection}:${element.scrollHeight}:${element.clientHeight}`;
+        if (state === followed) return;
+        keepCaretInView(element);
+        followed = `${element.selectionStart}:${element.selectionEnd}:${element.selectionDirection}:${element.scrollHeight}:${element.clientHeight}`;
+      };
       element.ownerDocument.addEventListener("selectionchange", followCaret);
+      element.addEventListener("keyup", followCaret);
       element.addEventListener("pointerdown", start);
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
@@ -1271,6 +1281,7 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       binding.current = {element, measure, dispose: () => {
         observer?.disconnect();
         element.ownerDocument.removeEventListener("selectionchange", followCaret);
+        element.removeEventListener("keyup", followCaret);
         element.removeEventListener("pointerdown", start);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);

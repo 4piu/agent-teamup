@@ -29,8 +29,9 @@ export function caretLine(element: HTMLTextAreaElement): {top: number; bottom: n
   mirror.appendChild(marker);
   doc.body.appendChild(mirror);
   const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2 || 16;
-  // offsetTop is already measured from the mirror's padding edge, which is where the box's scroll content starts.
-  const top = marker.offsetTop;
+  // From the mirror's padding edge, where the box's scroll content starts, to the marker. offsetTop rounds to whole pixels,
+  // which adds up over many lines at a fractional line height, so the rectangles are used.
+  const top = marker.getBoundingClientRect().top - (mirror.getBoundingClientRect().top + mirror.clientTop);
   mirror.remove();
   return {top, bottom: top + lineHeight};
 }
