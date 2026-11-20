@@ -1,8 +1,9 @@
 import {useId, type ReactNode} from "react";
+import {FieldDescription, FieldLabel, FieldLegend, FieldSet} from "@/components/ui/field";
 
-/** A settings section: an optional heading over rows. */
+/** A settings section: an optional heading (a `FieldLegend`, 16 px, weight 600) over rows. */
 export function FormSection({title, children, className}: {title?: string; children: ReactNode; className?: string}) {
-  return <section className={`ui-form-section${className ? ` ${className}` : ""}`}>{title && <h3>{title}</h3>}{children}</section>;
+  return <FieldSet className={`ui-form-section gap-0${className ? ` ${className}` : ""}`}>{title && <FieldLegend className="mb-1">{title}</FieldLegend>}{children}</FieldSet>;
 }
 
 /**
@@ -13,11 +14,11 @@ export function FormSection({title, children, className}: {title?: string; child
 export function FormRow({label, help, htmlFor, radios, children, className}: {label: string; help?: ReactNode; htmlFor?: string; radios?: boolean; children: ReactNode; className?: string}) {
   const id = useId();
   const labelID = `${id}-label`, helpID = `${id}-help`;
-  return <div className={`ui-form-row${className ? ` ${className}` : ""}`}>
-    <div className="ui-form-label">
-      {htmlFor ? <label id={labelID} htmlFor={htmlFor}>{label}</label> : <span id={labelID} className="ui-form-label-text">{label}</span>}
-      {help !== undefined && <p id={helpID} className="ui-form-help">{help}</p>}
+  return <div className={`ui-form-row form-row${className ? ` ${className}` : ""}`}>
+    <div className="ui-form-label grid content-start gap-1">
+      {htmlFor ? <FieldLabel id={labelID} htmlFor={htmlFor} className="w-auto">{label}</FieldLabel> : <span id={labelID} className="ui-form-label-text text-sm leading-sm font-medium">{label}</span>}
+      {help !== undefined && <FieldDescription id={helpID} className="ui-form-help">{help}</FieldDescription>}
     </div>
-    <div className="ui-form-control" {...(htmlFor ? {} : {role: radios ? "radiogroup" : "group", "aria-labelledby": labelID, "aria-describedby": help !== undefined ? helpID : undefined})}>{children}</div>
+    <div className="ui-form-control grid min-w-0 content-start gap-2" {...(htmlFor ? {} : {role: radios ? "radiogroup" : "group", "aria-labelledby": labelID, "aria-describedby": help !== undefined ? helpID : undefined})}>{children}</div>
   </div>;
 }

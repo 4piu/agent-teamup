@@ -9,7 +9,6 @@ import {WorkerCardCommands} from "./member-runtime";
 import {conversationTurns, type ConversationPart} from "./worker-conversation-turns";
 import {WorkerConversation} from "./worker-conversation";
 import {Alert, Button, Dialog, Tab, Tabs, Time} from "./ui";
-import "./worker-conversation.css";
 
 export function conversationStatus(member: Member, offline: boolean): string {
   const name = member.display_name;

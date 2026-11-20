@@ -1,7 +1,11 @@
 import {defineConfig} from "vite";
+import tailwindcss from "@tailwindcss/vite";
+import {fileURLToPath} from "node:url";
 import {unitTestEnvironment, unitTestExclude, unitTestInclude, unitTestRoot} from "./frontend/tools/unit-suite.mjs";
 
 export default defineConfig({
+  plugins: [tailwindcss()],
+  resolve: {alias: {"@": fileURLToPath(new URL("./frontend/src", import.meta.url))}},
   root: unitTestRoot,
   base: "./",
   build: {

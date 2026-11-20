@@ -1,11 +1,20 @@
 import {forwardRef,useId,type InputHTMLAttributes,type ReactNode,type SelectHTMLAttributes,type TextareaHTMLAttributes} from "react";
+import {Field as FieldPart, FieldDescription, FieldError, FieldLabel} from "@/components/ui/field";
+import {Input as InputPart} from "@/components/ui/input";
+import {NativeSelect} from "@/components/ui/native-select";
+import {Textarea as TextareaPart} from "@/components/ui/textarea";
 
-export const Select=forwardRef<HTMLSelectElement,SelectHTMLAttributes<HTMLSelectElement>>(function Select({className="",...props},ref){return <select ref={ref} className={`ui-select ${className}`.trim()} {...props}/>;});
+/** A select stays a native `<select>` (the same options and the phone's own picker), drawn as the shadcn native-select part. */
+export const Select=forwardRef<HTMLSelectElement,SelectHTMLAttributes<HTMLSelectElement>>(function Select({className="",...props},ref){return <NativeSelect ref={ref} className={`ui-select ${className}`.trim()} {...(props as Omit<typeof props,"size">)}/>;});
 type ChoiceProps=Omit<InputHTMLAttributes<HTMLInputElement>,"type">&{label:ReactNode};
-const Choice=forwardRef<HTMLInputElement,ChoiceProps&{type:"radio"|"checkbox"}>(function Choice({label,type,className="",...props},ref){return <label className={`ui-choice ${className}`.trim()}><input ref={ref} type={type} className="ui-choice-mark" {...props}/><span>{label}</span></label>;});
+/**
+ * A checkbox, radio or switch is a native input (so a radio group keeps its arrow keys, name and form behaviour) drawn with the
+ * shadcn checkbox, radio and switch parts' look (`.choice-mark` and `.switch-track` in shadcn.css).
+ */
+const Choice=forwardRef<HTMLInputElement,ChoiceProps&{type:"radio"|"checkbox"}>(function Choice({label,type,className="",...props},ref){return <label className={`ui-choice flex items-start gap-2 text-sm ${className}`.trim()}><input ref={ref} type={type} data-slot={type==="radio"?"radio-group-item":"checkbox"} className="ui-choice-mark choice-mark" {...props}/><span>{label}</span></label>;});
 export const Radio=forwardRef<HTMLInputElement,ChoiceProps>(function Radio(props,ref){return <Choice ref={ref} type="radio" {...props}/>;});
 export const Checkbox=forwardRef<HTMLInputElement,ChoiceProps>(function Checkbox(props,ref){return <Choice ref={ref} type="checkbox" {...props}/>;});
-export const Switch=forwardRef<HTMLInputElement,ChoiceProps>(function Switch({className="",...props},ref){return <label className={`ui-switch ${className}`.trim()}><input ref={ref} type="checkbox" role="switch" {...props}/><span aria-hidden="true"/><b>{props.label}</b></label>;});
+export const Switch=forwardRef<HTMLInputElement,ChoiceProps>(function Switch({className="",label,...props},ref){return <label className={`ui-switch flex items-start gap-2 text-sm ${className}`.trim()}><input ref={ref} type="checkbox" role="switch" data-slot="switch" className="switch-input" {...props}/><span className="switch-track" aria-hidden="true"/><b className="font-normal">{label}</b></label>;});
 
 /** A native input that passes its attributes and ref through to the field. */
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(props, ref) { return <input ref={ref} {...props} />; });
@@ -18,19 +27,19 @@ interface FieldChrome { /** Omit it only when the control is named some other wa
 function Field({id, chrome, children}: {id: string; chrome: FieldChrome; children: (wiring: {id: string; "aria-describedby"?: string; "aria-invalid"?: true}) => ReactNode}) {
   const helpID = `${id}-help`, errorID = `${id}-error`;
   const described = [chrome.help !== undefined ? helpID : "", chrome.error ? errorID : ""].filter(Boolean).join(" ");
-  return <div className="ui-field">
-    {chrome.label !== undefined && <label htmlFor={id} className={chrome.hideLabel ? "visually-hidden" : undefined}>{chrome.label}</label>}
+  return <FieldPart role={undefined} className="ui-field gap-1" data-invalid={chrome.error ? true : undefined}>
+    {chrome.label !== undefined && <FieldLabel htmlFor={id} className={chrome.hideLabel ? "visually-hidden" : undefined}>{chrome.label}</FieldLabel>}
     {children({id, "aria-describedby": described || undefined, "aria-invalid": chrome.error ? true : undefined})}
-    {chrome.help !== undefined && <p id={helpID} className="ui-field-help">{chrome.help}</p>}
-    {chrome.error && <p id={errorID} className="ui-field-error" role="alert">{chrome.error}</p>}
-  </div>;
+    {chrome.help !== undefined && <FieldDescription id={helpID} className="ui-field-help">{chrome.help}</FieldDescription>}
+    {chrome.error && <FieldError id={errorID} className="ui-field-error">{chrome.error}</FieldError>}
+  </FieldPart>;
 }
 
 export type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & FieldChrome & {type?: "text" | "search" | "number" | "password" | "email" | "url"};
 /** A text, search or number field with its label, help and error wired. */
 export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField({label, hideLabel, help, error, type = "text", className = "", id, ...props}, ref) {
   const generated = useId();
-  return <Field id={id ?? generated} chrome={{label, hideLabel, help, error}}>{(wiring) => <input ref={ref} type={type} className={`ui-input ${className}`.trim()} {...wiring} {...props} />}</Field>;
+  return <Field id={id ?? generated} chrome={{label, hideLabel, help, error}}>{(wiring) => <InputPart ref={ref} type={type} className={`ui-input ${className}`.trim()} {...wiring} {...props} />}</Field>;
 });
 
 export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & FieldChrome;
@@ -40,7 +49,7 @@ export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & FieldC
  */
 export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea({label, hideLabel, help, error, className = "", id, ...props}, ref) {
   const generated = useId();
-  return <Field id={id ?? generated} chrome={{label, hideLabel, help, error}}>{(wiring) => <textarea ref={ref} className={`ui-input ui-textarea ${className}`.trim()} {...wiring} {...props} />}</Field>;
+  return <Field id={id ?? generated} chrome={{label, hideLabel, help, error}}>{(wiring) => <TextareaPart ref={ref} className={`ui-input ui-textarea ${className}`.trim()} {...wiring} {...props} />}</Field>;
 });
 
 /**

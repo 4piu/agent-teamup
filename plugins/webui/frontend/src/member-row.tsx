@@ -8,7 +8,6 @@ import type {RoomController} from "./state";
 import {DragHandle, type Reorder} from "./sidebar-order-ui";
 import type {Member, RoomView} from "./types";
 import {Badge, Time, useHoverNone} from "./ui";
-import "./member-row.css";
 
 /**
  * One member in the Members list (artboard 1): the avatar, the name, one status chip, and at most one fact line whose time

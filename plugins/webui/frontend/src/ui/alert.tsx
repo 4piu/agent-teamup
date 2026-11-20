@@ -1,5 +1,6 @@
 import type {ReactNode} from "react";
 import {Icon} from "../icons";
+import {Alert as AlertPart, AlertAction, AlertActions, AlertDescription, AlertTitle} from "@/components/ui/alert";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
 
@@ -24,16 +25,14 @@ const icons = {error: "alertCircle", warning: "alertTriangle", info: "info"} as 
  * and one secondary action; a dismiss is an icon button labelled "Dismiss".
  */
 export function Alert({tone, title, detail, action, secondaryAction, onDismiss, dismissLabel = "Dismiss", className}: AlertProps) {
-  return <div role={tone === "info" ? "status" : "alert"} className={`ui-alert${className ? ` ${className}` : ""}`} data-tone={tone}>
-    <span className="ui-alert-icon"><Icon name={icons[tone]} /></span>
-    <div className="ui-alert-body">
-      <p className="ui-alert-title">{title}</p>
-      {detail !== undefined && <p className="ui-alert-detail">{detail}</p>}
-      {(action || secondaryAction) && <div className="ui-alert-actions">
-        {secondaryAction && <Button variant="outline" size="sm" onClick={secondaryAction.onClick}>{secondaryAction.label}</Button>}
-        {action && <Button variant={secondaryAction ? "default" : "outline"} size="sm" className="ui-alert-primary" onClick={action.onClick}>{action.label}</Button>}
-      </div>}
-    </div>
-    {onDismiss && <IconButton icon="close" label={dismissLabel} variant="ghost" onClick={onDismiss} />}
-  </div>;
+  return <AlertPart role={tone === "info" ? "status" : "alert"} tone={tone} className={`ui-alert${onDismiss ? " pr-12" : ""}${className ? ` ${className}` : ""}`} data-tone={tone}>
+    <Icon name={icons[tone]} />
+    <AlertTitle>{title}</AlertTitle>
+    {detail !== undefined && <AlertDescription>{detail}</AlertDescription>}
+    {(action || secondaryAction) && <AlertActions>
+      {secondaryAction && <Button variant="outline" size="sm" onClick={secondaryAction.onClick}>{secondaryAction.label}</Button>}
+      {action && <Button variant={secondaryAction ? "default" : "outline"} size="sm" onClick={action.onClick}>{action.label}</Button>}
+    </AlertActions>}
+    {onDismiss && <AlertAction><IconButton icon="close" label={dismissLabel} variant="ghost" compact onClick={onDismiss} /></AlertAction>}
+  </AlertPart>;
 }

@@ -7,7 +7,6 @@ import type {Member} from "./types";
 import type {Notice} from "./ui";
 import type {ConfigSettingsStore} from "./config-settings";
 import {UsageDismissals, usageLines, usageRefreshMilliseconds, usageWarnPercent, type UsageLine} from "./usage-summary";
-import "./usage.css";
 
 export interface UsageSummary {
   lines: UsageLine[];

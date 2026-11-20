@@ -8,7 +8,6 @@ import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureText } from "./failure";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
 import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
-import "./dialog-results.css";
 import {WorkerConversationPanel} from "./worker-conversation-panel";
 type MenuDialog = {
     kind: "worker";

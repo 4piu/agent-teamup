@@ -5,7 +5,6 @@ import {questionCount, type QuestionStore} from "./question-batch";
 import {QuestionForm, type QuestionController} from "./question-form";
 import {PagingError, ScrollMore} from "./scroll-more";
 import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
-import "./questions.css";
 import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
 import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";

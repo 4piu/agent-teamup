@@ -1,15 +1,17 @@
-import "../dialog-controls.css";
-import {useEffect, useId, useRef, type ReactNode, type RefObject} from "react";
-import {createPortal} from "react-dom";
+import {useEffect, useRef, useState, type ReactNode, type RefObject} from "react";
+import {Dialog as DialogPart, DialogContent, DialogFooter, DialogTitle} from "@/components/ui/dialog";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
-import {focusLost, useTabLoop} from "./focus-trap";
+import {focusLost} from "./focus-trap";
 import {captureFocusReturn} from "../focus-keeper";
 
+/** The side panels and the image viewer keep their own layout until their screens are rebuilt; they take no dialog chrome. */
+const panelClass = /\b(details-panel|worker-conversation-panel|conversation-panel|image-viewer)\b/;
+
 /**
- * A modal dialog on the native <dialog>, so the browser keeps focus inside it and Escape asks to close it. Mount it
- * while it is wanted (its content mounts and unmounts with it), or drive it with `open`. Focus returns to the control
- * that opened it, or to `returnTo` when that control is gone (a closed menu).
+ * A modal dialog on the shadcn dialog (Base UI), which keeps focus inside it, makes the page behind it inert and asks to close it on
+ * Escape or a click outside. Mount it while it is wanted (its content mounts and unmounts with it), or drive it with `open`. Focus
+ * returns to the control that opened it, or to `returnTo` when that control is gone (a closed menu).
  *
  * `actions` says how it is dismissed. "close-button" (the default) puts a × beside the title. "footer" ends it with
  * buttons: with a `confirmLabel` it asks to confirm, Cancel first and focused, then the confirm button; without one it
@@ -18,13 +20,12 @@ import {captureFocusReturn} from "../focus-keeper";
  */
 export function Dialog({open = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions, headerFooter}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
   onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; confirmBusy?: boolean; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode; headerFooter?: ReactNode}) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const titleID = useId();
-  const tabLoop = useTabLoop();
+  // The page's frame is inert while the connection overlay is up; the dialog stays mounted but hidden until the frame is live again.
+  const [suspended, setSuspended] = useState(false);
   useEffect(() => {
-    const dialog = ref.current;
-    if (!open || !dialog) return;
+    if (!open) return;
     const opener = document.activeElement as HTMLElement | null;
     const returnTarget = returnTo?.current ?? opener;
     const returnFocus = captureFocusReturn(document, returnTarget);
@@ -40,27 +41,19 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     };
     const guardFocus = () => repairFocus();
     const sync = () => {
-      if (frame?.hasAttribute("inert")) {
-        if (dialog.open) dialog.close();
-        requestAnimationFrame(() => requestAnimationFrame(repairFocus));
-      }
-      else if (!dialog.open) {
-        dialog.showModal();
-        // P-8: header actions such as Reload precede Close in DOM order;
-        // native dialog focus alone would select those actions instead.
-        closeRef.current?.focus();
-      }
+      const blocked = Boolean(frame?.hasAttribute("inert"));
+      setSuspended(blocked);
+      if (blocked) requestAnimationFrame(() => requestAnimationFrame(repairFocus));
     };
     document.addEventListener("focusin", guardFocus, true);
     sync();
     const observer = frame ? new MutationObserver(sync) : undefined;
     if (frame) observer!.observe(frame, {attributes: true, attributeFilter: ["inert"]});
     return () => {
-      const shouldReturn = dialog.contains(document.activeElement) || focusLost();
+      const shouldReturn = Boolean(popup.current?.contains(document.activeElement)) || focusLost();
       document.removeEventListener("focusin", guardFocus, true);
       observer?.disconnect();
       if (main) main.inert = mainWasInert;
-      if (dialog.open) dialog.close();
       const target = returnTo?.current ?? returnTarget;
       // Restore before a generic keeper frame can act; unavailable targets use
       // their captured place, rather than the now-removed dialog's contents.
@@ -68,19 +61,22 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     };
   }, [open]);
   useEffect(() => {
-    if (dialogRef) dialogRef.current = ref.current;
+    if (dialogRef) dialogRef.current = popup.current;
     return () => { if (dialogRef) dialogRef.current = null; };
   }, [dialogRef]);
-  const content = <dialog ref={ref} className={`ui-dialog${className ? ` ${className}` : ""}`} aria-labelledby={titleID}
-    onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
-    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose(); }} {...tabLoop}>
-    <header><div className="ui-dialog-heading"><h2 id={titleID} title={title}>{title}</h2>{context !== undefined && <p className="ui-dialog-context">{context}</p>}</div>{headerActions}
-      {actions === "close-button" && <IconButton ref={closeRef} icon="close" label="Close" variant="ghost" onClick={onClose} />}{headerFooter !== undefined && <div className="ui-dialog-header-footer">{headerFooter}</div>}</header>
-    {children}
-    {actions === "footer" && <div className="dialog-actions">
-      <Button variant="outline" autoFocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</Button>
-      {confirmLabel && onConfirm && <Button variant={confirmVariant} disabled={confirmBusy} onClick={onConfirm}>{confirmLabel}</Button>}
-    </div>}
-  </dialog>;
-  return typeof document === "undefined" ? content : createPortal(content, document.body);
+  const shown = open && !suspended;
+  return <DialogPart open={shown} onOpenChange={(next) => { if (!next) onClose(); }}>
+    <DialogContent ref={popup} panel={panelClass.test(className ?? "")} className={className} {...({open: shown || undefined})}
+      // P-8: header actions such as Reload precede Close in DOM order, so the contracted control takes focus on open, not the first one.
+      initialFocus={() => closeRef.current ?? popup.current?.querySelector<HTMLElement>("[data-autofocus]") ?? true} finalFocus={false}
+      onClick={(event) => event.stopPropagation()}>
+      <header><div className="ui-dialog-heading"><DialogTitle title={title}>{title}</DialogTitle>{context !== undefined && <p className="ui-dialog-context text-sm text-muted-foreground">{context}</p>}</div>{headerActions}
+        {actions === "close-button" && <IconButton ref={closeRef} icon="close" label="Close" variant="ghost" onClick={onClose} />}{headerFooter !== undefined && <div className="ui-dialog-header-footer">{headerFooter}</div>}</header>
+      {children}
+      {actions === "footer" && <DialogFooter className="dialog-actions">
+        <Button variant="outline" autoFocus data-autofocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</Button>
+        {confirmLabel && onConfirm && <Button variant={confirmVariant} disabled={confirmBusy} onClick={onConfirm}>{confirmLabel}</Button>}
+      </DialogFooter>}
+    </DialogContent>
+  </DialogPart>;
 }

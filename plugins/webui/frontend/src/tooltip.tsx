@@ -96,6 +96,6 @@ export function TooltipLayer() {
   }, [tip]);
 
   if (!tip) return null;
-  return <div ref={box} className="tooltip-layer" aria-hidden="true"
+  return <div ref={box} className="tooltip-layer fixed z-tooltip w-max max-w-72 rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md" aria-hidden="true"
     style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{tip.text}</div>;
 }

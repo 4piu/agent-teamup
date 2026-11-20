@@ -1,0 +1,143 @@
+@layer theme, base, legacy, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+@import "./shadcn-variants.css";
+
+/* Control sizes follow the surface (DS-5, SP-0): a dialog, sheet or popover is regular, a row, menu or the top bar is compact (ui.css sets the variables);
+   on a phone every control is at least --hit-height. */
+@utility h-control { height: max(var(--control-height), var(--hit-height)); }
+@utility min-h-control { min-height: max(var(--control-height), var(--hit-height)); }
+@utility px-control { padding-inline: var(--control-padding); }
+@utility size-icon-button { width: max(var(--icon-button-size), var(--hit-height)); height: max(var(--icon-button-size), var(--hit-height)); }
+
+
+/* DS-4: our z-index and duration scales as utilities (Tailwind v4 has no theme namespace for them). */
+@utility max-w-popover { max-width: min(22rem, calc(100vw - var(--space-4))); }
+@utility grid-cols-icon-text { grid-template-columns: auto 1fr; }
+@utility max-h-sheet { max-height: 85dvh; }
+@utility max-h-field { max-height: 40dvh; }
+@utility z-base { z-index: var(--z-base); }
+@utility z-sticky { z-index: var(--z-sticky); }
+@utility z-dropdown { z-index: var(--z-dropdown); }
+@utility z-overlay { z-index: var(--z-overlay); }
+@utility z-modal { z-index: var(--z-modal); }
+@utility z-toast { z-index: var(--z-toast); }
+@utility z-tooltip { z-index: var(--z-tooltip); }
+@utility duration-fast { transition-duration: var(--duration-fast); animation-duration: var(--duration-fast); }
+@utility duration-normal { transition-duration: var(--duration-normal); animation-duration: var(--duration-normal); }
+@utility duration-slow { transition-duration: var(--duration-slow); animation-duration: var(--duration-slow); }
+
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) { @slot; }
+  @media (prefers-color-scheme: dark) { &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) { @slot; } }
+}
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --color-ring: var(--ring);
+    --color-destructive-foreground: var(--destructive-foreground);
+    --color-primary-ink: var(--primary-ink);
+    --color-primary-soft: var(--primary-soft);
+    --color-primary-deep-foreground: var(--primary-deep-foreground);
+    --color-success: var(--success);
+    --color-success-soft: var(--success-soft);
+    --color-warning: var(--warning);
+    --color-warning-soft: var(--warning-soft);
+    --color-error-soft: var(--error-soft);
+    --color-error-border: var(--error-border);
+    --color-error-ink: var(--error-ink);
+    --color-error-solid: var(--error-solid);
+    --color-notice-warning-bg: var(--notice-warning-bg);
+    --color-notice-warning-border: var(--notice-warning-border);
+    --color-notice-warning-ink: var(--notice-warning-ink);
+    --color-on-solid: var(--viewer-foreground);
+    --color-scrim: var(--scrim);
+    --color-tooltip: var(--tooltip);
+    --color-tooltip-foreground: var(--tooltip-foreground);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: var(--radius-sm);
+    --radius-md: var(--radius-md);
+    --radius-lg: var(--radius-lg);
+    --radius-xl: var(--radius-xl);
+    --radius-2xl: var(--radius-xl);
+    --radius-3xl: var(--radius-xl);
+    --radius-4xl: calc(var(--radius) * 2.6);
+    --text-xs--line-height: var(--leading-xs);
+    --text-sm--line-height: var(--leading-sm);
+    --text-base--line-height: var(--leading-base);
+    --text-lg--line-height: var(--leading-lg);
+    --leading-xs: var(--leading-xs);
+    --leading-sm: var(--leading-sm);
+    --leading-base: var(--leading-base);
+    --leading-lg: var(--leading-lg);
+    --shadow-xs: var(--shadow-xs);
+    --shadow-sm: var(--shadow-sm);
+    --shadow-md: var(--shadow-md);
+    --shadow-lg: var(--shadow-lg);
+    --shadow-popover: var(--shadow-md);
+}
+
+
+
+/* DS-2/DS-9: the one rule Base UI's Select/ScrollArea would inject as a <style> element (blocked by style-src 'self'); CSPProvider disableStyleElements turns the element off and this is its rule. */
+.base-ui-disable-scrollbar { scrollbar-width: none; }
+.base-ui-disable-scrollbar::-webkit-scrollbar { display: none; }
+
+/* DS-2/DS-9: the part of Tailwind's preflight the shadcn parts rely on, scoped to the parts themselves (every shadcn part carries data-slot),
+   so the page's own elements keep their current look. Tailwind's full preflight changed all 198 elements of the primitives gallery. */
+@layer base {
+  [data-slot] { box-sizing: border-box; border: 0 solid; border-color: var(--border); }
+  button[data-slot], input[data-slot], select[data-slot], textarea[data-slot], [role="tab"][data-slot], [role="checkbox"][data-slot], [role="radio"][data-slot], [role="switch"][data-slot] {
+    margin: 0; padding: 0; background-color: transparent; font: inherit; letter-spacing: inherit; color: inherit; border-radius: 0; }
+  [data-slot] svg { display: block; vertical-align: middle; }
+  a[data-slot] { color: inherit; text-decoration: inherit; }
+}
+
+/* Settings rows (FormRow): label and help left (15rem), the control right; stacked below 640 px. */
+@layer components {
+  .form-row { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--space-1) var(--space-4); padding-block: var(--field-gap); border-bottom: 1px solid var(--border); }
+  .form-row:last-child { border-bottom: 0; }
+  @media (max-width: 40rem) { .form-row { grid-template-columns: minmax(0, 1fr); } }
+
+  /* A checkbox or radio is a native input drawn as the shadcn checkbox and radio-group parts (DS-3: our tokens). */
+  .choice-mark { appearance: none; flex: none; display: inline-grid; place-items: center; width: 1rem; height: 1rem; margin: calc((var(--leading-sm) - 1rem) / 2) 0 0; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--background); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease); }
+  .choice-mark[type="radio"] { border-radius: 50%; }
+  .choice-mark:checked { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+  .choice-mark:checked::before { content: ""; width: .5rem; height: .25rem; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
+  .choice-mark[type="radio"]:checked::before { width: .375rem; height: .375rem; border: 0; border-radius: 50%; background: currentColor; transform: none; }
+  .choice-mark:disabled, .switch-input:disabled + .switch-track { opacity: .5; cursor: not-allowed; }
+  .choice-mark:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  .switch-input { position: absolute; opacity: 0; }
+  .switch-track { position: relative; flex: none; width: 2rem; height: 1.15rem; margin-top: calc((var(--leading-sm) - 1.15rem) / 2); border-radius: 999px; background: var(--input); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease); }
+  .switch-track::after { content: ""; position: absolute; top: 50%; left: 2px; width: 1rem; height: 1rem; border-radius: 50%; background: var(--background); transform: translateY(-50%); transition: transform var(--duration-fast) var(--ease); }
+  .switch-input:checked + .switch-track { background: var(--primary); }
+  .switch-input:checked + .switch-track::after { transform: translate(calc(2rem - 1rem - 4px), -50%); }
+  .switch-input:focus-visible + .switch-track { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  @media (forced-colors: active) { .choice-mark { appearance: auto; } .choice-mark::before { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .choice-mark, .switch-track, .switch-track::after { transition-duration: var(--duration-reduced); } }
+}
+
+/* A dialog is centred like the native <dialog> it replaces (fit to its content, up to 28rem wide and the viewport's height). It is in the base
+   layer, so a panel or the image viewer, which set their own place and size in the legacy layer, win. */
+@layer base {
+  .ui-dialog { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; max-width: min(28rem, calc(100vw - var(--space-8))); max-height: calc(100dvh - var(--space-8)); overflow: auto; }
+  .ui-dialog[hidden], .ui-sheet[hidden] { display: none; }
+}

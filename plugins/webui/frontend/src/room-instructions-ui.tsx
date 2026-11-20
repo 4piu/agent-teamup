@@ -3,7 +3,6 @@ import {IconButton} from "./icons";
 import {HTTPError} from "./transport";
 import {instructionError, instructionSaveFailure, type RoomInstructionsStore} from "./room-instructions";
 import type {RoomInstructions, RoomSnapshot} from "./types";
-import "./room-instructions.css";
 import {Alert, Button, FormRow, FormSection, Textarea, Time} from "./ui";
 import {changedElsewhere} from "./config-settings";
 

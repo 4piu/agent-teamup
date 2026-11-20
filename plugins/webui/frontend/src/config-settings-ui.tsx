@@ -2,7 +2,6 @@ import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode
 import type {ConfigDocument, ConfigEntry} from "./config-settings";
 import {changedElsewhere, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
 import {Alert, Button, FormRow, FormSection, Input, Select, Switch} from "./ui";
-import "./config-settings.css";
 
 import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
 

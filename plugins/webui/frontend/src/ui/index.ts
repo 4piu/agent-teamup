@@ -16,4 +16,3 @@ export * from "./time";
 export * from "./truncated-text";
 export {TooltipLayer} from "../tooltip";
 export {RecipientPicker as Combobox} from "../recipient-picker";
-import "./ui.css";

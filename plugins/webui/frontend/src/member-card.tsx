@@ -5,7 +5,6 @@ import {avatarName, CardMachine} from "./member-card-state";
 import {BoundMemberCard} from "./member-runtime";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
-import "./member-card.css";
 import {Button, Popover, Sheet, useNarrow} from "./ui";
 
 /** The control Tab would reach after `from` if the card, which sits at the end of the page, were not in the way. */

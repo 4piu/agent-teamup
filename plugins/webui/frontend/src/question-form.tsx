@@ -4,7 +4,6 @@ import {IconButton} from "./icons";
 import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, questionCount, retryPending,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
-import "./questions.css";
 import {Badge, Button, Dialog, Input, Textarea} from "./ui";
 
 /** What the form needs from the room controller. */

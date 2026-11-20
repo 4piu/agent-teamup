@@ -4,7 +4,6 @@ import type { AddExistingWorkerArgs, CreateWorkerArgs, HostAdapter, WorkerComman
 import { TransportResponseLostError } from "./transport";
 import { Alert, Button, Dialog, Input, Select } from "./ui";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus } from "./worker-ui";
-import "./dialog-results.css";
 export const memberNameProblem = (name: string) => name.trim() && (Array.from(name.trim()).length > 64 || /\p{Cc}/u.test(name.trim())) ? "Names must be 1–64 characters with no control characters." : undefined;
 export const memberDescriptionProblem = (description: string) => Array.from(description).length > 4096 ? "Descriptions can be at most 4096 characters." : undefined;
 export const memberDetailsProblem = (name: string, description: string) => memberNameProblem(name) || memberDescriptionProblem(description);

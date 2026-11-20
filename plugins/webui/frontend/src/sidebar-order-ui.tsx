@@ -1,7 +1,6 @@
 import {useCallback, useEffect, useId, useRef, useState} from "react";
 import {Icon, IconButton} from "./icons";
 import type {MenuOrder} from "./member-menu";
-import "./sidebar-order.css";
 import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
 import {Button, OverflowActions} from "./ui";
 

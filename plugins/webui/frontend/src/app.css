@@ -1,0 +1,18 @@
+/* The page's one stylesheet entry (DS-9). Tailwind and the shadcn parts first; the colour tokens; then every legacy stylesheet in
+   `@layer legacy`, below Tailwind's utilities, so a part's classes always win over an old rule. The legacy sheets leave as the
+   DSYS slices rebuild their screens. */
+@import "./shadcn.css";
+@import "./tokens.css";
+@import "./accent-presets.css";
+@import "./dialog-controls.css" layer(legacy);
+@import "./ui/ui.css" layer(legacy);
+@import "./config-settings.css" layer(legacy);
+@import "./dialog-results.css" layer(legacy);
+@import "./member-card.css" layer(legacy);
+@import "./member-row.css" layer(legacy);
+@import "./questions.css" layer(legacy);
+@import "./room-instructions.css" layer(legacy);
+@import "./sidebar-order.css" layer(legacy);
+@import "./usage.css" layer(legacy);
+@import "./worker-conversation.css" layer(legacy);
+@import "./styles.css" layer(legacy);
