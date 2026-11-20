@@ -233,6 +233,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   const message = page.getByRole("textbox", {name: "Message"});
   await message.focus(); await page.keyboard.type("Browser keyboard proof");
   const send = page.getByRole("button", {name: "Send message"});
+  const sendElement = await send.elementHandle(); // the page behind a modal leaves the accessibility tree; keep the element itself
   await send.focus(); await page.keyboard.press("Enter");
 	await expect(page.getByRole("article", {name: "Message from Local Boss"}).getByText("Browser keyboard proof")).toBeVisible();
   const recorded = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json();
@@ -244,7 +245,7 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   await expect(adminDialog).toBeVisible();
   await expect(adminDialog.getByRole("button", {name: "Close"})).toBeFocused();
 	expect(await page.locator("main").evaluate((element) => (element as HTMLElement).inert)).toBe(true);
-	await send.evaluate((element) => element.focus());
+	await sendElement!.evaluate((element) => (element as HTMLElement).focus());
 	await expect(adminDialog.locator(":focus")).toHaveCount(1);
   await page.keyboard.press("Shift+Tab");
   await expect(adminDialog.locator(":focus")).toHaveCount(1);
@@ -443,6 +444,7 @@ test("read avatars, unread badge and presentation Seen without retired notices",
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region",{name:"Notices"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Clear pending queue"})).toHaveCount(0);
+  await expect(page.locator(".receipt-list:visible")).toHaveCount(0); // the popover has finished closing before the scan
   await expectAccessible(page);
 });
 

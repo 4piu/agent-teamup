@@ -46,7 +46,7 @@ export async function openRowMenu(page: Page, row: Locator, label: string): Prom
   if (!await touchDevice(page)) { await row.hover(); await trigger.click(); }
   else if (await trigger.isVisible()) await trigger.click();
   else { const box = (await row.boundingBox())!; await row.click({button: "right", position: {x: Math.min(80, box.width / 2), y: box.height / 2}}); }
-  const menu = page.getByRole("menu");
+  const menu = page.locator("[role=menu][data-open]");
   await expect(menu).toBeVisible();
   return menu;
 }

@@ -68,7 +68,7 @@ test("connection loss greys the profile dot without changing declared status", a
   const notice = page.locator(".ui-notice-stack .ui-alert");
   const lossAt = Date.now();
   await request.post(`${mock}/test/core-down`);
-  await expect(notice.locator(".ui-alert-title")).toHaveText("Lost the live connection. Reconnecting…", {timeout: Math.max(1, lossAt + 1000 - Date.now())});
+  await expect(notice.locator("[data-slot=alert-title]")).toHaveText("Lost the live connection. Reconnecting…", {timeout: Math.max(1, lossAt + 1000 - Date.now())});
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "lost", {timeout: 15000});
   await expect(dot).toHaveAttribute("data-status", "offline");
   await expect(picker).toHaveAttribute("data-status", "available"); await expect(picker).toHaveAttribute("title", /Offline/);
@@ -79,8 +79,8 @@ test("connection loss greys the profile dot without changing declared status", a
   }
   // P7 A6.4/A9.2/A26: loss has one notice, no extra detail or live Retry.
   await expect(notice).toHaveCount(1);
-  await expect(notice.locator(".ui-alert-title")).toHaveText("Lost the live connection. Reconnecting…");
-  await expect(notice.locator(".ui-alert-detail")).toHaveCount(0);
+  await expect(notice.locator("[data-slot=alert-title]")).toHaveText("Lost the live connection. Reconnecting…");
+  await expect(notice.locator("[data-slot=alert-description]")).toHaveCount(0);
   await expect(notice.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);
   await expect(notice).not.toContainText(/502|`/);
   await page.screenshot({path: info.outputPath("disconnected-notice.png")});

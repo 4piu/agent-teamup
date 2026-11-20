@@ -273,7 +273,7 @@ test('READSCROLL A-10 delta: every channel has a row menu; mouse hover and keybo
       await page.locator('#messages-heading').hover(); await row.locator('.channel-button').focus(); await expect(trigger).toBeVisible();
     }
     await openRowMenu(page, row, c.name);
-    const actions = page.getByRole('menu');
+    const actions = page.locator('[role=menu][data-open]');
     await expect(actions.getByRole('menuitem', {name: 'Edit channel', exact: true})).toBeVisible();
     await expect(actions.getByRole('menuitem', {name: 'Mark all as read', exact: true})).toHaveCount(c.id === unread.id ? 1 : 0);
     await page.keyboard.press('Escape');

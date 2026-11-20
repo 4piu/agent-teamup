@@ -46,7 +46,7 @@ test("a lost connection is one notice in the page flow above the messages, never
   await request.post(`${mock}/test/core-down`);
   const notice = page.locator(".ui-notice-stack .ui-alert");
   await expect(notice).toContainText("Lost the live connection. Reconnecting…", {timeout: 15_000});
-  expect(await notice.evaluate((element) => getComputedStyle(element).position)).toBe("static");
+  expect(["static", "relative"], "in the flow: never absolute, fixed or sticky").toContain(await notice.evaluate((element) => getComputedStyle(element).position));
   const box = (await notice.boundingBox())!;
   expect((await page.locator("#message-scroller").boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
   await expect(notice.getByRole("button", {name: "Retry", exact: true})).toHaveCount(0);

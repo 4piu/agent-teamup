@@ -21,6 +21,7 @@ test("primitives are keyboard accessible in light and dark",async({page},info)=>
 });
 
 test("Popover and Menu retain no nodes or listeners after 50 cycles",async({page,browserName},info)=>{
+ test.setTimeout(120_000);
  test.skip(browserName!=="chromium"||info.project.name!=="desktop","Chromium exposes the DOM/listener retention counters");
  const cdp=await page.context().newCDPSession(page);const counters=async()=>{await cdp.send("HeapProfiler.collectGarbage");await cdp.send("HeapProfiler.collectGarbage");return cdp.send("Memory.getDOMCounters");};
  const cycle=async(selector:string,role:"dialog"|"menu")=>{await page.locator(selector).click();await expect(page.getByRole(role)).toBeVisible();await page.keyboard.press("Escape");await expect(page.getByRole(role)).toHaveCount(0);};

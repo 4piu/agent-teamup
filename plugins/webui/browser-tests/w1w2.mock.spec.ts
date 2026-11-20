@@ -22,7 +22,7 @@ test.beforeEach(async ({page, request}) => {
 
 for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered groups and read-only sources (${theme})`, async ({page}, info) => {
   await page.emulateMedia({colorScheme: theme}); await openPaired(page); const panel = await roomTab(page);
-  const headings = await panel.getByRole("heading").allTextContents();
+  const headings = await panel.locator("legend").allTextContents();
   // S-1: the Room tab shows the room groups only; plugin sections and Worker templates moved out.
   expect(headings).toContain("Room");
   for (const gone of ["Demo Plugin", "missing.plugin", "Worker templates"]) expect(headings).not.toContain(gone);

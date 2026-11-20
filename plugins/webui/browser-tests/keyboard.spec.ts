@@ -448,8 +448,8 @@ for (const size of sizes) {
       await expect(panel.getByRole("button", {name: "Close"})).toBeFocused();
       for (let index = 0; index < 60; index++) {
         await page.keyboard.press("Tab");
-        const inside = await panel.evaluate((element) => element.contains(document.activeElement) ? "" : `${document.activeElement?.tagName} ${document.activeElement?.textContent?.slice(0, 40)}`);
-        expect(inside, `${opener}: Tab ${index + 1} left the dialog`).toBe("");
+        // Base UI's focus guards hand focus back on the next frame: it must be inside the dialog within a second.
+        await expect.poll(() => panel.evaluate((element) => element.contains(document.activeElement) ? "" : `${document.activeElement?.tagName} ${document.activeElement?.textContent?.slice(0, 40)}`), {message: `${opener}: Tab ${index + 1} left the dialog`, timeout: 1000}).toBe("");
       }
       await page.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);

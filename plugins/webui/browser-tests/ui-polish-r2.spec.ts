@@ -112,7 +112,7 @@ test("C-4: General has no help text, and its options explain themselves", async 
   await expect(panel.getByRole("radio", {name: "System", exact: true})).toBeVisible();
   // P7 R-1/R-9: Room entry meanings and display-name help remain.
   for (const name of ["Appearance", "Notifications", "Messages"]) {
-    const section=panel.locator("section.ui-form-section").filter({has:page.getByRole("heading",{name,exact:true})});
+    const section=panel.locator(".ui-form-section").filter({has:page.locator("legend",{hasText:new RegExp(`^${name}$`)})});
     await expect(section).toHaveCount(1);
     await expect(section.locator(".ui-form-help")).toHaveCount(0);
   }
@@ -156,7 +156,7 @@ test("C-5: section headings use sentence case and base type, and row labels are 
   const panel = await settingsTab(page, "General");
   const probe = (name: string) => page.evaluate((variable) => { const element = document.createElement("span"); element.style.color = `var(${variable})`; document.body.append(element); const colour = getComputedStyle(element).color; element.remove(); return colour; }, name);
   const ink = await probe("--foreground");
-  const headings = await panel.locator(".ui-form-section > h3").evaluateAll((items) => items.map((h) => { const css = getComputedStyle(h); return {text: h.textContent, size: css.fontSize, weight: css.fontWeight, transform: css.textTransform, spacing: css.letterSpacing, colour: css.color, top: css.marginTop, bottom: css.marginBottom, sectionGap: getComputedStyle(h.parentElement!).marginTop, first: h.parentElement!.matches(":first-child")}; }));
+  const headings = await panel.locator(".ui-form-section > legend").evaluateAll((items) => items.map((h) => { const css = getComputedStyle(h); return {text: h.textContent, size: css.fontSize, weight: css.fontWeight, transform: css.textTransform, spacing: css.letterSpacing, colour: css.color, top: css.marginTop, bottom: css.marginBottom, sectionGap: getComputedStyle(h.parentElement!).marginTop, first: h.parentElement!.matches(":first-child")}; }));
   expect(headings.length).toBeGreaterThan(2);
   const rem = parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize));
   const space = (variable: string) => page.evaluate((name) => { const element = document.createElement("div"); element.style.height = `var(${name})`; document.body.append(element); const value = getComputedStyle(element).height; element.remove(); return value; }, variable);
@@ -172,7 +172,7 @@ test("C-5: section headings use sentence case and base type, and row labels are 
   }
   const labels = await panel.locator(".ui-form-label > label, .ui-form-label-text").evaluateAll((items) => items.map((label) => { const css = getComputedStyle(label); return {text: label.textContent, size: css.fontSize, weight: css.fontWeight, colour: css.color}; }));
   expect(labels.length).toBeGreaterThan(4);
-  const base = await page.evaluate(() => { const element = document.createElement("span"); element.style.fontSize = "var(--text-base)"; document.body.append(element); const size = getComputedStyle(element).fontSize; element.remove(); return size; });
+  const base = await page.evaluate(() => { const element = document.createElement("span"); element.style.fontSize = "var(--text-sm)"; document.body.append(element); const size = getComputedStyle(element).fontSize; element.remove(); return size; });
   for (const label of labels) { expect(label.size, label.text!).toBe(base); expect(label.weight).toBe("500"); expect(label.colour).toBe(ink); }
 });
 
@@ -222,5 +222,5 @@ test("C-7: the badge spinner stands still under reduced motion", async ({page, r
   await expect(spinner).toHaveCount(1);
   expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
   await page.emulateMedia({reducedMotion: "no-preference"});
-  expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("ui-badge-spin");
+  expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("spin");
 });

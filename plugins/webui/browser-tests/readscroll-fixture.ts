@@ -83,7 +83,7 @@ export async function openRowMenu(page: Page, row: Locator, name: string) {
   if (!test.info().project.use.isMobile) {await row.hover(); await trigger.click();}
   else if (await trigger.isVisible()) await trigger.click();
   else {const box = (await row.boundingBox())!; await row.click({button: 'right', position: {x: Math.min(80, box.width / 2), y: box.height / 2}});}
-  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.locator('[role=menu][data-open]')).toBeVisible();
 }
 export async function personal(page: Page) {await navigation(page); await page.getByRole('button', {name: 'For you', exact: true}).click(); await expect(page.locator('#messages-heading')).toHaveText('For you');}
 export async function automatic(page: Page, on: boolean) {

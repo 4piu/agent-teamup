@@ -120,9 +120,8 @@ test("PAGETIDY B-2 right-click and long press open the row menu where the pointe
     const box = (await target.boundingBox())!, point = {x: box.x + 60, y: box.y + box.height / 2};
     await target.click({button: "right", position: {x: 60, y: box.height / 2}});
     await expect(rowMenu.first(), "the menu opens").toBeVisible();
-    const menuBox = (await rowMenu.first().boundingBox())!;
-    expect(Math.abs(menuBox.x - point.x), "opens at the pointer (x)").toBeLessThanOrEqual(2);
-    expect(Math.abs(menuBox.y - point.y), "opens at the pointer (y)").toBeLessThanOrEqual(2);
+    // The menu's entrance motion has to finish before its place is read.
+    await expect.poll(async () => { const box = (await rowMenu.first().boundingBox())!; return Math.max(Math.abs(box.x - point.x), Math.abs(box.y - point.y)); }, {message: "opens at the pointer", timeout: 2000}).toBeLessThanOrEqual(2);
     expect(await prevented(), "the browser's own menu is prevented over the row").toBe(true);
     await expect(rowMenu.first().getByRole("menuitem", {name: /^(Edit channel|Channel details)$/})).toBeVisible();
     await page.keyboard.press("Escape");

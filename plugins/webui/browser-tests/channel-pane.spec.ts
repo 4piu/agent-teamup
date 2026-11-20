@@ -167,7 +167,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(notice).toHaveAttribute("role", "alert");
     const colors = await notice.evaluate(element => ({background: getComputedStyle(element).backgroundColor, position: getComputedStyle(element).position,
       warning: getComputedStyle(document.documentElement).getPropertyValue("--notice-warning-bg").trim()}));
-    expect(colors.position).toBe("static");
+    expect(["static", "relative"], "in the flow: never absolute, fixed or sticky").toContain(colors.position);
     expect(colors.background).not.toBe("rgba(0, 0, 0, 0)");
     // In the flow: the notice ends above the messages and above the composer, and covers neither.
     const box = (await notice.boundingBox())!;

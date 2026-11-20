@@ -11,17 +11,17 @@ type FirstFrame = {
     controls: string[];
 };
 async function captureFirstFrame(page: Page) {
+    // The dialog is a Base UI popup (role=dialog), not a showModal() call: record its first appearance in the document, before paint.
     await page.addInitScript(() => {
-        const show = HTMLDialogElement.prototype.showModal;
-        HTMLDialogElement.prototype.showModal = function () {
-            show.call(this);
-            (window as unknown as {
-                p6First: FirstFrame;
-            }).p6First = {
-                height: this.getBoundingClientRect().height, hasForm: !!this.querySelector("form"),
-                controls: [...this.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
+        const record = () => {
+            const node = document.querySelector("[role=dialog]");
+            if (!node || (window as unknown as {p6First?: FirstFrame}).p6First) return;
+            (window as unknown as {p6First: FirstFrame}).p6First = {
+                height: node.getBoundingClientRect().height, hasForm: !!node.querySelector("form"),
+                controls: [...node.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
             };
         };
+        new MutationObserver(record).observe(document, {childList: true, subtree: true});
     });
 }
 async function placeholder(dialog: Locator, names: string[], text: string) {

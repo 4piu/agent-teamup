@@ -113,7 +113,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
       const between = [...header.querySelectorAll("*")].filter(node => {const b = node.getBoundingClientRect(), s = getComputedStyle(node); return b.top >= name.bottom && b.bottom <= tab.top && (parseFloat(s.borderTopWidth) > 0 || parseFloat(s.borderBottomWidth) > 0);}).length;
       const ring = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 || style.boxShadow !== "none";
       const after = getComputedStyle(el, "::after");
-      return {gap: tab.top - name.bottom, token, between, tabBottom: tab.bottom, headerBottom: bounds.bottom, underline: parseFloat(style.borderBottomWidth) || parseFloat(after.height), ring};
+      return {gap: tab.top - name.bottom, token, between, tabBottom: tab.bottom, headerBottom: bounds.bottom, underline: after.content !== "none" ? parseFloat(after.height) : parseFloat(style.borderBottomWidth), ring};
     });
     check(header.gap).toBeGreaterThanOrEqual(-1); check(header.gap).toBeLessThanOrEqual(header.token + 1);
     check(header.between).toBe(0); check(Math.abs(header.tabBottom - header.headerBottom)).toBeLessThanOrEqual(1);
