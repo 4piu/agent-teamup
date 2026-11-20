@@ -705,11 +705,11 @@ export function App({controller, browserAccess}: AppProps) {
 	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
 	  <div className="channel-scroller">
       {snapshot?.caller.member_id && <ul className="personal-views">
-        <li><Button variant="ghost" type="button" className="channel-button ui-text-action for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
+        <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</Button>
-        </li><li><Button variant="ghost" type="button" className="channel-button ui-text-action for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
+        </li><li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</Button></li>
-        <li><Button variant="ghost" type="button" className="channel-button ui-text-action for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
+        <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
           {(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</Button></li>
       </ul>}
@@ -726,7 +726,7 @@ export function App({controller, browserAccess}: AppProps) {
           badge={(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
             aria-label={`Jump to first unread in ${channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`}: ${room.inbox?.byChannel[channel.id]} unread messages`}
             onClick={() => void jumpUnread(channel.id)}><Badge tone="accent" count>{room.inbox?.byChannel[channel.id]}</Badge></Button>}>
-          <Button variant="ghost" className="channel-button ui-text-action" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
+          <Button variant="ghost" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
               draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channel.id);

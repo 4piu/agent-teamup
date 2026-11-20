@@ -46,7 +46,7 @@ button:not(.ui-button) { font: inherit; }
 .channels-section { padding-top: var(--space-3); }
 .channel-button { width: 100%; text-align: left; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; cursor: pointer; font-size: var(--text-sm); line-height: var(--leading-sm); }
 .personal-views .channel-button:hover { background: var(--accent); }
-.personal-views .channel-button[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 700; }
+.personal-views .channel-button[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .channel-button > span { display: flex; align-items: center; gap: var(--space-1_5); min-width: 0; }
 .channel-button.ui-button {
   --text-action-padding: var(--space-2);
@@ -510,7 +510,7 @@ button:not(.ui-button) { font: inherit; }
 .channels li { position: relative; }
 .channel-scroller .channels-section > ul > li { display: flex; align-items: center; border-radius: var(--radius-md); }
 .channel-row:hover { background: var(--accent); }
-.channel-row[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 700; }
+.channel-row[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .channel-scroller .channels-section > ul > li .channel-button { flex: 1; min-width: 0; padding-right: var(--space-2); background: transparent; }
 .channel-unread-action { flex: none; border: 0; min-width: max(1.5rem, var(--hit-height)); padding: 0; cursor: pointer; }
 /* The unread bar (contract UI-2 §4): in the flow under the channel header and notices, so it never covers the header or the first message. */
