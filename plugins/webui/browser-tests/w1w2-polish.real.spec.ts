@@ -39,13 +39,23 @@ test("P-1 R-4 changed-elsewhere uses existing inline warning styling",async({pag
  const warning=page.locator('.channel-settings .ui-alert[data-tone="warning"]').filter({hasText:"Changed elsewhere"});await expect(warning).toBeVisible();
  await capture(page,"P-1-channel-warning-oracle");expect(actual,"P-1: computed ink matches real channel conflict Alert warning").toBe(await warning.evaluate(el=>getComputedStyle(el).color));
 });
-test("P-2 R-15 away label and minutes control stay on one desktop line",async({page})=>{
- await open(page);const popover=await profile(page),select=popover.getByRole("combobox",{name:"Set me away after",exact:true});await expect(select).toBeVisible();
+// DSYS-1 DS-14 / A-7 (restates P-2 R-15): at 1440, 900 and 390 px, light and dark, the away label is one line; the control is either to the
+// right of the label on its line, or directly below it with its left edge within 1 px of the label's; the select shows its whole chosen value.
+for(const size of [{width:1440,height:900},{width:900,height:900},{width:390,height:844}])for(const theme of ["light","dark"] as const)
+test(`P-2 R-15 / DS-14 the away label and its minutes control, one line or stacked, with the whole value shown at ${size.width} ${theme}`,async({page})=>{
+ await open(page);await page.setViewportSize(size);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
+ const popover=await profile(page),select=popover.getByRole("combobox",{name:"Set me away after",exact:true});await expect(select).toBeVisible();
  const geometry=await select.evaluate(el=>{const label=el.closest("label")!,walker=document.createTreeWalker(label,NodeFilter.SHOW_TEXT);let text:Node|null=null;while((text=walker.nextNode())){if(text.textContent?.includes("Set me away after"))break;}if(!text)throw new Error("Away label text is absent");
- const range=document.createRange();range.selectNodeContents(text);const box=el.getBoundingClientRect();return {label:[...range.getClientRects()].map(r=>({y:r.y,height:r.height,right:r.right})),control:{x:box.x,y:box.y,bottom:box.bottom}};});
- await capture(page,"P-2-away-line");expect(geometry.label,"P-2: label itself is one line").toHaveLength(1);
- expect(geometry.label[0].y,"P-2: label overlaps control line").toBeLessThan(geometry.control.bottom);expect(geometry.label[0].y+geometry.label[0].height).toBeGreaterThan(geometry.control.y);
- expect(geometry.label[0].right,"P-2: control follows label").toBeLessThanOrEqual(geometry.control.x+1);
+ const range=document.createRange();range.selectNodeContents(text);const box=el.getBoundingClientRect(),css=getComputedStyle(el),rects=[...range.getClientRects()];
+ const canvas=document.createElement("canvas").getContext("2d")!;canvas.font=css.font;const value=(el as HTMLSelectElement).selectedOptions[0]?.text??"";
+ return {label:rects.map(r=>({x:r.x,y:r.y,height:r.height,right:r.right})),control:{x:box.x,y:box.y,bottom:box.bottom,width:box.width},value,valueWidth:canvas.measureText(value).width,padding:parseFloat(css.paddingLeft)+parseFloat(css.paddingRight)};});
+ await capture(page,`P-2-away-line-${size.width}-${theme}`);expect(geometry.label,"DS-14: the label is one line").toHaveLength(1);
+ const label=geometry.label[0],control=geometry.control;
+ const sameLine=label.y<control.bottom&&label.y+label.height>control.y&&label.right<=control.x+1;
+ const below=control.y>=label.y+label.height-1&&Math.abs(control.x-label.x)<=1;
+ expect(sameLine||below,`DS-14: the control is right of the label on its line, or directly below it, left-aligned (label ${JSON.stringify(label)}, control ${JSON.stringify(control)})`).toBe(true);
+ expect(geometry.value,"setup: the select has a chosen value").not.toBe("");
+ expect(control.width,`DS-14: the select shows its whole value "${geometry.value}" (text ${geometry.valueWidth}px + padding ${geometry.padding}px)`).toBeGreaterThanOrEqual(geometry.valueWidth+geometry.padding-1);
 });
 test("P-3 R-5 room and channel instruction textareas use panel control width",async({page})=>{
  await open(page);const panel=await roomTab(page),field=panel.getByRole("textbox",{name:"Room instructions",exact:true});await field.scrollIntoViewIfNeeded();await capture(page,"P-3-room-width");
