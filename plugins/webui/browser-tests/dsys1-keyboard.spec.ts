@@ -49,6 +49,7 @@ test("Settings tabs: arrows move between tabs, Home and End go to the ends, Tab 
   await expect(tabs.first()).toBeFocused();
   // A tab activates on Enter (and Space), as it does on click.
   await press(page, "ArrowRight");
+  await expect(tabs.nth(1)).toBeFocused();
   await press(page, "Enter");
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
   // Tab leaves the strip: the next stop is no tab of it, and still inside the dialog.

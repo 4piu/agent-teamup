@@ -81,7 +81,7 @@ test("channel rows are compact with description tooltips and smaller reachable e
     await expect(edit).toBeVisible();
   }
   await edit.press("Enter");
-  const menu = page.getByRole("menu");
+  const menu = page.locator("[role=menu][data-open]");
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem", {name: "Edit channel", exact: true})).toBeVisible();
   await expect(menu.getByRole("menuitem", {name: "Mark all as read", exact: true})).toBeVisible();
@@ -192,7 +192,7 @@ test("on touch only the current channel shows the ⋯; the other rows reach Edit
   await expect(current.getByRole("button", {name: /^Actions for # /})).toBeVisible();
   // While the open channel has unread, its menu offers Mark all as read.
   await current.getByRole("button", {name: /^Actions for # /}).click();
-  await expect(page.getByRole("menu").getByRole("menuitem", {name: "Mark all as read", exact: true})).toBeVisible();
+  await expect(page.locator("[role=menu][data-open]").getByRole("menuitem", {name: "Mark all as read", exact: true})).toBeVisible();
   await page.keyboard.press("Escape");
   // With nothing unread in it, the open row keeps its ⋯ and its menu drops Mark all as read.
   const {demoRoom} = await import("./demo-room.mjs");
@@ -202,13 +202,13 @@ test("on touch only the current channel shows the ⋯; the other rows reach Edit
   await page.reload(); await expectPageConnected(page); await drawer(page);
   await expect(rows.getByRole("button", {name: /^Edit # /})).toHaveCount(0);
   await current.getByRole("button", {name: /^Actions for # /}).click();
-  await expect(page.getByRole("menu").getByRole("menuitem", {name: /^(Edit channel|Channel details)$/})).toBeVisible();
-  await expect(page.getByRole("menu").getByRole("menuitem", {name: "Mark all as read", exact: true})).toHaveCount(0);
+  await expect(page.locator("[role=menu][data-open]").getByRole("menuitem", {name: /^(Edit channel|Channel details)$/})).toBeVisible();
+  await expect(page.locator("[role=menu][data-open]").getByRole("menuitem", {name: "Mark all as read", exact: true})).toHaveCount(0);
   await page.keyboard.press("Escape");
   const other = rows.filter({hasNot: page.locator('[aria-current="page"]')}).first();
   await expect(other.getByRole("button", {name: /^Actions for # /})).toBeHidden();
   const box = (await other.boundingBox())!;
   await other.click({button: "right", position: {x: 80, y: box.height / 2}});
-  await page.getByRole("menu").getByRole("menuitem", {name: /^(Edit channel|Channel details)$/}).click();
+  await page.locator("[role=menu][data-open]").getByRole("menuitem", {name: /^(Edit channel|Channel details)$/}).click();
   await expect(page.getByRole("dialog", {name: /^# /})).toBeVisible();
 });

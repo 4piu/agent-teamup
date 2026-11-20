@@ -13,7 +13,8 @@ function paint(node: Element) {
   context.clearRect(0, 0, 1, 1); context.fillStyle = "#fff"; context.fillRect(0, 0, 1, 1);
   for (const element of chain) { const background = getComputedStyle(element).backgroundColor; context.fillStyle = background; context.fillRect(0, 0, 1, 1); }
   const value = getComputedStyle(node);
-  return {color: read(value.color), background: Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3), outline: read(value.outlineColor), border: value.borderColor, borderWidth: value.borderWidth, radius: value.borderRadius, padding: value.padding, font: value.font, opacity: value.opacity};
+  const background = Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3); // read before read() reuses the canvas
+  return {color: read(value.color), background, outline: read(value.outlineColor), border: value.borderColor, borderWidth: value.borderWidth, radius: value.borderRadius, padding: value.padding, font: value.font, opacity: value.opacity};
 }
 const style = async (element: Locator) => { const value = await element.evaluate(paint); return {...value, color: value.color, background: value.background.join(",")}; };
 const rgb = (value: number[] | string) => typeof value === "string" ? value.split(",").map(Number) : value;

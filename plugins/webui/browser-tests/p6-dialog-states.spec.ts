@@ -21,7 +21,8 @@ async function captureFirstFrame(page: Page) {
                 controls: [...node.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
             };
         };
-        new MutationObserver(record).observe(document, {childList: true, subtree: true});
+        // The first frame the dialog can be painted in: read at the animation frame after it joins the document.
+        new MutationObserver(() => { if (document.querySelector("[role=dialog]")) requestAnimationFrame(record); }).observe(document, {childList: true, subtree: true});
     });
 }
 async function placeholder(dialog: Locator, names: string[], text: string) {
