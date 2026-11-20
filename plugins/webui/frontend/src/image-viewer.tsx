@@ -39,7 +39,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       <IconButton icon="minus" label="Zoom out" disabled={unavailable || view.scale <= .25} onClick={() => zoom(1 / 1.25)} />
       <output aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
       <IconButton icon="plus" label="Zoom in" disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
-      <Button variant="ghost" type="button" disabled={unavailable} onClick={fit}>Fit</Button>
+      <Button variant="outline" type="button" disabled={unavailable} onClick={fit}>Fit</Button>
       <FileDownload url={url} name={name} />
       <IconButton buttonRef={closeButton} icon="close" label="Close image" onClick={close} />
     </div>

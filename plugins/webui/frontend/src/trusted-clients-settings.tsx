@@ -188,7 +188,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
     <span className="trusted-browser-times">Added <Time value={client.created_at} /> · used <Time value={client.last_used_at} /> · {expiryText(client)}</span>
     <label className="trusted-browser-expiry"><span>Expire</span><Select aria-label={`Expire ${client.name}`} disabled={pending || expiryPending !== undefined} value={expiryPending ?? expiry.selected} onChange={event => void chooseExpiry(event.target.value)}>
       {expiry.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>
-    <IconButton buttonRef={revokeButton} icon="trash" label={`Revoke ${client.name}`} onClick={() => {setMode("revoke");setError(null);}} />
+    <IconButton buttonRef={revokeButton} icon="trash" className="destructive-action" label={`Revoke ${client.name}`} onClick={() => {setMode("revoke");setError(null);}} />
   </div>
     {mode === "revoke" && <Dialog open actions="footer" title={`Revoke ${client.name}?`} context={current ? "This browser" : client.name}
       confirmLabel="Revoke" confirmVariant="destructive" onClose={cancelRevoke} onConfirm={() => void revoke()} returnTo={revokeButton}>

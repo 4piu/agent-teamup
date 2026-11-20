@@ -33,7 +33,9 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
   useEffect(()=>{if (roomFocusRequest && allowed) setTab("room");},[roomFocusRequest,allowed]);
   const id = useId();
   const shown = tabs.includes(tab) ? tab : "webui";
-  const tabStrip = useRef<HTMLDivElement>(null);
+  const tabStrip = useRef<HTMLDivElement | null>(null);
+  // The strip mounts with the dialog's content, after this component, so it is observed once it exists.
+  const [stripNode, setStripNode] = useState<HTMLDivElement | null>(null);
   const [edges, setEdges] = useState({left: false, right: false});
   const measureTabs = () => {
     const strip = tabStrip.current;
@@ -44,10 +46,13 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
   // An overlay cue, not a new layout row, exposes hidden tabs. It exists only
   // while the open Settings strip overflows; no polling or background work.
   useEffect(() => {
-    const strip = tabStrip.current; if (!strip) return;
-    measureTabs(); const observer = new ResizeObserver(measureTabs); observer.observe(strip);
+    if (!stripNode) return;
+    measureTabs(); if (typeof ResizeObserver === "undefined") return; const observer = new ResizeObserver(measureTabs); observer.observe(stripNode);
     return () => observer.disconnect();
-  }, [tabs.length]);
+  }, [stripNode, tabs.length]);
+  // The selected tab is always in view, on open and when it changes.
+  useEffect(() => { document.getElementById(`${id}-${shown}-tab`)?.scrollIntoView?.({block: "nearest", inline: "nearest"}); }, [id, shown]);
+  const scrollTabs = (direction: -1 | 1) => { const strip = tabStrip.current; strip?.scrollBy?.({left: direction * strip.clientWidth * 0.6, behavior: "smooth"}); };
   const move = (offset: number) => {
     const next = tabs[(tabs.indexOf(shown) + offset + tabs.length) % tabs.length];
     setTab(next);
@@ -57,7 +62,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
     });
   };
   return <Dialog open dialogRef={panelRef} className="details-panel settings-panel" title="Settings" onClose={close} headerActions={headerActions}>
-    {tabs.length > 1 && <div className="settings-tabs-wrap"><Tabs ref={tabStrip} onScroll={measureTabs} className="settings-tabs" aria-label="Settings sections"
+    {tabs.length > 1 && <div className="settings-tabs-wrap"><Tabs ref={(node) => { tabStrip.current = node; setStripNode(node); }} onScroll={measureTabs} className="settings-tabs" data-scroll="" aria-label="Settings sections"
       onKeyDown={(event) => {
         // The strip activates a tab as focus moves (the kit's Tabs only move focus when this leaves the key alone).
         if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
@@ -67,7 +72,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
       }}>
       {tabs.map((value) => <Tab key={value} id={`${id}-${value}-tab`} aria-selected={shown === value}
         aria-controls={`${id}-panel`} onClick={() => setTab(value)}>{tabNames[value]}</Tab>)}
-    </Tabs>{edges.left && <span className="settings-tab-cue" data-side="left" aria-hidden="true">‹</span>}{edges.right && <span className="settings-tab-cue" data-side="right" aria-hidden="true">›</span>}</div>}
+    </Tabs>{edges.left && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}>‹</Button>}{edges.right && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}>›</Button>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? <>{webui}{!allowed && generalInstructions}</> : shown === "room" ? roomSettings : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
@@ -166,7 +171,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
             {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
           </>}
           {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
-          {!webui && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
+          {!webui && <Button variant="destructive" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
         </div>}
       </li>;
     })}</ul>}

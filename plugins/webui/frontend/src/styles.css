@@ -391,9 +391,9 @@ button:not(.ui-button) { font: inherit; }
 .actions-anchor > [role="status"] { position: absolute; z-index: calc(var(--z-base) + 6); top: calc(100% + var(--space-1)); right: 0; max-width: min(18rem, calc(100vw - var(--space-4)));
   padding: var(--space-1) var(--space-1_5); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow-sm); font-size: var(--text-sm); white-space: normal; }
 .reply-quote { margin: var(--space-0_5) 0 var(--space-1); padding-left: var(--space-2); border-left: .2rem solid var(--border); color: var(--muted-foreground); font-size: var(--text-sm); }
-.reply-quote p, .reply-link { margin: 0; display: inline-flex; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; text-align: left; }
+.reply-quote p, .reply-link { max-width: 100%; min-width: 0; margin: 0; display: inline-flex; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; text-align: left; }
 .reply-quote .icon { width: .9rem; height: .9rem; }
-.reply-link.ui-button { justify-content: flex-start; min-height: 1.5rem; padding: 0 var(--space-1); height: auto; text-align: left; color: inherit; font: inherit; }
+.reply-link.ui-button { white-space: normal; max-width: 100%; min-width: 0; flex-shrink: 1; justify-content: flex-start; min-height: 1.5rem; padding: 0 var(--space-1); height: auto; text-align: left; color: inherit; font: inherit; }
 .reply-link:hover { color: var(--foreground); text-decoration: underline; }
 .message-row .fold-toggle.ui-button { display: flex; margin-block-start: var(--space-0_5); padding-inline: var(--text-action-padding); }
 .message-row footer:empty { display: none; }
@@ -545,7 +545,7 @@ button:not(.ui-button) { font: inherit; }
 /* The composer text grows automatically up to 40% of the viewport. */
 .composer { padding-block: var(--space-1_5); gap: var(--space-1); max-height: none; }
 .composer > .hint { margin-top: var(--space-1); }
-.composer textarea { width: 100%; min-height: max(2.6rem, var(--hit-height)); max-height: 40dvh; overflow-y: auto; font-weight: 400; line-height: var(--leading-base); }
+.composer textarea { padding-block: var(--space-2); width: 100%; min-height: max(2.6rem, var(--hit-height)); max-height: 40dvh; overflow-y: auto; font-weight: 400; line-height: var(--leading-base); }
 .recipients-field {
   --recipient-height: max(var(--control-height), var(--hit-height));
   position: relative;
@@ -601,15 +601,18 @@ button:not(.ui-button) { font: inherit; }
 .settings-tabs [role="tab"][aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--primary); }
 .settings-tab-cue {
   position: absolute;
-  inset-block: 0;
-  width: var(--space-3);
+  inset-block: 0 1px;
+  width: max(var(--space-8), var(--hit-height));
   display: grid;
   place-items: center;
-  background: var(--card);
-  color: var(--muted-foreground);
+  border: 0;
+  padding: 0;
+  color: var(--foreground);
   font-size: var(--text-lg);
-  pointer-events: none;
+  cursor: pointer;
 }
+.settings-tab-cue[data-side="right"] { background: linear-gradient(to right, transparent, var(--card) 55%); }
+.settings-tab-cue[data-side="left"] { background: linear-gradient(to left, transparent, var(--card) 55%); }
 .settings-tab-cue[data-side="right"] { inset-inline-end: 0; }
 .settings-tab-cue[data-side="left"] { inset-inline-start: 0; }
 @media (max-width: 640px) {
@@ -868,7 +871,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
    a sibling overflows. Alternative: an overlay hides controls. Cost: local layout. */
 .authenticated-frame {height:100dvh;min-height:0;display:flex;flex-direction:column;}
 .authenticated-notice {flex:none;margin: 0;padding: var(--space-1_5) var(--space-2_5);color:var(--muted-foreground);font-size: var(--text-sm);overflow-wrap:anywhere;}
-.mention-chip{display:inline;border:0;border-radius:var(--radius-sm);padding:0 var(--space-0_5);background:var(--muted);color:inherit;font:inherit;font-weight:600;cursor:pointer}.mention-chip[data-self]{background:var(--accent-soft);color:var(--accent-foreground)}.mention-chip[data-inactive]{color:var(--muted-foreground)}.mention-anchor{position:relative;display:inline}.mention-card{position:absolute;z-index:var(--z-overlay);left:0;top:calc(100% + 4px);min-width:12rem;padding:var(--space-2);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--popover);box-shadow:var(--shadow-lg);display:grid;gap:var(--space-1)}.mention-card small,.mention-card span{display:block;color:var(--muted-foreground)}
+.mention-chip{display:inline;height:auto;min-height:0;min-width:0;line-height:inherit;border:0;border-radius:var(--radius-sm);padding:0 var(--space-0_5);background:var(--muted);color:inherit;font:inherit;font-weight:600;cursor:pointer}.mention-chip[data-self]{background:var(--accent-soft);color:var(--accent-foreground)}.mention-chip[data-inactive]{color:var(--muted-foreground)}.mention-anchor{position:relative;display:inline}.mention-card{position:absolute;z-index:var(--z-overlay);left:0;top:calc(100% + 4px);min-width:12rem;padding:var(--space-2);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--popover);box-shadow:var(--shadow-lg);display:grid;gap:var(--space-1)}.mention-card small,.mention-card span{display:block;color:var(--muted-foreground)}
 .mention-picker{position:absolute;z-index:var(--z-modal);left:0;right:0;bottom:100%;max-height:calc(8 * 44px + 2 * var(--space-1));overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--popover);box-shadow:var(--shadow-lg);padding:var(--space-1)}.mention-picker button{width:100%;min-height:44px;display:flex;align-items:center;gap:var(--space-2);border:0;border-radius:var(--radius-sm);background:transparent;color:inherit;text-align:left;padding:var(--space-2)}.mention-picker button[aria-selected=true]{background:var(--accent-soft)}.mention-picker small{margin-left:auto;color:var(--muted-foreground)}.composer{position:relative;z-index:var(--z-overlay)}.composer:has(.mention-picker){overflow:visible}
 .authenticated-content {flex:1;min-height:0;}
 .authenticated-frame .app-shell {height:100%;}
@@ -959,3 +962,21 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .message-attachments .attachment-item > .icon-button { grid-row: 2; align-self: center; }
 .message-attachments .attachment-file > :not(.attachment-file-title), .message-attachments .attachment-item > .validation-error { grid-column: 1 / -1; grid-row: 3; }
 .ui-truncated-text { gap: 0; }
+
+/* DSYS-1 review: a radio or checkbox row is the mark and its label on one line, the whole row the hit area (C); a fieldset in a dialog or panel has no frame of its own (I). */
+label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); min-height: max(var(--control-height), var(--hit-height)); font-weight: 400; cursor: pointer; }
+.ui-dialog fieldset, .details-panel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.ui-dialog legend, .details-panel legend { padding: 0; }
+/* SP-2: a text action under a message starts on the body's x: an empty picture stack leaves no gap before the label (L). */
+.receipt-trigger .avatar-stack:empty { display: none; }
+/* The viewer's toolbar is a dark surface in both themes: its outline buttons take the viewer's own colours (M). */
+.image-viewer-toolbar { --background: transparent; --border: var(--viewer-border); --input: var(--viewer-border); --foreground: var(--viewer-foreground); --accent: var(--viewer-border); }
+/* A narrow message column keeps the sender's whole name: the actions sit over the header's right end only while the row is hovered or focused (K). */
+@media (max-width: 70rem) {
+  .message-row header { position: relative; grid-template-columns: minmax(0, 1fr); }
+  .message-row header .actions-anchor { position: absolute; inset-block-start: 0; inset-inline-end: 0; grid-column: auto; background: var(--accent); }
+  .message-row:not(:hover):not(:focus-within) header .actions-anchor:not(:has([aria-expanded="true"])) { pointer-events: none; }
+}
+.settings-tab-cue { font-size: var(--text-2xl); }
+/* A list row's title line: the meta after the name keeps a gap (the clamp reset makes the line a block, so its flex gap does not apply) (K). */
+.ui-list-title-line > :not(:first-child) { margin-inline-start: var(--space-1); }

@@ -139,3 +139,6 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .member-card[data-ending-style],.usage-popover[data-ending-style]{display:none;animation:none;transition:none}
 
 .member-sheet[open]{transform-origin:center bottom}
+
+/* DS-12: an icon button that removes or revokes reads as destructive (text and icon in the error colour). */
+.ui-button.destructive-action, .ui-button.destructive-action:hover { color: var(--error-ink); }

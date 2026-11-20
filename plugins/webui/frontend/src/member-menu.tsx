@@ -27,6 +27,7 @@ interface MenuAction {
     icon: IconName;
     label: string;
     unavailable?: string;
+    destructive?: boolean;
     run: () => void;
 }
 export interface MenuOrder {
@@ -84,7 +85,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     if (touch && order && !hostOffline) roomActions.push(...orderActions(order));
     addGroup(roomActions);
     if (permissions?.roomAdministration && !dismissed) {
-      if (!self) addGroup([{icon:"remove",label:"Remove from room",run:()=>onRemove(member,opener.current)}]);
+      if (!self) addGroup([{icon:"remove",label:"Remove from room",destructive:true,run:()=>onRemove(member,opener.current)}]);
     }
     useEffect(() => {
       const row = rowRef?.current;
@@ -118,7 +119,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     const close = () => setDialog(current => current === dialog ? undefined : current);
     if (!actions.length)
         return null;
-    const items: MenuItem[] = actions.map(action => ({ id: action.label, label: action.label, icon: action.icon, unavailable: Boolean(action.unavailable), separatorBefore: action.separatorBefore }));
+    const items: MenuItem[] = actions.map(action => ({ id: action.label, label: action.label, icon: action.icon, unavailable: Boolean(action.unavailable), separatorBefore: action.separatorBefore, destructive: action.destructive }));
     return <div className="member-actions">
   {profileMenu && self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])}/> : <Menu className="member-menu" open={open} point={point} focusFirst={focusFirst} finalFocus={() => rowRef?.current?.querySelector<HTMLElement>(".member-actions button") ?? opener.current ?? rowRef?.current?.querySelector<HTMLElement>(".member-avatar-button") ?? null} onOpenChange={next=>{setOpen(next);if(next) rowRef?.current?.dispatchEvent(new Event("member-card-close"));else {setPoint(undefined);setFocusFirst(false);}}} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
         choose(action); }} trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`}/>}/>}

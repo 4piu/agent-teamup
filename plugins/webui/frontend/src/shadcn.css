@@ -13,6 +13,7 @@
 
 
 /* DS-4: our z-index and duration scales as utilities (Tailwind v4 has no theme namespace for them). */
+@utility max-h-menu { max-height: min(var(--available-height, 100dvh), calc(100dvh - var(--space-4))); }
 @utility max-w-popover { max-width: min(22rem, calc(100vw - var(--space-4))); }
 @utility grid-cols-icon-text { grid-template-columns: auto 1fr; }
 @utility max-h-sheet { max-height: 85dvh; }
@@ -135,14 +136,14 @@
   @media (max-width: 40rem) { .form-row { grid-template-columns: minmax(0, 1fr); } }
 
   /* A checkbox or radio is a native input drawn as the shadcn checkbox and radio-group parts (DS-3: our tokens). */
-  .choice-mark { appearance: none; flex: none; display: inline-grid; place-items: center; width: 1rem; height: 1rem; --choice-offset: calc((var(--leading-sm) - var(--space-4)) / 2); margin: var(--choice-offset) 0 0; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--background); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease); }
+  .choice-mark { appearance: none; flex: none; display: inline-grid; place-items: center; width: 1rem; height: 1rem; --choice-offset: calc((var(--leading-sm) - var(--space-4)) / 2); margin: var(--choice-offset) 0 0; border: 1px solid var(--muted-foreground); border-radius: var(--radius-sm); background: var(--background); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease); }
   .choice-mark[type="radio"] { border-radius: 50%; }
   .choice-mark:checked { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
   .choice-mark:checked::before { content: ""; width: .5rem; height: .25rem; border: solid currentColor; border-width: 0 0 2px 2px; transform: rotate(-45deg) translate(1px, -1px); }
   .choice-mark[type="radio"]:checked::before { width: .375rem; height: .375rem; border: 0; border-radius: 50%; background: currentColor; transform: none; }
   .choice-mark:disabled, .switch-input:disabled + .switch-track { opacity: .5; cursor: not-allowed; }
   .switch-input { position: absolute; opacity: 0; }
-  .switch-track { position: relative; flex: none; width: 2rem; height: var(--leading-sm); border-radius: 999px; background: var(--input); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease); }
+  .switch-track { position: relative; flex: none; width: 2rem; height: var(--leading-sm); border-radius: 999px; background: var(--muted-foreground); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease); }
   .switch-track::after { content: ""; position: absolute; top: 50%; left: var(--space-0_5); width: 1rem; height: 1rem; border-radius: 50%; background: var(--background); transform: translateY(-50%); transition: transform var(--duration-fast) var(--ease); }
   .switch-input:checked + .switch-track { background: var(--primary); }
   .switch-input:checked + .switch-track::after { transform: translate(var(--space-3), -50%); }
