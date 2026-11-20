@@ -795,7 +795,7 @@ export function App({controller, browserAccess}: AppProps) {
             requestAnimationFrame(() => {
               if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.querySelector<HTMLButtonElement>(".load-older")?.focus();
             });
-          }} /></span>}</div>}
+          }} /></span>}{controller.olderError && room.connection === "connected" && controller.olderErrorHidden && <span className="error error-reserved" aria-hidden="true">Couldn't load older messages.<IconButton icon="close" label="" tabIndex={-1} /></span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
           : <ol className="message-list">{room.messages.map((message,index) => {
@@ -809,7 +809,7 @@ export function App({controller, browserAccess}: AppProps) {
           {room.loadingNewer?"Loading…":controller.newerError&&room.connection==="connected"?"Retry":"Load newer messages"}
         </Button>{controller.newerError&&room.connection==="connected"&&!controller.newerErrorHidden&&<span className="error" role="alert" title={controller.newerError}>
           Couldn't load newer messages.<IconButton icon="close" label="Dismiss newer history error" onClick={()=>controller.dismissNewerError()}/>
-        </span>}</div>}
+        </span>}{controller.newerError&&room.connection==="connected"&&controller.newerErrorHidden&&<span className="error error-reserved" aria-hidden="true">Couldn't load newer messages.<IconButton icon="close" label="" tabIndex={-1}/></span>}</div>}
 
       </section>
       {/* Shown whenever the reader is above the latest message, with the
