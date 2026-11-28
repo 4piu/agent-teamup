@@ -11,9 +11,11 @@ button:not(.ui-button) { font: inherit; }
 :where(:root:not([data-input="keyboard"])) :focus-visible { outline: 0; }
 :where(:root:not([data-input="keyboard"])) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select):focus { border-color: var(--ring); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
-.app-shell { display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) .35rem minmax(20rem, 1fr) .35rem minmax(12.5rem, var(--roster-w, 23.75rem)); height: 100dvh; min-height: 0; }
+.app-shell { position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) minmax(20rem, 1fr) minmax(12.5rem, var(--roster-w, 23.75rem)); height: 100dvh; min-height: 0; }
 .shell-landmark { display: contents; }
-.panel-resizer { justify-self: center; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; position: relative; z-index: calc(var(--z-base) + 2); }
+.panel-resizer { position: absolute; top: 5rem; bottom: 0; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; z-index: calc(var(--z-base) + 2); }
+nav.shell-landmark .panel-resizer { left: calc(var(--channels-w, 16rem) - .75rem); }
+aside.shell-landmark .panel-resizer { right: calc(var(--roster-w, 23.75rem) - .75rem); }
 .panel-resizer::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border); }
 .panel-resizer:hover::after, .panel-resizer:focus-visible::after { width: 3px; margin-left: -1px; background: var(--primary); }
 .skip-links { position: absolute; }
@@ -31,13 +33,13 @@ button:not(.ui-button) { font: inherit; }
 .mobile-actions { display: none; gap: var(--space-2); }
 .mobile-actions button, .drawer-close { border: 1px solid currentColor; color: inherit; background: transparent; border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-2_5); }
 .channels, .roster { background: var(--card); padding: var(--space-5); overflow: auto; min-height: 0; }
-.channels { border-right: 0; padding: var(--space-2_5) var(--space-2); display: flex; flex-direction: column; overflow: hidden; }
+.channels { border-right: 1px solid var(--border); padding: var(--space-2_5) var(--space-2); display: flex; flex-direction: column; overflow: hidden; }
 .channel-scroller { flex: 1; min-height: 0; overflow: auto; }
 .self-profile { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2_5) var(--space-1_5) var(--space-0_5); border-top: 1px solid var(--border); margin-top: var(--space-2); }
 .self-profile > div { flex: 1; min-width: 0; }
 .self-profile strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channels .region-heading { padding-inline: var(--space-2); }
-.roster { border-left: 0; }
+.roster { border-left: 1px solid var(--border); }
 .region-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .region-heading h2 { margin: 0; font-size: var(--text-base); }
 .channels ul, .roster ul, .message-list { list-style: none; padding: 0; margin: var(--space-4) 0; }
