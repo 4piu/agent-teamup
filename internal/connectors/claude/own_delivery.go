@@ -225,19 +225,9 @@ func (p *ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) lo
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 }
 
-func (p *ownDeliveryPort) observe(input sessionEventInput, observed ...localroom.AgentStatus) {
+func (p *ownDeliveryPort) observe(input sessionEventInput, status localroom.AgentStatus) {
 	if input.NativeSubject != p.subject || input.AgentID != "" {
 		return
-	}
-	var status localroom.AgentStatus
-	if len(observed) > 0 {
-		status = observed[0]
-	} else {
-		var err error
-		status, err = claudeEventStatus(input.Event, input.Error)
-		if err != nil {
-			return
-		}
 	}
 	p.observeStatus("live", input.Event, status)
 	p.mu.Lock()

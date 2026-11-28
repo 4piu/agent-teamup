@@ -33,7 +33,7 @@ func newFixtureOwnPort(subject string, submitter TerminalSubmitter) (*ownDeliver
 		if err := submitter.Submit(ctx, prompt.Text); err != nil {
 			return err
 		}
-		port.observe(sessionEventInput{NativeSubject: subject, Event: "user_prompt_submit", Prompt: &prompt.Text})
+		port.observeNow(sessionEventInput{NativeSubject: subject, Event: "user_prompt_submit", Prompt: &prompt.Text})
 		return nil
 	})
 	return port, nil

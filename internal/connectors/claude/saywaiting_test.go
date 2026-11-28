@@ -59,12 +59,12 @@ func TestSaywaitingDeliveryRemainsBusyUntilIdle(t *testing.T) {
 				entered := make(chan struct{})
 				p := newOwnDeliveryPort(testSessionID, route, func(context.Context, connectorchat.Prompt) error { close(entered); return nil })
 				p.receiptTimeout = 20 * time.Millisecond
-				p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "permission_request"})
+				p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "permission_request"})
 				result := make(chan localroom.DeliveryResult, 1)
 				go func() { result <- p.Submit(context.Background(), ownTestPrompt(), urgent) }()
 				<-entered
 				for _, event := range []string{"permission_request", "post_tool_use"} {
-					p.observe(sessionEventInput{NativeSubject: testSessionID, Event: event})
+					p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: event})
 					state := p.State()
 					if state.Busy != (route == "socket") || state.CanSteer != (route == "socket") {
 						t.Fatalf("%s state=%+v", event, state)
@@ -75,7 +75,7 @@ func TestSaywaitingDeliveryRemainsBusyUntilIdle(t *testing.T) {
 					case <-time.After(50 * time.Millisecond):
 					}
 				}
-				p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+				p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 				if p.State().Busy {
 					t.Fatal("idle remains busy")
 				}

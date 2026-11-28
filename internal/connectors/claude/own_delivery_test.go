@@ -15,6 +15,13 @@ func ownTestPrompt() connectorchat.Prompt {
 	return connectorchat.Prompt{BatchID: "bat_00000000000000000000000001", Text: "Teamup mail: 1 message · batch bat_00000000000000000000000001\n\nbody"}
 }
 
+func (p *ownDeliveryPort) observeNow(input sessionEventInput) {
+	status, err := claudeEventStatus(input.Event, input.Error)
+	if err == nil {
+		p.observe(input, status)
+	}
+}
+
 func TestOwnPortAcceptsOnlyCorrelatedRootPromptHook(t *testing.T) {
 	prompt := ownTestPrompt()
 	entered := make(chan struct{})
@@ -36,14 +43,14 @@ func TestOwnPortAcceptsOnlyCorrelatedRootPromptHook(t *testing.T) {
 		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(strings.ReplaceAll(prompt.Text, prompt.BatchID, prompt.BatchID+"x"))},
 		{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr("quoted " + prompt.Text)},
 	} {
-		p.observe(input)
+		p.observeNow(input)
 	}
 	select {
 	case got := <-result:
 		t.Fatalf("uncorrelated hook accepted: %+v", got)
 	default:
 	}
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
 	select {
 	case got := <-result:
 		if got.Outcome != localroom.DeliveryAccepted {
@@ -52,14 +59,14 @@ func TestOwnPortAcceptsOnlyCorrelatedRootPromptHook(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("matching hook not accepted")
 	}
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
 }
 
 func TestOwnPortHookCanArriveDuringHandOver(t *testing.T) {
 	prompt := ownTestPrompt()
 	var p *ownDeliveryPort
 	p = newOwnDeliveryPort(testSessionID, "tmux", func(_ context.Context, got connectorchat.Prompt) error {
-		p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(got.Text)})
+		p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(got.Text)})
 		return nil
 	})
 	if got := p.Submit(context.Background(), prompt, false); got.Outcome != localroom.DeliveryAccepted {
@@ -80,7 +87,7 @@ func TestOwnPortOutcomesAndReplay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newOwnDeliveryPort(testSessionID, "socket", func(context.Context, connectorchat.Prompt) error { return tc.err })
 			p.receiptTimeout = time.Millisecond
-			p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+			p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 			if got := p.Submit(context.Background(), ownTestPrompt(), false); got.Outcome != tc.want {
 				t.Fatalf("result=%+v", got)
 			}
@@ -106,11 +113,11 @@ func TestOwnPortBusyStateCapacityAndTimeout(t *testing.T) {
 		if state := p.State(); state.Busy != (route == "socket") || state.CanSteer != (route == "socket") {
 			t.Fatalf("unknown state %s=%+v", route, state)
 		}
-		p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+		p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 		if p.State().Busy {
 			t.Fatalf("idle state %s", route)
 		}
-		p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
+		p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
 		if p.State().Busy != (route == "socket") {
 			t.Fatalf("busy state %s", route)
 		}
@@ -184,11 +191,11 @@ func TestOwnPortReceiptWaitCountsOnlyIdleTime(t *testing.T) {
 	prompt := ownTestPrompt()
 	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
 	p.receiptTimeout = 150 * time.Millisecond
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 	result := make(chan localroom.DeliveryResult, 1)
 	go func() { result <- p.Submit(context.Background(), prompt, false) }()
 	time.Sleep(60 * time.Millisecond)
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
 	// Busy for far longer than the timeout: no answer, no second paste.
 	select {
 	case got := <-result:
@@ -196,7 +203,7 @@ func TestOwnPortReceiptWaitCountsOnlyIdleTime(t *testing.T) {
 	case <-time.After(400 * time.Millisecond):
 	}
 	// Idle again: only the remaining ~90 ms of idle time is left.
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 	select {
 	case got := <-result:
 		if got.Outcome != localroom.DeliveryUncertain {
@@ -212,11 +219,11 @@ func TestOwnPortBusyThenMatchingHookAccepts(t *testing.T) {
 	prompt := ownTestPrompt()
 	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
 	p.receiptTimeout = 50 * time.Millisecond
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "pre_tool_use"})
 	result := make(chan localroom.DeliveryResult, 1)
 	go func() { result <- p.Submit(context.Background(), prompt, false) }()
 	time.Sleep(200 * time.Millisecond)
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(prompt.Text)})
 	select {
 	case got := <-result:
 		if got.Outcome != localroom.DeliveryAccepted {
@@ -232,7 +239,7 @@ func TestOwnPortLateHookOfEarlierHandOverIsAcceptedByLookup(t *testing.T) {
 	second := connectorchat.Prompt{BatchID: "bat_00000000000000000000000002", Text: strings.ReplaceAll(first.Text, "0001", "0002")}
 	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
 	p.receiptTimeout = time.Millisecond
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 	if got := p.Submit(context.Background(), first, false); got.Outcome != localroom.DeliveryUncertain {
 		t.Fatalf("first = %+v", got)
 	}
@@ -243,11 +250,11 @@ func TestOwnPortLateHookOfEarlierHandOverIsAcceptedByLookup(t *testing.T) {
 		t.Fatalf("second = %+v", got)
 	}
 	// The first paste is submitted by the person after both waits ended.
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(first.Text)})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(first.Text)})
 	if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryAccepted {
 		t.Fatalf("lookup after the late hook = %+v", got)
 	}
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 	// A new batch starts a new lineage: the old hook no longer counts.
 	third := connectorchat.Prompt{BatchID: "bat_00000000000000000000000003", Text: strings.ReplaceAll(first.Text, "0001", "0003")}
 	if got := p.Submit(context.Background(), third, false); got.Outcome != localroom.DeliveryUncertain {
@@ -267,7 +274,7 @@ func TestOwnPortEarlierHandOverHookAcceptsWhileALaterWaitRuns(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			p := newOwnDeliveryPort(testSessionID, route, func(context.Context, connectorchat.Prompt) error { return nil })
 			p.receiptTimeout = time.Millisecond
-			p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+			p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 			if got := p.Submit(context.Background(), first, false); got.Outcome != localroom.DeliveryUncertain {
 				t.Fatalf("first = %+v", got)
 			}
@@ -279,7 +286,7 @@ func TestOwnPortEarlierHandOverHookAcceptsWhileALaterWaitRuns(t *testing.T) {
 			started := time.Now()
 			go func() { result <- p.Submit(context.Background(), second, false) }()
 			time.Sleep(100 * time.Millisecond)
-			p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(first.Text)})
+			p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(first.Text)})
 			select {
 			case got := <-result:
 				if got.Outcome != localroom.DeliveryAccepted || time.Since(started) > 5*time.Second {
@@ -299,21 +306,21 @@ func TestOwnPortHeaderInTheMiddleOfALineAccepts(t *testing.T) {
 	second := connectorchat.Prompt{BatchID: "bat_00000000000000000000000002", Text: strings.ReplaceAll(first.Text, "0001", "0002")}
 	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
 	p.receiptTimeout = time.Millisecond
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 	if got := p.Submit(context.Background(), first, false); got.Outcome != localroom.DeliveryUncertain {
 		t.Fatalf("first = %+v", got)
 	}
 	joined := "an earlier paste ends here" + first.Text + "\nmore text"
-	p.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(joined)})
+	p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(joined)})
 	if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryAccepted {
 		t.Fatalf("lookup after a hook with the header mid-line = %+v", got)
 	}
 	// A prompt that carries another batch's header does not accept this one.
 	p2 := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })
 	p2.receiptTimeout = time.Millisecond
-	p2.observe(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
+	p2.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "stop"})
 	_ = p2.Submit(context.Background(), first, false)
-	p2.observe(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr("x" + second.Text)})
+	p2.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr("x" + second.Text)})
 	if got := p2.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryUncertain {
 		t.Fatalf("another batch's header accepted this one: %+v", got)
 	}
