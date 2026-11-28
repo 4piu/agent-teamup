@@ -23,3 +23,17 @@ it.each(["stopped", "needs_you"])("MC-3 the dialog body for a %s worker", async 
     act(() => root.unmount()); controller.stop(); element.remove(); vi.restoreAllMocks();
   }
 });
+
+// MC-4: the reason of a needs-you worker is its own line under the badges, and the badge reads "Needs you" alone.
+import {renderToStaticMarkup} from "react-dom/server";
+import {MemberCardHeader} from "./member-runtime";
+it("MC-4 the reason is a line under the badges, not inside the badge", () => {
+  const reason = "OpenCode was updated from opencode v2.4.1 to opencode v2.4.2, and Teamup can't start it since. Update Teamup, or go back to OpenCode opencode v2.4.1. The details are in the host's log.";
+  const member = {id: "mem_a", display_name: "Gus", kind: "agent", control_mode: "managed", profile: "worker", presence: "online", worker: {host_id: "host", adapter: "opencode-service", state: "needs_you", sub_state: null, reason, model: "m", effort: null}} as unknown as Member;
+  const el = document.createElement("div");
+  el.innerHTML = renderToStaticMarkup(<MemberCardHeader member={member}/>);
+  const line = el.querySelector(".member-card-reason");
+  expect(line?.textContent).toBe(reason);
+  expect(el.querySelector(".member-card-chips")?.textContent).not.toContain("updated from");
+  expect(el.querySelector(".member-card-chips .ui-badge")?.textContent).toBe("Needs you");
+});

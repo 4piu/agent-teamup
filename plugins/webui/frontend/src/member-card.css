@@ -19,6 +19,8 @@
 .member-card-description { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .member-card-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .member-card-close { flex: none; }
+/* MC-4: a needs-you worker's reason is its own line under the badges: warning colour, wrapping, never cut. */
+.member-card-reason { margin: 0; min-width: 0; color: var(--warning); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .member-card-alert { font-size: var(--text-sm); }
 .member-card-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 
