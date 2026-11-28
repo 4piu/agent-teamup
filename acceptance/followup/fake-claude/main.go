@@ -54,6 +54,16 @@ func main() {
 	self, _ := os.Executable()
 	records := filepath.Join(filepath.Dir(self), "records")
 	_ = os.MkdirAll(records, 0o700)
+	// AT-334's fake upgrade changes only the version answer. No connector,
+	// turn or start-failure response is synthesized by this arm.
+	if len(args) == 1 && args[0] == "--version" {
+		version, err := os.ReadFile(filepath.Join(records, "app-version"))
+		if err != nil {
+			version = []byte("2.1.302 (Claude Code)")
+		}
+		fmt.Println(strings.TrimSpace(string(version)))
+		return
+	}
 	cwd, _ := os.Getwd()
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
