@@ -1004,8 +1004,13 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 }
 .settings-tab-cue { font-size: var(--text-2xl); }
 
-/* DS-5: a panel title is 18 px (the Members panel). */
-#roster-panel .region-heading h2 { font-size: var(--text-lg); line-height: var(--leading-lg); }
+/* AT-341 QR-1: when Members is a page panel, its heading uses the same title
+   metrics and vertical padding as the conversation heading beside it. */
+@media (min-width: 40.0625rem) {
+  #roster-panel { padding-block-start: 0; }
+  #roster-panel .region-heading { padding-block: var(--space-2); }
+  #roster-panel .region-heading h2 { font-size: var(--text-lg); line-height: normal; font-weight: 700; }
+}
 /* E: the selected emoji category has the tabs indicator and a fill, not only its colour. */
 .emoji-categories button { position: relative; }
 .emoji-categories button[aria-current="true"] { background: var(--primary-soft); }

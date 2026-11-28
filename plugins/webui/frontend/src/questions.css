@@ -35,7 +35,7 @@
 
 .questions-view { display: grid; gap: var(--space-2_5); padding-top: var(--space-2); min-width: 0; align-content: start; }
 .questions-view > .segmented { justify-self: start; margin: 0; }
-.question-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+.question-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); width: 100%; max-width: none; }
 .question-row { border-radius: var(--radius-md); }
 .question-row:hover, .question-row:focus-within { background: var(--accent); }
 .question-row-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2_5); text-align: left; background: none; border: 0; border-radius: var(--radius-md); padding: var(--space-2); color: inherit; font: inherit; cursor: pointer; }
