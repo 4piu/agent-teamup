@@ -52,6 +52,18 @@ export function PendingWorkerStatus({item, busy = false}: {item: OpenCommand; bu
     const kindLine = command.kind === "create" || command.kind === "add_existing" ? `Creating ${member_name}…` : command.kind === "change_model" ? "Changing model…" : undefined;
     return <div className="worker-command-status" role="status">{kindLine && <p>{kindLine}</p>}<p>Waiting for the host · {commandAge(command.created_at)}</p></div>;
 }
+/** The newest pending command as one line of text, for a member row's second line (AT-335): the same words as PendingWorkerStatus. */
+export function PendingLineText({item, busy = false}: {item: OpenCommand; busy?: boolean}) {
+    const [, tick] = useState(0);
+    useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 1000); return () => window.clearInterval(timer); }, []);
+    const {command, member_name} = item;
+    if (command.kind === "change_model" && busy) {
+        const {model, effort} = command.args as {model?: string; effort?: string | null};
+        return <>{`Model changes to ${model}${effort ? ` · ${effort}` : ""} after this turn`}</>;
+    }
+    const kindLine = command.kind === "create" || command.kind === "add_existing" ? `Creating ${member_name}…` : command.kind === "change_model" ? "Changing model…" : undefined;
+    return <>{`${kindLine ? `${kindLine} · ` : ""}Waiting for the host · ${commandAge(command.created_at)}`}</>;
+}
 export function WorkerRemovalArea({controller, members}: {controller: RoomController; members: Member[]}) {
     const workers = useWorkers(controller), active = new Set(members.filter(member => member.membership !== "dismissed" && !member.dismissed_at).map(member => member.id));
     const removals = workers.openCommands.filter(item => item.command.kind === "remove" && !active.has(item.command.member_id));

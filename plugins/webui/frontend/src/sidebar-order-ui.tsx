@@ -24,6 +24,8 @@ export interface Reorder {
   /** Rows in the order shown. */
   sorted: <T extends {id: string}>(items: T[]) => T[];
   rowProps: (id: string) => React.HTMLAttributes<HTMLLIElement> & {"data-order-id": string; "data-dragging"?: boolean};
+  /** A row that is dragged by itself, without a handle (AT-335 MR-4); `enabled` is false on a device that can't hover or while a move is saved. */
+  rowDragProps?: (id: string, enabled: boolean) => React.HTMLAttributes<HTMLLIElement> & {draggable: boolean};
   handleProps: (id: string) => React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean};
   menuOrder: (id: string) => MenuOrder;
 }
@@ -92,6 +94,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
       }
     }));
   };
+  const press = useRef<{x: number; y: number; control: boolean} | undefined>(undefined);
   const start = (id: string) => { drag.current = new DragSession(id, shown); setPresentation([...shown]); setDragging(id); };
   const cancel = useCallback(() => { drag.current = undefined; setDragging(undefined); setPresentation(undefined); }, []);
   const commit = useCallback((valid: boolean) => {
@@ -118,6 +121,17 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
       onDrop: (event) => {
         if (!drag.current) return; event.preventDefault(); commit(true);
       }
+    }),
+    rowDragProps: (id, enabled) => ({
+      draggable: enabled,
+      onPointerDown: (event) => { press.current = {x: event.clientX, y: event.clientY, control: Boolean((event.target as Element).closest(".member-actions, .person-head button, .person-head a, .person-head [role=button]"))}; },
+      onDragStart: (event) => {
+        const from = press.current;
+        // A press on a control, or a move that is not at least 4 px vertical, is not a row drag.
+        if (!enabled || !from || from.control || Math.abs(event.clientY - from.y) < 4) { event.preventDefault(); return; }
+        start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id));
+      },
+      onDragEnd: () => { if (drag.current) cancel(); }
     }),
     handleProps: (id) => ({
       draggable: !busy,

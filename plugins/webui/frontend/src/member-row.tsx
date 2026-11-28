@@ -2,17 +2,16 @@ import {MemberPresence} from "./member-presence";
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {MemberAvatar} from "./member-card";
 import {MemberMenu} from "./member-menu";
-import {hostOffline, rowStatus} from "./member-row-state";
-import {newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
+import {hostOffline, rowStatus, workerBusy} from "./member-row-state";
+import {newestPendingCommand, PendingLineText} from "./worker-ui";
 import type {RoomController} from "./state";
-import {DragHandle, type Reorder} from "./sidebar-order-ui";
+import {type Reorder} from "./sidebar-order-ui";
 import type {Member, RoomView} from "./types";
 import {Badge, Time, useHoverNone} from "./ui";
 
 /**
- * One member in the Members list (artboard 1): the avatar, the name, one status chip, and at most one fact line whose time
- * stays pinned while only its text shortens. The ⋯ menu and the drag handle appear on hover or focus on a pointer device;
- * on touch there is no handle and the ⋯ is always there, with Move up and Move down inside it.
+ * One member in the Members list: a plain row of one height, two lines. Line 1 is the name, the badge and the ⋯ menu; line 2 is
+ * the presence, then the pending command or the fact, then its time (AT-335). The row itself is dragged to reorder.
  */
 export function MemberRow({member, controller, room, channelName, preload, reorder, busy, onMessage, onRemove}: {member: Member; controller: RoomController; room: RoomView;
   channelName?: string; preload: boolean; reorder: Reorder; busy: boolean; onMessage: (member: Member) => void; onRemove: (member: Member, opener: HTMLElement | null) => void}) {
@@ -23,8 +22,9 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const {badge, fact} = rowStatus(member, pending?.command);
   const offline = workers.hostsLoaded && hostOffline(member, workers.hosts);
   const presenceOnly = badge.label === "Online" || badge.label === "Offline";
-  return <li ref={rowRef} className="person orderable" {...reorder.rowProps(member.id)}>
-    {!touch && <DragHandle label={member.display_name} busy={busy} {...reorder.handleProps(member.id)} />}
+  const line = pending ? <PendingLineText item={pending} busy={workerBusy(member)}/> : fact && !offline ? fact.text : undefined;
+  const lineTime = !pending && fact && !offline ? fact.at : undefined;
+  return <li ref={rowRef} className="person orderable" {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">
@@ -36,12 +36,11 @@ export function MemberRow({member, controller, room, channelName, preload, reord
             </Badge>}
         <MemberMenu rowRef={rowRef} member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} onRemove={onRemove} />
       </div>
-      <small><MemberPresence member={member}/></small>
-      {pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}
-      {fact && !offline && <p className="person-fact" data-kind={fact.kind} data-warn={fact.warn || undefined} data-stale={fact.stale || undefined}>
-        <span className="person-fact-text" title={fact.text}>{fact.text}</span>
-        {fact.at && <><span className="person-fact-dot" aria-hidden="true">·</span><Time className="person-fact-time" value={fact.at} /></>}
-      </p>}
+      <small className="person-line" data-kind={line && !pending ? fact?.kind : undefined} data-warn={!pending && fact?.warn || undefined} data-stale={!pending && fact?.stale || undefined}>
+        <MemberPresence member={member} plain/>
+        {line && <><span className="person-fact-dot" aria-hidden="true"> · </span><span className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span></>}
+        {lineTime && <><span className="person-fact-dot" aria-hidden="true"> · </span><Time className="person-fact-time" value={lineTime} /></>}
+      </small>
     </div>
   </li>;
 }

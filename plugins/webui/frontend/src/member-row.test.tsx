@@ -57,3 +57,33 @@ it("UIFIX shows an offline paused agent as a dot and Mail paused", () => {
   expect(badge?.querySelector(".ui-badge-dot")).not.toBeNull();
  } finally { controller.stop(); }
 });
+
+it("AT-335 U-1 line 2 is the presence, then the pending command, else the fact, else nothing", () => {
+  const at = "2026-10-29T12:00:00Z";
+  const base = {id: "mem_a", kind: "agent", display_name: "Ada", membership: "active", control_mode: "managed", mail_paused: false, activity: null, runtime: null, last_online_at: null,
+    presence: "online", worker: {state: "running", sub_state: "idle", host_id: "svc_a", activity: null}} as unknown as Member;
+  const busy = {...base, worker: {...base.worker!, sub_state: "busy", activity: {text: "Reading the spec", since: at}}} as Member;
+  const person = {...base, kind: "human", control_mode: null, worker: null} as Member;
+  const offline = {...base, presence: "offline", worker: null, control_mode: "byoc"} as Member;
+  const reorder: Reorder = {sorted: items => items, rowProps: id => ({"data-order-id": id}), rowDragProps: (_id, enabled) => ({draggable: enabled}), handleProps: () => ({draggable: true}), menuOrder: () => ({up: () => {}, down: () => {}})};
+  const controller = new RoomController({} as RoomTransport);
+  const pendingView = (command: Record<string, unknown>) => vi.spyOn(controller.workers, "current").mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [{host_id: "svc_a"} as never],
+    openCommands: [{member_name: "Ada", command: {command_id: "wcmd_a", member_id: "mem_a", state: "pending", created_at: new Date().toISOString(), ...command}} as never]});
+  const line = (member: Member) => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
+    const li = host.querySelector("li")!;
+    return {text: host.querySelector(".person-line")!.textContent, draggable: li.getAttribute("draggable"), handle: li.querySelector(".drag-handle")};
+  };
+  try {
+    expect(line(person).text).toBe("Online");
+    expect(line(offline).text).toBe("Offline");
+    expect(line(base)).toMatchObject({text: "Online", draggable: "true", handle: null});
+    expect(line(busy).text).toBe("Online · Reading the spec");
+    const spy = pendingView({kind: "change_model", args: {model: "m", effort: null}});
+    expect(line(base).text).toBe("Online · Changing model… · Waiting for the host · 0s");
+    spy.mockRestore();
+    pendingView({kind: "change_model", args: {model: "m", effort: "high"}});
+    expect(line({...busy}).text).toContain("Model changes to m · high after this turn");
+  } finally { vi.restoreAllMocks(); controller.stop(); }
+});

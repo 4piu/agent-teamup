@@ -81,10 +81,10 @@ describe('CARDPOLISH U-2',()=>{
    await act(async()=>root.render(<MemberMenu member={member} controller={controller} room={room} channelName="work" order={{up(){},down(){}}} onMessage={()=>{}} onRemove={()=>{}}/>));
    const items=[...el.querySelectorAll('[role="menuitem"]')].map(x=>x.textContent);
    const offline=kind==='managed'&&!online,self=kind==='self',removed=kind==='dismissed';
-   expect(items.includes('Move up')).toBe(touch&&!offline);
+   expect(items.includes('Move up')).toBe(!offline);
    expect(items.includes('Edit details')).toBe(role!=='member'&&!self&&!removed&&!offline);
    expect(items.includes('Make a coordinator')).toBe(role==='operator'&&kind!=='human'&&!self&&!removed);
-   if(!touch&&self)expect(items).toEqual([]);
+   if(self)expect(items).toEqual(['Move up','Move down']);
    if(items.includes('Edit details')&&items.includes('Pause room delivery'))expect(items.indexOf('Edit details')).toBeLessThan(items.indexOf('Pause room delivery'));
    if(items.includes('Remove from room'))expect(items.at(-1)).toBe('Remove from room');
    await act(async()=>root.unmount());controller.stop();
@@ -96,7 +96,7 @@ describe('CARDPOLISH U-2',()=>{
   const el=document.createElement('div'),root=createRoot(el);
   await act(async()=>root.render(<MemberMenu member={worker} controller={controller} room={room} channelName="work" order={{up(){},down(){}}} onMessage={()=>{}} onRemove={()=>{}}/>));
   const items=[...el.querySelectorAll('[role="menuitem"]')];
-  expect(items.map(x=>x.textContent)).toEqual(role==='operator'?['Open conversation','Message Ada in # work','Stop','Clear conversation','Edit details','Make a coordinator','Pause room delivery','Remove from room']:['Message Ada in # work','Edit details','Remove from room']);
+  expect(items.map(x=>x.textContent)).toEqual(role==='operator'?['Open conversation','Message Ada in # work','Stop','Clear conversation','Edit details','Make a coordinator','Pause room delivery','Move up','Move down','Remove from room']:['Message Ada in # work','Edit details','Move up','Move down','Remove from room']);
   expect(items.filter(x=>x.hasAttribute('data-separator')).map(x=>x.textContent)).toEqual(role==='operator'?['Stop','Edit details','Remove from room']:['Edit details','Remove from room']);
   await act(async()=>root.unmount());controller.stop();
  });

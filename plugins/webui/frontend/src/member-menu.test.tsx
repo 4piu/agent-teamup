@@ -55,9 +55,9 @@ it.each(['operator','member'].flatMap(role=>[false,true].map(touch=>({role,touch
  await act(async()=>root.render(<MemberMenu member={{...member,display_name:'Ada',membership:'active'}} room={{...controller.current(),snapshot}} controller={controller} channelName="work" order={{up:()=>{},down:()=>{},upUnavailable:'Already first'}} onMessage={()=>{}} onRemove={()=>{}}/>));
  await act(async()=>element.querySelector('button')!.click());
  const items=[...document.querySelectorAll('[role="menuitem"]')];
- expect(items.map(x=>x.textContent)).toEqual(role==='operator'?['Open conversation','Message Ada in # work','Stop current task','Stop','Edit details','Make a coordinator','Pause room delivery',...(touch?['Move up','Move down']:[]),'Remove from room']:['Message Ada in # work',...(touch?['Move up','Move down']:[])]);
- expect(document.querySelectorAll('[role="separator"]')).toHaveLength(role==='operator'?3:touch?1:0);
- expect(items.find(x=>x.textContent==='Move up')?.getAttribute('aria-disabled')).toBe(touch?'true':undefined);
+ expect(items.map(x=>x.textContent)).toEqual(role==='operator'?['Open conversation','Message Ada in # work','Stop current task','Stop','Edit details','Make a coordinator','Pause room delivery','Move up','Move down','Remove from room']:['Message Ada in # work','Move up','Move down']);
+ expect(document.querySelectorAll('[role="separator"]')).toHaveLength(role==='operator'?3:1);
+ expect(items.find(x=>x.textContent==='Move up')?.getAttribute('aria-disabled')).toBe('true');
 });
 it.each([true,false])('WU-10 own roster row has moves only (moves=%s)',async moves=>{
  vi.stubGlobal('matchMedia',vi.fn(()=>({matches:true,addEventListener:()=>{},removeEventListener:()=>{}})));
@@ -69,13 +69,13 @@ it.each([true,false])('WU-10 own roster row has moves only (moves=%s)',async mov
  if(moves){await act(async()=>element.querySelector('button')!.click());expect([...document.querySelectorAll('[role="menuitem"]')].map(x=>x.textContent)).toEqual(['Move up','Move down']);}
  else expect(element.querySelector('button')).toBeNull();
 });
-it.each([true,false])('CP-5 own hover row has no menu even with moves=%s',async moves=>{
+it.each([true,false])('AT-335 MR-5 own hover row offers the moves, and no menu without them (moves=%s)',async moves=>{
  const controller=new RoomController({fetchJSON:async()=>({hosts:[]}),cancelLater:()=>{}} as unknown as RoomTransport);
  const snapshot={members:[],caller:{role:'operator',member_id:'mem_a'}} as unknown as RoomSnapshot;
  const element=document.createElement('div'),root=createRoot(element);document.body.append(element);
  cleanup=()=>{act(()=>root.unmount());controller.stop();element.remove();};
  await act(async()=>root.render(<MemberMenu member={{...member,control_mode:'byoc',display_name:'Ada',membership:'active'}} room={{...controller.current(),snapshot}} controller={controller} order={moves?{up:()=>{},down:()=>{}}:undefined} onMessage={()=>{}} onRemove={()=>{}}/>));
- expect(element.querySelector('button')).toBeNull();
+ expect(element.querySelector('button')===null).toBe(!moves);
 });
 it('WU-10 the profile line keeps its single Edit profile button',async()=>{
  const controller=new RoomController({fetchJSON:async()=>({hosts:[]}),cancelLater:()=>{}} as unknown as RoomTransport);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { roomPermissions } from "./admin";
 import { MemberDetailsForm, MemberProfileDialog } from "./admin-ui";
 import { IconButton, type IconName } from "./icons";
-import { Dialog, Menu, useHoverNone, type MenuItem } from "./ui";
+import { Dialog, Menu, type MenuItem } from "./ui";
 import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureText } from "./failure";
@@ -55,7 +55,6 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     rowRef?: RefObject<HTMLLIElement | null>;
     profileMenu?: boolean;
 }) {
-    const touch = useHoverNone();
     const [open, setOpen] = useState(false), [dialog, setDialog] = useState<MenuDialog>();
     const [focusFirst, setFocusFirst] = useState(false);
     const [point, setPoint] = useState<{x:number; y:number}>();
@@ -82,7 +81,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
       const operation = member.mail_paused ? "resume" : "pause", label = member.mail_paused ? "Resume room delivery" : "Pause room delivery";
       roomActions.push({icon:member.mail_paused?"play":"pause",label,run:()=>chooseWorker(operation,label)});
     }
-    if (touch && order && !hostOffline) roomActions.push(...orderActions(order));
+    if (order && !hostOffline) roomActions.push(...orderActions(order));
     addGroup(roomActions);
     if (permissions?.roomAdministration && !dismissed) {
       if (!self) addGroup([{icon:"remove",label:"Remove from room",destructive:true,run:()=>onRemove(member,opener.current)}]);
