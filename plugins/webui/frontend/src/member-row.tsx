@@ -22,9 +22,14 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const {badge, fact} = rowStatus(member, pending?.command);
   const offline = workers.hostsLoaded && hostOffline(member, workers.hosts);
   const presenceOnly = badge.label === "Online" || badge.label === "Offline";
+  /** A click on the row itself, not on one of its controls, does what a click on the avatar does: it shows the member card. */
+  const openCard = (event: React.MouseEvent<HTMLLIElement>) => {
+    if ((event.target as Element).closest("button, a, [role=button], [role=menu], .member-actions")) return;
+    rowRef.current?.querySelector<HTMLElement>(".member-avatar-button")?.click();
+  };
   const line = pending ? <PendingLineText item={pending} busy={workerBusy(member)}/> : fact && !offline ? fact.text : undefined;
   const lineTime = !pending && fact && !offline ? fact.at : undefined;
-  return <li ref={rowRef} className="person orderable" {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
+  return <li ref={rowRef} className="person orderable" onClick={openCard} {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">

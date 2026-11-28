@@ -14,14 +14,14 @@
   /* Pointer: the ⋯ takes its width from the name only while the row is hovered or holds focus; hidden, it is out of the flow
      but still reachable by keyboard (focus shows it). */
   .person-head .member-actions { min-width: 0; width: 0; }
-  .person-head .member-actions .ui-button { position: absolute; right: 0; top: 50%; transform: translateY(-50%); opacity: 0; pointer-events: none; min-width: 1.75rem; min-height: 1.75rem; }
+  .person-head .member-actions .ui-button { position: absolute; right: 0; top: 50%; transform: translateY(-50%); opacity: 0; min-width: 1.75rem; min-height: 1.75rem; }
   .person:hover .member-actions, .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { width: 1.75rem; }
-  .person:hover .member-actions .ui-button, .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { position: static; transform: none; opacity: 1; pointer-events: auto; }
+  .person:hover .member-actions .ui-button, .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { position: static; transform: none; opacity: 1; }
 }
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
 
 /* Line 2: the presence, then the row's text (its end ellipsized), then its time, which is never cut. */
-.person-line { display: flex; align-items: baseline; min-width: 0; height: 1.25rem; line-height: 1.25rem; font-size: var(--text-sm); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; }
+.person-line { display: flex; min-width: 0; height: 1.25rem; align-items: center; line-height: normal; font-size: var(--text-sm); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; }
 .person-line .member-presence { flex: none; overflow-wrap: normal; white-space: nowrap; }
 .person-fact-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-fact-dot, .person-fact-time { flex: none; white-space: pre; }

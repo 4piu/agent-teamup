@@ -65,18 +65,22 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
   const [dragging, setDragging] = useState<string>();
   const [presentation, setPresentation] = useState<string[]>();
   const drag = useRef<DragSession | undefined>(undefined);
-  const focus = useRef<HTMLElement | null>(null);
+  const focus = useRef<{element: HTMLElement; from: string; at: number} | null>(null);
   useEffect(() => {
-    const element = focus.current;
+    const pending = focus.current;
+    // A reordered row is moved in the document, which drops focus; give it back once the new order is shown. A move that was
+    // refused leaves the order alone, and its claim lapses.
+    if (!pending) return;
+    if (performance.now() - pending.at > 5000) { focus.current = null; return; }
+    if (pending.from === shown.join("\n")) return;
     focus.current = null;
-    // A reordered row is moved in the document, which drops focus; give it back.
-    if (element?.isConnected && document.activeElement !== element) element.focus();
+    if (pending.element.isConnected && document.activeElement !== pending.element) pending.element.focus();
   });
   const place = useCallback((id: string, index: number) => {
     if (!store || busy) return;
     const next = moveTo(shown, id, index);
     if (next === shown) return;
-    focus.current = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    focus.current = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? {element: document.activeElement, from: shown.join("\n"), at: performance.now()} : null;
     void store.save(kind, next, moveAnnouncement(next, id, label));
   }, [store, busy, shown, kind, label]);
   const step = (id: string, delta: number) => place(id, shown.indexOf(id) + delta);
@@ -112,8 +116,8 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     rowProps: (id) => ({
       "data-order-id": id,
       "data-dragging": dragging === id || undefined,
-      onKeyDown: (event) => {
-        if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) { event.preventDefault(); step(id, event.key === "ArrowUp" ? -1 : 1); }
+      onKeyDownCapture: (event) => {
+        if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) { event.preventDefault(); event.stopPropagation(); step(id, event.key === "ArrowUp" ? -1 : 1); }
       },
       onDragOver: (event) => {
         if (!drag.current) return; event.preventDefault(); const container = event.currentTarget.parentElement; if (!container) return; const before = rows(event.currentTarget); present(drag.current.move(event.clientY, before), before, container);
@@ -128,7 +132,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
       onDragStart: (event) => {
         const from = press.current;
         // A press on a control, or a move that is not at least 4 px vertical, is not a row drag.
-        if (!enabled || !from || from.control || Math.abs(event.clientY - from.y) < 4) { event.preventDefault(); return; }
+        if (!enabled || !from || from.control) { event.preventDefault(); return; }
         start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id));
       },
       onDragEnd: () => { if (drag.current) cancel(); }
@@ -140,7 +144,9 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     }),
     menuOrder: (id) => {
       const at = shown.indexOf(id);
-      return {up: () => step(id, -1), down: () => step(id, 1),
+      // A move chosen in a row's menu returns focus to that row's ⋯ once the row has been moved.
+      const move = (delta: number) => { step(id, delta); const opener = typeof document === "undefined" ? null : Array.from(document.querySelectorAll<HTMLElement>("[data-order-id]")).find(row => row.dataset.orderId === id)?.querySelector<HTMLElement>(".member-actions button") ?? null; if (opener) focus.current = {element: opener, from: shown.join("\n"), at: performance.now()}; };
+      return {up: () => move(-1), down: () => move(1),
         upUnavailable: busy ? "A move is being saved." : at <= 0 ? "It is already first." : undefined,
         downUnavailable: busy ? "A move is being saved." : at < 0 || at >= shown.length - 1 ? "It is already last." : undefined};
     }

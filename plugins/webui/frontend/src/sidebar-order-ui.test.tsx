@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
 import {chooseMove, DragHandle, DragSession, OrderNotice, reorderItems, useReorder, type Reorder} from "./sidebar-order-ui";
@@ -12,7 +13,7 @@ function capture(shown: string[], busy = false, saved: string[] = []) {
   return {reorder, save};
 }
 const key = (key: string, extra: Partial<{altKey: boolean; ctrlKey: boolean; metaKey: boolean}> = {}) => {
-  const event = {key, altKey: false, ctrlKey: false, metaKey: false, preventDefault: vi.fn(), ...extra};
+  const event = {key, altKey: false, ctrlKey: false, metaKey: false, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra};
   return event as unknown as React.KeyboardEvent<HTMLLIElement>;
 };
 
@@ -20,22 +21,22 @@ describe("keyboard and menu moves", () => {
   it("Alt+↓ and Alt+↑ move the focused row one place and save at once", () => {
     const {reorder, save} = capture(["a", "b", "c"]);
     const down = key("ArrowDown", {altKey: true});
-    reorder.rowProps("b").onKeyDown!(down);
+    reorder.rowProps("b").onKeyDownCapture!(down);
     expect(down.preventDefault).toHaveBeenCalled();
     expect(save).toHaveBeenLastCalledWith("channels", ["a", "c", "b"], "Moved #b below #c");
-    reorder.rowProps("b").onKeyDown!(key("ArrowUp", {altKey: true}));
+    reorder.rowProps("b").onKeyDownCapture!(key("ArrowUp", {altKey: true}));
     expect(save).toHaveBeenLastCalledWith("channels", ["b", "a", "c"], "Moved #b above #a");
   });
   it("ignores plain arrows, other modifiers, the edges and a save in flight", () => {
     const {reorder, save} = capture(["a", "b", "c"]);
-    reorder.rowProps("b").onKeyDown!(key("ArrowDown"));
-    reorder.rowProps("b").onKeyDown!(key("ArrowDown", {altKey: true, ctrlKey: true}));
-    reorder.rowProps("b").onKeyDown!(key("ArrowDown", {altKey: true, metaKey: true}));
-    reorder.rowProps("a").onKeyDown!(key("ArrowUp", {altKey: true}));
-    reorder.rowProps("c").onKeyDown!(key("ArrowDown", {altKey: true}));
+    reorder.rowProps("b").onKeyDownCapture!(key("ArrowDown"));
+    reorder.rowProps("b").onKeyDownCapture!(key("ArrowDown", {altKey: true, ctrlKey: true}));
+    reorder.rowProps("b").onKeyDownCapture!(key("ArrowDown", {altKey: true, metaKey: true}));
+    reorder.rowProps("a").onKeyDownCapture!(key("ArrowUp", {altKey: true}));
+    reorder.rowProps("c").onKeyDownCapture!(key("ArrowDown", {altKey: true}));
     expect(save).not.toHaveBeenCalled();
     const busy = capture(["a", "b"], true);
-    busy.reorder.rowProps("a").onKeyDown!(key("ArrowDown", {altKey: true}));
+    busy.reorder.rowProps("a").onKeyDownCapture!(key("ArrowDown", {altKey: true}));
     expect(busy.save).not.toHaveBeenCalled();
   });
   it("the menu moves, and names why a move is not available", () => {
@@ -134,5 +135,28 @@ describe("the touch Move up / Move down menu", () => {
     const last = order({downUnavailable: "Already last."});
     expect(chooseMove(last, "down")).toBe("Already last.");
     expect(last.down).not.toHaveBeenCalled();
+  });
+});
+
+describe("AT-335 MR-4 the row is dragged by itself", () => {
+  const press = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>, target: Element) => props.onPointerDown!({clientX: 0, clientY: 0, target} as unknown as React.PointerEvent<HTMLLIElement>);
+  const dragStart = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>) => {
+    const event = {clientY: 30, preventDefault: vi.fn(), dataTransfer: {setData: vi.fn(), effectAllowed: ""}};
+    props.onDragStart!(event as unknown as React.DragEvent<HTMLLIElement>);
+    return event;
+  };
+  const row = () => { const host = document.createElement("div"); host.innerHTML = '<li><div class="person-head"><strong>Ada</strong><button>x</button></div><div class="member-actions"><button>more</button></div></li>'; return host; };
+  it("is draggable only when enabled, and a press on a control or the ⋯ never starts a drag", () => {
+    const {reorder} = capture(["a", "b"]), host = row();
+    expect(reorder.rowDragProps!("a", false).draggable).toBe(false);
+    expect(reorder.rowDragProps!("a", true).draggable).toBe(true);
+    for (const selector of [".member-actions button", ".person-head button"]) {
+      const props = reorder.rowDragProps!("a", true); press(props, host.querySelector(selector)!);
+      expect(dragStart(props).preventDefault).toHaveBeenCalled();
+    }
+    const props = reorder.rowDragProps!("a", true); press(props, host.querySelector("strong")!);
+    const event = dragStart(props);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(event.dataTransfer.setData).toHaveBeenCalledWith("text/plain", "#a");
   });
 });
