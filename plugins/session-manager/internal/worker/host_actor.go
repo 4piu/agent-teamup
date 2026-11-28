@@ -1275,7 +1275,7 @@ func (a *Actor) handleAppLoss(ctx context.Context, w WorkerRecord, err error, fa
 					}
 				}
 				class = appChanged
-				text = fmt.Sprintf("%s was updated from %s to %s, and Teamup can't start it since. Update Teamup, or go back to %s %s. The details are in the host's log.", a.options.AppName, value(w.AppVersion), version, a.options.AppName, value(w.AppVersion))
+				text = fmt.Sprintf("%s was updated from %s to %s, and Teamup can't start it since. Update Teamup, or go back to %s. The details are in the host's log.", a.options.AppName, value(w.AppVersion), version, value(w.AppVersion))
 			}
 		}
 		a.logStartFailure(class, err)

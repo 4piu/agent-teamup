@@ -115,8 +115,8 @@ func TestAppUpdateVersionRecovery(t *testing.T) {
 		name, newVersion, warning, state, reason string
 		finalClass                               adapter.Class
 	}{
-		{"changed", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to Claude Code 1.0. The details are in the host's log.", adapter.Recoverable},
-		{"changed when the next failure is native", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to Claude Code 1.0. The details are in the host's log.", adapter.AuthRequired},
+		{"changed", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to 1.0. The details are in the host's log.", adapter.Recoverable},
+		{"changed when the next failure is native", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to 1.0. The details are in the host's log.", adapter.AuthRequired},
 		{"unchanged", "1.0", "Can't reach Claude Code. Still trying.", "recovering", "Can't reach Claude Code. Still trying.", adapter.Recoverable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
