@@ -85,6 +85,7 @@ func at334OpenCode(t *testing.T) (*p6RealHost, string) {
 p=pathlib.Path(sys.argv[1])/'.local/share/opencode';p.mkdir(parents=True,mode=0o700)
 s=sqlite3.connect('file:/home/foo/.local/share/opencode/opencode.db?mode=ro',uri=True)
 d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()
+(p/'opencode.db').chmod(0o600)
 `, nativeHome)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("fixture private native backup: %v %s", err, out)
