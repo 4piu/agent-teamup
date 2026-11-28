@@ -75,6 +75,7 @@ export function App({controller, browserAccess}: AppProps) {
   const [rosterOpen, setRosterOpen] = useState(false);
   // Which destination the conversation pane shows: a channel, For you, or Questions.
   const [view, setView] = useState<"channel" | "for-you" | "questions" | "mentions">("channel");
+  const [headingControls, setHeadingControls] = useState<HTMLDivElement | null>(null);
   const forYou = view === "for-you";
   // Either cross-channel view hides the conversation, its composer and its history.
   const crossView = view !== "channel";
@@ -760,6 +761,7 @@ export function App({controller, browserAccess}: AppProps) {
       </div>}
       <div className="conversation-heading">
         <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}><TruncatedText text={view === "for-you" ? "For you" : view === "mentions" ? "Mentions" : view === "questions" ? "Questions" : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : "Messages"} /></h2>
+        {view !== "channel" && <div className="conversation-heading-controls" ref={setHeadingControls} />}
         {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
@@ -767,10 +769,10 @@ export function App({controller, browserAccess}: AppProps) {
       <ChannelMarkReadNotice state={channelRead.state} label={channelLabel(channelRead.state?.channelID ?? "")} retry={() => void channelRead.retry()} dismiss={channelRead.dismiss} />
       <p className="visually-hidden" role="status" aria-live="polite">{readStatus}</p>
       {view !== "channel" && unreadErrorBar}
-      {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} unread={room.inbox?.unreadTotal ?? 0} onMarkAll={() => setMarkEverything(true)} />
+      {view === "for-you" && snapshot ? <ForYou snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} unread={room.inbox?.unreadTotal ?? 0} onMarkAll={() => setMarkEverything(true)} headingControls={headingControls} />
         : view === "mentions" && snapshot ? <MentionsView snapshot={snapshot} feed={room.messageFeedRevision} head={room.messageFeedHead} refresh={room.personalRefreshRevision} controller={controller} memberByID={memberByID} open={openSearchResult} onChannel={id=>{setView("channel");void openChannel(id);}} />
         : view === "questions" && snapshot && questionStore ? <QuestionsView snapshot={snapshot} revision={room.questionListRevision} controller={controller} store={questionStore} memberByID={memberByID}
-          open={openSearchResult} openMessage={(messageID, channelID) => openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} /> : <>
+          open={openSearchResult} openMessage={(messageID, channelID) => openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} headingControls={headingControls} /> : <>
       <div className="message-pane">
       {room.unreadEntry && (unreadErrorBar ?? (room.unreadEntry.channelID === selected?.id && !room.unreadEntry.reached && <IconButton className="unread-bar unread-navigation-banner" icon="down"
           label={`Jump to first unread: ${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}

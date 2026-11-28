@@ -17,8 +17,7 @@ export function MentionsView({snapshot,feed,head,refresh,controller,memberByID,o
  const attempt=useRef(0);
  const activate=async(message:Message)=>{const mine=++attempt.current;setRowNote(undefined);setGoneNotice(false);try{if(await open(message)===false&&mine===attempt.current){remove(message.id);setGoneNotice(true);}}catch{if(mine===attempt.current)setRowNote({id:message.id,gone:false});}};
  return <section className="for-you mentions-view messages-region" aria-label="Mentions" tabIndex={0} aria-busy={busy}>
-  <header className="list-page-header"><p>Messages where someone mentioned you directly.</p></header>
-  <p role="status" className="field-note">{busy?"Loading…":messages?.length===0?"No one has mentioned you yet.":"Newest first"}</p>
+  <p role="status" className="field-note">{busy?"Loading…":messages?.length===0?"No one has mentioned you yet.":""}</p>
   {goneNotice&&<p role="alert" className="field-note">This message isn't available.</p>}
   {error&&<Alert tone="error" title="Couldn’t load mentions" detail={error} action={{label:"Retry",onClick:()=>void load(false)}}/>}
   <ol className="search-results ui-list">{messages?.map(message=>{const sender=messageSenderName(message, memberByID);const channel=snapshot.channels.find(c=>c.id===message.channel_id)?.name??"deleted channel";return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}

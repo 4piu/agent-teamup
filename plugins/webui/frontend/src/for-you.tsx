@@ -1,5 +1,6 @@
 import {messageSenderName} from "./composition";
 import {useRef, useState} from "react";
+import {createPortal} from "react-dom";
 import {Avatar} from "./avatar";
 import {type RoomController} from "./state";
 import type {Member, Message, RoomSnapshot} from "./types";
@@ -11,9 +12,11 @@ import {openFailureText} from "./open-failure";
 import {usePersonalWindow} from "./personal-window";
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
-export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel, unread, onMarkAll}: {
+export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel, unread, onMarkAll, headingControls}: {
   /** Unread messages anywhere (R-10): the header offers `Mark all as read` while there are some. */
   unread?: number; onMarkAll?: () => void;
+  /** The conversation heading owns page controls; omitted only by isolated unit renders. */
+  headingControls?: Element | null;
   /** Moves when the room announced new messages the open channel may not hold (AT-134): this list reads again. */
   feed?: number;
   /** The newest message sequence the feed has seen; a re-read goes up to it, as the snapshot may be older. */
@@ -37,11 +40,11 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
     catch { if (mine === attempt.current) setRowNote({id: message.id, gone: false}); }
   };
   const memberID = snapshot.caller.member_id;
+  const controls = (unread ?? 0) > 0 && <Button variant="outline" size="sm" type="button" onClick={onMarkAll}>Mark all as read</Button>;
 
   return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
-    <header className="list-page-header"><p>Messages you sent, received, or that directly reply to yours, across all channels.</p>
-      {(unread ?? 0) > 0 && <Button variant="outline" size="sm" type="button" onClick={onMarkAll}>Mark all as read</Button>}</header>
-    <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : "Newest first"}</p>
+    {headingControls === undefined ? controls : headingControls && controls ? createPortal(controls, headingControls) : null}
+    <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : ""}</p>
     {goneNotice && <p role="alert" className="field-note">This message isn't available.</p>}
     {error && <Alert tone="error" title="Couldn’t load messages for you" detail={error} action={{label:"Retry",onClick:()=>void run(false)}} />}
     <ol className="search-results ui-list">

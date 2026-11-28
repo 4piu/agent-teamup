@@ -78,6 +78,8 @@ button:not(.ui-button) { font: inherit; }
    Channel details button never shrink out of view. */
 .conversation-heading h2 { margin-right: auto; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-heading > span, .conversation-heading > button { flex: none; }
+.conversation-heading-controls { flex: none; display: flex; align-items: center; }
+.conversation-heading-controls .segmented { margin: 0; }
 .region-heading > div { min-width: 0; }
 .region-heading h2, .channel-button > span { overflow-wrap: anywhere; }
 .region-heading > button { flex: none; }
@@ -735,7 +737,7 @@ button:not(.ui-button) { font: inherit; }
   .banner-search { flex: 1 1 0; order: 0; }
   .banner-actions { flex: none; }
 }
-.for-you { padding-top: var(--space-2); }
+.for-you, .questions-view { padding-top: var(--space-3); }
 .for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .draft-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5) var(--space-2_5); }
 .attachment-chips, .message-attachments, .attachment-list > ul { list-style: none; margin: var(--space-1_5) 0; padding: 0; width: 100%; }
@@ -898,6 +900,8 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .attachment-list-row .ui-list-trailing { display: grid; grid-auto-columns: max-content; grid-auto-flow: column; min-height: 24px; gap: var(--space-1); }
 @media (max-width: 40rem) {
   .list-page-header { display: grid; }
+  .conversation-heading { flex-wrap: wrap; }
+  .conversation-heading-controls { flex-basis: 100%; justify-content: flex-start; }
 }
 
 /* Access rows share the group border; their actions wrap under the browser details on phones. */
@@ -988,7 +992,6 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .emoji-categories button { position: relative; }
 .emoji-categories button[aria-current="true"] { background: var(--primary-soft); }
 .emoji-categories button[aria-current="true"]::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: var(--space-0_5); background: var(--primary); }
-.list-page-header .segmented { margin-block: var(--space-2); }
 /* G: a menu whose list scrolls shows a fade at the edge that has more (scroll shadows: the local layers cover the shadow when the list is at that end). */
 .ui-menu {
   background:

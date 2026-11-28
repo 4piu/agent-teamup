@@ -1,5 +1,6 @@
 import {useOpenFailure} from "./open-failure";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
+import {createPortal} from "react-dom";
 import {Avatar} from "./avatar";
 import {questionCount, type QuestionStore} from "./question-batch";
 import {QuestionForm, type QuestionController} from "./question-form";
@@ -59,12 +60,14 @@ function excerpt(message: Message): string {
  * waiting for this person's answer, oldest first, and the ones answered.
  * Server-filtered and paged; selecting one opens its full form in place.
  */
-export function QuestionsView({snapshot, revision, controller, store, memberByID, open, openMessage, onChannel}: {
+export function QuestionsView({snapshot, revision, controller, store, memberByID, open, openMessage, onChannel, headingControls}: {
   snapshot: RoomSnapshot; revision: number | undefined; controller: QuestionsController; store: QuestionStore; memberByID: Map<string, Member>;
   /** Opens a source message in its channel; false when it is gone. */
   open: (message: Message) => Promise<boolean | undefined>;
   openMessage: (messageID: string, channelID: string) => unknown;
   onChannel?:(id:string)=>void;
+  /** The conversation heading owns page controls; omitted only by isolated unit renders. */
+  headingControls?: Element | null;
 }) {
   const [tab, setTab] = useState<Tab>("open");
   const [results, setResults] = useState<Results>();
@@ -173,12 +176,13 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const items = results?.items.map((item) => controller.currentQuestion(item))
     // The open list follows terminal truth at once, before its next read.
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
-  return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
-    <header className="list-page-header"><p>Question batches waiting for you and the ones you answered.</p><div className="segmented" role="group" aria-label="Show">
+  const controls = <div className="segmented" role="group" aria-label="Show">
       <Button variant={tab === "open" ? "default" : "outline"} type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
       <Button variant={tab === "answered" ? "default" : "outline"} type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
-    </div></header>
+    </div>;
+  return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
+    {headingControls === undefined ? controls : headingControls ? createPortal(controls, headingControls) : null}
     {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}
     {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? "No questions waiting for you." : "No answered questions yet."}</p>}
     {items && items.length > 0 && <ol className="question-rows ui-list" ref={listRef}>

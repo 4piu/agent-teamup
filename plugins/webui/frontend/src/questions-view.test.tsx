@@ -55,4 +55,9 @@ describe("the Questions view, first paint", () => {
     expect(markup).toContain("Loading…");
     expect(markup).toContain('aria-label="Questions"');
   });
+
+  it("AT-336 U-1 keeps the controls and removes the description", () => {
+    expect(markup).toContain('aria-label="Show"');
+    expect(markup).not.toContain("Question batches waiting for you and the ones you answered.");
+  });
 });
