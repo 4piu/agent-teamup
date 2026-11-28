@@ -149,7 +149,7 @@ test("Reply is one direct click; Send shows a spinner, not a notice, while sendi
   await expect(page.getByRole("button", {name: "Send message"})).toBeVisible();
 });
 
-for (const edge of ["Home", "End"] as const) test(`names stay on one line and the row's activity line, avatar and menu stay inside the panel at its ${edge === "Home" ? "narrowest" : "widest"}`, async ({page}, testInfo) => {
+for (const edge of ["Home", "End"] as const) test(`member rows stay 56px high with two lines, and their content stays inside the panel at its ${edge === "Home" ? "narrowest" : "widest"}`, async ({page}, testInfo) => {
   desktopOnly(testInfo);
   await loadDemo(page);
   await page.getByRole("separator", {name: "Resize members"}).focus();
@@ -158,11 +158,14 @@ for (const edge of ["Home", "End"] as const) test(`names stay on one line and th
   for (const name of ["opencode-worker a1b2c3", "claude-live 6b4ffc41"]) {
     const row = page.locator("#roster-panel .person").filter({hasText: name});
     const strong = row.locator(".person-name");
+    expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(55.5);
+    expect((await row.boundingBox())!.height).toBeLessThanOrEqual(56.5);
     expect(await strong.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
+    expect(await strong.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
     await expect(strong).toHaveAttribute("title", name);
-    // An offline member has no activity line; its avatar button and menu are checked.
-    const activity = row.locator(".person-fact");
-    for (const part of [...(await activity.count() ? [activity] : []), row.locator(".member-avatar-button"), row.getByRole("button", {name: /^Actions for/})]) {
+    const detail = row.locator(".member-presence").locator("xpath=..");
+    expect(await detail.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
+    for (const part of [detail, row.locator(".member-avatar-button"), row.getByRole("button", {name: /^Actions for/})]) {
       const box = (await part.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
     }
