@@ -61,9 +61,9 @@ for (const surface of surfaces) for (const theme of themes) {
       const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/pairing-code") && response.ok());
       await page.clock.pauseAt(new Date("2026-10-12T12:30:30Z"));
       await refreshed;
-      await expect(page.locator(".pairing-code-expiry")).toHaveText("Expires in 10:00");
+      await expect(page.locator(".pairing-code-expiry")).toHaveText("10:00 left");
       await page.clock.runFor(2000);
-      await expect(page.locator(".pairing-code-expiry")).toHaveText("Expires in 9:58");
+      await expect(page.locator(".pairing-code-expiry")).toHaveText("9:58 left");
     }
     if (surface.id === "dialog-new-channel") {
       await expect(dialog(page, "New channel").getByRole("button", {name: "Close", exact: true})).toBeFocused();

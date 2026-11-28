@@ -204,11 +204,11 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Change opens Room
 // ---------------------------------------------------------------- B-5: the Room tab on a real room
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
-  ["Room", [["display_name", "Room name"], ["on_demand", "Start and stop the room automatically"], ["idle_timeout_ms", "Stop an unused room after"], ["allow_dismissed_rejoin", "Let removed agents join again"]]],
-  ["Messages", [["max_message_bytes", "Longest message"], ["land_message_count", "Messages shown per delivery"], ["excerpt_bytes", "Excerpt length"], ["max_tool_result_bytes", "Largest result shown to an agent"]]],
-  ["Delivery", [["normal_delay_ms", "Wait before a normal message wakes its recipient"], ["low_delay_ms", "Wait before a low message wakes its recipient"], ["fetch_interval_ms", "How often agents check for mail"]]],
-  ["Attachments", [["max_attachment_bytes", "Largest attached file"], ["max_message_attachments", "Files per message"], ["attachments_warn_bytes", "Warn when attachments use more than"]]],
-  ["Usage", [["usage_warn_percent", "Warn when an app's usage reaches"]]],
+  ["", [["display_name", "Room name"], ["on_demand", "Start and stop the room automatically"], ["idle_timeout_ms", "Stop an unused room after"], ["allow_dismissed_rejoin", "Let removed agents join again"]]],
+  ["Messages and delivery", [["max_message_bytes", "Longest message"], ["land_message_count", "Messages shown per delivery"], ["excerpt_bytes", "Excerpt length"], ["max_tool_result_bytes", "Largest result shown to an agent"]]],
+  ["", [["normal_delay_ms", "Wait before a normal message wakes its recipient"], ["low_delay_ms", "Wait before a low message wakes its recipient"], ["fetch_interval_ms", "How often agents check for mail"]]],
+  ["Attachments and usage", [["max_attachment_bytes", "Largest attached file"], ["max_message_attachments", "Files per message"], ["attachments_warn_bytes", "Warn when attachments use more than"]]],
+  ["", [["usage_warn_percent", "Warn when an app's usage reaches"]]],
   ["Logs and backups", [["log_max_bytes", "Start a new log file at"], ["log_keep", "Old log files kept"], ["backup_keep", "Backups kept"]]],
   ["Advanced", [["connection_timeout_ms", "Close a silent connection after"], ["dormant_probe_interval_ms", "How often a waiting app looks for the room"], ["event_batch_window_ms", "Gather events for"],
     ["event_retention_ms", "Keep the change log for"], ["max_replay_events", "Most changes caught up one by one"], ["idempotency_ttl_ms", "Remember retried requests for"],
@@ -222,11 +222,15 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
   await panel.getByRole("tab", {name: "Room", exact: true}).click();
   await expect(panel.getByRole("tab", {name: "Room", exact: true})).toHaveAttribute("aria-selected", "true");
 
+  await panel.getByRole("button", {name: /^Advanced/}).click();
+
   // TD-10, TD-13: every heading and entry in the table's order; each with its label and its raw key as hint text.
   let previous = -1;
   for (const [heading, entries] of GROUPS) {
-    const title = panel.getByText(heading, {exact: true}).first();
-    await expect(title, `heading ${heading}`).toBeVisible();
+    if (heading) {
+      const title = panel.getByText(heading, {exact: true}).first();
+      await expect(title, `heading ${heading}`).toBeVisible();
+    }
     for (const [key, label] of entries) {
       const labelBox = panel.getByText(label, {exact: true}).first(), keyBox = panel.getByText(key, {exact: true});
       await expect(labelBox, `label ${label}`).toBeVisible();
@@ -239,7 +243,7 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
     let index = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) { const text = node.textContent?.trim() ?? ""; if (labels.includes(text) && !found.has(text)) found.set(text, index); index++; }
     return labels.map(label => found.get(label) ?? -1);
-  }, GROUPS.flatMap(([heading, entries]) => [heading, ...entries.map(([, label]) => label)]));
+  }, GROUPS.flatMap(([heading, entries]) => [...(heading ? [heading] : []), ...entries.map(([, label]) => label)]));
   for (const position of positions) { expect(position, "every heading and label is present").toBeGreaterThanOrEqual(0); expect(position, "table order").toBeGreaterThan(previous); previous = position; }
 
   const entry = (key: string) => panel.getByText(key, {exact: true}).locator("xpath=ancestor::*[.//input or .//select][1]");

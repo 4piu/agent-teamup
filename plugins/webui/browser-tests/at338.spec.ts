@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator} from "./csp-test";
 import {openPaired} from "./auth-helpers";
+import {roomSettings} from "./catalog-surfaces";
 import {expectLayoutBounds} from "./bounds";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -45,6 +46,19 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     await page.setViewportSize({width,height:1000});
     await page.emulateMedia({colorScheme:theme});
     await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);
+    if (state.startsWith("Room")) {
+      // The default mock config has no entries. Use the suite's nominal room catalog,
+      // preserving the real config response envelope and all other routes.
+      await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
+        if (route.request().method() !== "GET") return route.continue();
+        const response = await route.fetch(), document = await response.json();
+        document.entries = roomSettings.map(([key,label,group,unit,minimum,maximum,never_value,def,meaning]) => {
+          const saved = key === "display_name" ? "Teamup demo" : def;
+          return {key,saved,running:saved,default:def,start_only:false,applies_at_next_start:false,meaning,label,group,unit,minimum,maximum,never_value};
+        });
+        await route.fulfill({response,json:document});
+      });
+    }
     await openPaired(page);
     await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
     if (state === "Access") {
@@ -60,6 +74,7 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     const panel = page.getByRole("dialog",{name:"Settings",exact:true});
     await panel.getByRole("tab",{name:state.startsWith("Room") ? "Room" : state,exact:true}).click();
     if (state.startsWith("Room")) {
+      await expect(panel.getByText("Room name",{exact:true})).toBeVisible();
       const advanced = panel.getByRole("button",{name:/^Advanced/});
       if (state === "Room open") {
         await expect(advanced).toHaveAttribute("aria-expanded","false");

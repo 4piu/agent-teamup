@@ -36,7 +36,7 @@ const settings = async (page: Page, tab: string) => {
 };
 
 /** AT-319: the room's configuration as `GET /v1/config` now answers it (spec table "Room settings"): key, label, group, unit, minimum, maximum, never, default, meaning. */
-const roomSettings: Array<[string, string, string, string, number | null, number | null, number | null, unknown, string]> = [
+export const roomSettings: Array<[string, string, string, string, number | null, number | null, number | null, unknown, string]> = [
   ["display_name", "Room name", "room", "text", null, null, null, null, "The name people see for this room."],
   ["on_demand", "Start and stop the room automatically", "room", "boolean", null, null, null, true, "The room starts when someone uses it and stops when it is unused."],
   ["idle_timeout_ms", "Stop an unused room after", "room", "duration_ms", 10000, 86400000, null, 600000, "How long the room waits with no one using it before it stops."],
