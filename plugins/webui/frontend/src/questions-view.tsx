@@ -177,9 +177,9 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     // The open list follows terminal truth at once, before its next read.
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
   const controls = <div className="segmented" role="group" aria-label="Show">
-      <Button variant={tab === "open" ? "default" : "outline"} type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
+      <Button variant={tab === "open" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
-      <Button variant={tab === "answered" ? "default" : "outline"} type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
+      <Button variant={tab === "answered" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
     </div>;
   return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
     {headingControls === undefined ? controls : headingControls ? createPortal(controls, headingControls) : null}

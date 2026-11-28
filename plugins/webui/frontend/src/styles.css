@@ -11,11 +11,11 @@ button:not(.ui-button) { font: inherit; }
 :where(:root:not([data-input="keyboard"])) :focus-visible { outline: 0; }
 :where(:root:not([data-input="keyboard"])) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select):focus { border-color: var(--ring); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
-.app-shell { position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-w, 16rem)) minmax(20rem, 1fr) minmax(12.5rem, var(--roster-w, 23.75rem)); height: 100dvh; min-height: 0; }
+.app-shell { --channels-track: min(var(--channels-w, 16rem), 24vw); --roster-track: min(var(--roster-w, 23.75rem), 30vw); position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-track)) minmax(20rem, 1fr) minmax(12.5rem, var(--roster-track)); height: 100dvh; min-height: 0; }
 .shell-landmark { display: contents; }
 .panel-resizer { position: absolute; top: 5rem; bottom: 0; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; z-index: calc(var(--z-base) + 2); }
-nav.shell-landmark .panel-resizer { left: calc(var(--channels-w, 16rem) - .75rem); }
-aside.shell-landmark .panel-resizer { right: calc(var(--roster-w, 23.75rem) - .75rem); }
+nav.shell-landmark .panel-resizer { left: calc(var(--channels-track) - .75rem); }
+aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem); }
 .panel-resizer::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border); }
 .panel-resizer:hover::after, .panel-resizer:focus-visible::after { width: 3px; margin-left: -1px; background: var(--primary); }
 .skip-links { position: absolute; }
@@ -82,6 +82,8 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-w, 23.75rem) - .7
 .conversation-heading > span, .conversation-heading > button { flex: none; }
 .conversation-heading-controls { flex: none; display: flex; align-items: center; }
 .conversation-heading-controls .segmented { margin: 0; }
+.conversation-heading-controls .segmented button[aria-pressed="true"],
+.conversation-heading-controls .segmented button[aria-pressed="true"]:hover { background: var(--primary-soft) !important; color: var(--primary-ink) !important; }
 .region-heading > div { min-width: 0; }
 .region-heading h2, .channel-button > span { overflow-wrap: anywhere; }
 .region-heading > button { flex: none; }
@@ -740,6 +742,7 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-w, 23.75rem) - .7
   .banner-actions { flex: none; }
 }
 .for-you, .questions-view { padding-top: var(--space-3); }
+.for-you > .field-note:empty + .search-results { margin-top: 0; }
 .for-you-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; }
 .draft-attachments { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5) var(--space-2_5); }
 .attachment-chips, .message-attachments, .attachment-list > ul { list-style: none; margin: var(--space-1_5) 0; padding: 0; width: 100%; }
