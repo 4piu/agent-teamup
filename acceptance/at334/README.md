@@ -2,6 +2,7 @@
 
 ## Changelog
 
+- 2026-11-28: extend A-3 for MC-4 to recovering update warnings and the longest app-changed needs-you text, including a state-only badge and full text bounds.
 - 2026-11-28: resolve the dry-run setup failure with network access; use a synthetic native provider credential and real stopped worker, with no host-row seed; update the app-changed exact text per Alice.
 - 2026-11-28: first cases and retained setup observations.
 
@@ -13,7 +14,7 @@ Tester-owned sources; no product changes.
 | --- | --- |
 | A-1, MU-1/MC-1/MC-2/MC-3 | Real host/core and installed OpenCode 2.4.2; private credential backup and app home. Add a synthetic Anthropic API-key credential used only for model-free startup. Create and stop a real worker on its listed model, then disconnect that synthetic provider in the stopped private native store. No host row is seeded or edited. Start must show the exact missing-model needs-you reason. The actual managed launch's native catalog must prove that provider absent while another provider and active credential remain. Repair through the shipping page to a different listed OpenCode model, then Start → running/idle. A post-repair GET `/api/session/<id>` for that same session must report the new model. The relay blocks prompt requests, and any attempt fails the case. |
 | A-2, AV-1/AV-2/AV-3/LG-1 | Shared real-room/host harness and fake Claude app. Good start at version 1.0, stopped, then app-version becomes 1.1 and starts fail using its existing scripted startfail control. Live event ledger must contain the exact version warning, worker must stop at exact app-changed needs-you text, host log must carry the failed-start line, and launches must not continue. recovery_warning_ms=5000. |
-| A-3, MC-3 | Browser card at 1440 and 390 px, light/dark, on the suite's normal mock fixture. Seed needs-you reason with missing model. Model value must be a button, dialog must say `Applies when it next starts.`, submission stays open until done, and layout bounds and accessibility checks run on card/dialog. Screenshots are recorded. |
+| A-3, MC-3/MC-4 | Browser card at 1440 and 390 px, light/dark, on the suite's normal mock fixture. Cover needs-you with the longest app-changed text and recovering with AV-2's update warning. Each badge has only its state word; the entire reason has its own line below the badges, stays inside the card and clear of Close. Needs-you offers the Model button and dialog, with `Applies when it next starts.` and completion-aware submission. Bounds and accessibility checks run on cards/dialog; screenshots are recorded. |
 
 Commands from repository root (`FU_BINARY` must be an absolute exact build and
 `FU_EXPECTED_SHA256` its SHA-256; use an owned short disk-backed `FU_SCRATCH`):
@@ -74,6 +75,29 @@ did not repair the isolated dry run; allowing native network access did
 (`dry-run-7.log`). No live process or configuration was changed. Native policy
 experiments did not reliably hide the provider on managed Start, so they are
 retained separately as `a1-main-setup-config.log` and `a1-main-setup-policy.log`.
+
+Alice's MC-4 amendment (`msg_at6p3z38cnpwagatstq3sfm0bg`, notes02eabd9)
+extends A-3 to recovering. AV-5 explicitly adds no A-2 acceptance change; A-2
+does not restart the host. Bob's host head 067bf09b is input for Dave's
+composition, not an acceptance authorization.
+
+The amended A-3 cases were committed before execution. Final case source is
+bf020fe4; `a3-mc4-main-first.log` and `a3-mc4-main-first/` record eight failures:
+every card still puts the whole reason in its badge (expected zero badges
+containing the reason, received one). `a3-mc4-first-proof.json` records the
+command, heads, exclusions and resource evidence. Peak memory 1,371,004,928 /
+10 GiB, OOM delta zero, margin 87.23%. Product source remains the frozen main
+c5e7f526; the frontend and browser-test paths are unchanged on current main
+524c5582 (verified by an empty diff).
+
+Retained separately: `a3-mc4-setup-resource/` has the load-floor stop before
+cases, with no verdict; `a3-mc4-initial/` has four valid needs-you failures and
+four recovering failures caused by the tester using the spec's illustrative
+Reconnecting label instead of the existing Recovering label. The final helper
+checks the required reason/badge separation directly without deciding a label
+rename. Full reason visibility, text rectangles inside the card, position
+below the badges, Close separation, bounds and axe assertions remain intact.
+No test was changed to make main pass.
 
 A-2's final oracle now says `go back to 1.0.`, per Alice's text correction. Its
 carried first-main failure remains decisive before that final string because
