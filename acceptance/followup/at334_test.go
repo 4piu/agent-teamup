@@ -3,7 +3,6 @@
 package followup
 
 import (
-	"database/sql"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -33,7 +32,7 @@ func TestAT334A2AppUpdate(t *testing.T) {
 	stream := h.f.openLedger(h.owner, -1)
 	h.f.must("worker", "start", c.MemberID, "--json")
 	wantWarning := "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying."
-	wantFinal := "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to Claude Code 1.0. The details are in the host's log."
+	wantFinal := "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to 1.0. The details are in the host's log."
 	var last llWorker
 	deadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(deadline) {
@@ -77,6 +76,9 @@ func at334OpenCode(t *testing.T) (*p6RealHost, string) {
 	nativeHome := filepath.Join(f.root, "native-home")
 	t.Cleanup(func() {
 		_, _, _ = f.run("server", "down", "--force")
+		if raw, err := os.ReadFile(filepath.Join(f.root, "native.jsonl")); err == nil && strings.Contains(string(raw), `"kind": "prompt"`) {
+			t.Error("model-free oracle: a native prompt was attempted and blocked")
+		}
 		if err := os.RemoveAll(nativeHome); err != nil {
 			t.Errorf("cleanup private native home: %v", err)
 		}
@@ -104,9 +106,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()
 	if err := os.WriteFile(filepath.Join(f.root, "native-config.json"), cfg, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(f.root, "offline"), []byte("network namespace always"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	f.must("connector", "opencode", "install")
 	f.installSessionManager()
 	section, _ := json.Marshal(map[string]any{"opencode_binary": wrapper, "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "recovery_warning_ms": 5000})
 	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
@@ -150,9 +150,8 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()
 	return h, chosen
 }
 
-// A-1 fixture state represents a persisted worker from before the update:
-// real session created on a listed model, stopped, stored pair set to the
-// now-absent provider. This edits only the stopped scratch host's worker row.
+// A-1 creates and stops a real worker, then disables its provider in the
+// private native config. The host store is never edited.
 func TestAT334A1MissingModel(t *testing.T) {
 	h, listed := at334OpenCode(t)
 	res := h.f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "at334-create", "args": map[string]any{"host": h.hostID, "template": "at334-oc", "folder": h.f.project, "model": listed, "effort": nil, "display_name": "at334-opencode", "description": "", "autocompact": "auto"}})
@@ -165,31 +164,42 @@ func TestAT334A1MissingModel(t *testing.T) {
 		t.Fatalf("fixture create: %+v", cmd)
 	}
 	h.waitState(c.MemberID, "running", 60*time.Second)
+	initial, err := os.ReadFile(filepath.Join(h.f.root, "native.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionID string
+	for _, line := range strings.Split(string(initial), "\n") {
+		var e struct {
+			Kind    string `json:"kind"`
+			Session string `json:"session"`
+		}
+		if json.Unmarshal([]byte(line), &e) == nil && e.Kind == "session" && e.Session != "" {
+			sessionID = e.Session
+		}
+	}
+	if sessionID == "" {
+		t.Fatal("fixture: real worker session was not recorded")
+	}
 	if os.Getenv("AT334_DRY_RUN") == "1" {
-		t.Logf("dry run: real host and network-isolated OpenCode running; member=%s listed=%s scratch=%s", c.MemberID, listed, h.f.root)
+		t.Logf("dry run: real host and OpenCode running without prompts; member=%s listed=%s scratch=%s", c.MemberID, listed, h.f.root)
 		return
 	}
 	h.f.must("worker", "stop", c.MemberID, "--json")
 	h.waitState(c.MemberID, "stopped", 30*time.Second)
 	h.f.down()
-	files := sqliteFiles(filepath.Join(h.f.teamup(), "data", "host"))
-	if len(files) != 1 {
-		t.Fatalf("fixture host store: %v", files)
-	}
-	db, err := sql.Open("sqlite", files[0])
-	if err != nil {
+	nativeConfig := filepath.Join(h.f.root, "native-home", ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(nativeConfig), 0700); err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec("UPDATE workers SET model=?,effort=NULL WHERE member_id=?", "opencode-go/glm-5.3", c.MemberID)
-	db.Close()
-	if err != nil {
+	if err := os.WriteFile(nativeConfig, []byte(`{"disabled_providers":["opencode"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	h.f.up()
 	h.owner = h.f.operator()
 	h.f.waitFor(30*time.Second, func() bool { return h.llWorker(c.MemberID).State == "stopped" }, "host reattached stopped worker")
 	h.f.must("worker", "start", c.MemberID, "--json")
-	want := "OpenCode no longer offers the model opencode-go/glm-5.3. Change the model, then press Start."
+	want := "OpenCode no longer offers the model " + listed + ". Change the model, then press Start."
 	var last llWorker
 	deadline := time.Now().Add(35 * time.Second)
 	for time.Now().Before(deadline) {
@@ -202,18 +212,59 @@ func TestAT334A1MissingModel(t *testing.T) {
 	if last.State != "needs_you" || last.Reason == nil || *last.Reason != want {
 		t.Fatalf("MU-1: want needs_you %q; got %+v", want, last)
 	}
+	// Restore the native provider for recovery, then select a different model.
+	h.f.down()
+	if err := os.WriteFile(nativeConfig, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.f.up()
+	h.owner = h.f.operator()
+	var repaired string
+	h.f.waitFor(45*time.Second, func() bool {
+		var hosts struct {
+			Hosts []struct {
+				Report struct {
+					Adapters []struct {
+						Adapter string `json:"adapter"`
+						Models  []struct {
+							Model   string   `json:"model"`
+							Efforts []string `json:"efforts"`
+						} `json:"models"`
+					} `json:"adapters"`
+				} `json:"report"`
+			} `json:"hosts"`
+		}
+		r := h.f.do("GET", "/v1/hosts", h.owner, nil)
+		if json.Unmarshal(r.Body, &hosts) != nil {
+			return false
+		}
+		for _, host := range hosts.Hosts {
+			for _, a := range host.Report.Adapters {
+				if a.Adapter != "opencode-service" {
+					continue
+				}
+				for _, m := range a.Models {
+					if m.Model != listed && strings.HasPrefix(m.Model, "opencode/") && len(m.Efforts) == 0 {
+						repaired = m.Model
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}, "a different native listed model for repair")
 	// Apply a real listed pair without waking; Start then uses the row's pair.
 	beforeRepair, err := os.ReadFile(filepath.Join(h.f.root, "native.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	at334RepairPage(t, h, c.MemberID, listed)
+	at334RepairPage(t, h, c.MemberID, listed, repaired)
 	if w := h.llWorker(c.MemberID); w.State != "needs_you" {
 		t.Fatalf("MC-2: model change woke worker: %+v", w)
 	}
 	h.f.must("worker", "start", c.MemberID, "--json")
 	h.f.waitFor(60*time.Second, func() bool { return h.llWorker(c.MemberID).idle() }, "MC-2 restarted running idle")
-	if w := h.worker(c.MemberID); w.Model == nil || *w.Model != listed {
+	if w := h.worker(c.MemberID); w.Model == nil || *w.Model != repaired {
 		t.Fatalf("MC-2 row model: %+v", w)
 	}
 
@@ -227,13 +278,14 @@ func TestAT334A1MissingModel(t *testing.T) {
 	var matched bool
 	for _, line := range strings.Split(string(native[len(beforeRepair):]), "\n") {
 		var event struct {
-			Kind  string `json:"kind"`
-			Model struct {
+			Kind    string `json:"kind"`
+			Session string `json:"session"`
+			Model   struct {
 				ID       string `json:"id"`
 				Provider string `json:"providerID"`
 			} `json:"model"`
 		}
-		if json.Unmarshal([]byte(line), &event) == nil && event.Kind == "session" && event.Model.Provider+"/"+event.Model.ID == listed {
+		if json.Unmarshal([]byte(line), &event) == nil && event.Kind == "session" && event.Session == sessionID && event.Model.Provider+"/"+event.Model.ID == repaired {
 			matched = true
 		}
 	}

@@ -76,6 +76,10 @@ def serve(inner):
             protocol_version = 'HTTP/1.1'
 
             def forward(self):
+                if self.command == 'POST' and urlsplit(self.path).path.endswith('/prompt'):
+                    note('prompt', status='blocked', path=urlsplit(self.path).path)
+                    self.send_error(403, 'model-free acceptance forbids prompts')
+                    return
                 c = connect()
                 try:
                     n = int(self.headers.get('Content-Length', 0))
