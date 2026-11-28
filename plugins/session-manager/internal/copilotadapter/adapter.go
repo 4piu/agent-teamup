@@ -159,7 +159,11 @@ func (a *Adapter) Create(ctx context.Context, folder string, _ map[string]json.R
 	if err != nil {
 		return adapter.Subject{}, err
 	}
-	if model != "auto" || effort != nil {
+	if !offersModel(s.Models, model) {
+		text := fmt.Sprintf("Copilot doesn't offer the model %s.", model)
+		return adapter.Subject{}, &adapter.UserActionError{Text: text, Err: errors.New(text)}
+	}
+	if effort != nil {
 		return adapter.Subject{}, adapter.ErrUnsupported
 	}
 	turnCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
@@ -168,6 +172,20 @@ func (a *Adapter) Create(ctx context.Context, folder string, _ map[string]json.R
 		return adapter.Subject{}, &adapter.UserActionError{Text: "Copilot didn't finish setting up the conversation.", Err: fmt.Errorf("Copilot didn't finish setting up the conversation.: %w", err)}
 	}
 	return adapter.Subject{Namespace: acp.SubjectNamespace, Value: s.ID}, nil
+}
+
+// offersModel reports whether Copilot's own list for the new session, the
+// session/new result's models.availableModels, holds model by exact id.
+func offersModel(models map[string]any, model string) bool {
+	list, _ := models["availableModels"].([]any)
+	for _, entry := range list {
+		if m, ok := entry.(map[string]any); ok {
+			if id, ok := m["modelId"].(string); ok && id == model {
+				return true
+			}
+		}
+	}
+	return false
 }
 func (a *Adapter) Adopt(ctx context.Context, id string) (adapter.Subject, string, error) {
 	cs, err := a.Candidates(ctx)

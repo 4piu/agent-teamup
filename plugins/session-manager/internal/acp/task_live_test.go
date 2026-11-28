@@ -23,7 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func liveTaskController(t *testing.T, model string) (*Controller, string, Capabilities) {
+func liveTaskController(t *testing.T) (*Controller, string, Capabilities) {
 	t.Helper()
 	if os.Getenv("TEAMUP_RUN_COPILOT_TASK_LIVE") != "1" || testing.Short() {
 		t.Skip("set TEAMUP_RUN_COPILOT_TASK_LIVE=1 for disposable Copilot task verification")
@@ -64,14 +64,7 @@ func liveTaskController(t *testing.T, model string) (*Controller, string, Capabi
 		t.Fatal(err)
 	}
 	environment := append(os.Environ(), "COPILOT_HOME="+isolatedHome, "PWD="+workspace)
-	arguments := []string{"--acp", "--allow-all", "--disable-builtin-mcps", "--no-experimental", "--no-custom-instructions", "--no-auto-update", "--no-color", "--no-remote", "--no-remote-export", "-C", workspace}
-	if model != "" {
-		effort := strings.TrimSpace(os.Getenv("TEAMUP_COPILOT_LIVE_EFFORT"))
-		if effort == "" {
-			t.Fatal("TEAMUP_COPILOT_LIVE_EFFORT is required")
-		}
-		arguments = append(arguments, "--model", model, "--reasoning-effort", effort)
-	}
+	arguments := []string{"--acp", "--allow-all", "--disable-builtin-mcps", "--no-experimental", "--no-custom-instructions", "--no-auto-update", "--no-color", "--no-remote-export", "-C", workspace}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	controller, err := Launch(ctx, LaunchOptions{Executable: binary, Args: arguments, Directory: workspace, Environment: environment})
@@ -104,7 +97,7 @@ func liveTaskController(t *testing.T, model string) (*Controller, string, Capabi
 }
 
 func TestLiveCopilotTaskModelPreflight(t *testing.T) {
-	controller, workspace, capabilities := liveTaskController(t, "")
+	controller, workspace, capabilities := liveTaskController(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	session, err := controller.NewSession(ctx, workspace, liveTaskMCPServers(t))
@@ -124,11 +117,27 @@ func TestLiveCopilotTaskModelPreflight(t *testing.T) {
 		}
 		t.Logf("config option: %s", encoded)
 	}
+	liveTaskCheckModel(t, session)
 	if capabilities.CloseSession {
 		if err = controller.CloseSession(ctx, session.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// liveTaskCheckModel logs the session's own model and fails when Copilot's
+// current model is not one of the models it lists for the session.
+func liveTaskCheckModel(t *testing.T, session Session) {
+	t.Helper()
+	current, _ := session.Models["currentModelId"].(string)
+	list, _ := session.Models["availableModels"].([]any)
+	for _, entry := range list {
+		if m, ok := entry.(map[string]any); ok && m["modelId"] == current && current != "" {
+			t.Logf("session model=%s (the session's currentModelId)", current)
+			return
+		}
+	}
+	t.Fatalf("session currentModelId %q is not among availableModels %v", current, session.Models["availableModels"])
 }
 
 func liveTaskMCPServers(t *testing.T) []MCPServer {
@@ -147,13 +156,8 @@ func TestLiveCopilotTaskLifecycle(t *testing.T) {
 	if os.Getenv("TEAMUP_RUN_COPILOT_TASK_LIVE") != "1" || testing.Short() {
 		t.Skip("set TEAMUP_RUN_COPILOT_TASK_LIVE=1 for disposable Copilot task verification")
 	}
-	model := strings.TrimSpace(os.Getenv("TEAMUP_COPILOT_LIVE_MODEL"))
-	if model == "" || strings.EqualFold(model, "auto") {
-		t.Fatal("explicit non-auto TEAMUP_COPILOT_LIVE_MODEL is required")
-	}
-	t.Logf("requested model=%s effort=%s", model, os.Getenv("TEAMUP_COPILOT_LIVE_EFFORT"))
 	t.Run("completion_and_caller_departure", func(t *testing.T) {
-		controller, workspace, session := liveTaskSession(t, model)
+		controller, workspace, session := liveTaskSession(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		result, err := controller.Prompt(ctx, session.ID, "Reply with exactly READY. Do not call tools or delegate work.")
@@ -189,7 +193,7 @@ func TestLiveCopilotTaskLifecycle(t *testing.T) {
 	})
 	for _, mode := range []string{"explicit", "deadline"} {
 		t.Run(mode, func(t *testing.T) {
-			controller, workspace, session := liveTaskSession(t, model)
+			controller, workspace, session := liveTaskSession(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			options := PromptOptions{}
@@ -242,15 +246,16 @@ func TestLiveCopilotTaskLifecycle(t *testing.T) {
 	}
 }
 
-func liveTaskSession(t *testing.T, model string) (*Controller, string, Session) {
+func liveTaskSession(t *testing.T) (*Controller, string, Session) {
 	t.Helper()
-	controller, workspace, capabilities := liveTaskController(t, model)
+	controller, workspace, capabilities := liveTaskController(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	session, err := controller.NewSession(ctx, workspace, liveTaskMCPServers(t))
 	if err != nil {
 		t.Fatal(err)
 	}
+	liveTaskCheckModel(t, session)
 	t.Cleanup(func() {
 		select {
 		case <-controller.Done():

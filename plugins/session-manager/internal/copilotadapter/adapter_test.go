@@ -132,7 +132,23 @@ func TestACPHelper(t *testing.T) {
 		case "initialize":
 			reply(r.ID, map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "copilot", "version": "future-unpinned"}})
 		case "session/new":
-			reply(r.ID, map[string]any{"sessionId": ownedID})
+			res := map[string]any{"sessionId": ownedID}
+			switch v := os.Getenv("P62B_MODELS"); v {
+			case "none":
+			case "empty":
+				res["models"] = map[string]any{"availableModels": []any{}, "currentModelId": "auto"}
+			default:
+				ids := []string{"auto", "auto"}
+				if v != "" {
+					ids = strings.Split(v, ",")
+				}
+				list := []any{}
+				for _, id := range ids {
+					list = append(list, map[string]any{"modelId": id, "name": id})
+				}
+				res["models"] = map[string]any{"availableModels": list, "currentModelId": ids[0]}
+			}
+			reply(r.ID, res)
 		case "session/load":
 			var p struct {
 				Servers []acp.MCPServer `json:"mcpServers"`
@@ -298,5 +314,54 @@ func TestCreateSetupAndCapabilityRead(t *testing.T) {
 	data, _ = os.ReadFile(log)
 	if !bytes.Contains(data, []byte("Teamup created this conversation. Reply with OK.")) {
 		t.Fatal("setup prompt missing")
+	}
+}
+
+func countPrompts(log string) int {
+	data, _ := os.ReadFile(log)
+	return bytes.Count(data, []byte(`"method":"session/prompt"`))
+}
+
+// AT-171 U-1 to U-4: Create checks the model against Copilot's own list.
+func TestCreateChecksCopilotModelList(t *testing.T) {
+	const refused = "Copilot doesn't offer the model %s."
+	for _, c := range []struct {
+		name, models, model string
+		effort              *string
+		ok, unsupported     bool
+	}{
+		{name: "auto listed twice", model: "auto", ok: true},
+		{name: "unlisted model", model: "gpt-5-mini"},
+		{name: "no models object", models: "none", model: "auto"},
+		{name: "empty list", models: "empty", model: "auto"},
+		{name: "listed non-auto", models: "auto,gpt-5-mini", model: "gpt-5-mini", ok: true},
+		{name: "case sensitive", models: "auto", model: "Auto"},
+		{name: "effort on listed model", model: "auto", effort: new(string), unsupported: true},
+		{name: "unlisted model with effort reports the model", model: "gpt-5-mini", effort: new(string)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("P62B_MODELS", c.models)
+			project := t.TempDir()
+			log := filepath.Join(project, "acp.jsonl")
+			a := &Adapter{Project: project, Executable: "/fake", Launch: helperLauncher(t, false, log)}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			subject, err := a.Create(ctx, project, nil, c.model, c.effort)
+			switch {
+			case c.ok:
+				if err != nil || subject.Value != ownedID || countPrompts(log) != 1 {
+					t.Fatalf("subject=%+v err=%v prompts=%d", subject, err, countPrompts(log))
+				}
+			case c.unsupported:
+				if !errors.Is(err, adapter.ErrUnsupported) || countPrompts(log) != 0 {
+					t.Fatalf("err=%v prompts=%d", err, countPrompts(log))
+				}
+			default:
+				var ua *adapter.UserActionError
+				if !errors.As(err, &ua) || ua.Text != fmt.Sprintf(refused, c.model) || countPrompts(log) != 0 {
+					t.Fatalf("err=%v prompts=%d", err, countPrompts(log))
+				}
+			}
+		})
 	}
 }
