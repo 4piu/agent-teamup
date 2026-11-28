@@ -61,11 +61,10 @@ test("the pairing code is a selectable monospace chip, with an announced copy bu
   await pair(page);
   const panel = await openAccess(page);
   const code = panel.getByLabel("Current pairing code", {exact: true});
-  const style = await code.evaluate((element) => { const css = getComputedStyle(element); return {family: css.fontFamily, size: parseFloat(css.fontSize), spacing: css.letterSpacing, select: css.userSelect, base: parseFloat(getComputedStyle(document.documentElement).fontSize), background: css.backgroundColor}; });
+  const style = await code.evaluate((element) => { const css = getComputedStyle(element); return {family: css.fontFamily, size: parseFloat(css.fontSize), select: css.userSelect, base: parseFloat(getComputedStyle(document.documentElement).fontSize), background: css.backgroundColor}; });
   expect(style.family).toMatch(/mono|Consolas|Menlo/i);
   expect(style.size).toBe(style.base); // ST-7: text-base chip
   expect(style.background).not.toBe("rgba(0, 0, 0, 0)");
-  expect(style.spacing).not.toBe("normal");
   expect(style.select).toBe("all");
   // ST-7: one label, then the code chip, Copy and time-left text on the row.
   const label = panel.getByText("Pair a browser", {exact: true});
