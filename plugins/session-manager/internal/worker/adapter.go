@@ -1,7 +1,8 @@
 package worker
 
-// failureClass is the adapter's R-24 classification. Unknown native errors are
-// recoverable. An adapter may return a needs-you class only for recorded proof.
+import "github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+
+// failureClass names native classifications and host start failure reasons.
 type failureClass string
 
 const (
@@ -10,4 +11,23 @@ const (
 	quotaExhausted          failureClass = "quota_exhausted"
 	setupRequired           failureClass = "setup_required"
 	conversationUnavailable failureClass = "conversation_unavailable"
+	modelUnavailable        failureClass = "model_unavailable"
+	appChanged              failureClass = "app_changed"
 )
+
+func startFailureClass(class adapter.Class) (failureClass, bool) {
+	switch class {
+	case adapter.Recoverable:
+		return recoverable, true
+	case adapter.AuthRequired:
+		return authRequired, true
+	case adapter.QuotaExhausted:
+		return quotaExhausted, true
+	case adapter.SetupRequired:
+		return setupRequired, true
+	case adapter.ConversationUnavailable:
+		return conversationUnavailable, true
+	default:
+		return "", false
+	}
+}

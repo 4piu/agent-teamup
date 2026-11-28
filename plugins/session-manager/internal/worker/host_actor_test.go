@@ -603,7 +603,7 @@ func TestActorCommandReferenceModel(t *testing.T) {
 				case "compact":
 					allowed = state == "running" && sub == "idle"
 				case "change_model":
-					allowed = state == "running"
+					allowed = state == "running" || state == "stopped" || state == "needs_you"
 				case "stop_task":
 					allowed = state == "running" && sub == "busy"
 				}

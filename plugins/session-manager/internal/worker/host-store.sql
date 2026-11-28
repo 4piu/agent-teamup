@@ -3,7 +3,7 @@
 -- At open: if the meta row is absent and no other table exists, create this schema in one transaction.
 -- Any other shape (old tables, another schema_version, another room_id or host_id) is refused and the host
 -- doesn't start: `The worker store is from an older Teamup. Run the release upgrade first. (<path>)`
--- (P6 R-39). No migration code: P8 converts the owner's store by hand.
+-- (P6 R-39). The current schema adds host-store-app-version.sql to this original v3 schema.
 -- Times are microseconds since the Unix epoch, UTC. JSON columns hold compact UTF-8 JSON.
 
 PRAGMA foreign_keys = ON;

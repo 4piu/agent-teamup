@@ -16,11 +16,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// hostDDL is the verbatim normative schema. This store is the replacement
-// host store; it never opens, reads or converts the predecessor manager store.
+// hostDDL is the original v3 schema. hostAppVersionDDL upgrades it in place.
 //
 //go:embed host-store.sql
 var hostDDL string
+
+//go:embed host-store-app-version.sql
+var hostAppVersionDDL string
 
 type HostStore struct{ db *sql.DB }
 
@@ -31,7 +33,7 @@ type WorkerRecord struct {
 	SubjectNamespace, SubjectValue *string
 	Folder, TemplateID             string
 	TemplateJSON                   json.RawMessage
-	Model, Effort                  *string
+	Model, Effort, AppVersion      *string
 	RunSwitch, State               string
 	SubState, Reason               *string
 	RecoveringSinceUS              *int64
@@ -59,9 +61,8 @@ type outcomeRecord struct {
 	RecordedAtUS                       int64
 }
 
-// OpenHostStore accepts only an empty database or the exact v3 schema and
-// matching meta identity. Unsupported bytes are left intact; there is no
-// migration, reset, fallback reader or second runtime writer.
+// OpenHostStore creates the current schema or adds app_version to a matching
+// original v3 store. Schema and identity checks precede any upgrade.
 func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || roomID == "" || hostID == "" {
 		return nil, errors.New("absolute host store path and room/host identity are required")
@@ -102,48 +103,12 @@ func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore
 	if _, err := db.ExecContext(ctx, `PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000`); err != nil {
 		return reject(err)
 	}
-	actual, err := hostSchema(ctx, db)
-	if err != nil {
+	err = initializeHostSchema(ctx, db, roomID, hostID)
+	if errors.Is(err, errIncompatibleHostSchema) {
 		return incompatible()
 	}
-	if len(actual) == 0 {
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return reject(err)
-		}
-		defer tx.Rollback()
-		if _, err = tx.ExecContext(ctx, hostDDL); err == nil {
-			_, err = tx.ExecContext(ctx, `INSERT INTO meta VALUES(1,3,?,?,?)`, roomID, hostID, time.Now().UTC().UnixMicro())
-		}
-		if err != nil {
-			_ = tx.Rollback()
-			return reject(err)
-		}
-		if err = tx.Commit(); err != nil {
-			return reject(err)
-		}
-	} else {
-		reference, err := sql.Open("sqlite", ":memory:")
-		if err != nil {
-			return reject(err)
-		}
-		if _, err = reference.ExecContext(ctx, hostDDL); err != nil {
-			_ = reference.Close()
-			return reject(err)
-		}
-		expected, err := hostSchema(ctx, reference)
-		_ = reference.Close()
-		if err != nil {
-			return reject(err)
-		}
-		if !reflect.DeepEqual(actual, expected) {
-			return incompatible()
-		}
-		var version int
-		var room, host string
-		if err := db.QueryRowContext(ctx, `SELECT schema_version,room_id,host_id FROM meta WHERE id=1`).Scan(&version, &room, &host); err != nil || version != 3 || room != roomID || host != hostID {
-			return incompatible()
-		}
+	if err != nil {
+		return reject(err)
 	}
 	if _, err := db.ExecContext(ctx, `PRAGMA synchronous=FULL`); err != nil {
 		return reject(err)
@@ -151,7 +116,73 @@ func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore
 	return &HostStore{db: db}, nil
 }
 
-func hostSchema(ctx context.Context, db *sql.DB) ([][4]string, error) {
+var errIncompatibleHostSchema = errors.New("incompatible host schema")
+
+func initializeHostSchema(ctx context.Context, db *sql.DB, roomID, hostID string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	actual, err := hostSchema(ctx, tx)
+	if err != nil {
+		return errIncompatibleHostSchema
+	}
+	if len(actual) == 0 {
+		if _, err = tx.ExecContext(ctx, hostDDL); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO meta VALUES(1,3,?,?,?)`, roomID, hostID, time.Now().UTC().UnixMicro()); err != nil {
+			return err
+		}
+	} else {
+		var version int
+		var room, host string
+		if err := tx.QueryRowContext(ctx, `SELECT schema_version,room_id,host_id FROM meta WHERE id=1`).Scan(&version, &room, &host); err != nil || version != 3 || room != roomID || host != hostID {
+			return errIncompatibleHostSchema
+		}
+		original, current, err := referenceHostSchemas(ctx)
+		if err != nil {
+			return err
+		}
+		if reflect.DeepEqual(actual, current) {
+			return tx.Commit()
+		}
+		if !reflect.DeepEqual(actual, original) {
+			return errIncompatibleHostSchema
+		}
+	}
+	if _, err := tx.ExecContext(ctx, hostAppVersionDDL); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func referenceHostSchemas(ctx context.Context) (original, current [][4]string, err error) {
+	reference, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer reference.Close()
+	if _, err := reference.ExecContext(ctx, hostDDL); err != nil {
+		return nil, nil, err
+	}
+	original, err = hostSchema(ctx, reference)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := reference.ExecContext(ctx, hostAppVersionDDL); err != nil {
+		return nil, nil, err
+	}
+	current, err = hostSchema(ctx, reference)
+	return original, current, err
+}
+
+type schemaQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func hostSchema(ctx context.Context, db schemaQueryer) ([][4]string, error) {
 	rows, err := db.QueryContext(ctx, `SELECT type,name,tbl_name,coalesce(sql,'') FROM sqlite_master ORDER BY type,name`)
 	if err != nil {
 		return nil, err
@@ -169,14 +200,14 @@ func hostSchema(ctx context.Context, db *sql.DB) ([][4]string, error) {
 }
 func (s *HostStore) Close() error { return s.db.Close() }
 
-const workerColumns = `member_id,adapter,subject_namespace,subject_value,folder,template_id,template_json,model,effort,autocompact,launch_autocompact,run_switch,state,sub_state,reason,recovering_since_us,resumes_at_us,launch_nonce,created_at_us,updated_at_us`
+const workerColumns = `member_id,adapter,subject_namespace,subject_value,folder,template_id,template_json,model,effort,autocompact,launch_autocompact,run_switch,state,sub_state,reason,recovering_since_us,resumes_at_us,launch_nonce,created_at_us,updated_at_us,app_version`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanWorker(row rowScanner) (WorkerRecord, error) {
 	var w WorkerRecord
 	var template string
-	err := row.Scan(&w.MemberID, &w.Adapter, &w.SubjectNamespace, &w.SubjectValue, &w.Folder, &w.TemplateID, &template, &w.Model, &w.Effort, &w.Autocompact, &w.LaunchAutocompact, &w.RunSwitch, &w.State, &w.SubState, &w.Reason, &w.RecoveringSinceUS, &w.ResumesAtUS, &w.LaunchNonce, &w.CreatedAtUS, &w.UpdatedAtUS)
+	err := row.Scan(&w.MemberID, &w.Adapter, &w.SubjectNamespace, &w.SubjectValue, &w.Folder, &w.TemplateID, &template, &w.Model, &w.Effort, &w.Autocompact, &w.LaunchAutocompact, &w.RunSwitch, &w.State, &w.SubState, &w.Reason, &w.RecoveringSinceUS, &w.ResumesAtUS, &w.LaunchNonce, &w.CreatedAtUS, &w.UpdatedAtUS, &w.AppVersion)
 	w.TemplateJSON = json.RawMessage(template)
 	return w, err
 }
@@ -200,11 +231,11 @@ func (s *HostStore) loadWorkers(ctx context.Context) ([]WorkerRecord, error) {
 	return result, rows.Err()
 }
 func putWorker(ctx context.Context, tx *sql.Tx, w WorkerRecord) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO workers (`+workerColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO workers (`+workerColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(member_id) DO UPDATE SET adapter=excluded.adapter,subject_namespace=excluded.subject_namespace,subject_value=excluded.subject_value,
  folder=excluded.folder,template_id=excluded.template_id,template_json=excluded.template_json,model=excluded.model,effort=excluded.effort,autocompact=excluded.autocompact,launch_autocompact=excluded.launch_autocompact,run_switch=excluded.run_switch,state=excluded.state,
- sub_state=excluded.sub_state,reason=excluded.reason,recovering_since_us=excluded.recovering_since_us,resumes_at_us=excluded.resumes_at_us,launch_nonce=excluded.launch_nonce,updated_at_us=excluded.updated_at_us`,
-		w.MemberID, w.Adapter, w.SubjectNamespace, w.SubjectValue, w.Folder, w.TemplateID, string(w.TemplateJSON), w.Model, w.Effort, w.Autocompact, w.LaunchAutocompact, w.RunSwitch, w.State, w.SubState, w.Reason, w.RecoveringSinceUS, w.ResumesAtUS, w.LaunchNonce, w.CreatedAtUS, w.UpdatedAtUS)
+ sub_state=excluded.sub_state,reason=excluded.reason,recovering_since_us=excluded.recovering_since_us,resumes_at_us=excluded.resumes_at_us,launch_nonce=excluded.launch_nonce,updated_at_us=excluded.updated_at_us,app_version=excluded.app_version`,
+		w.MemberID, w.Adapter, w.SubjectNamespace, w.SubjectValue, w.Folder, w.TemplateID, string(w.TemplateJSON), w.Model, w.Effort, w.Autocompact, w.LaunchAutocompact, w.RunSwitch, w.State, w.SubState, w.Reason, w.RecoveringSinceUS, w.ResumesAtUS, w.LaunchNonce, w.CreatedAtUS, w.UpdatedAtUS, w.AppVersion)
 	return err
 }
 func putOperation(ctx context.Context, tx *sql.Tx, op operationRecord) error {

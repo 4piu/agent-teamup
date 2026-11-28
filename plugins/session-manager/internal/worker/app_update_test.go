@@ -113,9 +113,11 @@ func TestAppUpdateInconclusiveModelCheckKeepsRecovery(t *testing.T) {
 func TestAppUpdateVersionRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name, newVersion, warning, state, reason string
+		finalClass                               adapter.Class
 	}{
-		{"changed", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to Claude Code 1.0. The details are in the host's log."},
-		{"unchanged", "1.0", "Can't reach Claude Code. Still trying.", "recovering", "Can't reach Claude Code. Still trying."},
+		{"changed", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to Claude Code 1.0. The details are in the host's log.", adapter.Recoverable},
+		{"changed when the next failure is native", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to Claude Code 1.0. The details are in the host's log.", adapter.AuthRequired},
+		{"unchanged", "1.0", "Can't reach Claude Code. Still trying.", "recovering", "Can't reach Claude Code. Still trying.", adapter.Recoverable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := &appUpdateTestAdapter{version: "1.0"}
@@ -124,18 +126,19 @@ func TestAppUpdateVersionRecovery(t *testing.T) {
 			mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))})
 			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
 			startErr = errors.New("app launch failed")
-			app.version = tc.newVersion
 			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
 			mustEvent(t, a, ActorEvent{RecoveryTick: true})
 			clock.advance(5 * time.Second)
 			if reason := value(mustEvent(t, a, ActorEvent{}).Worker.Reason); reason != "" {
 				t.Fatalf("warning at threshold: %q", reason)
 			}
+			app.version = tc.newVersion
 			clock.advance(time.Nanosecond)
 			got := mustEvent(t, a, ActorEvent{}).Worker
 			if got.State != "recovering" || value(got.Reason) != tc.warning {
 				t.Errorf("warning state=%s reason=%q, want recovering with %q", got.State, value(got.Reason), tc.warning)
 			}
+			app.class = tc.finalClass
 			for range 2 {
 				got = mustEvent(t, a, ActorEvent{RecoveryTick: true}).Worker
 				if got.State != tc.state || value(got.Reason) != tc.reason {
@@ -260,5 +263,37 @@ func TestAppUpdateMigratesHostStore(t *testing.T) {
 	}
 	if strings.Contains(hostDDL, "app_version") {
 		t.Fatal("migration test no longer provisions the pre-migration schema")
+	}
+}
+
+func TestAppUpdateKeepsRetryingAfterShortSuccessfulRecovery(t *testing.T) {
+	app := &appUpdateTestAdapter{version: "1.0"}
+	var startErr error
+	a, _, clock, _ := appUpdateActor(t, sampleWorker(), app, func(WorkerRecord) error { return startErr })
+	joined := ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}}
+	exited := ActorEvent{App: &adapter.Event{Kind: adapter.Exited}}
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))})
+	mustEvent(t, a, joined)
+	mustEvent(t, a, exited)
+	clock.advance(time.Second)
+	mustEvent(t, a, ActorEvent{RecoveryTick: true})
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Busy}})
+	got := mustEvent(t, a, joined).Worker
+	if got.State != "running" || value(got.SubState) != "busy" || app.versionReads != 2 {
+		t.Fatalf("recovery join after a native Busy: %s/%s, version reads=%d", got.State, value(got.SubState), app.versionReads)
+	}
+
+	clock.advance(time.Second)
+	mustEvent(t, a, exited)
+	app.version = "1.1"
+	startErr = errors.New("app start failed after direct recovery join")
+	mustEvent(t, a, ActorEvent{RecoveryTick: true})
+	clock.advance(3*time.Second + time.Nanosecond)
+	const want = "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying."
+	for range 2 {
+		got = mustEvent(t, a, ActorEvent{RecoveryTick: true}).Worker
+		if got.State != "recovering" || value(got.Reason) != want {
+			t.Fatalf("state=%s reason=%q, want recovering with %q", got.State, value(got.Reason), want)
+		}
 	}
 }

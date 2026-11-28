@@ -69,6 +69,15 @@ type candidateSummary struct {
 var _ adapter.Adapter = (*Adapter)(nil)
 
 func (a *Adapter) ID() string { return claude.AdapterID }
+
+func (a *Adapter) AppVersion(ctx context.Context) string {
+	binary := a.Executable
+	if binary == "" {
+		binary = "claude"
+	}
+	return adapter.ReadAppVersion(ctx, binary, a.Project)
+}
+
 func (a *Adapter) launch(ctx context.Context, o claude.LaunchOptions) (Native, error) {
 	if a.Launch != nil {
 		return a.Launch(ctx, o)

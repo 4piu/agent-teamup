@@ -17,11 +17,11 @@ func TestCommandRefusalTable(t *testing.T) {
 		{"running", "idle", "", [6]string{"The worker is already running.", "", "", "", "", noTask}},
 		{"running", "busy", "", [6]string{"The worker is already running.", "", "The worker is busy. Clear it when it's idle.", "The worker is busy. Compact when it's idle.", "", ""}},
 		{"recovering", "", "", [6]string{"The worker is reconnecting. Wait, or stop it first.", "", recovering, recovering, recovering, noTask}},
-		{"stopped", "", "", [6]string{"", "The worker is already stopped.", stopped, stopped, stopped, noTask}},
-		{"needs_you", "", "conversation_unavailable", [6]string{"", "", "", stopped, stopped, noTask}},
-		{"needs_you", "", "auth_required", [6]string{"", "", stopped, stopped, stopped, noTask}},
-		{"needs_you", "", "quota_exhausted", [6]string{"", "", stopped, stopped, stopped, noTask}},
-		{"needs_you", "", "setup_required", [6]string{"", "", stopped, stopped, stopped, noTask}},
+		{"stopped", "", "", [6]string{"", "The worker is already stopped.", stopped, stopped, "", noTask}},
+		{"needs_you", "", "conversation_unavailable", [6]string{"", "", "", stopped, "", noTask}},
+		{"needs_you", "", "auth_required", [6]string{"", "", stopped, stopped, "", noTask}},
+		{"needs_you", "", "quota_exhausted", [6]string{"", "", stopped, stopped, "", noTask}},
+		{"needs_you", "", "setup_required", [6]string{"", "", stopped, stopped, "", noTask}},
 	} {
 		for i, kind := range commands {
 			t.Run(row.state+"/"+row.subState+"/"+row.reason+"/"+kind, func(t *testing.T) {

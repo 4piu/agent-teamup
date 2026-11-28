@@ -64,6 +64,15 @@ type Adapter struct {
 var _ adapter.Adapter = (*Adapter)(nil)
 
 func (a *Adapter) ID() string { return codex.AdapterID }
+
+func (a *Adapter) AppVersion(ctx context.Context) string {
+	binary := a.Executable
+	if binary == "" {
+		binary = "codex"
+	}
+	return adapter.ReadAppVersion(ctx, binary, a.Project)
+}
+
 func (a *Adapter) launch(ctx context.Context, folder string, args []string, usage ...func([]codex.RuntimeLimitWindow)) (Native, error) {
 	return a.launchWith(ctx, folder, args, nil, usage...)
 }

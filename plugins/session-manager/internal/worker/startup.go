@@ -55,7 +55,7 @@ func (a *Actor) startPending(ctx context.Context, start Startup) error {
 	}
 	nonce, err := a.startApp(ctx, w)
 	if err != nil {
-		if e := a.loseApp(ctx, err); e != nil {
+		if e := a.handleAppLoss(ctx, w, err, true); e != nil {
 			return e
 		}
 		if a.resumeAfterJoin {
@@ -81,6 +81,7 @@ func (a *Actor) readJoinedModel(ctx context.Context) error {
 	}
 	w := cloneWorker(a.worker)
 	if a.resumeAfterJoin {
+		a.recordSuccessfulStart(ctx, &w)
 		w.State = "running"
 		if w.SubState == nil {
 			w.SubState = stringPtr("idle")

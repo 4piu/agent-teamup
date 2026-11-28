@@ -70,6 +70,15 @@ type Adapter struct {
 var _ adapter.Adapter = (*Adapter)(nil)
 
 func (a *Adapter) ID() string { return opencode.AdapterID }
+
+func (a *Adapter) AppVersion(ctx context.Context) string {
+	binary := a.Executable
+	if binary == "" {
+		binary = "opencode"
+	}
+	return adapter.ReadAppVersion(ctx, binary, a.Project)
+}
+
 func (a *Adapter) launch(ctx context.Context, folder, config string) (Native, error) {
 	binary := a.Executable
 	if binary == "" {

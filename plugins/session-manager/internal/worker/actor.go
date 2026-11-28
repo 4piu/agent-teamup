@@ -38,7 +38,7 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 			return "", fmt.Errorf("sub-state on needs_you worker")
 		}
 		switch reason {
-		case "conversation_unavailable", "auth_required", "quota_exhausted", "setup_required":
+		case "conversation_unavailable", "auth_required", "quota_exhausted", "setup_required", "model_unavailable", "app_changed":
 		default:
 			return "", fmt.Errorf("unclassified needs_you reason %q", reason)
 		}
@@ -84,6 +84,9 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 	case "limited":
 		return "The worker is waiting for its usage limit to reset. Press Try now, or stop it first.", nil
 	case "stopped", "needs_you":
+		if kind == "change_model" {
+			return "", nil
+		}
 		return "The worker isn't running. Start it first.", nil
 	}
 	if subState == "busy" {

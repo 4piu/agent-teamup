@@ -83,7 +83,7 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 		if errors.Is(err, context.DeadlineExceeded) {
 			stopErr := a.stopApp(ctx, a.subject())
 			a.appEvents = nil
-			return "", errors.Join(plainError(joinFailureText(bound)), stopErr)
+			return "", errors.Join(plainError(joinFailureText(bound)), err, stopErr)
 		}
 		return "", err
 	}
@@ -97,12 +97,16 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 	return nonce, nil
 }
 
-func (a *Actor) joinFailed(ctx context.Context) error {
+func (a *Actor) joinFailed(ctx context.Context, cause error) error {
 	if a.worker.LaunchNonce == nil || a.joined || a.worker.RunSwitch != "run" {
 		return nil
 	}
 	if a.worker.State == "limited" && a.limitJoining {
-		return a.failLimitResume(ctx, plainError(joinFailureText(a.joinBound)))
+		if cause == nil {
+			cause = plainError(joinFailureText(a.joinBound))
+		}
+		a.logNativeStartFailure(cause)
+		return a.failLimitResume(ctx, cause)
 	}
 	if err := a.stopApp(ctx, a.subject()); err != nil {
 		return err
@@ -119,10 +123,14 @@ func (a *Actor) joinFailed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if cause == nil {
+		cause = errors.New(joinFailureText(a.joinBound))
+	}
 	if action.undo {
+		a.logNativeStartFailure(cause)
 		return a.beginUndo(ctx, joinFailureText(a.joinBound))
 	}
-	if err = a.loseApp(ctx, errors.New(joinFailureText(a.joinBound))); err != nil {
+	if err = a.failAppStart(ctx, cause); err != nil {
 		return err
 	}
 	if a.resumeAfterJoin {
@@ -137,7 +145,7 @@ func (a *Actor) joinFailed(ctx context.Context) error {
 func (a *Actor) runBackground(ctx context.Context, join, recover bool) {
 	var err error
 	if join {
-		err = a.joinFailed(ctx)
+		err = a.joinFailed(ctx, nil)
 	}
 	if err == nil {
 		err = a.handle(ctx, ActorEvent{RecoveryTick: recover})
@@ -168,6 +176,7 @@ func (a *Actor) finishStableRecovery(ctx context.Context) error {
 		return nil
 	}
 	a.cycleSinceUS = nil
+	a.startObservations = startObservations{}
 	a.recoveryDelay = 0
 	return nil
 }
@@ -208,6 +217,7 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 	if w.RunSwitch != "run" || w.State == "stopped" || w.State == "needs_you" || w.State == "removed" {
 		a.cancelTimers()
 		a.cycleSinceUS = nil
+		a.startObservations = startObservations{}
 		a.joinedAt = time.Time{}
 		a.recoveryDelay = 0
 		return nil
@@ -242,6 +252,7 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 		return errors.New("invalid recovery warning threshold")
 	}
 	warning := recoveryWarning(w.State, a.options.AppName, since, a.options.Now(), threshold)
+	warning = a.warnAppUpdate(ctx, w, warning)
 	if warning != value(w.Reason) {
 		w = cloneWorker(w)
 		w.Reason = nil

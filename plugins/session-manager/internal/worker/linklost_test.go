@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -21,8 +22,12 @@ type linkLossLog struct {
 }
 
 func (l *linkLossLog) write(s string) { l.Lock(); defer l.Unlock(); l.lines = append(l.lines, s) }
-func (l *linkLossLog) line() string   { l.Lock(); defer l.Unlock(); return l.lines[0] }
-func (l *linkLossLog) count() int     { l.Lock(); defer l.Unlock(); return len(l.lines) }
+func (l *linkLossLog) snapshot() []string {
+	l.Lock()
+	defer l.Unlock()
+	return slices.Clone(l.lines)
+}
+func (l *linkLossLog) count() int { l.Lock(); defer l.Unlock(); return len(l.lines) }
 func linkLossActor(t *testing.T, w WorkerRecord, landed ...func(string, bool, string)) (*Actor, *HostStore, *linkLossApp, *actorClock, *linkLossLog) {
 	t.Helper()
 	return linkLossActorWithJoin(t, w, true, landed...)
@@ -100,8 +105,12 @@ func TestLinkLostStateTableAndNonceFence(t *testing.T) {
 					}
 					return
 				}
-				if logs.count() != 1 || logs.line() != "Managed link lost for "+w.MemberID+"; restarting Claude Code." {
-					t.Fatalf("handled loss log count=%d", logs.count())
+				wantLogs := []string{"Managed link lost for " + w.MemberID + "; restarting Claude Code."}
+				if state == "starting" || state == "recovering-joining" {
+					wantLogs = append(wantLogs, "worker "+w.MemberID+": start failed: recoverable: managed link lost before joining the room")
+				}
+				if got := logs.snapshot(); !slices.Equal(got, wantLogs) {
+					t.Fatalf("handled loss logs=%q, want %q", got, wantLogs)
 				}
 				if state == "running-busy" {
 					if !reflect.DeepEqual(before.Worker, v.Worker) || linkLossStops(app) != 0 {
@@ -114,7 +123,7 @@ func TestLinkLostStateTableAndNonceFence(t *testing.T) {
 				}
 				mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: nonce}})
 				mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Idle}})
-				if logs.count() != 1 || linkLossStops(app) != 1 {
+				if !slices.Equal(logs.snapshot(), wantLogs) || linkLossStops(app) != 1 {
 					t.Fatal("one loss caused repeated recovery")
 				}
 			})
@@ -243,8 +252,10 @@ func TestLinkLostBeforeJoinKeepsWarningCycleUntilJoin(t *testing.T) {
 			t.Fatal("unjoined loss reset recovery cycle", v)
 		}
 	}
-	if value(v.Worker.Reason) != "Can't reach Claude Code. Still trying." || logs.count() != 4 || linkLossStops(app) != 4 {
-		t.Fatal("warning/backoff did not survive unjoined losses", v)
+	lossLog := "Managed link lost for " + w.MemberID + "; restarting Claude Code."
+	wantLogs := []string{lossLog, lossLog, "worker " + w.MemberID + ": start failed: recoverable: managed link lost before joining the room", lossLog, lossLog}
+	if value(v.Worker.Reason) != "Can't reach Claude Code. Still trying." || !slices.Equal(logs.snapshot(), wantLogs) || linkLossStops(app) != 4 {
+		t.Fatalf("warning/backoff did not survive unjoined losses: %+v, logs=%q", v, logs.snapshot())
 	}
 	clock.advance(8 * time.Second)
 	fresh := waitWorker(t, s, func(w WorkerRecord) bool { return w.LaunchNonce != nil })

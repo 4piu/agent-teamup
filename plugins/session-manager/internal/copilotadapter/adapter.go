@@ -56,6 +56,15 @@ type Adapter struct {
 var _ adapter.Adapter = (*Adapter)(nil)
 
 func (a *Adapter) ID() string { return acp.AdapterID }
+
+func (a *Adapter) AppVersion(ctx context.Context) string {
+	binary := a.Executable
+	if binary == "" {
+		binary = "copilot"
+	}
+	return adapter.ReadAppVersion(ctx, binary, a.Project)
+}
+
 func (a *Adapter) launch(ctx context.Context, folder string, observers ...func(json.RawMessage)) (Native, error) {
 	binary := a.Executable
 	if binary == "" {

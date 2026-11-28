@@ -33,6 +33,7 @@ func (a *Actor) enterLimited(ctx context.Context, reset time.Time) error {
 	w.ResumesAtUS = &at
 	a.limitJoining = false
 	a.limitFailureSince = time.Time{}
+	a.startObservations = startObservations{}
 	a.recoveryDelay = 0
 	return a.write(ctx, w, a.operation)
 }
@@ -63,6 +64,7 @@ func (a *Actor) resumeLimited(ctx context.Context) error {
 	}
 	nonce, err := a.startApp(ctx, cloneWorker(a.worker))
 	if err != nil {
+		a.logNativeStartFailure(err)
 		if e := a.failLimitResume(ctx, err); e != nil {
 			return e
 		}
@@ -84,9 +86,13 @@ func (a *Actor) landLimitNote(ctx context.Context) error {
 		return errLimitRetry
 	}
 	w := cloneWorker(a.worker)
+	if a.limitJoining {
+		a.recordSuccessfulStart(ctx, &w)
+	}
 	w.State, w.SubState, w.Reason, w.RecoveringSinceUS = "running", stringPtr("busy"), nil, nil
 	a.limitJoining = false
 	a.limitFailureSince = time.Time{}
+	a.startObservations = startObservations{}
 	a.recoveryDelay = 0
 	return a.write(ctx, w, a.operation)
 }

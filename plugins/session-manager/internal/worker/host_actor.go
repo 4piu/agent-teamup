@@ -145,22 +145,23 @@ type actorInput struct {
 }
 
 type Actor struct {
-	input         chan struct{}
-	inboxMu       sync.Mutex
-	inbox         []actorInput
-	done          chan struct{}
-	cancel        context.CancelFunc
-	store         *HostStore
-	app           adapter.Adapter
-	room          HostRoom
-	options       ActorOptions
-	worker        WorkerRecord
-	operation     *operationRecord
-	queue         []teamup.HostCommand
-	joined        bool
-	joinedAt      time.Time
-	cycleSinceUS  *int64
-	lostLinkNonce string
+	input             chan struct{}
+	inboxMu           sync.Mutex
+	inbox             []actorInput
+	done              chan struct{}
+	cancel            context.CancelFunc
+	store             *HostStore
+	app               adapter.Adapter
+	room              HostRoom
+	options           ActorOptions
+	worker            WorkerRecord
+	operation         *operationRecord
+	queue             []teamup.HostCommand
+	joined            bool
+	joinedAt          time.Time
+	cycleSinceUS      *int64
+	startObservations startObservations
+	lostLinkNonce     string
 	// turnOpen is true from a Busy until the event that ends that turn; an
 	// event that names no request ends a traced turn only while it is set (TF-5).
 	turnOpen          bool
@@ -593,7 +594,7 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 		if w.State != "needs_you" && w.State != "removed" {
 			nonce, err := a.startApp(ctx, w)
 			if err != nil {
-				return a.loseApp(ctx, err)
+				return a.handleAppLoss(ctx, w, err, true)
 			}
 			w.State = "starting"
 			w.SubState = nil
@@ -643,6 +644,7 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 	if e.Connector != nil {
 		c := e.Connector
 		if joinedCurrentLaunch(value(a.worker.LaunchNonce), c.Nonce, c.RoomJoined) && c.Reachable {
+			earlyRunning := !a.joined && a.joinAlarm.fire != nil && a.operation == nil && a.worker.State == "running"
 			if a.options.StartApp == nil {
 				if err := a.readJoinedModel(ctx); err != nil {
 					return err
@@ -674,6 +676,15 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 				if c.SubState == "busy" {
 					w.SubState = stringPtr("busy")
 				}
+				a.recordSuccessfulStart(ctx, &w)
+				if err := a.write(ctx, w, nil); err != nil {
+					return err
+				}
+			} else if earlyRunning {
+				// Native Busy can report running before the authenticated join.
+				// Preserve the observed sub-state while committing the version.
+				w := cloneWorker(a.worker)
+				a.recordSuccessfulStart(ctx, &w)
 				if err := a.write(ctx, w, nil); err != nil {
 					return err
 				}
@@ -730,7 +741,13 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 	if e.RecoveryTick && a.worker.RunSwitch == "run" && a.worker.State == "recovering" && (a.operation == nil || a.resumeAfterJoin) {
 		nonce, err := a.startApp(ctx, cloneWorker(a.worker))
 		if err != nil {
-			return a.loseApp(ctx, err)
+			if err = a.failAppStart(ctx, err); err != nil {
+				return err
+			}
+			if a.resumeAfterJoin && a.worker.State == "needs_you" {
+				return a.failLostModelChange(ctx)
+			}
+			return nil
 		}
 		w := cloneWorker(a.worker)
 		w.LaunchNonce = &nonce
@@ -887,6 +904,7 @@ func cloneWorker(w WorkerRecord) WorkerRecord {
 	w.SubjectValue = clone(w.SubjectValue)
 	w.Model = clone(w.Model)
 	w.Effort = clone(w.Effort)
+	w.AppVersion = clone(w.AppVersion)
 	w.SubState = clone(w.SubState)
 	w.Reason = clone(w.Reason)
 	w.LaunchNonce = clone(w.LaunchNonce)
@@ -1034,6 +1052,9 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		return nil
 	}
 	if a.worker.State == "limited" {
+		if a.limitJoining && (e.Kind == adapter.Exited || e.Kind == adapter.Error) {
+			a.logNativeStartFailure(e.Err)
+		}
 		if e.Kind == adapter.Error && a.app.Classify(e.Err) != adapter.Recoverable {
 			return a.failLimitResume(ctx, e.Err)
 		}
@@ -1138,7 +1159,13 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 			}
 		}
 		a.appEvents = nil
-		if err := a.loseApp(ctx, e.Err); err != nil {
+		var err error
+		if !a.joined && a.joinAlarm.fire != nil {
+			err = a.failAppStart(ctx, e.Err)
+		} else {
+			err = a.loseApp(ctx, e.Err)
+		}
+		if err != nil {
 			return err
 		}
 		if a.resumeAfterJoin {
@@ -1153,7 +1180,11 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		return nil
 	}
 	if !a.joined && (a.joinAlarm.fire != nil || stopLiveProcess && (a.worker.State == "starting" || a.worker.State == "recovering")) {
-		return a.joinFailed(ctx)
+		cause := e.Err
+		if stopLiveProcess && cause == nil {
+			cause = errors.New("managed link lost before joining the room")
+		}
+		return a.joinFailed(ctx, cause)
 	}
 	if a.operation != nil {
 		if a.operation.Kind == "create" || a.operation.Kind == "add_existing" || a.operation.Kind == "clear" || a.operation.Kind == "start" {
@@ -1194,42 +1225,78 @@ func (a *Actor) logUnexpected(err error) {
 	a.options.Log(fmt.Sprintf("worker %s: %v", a.worker.MemberID, err))
 }
 func (a *Actor) loseApp(ctx context.Context, err error) error {
-	if a.worker.RunSwitch != "run" || a.worker.State == "removed" || a.worker.State == "needs_you" {
+	return a.handleAppLoss(ctx, cloneWorker(a.worker), err, false)
+}
+
+func (a *Actor) failAppStart(ctx context.Context, err error) error {
+	return a.handleAppLoss(ctx, cloneWorker(a.worker), err, true)
+}
+
+func (a *Actor) handleAppLoss(ctx context.Context, w WorkerRecord, err error, failedStart bool) error {
+	if w.RunSwitch != "run" || w.State == "removed" || w.State == "needs_you" {
 		return nil
 	}
-	w := cloneWorker(a.worker)
+	class, ok := startFailureClass(a.app.Classify(err))
+	if !ok {
+		return errors.New("invalid adapter failure classification")
+	}
 	a.joinAlarm.clear()
 	w.SubState = nil
 	w.LaunchNonce = nil
 	a.joined = false
 	a.joinedAt = time.Time{}
-	class := a.app.Classify(err)
-	if class == adapter.Recoverable {
-		w.State = "recovering"
-		w.Reason = nil
-		if w.RecoveringSinceUS == nil {
+	if w.RecoveringSinceUS == nil {
+		if a.cycleSinceUS != nil {
+			w.RecoveringSinceUS = a.cycleSinceUS
+		} else if class == recoverable {
 			since := a.options.Now().UTC().UnixMicro()
-			if a.cycleSinceUS != nil {
-				since = *a.cycleSinceUS
-			}
 			w.RecoveringSinceUS = &since
 		}
+	}
+
+	var text string
+	if failedStart {
+		if class == recoverable && a.modelUnavailable(ctx, value(w.Model)) {
+			class = modelUnavailable
+			text = fmt.Sprintf("%s no longer offers the model %s. Change the model, then press Start.", a.options.AppName, value(w.Model))
+		}
+		a.observeAppVersion(ctx, w, false)
+		if class != modelUnavailable && w.RecoveringSinceUS != nil {
+			since := time.UnixMicro(*w.RecoveringSinceUS)
+			warning := recoveryWarning("recovering", a.options.AppName, since, a.options.Now(), a.options.RecoveryWarning())
+			warning = a.warnAppUpdate(ctx, w, warning)
+			if version := a.changedAppVersion(w); warning != "" && version != "" && !a.startObservations.recovered {
+				// If this attempt overlapped the warning deadline, publish the
+				// warning before the terminal reason.
+				if value(w.Reason) != warning {
+					w.State, w.Reason = "recovering", &warning
+					if writeErr := a.write(ctx, w, a.operation); writeErr != nil {
+						return writeErr
+					}
+				}
+				class = appChanged
+				text = fmt.Sprintf("%s was updated from %s to %s, and Teamup can't start it since. Update Teamup, or go back to %s %s. The details are in the host's log.", a.options.AppName, value(w.AppVersion), version, a.options.AppName, value(w.AppVersion))
+			}
+		}
+		a.logStartFailure(class, err)
+	}
+	if class == recoverable {
+		w.State = "recovering"
+		w.Reason = nil
 	} else {
-		classes := map[adapter.Class]failureClass{adapter.AuthRequired: authRequired, adapter.QuotaExhausted: quotaExhausted, adapter.SetupRequired: setupRequired, adapter.ConversationUnavailable: conversationUnavailable}
-		c, ok := classes[class]
-		if !ok {
-			return errors.New("invalid adapter failure classification")
-		}
-		detail := ""
-		var userAction *adapter.UserActionError
-		if errors.As(err, &userAction) {
-			detail = userAction.Text
-		} else if err != nil {
-			a.logUnexpected(err)
-		}
-		text, e := needsYouText(c, a.options.AppName, detail)
-		if e != nil {
-			return e
+		if text == "" {
+			detail := ""
+			var userAction *adapter.UserActionError
+			if errors.As(err, &userAction) {
+				detail = userAction.Text
+			} else if err != nil && !failedStart {
+				a.logUnexpected(err)
+			}
+			var textErr error
+			text, textErr = needsYouText(class, a.options.AppName, detail)
+			if textErr != nil {
+				return textErr
+			}
 		}
 		w.State = "needs_you"
 		w.Reason = &text
@@ -1314,6 +1381,9 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 			if err = ValidateModel(caps, a.options.AppName, args.Model, args.Effort); err != nil {
 				return a.recordRefusal(ctx, c, err.Error())
 			}
+		}
+		if a.worker.State == "stopped" || a.worker.State == "needs_you" {
+			return a.saveStoppedModel(ctx, c, args.Model, args.Effort)
 		}
 		if value(a.worker.SubState) == "busy" {
 			c.Args = append(json.RawMessage(nil), c.Args...)

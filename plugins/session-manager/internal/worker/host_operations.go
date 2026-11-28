@@ -145,6 +145,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			a.joined = false
 		}
 	case "await_join":
+		a.recordSuccessfulStart(ctx, &w)
 		w.State = "running"
 		// Joining authenticates the connector; it does not replace a native
 		// observation received while the launch was waiting for that join.
@@ -181,6 +182,9 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("unknown operation step %q", step)
 	}
 	if effectErr != nil {
+		if step == "start_app" && op.Commit.State != "committed" {
+			a.logNativeStartFailure(effectErr)
+		}
 		if step == "set_model" && a.applyingModel != nil && errors.Is(effectErr, claude.ErrNotIdle) {
 			// Only snapshot ran. The definite no-effect refusal lets us drop
 			// this journal without a result and await the app-started turn.
@@ -305,7 +309,7 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 			if e := a.stopApp(ctx, a.subject()); e != nil {
 				return true, e
 			}
-			if e := a.loseApp(ctx, err); e != nil {
+			if e := a.failAppStart(ctx, err); e != nil {
 				return true, e
 			}
 			return false, a.complete(ctx, "done", "", nil, false)

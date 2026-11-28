@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
+
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
-	"time"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 var errModelConfirmation error = plainError("The app didn't confirm the change.")
@@ -85,4 +87,18 @@ func (a *Actor) modelStep(ctx context.Context, step string, w WorkerRecord, args
 			return "", nil, errModelConfirmation
 		}
 	}
+}
+
+func (a *Actor) saveStoppedModel(ctx context.Context, c teamup.HostCommand, model string, effort *string) error {
+	w := cloneWorker(a.worker)
+	w.Model, w.Effort = &model, effort
+	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
+	o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: "done", RecordedAtUS: w.UpdatedAtUS}
+	if err := a.store.finish(ctx, &w, operationRecord{MemberID: c.MemberID, CommandID: c.ID}, o, false); err != nil {
+		return err
+	}
+	a.worker = w
+	a.report(ctx)
+	a.reportOutcome(ctx, o)
+	return nil
 }
