@@ -86,7 +86,9 @@ func at334OpenCode(t *testing.T) (*p6RealHost, string) {
 	cmd := exec.Command("python3", "-c", `import sqlite3,pathlib,sys
 p=pathlib.Path(sys.argv[1])/'.local/share/opencode';p.mkdir(parents=True,mode=0o700)
 s=sqlite3.connect('file:/home/foo/.local/share/opencode/opencode.db?mode=ro',uri=True)
-d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()
+d=sqlite3.connect(p/'opencode.db');s.backup(d);s.close()
+d.execute("INSERT INTO credential(id,integration_id,label,value,active,time_created,time_updated) VALUES (?,?,?,?,?,?,?)", ('cred_at334fixture','anthropic','AT334 model-free fixture','{"type":"key","key":"sk-ant-at334-model-free-only"}',1,1,1))
+d.commit();d.close()
 (p/'opencode.db').chmod(0o600)
 `, nativeHome)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -138,7 +140,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()
 		for _, a := range hosts.Hosts[0].Report.Adapters {
 			if a.Adapter == "opencode-service" {
 				for _, m := range a.Models {
-					if strings.HasPrefix(m.Model, "opencode/") && len(m.Efforts) == 0 {
+					if strings.HasPrefix(m.Model, "anthropic/") && len(m.Efforts) == 0 {
 						chosen = m.Model
 						return true
 					}
@@ -150,8 +152,8 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()
 	return h, chosen
 }
 
-// A-1 creates and stops a real worker, then disables its provider in the
-// private native config. The host store is never edited.
+// A-1 creates and stops a real worker on a synthetic native credential, then
+// disconnects that provider in the private app home. No host row is seeded.
 func TestAT334A1MissingModel(t *testing.T) {
 	h, listed := at334OpenCode(t)
 	res := h.f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "at334-create", "args": map[string]any{"host": h.hostID, "template": "at334-oc", "folder": h.f.project, "model": listed, "effort": nil, "display_name": "at334-opencode", "description": "", "autocompact": "auto"}})
@@ -188,12 +190,13 @@ func TestAT334A1MissingModel(t *testing.T) {
 	h.f.must("worker", "stop", c.MemberID, "--json")
 	h.waitState(c.MemberID, "stopped", 30*time.Second)
 	h.f.down()
-	nativeConfig := filepath.Join(h.f.root, "native-home", ".config", "opencode", "opencode.json")
-	if err := os.MkdirAll(filepath.Dir(nativeConfig), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(nativeConfig, []byte(`{"policies":[{"action":"provider.use","resource":"*","effect":"deny"}]}`), 0600); err != nil {
-		t.Fatal(err)
+	// Disconnect only the fixture's synthetic provider in the stopped private
+	// native store. The owner's copied active provider remains available.
+	cmd := exec.Command("python3", "-c", `import sqlite3,sys
+s=sqlite3.connect(sys.argv[1]);s.execute("DELETE FROM credential WHERE id='cred_at334fixture'");s.commit();s.close()
+`, filepath.Join(h.f.root, "native-home", ".local", "share", "opencode", "opencode.db"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("disconnect scratch provider: %v %s", err, out)
 	}
 	h.f.up()
 	h.owner = h.f.operator()
@@ -212,13 +215,7 @@ func TestAT334A1MissingModel(t *testing.T) {
 	if last.State != "needs_you" || last.Reason == nil || *last.Reason != want {
 		t.Fatalf("MU-1: want needs_you %q; got %+v", want, last)
 	}
-	// Restore the native provider for recovery, then select a different model.
-	h.f.down()
-	if err := os.WriteFile(nativeConfig, []byte(`{}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	h.f.up()
-	h.owner = h.f.operator()
+	// Select a different model from the remaining native provider.
 	var repaired string
 	h.f.waitFor(45*time.Second, func() bool {
 		var hosts struct {
