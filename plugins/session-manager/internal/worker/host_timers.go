@@ -97,6 +97,8 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 	return nonce, nil
 }
 
+var errPreJoinLinkLost = errors.New("managed link lost before joining the room")
+
 func (a *Actor) joinFailed(ctx context.Context, cause error) error {
 	if a.worker.LaunchNonce == nil || a.joined || a.worker.RunSwitch != "run" {
 		return nil
@@ -105,8 +107,7 @@ func (a *Actor) joinFailed(ctx context.Context, cause error) error {
 		if cause == nil {
 			cause = plainError(joinFailureText(a.joinBound))
 		}
-		a.logNativeStartFailure(cause)
-		return a.failLimitResume(ctx, cause)
+		return a.failLimitResume(ctx, cause, true)
 	}
 	if err := a.stopApp(ctx, a.subject()); err != nil {
 		return err

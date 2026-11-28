@@ -596,11 +596,7 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 			if err != nil {
 				return a.handleAppLoss(ctx, w, err, true)
 			}
-			w.State = "starting"
-			w.SubState = nil
-			w.Reason = nil
-			w.RecoveringSinceUS = nil
-			w.LaunchNonce = &nonce
+			markStartupLaunch(&w, nonce)
 			a.joined = false
 			if err = a.write(ctx, w, nil); err != nil {
 				return err
@@ -957,6 +953,9 @@ func (a *Actor) linkLost(ctx context.Context, nonce string) error {
 		return nil
 	}
 	if a.worker.State == "limited" {
+		if a.limitJoining {
+			return a.failLimitResume(ctx, errPreJoinLinkLost, true)
+		}
 		return a.limitedProcessGone(ctx, true)
 	}
 	switch a.worker.State {
@@ -1053,10 +1052,10 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	}
 	if a.worker.State == "limited" {
 		if a.limitJoining && (e.Kind == adapter.Exited || e.Kind == adapter.Error) {
-			a.logNativeStartFailure(e.Err)
+			return a.failLimitResume(ctx, e.Err, true)
 		}
 		if e.Kind == adapter.Error && a.app.Classify(e.Err) != adapter.Recoverable {
-			return a.failLimitResume(ctx, e.Err)
+			return a.failLimitResume(ctx, e.Err, false)
 		}
 		if e.Kind == adapter.Exited || e.Kind == adapter.Error {
 			return a.limitedProcessGone(ctx, e.Kind == adapter.Error || stopLiveProcess)
@@ -1182,7 +1181,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	if !a.joined && (a.joinAlarm.fire != nil || stopLiveProcess && (a.worker.State == "starting" || a.worker.State == "recovering")) {
 		cause := e.Err
 		if stopLiveProcess && cause == nil {
-			cause = errors.New("managed link lost before joining the room")
+			cause = errPreJoinLinkLost
 		}
 		return a.joinFailed(ctx, cause)
 	}
@@ -1256,9 +1255,10 @@ func (a *Actor) handleAppLoss(ctx context.Context, w WorkerRecord, err error, fa
 
 	var text string
 	if failedStart {
-		if class == recoverable && a.modelUnavailable(ctx, value(w.Model)) {
-			class = modelUnavailable
-			text = fmt.Sprintf("%s no longer offers the model %s. Change the model, then press Start.", a.options.AppName, value(w.Model))
+		if class == recoverable {
+			if text = a.missingStartModelReason(ctx, value(w.Model)); text != "" {
+				class = modelUnavailable
+			}
 		}
 		a.observeAppVersion(ctx, w, false)
 		if class != modelUnavailable && w.RecoveringSinceUS != nil {

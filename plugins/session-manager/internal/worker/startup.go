@@ -63,13 +63,20 @@ func (a *Actor) startPending(ctx context.Context, start Startup) error {
 		}
 		return nil
 	}
-	w.LaunchNonce = &nonce
-	w.State = "starting"
-	w.SubState = nil
-	w.Reason = nil
-	w.RecoveringSinceUS = nil
+	markStartupLaunch(&w, nonce)
 	a.joined = false
 	return a.write(ctx, w, op)
+}
+
+func markStartupLaunch(w *WorkerRecord, nonce string) {
+	w.LaunchNonce = &nonce
+	// A reopened recovery keeps its timestamp and warning until the app joins.
+	if w.State != "recovering" {
+		w.State = "starting"
+		w.SubState = nil
+		w.Reason = nil
+		w.RecoveringSinceUS = nil
+	}
 }
 
 func (a *Actor) readJoinedModel(ctx context.Context) error {

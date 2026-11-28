@@ -297,3 +297,93 @@ func TestAppUpdateKeepsRetryingAfterShortSuccessfulRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestAppUpdateLimitedLaunchChecksStoredModel(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		afterLaunch bool
+		models      []adapter.ModelChoice
+		wantState   string
+	}{
+		{"Try now with missing model", false, []adapter.ModelChoice{{Model: "new"}}, "needs_you"},
+		{"pre-join error with missing model", true, []adapter.ModelChoice{{Model: "new"}}, "needs_you"},
+		{"Try now with empty catalog", false, nil, "limited"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := sampleWorker()
+			w.RunSwitch, w.State = "run", "limited"
+			w.ResumesAtUS = int64ptr(time.Unix(10, 0).UnixMicro())
+			w.Model = stringPtr("old")
+			app := &appUpdateTestAdapter{models: tc.models}
+			cause := errors.New("raw start failure")
+			a, store, _, logs := appUpdateActor(t, w, app, func(WorkerRecord) error {
+				if tc.afterLaunch {
+					return nil
+				}
+				return cause
+			})
+			mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("try-now", "start"))})
+			if tc.afterLaunch {
+				mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Error, Err: cause}})
+			}
+			got := mustEvent(t, a, ActorEvent{}).Worker
+			if got.State != tc.wantState || got.LaunchNonce != nil || app.capabilityReads != 1 {
+				t.Fatalf("state=%s nonce=%v capability reads=%d, want %s and one read", got.State, got.LaunchNonce, app.capabilityReads, tc.wantState)
+			}
+			if tc.wantState == "needs_you" {
+				const reason = "Claude Code no longer offers the model old. Change the model, then press Start."
+				if value(got.Reason) != reason || got.ResumesAtUS != nil || !slices.Equal(*logs, []string{"worker member: start failed: model_unavailable: raw start failure"}) {
+					t.Fatalf("reason=%q deadline=%v logs=%q", value(got.Reason), got.ResumesAtUS, *logs)
+				}
+			} else if got.ResumesAtUS == nil {
+				t.Fatal("limited worker lost its retry deadline")
+			}
+			outcome, err := store.loadOutcome(context.Background(), "try-now")
+			if err != nil || outcome.Outcome != "done" {
+				t.Fatalf("Try now outcome=%+v: %v", outcome, err)
+			}
+		})
+	}
+}
+
+func TestAppUpdateReopenedRecoveryKeepsTimestampUntilJoin(t *testing.T) {
+	w := sampleWorker()
+	w.RunSwitch, w.State = "run", "recovering"
+	w.RecoveringSinceUS = int64ptr(time.Unix(6, 0).UnixMicro())
+	w.AppVersion = stringPtr("1.0")
+	app := &appUpdateTestAdapter{version: "1.0"}
+	var startErr error
+	a, store, clock, logs := appUpdateActor(t, w, app, func(WorkerRecord) error { return startErr })
+	startup := ActorEvent{Startup: &Startup{Purpose: "server_start", RestartPolicy: "last_state"}}
+	got := mustEvent(t, a, startup).Worker
+	if got.State != "recovering" || got.LaunchNonce == nil || got.RecoveringSinceUS == nil || *got.RecoveringSinceUS != *w.RecoveringSinceUS {
+		t.Fatalf("retry awaiting join: state=%s nonce=%v recovering_since=%v", got.State, got.LaunchNonce, got.RecoveringSinceUS)
+	}
+
+	a.Close()
+	startErr = errors.New("repeated startup error")
+	reopen := func() *Actor {
+		t.Helper()
+		reopened, err := NewActor(context.Background(), store, w.MemberID, app, &actorRoom{}, a.options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(reopened.Close)
+		return reopened
+	}
+	first := reopen()
+	got = mustEvent(t, first, startup).Worker
+	if got.State != "recovering" || got.RecoveringSinceUS == nil || *got.RecoveringSinceUS != *w.RecoveringSinceUS || app.versionReads != 1 || len(*logs) != 1 {
+		t.Fatalf("first failure after reopen: state=%s recovering_since=%v reads=%d logs=%q", got.State, got.RecoveringSinceUS, app.versionReads, *logs)
+	}
+	first.Close()
+	clock.advance(2 * time.Second)
+	second := reopen()
+	got = mustEvent(t, second, startup).Worker
+	if got.State != "recovering" || got.RecoveringSinceUS == nil || *got.RecoveringSinceUS != *w.RecoveringSinceUS || value(got.Reason) != "Can't reach Claude Code. Still trying." {
+		t.Fatalf("second reopen: state=%s reason=%q recovering_since=%v", got.State, value(got.Reason), got.RecoveringSinceUS)
+	}
+	if app.versionReads != 3 || len(*logs) != 2 || (*logs)[0] != (*logs)[1] {
+		t.Fatalf("reopen should read again and reset log deduplication: reads=%d logs=%q", app.versionReads, *logs)
+	}
+}

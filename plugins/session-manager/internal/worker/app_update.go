@@ -35,14 +35,17 @@ func (a *Actor) recordSuccessfulStart(ctx context.Context, w *WorkerRecord) {
 	}
 }
 
-func (a *Actor) modelUnavailable(ctx context.Context, model string) bool {
+func (a *Actor) missingStartModelReason(ctx context.Context, model string) string {
 	if model == "" {
-		return false
+		return ""
 	}
 	caps, err := a.capabilities(ctx)
-	return err == nil && len(caps.Models) > 0 && !slices.ContainsFunc(caps.Models, func(choice adapter.ModelChoice) bool {
+	if err == nil && len(caps.Models) > 0 && !slices.ContainsFunc(caps.Models, func(choice adapter.ModelChoice) bool {
 		return choice.Model == model
-	})
+	}) {
+		return fmt.Sprintf("%s no longer offers the model %s. Change the model, then press Start.", a.options.AppName, model)
+	}
+	return ""
 }
 
 func (a *Actor) observeAppVersion(ctx context.Context, w WorkerRecord, warningDue bool) {
