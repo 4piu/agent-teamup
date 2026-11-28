@@ -57,16 +57,17 @@ test("Access follows General, holds every access control, and General holds none
   await expect(panel.getByRole("tab", {name: "General", exact: true})).toBeFocused();
 });
 
-test("the pairing code is monospace, large, spaced and selectable, with an announced copy button", async ({page, context}) => {
+test("the pairing code is a selectable monospace chip, with an announced copy button", async ({page, context}) => {
   await pair(page);
   const panel = await openAccess(page);
   const code = panel.getByLabel("Current pairing code", {exact: true});
-  const style = await code.evaluate((element) => { const css = getComputedStyle(element); return {family: css.fontFamily, size: parseFloat(css.fontSize), spacing: css.letterSpacing, select: css.userSelect, body: parseFloat(getComputedStyle(document.body).fontSize)}; });
+  const style = await code.evaluate((element) => { const css = getComputedStyle(element); return {family: css.fontFamily, size: parseFloat(css.fontSize), spacing: css.letterSpacing, select: css.userSelect, base: parseFloat(getComputedStyle(document.documentElement).fontSize), background: css.backgroundColor}; });
   expect(style.family).toMatch(/mono|Consolas|Menlo/i);
-  expect(style.size / style.body).toBeGreaterThanOrEqual(1.45);
+  expect(style.size).toBe(style.base); // ST-7: text-base chip
+  expect(style.background).not.toBe("rgba(0, 0, 0, 0)");
   expect(style.spacing).not.toBe("normal");
   expect(style.select).toBe("all");
-  // "Pair a browser" is the row's one label, in the left column; the copy button sits beside the code and the countdown bar below it.
+  // ST-7: one label, then the code chip, Copy and time-left text on the row.
   const label = panel.getByText("Pair a browser", {exact: true});
   await expect(label).toHaveCount(1);
   const codeBox = (await code.boundingBox())!;
@@ -76,9 +77,10 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   const copy = (await panel.getByRole("button", {name: "Copy", exact: true}).boundingBox())!;
   expect(copy.x).toBeGreaterThanOrEqual(codeBox.x + codeBox.width - 1);
   expect(Math.abs((copy.y + copy.height / 2) - (codeBox.y + codeBox.height / 2))).toBeLessThan(codeBox.height);
-  const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
-  expect((await bar.boundingBox())!.y).toBeGreaterThan(codeBox.y + codeBox.height - 2);
-  expect((await panel.locator(".pairing-code-expiry").boundingBox())!.y).toBeGreaterThan(codeBox.y + codeBox.height - 2);
+  await expect(panel.getByRole("progressbar", {name: "Pairing code time left", exact: true})).toHaveCount(0);
+  const time = (await panel.locator(".pairing-code-expiry").boundingBox())!;
+  expect(time.x).toBeGreaterThanOrEqual(copy.x + copy.width - 1);
+  expect(Math.abs((time.y + time.height / 2) - (codeBox.y + codeBox.height / 2))).toBeLessThan(codeBox.height);
   const status = panel.locator(".pairing-copy-status");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
   await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async (text: string) => { (window as unknown as {copied: string}).copied = text; }}}); });
@@ -91,36 +93,40 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   await expect(status).toHaveAttribute("role", "status");
 });
 
-test("the pairing code counts down in a progress bar, with the time as its value text and the clock time as its title", async ({page, request}) => {
+test("the pairing code time text counts down and keeps the expiry clock time as its title", async ({page, request}) => {
   await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 252_000}});
   await pair(page);
   const panel = await openAccess(page);
-  const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
   const text = panel.locator(".pairing-code-expiry");
-  await expect(bar).toHaveAttribute("aria-valuetext", /^4:\d\d left$/);
   await expect(text).toHaveText(/^4:\d\d left$/);
-  expect(await bar.getAttribute("aria-valuetext")).toBe(await text.textContent());
-  await expect(panel.locator(".pairing-code-countdown")).toHaveAttribute("title", /^Expires \d/);
-  // Not a live region: nothing around the bar announces its changes.
-  expect(await panel.locator(".pairing-code-block").evaluate((element) => element.querySelectorAll("[aria-live],[role=alert]").length)).toBe(0);
-  const first = Number(await bar.getAttribute("aria-valuenow"));
-  expect(first).toBeGreaterThan(35); expect(first).toBeLessThan(45);
-  // The fill is remaining over the window.
-  const fill = await panel.locator(".pairing-code-bar-fill").evaluate((element) => element.getBoundingClientRect().width / element.parentElement!.getBoundingClientRect().width);
-  expect(fill).toBeGreaterThan(0.35); expect(fill).toBeLessThan(0.45);
-  await expect.poll(async () => await text.textContent(), {timeout: 5000}).not.toBe("4:12 left");
+  await expect(text).toHaveAttribute("title", /^Expires \d/);
+  // Nothing around the changing countdown announces every tick.
+  expect(await panel.locator(".pairing-code-row").evaluate((element) => element.querySelectorAll("[aria-live],[role=alert]").length)).toBe(0);
+  expect(await text.evaluate(element => element.closest("[aria-live],[role=alert]") === null)).toBe(true);
+  const seconds = (value: string) => {const match = /^(\d+):(\d\d) left$/.exec(value)!; return Number(match[1]) * 60 + Number(match[2]);};
+  const first = seconds((await text.textContent())!);
+  // Same remaining-time range formerly checked via the bar's percentage.
+  expect(first).toBeGreaterThan(210); expect(first).toBeLessThan(270);
+  await expect.poll(async () => seconds((await text.textContent())!), {timeout: 5000}).toBeLessThan(first);
 });
 
 test("at zero the code is loaded once, and a locked code counts down to reopening", async ({page, request}) => {
   await pair(page);
   const reads: number[] = [];
-  await page.route(pairingCodeURL, async (route) => { reads.push(Date.now()); await route.continue(); });
+  let holdRefresh = false, releaseRefresh!: () => void;
+  const refreshGate = new Promise<void>(resolve => {releaseRefresh = resolve;});
+  await page.route(pairingCodeURL, async (route) => { reads.push(Date.now()); if (holdRefresh) await refreshGate; await route.continue(); });
   const panel = await openAccess(page);
   await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 2500}});
   await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const again = await openAccess(page);
   await expect(again.locator(".pairing-code-expiry")).toHaveText(/^0:0[1-3] left$/);
-  reads.length = 0;
+  reads.length = 0;holdRefresh = true;
+  // Hold the refresh to observe the unchanged expired text at its new hint seam.
+  try {
+    await expect(again.locator(".pairing-code-state")).toHaveText("Unavailable · Expires in 0:00", {timeout: 8000});
+    await expect(again.getByLabel("Current pairing code", {exact: true})).toHaveCount(0);
+  } finally {holdRefresh = false;releaseRefresh();}
   // Zero arrives within about three seconds; the one reload gives a fresh window.
   await expect(again.locator(".pairing-code-expiry")).toHaveText(/^9:\d\d left$/, {timeout: 8000});
   expect(reads.length).toBeLessThanOrEqual(2);
@@ -130,8 +136,8 @@ test("at zero the code is loaded once, and a locked code counts down to reopenin
   await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 185_000}});
   await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const locked = await openAccess(page);
-  await expect(locked.locator(".pairing-code-expiry")).toHaveText(/^Reopens in 3:\d\d$/);
-  await expect(locked.getByRole("progressbar", {name: "Pairing code time left", exact: true})).toHaveAttribute("aria-valuetext", /^Reopens in 3:\d\d$/);
+  await expect(locked.locator(".pairing-code-state")).toHaveText(/^Locked · Reopens in 3:\d\d$/);
+  await expect(locked.getByLabel("Current pairing code", {exact: true})).toHaveCount(0);
   expect(state.project_id).toBeTruthy();
 });
 
@@ -211,7 +217,7 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
 });
 
-// The contract's pictures: two browsers at different expiries, the code unlocked and locked with its bar, and an instruction draft.
+// The contract's pictures: two browsers at different expiries, the code unlocked and locked with its countdown hint, and an instruction draft.
 for (const colorScheme of ["light", "dark"] as const) {
   test(`Access with two browsers, the unlocked and locked code, and an instruction draft in ${colorScheme}`, async ({page, request}, info) => {
     await page.emulateMedia({colorScheme});
@@ -227,8 +233,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const facts = panel.locator(".trusted-browser-times");
     await expect(facts.filter({hasText: /· Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/})).toHaveCount(1);
     await expect(facts.filter({hasText: "· Never expires"})).toHaveCount(1);
-    const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
-    await expect(bar).toHaveAttribute("aria-valuetext", /^\d+:\d\d left$/);
+    await expect(panel.locator(".pairing-code-expiry")).toHaveText(/^\d+:\d\d left$/);
     await panel.getByRole("region", {name: "Trusted browsers", exact: true}).scrollIntoViewIfNeeded();
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: info.outputPath(`at60-two-browsers-unlocked-${colorScheme}-${info.project.name}.png`)});
@@ -236,8 +241,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 185_000}});
     await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     const locked = await openAccess(page);
-    await expect(locked.locator(".pairing-code-expiry")).toHaveText(/^Reopens in 3:\d\d$/);
-    await expect(locked.getByRole("progressbar", {name: "Pairing code time left", exact: true})).toHaveAttribute("aria-valuetext", /^Reopens in 3:\d\d$/);
+    await expect(locked.locator(".pairing-code-state")).toHaveText(/^Locked · Reopens in 3:\d\d$/);
+    await expect(locked.getByLabel("Current pairing code", {exact: true})).toHaveCount(0);
     await page.screenshot({path: info.outputPath(`at60-locked-${colorScheme}-${info.project.name}.png`)});
     await locked.getByRole("tab", {name: "Room", exact: true}).click();
     const draft = locked.getByRole("textbox", {name: "Room instructions", exact: true});

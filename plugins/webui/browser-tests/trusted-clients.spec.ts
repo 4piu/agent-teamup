@@ -73,7 +73,7 @@ test("launcher activation loss re-activates silently once, with no overlay and n
 test("lockout feedback preserves trusted use and settings at narrow width",async({page},info)=>{
  await page.setViewportSize({width:320,height:640});await pair(page,"Long remembered browser "+"名".repeat(80));
  for(let index=0;index<10;index++)await page.request.post(`${mock}${prefix}pair`,{headers:{Origin:mock},data:{name:"Wrong code browser",code:"ZZZZ-ZZZZ"}});
- await settings(page);await expect(page.getByLabel("Current pairing code",{exact:true})).toHaveText("Locked");await expect(page.getByText(/Reopens/)).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+ await settings(page);await expect(page.locator(".pairing-code-state")).toHaveText(/^Locked · Reopens in \d+:\d\d$/);await expect(page.getByLabel("Current pairing code",{exact:true})).toHaveCount(0);await expect(page.getByText(/Reopens/)).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
 test("direct root entry pairs and remembers the root project separately",async({page})=>{
