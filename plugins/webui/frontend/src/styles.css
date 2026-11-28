@@ -246,7 +246,7 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
   color: var(--primary-ink);
   font-size: var(--text-sm);
   font-weight: 500;
-  text-decoration: none;
+  text-decoration: none !important;
 }
 .regarding-link.ui-button:hover, .regarding-link.ui-button:focus-visible,
 .reply-link.ui-button:hover, .reply-link.ui-button:focus-visible,
@@ -255,7 +255,7 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
 .draft-file.ui-button:hover, .draft-file.ui-button:focus-visible,
 .mention-chip.ui-button:hover, .mention-chip.ui-button:focus-visible,
 .attachment-item a:hover, .attachment-item a:focus-visible,
-.draft-file:hover, .draft-file:focus-visible { text-decoration: underline; }
+.draft-file:hover, .draft-file:focus-visible { text-decoration: underline !important; }
 .regarding-gone { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 .composer-closed { flex: 0 0 auto; margin: 0; border-top: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); padding: var(--space-2_5) var(--gutter); font-size: var(--text-sm); }
 .avatar.reader { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: transparent; border: 2px solid var(--primary); overflow: hidden; }
