@@ -243,7 +243,7 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
   await expect(panel.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
   await expect(panel.locator(".project-name-value")).toBeVisible();
-  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toBeVisible();
+  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toHaveCount(0);
   await page.screenshot({path: info.outputPath("walkthrough-general-settings.png")});
   await panel.getByRole("tab", {name: "General", exact: true}).focus(); await page.keyboard.press("ArrowLeft");
   const diagnostics = panel.getByRole("tab", {name: "Diagnostics", exact: true});

@@ -22,5 +22,5 @@ test("PAGETIDY B-4 a non-operator's Settings: General then Access, no Room tab, 
   await expect(panel.locator(".room-policy")).toContainText("Work together clearly.");
   await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toHaveCount(0);
   await expect(panel.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-  await expect(panel.getByText("After the server restarts", {exact: true})).toHaveCount(0);
+  await expect(panel.getByText("Managed agents after the server restarts", {exact: true})).toHaveCount(0);
 });

@@ -194,7 +194,7 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Change opens Room
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   await expect(panel.getByRole("tab", {name: "General", exact: true}), "Settings opens on General").toHaveAttribute("aria-selected", "true");
   for (const section of ["Project name", "Appearance", "Notifications", "Messages"]) await expect(panel.getByText(section, {exact: true}).first(), `General holds ${section}`).toBeVisible();
-  for (const gone of ["Room instructions", "After the server restarts", "Stop an unused room after", "Longest message"]) await expect(panel.getByText(gone, {exact: true}), `General holds no ${gone}`).toHaveCount(0);
+  for (const gone of ["Room instructions", "Managed agents after the server restarts", "Stop an unused room after", "Longest message"]) await expect(panel.getByText(gone, {exact: true}), `General holds no ${gone}`).toHaveCount(0);
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
   await panel.getByRole("group", {name: "Project name", exact: true}).getByRole("button", {name: "Change", exact: true}).click();
   await expect(panel.getByRole("tab", {name: "Room", exact: true})).toHaveAttribute("aria-selected", "true");

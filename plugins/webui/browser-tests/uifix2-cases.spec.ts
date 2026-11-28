@@ -114,7 +114,7 @@ for (const status of [404, 500] as const) {
     await expect(retry).toBeVisible();
     await request.post(`${mock}/test/at12`, {data: {setting: {mode: "absent"}}});
     await retry.click();
-    await expect(panel.getByRole("combobox", {name: "After the server restarts", exact: true})).toHaveValue("last_state");
+    await expect(panel.getByRole("combobox", {name: "Managed agents after the server restarts", exact: true})).toHaveValue("last_state");
     await expect(error).toHaveCount(0);
   });
 }

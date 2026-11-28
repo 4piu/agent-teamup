@@ -129,7 +129,7 @@ test("C-4: Access keeps one help text, shortened, and no other", async ({page}) 
   await load(page, false);
   const panel = await settingsTab(page, "Access");
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
-  await expect(panel.locator(".ui-form-help")).toHaveText(["Enter it in the browser to trust."]);
+  await expect(panel.locator(".ui-form-help")).toHaveText(["Enter the code in the browser you want to trust."]);
   for (const gone of ["Enter this code in the browser you want to trust.", "Applies to browsers paired from now on", "Counts from when this browser last opened the Web UI"]) await expect(panel.getByText(gone), gone).toHaveCount(0);
 });
 
@@ -151,7 +151,7 @@ test("C-4: Plugins and Diagnostics show each decided removal and replacement", a
   }
 });
 
-test("C-5: section headings use sentence case and base type, and row labels are plain 500-weight text", async ({page}) => {
+test("C-5: section headings use sentence case and base type, and row labels are plain 400-weight text", async ({page}) => {
   await load(page, false);
   const panel = await settingsTab(page, "General");
   const probe = (name: string) => page.evaluate((variable) => { const element = document.createElement("span"); element.style.color = `var(${variable})`; document.body.append(element); const colour = getComputedStyle(element).color; element.remove(); return colour; }, name);
@@ -166,14 +166,14 @@ test("C-5: section headings use sentence case and base type, and row labels are 
     expect(heading.transform).toBe("none");
     expect(heading.spacing).toBe("normal");
     expect(heading.colour).toBe(ink);
-    expect(heading.bottom).toBe(await space("--space-1"));
+    expect(heading.bottom).toBe(await space("--space-2"));
     expect(heading.top).toBe("0px");
     expect(heading.sectionGap).toBe(heading.first ? "0px" : await space("--space-6"));
   }
   const labels = await panel.locator(".ui-form-label > label, .ui-form-label-text").evaluateAll((items) => items.map((label) => { const css = getComputedStyle(label); return {text: label.textContent, size: css.fontSize, weight: css.fontWeight, colour: css.color}; }));
   expect(labels.length).toBeGreaterThan(4);
   const base = await page.evaluate(() => { const element = document.createElement("span"); element.style.fontSize = "var(--text-sm)"; document.body.append(element); const size = getComputedStyle(element).fontSize; element.remove(); return size; });
-  for (const label of labels) { expect(label.size, label.text!).toBe(base); expect(label.weight).toBe("500"); expect(label.colour).toBe(ink); }
+  for (const label of labels) { expect(label.size, label.text!).toBe(base); expect(label.weight).toBe("400"); expect(label.colour).toBe(ink); }
 });
 
 test("C-6: replying to your own message (Reply and Reply all) addresses its original recipients; nobody left means Everyone", async ({page, request}) => {

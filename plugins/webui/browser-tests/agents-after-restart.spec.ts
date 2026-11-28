@@ -10,7 +10,7 @@ test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);awai
 const changedText="This setting changed elsewhere. It now shows the current value.";
 async function reopen(page:Page){await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Settings",exact:true}).click();return room(page);}
 const labels=["Restart agents that were running","Start all agents","Leave all agents stopped"];
-function restartSelect(panel:Locator){return panel.getByRole("combobox",{name:"After the server restarts",exact:true});}
+function restartSelect(panel:Locator){return panel.getByRole("combobox",{name:"Managed agents after the server restarts",exact:true});}
 async function puts(request:APIRequestContext){return (await (await request.get(`${mock}/test/agents-restart-puts`)).json()).puts as Array<{expected_revision:string;values:unknown}>;}
 
 test("the restart select shows the room's value, reloads, and is accessible",async({page,request})=>{

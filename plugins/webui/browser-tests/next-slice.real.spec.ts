@@ -92,7 +92,7 @@ test("AT220-01 slice: running project name is read-only in Settings with its CLI
  const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:false,connector_protocol:1});expect(op.status).toBe(201);operator=op.body.session_handle;
  const current=await room.coreCall<{entries:Array<{key:string;running:unknown}>}>("GET","/v1/config",undefined,operator);expect(current.status,"setup: running display name").toBe(200);expect(current.body.entries.find(e=>e.key==="display_name")?.running).toBe("Next slice running name");
  await open(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});
- await expect(panel.getByText(changes,{exact:true})).toBeVisible();await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
+ await expect(panel.getByText(changes,{exact:true})).toHaveCount(0);await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
  await expect(panel).toContainText("Next slice running name");await expect(page.getByRole("heading",{level:1,includeHidden:true})).toHaveText("Next slice running name");
 });
 test("AT220-02 slice: avatar uses one revision PATCH, persists and reloads on a second tab",async({page,context})=>{

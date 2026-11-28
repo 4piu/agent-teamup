@@ -10,7 +10,7 @@ export async function togglePreference(page: Page, kind: "notifications" | "soun
 export async function openProjectRename(page: Page) {
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   if (!await panel.isVisible()) await page.getByRole("button", {name: "Settings", exact: true}).click();
-  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact:true})).toBeVisible();
+  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact:true})).toHaveCount(0);
   return panel;
 }
 

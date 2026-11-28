@@ -35,14 +35,14 @@ test("Access follows General, holds every access control, and General holds none
   const tabs = await panel.getByRole("tab").allTextContents();
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   expect(tabs).toEqual(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
-  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pairing code", {exact: true}).first(), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
+  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pair a browser", {exact: true}).first(), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
   // R-8 / AT220-01: the named project section is read-only until W-1.
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
   await expect(panel.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
   await expect(panel.locator(".project-name-value")).toBeVisible();
-  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toBeVisible();
+  await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toHaveCount(0);
   await panel.getByRole("tab", {name: "Access", exact: true}).click();
-  await expect(panel.getByText("Pairing code", {exact: true}).first()).toBeVisible();
+  await expect(panel.getByText("Pair a browser", {exact: true}).first()).toBeVisible();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
   await expect(panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})).toBeVisible();
   await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
@@ -66,13 +66,13 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   expect(style.spacing).not.toBe("normal");
   expect(style.select).toBe("all");
   // "Pairing code" is the row's one label, in the left column; the copy button sits beside the code and the countdown bar below it.
-  const label = panel.getByText("Pairing code", {exact: true});
+  const label = panel.getByText("Pair a browser", {exact: true});
   await expect(label).toHaveCount(1);
   const codeBox = (await code.boundingBox())!;
   const labelBox = (await label.boundingBox())!;
   if (page.viewportSize()!.width >= 640) expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(codeBox.x + 1);
   else expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(codeBox.y + 1);
-  const copy = (await panel.getByRole("button", {name: "Copy pairing code", exact: true}).boundingBox())!;
+  const copy = (await panel.getByRole("button", {name: "Copy", exact: true}).boundingBox())!;
   expect(copy.x).toBeGreaterThanOrEqual(codeBox.x + codeBox.width - 1);
   expect(Math.abs((copy.y + copy.height / 2) - (codeBox.y + codeBox.height / 2))).toBeLessThan(codeBox.height);
   const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
@@ -81,11 +81,11 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   const status = panel.locator(".pairing-copy-status");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => undefined);
   await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async (text: string) => { (window as unknown as {copied: string}).copied = text; }}}); });
-  await panel.getByRole("button", {name: "Copy pairing code", exact: true}).click();
+  await panel.getByRole("button", {name: "Copy", exact: true}).click();
   await expect(status).toHaveText("Code copied.");
   expect(await page.evaluate(() => (window as unknown as {copied: string}).copied)).toBe(await code.textContent());
   await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async () => { throw new Error("denied"); }}}); });
-  await panel.getByRole("button", {name: "Copy pairing code", exact: true}).click();
+  await panel.getByRole("button", {name: "Copy", exact: true}).click();
   await expect(status).toHaveText("Copying failed; select the code instead.");
   await expect(status).toHaveAttribute("role", "status");
 });
@@ -96,8 +96,8 @@ test("the pairing code counts down in a progress bar, with the time as its value
   const panel = await openAccess(page);
   const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
   const text = panel.locator(".pairing-code-expiry");
-  await expect(bar).toHaveAttribute("aria-valuetext", /^Expires in 4:\d\d$/);
-  await expect(text).toHaveText(/^Expires in 4:\d\d$/);
+  await expect(bar).toHaveAttribute("aria-valuetext", /^4:\d\d left$/);
+  await expect(text).toHaveText(/^4:\d\d left$/);
   expect(await bar.getAttribute("aria-valuetext")).toBe(await text.textContent());
   await expect(panel.locator(".pairing-code-countdown")).toHaveAttribute("title", /^Expires \d/);
   // Not a live region: nothing around the bar announces its changes.
@@ -107,7 +107,7 @@ test("the pairing code counts down in a progress bar, with the time as its value
   // The fill is remaining over the window.
   const fill = await panel.locator(".pairing-code-bar-fill").evaluate((element) => element.getBoundingClientRect().width / element.parentElement!.getBoundingClientRect().width);
   expect(fill).toBeGreaterThan(0.35); expect(fill).toBeLessThan(0.45);
-  await expect.poll(async () => await text.textContent(), {timeout: 5000}).not.toBe("Expires in 4:12");
+  await expect.poll(async () => await text.textContent(), {timeout: 5000}).not.toBe("4:12 left");
 });
 
 test("at zero the code is loaded once, and a locked code counts down to reopening", async ({page, request}) => {
@@ -118,10 +118,10 @@ test("at zero the code is loaded once, and a locked code counts down to reopenin
   await request.post(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`, {data: {code_remaining_ms: 2500}});
   await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const again = await openAccess(page);
-  await expect(again.locator(".pairing-code-expiry")).toHaveText(/^Expires in 0:0[1-3]$/);
+  await expect(again.locator(".pairing-code-expiry")).toHaveText(/^0:0[1-3] left$/);
   reads.length = 0;
   // Zero arrives within about three seconds; the one reload gives a fresh window.
-  await expect(again.locator(".pairing-code-expiry")).toHaveText(/^Expires in 9:\d\d$/, {timeout: 8000});
+  await expect(again.locator(".pairing-code-expiry")).toHaveText(/^9:\d\d left$/, {timeout: 8000});
   expect(reads.length).toBeLessThanOrEqual(2);
   // Locked: ten wrong codes.
   const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
@@ -225,7 +225,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(facts.filter({hasText: /· Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/})).toHaveCount(1);
     await expect(facts.filter({hasText: "· Never expires"})).toHaveCount(1);
     const bar = panel.getByRole("progressbar", {name: "Pairing code time left", exact: true});
-    await expect(bar).toHaveAttribute("aria-valuetext", /^Expires in \d+:\d\d$/);
+    await expect(bar).toHaveAttribute("aria-valuetext", /^\d+:\d\d left$/);
     await panel.getByRole("region", {name: "Trusted browsers", exact: true}).scrollIntoViewIfNeeded();
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: info.outputPath(`at60-two-browsers-unlocked-${colorScheme}-${info.project.name}.png`)});
@@ -255,7 +255,7 @@ for (const width of [1280, 390]) {
     expect((await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}})).ok()).toBe(true);
     const panel = await openAccess(page);
     await expect(panel.getByRole("combobox", {name: "Expire Second browser", exact: true})).toBeVisible();
-    await expect(panel.getByText("Pairing code", {exact: true})).toHaveCount(1);
+    await expect(panel.getByText("Pair a browser", {exact: true})).toHaveCount(1);
     await expect(panel.getByText("Pair another browser")).toHaveCount(0);
     const label = (await panel.getByText("Trusted browsers", {exact: true}).first().boundingBox())!;
     const list = (await panel.locator(".trusted-browser-list").boundingBox())!;

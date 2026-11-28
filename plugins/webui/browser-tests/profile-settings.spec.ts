@@ -25,7 +25,7 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
   await expect(settings.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
-  await expect(settings.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toBeVisible();
+  await expect(settings.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toHaveCount(0);
   await expect(settings.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
   await expect(settings.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
