@@ -54,7 +54,7 @@ export function MentionChip({mention,stored,members,channels,selfID,controller,o
   const retry=()=>{setOpen(true);void loader.current?.retry();};
   const closeCard=useCallback(()=>setOpen(false),[]);
   const accessible=mention.kind==="member"?`Member ${label.slice(1)}`:`Channel ${label}`;
-  return <span className="mention-anchor"><Button variant="ghost" ref={anchor} type="button" className="mention-chip" data-self={mention.kind==="member"&&mention.id===selfID||undefined} data-inactive={inactive||undefined} aria-label={`${accessible}${inactive?`, ${state}`:""}`} aria-haspopup={mention.kind==="member"||undefined} aria-expanded={mention.kind==="member"?open:undefined} onClick={()=>void activate()}>{label}</Button>
+  return <span className="mention-anchor"><Button variant="link" ref={anchor} type="button" className="mention-chip" data-self={mention.kind==="member"&&mention.id===selfID||undefined} data-inactive={inactive||undefined} aria-label={`${accessible}${inactive?`, ${state}`:""}`} aria-haspopup={mention.kind==="member"||undefined} aria-expanded={mention.kind==="member"?open:undefined} onClick={()=>void activate()}>{label}</Button>
     {typeof card==="object"&&controller&&<MemberCardPopover member={card} controller={controller} anchor={anchor} open={open} onClose={closeCard}/>}
     {open&&(card==="loading"||card==="failed")&&<span className="mention-card" role="status">{card==="loading"?"Loading…":<><strong>{mention.name??"Former member"}</strong><small>Former member</small><span>Couldn’t load member.</span><Button variant="ghost" type="button" onClick={retry}>Retry</Button></>}</span>}
   </span>;

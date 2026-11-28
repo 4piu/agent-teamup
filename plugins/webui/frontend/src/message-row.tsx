@@ -129,7 +129,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
     {/* Below the body, where the folded text continues. */}
-    {foldable && <Button variant="ghost" type="button" className="fold-toggle ui-text-action" aria-expanded={expanded} aria-controls={bodyID}
+    {foldable && <Button variant="link" type="button" className="fold-toggle ui-text-action" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {
         const toggle = event.currentTarget;
         const article = toggle.closest("article");
@@ -143,7 +143,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
       {expanded ? "Show less" : "Show more"}</Button>}
     {message.regarding_message_id && onOpenRegarding && (regardingGone
       ? <p className="regarding-gone">The original message isn't available.</p>
-      : <><Button variant="ghost" type="button" className="regarding-link" onClick={() => regardingOpen.run(async () => { if (await onOpenRegarding(message.regarding_message_id!) === false) setRegardingGone(true); })}>Open the message</Button>
+      : <><Button variant="link" type="button" className="regarding-link" onClick={() => regardingOpen.run(async () => { if (await onOpenRegarding(message.regarding_message_id!) === false) setRegardingGone(true); })}>Open the message</Button>
         {regardingOpen.failed && <p className="regarding-gone">{regardingOpen.retry}</p>}</>)}
     {questions}
     {attachments}
@@ -162,9 +162,9 @@ export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionCo
     : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
-      ? <><Button variant="ghost" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
+      ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
       : reply.state === "known" && onShowOriginal
-      ? <Button variant="ghost" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
+      ? <Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
       : <p><span className="visually-hidden">{label}: </span><Icon name="reply" />{text}</p>}
     {showOriginal.failed && <p className="reply-open-failure">{showOriginal.retry}</p>}
   </blockquote>;

@@ -151,8 +151,7 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
 /* Decision: quiet text continuation before attachments, like a chat fold.
    Serves: UI rule 9; evidence: previous attachment-first order separated the
    control from its text. Alternative: keep pill/order; cost: one lighter rule. */
-.fold-toggle { border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted-foreground); padding: var(--space-0_5) 0; font-size: var(--text-sm); font-weight: 400; cursor: pointer; }
-.fold-toggle:hover { color: var(--primary-ink); text-decoration: underline; }
+.fold-toggle { border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--primary-ink); padding: var(--space-0_5) 0; font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
 .message-body { position: relative; }
 .fold-edge { position: absolute; inset: auto 0 0 0; height: 4.5em; cursor: pointer; }
 .markdown p, .markdown ul, .markdown ol, .markdown blockquote, .markdown pre { margin: var(--space-1) 0; }
@@ -242,6 +241,21 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
 .receipt-when { color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; }
 .receipt-list:has(> li:nth-child(9)) { max-height: 16rem; overflow-y: auto; }
 .regarding-link.ui-button { justify-self: start; min-height: 1.5rem; padding: 0 var(--space-2); font-size: var(--text-sm); }
+.regarding-link.ui-button, .reply-link.ui-button, .fold-toggle.ui-button,
+.attachment-name.ui-button, .draft-file.ui-button, .mention-chip.ui-button {
+  color: var(--primary-ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+}
+.regarding-link.ui-button:hover, .regarding-link.ui-button:focus-visible,
+.reply-link.ui-button:hover, .reply-link.ui-button:focus-visible,
+.fold-toggle.ui-button:hover, .fold-toggle.ui-button:focus-visible,
+.attachment-name.ui-button:hover, .attachment-name.ui-button:focus-visible,
+.draft-file.ui-button:hover, .draft-file.ui-button:focus-visible,
+.mention-chip.ui-button:hover, .mention-chip.ui-button:focus-visible,
+.attachment-item a:hover, .attachment-item a:focus-visible,
+.draft-file:hover, .draft-file:focus-visible { text-decoration: underline; }
 .regarding-gone { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 .composer-closed { flex: 0 0 auto; margin: 0; border-top: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); padding: var(--space-2_5) var(--gutter); font-size: var(--text-sm); }
 .avatar.reader { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: transparent; border: 2px solid var(--primary); overflow: hidden; }
@@ -402,8 +416,7 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
 .reply-quote { margin: var(--space-0_5) 0 var(--space-1); padding-left: var(--space-2); border-left: .2rem solid var(--border); color: var(--muted-foreground); font-size: var(--text-sm); }
 .reply-quote p, .reply-link { max-width: 100%; min-width: 0; margin: 0; display: inline-flex; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; text-align: left; }
 .reply-quote .icon { width: .9rem; height: .9rem; }
-.reply-link.ui-button { white-space: normal; max-width: 100%; min-width: 0; flex-shrink: 1; justify-content: flex-start; min-height: 1.5rem; padding: 0 var(--space-1); height: auto; text-align: left; color: inherit; font: inherit; }
-.reply-link:hover { color: var(--foreground); text-decoration: underline; }
+.reply-link.ui-button { white-space: normal; max-width: 100%; min-width: 0; flex-shrink: 1; justify-content: flex-start; min-height: 1.5rem; padding: 0 var(--space-1); height: auto; text-align: left; color: var(--primary-ink); font-size: var(--text-sm); font-weight: 500; }
 .message-row .fold-toggle.ui-button { display: flex; margin-block-start: var(--space-0_5); padding-inline: var(--text-action-padding); }
 .message-row footer:empty { display: none; }
 
@@ -769,8 +782,8 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
 .attachment-item { display: flex; align-items: center; gap: var(--space-1_5); flex-wrap: wrap; margin-block: var(--space-1_5); padding: var(--space-2) var(--space-2_5); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .attachment-item > svg, .attachment-item > small, .attachment-item > .icon-button { flex: none; }
 .attachment-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; justify-content: flex-start; }
-.attachment-item a { color: var(--primary); }
-button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; background: none; color: var(--primary); font: inherit; padding: 0; cursor: pointer; }
+.attachment-item a, a.draft-file { color: var(--primary-ink); font-size: var(--text-sm); font-weight: 500; text-decoration: none; }
+button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; background: none; color: var(--primary-ink); padding: 0; cursor: pointer; }
 .attachment-list-row .ui-list-title-line { display: grid !important; }
 .attachment-list-row .ui-list-primary { max-width: 100%; }
 .attachment-list-row .attachment-details { color: var(--muted-foreground); display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1_5); min-width: 0; font-size: var(--text-sm); }
@@ -864,7 +877,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .recipient-picker input { flex: none; width: 100%; min-width: 0; }
 .recipient-choices {overflow-y:auto;overscroll-behavior:contain;min-height:0;}
 .recipient-choices [role="group"] > p {margin: var(--space-2) var(--space-1_5) var(--space-1);color:var(--muted-foreground);font-size: var(--text-sm);font-weight:650;}
-.recipient-choices button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-1_5); width: 100%; min-width: 0; min-height: max(1.75rem, var(--hit-height)); padding: var(--space-1) var(--space-2); text-align: left; font: inherit; color: var(--foreground); background: transparent; border: 0; border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recipient-choices button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-1_5); width: 100%; min-width: 0; min-height: max(1.75rem, var(--hit-height)); padding: var(--space-1) var(--space-2); text-align: left; color: var(--foreground); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recipient-choices button:hover {background:var(--accent);}
 .recipient-choices .member-avatar {flex:none;}
 .recipient-choices .recipient-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -882,7 +895,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
    a sibling overflows. Alternative: an overlay hides controls. Cost: local layout. */
 .authenticated-frame {height:100dvh;min-height:0;display:flex;flex-direction:column;}
 .authenticated-notice {flex:none;margin: 0;padding: var(--space-1_5) var(--space-2_5);color:var(--muted-foreground);font-size: var(--text-sm);overflow-wrap:anywhere;}
-.mention-chip{display:inline;height:auto;min-height:0;min-width:0;line-height:inherit;border:0;border-radius:var(--radius-sm);padding:0 var(--space-0_5);background:var(--muted);color:inherit;font:inherit;font-weight:600;cursor:pointer}.mention-chip[data-self]{background:var(--accent-soft);color:var(--accent-foreground)}.mention-chip[data-inactive]{color:var(--muted-foreground)}.mention-anchor{position:relative;display:inline}.mention-card{position:absolute;z-index:var(--z-overlay);left:0;top:calc(100% + 4px);min-width:12rem;padding:var(--space-2);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--popover);box-shadow:var(--shadow-lg);display:grid;gap:var(--space-1)}.mention-card small,.mention-card span{display:block;color:var(--muted-foreground)}
+.mention-chip{display:inline;height:auto;min-height:0;min-width:0;line-height:inherit;border:0;border-radius:var(--radius-sm);padding:0 var(--space-0_5);background:var(--muted);color:inherit;font:inherit;font-weight:600;cursor:pointer}.mention-chip.ui-button{background:transparent;color:var(--primary-ink);font-size:var(--text-sm);font-weight:500}.mention-chip[data-self]{background:var(--accent-soft);color:var(--accent-foreground)}.mention-chip.ui-button[data-self]{background:transparent;color:var(--primary-ink)}.mention-chip[data-inactive]{color:var(--muted-foreground)}.mention-anchor{position:relative;display:inline}.mention-card{position:absolute;z-index:var(--z-overlay);left:0;top:calc(100% + 4px);min-width:12rem;padding:var(--space-2);border:1px solid var(--border);border-radius:var(--radius-md);background:var(--popover);box-shadow:var(--shadow-lg);display:grid;gap:var(--space-1)}.mention-card small,.mention-card span{display:block;color:var(--muted-foreground)}
 .mention-picker{position:absolute;z-index:var(--z-modal);left:0;right:0;bottom:100%;max-height:calc(8 * 44px + 2 * var(--space-1));overflow:auto;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--popover);box-shadow:var(--shadow-lg);padding:var(--space-1)}.mention-picker button{width:100%;min-height:44px;display:flex;align-items:center;gap:var(--space-2);border:0;border-radius:var(--radius-sm);background:transparent;color:inherit;text-align:left;padding:var(--space-2)}.mention-picker button[aria-selected=true]{background:var(--accent-soft)}.mention-picker small{margin-left:auto;color:var(--muted-foreground)}.composer{position:relative;z-index:var(--z-overlay)}.composer:has(.mention-picker){overflow:visible}
 .authenticated-content {flex:1;min-height:0;}
 .authenticated-frame .app-shell {height:100%;}

@@ -111,7 +111,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
       const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span className="draft-file-label"><TruncatedText text={file.name} filename /><small>{attachmentBytes(file.size)}</small></span></>;
       return <li key={chipKey(file)} data-error={limits && file.size > limits.max_attachment_bytes}>
-      {kind === "image" ? <Button variant="ghost" type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
+      {kind === "image" ? <Button variant="link" type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
         : <a className="draft-file" title={file.name} aria-label={`${kind === "text" ? "Preview" : "Download"} ${file.name}`} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
     </li>; })}</ul>}
@@ -137,7 +137,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
     <Icon name="attachment" />
     {item.removed ? <span className="attachment-name" title={item.file_name}><TruncatedText text={item.file_name} filename /> · removed</span> : <>
       <div className="attachment-file"><div className="attachment-file-title">
-      {kind === "image" ? <Button variant="ghost" type="button" className="attachment-name" aria-label={item.file_name} title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
+      {kind === "image" ? <Button variant="link" type="button" className="attachment-name" aria-label={item.file_name} title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
         : <a className="attachment-name" aria-label={item.file_name} title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}><TruncatedText text={item.file_name} filename /></a>}
       <small>{attachmentBytes(item.size_bytes)}</small>
       </div>{details}</div>
