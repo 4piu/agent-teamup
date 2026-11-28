@@ -906,7 +906,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 @media (max-width: 40rem) {
   .list-page-header { display: grid; }
   .conversation-heading { flex-wrap: wrap; }
-  .conversation-heading-controls { flex-basis: 100%; justify-content: flex-start; }
+  .conversation-heading-controls:has(.segmented) { flex-basis: 100%; justify-content: flex-start; }
 }
 
 /* Access rows share the group border; their actions wrap under the browser details on phones. */
