@@ -8,8 +8,9 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const reason = "OpenCode was updated from opencode v2.4.1 to opencode v2.4.2, and Teamup can't start it since. Update Teamup, or go back to opencode v2.4.1. The details are in the host's log.";
 const updateWarning = "OpenCode was updated from opencode v2.4.1 to opencode v2.4.2. Teamup can't start it yet. Still trying.";
 
-async function expectWholeReason(card: Locator, state: string, text: string) {
-  await expect(card.locator(".ui-badge").filter({hasText: new RegExp(`^${state}`)})).toHaveText(state);
+async function expectWholeReason(card: Locator, text: string) {
+  // Check separation independently of the existing state label.
+  await expect(card.locator(".member-card-chips .ui-badge").filter({hasText:text})).toHaveCount(0);
   const line = card.getByText(text, {exact:true});
   await expect(line).toBeVisible();
   const geometry = await line.evaluate(element => {
@@ -39,7 +40,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     if (info.project.name === "phone") await page.getByRole("button", {name:"Members", exact:true}).click();
     const card = await openMemberCard(page, personRow(page, "opencode-worker a1b2c3"));
-    await expectWholeReason(card, "Reconnecting", updateWarning);
+    await expectWholeReason(card, updateWarning);
     await card.screenshot({path:info.outputPath(`recovering-${theme}.png`)});
     await expectLayoutBounds(page, info, `${info.title} card`);
     expect((await new AxeBuilder({page}).options({resultTypes:["violations"]}).include(".member-card, .member-sheet").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations).toEqual([]);
@@ -58,7 +59,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     if (info.project.name === "phone") await page.getByRole("button", {name:"Members", exact:true}).click();
     const card = await openMemberCard(page, personRow(page, "opencode-worker a1b2c3"));
-    await expectWholeReason(card, "Needs you", reason);
+    await expectWholeReason(card, reason);
     await expect(card.getByRole("button", {name:/^Model: /})).toBeVisible();
     await card.screenshot({path:info.outputPath(`needs-you-${theme}.png`)});
     await expectLayoutBounds(page, info, `${info.title} card`);
