@@ -938,9 +938,10 @@ export function App({controller, browserAccess}: AppProps) {
           headerActions={<ConfigReload store={controller.configSettings} />}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           roomFocusRequest={configFocus}
-          generalInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />}
-          roomSettings={<><ConfigSettings store={controller.configSettings} focusKey={configFocus ? "display_name" : undefined} focusRequest={configFocus}
-            roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} /><AgentsAfterRestartControl store={controller.agentsAfterRestart}/></>}
+          generalInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />}
+          roomSettings={<ConfigSettings store={controller.configSettings} focusKey={configFocus ? "display_name" : undefined} focusRequest={configFocus}
+            restartControl={<AgentsAfterRestartControl store={controller.agentsAfterRestart} />}
+            roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} />}
           webui={<WebUISettings notifications={notifications}
             theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll}
             projectAction={<ProjectNameSettings store={controller.project} onChange={permissions?.pluginAdministration ? () => setConfigFocus(value => value + 1) : undefined} />} />}

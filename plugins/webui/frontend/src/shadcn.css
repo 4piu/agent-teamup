@@ -130,11 +130,39 @@
   a[data-slot] { color: inherit; text-decoration: inherit; }
 }
 
-/* Settings rows (FormRow): label and help left (15rem), the control right; stacked below 640 px. */
+/* Settings groups and rows. */
 @layer components {
-  .form-row { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: var(--space-1) var(--space-4); padding-block: var(--field-gap); border-bottom: 1px solid var(--border); }
-  .form-row:last-child { border-bottom: 0; }
-  @media (max-width: 40rem) { .form-row { grid-template-columns: minmax(0, 1fr); } }
+  .ui-form-section { min-width: 0; margin: 0; padding: 0; }
+  .ui-form-section + .ui-form-section { margin-top: var(--space-6); }
+  .ui-form-group { border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  .ui-form-row {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 52px;
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+  }
+  .ui-form-group > .ui-form-row + .ui-form-row,
+  .ui-form-subrows:not([hidden]) > .ui-form-row { border-top: 1px solid var(--border); }
+  .form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+  }
+  .form-row[data-wide] { grid-template-columns: minmax(0, 1fr); }
+  .form-row.settings-advanced-toggle { grid-template-columns: minmax(0, 1fr) auto; }
+  .ui-form-label { min-width: 0; overflow-wrap: anywhere; }
+  .ui-form-label-text, .ui-form-help { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 400; }
+  .ui-form-label-text { color: var(--foreground); }
+  .ui-form-help { margin: 0; color: var(--muted-foreground); }
+  @media (min-width: 640px) {
+    .form-row:not([data-wide]) > .ui-form-control { justify-items: end; text-align: end; }
+    .form-row:not([data-wide]) > .ui-form-control > :is(form, .appearance-group, .pairing-code-row) { justify-content: flex-end; }
+  }
+  @media (max-width: 639px) {
+    .form-row { grid-template-columns: minmax(0, 1fr); }
+  }
 
   /* A checkbox or radio is a native input drawn as the shadcn checkbox and radio-group parts (DS-3: our tokens). */
   .choice-mark { appearance: none; flex: none; display: inline-grid; place-items: center; width: 1rem; height: 1rem; --choice-offset: calc((var(--leading-sm) - var(--space-4)) / 2); margin: var(--choice-offset) 0 0; border: 1px solid var(--muted-foreground); border-radius: var(--radius-sm); background: var(--background); box-shadow: var(--shadow-xs); transition: background-color var(--duration-fast) var(--ease), border-color var(--duration-fast) var(--ease); }

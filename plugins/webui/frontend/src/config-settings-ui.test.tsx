@@ -3,7 +3,7 @@ import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {ConfigReload, ConfigSettings} from "./config-settings-ui";
-import {ConfigSettingsStore, type ConfigDocument} from "./config-settings";
+import {ConfigSettingsStore, type ConfigDocument, type ConfigEntry} from "./config-settings";
 import {HTTPError, type RoomTransport} from "./transport";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
 let host: HTMLDivElement, root: Root;
@@ -28,7 +28,7 @@ async function setup() {
   return {store,fetchJSON,set:(value:ConfigDocument)=>{current=value;}};
 }
 it("S-1 shows the room's settings only: no plugin sections and no worker templates", async()=>{
-  const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Room","Messages","Delivery","Attachments","Usage","Logs and backups","Advanced"]);
+  const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Messages and delivery","Attachments and usage","Logs and backups"]);
   expect(field().textContent).not.toContain("Default:");expect(field().textContent).toContain("Applies at next start · running: 1000");
   expect(host.textContent).not.toContain("Edit plugins/");expect(host.textContent).not.toContain("Worker templates");
   expect(fetchJSON.mock.calls.map(([path])=>path)).not.toContain("/api/v1/plugins");
@@ -131,4 +131,60 @@ it("U-2 F-2 Reload is off while a save is in flight and on again after the save'
   expect(button().disabled).toBe(true);
   await act(async()=>{finish({});await saving;});
   expect(button().disabled).toBe(false);
+});
+
+
+it("U-1 groups Room rows in layout order, including restart and instructions", async () => {
+  const makeEntry = (group: ConfigEntry["group"], key: string): ConfigEntry => ({...doc().entries[0], group, key, label: key});
+  const entries = [
+    makeEntry("room", "room name"), makeEntry("room", "automatic start"),
+    makeEntry("room", "idle timeout"), makeEntry("room", "rejoin"),
+    makeEntry("delivery", "delivery"), makeEntry("messages", "messages"),
+    makeEntry("usage", "usage"), makeEntry("attachments", "attachments"),
+    makeEntry("logs_and_backups", "logs"), makeEntry("advanced", "advanced"),
+  ];
+  const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
+  await act(async () => root.render(<ConfigSettings store={store}
+    restartControl={<div className="ui-form-row">Restart</div>}
+    roomInstructions={<div className="ui-form-row">Instructions</div>} />));
+  const groups = [...host.querySelectorAll(".ui-form-section")].map(section => [
+    section.querySelector("legend")?.textContent ?? null,
+    [...section.querySelectorAll(".ui-form-group > .ui-form-row")].map(row =>
+      row.getAttribute("data-config-key") ?? row.querySelector(".ui-form-label-text")?.textContent ?? row.textContent),
+  ]);
+  expect(groups).toEqual([
+    [null, ["room name", "automatic start", "idle timeout", "rejoin", "Restart", "Instructions"]],
+    ["Messages and delivery", ["messages", "delivery"]],
+    ["Attachments and usage", ["attachments", "usage"]],
+    ["Logs and backups", ["logs"]],
+    [null, ["Advanced"]],
+  ]);
+});
+
+it("U-2 opens Advanced for a focus request and retains drafts when it is toggled", async () => {
+  const entries = [{...doc().entries[0], group: "advanced", key: "advanced_delay"}];
+  const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
+  const render = (focusKey?: string, focusRequest?: number) =>
+    act(async () => root.render(<ConfigSettings store={store} focusKey={focusKey} focusRequest={focusRequest} />));
+  await render();
+  const disclosure = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  const advanced = document.getElementById(disclosure.getAttribute("aria-controls")!)!;
+  expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+  expect(advanced.hidden).toBe(true);
+  expect(disclosure.textContent).toContain("1 settings for connections, the change log and plugins. Change them only when asked to.");
+  await act(async () => disclosure.click());
+  expect(advanced.hidden).toBe(false);
+  await edit("advanced_delay", "2000");
+  await act(async () => disclosure.click());
+  expect(advanced.hidden).toBe(true);
+  await render("advanced_delay", 1);
+  expect(advanced.hidden).toBe(false);
+  const input = advanced.querySelector("input")!;
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("2000");
+  await act(async () => disclosure.click());
+  expect(advanced.hidden).toBe(true);
+  await render("advanced_delay", 2);
+  expect(advanced.hidden).toBe(false);
+  expect(document.activeElement).toBe(input);
 });

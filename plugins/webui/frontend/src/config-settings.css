@@ -7,7 +7,7 @@
 .config-toolbar > button { flex: none; }
 .config-reload-result { min-width: 0; max-height: 2.25rem; overflow: auto; overflow-wrap: anywhere; font-size: var(--text-sm); }
 .config-reload-result p { margin: 0; }
-.project-name-change { justify-self: start; width: auto; }
+.project-name-setting { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .config-entry-form { display: flex; align-items: center; gap: var(--space-2); }
 .config-entry-form > input { min-width: 0; flex: 1; width: 100%; }
 .config-entry-form > button { flex: none; }
@@ -16,20 +16,61 @@
 .config-value { display: block; margin: 0; }
 .config-confirmed { margin: 0 0 var(--space-1_5); }
 .config-settings .validation-error p { margin: 0; }
-@media (max-width: 639px) {
-  .config-settings .ui-form-label-text, .config-settings .ui-form-label label { overflow-wrap: anywhere; }
-}
-/* PAGETIDY: entry metadata on the left, human-unit fields on the right. */
-.config-entry .ui-form-label label { font-weight: 700; }
 .config-key-hint { display: block; margin-top: var(--space-1); font-size: var(--text-sm); color: var(--muted-foreground); }
 .config-entry-form { flex-wrap: wrap; }
-.config-entry-form:has(> .ui-select) { display: grid; grid-template-columns: minmax(0, 12rem) max-content; }
-.config-entry-form:has(> .ui-select) > :not(input, select) { grid-column: 1 / -1; justify-self: start; }
+.config-entry-form:has(> [data-slot="native-select-wrapper"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, max-content);
+}
+.config-entry-form:has(> [data-slot="native-select-wrapper"]) > :not(input, [data-slot="native-select-wrapper"]) {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
 .config-entry .config-entry-form > input { flex: 0 1 12rem; max-width: 12rem; width: 100%; }
-.config-entry .config-entry-form > select { width: auto; max-width: 100%; }
+.config-entry-form .ui-select { width: auto; }
 .config-entry-form .config-save-status:empty { display: none; }
 
 .config-toolbar > .config-read-error { flex: 1; min-width: 0; }
 
-/* Instructions follow the entry groups and span the tab rather than the entry columns. */
-.config-room-instructions > .ui-form-row { grid-template-columns: minmax(0, 1fr); }
+.settings-advanced-toggle {
+  width: 100%;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.settings-advanced-toggle:hover { background: var(--muted); }
+.settings-advanced-toggle svg { display: block; }
+.settings-advanced-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.settings-body .room-policy-editor textarea { max-width: none; }
+
+.settings-body > .ui-form-section, .trusted-settings > .ui-form-section:not(:first-child) { margin-top: var(--space-6); }
+.settings-body :is(.attachment-list-head, .attachment-list > .ui-list, .plugin-list, .runtime-toolbar) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.settings-body :is(.attachment-list > .ui-list, .plugin-list):empty { display: none; }
+.settings-body .plugin-list { gap: 0; }
+.settings-body :is(.attachment-list > .ui-list > li, .plugin-row, .runtime-card, .runtime-toolbar) {
+  min-height: 52px;
+  padding: var(--space-3) var(--space-4);
+}
+.settings-body :is(.plugin-row, .runtime-card) { border: 0; margin: 0; }
+.settings-body :is(.attachment-list > .ui-list > li + li, .plugin-row + .plugin-row, .runtime-card + .runtime-card) {
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+.settings-body :is(.attachment-list-heading h3, .diagnostics > section > h3) {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.settings-body .attachment-list-head { padding: var(--space-3) var(--space-4); }
+.settings-body .diagnostics > section > h3 { margin: 0 0 var(--space-2); }
+.settings-body .diagnostics .runtime-card { border-inline: 1px solid var(--border); border-radius: 0; }
+.settings-body .diagnostics .runtime-card:first-of-type { border-top: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.settings-body .diagnostics .runtime-card:last-of-type { border-bottom: 1px solid var(--border); border-end-start-radius: var(--radius-lg); border-end-end-radius: var(--radius-lg); }
+.settings-body .attachment-list > .ui-list { margin-top: var(--space-6); }
+.settings-body :is(.plugin-row > div > strong, .runtime-card > summary, .runtime-card dt) { font-weight: 400; }

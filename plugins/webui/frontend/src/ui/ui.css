@@ -92,8 +92,7 @@
 .ui-list-primary:focus-visible{outline:none}
 .ui-list-primary.ui-button{min-height:0;line-height:var(--leading-sm);padding:0;border:0;background:transparent;justify-content:flex-start;text-align:left;color:inherit;height:auto}
 
-/* FormSection and FormRow (artboard 3): label and help left, control right; stacked below 640 px. */
-.ui-form-section + .ui-form-section { margin-top: var(--section-gap); }
+/* Settings control widths. */
 .ui-form-control .ui-select{width:10rem;max-width:100%}.ui-form-control .ui-input{width:100%;max-width:26.25rem}
 
 /* Fields */

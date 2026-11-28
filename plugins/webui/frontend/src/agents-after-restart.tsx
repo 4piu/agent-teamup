@@ -1,7 +1,7 @@
 import {useEffect, useState} from "react";
 import {HTTPError, type RoomTransport} from "./transport";
 import type {ConfigDocument} from "./types";
-import {Alert, FormRow, FormSection, Select} from "./ui";
+import {Alert, FormRow, Select} from "./ui";
 import {failureText} from "./failure";
 
 export type AgentsAfterRestartState =
@@ -75,7 +75,7 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
   useEffect(() => store.subscribe(setState), [store]);
   useEffect(() => { void store.load(); }, [store]);
   const known = state.kind === "value" && restartChoices.some((choice) => choice.value === state.value);
-  return <FormSection title="Managed agents"><FormRow label="After the server restarts" htmlFor="agents-after-restart">
+  return <FormRow label="Managed agents after the server restarts" htmlFor="agents-after-restart">
     {state.kind === "loading" && <p role="status">Loading…</p>}
     {state.kind === "error" && <Alert tone="error" title="Couldn't load restart behavior" detail={state.message} action={{label: "Retry", onClick: () => void store.load()}} />}
     {state.kind === "value" && <>
@@ -85,5 +85,5 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
       </Select>
       {state.notice && <p className={state.notice.tone === "error" ? "validation-error" : "field-note"} role={state.notice.tone === "error" ? "alert" : "status"}>{state.notice.text}</p>}
     </>}
-  </FormRow></FormSection>;
+  </FormRow>;
 }

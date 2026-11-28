@@ -31,7 +31,7 @@ describe("R-8 canonical read-only project name", () => {
     expect("save" in store).toBe(false);
     const html = renderToStaticMarkup(<ProjectNameSettings store={store} />);
     expect(html).toContain("Apollo");
-    expect(html).toContain("Change it with: teamup config set display_name &lt;name&gt;");
+    expect(html).not.toContain("Change it with:");
     expect(html).not.toContain("<input");
     expect(html).not.toContain(">Save<");
   });
@@ -74,7 +74,7 @@ describe("R-8 canonical read-only project name", () => {
       await act(async () => retry.click());
       expect(host.querySelector(".project-name-value")?.textContent).toBe("Recovered name");
       expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(host.textContent).toContain("Change it with: teamup config set display_name <name>");
+      expect(host.textContent).not.toContain("Change it with:");
     } finally {
       await act(async () => root.unmount()); host.remove();
       if (old === undefined) delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;

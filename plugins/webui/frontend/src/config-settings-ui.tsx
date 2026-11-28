@@ -1,7 +1,7 @@
 import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
 import type {ConfigDocument, ConfigEntry} from "./config-settings";
 import {changedElsewhere, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
-import {Alert, Button, FormRow, FormSection, Input, Select, Switch} from "./ui";
+import {Alert, Button, FormDisclosure, FormRow, FormSection, Input, Select, Switch} from "./ui";
 
 import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
 
@@ -23,19 +23,48 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   </div>;
 }
 
-export function ConfigSettings({store, roomInstructions, focusKey, focusRequest = 0}: {store: ConfigSettingsStore; roomInstructions?: ReactNode; focusKey?: string; focusRequest?: number}) {
-  const view = useSyncExternalStore(store.subscribe,store.current,store.current);
-  useEffect(()=>{void store.load();},[store]);
+export function ConfigSettings({store, roomInstructions, restartControl, focusKey, focusRequest = 0}: {
+  store: ConfigSettingsStore; roomInstructions?: ReactNode; restartControl?: ReactNode; focusKey?: string; focusRequest?: number;
+}) {
+  const view = useSyncExternalStore(store.subscribe, store.current, store.current);
+  useEffect(() => { void store.load(); }, [store]);
   const document = view.document;
   const root = useRef<HTMLDivElement>(null);
-  useEffect(()=>{if (focusKey && document) root.current?.querySelector<HTMLElement>(`[data-config-key="${CSS.escape(focusKey)}"] input`)?.focus();},[focusKey,focusRequest,!!document]);
+  const advancedID = useId();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const focused = useRef<{key: string; request: number}>(undefined);
+  useEffect(() => {
+    if (!focusKey) { focused.current = undefined; return; }
+    if (!document || (focused.current?.key === focusKey && focused.current.request === focusRequest)) return;
+    if (document.entries.some(entry => entry.key === focusKey && entry.group === "advanced") && !advancedOpen) {
+      setAdvancedOpen(true);
+      return;
+    }
+    const row = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-config-key]") ?? [])
+      .find(entry => entry.dataset.configKey === focusKey);
+    const control = row?.querySelector<HTMLElement>("input, .config-value");
+    if (control) {
+      focused.current = {key: focusKey, request: focusRequest};
+      control.focus();
+    }
+  }, [focusKey, focusRequest, document, advancedOpen]);
+  const rows = (group: ConfigEntry["group"]) => document?.entries.filter(entry => entry.group === group)
+    .map(entry => <ConfigEntryField key={entry.key} entry={entry} document={document} store={store} />);
+  const advanced = rows("advanced");
   return <div className="config-settings" ref={root}>
-    {view.error && <Alert tone="error" title={view.error} action={{label:"Retry",onClick:()=>void store.load()}}/>}
-    {[...(document?.problems??[]),...view.problems].map((line,index)=><p className="validation-error" role="alert" key={index}>{line}</p>)}
+    {view.error && <Alert tone="error" title={view.error} action={{label: "Retry", onClick: () => void store.load()}} />}
+    {[...(document?.problems ?? []), ...view.problems].map((line, index) => <p className="validation-error" role="alert" key={index}>{line}</p>)}
     {!document && !view.error && <p role="status">Loading…</p>}
+    {(document || restartControl) && <FormSection>{rows("room")}{restartControl}{document && roomInstructions}</FormSection>}
     {document && <>
-      {([['room','Room'],['messages','Messages'],['delivery','Delivery'],['attachments','Attachments'],['usage','Usage'],['logs_and_backups','Logs and backups'],['advanced','Advanced']] as const).map(([group,title])=><FormSection key={group} title={title}>{document.entries.filter(entry=>entry.group===group).map(entry=><ConfigEntryField key={entry.key} entry={entry} document={document} store={store}/>)}</FormSection>)}
-      {roomInstructions && <div className="config-room-instructions">{roomInstructions}</div>}
+      <FormSection title="Messages and delivery">{rows("messages")}{rows("delivery")}</FormSection>
+      <FormSection title="Attachments and usage">{rows("attachments")}{rows("usage")}</FormSection>
+      <FormSection title="Logs and backups">{rows("logs_and_backups")}</FormSection>
+      <FormSection>
+        <FormDisclosure label="Advanced" expanded={advancedOpen} controls={advancedID} onToggle={() => setAdvancedOpen(open => !open)}
+          help={`${advanced?.length ?? 0} settings for connections, the change log and plugins. Change them only when asked to.`} />
+        <div id={advancedID} className="ui-form-subrows" hidden={!advancedOpen}>{advanced}</div>
+      </FormSection>
     </>}
   </div>;
 }
@@ -98,8 +127,8 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});resetDraft(confirmed);setFailure(undefined);setSaved(false);}
   };
   const choices = unitChoices(entry.unit);
-  return <div className="config-entry" data-config-key={entry.key}><FormRow label={entry.label} htmlFor={id} help={<>{entry.meaning}<code className="config-key-hint">{entry.key}</code></>}>
-    {entry.unit === "format" ? <p className="config-value">{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
+  return <FormRow className="config-entry" data-config-key={entry.key} label={entry.label} htmlFor={entry.unit === "format" ? undefined : id} help={<>{entry.meaning}<code className="config-key-hint">{entry.key}</code></>}>
+    {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
         ? <Switch id={id} aria-label={entry.label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
         : <Input className="ui-input" id={id} aria-label={entry.label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
@@ -116,5 +145,5 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}
       {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?"Reload":"Retry"}</Button>}
     </div>}
-  </FormRow></div>;
+  </FormRow>;
 }

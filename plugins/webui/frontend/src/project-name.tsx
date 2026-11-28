@@ -27,14 +27,13 @@ export function ProjectNameSettings({store, onChange}: {store: ProjectStore; onC
     try { await store.load(); } finally { setRetrying(false); }
   };
   const projectName = store.current().displayName;
-  return <FormSection title="Project"><FormRow label="Project name">
+  return <FormSection><FormRow label="Project name">
     {store.loadError() ? <div role="alert">
       <p className="validation-error">{store.loadError()}</p>
       <Button type="button" variant="outline" disabled={retrying} aria-busy={retrying || undefined} onClick={() => void retry()}>Retry</Button>
-    </div> : <>
+    </div> : <div className="project-name-setting">
       <p className="project-name-value" data-unset={projectName === null || undefined}>{projectName ?? "None"}</p>
       {onChange && <Button type="button" variant="outline" className="project-name-change" size="sm" onClick={onChange}>Change</Button>}
-      <p className="field-note">Change it with: teamup config set display_name {"<name>"}</p>
-    </>}
+    </div>}
   </FormRow></FormSection>;
 }

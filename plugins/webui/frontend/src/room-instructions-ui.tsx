@@ -18,12 +18,12 @@ export function RoomInstructionsSettings({store, snapshot, grouped = true}: {sto
   const {value, error} = view;
   const [hiddenError, setHiddenError] = useState<typeof view>();
   useEffect(() => { void store.load(); }, [store]);
-  const content = <FormRow label="Room instructions"><div className="room-policy">
+  const content = <FormRow label="Room instructions" help="Every member reads these when it joins." wide><div className="room-policy">
     {value && <div className="room-policy-heading"><Attribution value={value} snapshot={snapshot} /></div>}
     {value && (snapshot?.caller.role === "operator" ? <InstructionsEditor store={store} current={value} snapshot={snapshot} /> : <PolicyText value={value} />)}
     {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><Button variant="outline" type="button" onClick={() => void store.load()}>Try again</Button><IconButton icon="close" label="Dismiss instruction refresh error" onClick={() => setHiddenError(view)} /></div>}
   </div></FormRow>;
-  return grouped ? <FormSection title="Room">{content}</FormSection> : content;
+  return grouped ? <FormSection>{content}</FormSection> : content;
 }
 /**
  * The room instructions in a text box, edited in place. Save and Cancel appear

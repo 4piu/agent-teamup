@@ -1,10 +1,9 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from "react";
-import {IconButton} from "./icons";
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {createBrowserTransport} from "./transport";
 import {BrowserAccess} from "./browser-session";
 import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./trusted-clients";
 import {PairingCountdown} from "./pairing-countdown";
-import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Select, Time} from "./ui";
+import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Menu, Select, Time} from "./ui";
 import {formatTime, type TimeOptions} from "./time-format";
 import {failureText} from "./failure";
 
@@ -50,13 +49,6 @@ export async function copyPairingCode(code: string, clipboard: Pick<Clipboard, "
   } catch { return codeCopyFailed; }
 }
 
-/**
- * The pairing code: its label on one line, the code below it with the copy
- * button beside it, then a countdown bar. The countdown runs from when the code
- * view arrived on a monotonic clock; at zero it asks for the code once. The
- * absolute time stays as the title. The bar is a progressbar, not a live
- * region, so it is not announced every second.
- */
 export type PairingCodeView = {code: string | null; expires_at: string; reset_at: string; window_ms: number; remaining_ms: number; locked: boolean};
 const monotonicNow = () => performance.now();
 export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onExpired}: {code: PairingCodeView | undefined; receivedAt?: number; now?: () => number; onExpired?: () => void}) {
@@ -71,23 +63,24 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
     }, 1000);
     return () => window.clearInterval(timer);
   }, [countdown, onExpired]);
-  const copyable = Boolean(code && !code.locked && code.code);
-  const shown = code?.locked ? "Locked" : code ? code.code ?? "Unavailable" : "…";
-  const text = countdown?.text();
-  const absolute = code ? `${code.locked ? "Reopens" : "Expires"} ${formatTime(code.locked ? code.reset_at : code.expires_at)}` : undefined;
-  return <div className="pairing-code-block">
-    <div className="pairing-code-row">
-      <output className="pairing-code" aria-label="Current pairing code">{shown}</output>
-      {copyable && <IconButton icon="copy" label="Copy pairing code" onClick={() => { setStatus(undefined); void copyPairingCode(code!.code!).then(setStatus); }} />}
-    </div>
-    <span className="pairing-copy-status" role="status">{status}</span>
-    {code && countdown && <div className="pairing-code-countdown" title={absolute}>
-      <div className="pairing-code-bar" role="progressbar" aria-label="Pairing code time left" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(countdown.fraction() * 100)} aria-valuetext={text}>
-        <div className="pairing-code-bar-fill" style={{width: `${(countdown.fraction() * 100).toFixed(1)}%`}} />
-      </div>
-      <span className="pairing-code-expiry">{text}</span>
+  const liveCode = code && !code.locked && countdown && countdown.remaining() > 0 ? code.code : null;
+  const stateText = code?.locked ? "Locked" : code ? "Unavailable" : "…";
+  const hint = <>Enter the code in the browser you want to trust.{!liveCode && <span className="pairing-code-state">
+    {stateText}{countdown && ` · ${countdown.text()}`}
+  </span>}</>;
+  const seconds = Math.ceil((countdown?.remaining() ?? 0) / 1000);
+  const timeLeft = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} left`;
+  return <FormRow label="Pair a browser" help={hint}>
+    {liveCode && <div className="pairing-code-row">
+      <output className="pairing-code" aria-label="Current pairing code">{liveCode}</output>
+      <Button variant="outline" onClick={() => {
+        setStatus(undefined);
+        void copyPairingCode(liveCode).then(setStatus);
+      }}>Copy</Button>
+      <span className="pairing-code-expiry" title={`Expires ${formatTime(code!.expires_at)}`}>{timeLeft}</span>
     </div>}
-  </div>;
+    <span className="pairing-copy-status" role="status">{status}</span>
+  </FormRow>;
 }
 
 /** Settings → Access: who can open the room (AT-40). */
@@ -115,37 +108,49 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
   };
   const {options, selected} = expiryOptions(store.value?.default_expire_after_days);
   const codeExpired = useCallback(() => void store.loadCode(), [store]);
-  return <section className="trusted-settings" aria-label="Trusted browsers">
+  return <div className="trusted-settings" role="region" aria-label="Trusted browsers">
     <FormSection>
-    <FormRow label="Pairing code" help="Enter it in the browser to trust.">
       <PairingCodeBlock code={store.code} receivedAt={store.codeReceivedAt} onExpired={codeExpired} />
-    </FormRow>
-    {Object.values(store.errors).map(error => <ErrorNotice key={error.origin} error={error} dismiss={() => store.dismissError(error)} retry={() => {if (error.origin === "list") void store.load();else void store.loadCode();}} />)}
-    <FormRow label="Trusted browsers">
-      {store.value && store.value.clients.length === 0 && <p>No trusted browsers.</p>}
-      <ul className="trusted-browser-list">{store.value?.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === store.value!.current_client_id} store={store} />)}</ul>
-    </FormRow>
-    <FormRow label="Default expiry">
-      <Select aria-label="Default expiry for new browsers" disabled={!store.value || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
-        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>
-    </FormRow>
-    <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
+      <FormRow label="Default expiry for new browsers" htmlFor="browser-default-expiry">
+        <Select id="browser-default-expiry" disabled={!store.value || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
+          {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </Select>
+      </FormRow>
     </FormSection>
-  </section>;
+    {Object.values(store.errors).map(error => <ErrorNotice key={error.origin} error={error} dismiss={() => store.dismissError(error)} retry={() => {
+      if (error.origin === "list") void store.load();
+      else void store.loadCode();
+    }} />)}
+    <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
+    <FormSection title="Trusted browsers">
+      {store.value?.clients.length === 0 && <p className="ui-form-row">No trusted browsers.</p>}
+      {store.value && store.value.clients.length > 0 && <ul className="trusted-browser-list">
+        {store.value.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === store.value!.current_client_id} store={store} />)}
+      </ul>}
+    </FormSection>
+  </div>;
 }
 
-/**
- * One trusted browser. Its name is always in a text box; Save and Cancel appear
- * once the box differs from the saved name. Revoke asks first.
- */
 export function ClientRow({client, current, store}: {client: TrustedClient; current: boolean; store: TrustedClientsStore}) {
+  const nameID = useId();
   const [mode, setMode] = useState<"view" | "revoke">("view");
+  const [editing, setEditing] = useState(false);
   const [name, setName] = useState(client.name);
   const [error, setError] = useState<Notice | null>(null);
   const [pending, setPending] = useState(false);
-  const [expiryPending, setExpiryPending] = useState<string>();
+  const [savingExpiry, setSavingExpiry] = useState(false);
   const busy = useRef(false);
   const saved = useRef(client.name);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const restoreRenameFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (editing) nameInput.current?.focus();
+    else if (restoreRenameFocus.current) {
+      restoreRenameFocus.current = false;
+      renameButton.current?.focus();
+    }
+  }, [editing]);
   const revokeButton = useRef<HTMLButtonElement>(null);
   // A name saved elsewhere replaces the box unless it holds an unsaved edit.
   useEffect(() => {
@@ -153,7 +158,11 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
     saved.current = client.name;
   }, [client.name]);
   const dirty = name !== client.name;
-  const cancelName = () => {setName(client.name);setError(null);};
+  const closeEditor = () => {
+    restoreRenameFocus.current = true;
+    setEditing(false);
+  };
+  const cancelName = () => { setName(client.name); setError(null); closeEditor(); };
   const cancelRevoke = () => {setError(null);setMode("view");};
   const saveName = async () => {
     if (busy.current || !dirty) return;busy.current = true;setPending(true);setError(null);
@@ -161,16 +170,17 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
       const normalized = normalizedBrowserName(name);
       if (normalized !== client.name) await store.rename(client.id, normalized);
       else setName(client.name);
+      closeEditor();
     }
     catch (reason) {setError({message: failureText(reason)});}
     finally {busy.current = false;setPending(false);}
   };
   // Choosing an expiry saves it at once; a failure shows its notice and the stored value stays selected.
   const chooseExpiry = async (value: string) => {
-    if (busy.current || value === "current") return;busy.current = true;setExpiryPending(value);setError(null);
+    if (busy.current || value === "current") return;busy.current = true;setSavingExpiry(true);setError(null);
     const message = await saveExpiry(days => store.setExpiry(client.id, days), value);
     if (message !== undefined) setError({message});
-    busy.current = false;setExpiryPending(undefined);
+    busy.current = false;setSavingExpiry(false);
   };
   const expiry = expiryOptions(client.expire_after_days);
   const revoke = async () => {
@@ -179,17 +189,39 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
     catch (reason) {setError({message: failureText(reason)});}
     finally {busy.current = false;setPending(false);}
   };
-  return <li data-client-id={client.id}><div className="trusted-browser-row">
-    <form className="trusted-browser-name-form" onSubmit={event => {event.preventDefault();void saveName();}}>
-      <Input className="ui-input" aria-label={`Name for ${client.name}`} title={client.name} value={name} disabled={pending} onChange={event => setName(event.target.value)} />
-      {current && <Badge className="trusted-browser-current">This browser</Badge>}
-      {dirty && <><Button variant="outline" type="submit" disabled={pending}>Save</Button><Button variant="outline" type="button" disabled={pending} onClick={cancelName}>Cancel</Button></>}
-    </form>
-    <span className="trusted-browser-times">Added <Time value={client.created_at} /> · used <Time value={client.last_used_at} /> · {expiryText(client)}</span>
-    <label className="trusted-browser-expiry"><span>Expire</span><Select aria-label={`Expire ${client.name}`} disabled={pending || expiryPending !== undefined} value={expiryPending ?? expiry.selected} onChange={event => void chooseExpiry(event.target.value)}>
-      {expiry.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></label>
-    <IconButton buttonRef={revokeButton} icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Revoke ${client.name}`} onClick={() => {setMode("revoke");setError(null);}} />
-  </div>
+  const actionPending = pending || savingExpiry;
+  return <li data-client-id={client.id}>
+    <div className="trusted-browser-row" onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || !editing || pending) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelName();
+    }}>
+      <div className="trusted-browser-details">
+        <div className="trusted-browser-name-line">
+          {editing ? <form id={`rename-${client.id}`} className="trusted-browser-name-form"
+            onSubmit={event => { event.preventDefault(); void saveName(); }}>
+            <Input ref={nameInput} className="ui-input" aria-label={`Name for ${client.name}`} value={name} readOnly={pending}
+              onChange={event => setName(event.target.value)} />
+          </form> : <span id={nameID} className="trusted-browser-name" title={client.name}>{client.name}</span>}
+          {current && <Badge className="trusted-browser-current">This browser</Badge>}
+        </div>
+        <span className="trusted-browser-times">Added <Time value={client.created_at} /> · {expiryText(client)}</span>
+      </div>
+      <div className="trusted-browser-actions">
+        {editing ? <>
+          <Button variant="outline" type="submit" form={`rename-${client.id}`} disabled={!dirty || actionPending}>Save</Button>
+          <Button variant="outline" disabled={actionPending} onClick={cancelName}>Cancel</Button>
+        </> : <Button ref={renameButton} variant="outline" aria-describedby={nameID} disabled={actionPending} onClick={() => {
+          setName(client.name); setError(null); setEditing(true);
+        }}>Rename</Button>}
+        <Menu trigger={<Button variant="outline" aria-describedby={editing ? undefined : nameID} disabled={actionPending}>Expiry</Button>}
+          items={expiry.options.map(option => ({id: option.value, label: option.label}))}
+          onSelect={value => void chooseExpiry(value)} />
+        <Button ref={revokeButton} variant="outline" className="text-error-ink hover:text-error-ink" aria-describedby={editing ? undefined : nameID} disabled={actionPending}
+          onClick={() => {setMode("revoke");setError(null);}}>Revoke</Button>
+      </div>
+    </div>
     {mode === "revoke" && <Dialog open actions="footer" title={`Revoke ${client.name}?`} context={current ? "This browser" : client.name}
       confirmLabel="Revoke" confirmVariant="destructive" onClose={cancelRevoke} onConfirm={() => void revoke()} returnTo={revokeButton}>
       <p>{current ? "This browser will lose access and must be paired again." : `${client.name} will immediately lose access to this room.`}</p>

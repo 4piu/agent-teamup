@@ -638,11 +638,10 @@ button:not(.ui-button) { font: inherit; }
 /* One bounded column at each level: a grid's automatic track is as wide as its widest
    unbreakable item (a long author name, a long conflict), which would push the panel wide. */
 .webui-settings { display: grid; grid-template-columns: minmax(0, 1fr); }
-.webui-settings fieldset { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
-.webui-settings legend { font-weight: 650; padding: 0; margin-bottom: var(--space-1_5); }
 .appearance-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5) var(--space-3_5); }
 .appearance-label { flex-basis: 100%; font-weight: 600; font-size: var(--text-sm); color: var(--muted-foreground); }
 .accent-swatches { display: flex; flex-wrap: wrap; gap: var(--space-1_5) var(--space-3_5); }
+@media (min-width: 640px) { .webui-settings .accent-swatches { justify-content: flex-end; } }
 .accent-swatch { position: relative; display: inline-flex; align-items: center; gap: var(--space-1_5); min-height: max(1.75rem, var(--hit-height)); cursor: pointer; }
 .accent-swatch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
 .accent-swatch .swatch { width: 1rem; height: 1rem; border-radius: 50%; background: var(--swatch); }
@@ -825,16 +824,20 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .auth-overlay > div {max-width:28rem;display:flex;flex-wrap:wrap;gap: var(--space-3);align-items:center;}
 .auth-overlay p {width:100%;}
 .trusted-settings {min-width:0;}
-.pairing-code-row,.trusted-browser-row,.trusted-browser-row form,.inactivity-row,.inactivity-row label,.trusted-revoke-confirm {display:flex;align-items:center;gap: var(--space-1_5);min-width:0;}
-.pairing-code-row {flex-wrap:wrap;}
-.pairing-code-block {display:grid;gap: var(--space-0_5);margin-bottom: var(--space-1);}
-.pairing-code-countdown {display:grid;gap: var(--space-0_5);}
-.pairing-code-bar {height:.375rem;border-radius: var(--radius-md);background:var(--muted);overflow:hidden;}
-.pairing-code-bar-fill {height:100%;background:var(--primary);border-radius:inherit;}
-.pairing-code {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size: var(--text-2xl);letter-spacing:.14em;font-weight:650;white-space:nowrap;user-select:all;-webkit-user-select:all;color:var(--foreground);}
-.pairing-copy-status { font-size: var(--text-sm); color: var(--muted-foreground); }
-.pairing-code-expiry {font-size: var(--text-xs);color:var(--muted-foreground);}
-.trusted-browser-row .icon-button {flex:none;}
+.inactivity-row,.inactivity-row label,.trusted-revoke-confirm {display:flex;align-items:center;gap: var(--space-1_5);min-width:0;}
+.pairing-code-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.pairing-code {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-base);
+  white-space: nowrap;
+  user-select: all;
+}
+.pairing-copy-status, .pairing-code-expiry { font-size: var(--text-sm); color: var(--muted-foreground); }
+.pairing-copy-status:empty { display: none; }
+.pairing-code-state { display: block; }
 .trusted-revoke-confirm {flex-wrap:wrap;}
 .trusted-revoke-confirm span {min-width:0;overflow-wrap:anywhere;}
 .trusted-settings p[role=alert] {font-size: var(--text-sm);color:var(--destructive);margin: var(--space-1) 0;overflow-wrap:anywhere;}
@@ -845,8 +848,6 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 
 .pairing-form button[type=submit] {background:var(--primary);color:var(--primary-foreground);border-color:var(--primary);min-height:2.3rem;font-weight:600;}
 .pairing-form button:disabled,.trusted-settings button:disabled {opacity:.6;}
-
-.trusted-browser-name-form input {text-overflow: ellipsis;}
 
 /* Decision: recipient-local top layer and bounded choice scrolling. Serves:
    compact searchable addressing without moving the composer. Evidence: native
@@ -900,23 +901,25 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
   .list-page-header { display: grid; }
 }
 
-/* Access tab (artboard 3): the browsers are one bordered list in the right-hand column; each row is the name, then its
-   one-line facts, with Expire and the revoke icon at the right. */
-.trusted-browser-list {list-style:none;margin:0;padding:0;border:1px solid var(--border);border-radius:var(--radius-md);}
-.trusted-browser-list > li {padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border);}
-.trusted-browser-list > li:last-child {border-bottom:0;}
-.trusted-browser-row {display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"name expiry ." "times times .";align-items:end;gap:var(--space-1) var(--space-3);}
-.trusted-browser-row .trusted-browser-name-form {grid-area:name;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:var(--space-1);}
-.trusted-browser-name-form input, .trusted-browser-current {grid-column:1 / -1;min-width:0;}
-.trusted-browser-current {grid-row:1;justify-self:start;flex-shrink:0;}
-.trusted-browser-name-form .ui-button {justify-self:start;}
-.trusted-browser-times {grid-area:times;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--text-xs);color:var(--muted-foreground);}
-.trusted-browser-expiry {grid-area:expiry;display:grid;gap:var(--space-1);font-size:var(--text-sm);color:var(--muted-foreground);}
-.trusted-browser-expiry select {min-width:0;max-width:100%;}
-.trusted-browser-row > .icon-button {grid-area: 1 / 3; width: max(var(--control-height), var(--hit-height)); height: max(var(--control-height), var(--hit-height));}
-@media (max-width:40rem) {
-  .trusted-browser-row {grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"name name" "times times" "expiry .";}
-  .trusted-browser-row > .icon-button {grid-area: 3 / 2;}
+/* Access rows share the group border; their actions wrap under the browser details on phones. */
+.trusted-browser-list { list-style: none; margin: 0; padding: 0; }
+.trusted-browser-list > li { min-height: 52px; padding: var(--space-3) var(--space-4); box-sizing: border-box; }
+.trusted-browser-list > li + li { border-top: 1px solid var(--border); }
+.trusted-browser-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.trusted-browser-details { min-width: 0; }
+.trusted-browser-name-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.trusted-browser-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
+.trusted-browser-name-form { flex: 1; min-width: 0; }
+.trusted-browser-current { flex-shrink: 0; }
+.trusted-browser-times { display: block; font-size: var(--text-sm); color: var(--muted-foreground); }
+.trusted-browser-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+@media (max-width: 639px) {
+  .trusted-browser-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Phone targets (artboards 5 and 6, contract A5): the header Channels and Members buttons and every sheet's Close are 44 px. */

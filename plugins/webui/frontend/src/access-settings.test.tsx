@@ -8,6 +8,8 @@ import {describe, expect, it, vi} from "vitest";
 import {OwnWording} from "./failure";
 import {codeCopied, codeCopyFailed, copyPairingCode, expiryOptions, expiryPresets, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
 import * as trustedModule from "./trusted-clients-settings";
+import {WebUISettings} from "./settings-webui";
+import type {BrowserAccess} from "./browser-session";
 import {SettingsPanel, settingsTabs} from "./runtime-ui";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {ProjectNameSettings} from "./project-name";
@@ -65,41 +67,27 @@ describe("the expiry shown for a browser", () => {
 
 describe("the pairing code", () => {
   const code = {code: "ABCD-1234", expires_at: "2026-10-17T12:00:00Z", reset_at: "2026-10-17T12:05:00Z", window_ms: 600_000, remaining_ms: 252_000, locked: false};
-  it("shows the code with its copy button first, in a monospace selectable style, with a live region for the copy result; the label is the row's, not the block's", () => {
+  it("ST-7 shows the code, Copy and time left in the pairing row", () => {
     const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
+    expect(markup).toContain(">Pair a browser<");
+    expect(markup).toContain("Enter the code in the browser you want to trust.");
     expect(markup).toMatch(/<output class="pairing-code" aria-label="Current pairing code">ABCD-1234<\/output>/);
-    // "Pairing code" is the settings row's one label (artboard 3); the block repeats it nowhere.
-    expect(markup).not.toContain("pairing-code-label");
-    expect(markup).not.toContain("Pairing code</");
-    expect(markup).toMatch(/^<div class="pairing-code-block"><div class="pairing-code-row"><output/);
-    expect(markup).toContain('aria-label="Copy pairing code"');
-    expect(markup.indexOf("Copy pairing code")).toBeGreaterThan(markup.indexOf('class="pairing-code"'));
+    expect(markup).toMatch(/<button[^>]*>Copy<\/button>/);
+    expect(markup).toMatch(/<span class="pairing-code-expiry"[^>]*>4:12 left<\/span>/);
     expect(markup).toContain('class="pairing-copy-status" role="status"');
-  });
-  it("shows a progress bar under the code with the time left, not announced every second", () => {
-    const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
-    expect(markup).toContain('role="progressbar"');
-    expect(markup).toContain('aria-valuetext="Expires in 4:12"');
-    expect(markup).toContain('aria-valuenow="42"');
-    expect(markup).toContain('style="width:42.0%"');
-    expect(markup).toMatch(/<span class="pairing-code-expiry">Expires in 4:12<\/span>/);
-    expect(markup).toContain("title=\"Expires ");
-    expect(markup.indexOf("pairing-code-bar")).toBeGreaterThan(markup.indexOf("Copy pairing code"));
-    // The countdown text is not in a live region.
     expect(markup.match(/role="status"/g)).toHaveLength(1);
     expect(markup).not.toContain("aria-live");
+    expect(renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={1000} now={() => 61_000} />)).toContain("3:12 left");
   });
-  it("counts down on the clock it is given, and says Reopens when locked", () => {
-    expect(renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={1000} now={() => 61_000} />)).toContain('aria-valuetext="Expires in 3:12"');
-    const markup = renderToStaticMarkup(<PairingCodeBlock code={{...code, locked: true, code: null, remaining_ms: 185_000}} receivedAt={0} now={() => 0} />);
-    expect(markup).toContain('aria-valuetext="Reopens in 3:05"');
-    expect(markup).toContain(">Locked<");
-  });
-  it("offers no copy for a locked or unavailable code", () => {
-    expect(renderToStaticMarkup(<PairingCodeBlock code={{...code, locked: true, code: null}} />)).not.toContain("Copy pairing code");
-    expect(renderToStaticMarkup(<PairingCodeBlock code={{...code, code: null}} />)).not.toContain("Copy pairing code");
-    expect(renderToStaticMarkup(<PairingCodeBlock code={undefined} />)).not.toContain("Copy pairing code");
-    expect(renderToStaticMarkup(<PairingCodeBlock code={undefined} />)).not.toContain("progressbar");
+  it("keeps locked and expired states in the hint and removes Copy", () => {
+    const locked = renderToStaticMarkup(<PairingCodeBlock code={{...code, locked: true, code: null, remaining_ms: 185_000}} now={() => 0} />);
+    expect(locked).toContain("Locked · Reopens in 3:05");
+    const expired = renderToStaticMarkup(<PairingCodeBlock code={code} now={() => 252_000} />);
+    expect(expired).toContain("Unavailable · Expires in 0:00");
+    expect(expired).not.toContain("ABCD-1234");
+    for (const markup of [locked, expired, renderToStaticMarkup(<PairingCodeBlock code={undefined} />)]) {
+      expect(markup).not.toMatch(/>Copy<\/button>/);
+    }
   });
   it("announces a successful copy, and says the copy failed instead of failing silently", async () => {
     const writeText = vi.fn(async () => {});
@@ -135,12 +123,50 @@ const instructions = (patch: Partial<RoomInstructions> = {}): RoomInstructions =
 const snapshot = (role: "operator" | "agent" = "operator") => ({caller: {role, member_id: "mem_a"}, members: [{id: "mem_a", display_name: "Ada"}]} as unknown as RoomSnapshot);
 const instructionStore = (value: RoomInstructions) => { const current = {value}; return {subscribe: () => () => undefined, current: () => current, load: async () => {}} as unknown as RoomInstructionsStore; };
 
+function settingsGroups(markup: string) {
+  const host = document.createElement("div");
+  host.innerHTML = markup;
+  return [...host.querySelectorAll(".ui-form-section")].map(section => [
+    section.querySelector("legend")?.textContent ?? null,
+    [...section.querySelectorAll(".ui-form-group > .ui-form-row .ui-form-label-text")].map(label => label.textContent),
+  ]);
+}
+
+it("U-1 groups General rows in layout order", () => {
+  const noop = () => undefined;
+  const setting = {enabled: true, set: noop};
+  const markup = renderToStaticMarkup(<WebUISettings
+    theme={{theme: "system", set: noop}} accent={{accent: "blue", set: noop}}
+    recipients={{choice: "everyone", set: noop}} receipts={{show: true, set: noop, hideOwn: false, setHideOwn: noop}}
+    sendKey={{choice: "enter", set: noop}} historyScroll={setting} markReadOnScroll={setting}
+    projectAction={<ProjectNameSettings store={{current: () => ({displayName: "Apollo"}), loadError: noop} as unknown as ProjectStore} />}
+    notifications={{enabled: true, support: "available", requestFailed: false, toggle: noop, sound: true, toggleSound: noop, soundBlocked: false}} />);
+  expect(settingsGroups(markup)).toEqual([
+    [null, ["Project name"]],
+    ["Appearance", ["Theme", "Accent colour"]],
+    ["Notifications", ["Alerts for messages to me", "Desktop notifications", "Message sound"]],
+    ["Messages", ["New messages are addressed to", "Message display", "Send messages with"]],
+  ]);
+  const host = document.createElement("div");
+  host.innerHTML = markup;
+  const notification = host.querySelector<HTMLInputElement>("#settings-desktop-notifications")!;
+  expect([...notification.labels!].some(label => label.textContent === "Desktop notifications")).toBe(true);
+});
+
+it("U-1 groups Access pairing and default expiry separately from trusted browsers", () => {
+  const markup = renderToStaticMarkup(<trustedModule.TrustedClientSettings access={{path: "/example/"} as BrowserAccess} />);
+  expect(settingsGroups(markup)).toEqual([
+    [null, ["Pair a browser", "Default expiry for new browsers"]],
+    ["Trusted browsers", []],
+  ]);
+});
+
 describe("room instructions in Settings", () => {
   it.each(["operator","agent"] as const)("General retains instructions only for a non-operator (role=%s)", async role => {
     const roomSnapshot=snapshot(role);
     const view={snapshot:roomSnapshot};const controller={current:()=>view,subscribe:()=>()=>undefined} as unknown as RoomController;
     const markup=await renderedMarkup(<SettingsPanel controller={controller} close={()=>undefined} webui={<p>Personal settings</p>} attachments={null}
-      generalInstructions={<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={roomSnapshot} grouped={false}/>} />);
+      generalInstructions={<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={roomSnapshot}/>} />);
     expect(markup.includes("Work together clearly.")).toBe(role!=="operator");
     expect(markup).not.toContain("<textarea");expect(markup).not.toContain(">Save<");
     expect(markup.includes(">Room</button>")).toBe(role==="operator");
@@ -170,10 +196,11 @@ describe("room instructions in Settings", () => {
 
 describe("the project name in Settings", () => {
   const store = (alias: string | null) => ({current: () => ({displayName: alias}), subscribe: () => () => undefined, loadError: () => undefined} as unknown as ProjectStore);
-  it("R-8 presents the running name and exact change command without an editor", () => {
-    const markup = renderToStaticMarkup(<ProjectNameSettings store={store("Apollo")} />);
+  it("ST-4 presents the running name and Change with no CLI hint", () => {
+    const markup = renderToStaticMarkup(<ProjectNameSettings store={store("Apollo")} onChange={() => undefined} />);
     expect(markup).toContain("Apollo");
-    expect(markup).toContain("Change it with: teamup config set display_name &lt;name&gt;");
+    expect(markup).toContain(">Change<");
+    expect(markup).not.toContain("Change it with:");
     expect(markup).not.toContain("<input");
     expect(markup).not.toContain(">Save<");
     expect(markup).not.toContain("Rename project");

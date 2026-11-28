@@ -31,12 +31,17 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
           <span className="swatch" aria-hidden="true" />{preset.label}</label>)}</div>
       </div></FormRow>
     </FormSection>
-    {notifications && <FormSection title="Notifications"><FormRow label="Alerts for messages to me">
-      <Checkbox checked={notifications.enabled} disabled={notifications.support !== "available"} onChange={notifications.toggle} label="Desktop notifications" />
-      {notificationHint(notifications) && <p className="settings-note" role="status">{notificationHint(notifications)}</p>}
-      <Checkbox checked={notifications.sound} onChange={notifications.toggleSound} label="Message sound" />
-      {notifications.sound && notifications.soundBlocked && <p className="settings-note" role="status">This browser didn't allow sound.</p>}
-    </FormRow></FormSection>}
+    {notifications && <FormSection title="Notifications">
+      <FormRow label="Alerts for messages to me" />
+      <FormRow label="Desktop notifications" htmlFor="settings-desktop-notifications">
+        <Checkbox id="settings-desktop-notifications" checked={notifications.enabled} disabled={notifications.support !== "available"} onChange={notifications.toggle} label={null} />
+        {notificationHint(notifications) && <p className="settings-note" role="status">{notificationHint(notifications)}</p>}
+      </FormRow>
+      <FormRow label="Message sound" htmlFor="settings-message-sound">
+        <Checkbox id="settings-message-sound" checked={notifications.sound} onChange={notifications.toggleSound} label={null} />
+        {notifications.sound && notifications.soundBlocked && <p className="settings-note" role="status">This browser didn't allow sound.</p>}
+      </FormRow>
+    </FormSection>}
     <FormSection title="Messages"><FormRow radios label="New messages are addressed to">
       <Radio name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} label="Everyone in the channel" />
       <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label="The people I last wrote to in that channel" />
