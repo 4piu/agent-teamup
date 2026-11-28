@@ -192,7 +192,7 @@ func TestAT334A1MissingModel(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(nativeConfig), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(nativeConfig, []byte(`{"disabled_providers":["opencode"]}`), 0600); err != nil {
+	if err := os.WriteFile(nativeConfig, []byte(`{"policies":[{"action":"provider.use","resource":"*","effect":"deny"}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	h.f.up()

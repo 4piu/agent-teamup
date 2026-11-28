@@ -1,9 +1,9 @@
 #!/usr/bin/python3
 """AT-334 model-free real OpenCode relay, isolated in a network namespace.
 
-No native response is replaced. Only credential presence is recorded; values
-and authorization headers are never recorded. The signed arm uses the owner's
-normal native home. The no-credential arm uses its own disposable home.
+No native response is replaced. Credential presence is recorded without values
+or authorization headers. Every launch uses the fixture's private native home.
+Prompt requests are rejected before reaching the native app.
 """
 import base64
 import gzip
@@ -116,7 +116,8 @@ def serve(inner):
                                     cc.request('GET', '/api/credential', headers={'Authorization': auth})
                                     cr = cc.getresponse()
                                     credentials = json.loads(cr.read()).get('data', [])
-                                    note('catalog', status=r.status, opencode_go_models=sum(
+                                    note('catalog', status=r.status, enabled_models=sum(m.get('enabled', False) for m in models),
+                                         enabled_providers=sorted(set(m.get('providerID') for m in models if m.get('enabled', False))), opencode_go_models=sum(
                                         m.get('providerID') == 'opencode-go' and m.get('enabled', False) for m in models),
                                          credential_status=cr.status,
                                          active_credentials=sum(x.get('active') is True for x in credentials))
