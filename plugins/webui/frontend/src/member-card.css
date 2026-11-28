@@ -13,15 +13,14 @@
 .member-card.ui-popover { box-sizing: border-box; width: 22rem; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: var(--space-3); font-size: var(--text-sm); }
 .member-card-content { display: grid; gap: var(--space-2_5); min-width: 0; }
 .member-sheet-header { padding: 0 var(--space-4) var(--space-2); }
-.member-card-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.member-card-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding-bottom: var(--space-3); }
 .member-card-identity { display: grid; gap: var(--space-1); min-width: 0; flex: 1; align-self: center; }
 .member-card-name { font-size: var(--text-lg); line-height: var(--leading-lg); font-weight: 600; overflow-wrap: anywhere; }
 .member-card-description { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .member-card-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .member-card-close { flex: none; }
 .member-card-head[data-managed] > .member-card-close { align-self: start; }
-.member-card-head { padding-bottom: var(--space-3); }
-/* MC-4: a needs-you worker's reason is its own line under the badges: warning colour, wrapping, never cut. */
+/* MC-4: a worker's reason or warning is its own line under the badges: warning colour, wrapping, never cut. */
 .member-card-reason { margin: 0; min-width: 0; color: var(--warning); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .member-card-alert { font-size: var(--text-sm); }
 .member-card-note { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
