@@ -399,28 +399,28 @@ func (r *Repository) UpdateInstruction(
 		}
 		var currentRevision int64
 		err = tx.QueryRowContext(ctx, "SELECT revision FROM channel_instructions WHERE channel_id = ?", channelID).Scan(&currentRevision)
-		now := r.now().UnixMicro()
-		var authorMember any
-		if actor.MemberID != "" {
-			authorMember = actor.MemberID
-		}
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			if expectedRevision != 0 {
-				return ErrStaleRevision
-			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO channel_instructions(
-channel_id, instruction_digest, revision, author_role, author_member_id, updated_at_us
-) VALUES(?, ?, 1, ?, ?, ?)`, channelID, instructionDigest(text), actor.Role, authorMember, now)
-		case err != nil:
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("read channel instruction revision: %w", err)
-		case currentRevision != expectedRevision:
+		}
+		if currentRevision != expectedRevision {
 			return ErrStaleRevision
-		default:
+		}
+		now := r.now().UnixMicro()
+		nextRevision := currentRevision + 1
+		sequence, err := r.appendEventSequence(ctx, tx, actor, "channel.instructions.updated", "channel", channelID, &nextRevision)
+		if err != nil {
+			return err
+		}
+		authorMember := nullableText(actor.MemberID)
+		if currentRevision == 0 {
+			_, err = tx.ExecContext(ctx, `INSERT INTO channel_instructions(
+channel_id, instruction_digest, revision, author_role, author_member_id, updated_at_us, changed_sequence
+) VALUES(?, ?, 1, ?, ?, ?, ?)`, channelID, instructionDigest(text), actor.Role, authorMember, now, sequence)
+		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE channel_instructions SET
 instruction_digest = ?, revision = revision + 1, author_role = ?,
-author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ? AND revision = ?`,
-				instructionDigest(text), actor.Role, authorMember, now, channelID, expectedRevision)
+author_member_id = ?, updated_at_us = max(?, updated_at_us), changed_sequence = ?
+WHERE channel_id = ? AND revision = ?`, instructionDigest(text), actor.Role, authorMember, now, sequence, channelID, expectedRevision)
 		}
 		if err != nil {
 			return fmt.Errorf("update channel instruction: %w", err)
@@ -430,10 +430,6 @@ author_member_id = ?, updated_at_us = max(?, updated_at_us) WHERE channel_id = ?
 			return err
 		}
 		result.Text = text
-		if err := r.appendEvent(ctx, tx, actor, "channel.instructions.updated", "channel", channelID,
-			&result.Revision); err != nil {
-			return err
-		}
 		if err := r.appendActivity(ctx, tx, actor, "channel.instructions.update", "channel", channelID); err != nil {
 			return err
 		}

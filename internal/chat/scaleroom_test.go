@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/storage"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
+	"github.com/4piu/agent-teamup/internal/storage"
 )
 
 // longLeaseRoom is a room whose sessions outlive the days its tests skip.
@@ -298,7 +299,7 @@ func TestAStreamFarBehindResetsAndOneWithinTheBoundReplays(t *testing.T) {
 	}
 }
 
-func TestInstructionChangesReadThroughTheWatermarkAndListAllBelowTheFloor(t *testing.T) {
+func TestInstructionChangesReadThroughTheWatermarkBelowTheFloor(t *testing.T) {
 	room := longLeaseRoom(t)
 	agent := mustAttachAgent(t, room, "scaleroom-instructions")
 	_, watermark, _ := room.repo.PublicEventBounds(room.ctx)
@@ -314,15 +315,48 @@ func TestInstructionChangesReadThroughTheWatermarkAndListAllBelowTheFloor(t *tes
 	if err != nil || len(again.Changed) != 0 || again.ThroughSequence != next {
 		t.Fatalf("no change = %+v (watermark %d), %v", again, next, err)
 	}
-	// An old cursor below the floor lists the room instruction as it is now.
-	room.clock.Advance(8 * 24 * time.Hour)
+	// Give the member two readable channels that change after its cursor.
+	var want []InstructionChange
+	for _, name := range []string{"z-first-edit", "a-second-edit"} {
+		channel, err := room.repo.CreateChannel(room.ctx, room.actor, name, name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.repo.SetChannelCohort(room.ctx, room.actor, channel.ID, channel.Revision, []string{agent.Member.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 0, "initial"); err != nil {
+			t.Fatal(err)
+		}
+		updated, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 1, "current")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, InstructionChange{Source: "channel", ChannelID: channel.ID, Name: name, Revision: updated.Revision})
+	}
+	_, allEdits, err := room.repo.PublicEventBounds(room.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	addEvents(t, room, 1)
+	room.clock.Advance(8 * 24 * time.Hour)
+	latest := addEvents(t, room, 1)
 	if err := room.repo.Prune(room.ctx); err != nil {
 		t.Fatal(err)
 	}
-	all, err := room.repo.InstructionChangesAfter(room.ctx, agent.Member.ID, 1)
-	if err != nil || len(all.Changed) == 0 || all.Changed[0].Source != "room" || all.Changed[0].Revision < 1 {
-		t.Fatalf("below the floor = %+v, %v", all, err)
+	floor, _, err := room.repo.PublicEventBounds(room.ctx)
+	if err != nil || floor <= next || floor <= allEdits || floor >= latest {
+		t.Fatalf("fixture floor = %d, cursor = %d, last edit watermark = %d, latest = %d, err = %v", floor, next, allEdits, latest, err)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type IN ('room.instructions.updated', 'channel.instructions.updated')", 0)
+
+	got, err := room.repo.InstructionChangesAfter(room.ctx, agent.Member.ID, next)
+	if err != nil || got.ThroughSequence != latest || !slices.Equal(got.Changed, want) {
+		t.Errorf("below-floor answer = %+v, %v, want %+v through %d", got, err, want, latest)
+	}
+	unchanged, err := room.repo.InstructionChangesAfter(room.ctx, agent.Member.ID, allEdits)
+	if err != nil || unchanged.ThroughSequence != latest || unchanged.Changed == nil || len(unchanged.Changed) != 0 {
+		t.Errorf("no changes after last edit = %+v, %v", unchanged, err)
 	}
 }
 

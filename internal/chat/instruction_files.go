@@ -88,29 +88,24 @@ func (r *Repository) SyncInstructions(ctx context.Context) error {
 		var stored sql.NullString
 		var revision int64
 		err := tx.QueryRowContext(ctx, "SELECT instruction_digest, revision FROM room_instructions WHERE singleton = 1").Scan(&stored, &revision)
-		have := !errors.Is(err, sql.ErrNoRows)
-		if err != nil && have {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("read room instruction digest: %w", err)
 		}
 		want := instructionDigest(r.instructionText(RoomInstructionFile))
-		switch {
-		case !have && want != "":
-			if _, err := tx.ExecContext(ctx, `INSERT INTO room_instructions(singleton, instruction_digest, revision, author_role, updated_at_us)
-VALUES(1, ?, 1, 'operator', ?)`, want, now); err != nil {
-				return fmt.Errorf("record room instruction: %w", err)
-			}
-			revision = 1
-			if err := r.appendEvent(ctx, tx, Actor{}, "room.instructions.updated", "room", r.store.ProjectID(), &revision); err != nil {
-				return err
-			}
-		case have && stored.String != want:
-			if _, err := tx.ExecContext(ctx, `UPDATE room_instructions SET instruction_digest = ?, revision = revision + 1,
-author_role = 'operator', author_member_id = NULL, updated_at_us = max(updated_at_us, ?) WHERE singleton = 1`, want, now); err != nil {
-				return fmt.Errorf("record room instruction: %w", err)
-			}
+		if stored.String != want {
 			revision++
-			if err := r.appendEvent(ctx, tx, Actor{}, "room.instructions.updated", "room", r.store.ProjectID(), &revision); err != nil {
+			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "room.instructions.updated", "room", r.store.ProjectID(), &revision)
+			if err != nil {
 				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO room_instructions(
+  singleton, instruction_digest, revision, author_role, updated_at_us, changed_sequence
+) VALUES(1, ?, ?, 'operator', ?, ?)
+ON CONFLICT(singleton) DO UPDATE SET instruction_digest = excluded.instruction_digest,
+  revision = excluded.revision, author_role = excluded.author_role, author_member_id = NULL,
+  updated_at_us = max(room_instructions.updated_at_us, excluded.updated_at_us),
+  changed_sequence = excluded.changed_sequence`, want, revision, now, sequence); err != nil {
+				return fmt.Errorf("record room instruction: %w", err)
 			}
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT c.channel_id, i.instruction_digest, i.revision
@@ -138,27 +133,22 @@ FROM channels c LEFT JOIN channel_instructions i ON i.channel_id = c.channel_id 
 		sort.Slice(channels, func(i, j int) bool { return channels[i].id < channels[j].id })
 		for _, c := range channels {
 			want := instructionDigest(r.instructionText(ChannelInstructionFile(c.id)))
-			var next int64
-			switch {
-			case !c.stored.Valid && want == "":
-				continue
-			case !c.stored.Valid:
-				next = 1
-				if _, err := tx.ExecContext(ctx, `INSERT INTO channel_instructions(channel_id, instruction_digest, revision, author_role, updated_at_us)
-VALUES(?, ?, 1, 'operator', ?)`, c.id, want, now); err != nil {
-					return fmt.Errorf("record channel instruction: %w", err)
-				}
-			case c.stored.String != want:
-				next = c.revision.Int64 + 1
-				if _, err := tx.ExecContext(ctx, `UPDATE channel_instructions SET instruction_digest = ?, revision = ?,
-author_role = 'operator', author_member_id = NULL, updated_at_us = max(updated_at_us, ?) WHERE channel_id = ?`, want, next, now, c.id); err != nil {
-					return fmt.Errorf("record channel instruction: %w", err)
-				}
-			default:
+			if c.stored.String == want {
 				continue
 			}
-			if err := r.appendEvent(ctx, tx, Actor{}, "channel.instructions.updated", "channel", c.id, &next); err != nil {
+			next := c.revision.Int64 + 1
+			sequence, err := r.appendEventSequence(ctx, tx, Actor{}, "channel.instructions.updated", "channel", c.id, &next)
+			if err != nil {
 				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO channel_instructions(
+  channel_id, instruction_digest, revision, author_role, updated_at_us, changed_sequence
+) VALUES(?, ?, ?, 'operator', ?, ?)
+ON CONFLICT(channel_id) DO UPDATE SET instruction_digest = excluded.instruction_digest,
+  revision = excluded.revision, author_role = excluded.author_role, author_member_id = NULL,
+  updated_at_us = max(channel_instructions.updated_at_us, excluded.updated_at_us),
+  changed_sequence = excluded.changed_sequence`, c.id, want, next, now, sequence); err != nil {
+				return fmt.Errorf("record channel instruction: %w", err)
 			}
 		}
 		return nil

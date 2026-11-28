@@ -163,10 +163,9 @@ type InstructionChanges struct {
 }
 
 // InstructionChangesAfter answers which instructions the member has not
-// landed (room.md R-9). ThroughSequence is the watermark the answer read
-// through, whether or not anything changed. A cursor below the event floor
-// lists every current instruction the member can read, since the events that
-// would say what changed are gone.
+// landed (room.md §13.7). Each source remembers its latest change even
+// after that event is pruned. ThroughSequence is the watermark the answer
+// read through, whether or not anything changed.
 func (r *Repository) InstructionChangesAfter(ctx context.Context, memberID string, after int64) (InstructionChanges, error) {
 	result := InstructionChanges{ThroughSequence: after, Changed: []InstructionChange{}}
 	if err := validateMemberMessageCursor(memberID, after); err != nil {
@@ -181,48 +180,28 @@ func (r *Repository) InstructionChangesAfter(ctx context.Context, memberID strin
 	if err != nil {
 		return result, err
 	}
-	floor, err := storage.ProjectSequenceFloor(ctx, tx)
-	if err != nil {
-		return result, err
-	}
 	if watermark > result.ThroughSequence {
 		result.ThroughSequence = watermark
 	}
 	predicate, visibilityArgs := readableChannelSQL("c", EventViewer{MemberID: memberID, Kind: ViewerAgent})
 	readable := `c.status='active' AND (c.is_global=1 OR EXISTS(
 SELECT 1 FROM channel_cohort_members cm WHERE cm.channel_id=c.channel_id AND cm.member_id=?)) AND ` + predicate
-	var rows *sql.Rows
-	if after < floor {
-		rows, err = tx.QueryContext(ctx, `SELECT 'room.instructions.updated','',ri.revision,'' FROM room_instructions ri
+	rows, err := tx.QueryContext(ctx, `SELECT source, channel_id, revision, name FROM (
+SELECT 'room' AS source, '' AS channel_id, revision, '' AS name, changed_sequence
+FROM room_instructions WHERE revision > 0 AND changed_sequence > ?
 UNION ALL
-SELECT * FROM (SELECT 'channel.instructions.updated',c.channel_id,ci.revision,c.name FROM channel_instructions ci JOIN channels c ON c.channel_id=ci.channel_id
-WHERE `+readable+` ORDER BY ci.updated_at_us,c.channel_id)`, append([]any{memberID}, visibilityArgs...)...)
-	} else {
-		rows, err = tx.QueryContext(ctx, `SELECT e.event_type,e.affected_entity_id,
-CASE WHEN e.event_type='room.instructions.updated' THEN coalesce(ri.revision,0) ELSE coalesce(ci.revision,0) END,coalesce(c.name,'')
-FROM durable_events e
-LEFT JOIN room_instructions ri ON e.event_type='room.instructions.updated' AND ri.singleton=1
-LEFT JOIN channels c ON e.event_type='channel.instructions.updated' AND c.channel_id=e.affected_entity_id
-LEFT JOIN channel_instructions ci ON ci.channel_id=c.channel_id
-WHERE e.sequence>? AND e.sequence<=? AND (e.event_type='room.instructions.updated' OR
-(e.event_type='channel.instructions.updated' AND `+readable+`))
-GROUP BY e.event_type,e.affected_entity_id ORDER BY max(e.sequence)`, append([]any{after, watermark, memberID}, visibilityArgs...)...)
-	}
+SELECT 'channel', c.channel_id, ci.revision, c.name, ci.changed_sequence
+FROM channel_instructions ci JOIN channels c ON c.channel_id = ci.channel_id
+WHERE ci.changed_sequence > ? AND `+readable+`
+) ORDER BY changed_sequence, channel_id`, append([]any{after, after, memberID}, visibilityArgs...)...)
 	if err != nil {
 		return result, fmt.Errorf("read instruction changes: %w", err)
 	}
 	for rows.Next() {
-		var kind, id, name string
-		var revision int64
-		if err = rows.Scan(&kind, &id, &revision, &name); err != nil {
+		var item InstructionChange
+		if err = rows.Scan(&item.Source, &item.ChannelID, &item.Revision, &item.Name); err != nil {
 			rows.Close()
 			return result, err
-		}
-		item := InstructionChange{Source: "room", Revision: revision}
-		if kind == "channel.instructions.updated" {
-			item.Source = "channel"
-			item.ChannelID = id
-			item.Name = name
 		}
 		result.Changed = append(result.Changed, item)
 	}

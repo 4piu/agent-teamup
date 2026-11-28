@@ -58,21 +58,24 @@ func (r *Repository) UpdateRoomInstructions(ctx context.Context, actor Actor, ex
 			return ErrStaleRevision
 		}
 		now := r.now().UnixMicro()
+		nextRevision := expectedRevision + 1
+		sequence, err := r.appendEventSequence(ctx, tx, actor, "room.instructions.updated", "room", current.RoomID, &nextRevision)
+		if err != nil {
+			return err
+		}
 		if expectedRevision == 0 {
-			_, err = tx.ExecContext(ctx, `INSERT INTO room_instructions(singleton, instruction_digest, revision, author_role, author_member_id, updated_at_us)
-VALUES(1, ?, 1, ?, ?, ?)`, instructionDigest(text), string(actor.Role), nullableText(actor.MemberID), now)
+			_, err = tx.ExecContext(ctx, `INSERT INTO room_instructions(singleton, instruction_digest, revision, author_role, author_member_id, updated_at_us, changed_sequence)
+VALUES(1, ?, 1, ?, ?, ?, ?)`, instructionDigest(text), string(actor.Role), nullableText(actor.MemberID), now, sequence)
 		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE room_instructions SET instruction_digest = ?, revision = revision + 1,
-author_role = ?, author_member_id = ?, updated_at_us = max(updated_at_us, ?) WHERE singleton = 1 AND revision = ?`, instructionDigest(text), string(actor.Role), nullableText(actor.MemberID), now, expectedRevision)
+author_role = ?, author_member_id = ?, updated_at_us = max(updated_at_us, ?), changed_sequence = ?
+WHERE singleton = 1 AND revision = ?`, instructionDigest(text), string(actor.Role), nullableText(actor.MemberID), now, sequence, expectedRevision)
 		}
 		if err != nil {
 			return fmt.Errorf("update room instructions: %w", err)
 		}
 		result, err = r.readRoomInstructions(ctx, tx, r.store.ProjectID())
 		if err != nil {
-			return err
-		}
-		if err := r.appendEvent(ctx, tx, actor, "room.instructions.updated", "room", result.RoomID, &result.Revision); err != nil {
 			return err
 		}
 		// The body goes to its file as the last step before the commit, so a
