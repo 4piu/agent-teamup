@@ -81,6 +81,26 @@ async function expectContentGap(page: Page, content: Locator, label: string) {
     .toBeCloseTo(await space3(page), 0);
 }
 
+async function expectForYouTitleLine(control: Locator, label: string) {
+  const geometry = await control.evaluate((node) => {
+    const heading = document.querySelector<HTMLElement>(".conversation-heading")!;
+    const title = heading.querySelector<HTMLElement>("#messages-heading")!;
+    const style = getComputedStyle(heading), outer = heading.getBoundingClientRect();
+    const titleBox = title.getBoundingClientRect(), controlBox = node.getBoundingClientRect();
+    const left = parseFloat(style.paddingLeft) || 0, right = parseFloat(style.paddingRight) || 0;
+    const gap = parseFloat(style.columnGap) || parseFloat(style.gap) || 0;
+    const available = heading.clientWidth - left - right;
+    const required = title.scrollWidth + gap + controlBox.width;
+    return {available, required,
+      centerDelta: Math.abs(titleBox.top + titleBox.height / 2 - (controlBox.top + controlBox.height / 2)),
+      rightDelta: Math.abs(outer.right - right - controlBox.right)};
+  });
+  expect.soft(geometry.required, `${label}: title and button fit in the heading's ${geometry.available}px inner width`)
+    .toBeLessThanOrEqual(geometry.available);
+  expect.soft(geometry.centerDelta, `${label}: Mark all as read shares the title line when it fits`).toBeLessThanOrEqual(1);
+  expect.soft(geometry.rightDelta, `${label}: Mark all as read stays right-aligned in the heading padding`).toBeLessThanOrEqual(1);
+}
+
 async function checkState(page: Page, info: import("@playwright/test").TestInfo, name: string,
   content: Locator, controls: Array<[string, Locator]>) {
   const heading = page.locator(".conversation-heading");
@@ -112,6 +132,7 @@ for (const width of [1440, 900, 390]) test.describe(`AT-336 B-1 at ${width}px`, 
       await openView(page, "For you");
       const markAll = page.getByRole("button", {name: "Mark all as read", exact: true});
       await checkState(page, info, `${width}-${theme}-For-you`, page.locator("[data-for-you-id]").first(), [["Mark all as read", markAll]]);
+      if (width === 390) await expectForYouTitleLine(markAll, `390-${theme}-For-you`);
 
       await openView(page, "Mentions");
       await checkState(page, info, `${width}-${theme}-Mentions`, page.locator(".mentions-view .search-result").first(), []);
