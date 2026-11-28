@@ -12,6 +12,11 @@ async function groupedRows(panel: Locator, width: number) {
     const label = row.querySelector(".ui-form-label-text, .ui-form-label > label")!;
     const control = row.querySelector(".ui-form-control")!;
     const style = getComputedStyle(row), l = label.getBoundingClientRect(), c = control.getBoundingClientRect();
+    const labelColumn = row.querySelector(".ui-form-label")!.getBoundingClientRect();
+    const choiceLefts = [...control.querySelectorAll("label, button, input, [role=radio]")].filter(element => {
+      const css = getComputedStyle(element), rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && css.visibility !== "hidden" && css.opacity !== "0";
+    }).map(element => element.getBoundingClientRect().left);
     let group: Element | null = row.parentElement;
     while (group && !group.matches('[role="tabpanel"], .settings-panel')) {
       const s = getComputedStyle(group);
@@ -21,7 +26,11 @@ async function groupedRows(panel: Locator, width: number) {
     const bordered = Boolean(group && !group.matches('[role="tabpanel"], .settings-panel'));
     return {label:label.textContent?.trim(), weight:getComputedStyle(label).fontWeight, bordered,
       height:row.getBoundingClientRect().height, paddingX:parseFloat(style.paddingLeft), paddingY:parseFloat(style.paddingTop),
-      stacked:c.top >= l.bottom - 1, columns:c.left >= l.right - 1};
+      stacked:c.top >= l.bottom - 1, columns:c.left >= l.right - 1,
+      wide:Boolean(control.querySelector("textarea")), labelColumnWidth:labelColumn.width,
+      expectedLabelWidth:16 * parseFloat(getComputedStyle(document.documentElement).fontSize),
+      valueLeft:c.left, radios:control.getAttribute("role") === "radiogroup",
+      firstChoiceLeft:choiceLefts.length ? Math.min(...choiceLefts) : null};
   }));
   expect(rows.length).toBeGreaterThan(0);
   for (const row of rows) {
@@ -31,6 +40,19 @@ async function groupedRows(panel: Locator, width: number) {
     expect.soft(row.paddingX, `${row.label}: horizontal padding`).toBe(16);
     expect.soft(row.paddingY, `${row.label}: vertical padding`).toBe(12);
     expect.soft(width < 640 ? row.stacked : row.columns || row.stacked, `${row.label}: responsive label/value placement`).toBe(true);
+  }
+  if (width >= 640) {
+    const columns = rows.filter(row => !row.wide);
+    expect(columns.length, "desktop value columns are present").toBeGreaterThan(0);
+    const left = columns[0].valueLeft;
+    for (const row of columns) {
+      expect.soft(Math.abs(row.labelColumnWidth - row.expectedLabelWidth), `${row.label}: 16rem label column`).toBeLessThanOrEqual(1);
+      expect.soft(Math.abs(row.valueLeft - left), `${row.label}: shared value-column left edge`).toBeLessThanOrEqual(1);
+      if (row.radios) {
+        expect.soft(row.firstChoiceLeft, `${row.label}: visible choices exist`).not.toBeNull();
+        if (row.firstChoiceLeft !== null) expect.soft(Math.abs(row.firstChoiceLeft - row.valueLeft), `${row.label}: choices start at the value-column left edge`).toBeLessThanOrEqual(1);
+      }
+    }
   }
   const titles = await panel.locator('[data-slot="field-legend"]').evaluateAll(elements => elements.filter(e => e.getClientRects().length).map(e => ({text:e.textContent?.trim(),weight:getComputedStyle(e).fontWeight,size:parseFloat(getComputedStyle(e).fontSize)})));
   for (const title of titles) {
@@ -75,6 +97,9 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     await panel.getByRole("tab",{name:state.startsWith("Room") ? "Room" : state,exact:true}).click();
     if (state.startsWith("Room")) {
       await expect(panel.getByText("Room name",{exact:true})).toBeVisible();
+      for (const [key] of roomSettings) {
+        expect.soft(await panel.getByText(key,{exact:true}).filter({visible:true}).count(), `ST-9: internal key ${key} is not shown`).toBe(0);
+      }
       const advanced = panel.getByRole("button",{name:/^Advanced/});
       if (state === "Room open") {
         await expect(advanced).toHaveAttribute("aria-expanded","false");

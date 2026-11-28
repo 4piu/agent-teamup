@@ -224,7 +224,7 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
 
   await panel.getByRole("button", {name: /^Advanced/}).click();
 
-  // TD-10, TD-13: every heading and entry in the table's order; each with its label and its raw key as hint text.
+  // TD-10, TD-13: every heading and entry in the table's order; each with its label; ST-9 removes raw key hint text.
   let previous = -1;
   for (const [heading, entries] of GROUPS) {
     if (heading) {
@@ -234,7 +234,7 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
     for (const [key, label] of entries) {
       const labelBox = panel.getByText(label, {exact: true}).first(), keyBox = panel.getByText(key, {exact: true});
       await expect(labelBox, `label ${label}`).toBeVisible();
-      await expect(keyBox, `key hint ${key}`).toBeVisible();
+      await expect(keyBox.filter({visible:true}), `ST-9: no key hint ${key}`).toHaveCount(0);
     }
   }
   // Order: read every label's document position in one pass.
@@ -246,7 +246,7 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
   }, GROUPS.flatMap(([heading, entries]) => [...(heading ? [heading] : []), ...entries.map(([, label]) => label)]));
   for (const position of positions) { expect(position, "every heading and label is present").toBeGreaterThanOrEqual(0); expect(position, "table order").toBeGreaterThan(previous); previous = position; }
 
-  const entry = (key: string) => panel.getByText(key, {exact: true}).locator("xpath=ancestor::*[.//input or .//select][1]");
+  const entry = (key: string) => panel.locator(`[data-config-key="${key}"]`);
   const numberOf = (key: string) => entry(key).getByRole("textbox").or(entry(key).getByRole("spinbutton")).first();
   const save = (key: string) => entry(key).getByRole("button", {name: "Save", exact: true});
   const unitOf = (key: string) => entry(key).getByRole("combobox");
