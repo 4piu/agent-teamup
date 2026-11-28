@@ -31,28 +31,15 @@ for (const [name, explanation] of [
   ["For you", "Messages you sent, received, or that directly reply to yours, across all channels."],
   ["Mentions", "Messages where someone mentioned you directly."],
   ["Questions", "Question batches waiting for you and the ones you answered."]
-]) test(`TIDYTEXT B-1 TT-2 ${name}: one title, explanation follows`, async ({page}) => {
+]) test(`TIDYTEXT B-1 TT-2 ${name}: one title, description removed`, async ({page}) => {
   await load(page);
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name, exact: true}).click();
   const pane = page.locator("#main-content"), title = pane.locator("#messages-heading");
   await expect(title).toHaveText(name);
   await expect.soft(pane.getByText(name, {exact: true})).toHaveCount(1);
-  const description = pane.getByText(explanation, {exact: true});
-  await expect(description).toBeVisible();
+  await expect(pane.getByText(explanation, {exact: true})).toHaveCount(0);
   await expect.soft(pane.getByRole("heading", {name, exact: true})).toHaveCount(1);
-  // The first explanatory paragraph follows the pane heading, with no intervening heading.
-  const order = await pane.evaluate((root, text) => {
-    const heading = root.querySelector("#messages-heading")!;
-    const paragraph = [...root.querySelectorAll("p")].find(el => el.textContent === text)!;
-    const between = [...root.querySelectorAll("h1,h2,h3,h4,h5,h6")].filter(el => el !== heading &&
-      (heading.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) &&
-      (el.compareDocumentPosition(paragraph) & Node.DOCUMENT_POSITION_FOLLOWING));
-    return {follows: Boolean(heading.compareDocumentPosition(paragraph) & Node.DOCUMENT_POSITION_FOLLOWING), intervening: between.length};
-  }, explanation);
-  expect.soft(order).toEqual({follows: true, intervening: 0});
-  const h = (await title.boundingBox())!, p = (await description.boundingBox())!;
-  expect.soft(p.y).toBeGreaterThanOrEqual(h.y + h.height);
   if (name === "Questions") {
     const show = pane.getByRole("group", {name: "Show", exact: true});
     await expect(show).toBeVisible();
