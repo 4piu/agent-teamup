@@ -40,7 +40,7 @@ describe('CARDPOLISH U-1',()=>{
    const foot=[...el.querySelectorAll('.member-card-footer button')];
    expect(foot.map(x=>x.textContent)).toEqual(operator?[online?'Conversation':'Actions']:[]);
    const model=el.querySelector('[aria-label="Model: model · low"]');
-   expect(Boolean(model)).toBe(operator&&online&&state==='running');
+   expect(Boolean(model)).toBe(operator&&online&&['running','stopped','needs_you'].includes(state));
    if(model){expect(model.getAttribute('aria-haspopup')).toBe('dialog');expect(model.getAttribute('data-tooltip')).toBe('Change model');}
    expect(Boolean(el.querySelector('[aria-label="Auto-compact: default"]'))).toBe(operator&&online);
    controller.stop();
