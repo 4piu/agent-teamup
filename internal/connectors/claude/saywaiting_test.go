@@ -19,6 +19,9 @@ func TestSaywaitingEventStatuses(t *testing.T) {
 		{"permission_denied", "", "busy", ""},
 		{"permission_request", "", "waiting", "waiting_for_user"},
 		{"stop", "", "idle", ""},
+		{"session_start_startup", "", "idle", ""},
+		{"session_start_resume", "", "idle", ""},
+		{"session_start_clear", "", "idle", ""},
 		{"stop_failure", "rate_limit", "unavailable", "rate_limited"},
 	} {
 		t.Run(tc.event, func(t *testing.T) {

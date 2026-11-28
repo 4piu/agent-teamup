@@ -1,6 +1,7 @@
 package localroom
 
 import (
+	"context"
 	"errors"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -13,6 +14,16 @@ import (
 )
 
 func (f *actorFixture) traced() *[]string {
+	var lines []string
+	f.actor.trace = func(s string) {
+		if !strings.HasPrefix(s, "record loaded ") && !strings.HasPrefix(s, "record saved ") {
+			lines = append(lines, s)
+		}
+	}
+	return &lines
+}
+
+func (f *actorFixture) tracedAll() *[]string {
 	var lines []string
 	f.actor.trace = func(s string) { lines = append(lines, s) }
 	return &lines
@@ -77,6 +88,22 @@ func TestDeliveryTraceNamesEachHoldOnce(t *testing.T) {
 	f.pump()
 	if got := *lines; got[len(got)-1] != "held: room closed" {
 		t.Fatalf("closed: %q", got)
+	}
+}
+
+func TestDeliveryTraceRecordsClientRecordLoadAndSave(t *testing.T) {
+	f := newActorFixture(t)
+	lines := f.tracedAll()
+	f.actor.step(context.Background(), f.clock())
+	if !reviewerTraceHasPrefix(*lines, "record loaded rev 0: delivered through 0, instructions through 0") {
+		t.Fatalf("load trace = %#v", *lines)
+	}
+	r := f.actor.record.Clone()
+	r.DeliveredThrough = 7
+	r.InstructionsThrough = 6
+	f.actor.save(context.Background(), r, "")
+	if !reviewerTraceHasPrefix(*lines, "record saved rev 1: delivered through 7, instructions through 6") {
+		t.Fatalf("save trace = %#v", *lines)
 	}
 }
 

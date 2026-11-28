@@ -200,6 +200,9 @@ func (connector *Connector) publishEventRecord(projectRoot string) {
 	record, found, err := readEventRecord(projectRoot, connector.expectedSubject)
 	connector.reportRecordError(err)
 	if err == nil && found {
+		if connector.ownPort != nil {
+			connector.ownPort.observeRecord(record)
+		}
 		_ = connector.publishNewerStatus(connector.ctx, room, record.agentStatus())
 	}
 	connector.publishRuntimeRecord(projectRoot, room)

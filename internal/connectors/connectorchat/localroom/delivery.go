@@ -554,6 +554,7 @@ func (a *deliveryActor) load(ctx context.Context) bool {
 	}
 	a.record = r
 	a.revision = raw.Revision
+	a.traceLine(fmt.Sprintf("record loaded rev %d: delivered through %d, instructions through %d", a.revision, r.DeliveredThrough, r.InstructionsThrough))
 	a.generation = generation
 	a.loaded = true
 	if a.unloadedReads && a.pending != nil {
@@ -901,6 +902,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 	oldDropped := a.record.SeenDropped
 	a.record = a.pending.Clone()
 	a.revision = revision
+	a.traceLine(fmt.Sprintf("record saved rev %d: delivered through %d, instructions through %d", a.revision, a.record.DeliveredThrough, a.record.InstructionsThrough))
 	a.pending = nil
 	action := a.afterSave
 	a.afterSave = ""

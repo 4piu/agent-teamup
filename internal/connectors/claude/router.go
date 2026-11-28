@@ -769,6 +769,9 @@ func (router *Router) sessionCheck(ctx context.Context, request *mcp.CallToolReq
 	if err := router.switchTo(ctx, subject); err != nil {
 		return nil, sessionCheckOutput{}, fmt.Errorf("taking the previous Claude conversation offline was incomplete: %w", err)
 	}
+	if connector, err := router.resolve(subject); err == nil {
+		connector.observeSessionStart(input.Source)
+	}
 	router.reattach(subject)
 	return nil, sessionCheckOutput{Matched: true, NativeSubject: subject}, nil
 }

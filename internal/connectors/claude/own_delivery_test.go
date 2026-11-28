@@ -117,6 +117,69 @@ func TestOwnPortBusyStateCapacityAndTimeout(t *testing.T) {
 	}
 }
 
+func TestOwnPortUsesNewestLiveOrRecordedActivity(t *testing.T) {
+	p := newOwnDeliveryPort(testSessionID, "socket", nil)
+	var traced []string
+	p.trace = func(line string) { traced = append(traced, line) }
+	t1 := time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)
+	t2 := t1.Add(time.Second)
+
+	p.startTracing()
+	p.observeStatus("live", "user_prompt_submit", localroom.AgentStatus{Status: "busy", ObservedAt: &t1})
+	p.observeRecord(eventRecord{Status: "idle", ObservedAt: t2, Event: "stop"})
+	if p.State().Busy {
+		t.Fatal("newer record did not open the gate")
+	}
+	p.observeStatus("live", "user_prompt_submit", localroom.AgentStatus{Status: "busy", ObservedAt: &t2})
+	if !p.State().Busy {
+		t.Fatal("equal-time live observation did not win")
+	}
+	p.observeRecord(eventRecord{Status: "idle", ObservedAt: t1, Event: "stop"})
+	if !p.State().Busy {
+		t.Fatal("older record replaced newer live observation")
+	}
+	want := []string{
+		"activity unknown at start",
+		"activity busy from live user_prompt_submit at 2026-11-28T20:00:00Z",
+		"activity idle from record stop at 2026-11-28T20:00:01Z",
+		"activity busy from live user_prompt_submit at 2026-11-28T20:00:01Z",
+	}
+	if strings.Join(traced, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("trace = %#v, want %#v", traced, want)
+	}
+}
+
+func TestOwnPortStartsIdleFromSessionStartRecord(t *testing.T) {
+	p := newOwnDeliveryPort(testSessionID, "socket", nil)
+	var traced []string
+	p.trace = func(line string) { traced = append(traced, line) }
+	at := time.Date(2026, 11, 28, 20, 0, 0, 0, time.UTC)
+	p.observeRecord(eventRecord{Status: "idle", ObservedAt: at, Event: "session_start_resume"})
+	p.startTracing()
+	if p.State().Busy {
+		t.Fatal("session start record did not open the gate")
+	}
+	want := "activity idle from record session_start_resume at 2026-11-28T20:00:00Z"
+	if len(traced) != 1 || traced[0] != want {
+		t.Fatalf("trace = %#v, want %q", traced, want)
+	}
+}
+
+func TestOwnPortStartsIdleFromLiveSessionStart(t *testing.T) {
+	p := newOwnDeliveryPort(testSessionID, "socket", nil)
+	connector := &Connector{ownPort: p}
+	connector.observeSessionStart("clear")
+	if p.State().Busy {
+		t.Fatal("live session start did not open the gate")
+	}
+	p.mu.Lock()
+	got := p.activity
+	p.mu.Unlock()
+	if got == nil || got.source != "live" || got.event != "session_start_clear" || got.status.Status != "idle" {
+		t.Fatalf("activity = %+v", got)
+	}
+}
+
 func TestOwnPortReceiptWaitCountsOnlyIdleTime(t *testing.T) {
 	prompt := ownTestPrompt()
 	p := newOwnDeliveryPort(testSessionID, "tmux", func(context.Context, connectorchat.Prompt) error { return nil })

@@ -447,6 +447,7 @@ func (connector *Connector) present(room Room, rendered connectorchat.RenderedMa
 
 type sessionCheckInput struct {
 	NativeSubject string `json:"native_subject" jsonschema:"canonical session UUID supplied by Claude SessionStart hook input"`
+	Source        string `json:"source,omitempty" jsonschema:"Claude SessionStart source: startup, resume, clear, or compact"`
 }
 
 type sessionCheckOutput struct {
@@ -458,7 +459,19 @@ func (connector *Connector) sessionCheck(ctx context.Context, _ *mcp.CallToolReq
 	if err := connector.verifyNativeSubject(ctx, input.NativeSubject); err != nil {
 		return nil, sessionCheckOutput{}, err
 	}
+	connector.observeSessionStart(input.Source)
 	return nil, sessionCheckOutput{Matched: true, NativeSubject: input.NativeSubject}, nil
+}
+
+func (connector *Connector) observeSessionStart(source string) {
+	if connector.ownPort == nil || source == "" || source == "compact" {
+		return
+	}
+	event := "session_start_" + source
+	status, err := claudeEventStatus(event, "")
+	if err == nil {
+		connector.ownPort.observeStatus("live", event, status)
+	}
 }
 
 type sessionEventInput struct {
@@ -489,7 +502,7 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 		return nil, sessionEventOutput{}, err
 	}
 	if connector.ownPort != nil {
-		connector.ownPort.observe(input)
+		connector.ownPort.observe(input, status)
 	}
 	room, err := connector.bind()
 	if _, refused := enrollmentRefusal(err); refused {
@@ -544,6 +557,11 @@ func claudeEventStatusAt(event, failure string, observed time.Time) (localroom.A
 	case "stop":
 		if failure != "" {
 			return localroom.AgentStatus{}, errors.New("stop cannot contain an error type")
+		}
+		status.Status = "idle"
+	case "session_start_startup", "session_start_resume", "session_start_clear":
+		if failure != "" {
+			return localroom.AgentStatus{}, errors.New("session start cannot contain an error type")
 		}
 		status.Status = "idle"
 	case "stop_failure":

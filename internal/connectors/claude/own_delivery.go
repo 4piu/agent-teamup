@@ -18,6 +18,12 @@ type ownSubmission struct {
 	accepted chan struct{}
 }
 
+type activityObservation struct {
+	status localroom.AgentStatus
+	source string
+	event  string
+}
+
 // The room actor owns the durable batch and retry policy. This port owns
 // only one native hand-over and the corresponding root-session hook.
 type ownDeliveryPort struct {
@@ -28,6 +34,11 @@ type ownDeliveryPort struct {
 	receiptTimeout time.Duration
 	mu             sync.Mutex
 	busy           bool
+	activity       *activityObservation
+	liveActivity   *activityObservation
+	recordActivity *activityObservation
+	trace          func(string)
+	tracing        bool
 	pending        *ownSubmission
 	// The headers of every hand-over of the batch in flight, and whether any of
 	// them reached the conversation (R-9). lookedUp marks the next Submit as a
@@ -41,6 +52,76 @@ type ownDeliveryPort struct {
 
 func newOwnDeliveryPort(subject, route string, handOver func(context.Context, connectorchat.Prompt) error) *ownDeliveryPort {
 	return &ownDeliveryPort{routeID: localroom.NewRouteID("claude-" + route), subject: subject, route: route, handOver: handOver, receiptTimeout: 60 * time.Second, busy: true, changed: make(chan struct{})}
+}
+
+func (p *ownDeliveryPort) startTracing() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tracing {
+		return
+	}
+	p.tracing = true
+	if p.activity == nil {
+		p.traceLineLocked("activity unknown at start")
+		return
+	}
+	p.traceActivityLocked(*p.activity)
+}
+
+func (p *ownDeliveryPort) setTrace(trace func(string)) {
+	p.mu.Lock()
+	p.trace = trace
+	p.mu.Unlock()
+}
+
+func (p *ownDeliveryPort) observeRecord(record eventRecord) {
+	p.observeStatus("record", record.Event, record.agentStatus())
+}
+
+func (p *ownDeliveryPort) observeStatus(source, event string, status localroom.AgentStatus) {
+	if status.ObservedAt == nil {
+		return
+	}
+	observation := &activityObservation{status: status, source: source, event: event}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if source == "live" {
+		p.liveActivity = observation
+	} else {
+		p.recordActivity = observation
+	}
+	selected := p.recordActivity
+	if p.liveActivity != nil && (selected == nil || !p.liveActivity.status.ObservedAt.Before(*selected.status.ObservedAt)) {
+		selected = p.liveActivity
+	}
+	if selected == nil {
+		return
+	}
+	if p.activity != nil && p.activity.source == selected.source && p.activity.event == selected.event &&
+		p.activity.status.Status == selected.status.Status && p.activity.status.ObservedAt.Equal(*selected.status.ObservedAt) {
+		return
+	}
+	previousStatus := ""
+	if p.activity != nil {
+		previousStatus = p.activity.status.Status
+	}
+	p.activity = selected
+	p.busy = selected.status.Status != "idle"
+	if p.tracing && selected.status.Status != previousStatus {
+		p.traceActivityLocked(*selected)
+	}
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+func (p *ownDeliveryPort) traceActivityLocked(observation activityObservation) {
+	p.traceLineLocked("activity " + observation.status.Status + " from " + observation.source + " " + observation.event + " at " + observation.status.ObservedAt.UTC().Format(time.RFC3339Nano))
+}
+
+func (p *ownDeliveryPort) traceLineLocked(line string) {
+	if p.trace != nil {
+		p.trace(line)
+	}
 }
 
 func (p *ownDeliveryPort) RouteID() string                           { return p.routeID }
@@ -144,21 +225,23 @@ func (p *ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) lo
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 }
 
-func (p *ownDeliveryPort) observe(input sessionEventInput) {
+func (p *ownDeliveryPort) observe(input sessionEventInput, observed ...localroom.AgentStatus) {
 	if input.NativeSubject != p.subject || input.AgentID != "" {
 		return
 	}
-	status, err := claudeEventStatus(input.Event, input.Error)
-	if err != nil {
-		return
+	var status localroom.AgentStatus
+	if len(observed) > 0 {
+		status = observed[0]
+	} else {
+		var err error
+		status, err = claudeEventStatus(input.Event, input.Error)
+		if err != nil {
+			return
+		}
 	}
+	p.observeStatus("live", input.Event, status)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if busy := status.Status != "idle"; busy != p.busy {
-		p.busy = busy
-		close(p.changed)
-		p.changed = make(chan struct{})
-	}
 	if input.Event != "user_prompt_submit" || input.Prompt == nil {
 		return
 	}
@@ -208,9 +291,18 @@ func (connector *Connector) startOwnDelivery(room Room) error {
 	if !ok {
 		return errors.New("Claude room cannot receive mail")
 	}
+	if connector.recordRoot != "" {
+		if record, found, err := readEventRecord(connector.recordRoot, connector.expectedSubject); err == nil && found {
+			connector.ownPort.observeRecord(record)
+		}
+	}
+	if tracer, ok := room.(interface{ Trace(string) }); ok {
+		connector.ownPort.setTrace(tracer.Trace)
+	}
 	if err := starter.StartDelivery(connector.ownPort); err != nil {
 		return err
 	}
+	connector.ownPort.startTracing()
 	deliveryCtx, cancel := context.WithCancel(connector.ctx)
 	connector.deliver = cancel
 	done := make(chan struct{})

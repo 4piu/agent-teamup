@@ -220,9 +220,8 @@ func TestUnusableEventRecordIsKept(t *testing.T) {
 	}
 }
 
-// A restored idle record is display evidence only: it publishes idle but
-// never opens the socket gate, which waits for a live idle hook.
-func TestRestoredIdleRecordDoesNotOpenTheSocketGate(t *testing.T) {
+// A restored idle record is both display and delivery-gate evidence.
+func TestRestoredIdleRecordOpensTheSocketGate(t *testing.T) {
 	root := t.TempDir()
 	submitter := &fakeTerminalSubmitter{prompts: make(chan string, 1)}
 	driver, err := newFixtureOwnPort(testSessionID, submitter)
@@ -258,8 +257,8 @@ func TestRestoredIdleRecordDoesNotOpenTheSocketGate(t *testing.T) {
 	if len(statuses) != 1 || statuses[0].Status != "idle" {
 		t.Fatalf("published = %+v", statuses)
 	}
-	if !driver.State().Busy {
-		t.Fatal("a restored idle record opened the socket gate")
+	if driver.State().Busy {
+		t.Fatal("a restored idle record did not open the socket gate")
 	}
 	_ = connector.Close(context.Background())
 }
