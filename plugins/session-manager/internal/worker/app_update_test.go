@@ -1,0 +1,264 @@
+package worker
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+)
+
+type appUpdateTestAdapter struct {
+	actorApp
+	models          []adapter.ModelChoice
+	capsErr         error
+	capabilityReads int
+	version         string
+	versionReads    int
+	modelWrites     int
+}
+
+func (app *appUpdateTestAdapter) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	app.capabilityReads++
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 15*time.Second {
+		return adapter.Capabilities{}, errors.New("capabilities read has no 15-second deadline")
+	}
+	return adapter.Capabilities{Models: app.models}, app.capsErr
+}
+
+func (app *appUpdateTestAdapter) AppVersion(context.Context) string {
+	app.versionReads++
+	return app.version
+}
+
+func (app *appUpdateTestAdapter) SetModel(context.Context, adapter.Subject, string, adapter.Effort) error {
+	app.modelWrites++
+	return nil
+}
+
+func appUpdateActor(t *testing.T, w WorkerRecord, app *appUpdateTestAdapter, start func(WorkerRecord) error) (*Actor, *HostStore, *actorClock, *[]string) {
+	t.Helper()
+	ctx := context.Background()
+	store, _ := openActorStore(t)
+	if err := store.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	clock := &actorClock{now: time.Unix(10, 0)}
+	var logs []string
+	a, err := NewActor(ctx, store, w.MemberID, app, &actorRoom{}, ActorOptions{
+		Now:             clock.Now,
+		Timer:           func(time.Duration) (<-chan time.Time, func()) { return make(chan time.Time), func() {} },
+		RecoveryWarning: func() time.Duration { return 5 * time.Second },
+		AppName:         "Claude Code", Log: func(line string) { logs = append(logs, line) },
+		StartApp: func(_ context.Context, w WorkerRecord) (string, error) { return "nonce", start(w) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, store, clock, &logs
+}
+
+func TestAppUpdateMissingModelStopsRecovery(t *testing.T) {
+	w := sampleWorker()
+	w.Model = stringPtr("old")
+	app := &appUpdateTestAdapter{models: []adapter.ModelChoice{{Model: "new"}}}
+	attempts := 0
+	a, _, _, _ := appUpdateActor(t, w, app, func(WorkerRecord) error {
+		attempts++
+		return errors.New("raw launch failure")
+	})
+	got := mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))}).Worker
+	const reason = "Claude Code no longer offers the model old. Change the model, then press Start."
+	if got.State != "needs_you" || value(got.Reason) != reason || got.LaunchNonce != nil || app.capabilityReads != 1 {
+		t.Fatalf("state=%s reason=%q launch=%v capability reads=%d", got.State, value(got.Reason), got.LaunchNonce, app.capabilityReads)
+	}
+	mustEvent(t, a, ActorEvent{RecoveryTick: true})
+	if attempts != 1 {
+		t.Fatalf("start attempts=%d, want 1", attempts)
+	}
+}
+
+func TestAppUpdateInconclusiveModelCheckKeepsRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		models []adapter.ModelChoice
+		err    error
+	}{
+		{name: "read failed", err: errors.New("could not read")},
+		{name: "empty list"},
+		{name: "model still present even if effort changed", models: []adapter.ModelChoice{{Model: "old", Efforts: []string{"new"}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := sampleWorker()
+			w.Model, w.Effort = stringPtr("old"), stringPtr("previous")
+			app := &appUpdateTestAdapter{models: tc.models, capsErr: tc.err}
+			a, _, clock, _ := appUpdateActor(t, w, app, func(WorkerRecord) error { return errors.New("raw launch failure") })
+			mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))})
+			clock.advance(5*time.Second + time.Nanosecond)
+			got := mustEvent(t, a, ActorEvent{}).Worker
+			if got.State != "recovering" || value(got.Reason) != "Can't reach Claude Code. Still trying." || app.capabilityReads != 1 {
+				t.Fatalf("state=%s reason=%q capability reads=%d", got.State, value(got.Reason), app.capabilityReads)
+			}
+		})
+	}
+}
+
+func TestAppUpdateVersionRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name, newVersion, warning, state, reason string
+	}{
+		{"changed", "1.1", "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying.", "needs_you", "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to Claude Code 1.0. The details are in the host's log."},
+		{"unchanged", "1.0", "Can't reach Claude Code. Still trying.", "recovering", "Can't reach Claude Code. Still trying."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &appUpdateTestAdapter{version: "1.0"}
+			var startErr error
+			a, store, clock, _ := appUpdateActor(t, sampleWorker(), app, func(WorkerRecord) error { return startErr })
+			mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))})
+			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+			startErr = errors.New("app launch failed")
+			app.version = tc.newVersion
+			mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
+			mustEvent(t, a, ActorEvent{RecoveryTick: true})
+			clock.advance(5 * time.Second)
+			if reason := value(mustEvent(t, a, ActorEvent{}).Worker.Reason); reason != "" {
+				t.Fatalf("warning at threshold: %q", reason)
+			}
+			clock.advance(time.Nanosecond)
+			got := mustEvent(t, a, ActorEvent{}).Worker
+			if got.State != "recovering" || value(got.Reason) != tc.warning {
+				t.Errorf("warning state=%s reason=%q, want recovering with %q", got.State, value(got.Reason), tc.warning)
+			}
+			for range 2 {
+				got = mustEvent(t, a, ActorEvent{RecoveryTick: true}).Worker
+				if got.State != tc.state || value(got.Reason) != tc.reason {
+					t.Errorf("after retry: state=%s reason=%q, want %s with %q", got.State, value(got.Reason), tc.state, tc.reason)
+				}
+			}
+			var stored string
+			if err := store.db.QueryRow("SELECT app_version FROM workers WHERE member_id='member'").Scan(&stored); err != nil || stored != "1.0" {
+				t.Errorf("stored version=%q, err=%v", stored, err)
+			}
+			if app.versionReads != 3 {
+				t.Errorf("version reads=%d, want one on success and two in recovery", app.versionReads)
+			}
+		})
+	}
+}
+
+func TestAppUpdateChangeModelWhileStopped(t *testing.T) {
+	for _, tc := range []struct {
+		state, model, outcome, text string
+	}{
+		{"stopped", "new", "done", ""},
+		{"needs_you", "new", "done", ""},
+		{"needs_you", "missing", "refused", "Claude Code doesn't offer the model missing. Choose one of the models it lists."},
+		{"recovering", "new", "refused", "The worker is reconnecting. Try again when it's running."},
+	} {
+		t.Run(tc.state+"/"+tc.model, func(t *testing.T) {
+			w := sampleWorker()
+			w.State, w.Model = tc.state, stringPtr("old")
+			if tc.state != "stopped" {
+				w.RunSwitch = "run"
+			}
+			if tc.state == "needs_you" {
+				w.Reason = stringPtr("Claude Code no longer offers the model old. Change the model, then press Start.")
+			}
+			if tc.state == "recovering" {
+				w.RecoveringSinceUS = int64ptr(time.Unix(10, 0).UnixMicro())
+			}
+			app := &appUpdateTestAdapter{models: []adapter.ModelChoice{{Model: "new", Efforts: []string{"high"}}}}
+			var launched WorkerRecord
+			a, store, _, _ := appUpdateActor(t, w, app, func(w WorkerRecord) error { launched = w; return nil })
+			command := cmd("change", "change_model")
+			command.Args = []byte(`{"model":"` + tc.model + `","effort":"high"}`)
+			got := mustEvent(t, a, ActorEvent{Command: &command}).Worker
+			o, err := store.loadOutcome(context.Background(), command.ID)
+			if err != nil || o.Outcome != tc.outcome || o.Text != tc.text {
+				t.Fatalf("outcome=%+v, err=%v", o, err)
+			}
+			if got.State != tc.state || got.RunSwitch != w.RunSwitch || value(got.Reason) != value(w.Reason) || app.modelWrites != 0 || launched.MemberID != "" {
+				t.Fatalf("change moved the worker or ran native work: state=%s, writes=%d, launch=%+v", got.State, app.modelWrites, launched)
+			}
+			wantModel, wantEffort := "old", ""
+			if tc.outcome == "done" {
+				wantModel, wantEffort = tc.model, "high"
+			}
+			saved, err := store.loadWorker(context.Background(), w.MemberID)
+			if err != nil || value(saved.Model) != wantModel || value(saved.Effort) != wantEffort {
+				t.Fatalf("saved pair=%q/%q, err=%v", value(saved.Model), value(saved.Effort), err)
+			}
+			if tc.outcome == "done" {
+				mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))})
+				if value(launched.Model) != wantModel || value(launched.Effort) != wantEffort {
+					t.Fatalf("next start pair=%q/%q", value(launched.Model), value(launched.Effort))
+				}
+			}
+		})
+	}
+}
+
+func TestAppUpdateLogsDistinctStartFailures(t *testing.T) {
+	cause := errors.New("one")
+	a, _, clock, logs := appUpdateActor(t, sampleWorker(), &appUpdateTestAdapter{}, func(WorkerRecord) error { return cause })
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))})
+	for range 2 {
+		mustEvent(t, a, ActorEvent{RecoveryTick: true})
+	}
+	cause = errors.New("two")
+	mustEvent(t, a, ActorEvent{RecoveryTick: true})
+	want := []string{"worker member: start failed: recoverable: one", "worker member: start failed: recoverable: two"}
+	if !slices.Equal(*logs, want) {
+		t.Errorf("logs=%q, want %q", *logs, want)
+	}
+	clock.advance(10 * time.Minute)
+	mustEvent(t, a, ActorEvent{RecoveryTick: true})
+	if !slices.Equal(*logs, append(want, want[1])) {
+		t.Errorf("logs after 10 minutes=%q", *logs)
+	}
+}
+
+func TestAppUpdateMigratesHostStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v3.sqlite3")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(hostDDL + `;
+		INSERT INTO meta VALUES(1,3,'room','host',1);
+		INSERT INTO workers(member_id,adapter,folder,template_id,template_json,run_switch,state,created_at_us,updated_at_us)
+		VALUES('member','claude-stream-json','/project','template','{}','stopped','stopped',1,1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		store, err := OpenHostStore(context.Background(), path, "room", "host")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version *string
+		err = store.db.QueryRow("SELECT app_version FROM workers WHERE member_id='member'").Scan(&version)
+		if closeErr := store.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil || version != nil {
+			t.Fatalf("existing row version=%v, err=%v", version, err)
+		}
+	}
+	if strings.Contains(hostDDL, "app_version") {
+		t.Fatal("migration test no longer provisions the pre-migration schema")
+	}
+}
