@@ -45,7 +45,7 @@ Core SHA-256: `3d3303b24a1d697bb8607a80386ddc0d3080ebdf05715a80cdef9e4406d5dd85`
 (build identity dev/unknown; git product source pinned to c5e7f526).
 
 - A-2: fails on AV-2 warning absent, AV-3 stays recovering, LG-1 line absent.
-  `a2-main-first.log`, scratch `case-1249631673` event ledger and host log.
+  `a2-main-first.log`, `scratch-evidence/case-1249631673/` event ledger and host log.
 - A-3: all four keys fail at the absent Model value button (line 24), before
   dialog/layout/accessibility assertions. `a3-main-first.log` and
   `a3-main-first/` contain the reports, traces and manifests. No retries.
@@ -69,3 +69,8 @@ truth for the method/scope ruling is Alice; blocker packet
 The repair-page driver, post-repair native check, A-3's dialog/bounds/axe checks
 and A-2's no-retry assertion remain unexercised until their prerequisites pass.
 These observations are fail-first evidence, not acceptance or a full browser run.
+
+Cleanup: owned scratch processes/containers ended, copied credential homes and
+builds removed, and the temporary node_modules link removed. Sanitized logs and
+native observations are retained under the evidence root (scratch-evidence/);
+the clean test-at334 branch/worktree remain for composition and the A-1 ruling.
