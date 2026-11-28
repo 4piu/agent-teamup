@@ -217,6 +217,48 @@ s=sqlite3.connect(sys.argv[1]);s.execute("DELETE FROM credential WHERE id='cred_
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	// Prove the intended native precondition on the managed launch, rather than
+	// misclassifying a fixture/configuration failure as MU-1's fail-first proof.
+	observations, err := os.ReadFile(filepath.Join(h.f.root, "native.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := map[int]bool{}
+	providerAbsent := false
+	for _, line := range strings.Split(string(observations[len(initial):]), "\n") {
+		var e struct {
+			Kind        string   `json:"kind"`
+			PID         int      `json:"pid"`
+			MCP         []string `json:"configured_mcp"`
+			Providers   []string `json:"enabled_providers"`
+			Credentials int      `json:"active_credentials"`
+			Models      int      `json:"enabled_models"`
+		}
+		if json.Unmarshal([]byte(line), &e) != nil {
+			continue
+		}
+		if e.Kind == "child" {
+			for _, name := range e.MCP {
+				if name == "teamup" {
+					managed[e.PID] = true
+				}
+			}
+		}
+		if e.Kind == "catalog" && managed[e.PID] && e.Credentials > 0 && e.Models > 0 {
+			found := false
+			for _, provider := range e.Providers {
+				if provider == "anthropic" {
+					found = true
+				}
+			}
+			if !found {
+				providerAbsent = true
+			}
+		}
+	}
+	if !providerAbsent {
+		t.Fatal("fixture: managed native catalog did not prove missing provider with another active credential")
+	}
 	if last.State != "needs_you" || last.Reason == nil || *last.Reason != want {
 		t.Fatalf("MU-1: want needs_you %q; got %+v", want, last)
 	}

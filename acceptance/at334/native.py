@@ -8,7 +8,7 @@ Prompt requests are rejected before reaching the native app.
 import base64
 import gzip
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path

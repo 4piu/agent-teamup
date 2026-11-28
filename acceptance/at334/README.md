@@ -2,15 +2,16 @@
 
 ## Changelog
 
-- 2026-11-28: first cases, main failures and native setup blocker.
+- 2026-11-28: resolve the dry-run setup failure with network access; use a synthetic native provider credential and real stopped worker, with no host-row seed; update the app-changed exact text per Alice.
+- 2026-11-28: first cases and retained setup observations.
 
 Frozen spec: `dev-notes/implementation/2026-11-28-at334-app-update-failures-contract-claude.md`
-(notes ba6f552), product base c5e7f526b21bfd92345b15ffd633b85c80f93cf7.
+(notes 297daea), product base c5e7f526b21bfd92345b15ffd633b85c80f93cf7.
 Tester-owned sources; no product changes.
 
 | Case | Method and oracle |
 | --- | --- |
-| A-1, MU-1/MC-1/MC-2/MC-3 | Real host/core and installed OpenCode 2.4.2; private credential backup and settings home, network namespace, no inference. Set up a real session on a listed model and stop it, seed the scratch host's stored model to the now-absent provider (`opencode-go/glm-5.3`), then Start. Expect exact missing-model needs-you reason. Repair through the shipping page in a pinned browser container, expect the dialog text, completion, still needs-you, then Start → running/idle. A real post-repair GET `/api/session/<id>` must report the selected model. Native records must contain no prompt. This case is currently blocked in initial managed create: see below. |
+| A-1, MU-1/MC-1/MC-2/MC-3 | Real host/core and installed OpenCode 2.4.2; private credential backup and app home. Add a synthetic Anthropic API-key credential used only for model-free startup. Create and stop a real worker on its listed model, then disconnect that synthetic provider in the stopped private native store. No host row is seeded or edited. Start must show the exact missing-model needs-you reason. The actual managed launch's native catalog must prove that provider absent while another provider and active credential remain. Repair through the shipping page to a different listed OpenCode model, then Start → running/idle. A post-repair GET `/api/session/<id>` for that same session must report the new model. The relay blocks prompt requests, and any attempt fails the case. |
 | A-2, AV-1/AV-2/AV-3/LG-1 | Shared real-room/host harness and fake Claude app. Good start at version 1.0, stopped, then app-version becomes 1.1 and starts fail using its existing scripted startfail control. Live event ledger must contain the exact version warning, worker must stop at exact app-changed needs-you text, host log must carry the failed-start line, and launches must not continue. recovery_warning_ms=5000. |
 | A-3, MC-3 | Browser card at 1440 and 390 px, light/dark, on the suite's normal mock fixture. Seed needs-you reason with missing model. Model value must be a button, dialog must say `Applies when it next starts.`, submission stays open until done, and layout bounds and accessibility checks run on card/dialog. Screenshots are recorded. |
 
@@ -31,10 +32,10 @@ cd plugins/webui
 TEAMUP_BROWSER_SHARDS=2 npm run test:browser -- at334.spec.ts
 ```
 
-A-1's `AT334_DRY_RUN=1` returns after initial real managed create, before seeding
-the obsolete model. The app runs inside bubblewrap's private network namespace;
-the only relay is a transparent HTTP-over-Unix transport. The host receives real
-native responses. The private native home is removed on success or failure,
+A-1's `AT334_DRY_RUN=1` returns after initial real managed create, before
+disconnecting the synthetic provider. Native startup and catalog discovery have
+network access. The HTTP relay forwards native responses unchanged and refuses
+prompt requests before they reach the app. The private native home is removed on success or failure,
 after stopping the scratch room. Credentials and config values are never logged.
 The copied app database is not a copied Teamup room database.
 
@@ -50,21 +51,33 @@ Core SHA-256: `3d3303b24a1d697bb8607a80386ddc0d3080ebdf05715a80cdef9e4406d5dd85`
   dialog/layout/accessibility assertions. `a3-main-first.log` and
   `a3-main-first/` contain the reports, traces and manifests. No retries.
   Browser peak 1,410,260,992 bytes / 10 GiB, OOM delta 0, margin 86.87%.
-- A-1: **no MU-1 fail-first proof claimed**. Dry-run initially stopped on a
-  missing build digest, then a fixture executable named `opencode` collided
-  with OpenCode's TMPDIR/opencode directory (renamed to `opencode-relay`).
-  The corrected dry run then reached real native session creation but timed
-  out waiting for managed create's join. `native.jsonl` shows an active
-  credential, zero enabled opencode-go models, real session reads, and an empty
-  `/api/mcp` list. This is a setup/native-path blocker before MU-1.
+- A-1: `dry-run-9.log` passes real managed create without prompts on
+  `anthropic/claude-fable-5-2`. The earlier network-isolated dry runs and native
+  policy experiments are retained as setup failures, not product failures.
+  `a1-main-first.log` (tester commit 5b776da1; command and identity in
+  `a1-first-proof.json`) fails MU-1: the worker stays recovering instead of
+  needs-you. Its managed native launch reports only opencode enabled, one
+  active credential, and the original Anthropic session model, with no prompt. Native observations are under
+  `scratch-evidence/case-3494226662/`.
 
-The host provides `mcp:{teamup:{...}}` through OPENCODE_CONFIG_CONTENT.
-OpenCode 2.4.2's model-free `mcp add --global` writes `mcp:{servers:{...}}`.
-Installing the unchanged host config as a private native config file did not
-produce an MCP connection either. That diagnostic was removed from the fixture;
-no config envelope is translated and no startup defect is hidden. The source of
-truth for the method/scope ruling is Alice; blocker packet
-`msg_acx515hhtcjc4f99rb55en6mtg` copies Dave.
+A-1's current core SHA-256 is
+`89e2ff70c606936a700f7e1ad0f734f1a38d0beb9cdd0b4c8e968dbf436b7aab`;
+product source is still c5e7f526. The earlier core digest above belongs to A-2/A-3.
+The synthetic Anthropic credential has no real API access and is never used for
+inference; the real copied credential supplies the remaining OpenCode catalog.
+
+Alice's ruling `msg_qzgrj54qaj1br13dfjnkbpvzc4` keeps A-1 end to end and classifies
+the original dry-run problem as setup. Read-only live observations found Gil's
+21:54:15Z launch with the same `mcp:{teamup:{...}}` env-var shape and the native
+log's `mcp connected` (24 tools) at 21:54:16Z. Installing the project plugin alone
+did not repair the isolated dry run; allowing native network access did
+(`dry-run-7.log`). No live process or configuration was changed. Native policy
+experiments did not reliably hide the provider on managed Start, so they are
+retained separately as `a1-main-setup-config.log` and `a1-main-setup-policy.log`.
+
+A-2's final oracle now says `go back to 1.0.`, per Alice's text correction. Its
+carried first-main failure remains decisive before that final string because
+the warning and final needs-you transition were absent; A-2/A-3 were not rerun.
 
 The repair-page driver, post-repair native check, A-3's dialog/bounds/axe checks
 and A-2's no-retry assertion remain unexercised until their prerequisites pass.
@@ -73,4 +86,5 @@ These observations are fail-first evidence, not acceptance or a full browser run
 Cleanup: owned scratch processes/containers ended, copied credential homes and
 builds removed, and the temporary node_modules link removed. Sanitized logs and
 native observations are retained under the evidence root (scratch-evidence/);
-the clean test-at334 branch/worktree remain for composition and the A-1 ruling.
+the test-at334 branch/worktree remain for composition. Acceptance waits for
+Dave's exact composed head.
