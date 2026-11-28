@@ -96,7 +96,7 @@ test("A-3 clock expiry gives expired plain overlay",async({page})=>{
 test("A-3 another browser revokes trust and overlay is plain",async({page,browser})=>{
   await paired(page);const context=await browser.newContext({viewport:page.viewportSize()!});
   try{const admin=await context.newPage();await paired(admin,room.launchURL,()=>room.browserOutput,"PLAINWORDS administrator");const panel=await access(admin);
-    await expect(panel.getByRole("button",{name:"Revoke Disposable browser",exact:true})).toHaveCount(1);await panel.getByRole("button",{name:"Revoke Disposable browser",exact:true}).click();
+    await expect(panel.locator(".trusted-browser-list > li").filter({hasText:"Disposable browser"}).getByRole("button",{name:"Revoke",exact:true})).toHaveCount(1);await panel.locator(".trusted-browser-list > li").filter({hasText:"Disposable browser"}).getByRole("button",{name:"Revoke",exact:true}).click();
     await admin.getByRole("dialog",{name:"Revoke Disposable browser?",exact:true}).getByRole("button",{name:"Revoke",exact:true}).click();
     await denied(page,"This browser is not trusted for this project. Pair it again from the project address.");
   }finally{await context.close();}
@@ -113,7 +113,7 @@ test("A-3 self-revoke successful receipt overrides an earlier stream denial",asy
   });
   try{
     await expect(panel.getByText("This browser",{exact:true})).toHaveCount(1);
-    await panel.getByRole("button",{name:"Revoke Disposable browser",exact:true}).click();
+    await panel.locator(".trusted-browser-list > li").filter({hasText:"Disposable browser"}).getByRole("button",{name:"Revoke",exact:true}).click();
     await page.getByRole("dialog",{name:"Revoke Disposable browser?",exact:true}).getByRole("button",{name:"Revoke",exact:true}).click();
     await expect.poll(()=>receiptHeld,"successful upstream receipt is held from page").toBe(true);
     await denied(page,"This browser is not trusted for this project. Pair it again from the project address.");

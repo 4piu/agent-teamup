@@ -65,7 +65,7 @@ test("the pairing code is monospace, large, spaced and selectable, with an annou
   expect(style.size / style.body).toBeGreaterThanOrEqual(1.45);
   expect(style.spacing).not.toBe("normal");
   expect(style.select).toBe("all");
-  // "Pairing code" is the row's one label, in the left column; the copy button sits beside the code and the countdown bar below it.
+  // "Pair a browser" is the row's one label, in the left column; the copy button sits beside the code and the countdown bar below it.
   const label = panel.getByText("Pair a browser", {exact: true});
   await expect(label).toHaveCount(1);
   const codeBox = (await code.boundingBox())!;
@@ -269,7 +269,7 @@ for (const width of [1280, 390]) {
       // wide panel, and the revoke icon beside it; on a phone it drops to its own line with the icon.
       const name = (await row.getByRole("textbox").boundingBox())!;
       const expire = (await row.locator(".trusted-browser-expiry").boundingBox())!;
-      const revoke = (await row.getByRole("button", {name: /^Revoke /}).boundingBox())!;
+      const revoke = (await row.getByRole("button", {name: "Revoke", exact: true}).boundingBox())!;
       if (width >= 640) {
         expect(expire.y).toBeLessThan(name.y + name.height);
         expect(expire.x).toBeGreaterThanOrEqual(name.x + name.width - 1);
