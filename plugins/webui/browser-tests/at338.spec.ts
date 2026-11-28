@@ -27,7 +27,7 @@ async function groupedRows(panel: Locator, width: number) {
     return {label:label.textContent?.trim(), weight:getComputedStyle(label).fontWeight, bordered,
       height:row.getBoundingClientRect().height, paddingX:parseFloat(style.paddingLeft), paddingY:parseFloat(style.paddingTop),
       stacked:c.top >= l.bottom - 1, columns:c.left >= l.right - 1,
-      wide:Boolean(control.querySelector("textarea")), labelColumnWidth:labelColumn.width,
+      wide:Boolean(control.querySelector("textarea")), disclosure:row.matches("button[aria-expanded]"), labelColumnWidth:labelColumn.width,
       expectedLabelWidth:16 * parseFloat(getComputedStyle(document.documentElement).fontSize),
       valueLeft:c.left, radios:control.getAttribute("role") === "radiogroup",
       firstChoiceLeft:choiceLefts.length ? Math.min(...choiceLefts) : null};
@@ -39,10 +39,11 @@ async function groupedRows(panel: Locator, width: number) {
     expect.soft(row.height, `${row.label}: row height`).toBeGreaterThanOrEqual(52);
     expect.soft(row.paddingX, `${row.label}: horizontal padding`).toBe(16);
     expect.soft(row.paddingY, `${row.label}: vertical padding`).toBe(12);
-    expect.soft(width < 640 ? row.stacked : row.columns || row.stacked, `${row.label}: responsive label/value placement`).toBe(true);
+    expect.soft(row.disclosure ? row.columns : width < 640 ? row.stacked : row.columns || row.stacked, `${row.label}: responsive label/value placement`).toBe(true);
   }
   if (width >= 640) {
-    const columns = rows.filter(row => !row.wide);
+    // ST-5 keeps the disclosure chevron at the right; wide text areas span below the label.
+    const columns = rows.filter(row => !row.wide && !row.disclosure);
     expect(columns.length, "desktop value columns are present").toBeGreaterThan(0);
     const left = columns[0].valueLeft;
     for (const row of columns) {
