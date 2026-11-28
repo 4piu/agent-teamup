@@ -202,6 +202,10 @@ func TestAT334A1MissingModel(t *testing.T) {
 		t.Fatalf("MU-1: want needs_you %q; got %+v", want, last)
 	}
 	// Apply a real listed pair without waking; Start then uses the row's pair.
+	beforeRepair, err := os.ReadFile(filepath.Join(h.f.root, "native.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	at334RepairPage(t, h, c.MemberID, listed)
 	if w := h.llWorker(c.MemberID); w.State != "needs_you" {
 		t.Fatalf("MC-2: model change woke worker: %+v", w)
@@ -220,7 +224,7 @@ func TestAT334A1MissingModel(t *testing.T) {
 		t.Fatal("model-free oracle: native prompt was sent")
 	}
 	var matched bool
-	for _, line := range strings.Split(string(native), "\n") {
+	for _, line := range strings.Split(string(native[len(beforeRepair):]), "\n") {
 		var event struct {
 			Kind  string `json:"kind"`
 			Model struct {
