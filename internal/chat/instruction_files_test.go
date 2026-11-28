@@ -2,6 +2,7 @@ package chat
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,11 @@ func instructionRevision(t *testing.T, room *roomFixture) int64 {
 func TestSyncInstructionsBumpsRevisionOnlyWhenTheDigestChanges(t *testing.T) {
 	room := newRoomFixture(t)
 	before := instructionRevision(t, room)
+	member := mustAttachAgent(t, room, "room-instruction-reader").Member
+	checkpoint, err := room.repo.InstructionChangesAfter(room.ctx, member.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	events := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type='room.instructions.updated'")
 
 	// Same content again: nothing moves.
@@ -41,6 +47,11 @@ func TestSyncInstructionsBumpsRevisionOnlyWhenTheDigestChanges(t *testing.T) {
 		t.Fatalf("events = %d, want %d", got, events+1)
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
+	changes, err := room.repo.InstructionChangesAfter(room.ctx, member.ID, checkpoint.ThroughSequence)
+	want := []InstructionChange{{Source: "room", Revision: before + 1}}
+	if err != nil || !slices.Equal(changes.Changed, want) {
+		t.Fatalf("room file edit from cursor %d = %+v, %v, want %v", checkpoint.ThroughSequence, changes, err, want)
+	}
 
 	// Reverting to older content is a new revision, not the old one.
 	room.files.Write(RoomInstructionFile, testDefaultRoomInstructions)
@@ -102,6 +113,10 @@ func TestChannelInstructionFilesFollowTheChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	channel := created.Channel
+	member := mustAttachAgent(t, room, "channel-instruction-reader").Member
+	if _, err := room.repo.SetChannelCohort(room.ctx, room.actor, channel.ID, channel.Revision, []string{member.ID}); err != nil {
+		t.Fatal(err)
+	}
 	name := ChannelInstructionFile(channel.ID)
 	if !strings.HasPrefix(name, "instructions/channels/chn_") || !strings.HasSuffix(name, ".md") {
 		t.Fatalf("file name %q", name)
@@ -114,6 +129,19 @@ func TestChannelInstructionFilesFollowTheChannel(t *testing.T) {
 	if err != nil || got.Revision != 1 || got.Text != "channel policy" {
 		t.Fatalf("channel instruction = %+v, %v", got, err)
 	}
+	checkpoint, err := room.repo.InstructionChangesAfter(room.ctx, member.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEdit := func(path string, revision, after int64) int64 {
+		t.Helper()
+		changes, err := room.repo.InstructionChangesAfter(room.ctx, member.ID, after)
+		want := []InstructionChange{{Source: "channel", ChannelID: channel.ID, Name: channel.Name, Revision: revision}}
+		if err != nil || !slices.Equal(changes.Changed, want) {
+			t.Fatalf("channel %s edit from cursor %d = %+v, %v, want %v", path, after, changes, err, want)
+		}
+		return changes.ThroughSequence
+	}
 	updated, err := room.repo.UpdateInstruction(room.ctx, room.actor, channel.ID, 1, "second")
 	if err != nil || updated.Revision != 2 || updated.Text != "second" {
 		t.Fatalf("update = %+v, %v", updated, err)
@@ -121,6 +149,13 @@ func TestChannelInstructionFilesFollowTheChannel(t *testing.T) {
 	if text, _ := room.files.Text(name); text != "second" {
 		t.Fatalf("file = %q", text)
 	}
+	afterRoute := assertEdit("route", 2, checkpoint.ThroughSequence)
+	room.files.Write(name, "edited by hand")
+	if err := room.repo.SyncInstructions(room.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertEdit("file sync", 3, afterRoute)
+
 	current, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.ID)
 	if err != nil {
 		t.Fatal(err)
