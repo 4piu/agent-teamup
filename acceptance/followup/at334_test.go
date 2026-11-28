@@ -70,7 +70,7 @@ func TestAT334A2AppUpdate(t *testing.T) {
 // at334OpenCode makes a private app home because this scenario changes settings.
 // Credentials are copied by SQLite backup, never printed; no model turn is sent.
 // The source app and every live room are untouched.
-func at334OpenCode(t *testing.T) (*p6RealHost, string) {
+func at334OpenCode(t *testing.T) (*p6RealHost, string, *string) {
 	t.Helper()
 	f := newFixture(t)
 	nativeHome := filepath.Join(f.root, "native-home")
@@ -117,6 +117,7 @@ d.commit();d.close()
 	f.must("plugin", "enable", sessionManagerID, "--json")
 	h := &p6RealHost{f: f, owner: f.operator()}
 	var chosen string
+	var chosenEffort *string
 	f.waitFor(60*time.Second, func() bool {
 		var hosts struct {
 			Hosts []struct {
@@ -140,8 +141,12 @@ d.commit();d.close()
 		for _, a := range hosts.Hosts[0].Report.Adapters {
 			if a.Adapter == "opencode-service" {
 				for _, m := range a.Models {
-					if strings.HasPrefix(m.Model, "anthropic/") && len(m.Efforts) == 0 {
+					if strings.HasPrefix(m.Model, "anthropic/") {
 						chosen = m.Model
+						if len(m.Efforts) > 0 {
+							e := m.Efforts[0]
+							chosenEffort = &e
+						}
 						return true
 					}
 				}
@@ -149,14 +154,14 @@ d.commit();d.close()
 		}
 		return false
 	}, "real OpenCode's enabled catalog in private home")
-	return h, chosen
+	return h, chosen, chosenEffort
 }
 
 // A-1 creates and stops a real worker on a synthetic native credential, then
 // disconnects that provider in the private app home. No host row is seeded.
 func TestAT334A1MissingModel(t *testing.T) {
-	h, listed := at334OpenCode(t)
-	res := h.f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "at334-create", "args": map[string]any{"host": h.hostID, "template": "at334-oc", "folder": h.f.project, "model": listed, "effort": nil, "display_name": "at334-opencode", "description": "", "autocompact": "auto"}})
+	h, listed, initialEffort := at334OpenCode(t)
+	res := h.f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "at334-create", "args": map[string]any{"host": h.hostID, "template": "at334-oc", "folder": h.f.project, "model": listed, "effort": initialEffort, "display_name": "at334-opencode", "description": "", "autocompact": "auto"}})
 	var c p6Created
 	res.decode(t, &c)
 	if res.Status != 201 || c.MemberID == "" {
