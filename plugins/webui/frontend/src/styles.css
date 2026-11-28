@@ -764,6 +764,7 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
   grid-template-columns: repeat(auto-fill, min(100%, var(--attachment-width)));
   gap: var(--space-2);
 }
+.message-attachments { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--attachment-width)), 20rem)); }
 .attachment-chips { max-height: 8rem; overflow-y: auto; }
 .message-attachments .attachment-item { height: 100%; margin: 0; }
 .message-attachments .attachment-file { flex-basis: calc(100% - 1rem - var(--space-1_5)); }
@@ -771,7 +772,8 @@ aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem);
 .message-attachments .attachment-name .ui-truncated { width: 100%; }
 .draft-file-label { display: grid; min-width: 0; }
 @media (max-width: 640px) {
-  .attachment-chips, .message-attachments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .attachment-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .message-attachments { grid-template-columns: minmax(0, min(100%, 20rem)); }
   .draft-file img { width: 1rem; height: 1rem; }
   .message-attachments .attachment-name { white-space: normal; }
 }
@@ -878,7 +880,8 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .recipient-choices {overflow-y:auto;overscroll-behavior:contain;min-height:0;}
 .recipient-choices [role="group"] > p {margin: var(--space-2) var(--space-1_5) var(--space-1);color:var(--muted-foreground);font-size: var(--text-sm);font-weight:650;}
 .recipient-choices button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-1_5); width: 100%; min-width: 0; min-height: max(1.75rem, var(--hit-height)); padding: var(--space-1) var(--space-2); text-align: left; color: var(--foreground); border-radius: var(--radius-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recipient-choices button:hover {background:var(--accent);}
+.recipient-choices button { border-color: transparent; background: transparent; box-shadow: none; }
+.recipient-choices button:hover, .recipient-choices button:focus-visible, .recipient-choices button[aria-selected="true"] {background:var(--accent);}
 .recipient-choices .member-avatar {flex:none;}
 .recipient-choices .recipient-name {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .recipient-choices p {font-size: var(--text-sm);color:var(--muted-foreground);margin: var(--space-1) var(--space-1_5);}
@@ -973,12 +976,13 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 /* RINGFIT FR-9: the key hint shares the toolbar line, between the attach and send buttons. */
 .composer-actions > .hint { flex: 1 1 0; min-width: 0; font-size: var(--text-sm); }
 /* RINGFIT FR-7: a message's attachment tile has two lines: icon and name, then the size and the actions. */
-.message-attachments .attachment-item { display: grid; grid-template-columns: 1rem minmax(0, 1fr); grid-auto-columns: auto; grid-auto-flow: row; align-items: center; column-gap: var(--space-1_5); row-gap: var(--space-1); }
+.message-attachments .attachment-item { display: grid; grid-template-columns: 1rem minmax(0, 1fr); align-items: center; column-gap: var(--space-1_5); row-gap: var(--space-1); }
 .message-attachments .attachment-file, .message-attachments .attachment-file-title { display: contents; }
 .message-attachments .attachment-item > .icon, .message-attachments .attachment-item > svg { grid-area: 1 / 1; align-self: center; }
 .message-attachments .attachment-item .attachment-name { grid-area: 1 / 2 / 2 / -1; min-width: 0; justify-self: start; max-width: 100%; align-self: center; }
-.message-attachments .attachment-item .attachment-file-title > small { grid-area: 2 / 1 / 3 / 3; align-self: center; }
-.message-attachments .attachment-item > .icon-button { grid-row: 2; align-self: center; }
+.message-attachments .attachment-actions-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
+.message-attachments .attachment-actions-row > small { margin-inline-end: auto; white-space: nowrap; }
+.message-attachments .attachment-actions-row > .icon-button { flex: none; }
 .message-attachments .attachment-file > :not(.attachment-file-title), .message-attachments .attachment-item > .validation-error { grid-column: 1 / -1; grid-row: 3; }
 .ui-truncated-text { gap: 0; }
 

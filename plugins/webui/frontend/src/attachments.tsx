@@ -139,11 +139,12 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
       <div className="attachment-file"><div className="attachment-file-title">
       {kind === "image" ? <Button variant="link" type="button" className="attachment-name" aria-label={item.file_name} title={item.file_name} onClick={() => setImageOpen(true)}><TruncatedText text={item.file_name} filename /></Button>
         : <a className="attachment-name" aria-label={item.file_name} title={item.file_name} href={url} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? item.file_name : undefined}><TruncatedText text={item.file_name} filename /></a>}
-      <small>{attachmentBytes(item.size_bytes)}</small>
       </div>{details}</div>
-      <FileDownload url={url} name={item.file_name} />
-      {actions}
-      {owner && <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
+      <div className="attachment-actions-row"><small>{attachmentBytes(item.size_bytes)}</small>
+        <FileDownload url={url} name={item.file_name} />
+        {actions}
+        {owner && <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
+      </div>
       {imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}
       {confirm && <Dialog open actions="footer" title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" confirmVariant="destructive" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
