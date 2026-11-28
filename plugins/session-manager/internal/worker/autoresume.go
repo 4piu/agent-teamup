@@ -113,6 +113,9 @@ func limitWindows(windows []adapter.LimitWindow) []teamup.RuntimeLimitWindow {
 // A recoverable failure that can still be retried advances the stored deadline.
 func (a *Actor) failLimitResume(ctx context.Context, cause error, failedStart bool) error {
 	if err := a.stopApp(ctx, a.subject()); err != nil {
+		if failedStart {
+			a.logNativeStartFailure(cause)
+		}
 		return err
 	}
 	a.appEvents = nil

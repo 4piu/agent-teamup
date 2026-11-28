@@ -387,3 +387,30 @@ func TestAppUpdateReopenedRecoveryKeepsTimestampUntilJoin(t *testing.T) {
 		t.Fatalf("reopen should read again and reset log deduplication: reads=%d logs=%q", app.versionReads, *logs)
 	}
 }
+
+func TestAppUpdateLogsLimitedLaunchFailureWhenStopAlsoFails(t *testing.T) {
+	w := sampleWorker()
+	w.RunSwitch, w.State = "run", "limited"
+	w.ResumesAtUS = int64ptr(time.Unix(10, 0).UnixMicro())
+	w.Model = stringPtr("old")
+	stopErr := errors.New("native shutdown failed")
+	startErr := errors.New("native launch failed before joining")
+	app := &appUpdateTestAdapter{models: []adapter.ModelChoice{{Model: "old"}}}
+	app.actorApp.err = stopErr
+	a, _, _, logs := appUpdateActor(t, w, app, func(WorkerRecord) error { return nil })
+
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("try-now", "start"))})
+	if got := mustEvent(t, a, ActorEvent{}).Worker; got.State != "limited" || got.LaunchNonce == nil {
+		t.Fatalf("Try now did not launch and wait for a join: state=%s nonce=%v", got.State, got.LaunchNonce)
+	}
+	for range 2 {
+		_, err := a.Handle(context.Background(), ActorEvent{App: &adapter.Event{Kind: adapter.Error, Err: startErr}})
+		if !errors.Is(err, stopErr) {
+			t.Fatalf("app event returned %v, want %v", err, stopErr)
+		}
+	}
+	want := []string{"worker member: start failed: recoverable: native launch failed before joining"}
+	if !slices.Equal(*logs, want) {
+		t.Errorf("host log after start and stop both failed: got=%q want=%q", *logs, want)
+	}
+}
