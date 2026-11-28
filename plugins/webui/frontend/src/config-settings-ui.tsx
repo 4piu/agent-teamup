@@ -127,7 +127,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});resetDraft(confirmed);setFailure(undefined);setSaved(false);}
   };
   const choices = unitChoices(entry.unit);
-  return <FormRow className="config-entry" data-config-key={entry.key} label={entry.label} htmlFor={entry.unit === "format" ? undefined : id} help={<>{entry.meaning}<code className="config-key-hint">{entry.key}</code></>}>
+  return <FormRow className="config-entry" data-config-key={entry.key} label={entry.label} htmlFor={entry.unit === "format" ? undefined : id} help={entry.meaning}>
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
         ? <Switch id={id} aria-label={entry.label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>

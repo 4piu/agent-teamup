@@ -43,6 +43,23 @@ it("U-3 Rename opens the name in place with Save and Cancel; Escape closes it",(
  expect(f.button("Rename")).toBeTruthy();
  expect(f.rename).not.toHaveBeenCalled();
 });
+it("U-3 Escape keeps a pending rename open until the save completes", async () => {
+ const f = fixture();
+ let completeSave!: () => void;
+ f.rename.mockImplementationOnce(() => new Promise<void>(resolve => { completeSave = resolve; }));
+ f.startRename();
+ f.type("Renamed");
+ f.submit();
+ f.render();
+ const event = {key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn()};
+ f.find(n => n.props?.className === "trusted-browser-row").props.onKeyDown(event);
+ f.render();
+ expect(event.preventDefault).toHaveBeenCalled();
+ expect(event.stopPropagation).toHaveBeenCalled();
+ expect(f.find(n => n.type === Input).props.value).toBe("Renamed");
+ completeSave();
+ await vi.waitFor(() => { f.render(); expect(f.has(n => n.type === Input)).toBe(false); });
+});
 it("a name that normalizes to the saved one skips the PUT and resets the box",()=>{
  const f=fixture();f.startRename();f.type(" Current browser ");f.submit();f.render();
  expect(f.rename).not.toHaveBeenCalled();

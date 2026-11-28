@@ -68,16 +68,14 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
   const hint = <>Enter the code in the browser you want to trust.{!liveCode && <span className="pairing-code-state">
     {stateText}{countdown && ` · ${countdown.text()}`}
   </span>}</>;
-  const seconds = Math.ceil((countdown?.remaining() ?? 0) / 1000);
-  const timeLeft = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} left`;
   return <FormRow label="Pair a browser" help={hint}>
-    {liveCode && <div className="pairing-code-row">
+    {code && countdown && liveCode && <div className="pairing-code-row">
       <output className="pairing-code" aria-label="Current pairing code">{liveCode}</output>
       <Button variant="outline" onClick={() => {
         setStatus(undefined);
         void copyPairingCode(liveCode).then(setStatus);
       }}>Copy</Button>
-      <span className="pairing-code-expiry" title={`Expires ${formatTime(code!.expires_at)}`}>{timeLeft}</span>
+      <span className="pairing-code-expiry" title={`Expires ${formatTime(code.expires_at)}`}>{countdown.left()} left</span>
     </div>}
     <span className="pairing-copy-status" role="status">{status}</span>
   </FormRow>;
@@ -106,13 +104,14 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
     if (message !== undefined) setError({message});
     saving.current = false;setPending(undefined);
   };
-  const {options, selected} = expiryOptions(store.value?.default_expire_after_days);
+  const browsers = store.value;
+  const {options, selected} = expiryOptions(browsers?.default_expire_after_days);
   const codeExpired = useCallback(() => void store.loadCode(), [store]);
   return <div className="trusted-settings" role="region" aria-label="Trusted browsers">
     <FormSection>
       <PairingCodeBlock code={store.code} receivedAt={store.codeReceivedAt} onExpired={codeExpired} />
       <FormRow label="Default expiry for new browsers" htmlFor="browser-default-expiry">
-        <Select id="browser-default-expiry" disabled={!store.value || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
+        <Select id="browser-default-expiry" disabled={!browsers || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
           {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </Select>
       </FormRow>
@@ -122,12 +121,11 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
       else void store.loadCode();
     }} />)}
     <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
-    <FormSection title="Trusted browsers">
-      {store.value?.clients.length === 0 && <p className="ui-form-row">No trusted browsers.</p>}
-      {store.value && store.value.clients.length > 0 && <ul className="trusted-browser-list">
-        {store.value.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === store.value!.current_client_id} store={store} />)}
+    {browsers && <FormSection title="Trusted browsers">
+      {browsers.clients.length === 0 ? <p className="ui-form-row">No trusted browsers.</p> : <ul className="trusted-browser-list">
+        {browsers.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === browsers.current_client_id} store={store} />)}
       </ul>}
-    </FormSection>
+    </FormSection>}
   </div>;
 }
 
@@ -192,10 +190,10 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
   const actionPending = pending || savingExpiry;
   return <li data-client-id={client.id}>
     <div className="trusted-browser-row" onKeyDown={event => {
-      if (event.key !== "Escape" || event.defaultPrevented || !editing || pending) return;
+      if (event.key !== "Escape" || event.defaultPrevented || !editing) return;
       event.preventDefault();
       event.stopPropagation();
-      cancelName();
+      if (!pending) cancelName();
     }}>
       <div className="trusted-browser-details">
         <div className="trusted-browser-name-line">

@@ -16,7 +16,6 @@
 .config-value { display: block; margin: 0; }
 .config-confirmed { margin: 0 0 var(--space-1_5); }
 .config-settings .validation-error p { margin: 0; }
-.config-key-hint { display: block; margin-top: var(--space-1); font-size: var(--text-sm); color: var(--muted-foreground); }
 .config-entry-form { flex-wrap: wrap; }
 .config-entry-form:has(> [data-slot="native-select-wrapper"]) {
   display: grid;

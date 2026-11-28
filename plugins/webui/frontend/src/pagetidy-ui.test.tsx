@@ -28,7 +28,7 @@ const save=()=>[...host.querySelectorAll("button")].find(button=>button.textCont
 
 it("TD-10..13 opens in minutes, hides Save/default until changed and writes exact milliseconds",async()=>{
   const {fetchJSON}=await setup();expect(host.querySelector("input")!.value).toBe("10");expect(host.querySelector("select")!.value).toBe("minutes");expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default:");
-  expect(host.querySelector("label")!.textContent).toBe("Stop an unused room after");expect(host.querySelector(".config-key-hint")!.textContent).toBe("idle_timeout_ms");
+  expect(host.querySelector("label")!.textContent).toBe("Stop an unused room after");expect(host.querySelector(".ui-form-help")!.textContent).toBe("Idle timeout.");expect(host.textContent).not.toContain("idle_timeout_ms");
   await fill("15");expect(save()).toBeTruthy();await submit();
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"r1",values:{idle_timeout_ms:900000}});
   expect(save()).toBeUndefined();expect(host.textContent).toContain("Default: 10 minutes");

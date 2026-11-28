@@ -144,9 +144,9 @@
   }
   .ui-form-group > .ui-form-row + .ui-form-row,
   .ui-form-subrows:not([hidden]) > .ui-form-row { border-top: 1px solid var(--border); }
-  .form-row {
+  :is(.form-row, .trusted-browser-row) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    grid-template-columns: 16rem minmax(0, 1fr);
     align-items: center;
     gap: var(--space-2) var(--space-4);
   }
@@ -156,12 +156,9 @@
   .ui-form-label-text, .ui-form-help { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 400; }
   .ui-form-label-text { color: var(--foreground); }
   .ui-form-help { margin: 0; color: var(--muted-foreground); }
-  @media (min-width: 640px) {
-    .form-row:not([data-wide]) > .ui-form-control { justify-items: end; text-align: end; }
-    .form-row:not([data-wide]) > .ui-form-control > :is(form, .appearance-group, .pairing-code-row) { justify-content: flex-end; }
-  }
+  .form-row:not([data-wide]) > .ui-form-control { justify-items: start; }
   @media (max-width: 639px) {
-    .form-row { grid-template-columns: minmax(0, 1fr); }
+    :is(.form-row, .trusted-browser-row) { grid-template-columns: minmax(0, 1fr); }
   }
 
   /* A checkbox or radio is a native input drawn as the shadcn checkbox and radio-group parts (DS-3: our tokens). */

@@ -144,21 +144,40 @@ it("U-1 groups General rows in layout order", () => {
   expect(settingsGroups(markup)).toEqual([
     [null, ["Project name"]],
     ["Appearance", ["Theme", "Accent colour"]],
-    ["Notifications", ["Alerts for messages to me", "Desktop notifications", "Message sound"]],
+    ["Notifications", ["Desktop notifications", "Message sound"]],
     ["Messages", ["New messages are addressed to", "Message display", "Send messages with"]],
   ]);
   const host = document.createElement("div");
   host.innerHTML = markup;
-  const notification = host.querySelector<HTMLInputElement>("#settings-desktop-notifications")!;
-  expect([...notification.labels!].some(label => label.textContent === "Desktop notifications")).toBe(true);
+  const switches = [...host.querySelectorAll<HTMLInputElement>('input[role="switch"]')];
+  expect(switches.map(control => [...control.labels!].map(label => label.textContent).filter(Boolean))).toEqual([
+    ["Desktop notifications"], ["Message sound"],
+  ]);
+  expect(host.querySelectorAll('input[type="checkbox"]:not([role="switch"])')).toHaveLength(4);
 });
 
-it("U-1 groups Access pairing and default expiry separately from trusted browsers", () => {
+it("U-1 groups Access pairing and default expiry and omits the list while loading", () => {
   const markup = renderToStaticMarkup(<trustedModule.TrustedClientSettings access={{path: "/example/"} as BrowserAccess} />);
   expect(settingsGroups(markup)).toEqual([
     [null, ["Pair a browser", "Default expiry for new browsers"]],
-    ["Trusted browsers", []],
   ]);
+});
+
+it("U-1 shows the Trusted browsers group once its list has loaded", async () => {
+  const access = {path: "/example/", wait: async () => () => undefined} as unknown as BrowserAccess;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/trusted-clients")
+    ? Response.json({revision: 1, default_expire_after_days: null, current_client_id: "", clients: []})
+    : Response.json({code: null, remaining_ms: 0, locked: true})));
+  try {
+    const markup = await renderedMarkup(<trustedModule.TrustedClientSettings access={access} />);
+    expect(settingsGroups(markup)).toEqual([
+      [null, ["Pair a browser", "Default expiry for new browsers"]],
+      ["Trusted browsers", []],
+    ]);
+    expect(markup).toContain("No trusted browsers.");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("room instructions in Settings", () => {

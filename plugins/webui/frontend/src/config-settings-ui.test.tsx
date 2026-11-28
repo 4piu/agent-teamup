@@ -39,7 +39,7 @@ it("R-2 keeps the draft during delay, serializes saves and shows Saved only afte
   expect(field().querySelector("input")!.value).toBe("2000");expect(field().textContent).not.toContain("Saved");expect(field().textContent).toContain("Saving…");
   expect(field().querySelector("input")!.readOnly).toBe(true);expect(field("other").querySelector("button")!.disabled).toBe(true);
   set(doc("r2",2000));await act(async()=>finish({revision:"r2",lines:[]}));
-  expect(field().querySelector("input")!.value).toBe("2000");expect(field().querySelector("code")!.textContent).toBe("timeout_ms");expect(field().textContent).toContain("Default: 1000");expect(field().textContent).toContain("Saved");
+  expect(field().querySelector("input")!.value).toBe("2000");expect(field().textContent).toContain("Default: 1000");expect(field().textContent).toContain("Saved");
   await act(async()=>vi.advanceTimersByTime(3000));expect(field().textContent).not.toContain("Saved");
 });
 it("R-3 Retry repeats the same rejected edit and revision", async()=>{
@@ -162,7 +162,8 @@ it("U-1 groups Room rows in layout order, including restart and instructions", a
 });
 
 it("U-2 opens Advanced for a focus request and retains drafts when it is toggled", async () => {
-  const entries = [{...doc().entries[0], group: "advanced", key: "advanced_delay"}];
+  const regularEntry = doc().entries[0];
+  const entries = [regularEntry, {...regularEntry, group: "advanced", key: "advanced_delay"}];
   const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
   const render = (focusKey?: string, focusRequest?: number) =>
     act(async () => root.render(<ConfigSettings store={store} focusKey={focusKey} focusRequest={focusRequest} />));
@@ -182,6 +183,9 @@ it("U-2 opens Advanced for a focus request and retains drafts when it is toggled
   const input = advanced.querySelector("input")!;
   expect(document.activeElement).toBe(input);
   expect(input.value).toBe("2000");
+  const advancedRow = advanced.querySelector('[data-config-key="advanced_delay"]')!;
+  expect(advancedRow.querySelector(".ui-form-help")?.textContent).toBe("A delay.");
+  expect(advancedRow.textContent).not.toContain("advanced_delay");
   await act(async () => disclosure.click());
   expect(advanced.hidden).toBe(true);
   await render("advanced_delay", 2);

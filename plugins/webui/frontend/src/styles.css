@@ -640,8 +640,7 @@ button:not(.ui-button) { font: inherit; }
 .webui-settings { display: grid; grid-template-columns: minmax(0, 1fr); }
 .appearance-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5) var(--space-3_5); }
 .appearance-label { flex-basis: 100%; font-weight: 600; font-size: var(--text-sm); color: var(--muted-foreground); }
-.accent-swatches { display: flex; flex-wrap: wrap; gap: var(--space-1_5) var(--space-3_5); }
-@media (min-width: 640px) { .webui-settings .accent-swatches { justify-content: flex-end; } }
+.accent-swatches { display: flex; flex-wrap: wrap; gap: var(--space-1_5) var(--space-2_5); }
 .accent-swatch { position: relative; display: inline-flex; align-items: center; gap: var(--space-1_5); min-height: max(1.75rem, var(--hit-height)); cursor: pointer; }
 .accent-swatch input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; }
 .accent-swatch .swatch { width: 1rem; height: 1rem; border-radius: 50%; background: var(--swatch); }
@@ -905,12 +904,6 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .trusted-browser-list { list-style: none; margin: 0; padding: 0; }
 .trusted-browser-list > li { min-height: 52px; padding: var(--space-3) var(--space-4); box-sizing: border-box; }
 .trusted-browser-list > li + li { border-top: 1px solid var(--border); }
-.trusted-browser-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-}
 .trusted-browser-details { min-width: 0; }
 .trusted-browser-name-line { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .trusted-browser-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
@@ -918,9 +911,6 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .trusted-browser-current { flex-shrink: 0; }
 .trusted-browser-times { display: block; font-size: var(--text-sm); color: var(--muted-foreground); }
 .trusted-browser-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-@media (max-width: 639px) {
-  .trusted-browser-row { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* Phone targets (artboards 5 and 6, contract A5): the header Channels and Members buttons and every sheet's Close are 44 px. */
 @media (max-width: 52rem) {

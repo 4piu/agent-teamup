@@ -15,8 +15,12 @@ export class PairingCountdown {
   fraction(): number {return this.code.window_ms > 0 ? Math.min(1, this.remaining() / this.code.window_ms) : 0;}
   /** "Expires in 4:12", or "Reopens in 3:05" while locked; whole seconds, rounded up so 0:00 means zero. */
   text(): string {
+    return `${this.code.locked ? "Reopens" : "Expires"} in ${this.left()}`;
+  }
+  /** Time remaining as m:ss. */
+  left(): string {
     const seconds = Math.ceil(this.remaining() / 1000);
-    return `${this.code.locked ? "Reopens" : "Expires"} in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   }
   /** True once, when the countdown first reaches zero: the moment to load the code again. */
   reloadDue(): boolean {
