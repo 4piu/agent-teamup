@@ -47,6 +47,8 @@ describe("attachments", () => {
     const html = renderToStaticMarkup(<BrowserResources tabID={"a".repeat(32)} loadID={"b".repeat(32)} base={base}><AttachmentItem item={item} controller={{} as RoomController} owner={false} /></BrowserResources>);
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;image&gt;.png");
+    expect(html).toContain('class="ui-truncated-head">&lt;image&gt;</span><span class="ui-truncated-tail">.png</span>');
+    expect(html).toMatch(/class="attachment-actions-row"><small>1 B<\/small>.*aria-label="Download &lt;image&gt;.png"/);
     const removed = renderToStaticMarkup(<BrowserResources tabID={"a".repeat(32)} loadID={"b".repeat(32)} base={base}><AttachmentItem item={{...item, removed: true}} controller={{} as RoomController} owner /></BrowserResources>);
     expect(removed).toContain("removed");
     expect(removed).not.toContain("href=");

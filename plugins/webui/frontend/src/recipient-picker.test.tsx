@@ -1,5 +1,7 @@
 import {describe,it,expect} from "vitest";
-import {recipientChoices,recipientAddition} from "./recipient-picker";
+import {createRef} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import {RecipientPicker,recipientChoices,recipientAddition} from "./recipient-picker";
 import type {Member} from "./types";
 const member=(id:string,name:string,kind="agent")=>({id,display_name:name,kind}as Member);
 describe("recipient choices",()=>{
@@ -20,6 +22,16 @@ describe("recipient choices",()=>{
  it("no matches is an empty view, with no implicit recipient change",()=>{
   const selected=["a"],members=[member("a","Agent"),member("b","Peer","human")];const result=recipientChoices(members,selected,["a","b"],"ops","missing");expect(result).toEqual({everyone:undefined,inChannel:[],notInChannel:[]});expect(selected).toEqual(["a"]);
  });
+});
+
+it("renders open picker choices as borderless menu rows",()=>{
+ const html=renderToStaticMarkup(<RecipientPicker open channelID="chn_global" channelName="global" locked={false}
+  members={[member("a","Agent")]} recipients={[]} audience={["a"]} trigger={createRef<HTMLButtonElement>()}
+  composer={createRef<HTMLTextAreaElement>()} heading={createRef<HTMLHeadingElement>()} onClose={()=>undefined}
+  onSelect={()=>undefined} id="recipient-picker" />);
+ const choices=[...html.matchAll(/<button[^>]*data-variant="([^"]+)"[^>]*data-recipient-id="([^"]+)"[^>]*>/g)];
+ expect(choices.map(choice=>[choice[1],choice[2]])).toEqual([["ghost","*"],["ghost","a"]]);
+ expect(html).not.toMatch(/<button[^>]*data-variant="outline"[^>]*data-recipient-id=/);
 });
 
 it("click-time addition rejects removed/selected exact IDs and expands the current audience once",()=>{
