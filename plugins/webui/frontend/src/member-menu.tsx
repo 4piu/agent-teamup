@@ -162,7 +162,7 @@ export function ChangeModelForm({ member, controller, onDone }: {
         return <p role="status">Host offline</p>;
     const choice = choices.models.find(item => item.model === model), valid = Boolean(choice && (!choice.efforts.length || choice.efforts.includes(effort)));
     return <WorkerCommandForm memberID={member.id} kind="change_model" args={{ model, effort: choice?.efforts.length ? effort : null }} controller={controller} onDone={onDone} label="Change model" disabled={!valid} closeOnAdmission={whileBusy}>
-  <p>{whileBusy ? "Applies from its next turn. The task it's working on now finishes on its current model." : "Applies to its next turns; the conversation and its history stay the same."}</p>
+  <p>{worker?.state === "stopped" || worker?.state === "needs_you" ? "Applies when it next starts." : whileBusy ? "Applies from its next turn. The task it's working on now finishes on its current model." : "Applies to its next turns; the conversation and its history stay the same."}</p>
   <WorkerModelFields adapter={choices} model={model} effort={effort} onModel={value => { setModel(value); setEffort(""); }} onEffort={setEffort}/>
  </WorkerCommandForm>;
 }

@@ -29,7 +29,7 @@ export type CardAction = "model" | "autocompact" | "conversation" | "commands";
 export function cardOffers(member: Member, operator: boolean, hostsLoaded: boolean, hosts: WorkerHost[]) {
   const online = hostsLoaded && !hostOffline(member, hosts);
   const offer = adapterOffer(member, hosts);
-  return {model: operator && isManaged(member) && online && member.worker?.state === "running" && offer.change_model,
+  return {model: operator && isManaged(member) && online && (member.worker?.state === "running" || member.worker?.state === "stopped" || member.worker?.state === "needs_you") && offer.change_model,
     autocompact: operator && isManaged(member) && online && Boolean(member.worker) && offer.autocompact,
     conversation: operator && isManaged(member) && online && Boolean(member.worker), commands: operator && isManaged(member)};
 }
