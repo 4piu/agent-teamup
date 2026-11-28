@@ -8,7 +8,10 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const reason = "OpenCode was updated from opencode v2.4.1 to opencode v2.4.2, and Teamup can't start it since. Update Teamup, or go back to opencode v2.4.1. The details are in the host's log.";
 const updateWarning = "OpenCode was updated from opencode v2.4.1 to opencode v2.4.2. Teamup can't start it yet. Still trying.";
 
-async function expectWholeReason(card: Locator, text: string) {
+async function expectWholeReason(card: Locator, text: string, hasClose: boolean) {
+  // Alice: the phone sheet has Close; the desktop hover popover has none.
+  await expect(card.getByRole("button", {name:"Close", exact:true})).toHaveCount(hasClose ? 1 : 0);
+  await expect(card.locator(".member-card-close")).toHaveCount(hasClose ? 1 : 0);
   // Check separation independently of the existing state label.
   await expect(card.locator(".member-card-chips .ui-badge").filter({hasText:text})).toHaveCount(0);
   const line = card.getByText(text, {exact:true});
@@ -17,14 +20,15 @@ async function expectWholeReason(card: Locator, text: string) {
     const card = element.closest(".member-card, .member-sheet")!;
     const box = card.getBoundingClientRect();
     const badges = card.querySelector(".member-card-chips")!.getBoundingClientRect();
-    const close = card.querySelector(".member-card-close")!.getBoundingClientRect();
+    const close = card.querySelector(".member-card-close")?.getBoundingClientRect();
     const range = document.createRange(); range.selectNodeContents(element);
     const rects = [...range.getClientRects()];
     return {belowBadges:element.getBoundingClientRect().top >= badges.bottom - 1,
       inside:rects.length > 0 && rects.every(r => r.left >= box.left - 1 && r.right <= box.right + 1 && r.top >= box.top - 1 && r.bottom <= box.bottom + 1),
-      clearOfClose:rects.every(r => r.right <= close.left || r.left >= close.right || r.bottom <= close.top || r.top >= close.bottom)};
+      clearOfClose:!close || rects.every(r => r.right <= close.left || r.left >= close.right || r.bottom <= close.top || r.top >= close.bottom),
+      badgesClearOfClose:!close || badges.right <= close.left || badges.left >= close.right || badges.bottom <= close.top || badges.top >= close.bottom};
   });
-  expect(geometry).toEqual({belowBadges:true,inside:true,clearOfClose:true});
+  expect(geometry).toEqual({belowBadges:true,inside:true,clearOfClose:true,badgesClearOfClose:true});
 }
 for (const theme of ["light", "dark"] as const) {
   test(`AT-334 A-3 recovering update warning, ${theme}`, async ({page, request}, info) => {
@@ -40,7 +44,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     if (info.project.name === "phone") await page.getByRole("button", {name:"Members", exact:true}).click();
     const card = await openMemberCard(page, personRow(page, "opencode-worker a1b2c3"));
-    await expectWholeReason(card, updateWarning);
+    await expectWholeReason(card, updateWarning, info.project.name === "phone");
     await card.screenshot({path:info.outputPath(`recovering-${theme}.png`)});
     await expectLayoutBounds(page, info, `${info.title} card`);
     expect((await new AxeBuilder({page}).options({resultTypes:["violations"]}).include(".member-card, .member-sheet").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations).toEqual([]);
@@ -59,7 +63,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     if (info.project.name === "phone") await page.getByRole("button", {name:"Members", exact:true}).click();
     const card = await openMemberCard(page, personRow(page, "opencode-worker a1b2c3"));
-    await expectWholeReason(card, reason);
+    await expectWholeReason(card, reason, info.project.name === "phone");
     await expect(card.getByRole("button", {name:/^Model: /})).toBeVisible();
     await card.screenshot({path:info.outputPath(`needs-you-${theme}.png`)});
     await expectLayoutBounds(page, info, `${info.title} card`);

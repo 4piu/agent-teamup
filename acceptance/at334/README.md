@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-11-28: apply Alice's A-3 setup ruling: require Close on the phone sheet and its absence on the desktop hover card; retain reason geometry, badge/Close separation, bounds, axe and dialog checks. Native and phone results at 045353b9 carry; desktop execution waits for the post-install composition grant.
+
 - 2026-11-28: extend A-3 for MC-4 to recovering update warnings and the longest app-changed needs-you text, including a state-only badge and full text bounds.
 - 2026-11-28: resolve the dry-run setup failure with network access; use a synthetic native provider credential and real stopped worker, with no host-row seed; update the app-changed exact text per Alice.
 - 2026-11-28: first cases and retained setup observations.
