@@ -264,26 +264,30 @@ func TestRestoredIdleRecordOpensTheSocketGate(t *testing.T) {
 }
 
 func TestStartOwnDeliveryReadsSessionStartRecordBeforeReturning(t *testing.T) {
-	root := t.TempDir()
-	at := time.Now().UTC()
-	if err := writeEventRecord(root, testSessionID, eventRecord{Status: "idle", ObservedAt: at, Event: "session_start_resume"}); err != nil {
-		t.Fatal(err)
-	}
-	port := newOwnDeliveryPort(testSessionID, "socket", nil)
-	room := newDeliveryRoomFor(testSessionID, "mem_claude")
-	connector, err := newFixtureOwnConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil }, port)
-	if err != nil {
-		t.Fatal(err)
-	}
-	connector.mu.Lock()
-	connector.room = room
-	connector.recordRoot = root
-	connector.mu.Unlock()
-	t.Cleanup(func() { _ = connector.Close(context.Background()) })
-	if err := connector.startOwnDelivery(room); err != nil {
-		t.Fatal(err)
-	}
-	if port.State().Busy {
-		t.Fatal("startOwnDelivery returned before applying the recorded SessionStart")
+	for _, event := range []string{"session_start_startup", "session_start_resume"} {
+		t.Run(event, func(t *testing.T) {
+			root := t.TempDir()
+			at := time.Now().UTC()
+			if err := writeEventRecord(root, testSessionID, eventRecord{Status: "idle", ObservedAt: at, Event: event}); err != nil {
+				t.Fatal(err)
+			}
+			port := newOwnDeliveryPort(testSessionID, "socket", nil)
+			room := newDeliveryRoomFor(testSessionID, "mem_claude")
+			connector, err := newFixtureOwnConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) { return room, nil }, port)
+			if err != nil {
+				t.Fatal(err)
+			}
+			connector.mu.Lock()
+			connector.room = room
+			connector.recordRoot = root
+			connector.mu.Unlock()
+			t.Cleanup(func() { _ = connector.Close(context.Background()) })
+			if err := connector.startOwnDelivery(room); err != nil {
+				t.Fatal(err)
+			}
+			if port.State().Busy {
+				t.Fatalf("startOwnDelivery returned before applying %s", event)
+			}
+		})
 	}
 }
