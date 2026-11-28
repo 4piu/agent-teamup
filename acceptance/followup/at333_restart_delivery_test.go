@@ -25,8 +25,9 @@ import (
 //	     normal message: handed over within the normal delay + 5 s; the trace has
 //	     `activity idle from ... session_start_resume` before `land`, and no
 //	     `held: app busy`. (CR-1, CR-2, CR-4)
-//	A-2  as A-1, with the connector process killed (SIGKILL, exact PID) before
-//	     Claude Code quits, so it is gone and restarted by the resume. (CR-2)
+//	A-2  Claude Code keeps running (no SessionStart); only the connector restarts
+//	     (its process is ended, `/mcp reconnect teamup` starts a new one); the new
+//	     connector's trace has `activity idle from record stop`. (CR-2)
 //	A-3  a member whose record's instructions watermark is below the event floor
 //	     after pruning; one channel instruction changed since, seven unchanged;
 //	     one landing carries exactly one `Instructions changed` line. (IN-2, IN-3)
@@ -53,9 +54,10 @@ const at333Delay = 3000 // normal_delay_ms of the Claude cases
 var (
 	at333IdleRE = regexp.MustCompile(`^\S+ activity idle from (live|record) session_start_resume at \S+`)
 	// An own-session connector writes `land_started` (managed links write `land ... attempt`); either marks the hand-over.
-	at333LandRE   = regexp.MustCompile(`^\S+ (land bat_[0-9a-z]+ |land_started bat_)`)
-	at333LoadedRE = regexp.MustCompile(`^\S+ record loaded rev (\d+): delivered through (\d+), instructions through (\d+)$`)
-	at333SavedRE  = regexp.MustCompile(`^\S+ record saved rev (\d+): delivered through (\d+), instructions through (\d+)$`)
+	at333IdleStopRE = regexp.MustCompile(`^\S+ activity idle from record stop at \S+`)
+	at333LandRE     = regexp.MustCompile(`^\S+ (land bat_[0-9a-z]+ |land_started bat_)`)
+	at333LoadedRE   = regexp.MustCompile(`^\S+ record loaded rev (\d+): delivered through (\d+), instructions through (\d+)$`)
+	at333SavedRE    = regexp.MustCompile(`^\S+ record saved rev (\d+): delivered through (\d+), instructions through (\d+)$`)
 )
 
 func at333Trace(c *ownClaude) string {
@@ -90,36 +92,45 @@ func at333Scenario(t *testing.T, killConnector bool) {
 	// pane after the app exits so the same terminal can resume it.
 	at333Tmux(t, c, "set-window-option", "-t", "owned:0", "remain-on-exit", "on")
 
-	if killConnector {
-		killOwnClaudeMCP(t, c) // exact PID, identity checked, SIGKILL
-		raw, _ := os.ReadFile(filepath.Join(f.root, "bridge-pid"))
-		pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-		f.waitFor(10*time.Second, func() bool { return syscall.Kill(pid, 0) != nil }, "the killed connector process is gone")
-	}
 	oldBridge, _ := os.ReadFile(filepath.Join(f.root, "bridge-pid"))
-
-	// Quit Claude Code the way a person does.
-	at333Tmux(t, c, "send-keys", "-t", "owned:0.0", "-l", "/exit")
-	time.Sleep(300 * time.Millisecond)
-	at333Tmux(t, c, "send-keys", "-t", "owned:0.0", "Enter")
-	f.waitFor(40*time.Second, func() bool {
-		return at333Tmux(t, c, "display-message", "-p", "-t", "owned:0.0", "#{pane_dead}") == "1"
-	}, "Claude Code quits on /exit")
-
-	// Resume the same conversation, as `claude --resume`; no prompt is typed.
-	sessionStarts := c.hookCount("SessionStart")
-	args := append([]string{}, c.args...)
-	for i, v := range args {
-		if v == "--session-id" {
-			args[i] = "--resume"
+	if killConnector {
+		// A-2: Claude Code keeps running; only the connector restarts, with no
+		// SessionStart. End the MCP server process (exact PID, identity checked),
+		// then ask Claude Code to start it again as a person does.
+		killOwnClaudeMCP(t, c)
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(oldBridge)))
+		f.waitFor(10*time.Second, func() bool { return syscall.Kill(pid, 0) != nil }, "the killed connector process is gone")
+		time.Sleep(time.Second)
+		at333Tmux(t, c, "send-keys", "-t", "owned:0.0", "-l", "/mcp reconnect teamup")
+		time.Sleep(300 * time.Millisecond)
+		at333Tmux(t, c, "send-keys", "-t", "owned:0.0", "Enter")
+		f.waitFor(40*time.Second, func() bool {
+			raw, _ := os.ReadFile(filepath.Join(f.root, "bridge-pid"))
+			return len(raw) > 0 && string(raw) != string(oldBridge) && f.member(c.operator, c.member).Presence != "offline"
+		}, "Claude Code starts a new connector and the member is online")
+	} else {
+		// A-1: quit Claude Code the way a person does, then resume the same
+		// conversation as `claude --resume`; no prompt is typed.
+		at333Tmux(t, c, "send-keys", "-t", "owned:0.0", "-l", "/exit")
+		time.Sleep(300 * time.Millisecond)
+		at333Tmux(t, c, "send-keys", "-t", "owned:0.0", "Enter")
+		f.waitFor(40*time.Second, func() bool {
+			return at333Tmux(t, c, "display-message", "-p", "-t", "owned:0.0", "#{pane_dead}") == "1"
+		}, "Claude Code quits on /exit")
+		sessionStarts := c.hookCount("SessionStart")
+		args := append([]string{}, c.args...)
+		for i, v := range args {
+			if v == "--session-id" {
+				args[i] = "--resume"
+			}
 		}
+		at333Tmux(t, c, append([]string{"respawn-pane", "-k", "-t", "owned:0.0", "-c", f.project}, args...)...)
+		f.waitFor(30*time.Second, func() bool {
+			raw, _ := os.ReadFile(filepath.Join(f.root, "bridge-pid"))
+			return len(raw) > 0 && string(raw) != string(oldBridge) && f.member(c.operator, c.member).Presence != "offline"
+		}, "the resumed conversation starts a new connector and the member is online")
+		f.waitFor(30*time.Second, func() bool { return c.hookCount("SessionStart") > sessionStarts }, "the resumed conversation's SessionStart hook ran")
 	}
-	at333Tmux(t, c, append([]string{"respawn-pane", "-k", "-t", "owned:0.0", "-c", f.project}, args...)...)
-	f.waitFor(30*time.Second, func() bool {
-		raw, _ := os.ReadFile(filepath.Join(f.root, "bridge-pid"))
-		return len(raw) > 0 && string(raw) != string(oldBridge) && f.member(c.operator, c.member).Presence != "offline"
-	}, "the resumed conversation starts a new connector and the member is online")
-	f.waitFor(30*time.Second, func() bool { return c.hookCount("SessionStart") > sessionStarts }, "the resumed conversation's SessionStart hook ran")
 	time.Sleep(time.Second) // the connector reads its event record at its poll interval
 	if os.Getenv("AT333_CONTROL_PROMPT") != "" {
 		// Positive control for the fixture only (never part of a verdict run):
@@ -156,11 +167,15 @@ func at333Scenario(t *testing.T, killConnector bool) {
 	}
 
 	lines := at333Lines(trace)
-	idle := at333IndexOf(lines, at333IdleRE, 0)
+	idleRE := at333IdleRE
+	if killConnector {
+		idleRE = at333IdleStopRE
+	}
+	idle := at333IndexOf(lines, idleRE, 0)
 	land := at333IndexOf(lines, at333LandRE, 0)
 	switch {
 	case idle < 0:
-		t.Errorf("AT333_PRODUCT_FAILURE: CR-1/CR-4: no `activity idle from <source> session_start_resume at <time>` line in the trace")
+		t.Errorf("AT333_PRODUCT_FAILURE: CR-1/CR-2/CR-4: no matching `activity idle from ...` line (A-1: session_start_resume; A-2: record stop) in the trace")
 	case land >= 0 && idle > land:
 		t.Errorf("AT333_PRODUCT_FAILURE: CR-4: the idle line (line %d) comes after the `land` line (line %d)", idle, land)
 	}
@@ -187,8 +202,8 @@ func at333Scenario(t *testing.T, killConnector bool) {
 		map[bool]int{false: 1, true: 2}[killConnector], delivered, idle, land, loaded, saved, c.calls.Load())
 }
 
-func TestAT333A1ResumeWithoutPromptDelivers(t *testing.T)            { at333Scenario(t, false) }
-func TestAT333A2ConnectorRestartedBeforeResumeDelivers(t *testing.T) { at333Scenario(t, true) }
+func TestAT333A1ResumeWithoutPromptDelivers(t *testing.T)                  { at333Scenario(t, false) }
+func TestAT333A2ConnectorRestartedUnderRunningClaudeDelivers(t *testing.T) { at333Scenario(t, true) }
 
 // A-3 (IN-2, IN-3): eight channel instructions exist; the member reads all of
 // them through a first landing, so its record's instructions watermark is at
