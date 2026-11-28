@@ -522,7 +522,7 @@ func decodeJSONObject(data []byte) (map[string]any, error) {
 
 func claudeSessionCheckHook() map[string]any {
 	return map[string]any{
-		"matcher": "^(startup|resume|clear|compact|fork)$",
+		"matcher": "^(resume|clear|compact|fork)$",
 		"hooks": []any{map[string]any{
 			"type": "mcp_tool", "server": mcpServerName, "tool": "session_check",
 			"input":   map[string]any{"native_subject": "${session_id}", "source": "${source}"},

@@ -142,6 +142,42 @@ func TestRouterRequiresAValidSessionID(t *testing.T) {
 	}
 }
 
+func TestRouterSessionCheckResumeOpensResolvedConnectorGate(t *testing.T) {
+	router, _ := newRouterFixture(t, testSessionID)
+	router.EnablePush(func(ctx context.Context, subject string) (*Connector, error) {
+		port := newOwnDeliveryPort(subject, "socket", nil)
+		return newFixtureOwnConnector(ctx, subject, func(context.Context, string) (Room, error) {
+			return newDeliveryRoomFor(subject, claudeRouterMember(subject)), nil
+		}, port)
+	})
+	if _, _, err := router.sessionCheck(context.Background(), nil, sessionCheckInput{NativeSubject: testSessionID, Source: "resume"}); err != nil {
+		t.Fatal(err)
+	}
+	connector, err := router.resolve(testSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connector.ownPort.State().Busy {
+		t.Fatal("router SessionStart resume did not open the resolved connector gate")
+	}
+}
+
+func TestLiveSessionCheckCompactLeavesGateBusy(t *testing.T) {
+	port := newOwnDeliveryPort(testSessionID, "socket", nil)
+	connector, err := newFixtureOwnConnector(context.Background(), testSessionID, func(context.Context, string) (Room, error) {
+		return newDeliveryRoomFor(testSessionID, "mem_claude"), nil
+	}, port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := connector.sessionCheck(context.Background(), nil, sessionCheckInput{NativeSubject: testSessionID, Source: "compact"}); err != nil {
+		t.Fatal(err)
+	}
+	if !port.State().Busy {
+		t.Fatal("SessionStart compact opened the delivery gate")
+	}
+}
+
 func TestRouterServesOnlyTheCurrentConversation(t *testing.T) {
 	router, fixture := newRouterFixture(t, testSessionID, routerOtherSession)
 	if err := sendTo(router, routerOtherSession); err == nil || !strings.Contains(err.Error(), "not the conversation this Claude process currently serves") {
