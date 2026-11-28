@@ -1,3 +1,4 @@
+import {chooseBrowserExpiry} from "./trusted-browser-helpers";
 import {test,expect,type Page} from "./csp-test";
 import {W3Room} from "./w3-real-fixture";
 import {W6RealRoom} from "./w6-real-fixture";
@@ -88,7 +89,7 @@ test("A-3 cookie removed gives unauthenticated plain overlay",async({page,contex
 });
 test("A-3 clock expiry gives expired plain overlay",async({page})=>{
   const clock=process.env.PLAINWORDS_CLOCK_FILE!;writeFileSync(clock,"0");
-  try{await paired(page);const panel=await access(page);await panel.getByRole("combobox",{name:"Expire Disposable browser",exact:true}).selectOption("1");
+  try{await paired(page);const panel=await access(page);await chooseBrowserExpiry(page,"Disposable browser","1");
     await expect(panel.getByText(/Expires/).first()).toBeVisible();await page.getByRole("button",{name:"Close",exact:true}).click();
     writeFileSync(clock,"86401");for(const value of ["hidden","visible"]){await page.evaluate(state=>{Object.defineProperty(document,"visibilityState",{configurable:true,value:state});document.dispatchEvent(new Event("visibilitychange"));},value);}await denied(page,"This browser was unused too long and must be paired again.");
   }finally{writeFileSync(clock,"0");}

@@ -11,7 +11,7 @@ for(const theme of ["light","dark"]as const)test(`trusted browser default empty 
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill("ZZZZ-ZZZZ");await page.getByRole("button",{name:"Pair browser",exact:true}).click();await expect(page.getByRole("alert")).toContainText("not correct");await expect(page.getByRole("alert")).not.toContainText(/\(\d{3}\)/);await page.screenshot({path:info.outputPath(`pairing-error-${theme}.png`)});
  const controls=await page.locator(".pairing-form input").evaluateAll(inputs=>inputs.map(input=>({height:input.getBoundingClientRect().height,font:Number.parseFloat(getComputedStyle(input).fontSize)})));for(const control of controls){expect(control.height).toBeGreaterThanOrEqual(32);expect(control.font).toBeGreaterThanOrEqual(14);}
  await pair(page);await settings(page);
- const name=page.getByRole("textbox",{name:"Name for Current browser",exact:true});await expect(name).toHaveValue("Current browser");
+ const name=page.locator(".trusted-browser-name");await expect(name).toHaveText("Current browser");
  const geometry=await name.evaluate(element=>({client:element.clientWidth,scroll:element.scrollWidth}));expect(geometry.client).toBeGreaterThan(0);
  const times=await page.locator(".trusted-browser-times time").evaluateAll(elements=>elements.map(element=>{const time=element as HTMLTimeElement;return{client:time.clientWidth,scroll:time.scrollWidth,title:time.title,dateTime:time.dateTime};}));
  for(const time of times){expect(time.scroll).toBeLessThanOrEqual(time.client+1);expect(time.dateTime).toMatch(/^\d{4}-\d{2}-\d{2}T/);expect(time.title).toContain(String(new Date(time.dateTime).getFullYear()));expect(time.title).toMatch(/\d:\d{2}/);}
@@ -24,9 +24,9 @@ for(const theme of ["light","dark"]as const)test(`trusted browser default empty 
  // API fixture pairing changes this context's cookie; return activates its
  // latest real grant. No synthetic rows or compatibility trust are inserted.
  await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await settings(page);
- await expect(page.locator(".trusted-browser-list > li")).toHaveCount(141);const last=page.locator(".trusted-browser-list > li").last();await last.scrollIntoViewIfNeeded();await expect(last.getByRole("textbox",{name:/^Name for /})).toBeVisible();
+ await expect(page.locator(".trusted-browser-list > li")).toHaveCount(141);const last=page.locator(".trusted-browser-list > li").last();await last.scrollIntoViewIfNeeded();await expect(last.locator(".trusted-browser-name")).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a","wcag2aa","wcag21aa"]).analyze()).violations).toEqual([]);
  await page.screenshot({path:info.outputPath(`trusted-many-narrow-${theme}.png`)});
- const input=last.getByRole("textbox");await input.focus();await input.fill("Keyboard rename");await input.press("Enter");await expect(last.getByRole("textbox",{name:"Name for Keyboard rename",exact:true})).toHaveValue("Keyboard rename");
+ await last.getByRole("button",{name:"Rename",exact:true}).click();const input=last.getByRole("textbox");await expect(input).toBeFocused();await input.fill("Keyboard rename");await input.press("Enter");await expect(last.locator(".trusted-browser-name")).toHaveText("Keyboard rename");
  await last.getByRole("button",{name:"Revoke",exact:true}).click();await expect(page.getByRole("dialog",{name:"Revoke Keyboard rename?",exact:true})).toBeVisible();await page.screenshot({path:info.outputPath(`trusted-revoke-${theme}.png`)});
 });
