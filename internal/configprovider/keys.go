@@ -78,7 +78,7 @@ var specialMeanings = map[string]string{
 	"format_version":         "File format; must be 2.",
 	"on_demand":              "Whether the room stops itself when idle and starts when something asks for it.",
 	"allow_dismissed_rejoin": "Whether a dismissed agent may join the room again.",
-	"display_name":           "The room's name shown on the web page; null shows none.",
+	"display_name":           "The room's name shown on the web page. Leave it empty to show none.",
 }
 
 var settingMeanings = map[string]string{
@@ -96,9 +96,9 @@ var settingMeanings = map[string]string{
 	"max_message_attachments":   "Most files one message may carry.",
 	"excerpt_bytes":             "Length of a message excerpt in history and in notices.",
 	"normal_delay_ms":           "How long a normal message waits before it wakes its recipient.",
-	"low_delay_ms":              "The same wait for a low message; -1 means never by itself.",
+	"low_delay_ms":              "The same wait for a low message. Never means it waits until something else wakes its recipient.",
 	"fetch_interval_ms":         "How often a connector checks its member's waiting mail.",
-	"land_message_count":        "Most newest messages shown per landing; 0 shows only a count.",
+	"land_message_count":        "The most messages shown in one delivery; 0 shows only a count.",
 	"service_change_rate_per_s": "Plugin resource changes accepted per second.",
 	"service_change_burst":      "Plugin resource changes accepted in one burst.",
 	"event_batch_window_ms":     "How long events are gathered into one batch.",
