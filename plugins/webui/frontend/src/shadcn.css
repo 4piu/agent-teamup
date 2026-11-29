@@ -150,8 +150,8 @@
     align-items: center;
     gap: var(--space-2) var(--space-4);
   }
-  /* ST-4: stacked options align the label with the first option's text line. */
-  .form-row:has(> .ui-form-control > .ui-choice ~ .ui-choice) { align-items: start; }
+  /* ST-4: a control column of two or more lines (stacked options, a switch with a note under it) aligns the label with its first line. */
+  .form-row:has(> .ui-form-control > * + *) { align-items: start; }
   .form-row[data-wide] { grid-template-columns: minmax(0, 1fr); }
   .form-row.settings-advanced-toggle { grid-template-columns: minmax(0, 1fr) auto; }
   .ui-form-label { min-width: 0; overflow-wrap: anywhere; }
