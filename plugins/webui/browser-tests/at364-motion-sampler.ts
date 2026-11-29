@@ -2,11 +2,12 @@ import {expect, type Page, type TestInfo} from "@playwright/test";
 
 // Observe before the action. The initial ResizeObserver sample runs after
 // layout/placement; rAF then samples each animation frame. Keep disappearing
-// nodes in the record and discover replacements used for visual close motion.
+// nodes in the record; closing must retain the original live element.
 export async function armMotion(page:Page, selector:string) {
   await page.evaluate(selector => {
     const w=window as any;
     const frames:any[]=[], motions:any[]=[], seen=new WeakSet<Animation>();
+    const originals=new Set(document.querySelectorAll(selector));
     let stopped=false, frame=0;
     const snapshot=(phase:string)=>{
       const parts=[...document.querySelectorAll<HTMLElement>(selector)].filter(el=>{
@@ -20,7 +21,7 @@ export async function armMotion(page:Page, selector:string) {
             if(Number(effect.getComputedTiming().duration)===0)continue;
             motions.push({at:now,duration:effect.getComputedTiming().duration,keys:effect.getKeyframes()});}
         }
-        return {opacity:Number(css.opacity),pointer:css.pointerEvents,inert:!!el.closest("[inert]"),
+        return {original:originals.has(el),copy:!!el.closest("[data-ui-exit],[data-ui-exit-copy]"),opacity:Number(css.opacity),pointer:css.pointerEvents,inert:!!el.closest("[inert]"),
           x:r.x-m.e-(o[0]||0)*(1-m.a),y:r.y-m.f-(o[1]||0)*(1-m.d),width:el.offsetWidth,height:el.offsetHeight,
           side:el.getAttribute("data-side")??el.parentElement?.getAttribute("data-side"),
           align:el.getAttribute("data-align")??el.parentElement?.getAttribute("data-align"),transform:css.transform,
@@ -66,7 +67,10 @@ export function checkMotion(record:Awaited<ReturnType<typeof takeMotion>>, ms:nu
     const values=record.frames.map(f=>f.neighbours[i]?.[key]).filter(v=>typeof v==="number");
     if(values.length)expect(Math.max(...values)-Math.min(...values),`neighbour ${i} ${key}`).toBeLessThanOrEqual(.5);
   }
-  if(closing)expect(record.frames.at(-1).parts,"surface leaves after closing").toHaveLength(0);
+  if(closing){
+    expect(painted.every(f=>f.parts.every((p:any)=>p.original&&!p.copy)),"close paints the original live element, never a copy").toBe(true);
+    expect(record.frames.at(-1).parts,"surface leaves after closing").toHaveLength(0);
+  }
 }
 
 export function checkMirrored(opened:Awaited<ReturnType<typeof takeMotion>>, closed:Awaited<ReturnType<typeof takeMotion>>) {

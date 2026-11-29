@@ -61,9 +61,9 @@ for(const width of [1440,390]) {
    await armMotion(page,s.selector);await s.close();const closed=await takeMotion(page,info,`${s.name}-close`);checkMotion(closed,s.end,true);checkMirrored(opened,closed);
    if(s.name==="conversation") {
     const offsets=closed.frames.flatMap(f=>f.parts.flatMap((p:any)=>p.scrolls)).filter((v:any)=>v!==null);
-    expect(offsets.length,"closing copy records reading position").toBeGreaterThan(1);
+    expect(offsets.length,"closing element records reading position").toBeGreaterThan(1);
     expect(Math.min(...offsets),"reading position preserved during slide out").toBeGreaterThan(0);
-    expect(Math.max(...offsets)-Math.min(...offsets),"no scroll jump in closing copy").toBeLessThanOrEqual(.5);
+    expect(Math.max(...offsets)-Math.min(...offsets),"no scroll jump in closing element").toBeLessThanOrEqual(.5);
    }
   }
   if(width===390) {
@@ -98,6 +98,14 @@ for(const width of [1440,390]) {
   for(const list of lists){
    await armMotion(page,list.selector);await list.open();
    const opened=await takeMotion(page,info,`${list.name}-open`);checkMotion(opened,120,false);
+   if(list.name==="recipient picker"){
+    const placed=await page.locator(list.selector).evaluate(el=>{
+     const r=el.getBoundingClientRect(),v=window.visualViewport;
+     return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,x:v?.offsetLeft??0,y:v?.offsetTop??0,width:v?.width??innerWidth,height:v?.height??innerHeight};
+    });
+    expect(placed.left).toBeGreaterThanOrEqual(placed.x);expect(placed.top).toBeGreaterThanOrEqual(placed.y);
+    expect(placed.right).toBeLessThanOrEqual(placed.x+placed.width);expect(placed.bottom).toBeLessThanOrEqual(placed.y+placed.height);
+   }
    await armMotion(page,list.selector);await list.close();
    const closed=await takeMotion(page,info,`${list.name}-close`);checkMotion(closed,120,true);checkMirrored(opened,closed);
    await box.fill("");
@@ -123,7 +131,7 @@ for(const width of [1440,390]) {
    const r=el.getBoundingClientRect(),button=document.createElement("button");
    button.id="at364-underlay";button.textContent="Motion underlay";
    Object.assign(button.style,{position:"fixed",left:`${r.x+r.width/2-24}px`,top:`${r.y+r.height/2-20}px`,width:"48px",height:"40px",zIndex:String(Number(getComputedStyle(document.documentElement).getPropertyValue("--z-toast"))-1)});
-   button.addEventListener("click",()=>{const w=window as any;w.__at364Click={at:performance.now(),closing:!!document.querySelector('[data-ending-style],[data-ui-exit]')};});
+   button.addEventListener("click",()=>{const w=window as any;w.__at364Click={at:performance.now(),closing:!!document.querySelector('[data-ending-style],[data-closing]')};});
    document.body.append(button);return {x:r.x+r.width/2,y:r.y+r.height/2};
   });
   await armMotion(page,'[role="menu"]');await page.keyboard.press("Escape");
@@ -137,6 +145,7 @@ for(const width of [1440,390]) {
   await actions(page);
   await page.getByRole("menu").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
   const popupID=await page.getByRole("menu").getAttribute("id");expect(popupID).toBeTruthy();
+  await page.getByRole("menu").evaluate(el=>{(window as any).__at364ReopenElement=el;});
   await page.keyboard.press("Escape");
   // Observe actual close progress, then read and reopen atomically inside that frame.
   const {before,after,reopened}=await trigger.evaluate((el,id)=>new Promise<{before:number;after:number;reopened:boolean}>((resolve,reject)=>{
@@ -153,6 +162,12 @@ for(const width of [1440,390]) {
   expect(reopened,"reopen state committed before the continuity sample").toBe(true);
   expect(before,"interruption occurs during close").toBeGreaterThan(0);expect(before).toBeLessThan(1);
   expect(Math.abs(after-before),"reopen continues from current opacity").toBeLessThan(.25);
+  const identity=await page.evaluate(id=>({
+   same:document.getElementById(id!)===(window as any).__at364ReopenElement,
+   count:document.querySelectorAll(`[id="${CSS.escape(id!)}"]`).length,
+   copies:document.querySelectorAll('[data-ui-exit],[data-ui-exit-copy]').length,
+  }),popupID);
+  expect(identity,"reopen retains exactly one live element without a closing copy").toEqual({same:true,count:1,copies:0});
   await page.keyboard.press("Escape");
  });
  test(`AT364 B-3 live settings Fast Off System and persistence ${width}`,async({page},info)=>{

@@ -217,7 +217,7 @@ test("fifty opens and closes return the DOM and listeners to the pre-open baseli
   const cdp = await page.context().newCDPSession(page);
   // Chromium keeps the last removed subtree alive until focus moves to something else, so each reading is taken with
   // focus in the composer and the pointer away from the messages.
-  const settle = async () => { await page.getByRole("textbox", {name: "Message"}).first().focus(); await page.mouse.move(1, 1); await page.waitForTimeout(400); };
+  const settle = async () => { await page.getByRole("textbox", {name: "Message"}).first().focus(); await page.mouse.move(1, 1); };
   const measure = async () => {
     await settle();
     for (let i = 0; i < 3; i++) await cdp.send("HeapProfiler.collectGarbage");
@@ -229,14 +229,22 @@ test("fifty opens and closes return the DOM and listeners to the pre-open baseli
   await row(page, 1).scrollIntoViewIfNeeded();
   const baseline = await measure();
   for (let i = 0; i < 50; i++) await cycle();
+  // AT-364 B-2: measure after the last live close ends, then collect garbage.
+  // No extra one-second grace period is part of this oracle.
+  await page.locator('[role="dialog"][aria-label="Reactions"]').evaluateAll(async nodes => {
+    await Promise.all(nodes.flatMap(node => node.getAnimations().map(animation => animation.finished.catch(() => {}))));
+  });
+  await expect(page.locator('[role="dialog"][aria-label="Reactions"]')).toHaveCount(0);
+  const elementsAfterClose = await page.evaluate(() => document.getElementsByTagName("*").length);
   const after = await measure();
   // b3758db I arm: retain raw counters even when the unchanged zero oracle fails.
   for (let i = 0; i < 3; i++) await cdp.send("HeapProfiler.collectGarbage");
   await page.waitForTimeout(1000);
   const afterGCAndOneSecond = await measure();
-  await info.attach("picker-retention-counts.json", {body: JSON.stringify({baseline, after, afterGCAndOneSecond,
+  await info.attach("picker-retention-counts.json", {body: JSON.stringify({baseline, elementsAfterClose, after, afterGCAndOneSecond,
     delta: {nodes: after.nodes - baseline.nodes, listeners: after.listeners - baseline.listeners, elements: after.elements - baseline.elements},
     settledDelta: {nodes: afterGCAndOneSecond.nodes - baseline.nodes, listeners: afterGCAndOneSecond.listeners - baseline.listeners, elements: afterGCAndOneSecond.elements - baseline.elements}}, null, 2), contentType: "application/json"});
+  expect(Math.max(0, elementsAfterClose-baseline.elements),"elements return after the last close duration").toBe(0);
   expect({nodes: Math.max(0, after.nodes - baseline.nodes), listeners: Math.max(0, after.listeners - baseline.listeners), elements: Math.max(0, after.elements - baseline.elements)}).toEqual({nodes: 0, listeners: 0, elements: 0});
   // The cost while open, for the handoff: live elements, DOM nodes and listeners the counters see, and the JS heap.
   await open(page); await page.waitForTimeout(250);
