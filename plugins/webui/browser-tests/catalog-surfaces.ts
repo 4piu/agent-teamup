@@ -18,7 +18,7 @@ const worker = "opencode-worker a1b2c3";
 export const modalScope = "dialog[open], [role=dialog][aria-modal=\"true\"]";
 const actionDialogScope = "dialog.ui-dialog[open]:not(.details-panel)";
 
-const phone = (page: Page) => page.viewportSize()!.width < 600;
+const phone = (page: Page) => page.viewportSize()!.width <= 640;
 export const dialog = (page: Page, name: string | RegExp) => page.getByRole("dialog", {name});
 /** Waits until the roster drawer has stopped sliding in, so a click never lands on a partly clipped row and scrolls it into view. */
 const drawerSettled = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => {

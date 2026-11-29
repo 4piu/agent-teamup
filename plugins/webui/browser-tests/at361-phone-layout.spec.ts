@@ -143,8 +143,8 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       snapshot.channels.find((channel:{id:string})=>channel.id==="chn_global").name="a-very-long-channel-name-for-compact-phone-layout";
       snapshot.through_sequence++;await request.post(`${mock}/test/snapshot`,{data:snapshot});
       await notificationStand(page); await page.emulateMedia({colorScheme:theme}); await openPaired(page); await expectPageConnected(page);
-      await height(page.locator("header.topbar"),48); await height(page.locator(".conversation-heading"),40);
-      await paintedHeight(button(page,"Edit channel"),40);
+      await height(page.locator("header.topbar"),48); await height(page.locator(".conversation-heading"),44);
+      await paintedHeight(button(page,"Edit channel"),32);
       const projectStyle=await page.locator(".project-name h1").evaluate(el=>({wrap:getComputedStyle(el).whiteSpace,overflow:getComputedStyle(el).textOverflow}));
       expect.soft(projectStyle).toEqual({wrap:"nowrap",overflow:"ellipsis"});
       const title = await page.locator(".conversation-heading h2").evaluate(el => ({size:getComputedStyle(el).fontSize,weight:getComputedStyle(el).fontWeight,wrap:getComputedStyle(el).whiteSpace}));
@@ -223,18 +223,31 @@ test.describe("AT-361 breakpoint", () => {
 for (const width of [320,390,640]) for (const theme of ["light","dark"] as const) {
   test.describe(`AT-361 F-4 banners ${width} ${theme}`,()=>{
     test.use({viewport:{width,height:844},isMobile:true,hasTouch:true});
-    test("B-3 For you and Questions keep compact banners and reachable tap targets",async({page,request},info)=>{
+    test("B-3 For you, Mentions and Questions keep compact banners and reachable tap targets",async({page,request},info)=>{
       test.skip(info.project.name!=="desktop","explicit phone geometry runs once");
       await seedCatalogRoom(page,request);await page.emulateMedia({colorScheme:theme});
       await openPaired(page);await expectPageConnected(page);
-      for(const id of ["room-for-you","room-questions"]) {
+      for(const id of ["room-for-you","room-mentions","room-questions"]) {
         await surfaces.find(s=>s.id===id)!.open(page);await settleAnimations(page);
-        await height(page.locator(".conversation-heading"),40);
+        await height(page.locator(".conversation-heading"),44);
         const controls=page.locator(".conversation-heading-controls button");
-        expect(await controls.count()).toBeGreaterThan(0);
-        if(id==="room-for-you")await height(button(page,"Mark all as read"),32);
-        else await height(page.locator(".conversation-heading-controls .segmented"),32);
-        await tapAreas(page,'.conversation-heading-controls button');
+        if(id!=="room-mentions") {
+          expect(await controls.count()).toBeGreaterThan(0);
+          if(id==="room-for-you")await height(button(page,"Mark all as read"),32);
+          else {
+            const group=page.locator(".conversation-heading-controls .segmented");
+            await height(group,32);
+            const halves=await group.locator("button").evaluateAll(els=>els.map(el=>{const b=el.getBoundingClientRect();return {left:b.left,right:b.right};}));
+            expect(halves).toHaveLength(2);
+            expect.soft(Math.abs(halves[0].right-halves[1].left),"switch halves abut without overlap").toBeLessThanOrEqual(.01);
+          }
+          const banner=(await page.locator(".conversation-heading").boundingBox())!;
+          for(const control of await controls.all()) {
+            const b=(await control.boundingBox())!;
+            expect.soft(Math.abs(b.y+b.height/2-22-banner.y),"44px tap extension stays inside its banner").toBeLessThanOrEqual(1);
+          }
+          await tapAreas(page,'.conversation-heading-controls button');
+        }
         expect.soft(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
       }
     });
