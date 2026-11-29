@@ -226,7 +226,17 @@ func TestAT345NativeLifecycle(t *testing.T) {
 		turn("AT345_NATIVE_A2")
 		f.waitFor(30*time.Second, func() bool {
 			w := worker()
-			return string(w["context"]) != "null" && len(w["context"]) > 0 && len(w["quota"]) > 2
+			b, _ := json.Marshal(w)
+			_ = os.WriteFile(filepath.Join(evidence, "a2-worker.json"), b, 0600)
+			var limits []struct {
+				Label string `json:"bucket_label"`
+			}
+			_ = json.Unmarshal(w["limits"], &limits)
+			labelled := len(limits) > 0
+			for _, limit := range limits {
+				labelled = labelled && limit.Label != ""
+			}
+			return string(w["context"]) != "null" && len(w["context"]) > 0 && labelled
 		}, "native context and labelled usage windows")
 		b, _ := json.Marshal(worker())
 		_ = os.WriteFile(filepath.Join(evidence, "a2-worker.json"), b, 0600)
