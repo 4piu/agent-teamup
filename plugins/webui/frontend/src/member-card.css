@@ -58,9 +58,10 @@
 
 .member-card .member-card-description[data-managed]{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .member-card-footer{justify-content:flex-start;gap:var(--space-2)}
-.member-usage { font-size: var(--text-xs); }
-.member-usage-meter .limit-text { display: none; }
-.member-usage-segment[data-historical]{color:var(--muted-foreground)}
+.member-usage { display: grid; gap: var(--space-2); min-width: 0; font-size: var(--text-xs); }
+.member-usage-block { display: block; min-width: 0; }
+.member-usage-block .limit-text { overflow-wrap: break-word; }
+.member-usage-block[data-historical] { opacity: .6; }
 .member-facts .fact[data-historical] .member-usage{color:var(--foreground)}
 .member-menu-separator{height:1px;background:var(--border);margin:var(--space-1) 0}
 .member-value-button.ui-button { max-width: calc(100% + 2 * var(--text-action-padding)); min-width: 0; gap: var(--space-1_5); background: transparent; border-color: var(--border); color: inherit; font-weight: inherit; }

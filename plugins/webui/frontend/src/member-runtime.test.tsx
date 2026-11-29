@@ -39,7 +39,7 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(facts["App"]).toBeUndefined();
     expect(appName(agent(full))).toBe("Claude Code 2.1.0");
     expect(text(facts["Context"].value)).toBe("76k of 200k tokens (38%)");
-    expect(text(facts.Usage.value)).toMatch(/^5-hour72% · \S+ \d+:\d\d [AP]M$/);
+    expect(text(facts.Usage.value)).toMatch(/^5-hour · 72% · resets \S+ \d+:\d\d [AP]M$/);
     expect(text(facts["Model"].value)).toBe("claude-opus-5-5 · high");
     expect(facts["Kind"]).toBeUndefined();
     } finally { clock.mockRestore(); }
@@ -87,7 +87,7 @@ describe("the profile card keeps every detail that left the row", () => {
     const window = (bucket: string, slot: string, kind: "weekly" | "five_hour") => ({...item, bucket_id: bucket, bucket_label: null, slot, kind,
       window_minutes: kind === "weekly" ? 10080 : 300, used_percent: 50, resets_at: null});
     const facts = label(agent({...emptyRuntime, limits: [window("codex", "primary", "weekly"), window("spark", "secondary", "weekly"), window("codex", "primary", "five_hour")]}));
-    expect(text(facts.Usage.value)).toContain("Weekly (codex primary)");
+    expect(text(facts.Usage.value)).toContain("Weekly (codex primary) · 50%");
     expect(text(facts.Usage.value)).toContain("Weekly (spark secondary)");
     expect(text(facts.Usage.value)).toContain("5-hour");
   });
@@ -145,4 +145,27 @@ it("W3, MC-4 shows the host reason as its own line under the card badge and repl
   expect(label(member).Reason).toBeUndefined();
   const recovered = renderToStaticMarkup(<MemberCardHeader member={{...member,worker:{...worker,reason:null}}}/>);
   expect(recovered).not.toContain("Still trying.");
+});
+
+describe("AT-347 the card's Usage reads like Context", () => {
+  const w = (kind: "five_hour" | "weekly", resets_at: string | null, historical = false) => ({...item, historical, bucket_id: "c", bucket_label: null, slot: kind, kind,
+    window_minutes: kind === "weekly" ? 10080 : 300, used_percent: kind === "weekly" ? 4 : 20, resets_at});
+  it("U-1 one full-width block per window: caption under the bar, meters unchanged", () => {
+    const m = agent({...emptyRuntime, limits: [w("weekly", "2026-10-21T12:00:00Z"), w("five_hour", "2026-10-20T13:10:00Z")]});
+    const markup = renderToStaticMarkup(<MemberCardBody member={m} />);
+    expect(markup).not.toContain("member-usage-segment");
+    const caps = markup.split('class="member-usage-block"').slice(1).map(x => x.match(/<span class="limit-text">(.*?)<\/span><\/span><\/span>/)![1].replace(/<[^>]*>/g, ""));
+    expect(caps[0]).toMatch(/^5-hour · 20% · resets .+/);
+    expect(caps[1]).toMatch(/^Weekly · 4% · resets .+/);
+    expect(markup).toContain('aria-label="5-hour limit"');
+    expect(markup).toContain('aria-valuetext="20% used, resets ');
+    expect(markup).toContain('aria-label="Weekly limit"');
+    const none = text(label(agent({...emptyRuntime, limits: [w("weekly", null)]})).Usage.value);
+    expect(none).toBe("Weekly · 4%");
+    expect(renderToStaticMarkup(label(agent({...emptyRuntime, limits: [w("weekly", "2026-10-21T12:00:00Z")]})).Usage.value as never)).toContain('title="');
+  });
+  it("U-2 only the historical window's block carries the marker", () => {
+    const html = renderToStaticMarkup(label(agent({...emptyRuntime, limits: [w("five_hour", null, true), w("weekly", null)]})).Usage.value as never);
+    expect(html.match(/data-historical/g)).toHaveLength(1);
+  });
 });
