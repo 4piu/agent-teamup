@@ -220,18 +220,34 @@ func parseRecord(app string, raw []byte, offset int64) []adapter.HistoryItem {
 	return items
 }
 
+// OpenCodePart is one session_part row of an assistant message: its ordinal
+// and its data, which has the shape of one inline content element.
+type OpenCodePart struct {
+	Ordinal int
+	Data    []byte
+}
+
+type openCodeBlock struct {
+	Type, ID, Name, Text string
+	State                struct {
+		Status         string
+		Input, Content json.RawMessage
+	}
+}
+
 // ParseOpenCode projects a materialized session_message row.
 func ParseOpenCode(id, kind string, raw []byte) []adapter.HistoryItem {
+	return ParseOpenCodeParts(id, kind, raw, nil)
+}
+
+// ParseOpenCodeParts projects a session_message row. An assistant row whose
+// inline content is empty takes its content from parts, in the order given
+// (AT-371 OC-1); a row with inline content ignores them.
+func ParseOpenCodeParts(id, kind string, raw []byte, parts []OpenCodePart) []adapter.HistoryItem {
 	var data struct {
 		Text    string
 		Time    struct{ Created int64 }
-		Content []struct {
-			Type, ID, Name, Text string
-			State                struct {
-				Status         string
-				Input, Content json.RawMessage
-			}
-		}
+		Content []openCodeBlock
 	}
 	if json.Unmarshal(raw, &data) != nil {
 		return nil
@@ -242,19 +258,14 @@ func ParseOpenCode(id, kind string, raw []byte) []adapter.HistoryItem {
 	}
 	if kind == "assistant" {
 		for n, b := range data.Content {
-			switch b.Type {
-			case "text":
-				items = append(items, TextItem(fmt.Sprintf("%s:%d", id, n), "reply", b.Text))
-			case "tool":
-				i := toolItem(b.ID, "opencode", b.Name, b.State.Input)
-				i.Tool.Status = map[string]string{"completed": "done", "error": "failed"}[b.State.Status]
-				if i.Tool.Status == "" {
-					i.Tool.Status = "running"
+			items = appendOpenCodeBlock(items, id, n, b)
+		}
+		if len(data.Content) == 0 {
+			for _, p := range parts {
+				var b openCodeBlock
+				if json.Unmarshal(p.Data, &b) == nil {
+					items = appendOpenCodeBlock(items, id, p.Ordinal, b)
 				}
-				out := valueText(b.State.Content)
-				i.Tool.Output = cut(out, 4<<10)
-				i.Tool.OutputBytes = len(out)
-				items = append(items, i)
 			}
 		}
 	}
@@ -262,6 +273,24 @@ func ParseOpenCode(id, kind string, raw []byte) []adapter.HistoryItem {
 		if data.Time.Created != 0 {
 			items[i].At = time.UnixMilli(data.Time.Created).UTC()
 		}
+	}
+	return items
+}
+
+func appendOpenCodeBlock(items []adapter.HistoryItem, id string, n int, b openCodeBlock) []adapter.HistoryItem {
+	switch b.Type {
+	case "text":
+		items = append(items, TextItem(fmt.Sprintf("%s:%d", id, n), "reply", b.Text))
+	case "tool":
+		i := toolItem(b.ID, "opencode", b.Name, b.State.Input)
+		i.Tool.Status = map[string]string{"completed": "done", "error": "failed"}[b.State.Status]
+		if i.Tool.Status == "" {
+			i.Tool.Status = "running"
+		}
+		out := valueText(b.State.Content)
+		i.Tool.Output = cut(out, 4<<10)
+		i.Tool.OutputBytes = len(out)
+		items = append(items, i)
 	}
 	return items
 }

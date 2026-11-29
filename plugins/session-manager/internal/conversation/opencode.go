@@ -57,6 +57,10 @@ func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQu
 		return p, err
 	}
 	defer rows.Close()
+	hasParts, err := openCodeHasParts(ctx, db)
+	if err != nil {
+		return p, err
+	}
 	var records []record
 	scanned := int64(0)
 	var oldest, newest int64
@@ -67,7 +71,13 @@ func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQu
 		if err = rows.Scan(&id, &seq, &kind, &size, &data); err != nil {
 			return p, err
 		}
-		items := ParseOpenCode(id, kind, []byte(data))
+		var parts []OpenCodePart
+		if hasParts && kind == "assistant" && size <= scanBudget {
+			if parts, err = openCodeParts(ctx, db, id); err != nil {
+				return p, err
+			}
+		}
+		items := ParseOpenCodeParts(id, kind, []byte(data), parts)
 		if size > scanBudget {
 			items = []adapter.HistoryItem{gapItem(subject, seq, size)}
 		}
@@ -164,6 +174,36 @@ func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQu
 	}
 	return p, nil
 }
+
+// openCodeHasParts reports whether the database has the session_part table
+// (OpenCode 2.4 and later); an older database reads as before (OC-3).
+func openCodeHasParts(ctx context.Context, db *sql.DB) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='session_part'`).Scan(&n)
+	return n > 0, err
+}
+
+// openCodeParts reads one message's parts in ordinal order. A part over the
+// row bound comes back with empty data and is skipped (OC-2).
+func openCodeParts(ctx context.Context, db *sql.DB, messageID string) ([]OpenCodePart, error) {
+	rows, err := db.QueryContext(ctx, `SELECT ordinal,CASE WHEN length(CAST(data AS BLOB))<=8388608 THEN data ELSE '' END FROM session_part WHERE message_id=? ORDER BY ordinal`, messageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var parts []OpenCodePart
+	for rows.Next() {
+		var p OpenCodePart
+		var data string
+		if err = rows.Scan(&p.Ordinal, &data); err != nil {
+			return nil, err
+		}
+		p.Data = []byte(data)
+		parts = append(parts, p)
+	}
+	return parts, rows.Err()
+}
+
 func gapItem(subject string, offset, size int64) adapter.HistoryItem {
 	n, unit := float64(size)/1024, "KB"
 	if size >= 1<<20 {
