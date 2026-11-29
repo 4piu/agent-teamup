@@ -175,7 +175,11 @@ test.describe("CARDPOLISH B-2 real room", () => {
         await client.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}); await client.detach();
       } else await row.click({button: "right"});
       await expect(page.getByRole("menu")).toBeVisible();
-      for (const move of ["Move up", "Move down"]) await expect(page.getByRole("menuitem", {name: move, exact: true})).toHaveCount(phone(page) ? 1 : 0);
+      for (const move of ["Move up", "Move down"]) {
+        const item = page.getByRole("menuitem", {name: move, exact: true});
+        await expect(item).toHaveCount(1);
+        await expect(item).toBeDisabled();
+      }
     };
     await openMenu(); await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: `Make ${w.name} a coordinator?`, exact: true});

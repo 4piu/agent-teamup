@@ -46,7 +46,10 @@ for (const width of [1440, 390]) test.describe(`AT-339 attachment name at ${widt
     const attachment = page.locator(`[data-message-id="${messageID}"] [data-attachment-id="att_at339_attachment_name"]`);
     const name = attachment.getByRole("link", {name: fileName, exact: true});
     await expect(name).toBeVisible();
-    await expect(name).toHaveText(fileName);
+    await expect(name).toHaveAccessibleName(fileName);
+    const fitted = name.locator(".ui-truncated-fitted");
+    await expect(fitted).toBeVisible();
+    await expect(fitted).toHaveText(fileName);
 
     const geometry = await name.evaluate((node) => {
       const card = node.closest<HTMLElement>(".attachment-item")!;
