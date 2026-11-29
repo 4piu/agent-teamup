@@ -1,1 +1,0 @@
-{"extends":"./tsconfig.json","include":["browser-tests/at356-phone-fixes.spec.ts","browser-tests/at356-env.d.ts"]}

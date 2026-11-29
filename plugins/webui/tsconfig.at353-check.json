@@ -1,1 +1,0 @@
-{"extends":"./tsconfig.json","include":["browser-tests/at353-attachment-chips.spec.ts","browser-tests/at353-env.d.ts"]}
