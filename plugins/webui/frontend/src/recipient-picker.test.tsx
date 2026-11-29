@@ -16,7 +16,10 @@ describe("recipient choices",()=>{
   expect(recipientChoices(members,["a"],["a"],"global","").inChannel).toEqual([]);
  });
  it("Everyone matches its full label and only appears with unselected current audience",()=>{
-  expect(recipientChoices([member("a","Agent")],[],["a"],"ops"," everyone IN # OPS ").everyone).toBe("Everyone in # ops (1)");
+  expect(recipientChoices([member("a","Agent"),member("b","Peer")],[],["a","b"],"ops"," everyone IN # OPS ").everyone).toBe("Everyone in # ops (2)");
+  // One member in the audience: that member is offered, never an Everyone choice (AT-358 RO-1, RO-2).
+  const one=recipientChoices([member("a","Agent")],[],["a"],"ops","");
+  expect(one.everyone).toBeUndefined();expect(one.inChannel.map(m=>m.id)).toEqual(["a"]);
   expect(recipientChoices([member("a","Agent")],["a"],["a"],"ops","").everyone).toBeUndefined();
  });
  it("no matches is an empty view, with no implicit recipient change",()=>{
@@ -26,11 +29,11 @@ describe("recipient choices",()=>{
 
 it("renders open picker choices as borderless menu rows",()=>{
  const html=renderToStaticMarkup(<RecipientPicker open channelID="chn_global" channelName="global" locked={false}
-  members={[member("a","Agent")]} recipients={[]} audience={["a"]} trigger={createRef<HTMLButtonElement>()}
+  members={[member("a","Agent"),member("b","Peer")]} recipients={[]} audience={["a","b"]} trigger={createRef<HTMLButtonElement>()}
   composer={createRef<HTMLTextAreaElement>()} heading={createRef<HTMLHeadingElement>()} onClose={()=>undefined}
   onSelect={()=>undefined} id="recipient-picker" />);
  const choices=[...html.matchAll(/<button[^>]*data-variant="([^"]+)"[^>]*data-recipient-id="([^"]+)"[^>]*>/g)];
- expect(choices.map(choice=>[choice[1],choice[2]])).toEqual([["ghost","*"],["ghost","a"]]);
+ expect(choices.map(choice=>[choice[1],choice[2]])).toEqual([["ghost","*"],["ghost","a"],["ghost","b"]]);
  expect(html).not.toMatch(/<button[^>]*data-variant="outline"[^>]*data-recipient-id=/);
 });
 

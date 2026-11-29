@@ -62,7 +62,8 @@ interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
 export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>, audience: readonly string[] = []): string[] {
   const visible = recipients.filter((id) => activeRecipientIDs.has(id));
-  if (audience.length > 0 && visible.length === audience.length) {
+  // Everyone stands for two or more members; a one-member audience is that member's own pill (AT-358 RO-1).
+  if (audience.length > 1 && visible.length === audience.length) {
     const selected = new Set(visible);
     if (audience.every((id) => selected.has(id))) return ["*"];
   }

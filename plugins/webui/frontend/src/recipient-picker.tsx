@@ -12,7 +12,8 @@ export function recipientChoices(members: Member[], selected: string[], audience
  const audienceIDs = new Set(audience);
  const remaining = members.filter(member => !selectedIDs.has(member.id) && member.display_name.toLowerCase().includes(filter));
  const everyone = `Everyone in # ${channel} (${audience.length})`;
- return {everyone: audience.some(id => !selectedIDs.has(id)) && everyone.toLowerCase().includes(filter) ? everyone : undefined,
+ // Everyone stands for two or more members; with one, that member is the choice (AT-358 RO-1).
+ return {everyone: audience.length > 1 && audience.some(id => !selectedIDs.has(id)) && everyone.toLowerCase().includes(filter) ? everyone : undefined,
   inChannel: remaining.filter(member => audienceIDs.has(member.id)),
   notInChannel: remaining.filter(member => !audienceIDs.has(member.id))};
 }

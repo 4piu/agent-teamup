@@ -39,6 +39,10 @@ describe("room shell", () => {
     const audience = ["mem_claude", "human_peer", "mem_worker"];
     expect(recipientPillIDs(audience, new Set(audience))).toEqual(audience);
     expect(recipientPillIDs(audience, new Set(audience), audience)).toEqual(["*"]);
+    // A one-member audience shows that member's pill, never Everyone, also when the field holds the aggregate (AT-358 RO-1).
+    expect(recipientPillIDs(["mem_claude"], new Set(["mem_claude"]), ["mem_claude"])).toEqual(["mem_claude"]);
+    // Two members stay Everyone (RO-2).
+    expect(recipientPillIDs(["mem_claude","human_peer"], new Set(["mem_claude","human_peer"]), ["mem_claude","human_peer"])).toEqual(["*"]);
   });
 
   it.each([undefined,"Room-wide coordination"])("passes saved member order and preserves the row tooltip (description=%s)", description => {

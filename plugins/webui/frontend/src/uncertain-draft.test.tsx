@@ -63,7 +63,8 @@ describe("CO-25 uncertain retry draft retention", () => {
     const requests=wire.fetchJSON.mock.calls.filter(([path,init])=>path==="/api/v1/messages"&&init?.method==="POST");
     expect(requests[1][1]?.body).toBe(requests[0][1]?.body);
     expect(requests[1][1]?.headers).toEqual(requests[0][1]?.headers);
-    if(!edited) expect(host.textContent).toContain("Everyone in # global");
+    // The channel's audience is one member, so the reset field names that member (AT-358 RO-1).
+    if(!edited){expect(host.textContent).not.toContain("Everyone in # global");expect(host.querySelector('[aria-label="Remove Other"]')).not.toBeNull();}
     expect(text.value).toBe(edited?"next message I have not sent":"");
   });
 });
