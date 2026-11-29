@@ -30,6 +30,9 @@ var canonicalSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4
 type response struct {
 	result json.RawMessage
 	fault  *rpcError
+	// updates is the number of session/update frames delivered to
+	// LaunchOptions.Update before this response was read.
+	updates int
 }
 
 type rpcError struct {
@@ -74,6 +77,8 @@ type Controller struct {
 	active                int
 	idle                  chan struct{}
 	acceptedNotifications map[string]bool
+	permissionAnswer      func(json.RawMessage) string
+	delivered             int // readLoop only: frames handed to update
 }
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
@@ -130,7 +135,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		cmd: command, stdin: stdin, nextID: 1, pending: make(map[int64]chan response),
 		done: make(chan struct{}), wait: make(chan error, 1), stderr: &boundedBuffer{limit: maximumStderr}, closeGrace: grace,
 		idle:                  make(chan struct{}),
-		acceptedNotifications: acceptedNotifications, update: options.Update,
+		acceptedNotifications: acceptedNotifications, update: options.Update, permissionAnswer: options.PermissionAnswer,
 		faulted: make(chan struct{}), tasks: make(map[string]*PromptTask), cleanupDone: make(chan struct{}),
 		cancellationGrace: options.CancellationGrace,
 	}
@@ -307,6 +312,100 @@ func (controller *Controller) LoadSession(ctx context.Context, cwd, sessionID st
 	return Session{ID: sessionID, ConfigOptions: result.ConfigOptions, Modes: result.Modes, Models: result.Models}, nil
 }
 
+// LoadSessionStdio is LoadSession with client-supplied stdio MCP servers. An
+// invalid entry fails before anything is written.
+func (controller *Controller) LoadSessionStdio(ctx context.Context, cwd, sessionID string, servers []StdioMCPServer) (Session, error) {
+	if !canonicalSessionID.MatchString(sessionID) {
+		return Session{}, errors.New("load requires an exact lowercase UUID")
+	}
+	if err := validateStdioRequest(cwd, servers); err != nil {
+		return Session{}, err
+	}
+	wire := make([]StdioMCPServer, len(servers))
+	for index, server := range servers {
+		if server.Args == nil {
+			server.Args = []string{}
+		}
+		if server.Env == nil {
+			server.Env = []EnvVar{}
+		}
+		wire[index] = server
+	}
+	var result struct {
+		ConfigOptions []map[string]any `json:"configOptions"`
+		Modes         map[string]any   `json:"modes"`
+		Models        map[string]any   `json:"models"`
+	}
+	replayed, err := controller.callCounting(ctx, "session/load", map[string]any{"cwd": cwd, "sessionId": sessionID, "mcpServers": wire}, &result, true)
+	if err != nil {
+		if native, ok := AsControllerError(err); ok && native.Kind == ErrorRemote {
+			native.DefiniteNoEffect = false
+			native.OutcomeUnknown = true
+		}
+		return Session{}, err
+	}
+	return Session{ID: sessionID, ConfigOptions: result.ConfigOptions, Modes: result.Modes, Models: result.Models, Replayed: replayed}, nil
+}
+
+var envVarName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+func validateStdioRequest(cwd string, servers []StdioMCPServer) error {
+	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
+		return errors.New("session cwd must be a canonical absolute path")
+	}
+	if len(servers) > 8 {
+		return errors.New("session requires at most 8 MCP servers")
+	}
+	seen := make(map[string]bool, len(servers))
+	for _, server := range servers {
+		if server.Name == "" || len(server.Name) > 128 || seen[server.Name] {
+			return errors.New("ACP MCP server name is invalid or duplicated")
+		}
+		seen[server.Name] = true
+		if !filepath.IsAbs(server.Command) || filepath.Clean(server.Command) != server.Command || strings.ContainsAny(server.Command, "\r\n\x00") {
+			return errors.New("ACP MCP server command must be a canonical absolute path")
+		}
+		if len(server.Args) > 16 {
+			return errors.New("ACP MCP server takes at most 16 arguments")
+		}
+		for _, arg := range server.Args {
+			if strings.ContainsAny(arg, "\r\n\x00") {
+				return errors.New("ACP MCP server argument is invalid")
+			}
+		}
+		if len(server.Env) > 16 {
+			return errors.New("ACP MCP server takes at most 16 environment variables")
+		}
+		names := make(map[string]bool, len(server.Env))
+		for _, variable := range server.Env {
+			if !envVarName.MatchString(variable.Name) || names[variable.Name] || strings.ContainsAny(variable.Value, "\r\n\x00") {
+				return errors.New("ACP MCP server environment variable is invalid")
+			}
+			names[variable.Name] = true
+		}
+	}
+	return nil
+}
+
+// ListSessionCatalog reads one session/list {cwd} answer and applies
+// ListSessions' row checks, except that a row's cwd may differ from cwd (it
+// must still be canonical and absolute).
+func (controller *Controller) ListSessionCatalog(ctx context.Context, cwd string) ([]SessionInfo, error) {
+	if !filepath.IsAbs(cwd) || filepath.Clean(cwd) != cwd {
+		return nil, errors.New("session list cwd must be canonical and absolute")
+	}
+	var result struct {
+		Sessions []SessionInfo `json:"sessions"`
+	}
+	if err := controller.call(ctx, "session/list", map[string]string{"cwd": cwd}, &result, false); err != nil {
+		return nil, err
+	}
+	if err := validSessionCatalog(result.Sessions, ""); err != nil {
+		return nil, err
+	}
+	return result.Sessions, nil
+}
+
 // ListSessions returns the complete unpaginated session catalog for providers
 // such as Cursor whose pinned ACP implementation advertises list but rejects
 // pagination cursors. Provider adapters remain responsible for applying exact
@@ -363,7 +462,7 @@ func validSessionCatalog(sessions []SessionInfo, cwd string) error {
 	}
 	seen := make(map[string]bool, len(sessions))
 	for _, session := range sessions {
-		if !canonicalSessionID.MatchString(session.ID) || session.CWD != cwd || !filepath.IsAbs(session.CWD) ||
+		if !canonicalSessionID.MatchString(session.ID) || (cwd != "" && session.CWD != cwd) || !filepath.IsAbs(session.CWD) ||
 			filepath.Clean(session.CWD) != session.CWD || seen[session.ID] || len(session.Title) > 1024 || len(session.UpdatedAt) > 128 {
 			return &ControllerError{Kind: ErrorProtocol, Operation: "session/list", Message: "session catalog is invalid", DefiniteNoEffect: true}
 		}
@@ -543,11 +642,18 @@ func (controller *Controller) killAndWait(ctx context.Context) error {
 }
 
 func (controller *Controller) call(ctx context.Context, method string, params any, target any, effectful bool) error {
+	_, err := controller.callCounting(ctx, method, params, target, effectful)
+	return err
+}
+
+// callCounting is call that also returns the number of session/update frames
+// delivered to LaunchOptions.Update before the answer was read.
+func (controller *Controller) callCounting(ctx context.Context, method string, params any, target any, effectful bool) (int, error) {
 	controller.mu.Lock()
 	if controller.terminal != nil || controller.closing {
 		terminal := controller.terminal
 		controller.mu.Unlock()
-		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller is closed", DefiniteNoEffect: true, Cause: terminal}
+		return 0, &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller is closed", DefiniteNoEffect: true, Cause: terminal}
 	}
 	id := controller.nextID
 	controller.nextID++
@@ -562,7 +668,7 @@ func (controller *Controller) call(ctx context.Context, method string, params an
 		controller.mu.Unlock()
 	}()
 	if err := controller.write(envelope{JSONRPC: "2.0", ID: mustJSON(id), Method: method, Params: mustJSON(params)}); err != nil {
-		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "request write failed", DefiniteNoEffect: !effectful, OutcomeUnknown: effectful, Cause: err}
+		return 0, &ControllerError{Kind: ErrorTransport, Operation: method, Message: "request write failed", DefiniteNoEffect: !effectful, OutcomeUnknown: effectful, Cause: err}
 	}
 	written = true
 	select {
@@ -572,21 +678,21 @@ func (controller *Controller) call(ctx context.Context, method string, params an
 			if message == "" || len(message) > 512 {
 				message = "ACP request was rejected"
 			}
-			return &ControllerError{Kind: ErrorRemote, Operation: method, Message: message, Code: outcome.fault.Code, DefiniteNoEffect: true}
+			return 0, &ControllerError{Kind: ErrorRemote, Operation: method, Message: message, Code: outcome.fault.Code, DefiniteNoEffect: true}
 		}
 		if target == nil {
-			return nil
+			return outcome.updates, nil
 		}
 		if err := json.Unmarshal(outcome.result, target); err != nil {
-			return &ControllerError{Kind: ErrorProtocol, Operation: method, Message: "response result is invalid", OutcomeUnknown: effectful, DefiniteNoEffect: !effectful, Cause: err}
+			return 0, &ControllerError{Kind: ErrorProtocol, Operation: method, Message: "response result is invalid", OutcomeUnknown: effectful, DefiniteNoEffect: !effectful, Cause: err}
 		}
-		return nil
+		return outcome.updates, nil
 	case <-ctx.Done():
-		return &ControllerError{Kind: ErrorTimeout, Operation: method, Message: ctx.Err().Error(), DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: ctx.Err()}
+		return 0, &ControllerError{Kind: ErrorTimeout, Operation: method, Message: ctx.Err().Error(), DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: ctx.Err()}
 	case <-controller.done:
-		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller stopped before the response", DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: controller.terminalError()}
+		return 0, &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller stopped before the response", DefiniteNoEffect: !effectful && !written, OutcomeUnknown: effectful && written, Cause: controller.terminalError()}
 	case <-controller.faulted:
-		return &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller communication failed", OutcomeUnknown: effectful && written, Cause: controller.terminalError()}
+		return 0, &ControllerError{Kind: ErrorTransport, Operation: method, Message: "controller communication failed", OutcomeUnknown: effectful && written, Cause: controller.terminalError()}
 	}
 }
 
@@ -611,7 +717,7 @@ func (controller *Controller) readLoop(reader io.Reader) {
 			delete(controller.pending, id)
 			controller.mu.Unlock()
 			if pending != nil {
-				pending <- response{result: message.Result, fault: message.Error}
+				pending <- response{result: message.Result, fault: message.Error, updates: controller.delivered}
 			}
 			continue
 		}
@@ -642,6 +748,7 @@ func (controller *Controller) readLoop(reader io.Reader) {
 func (controller *Controller) recordUpdate(value json.RawMessage) {
 	defer func() {
 		if controller.update != nil && len(value) > 0 && len(value) <= 256<<10 {
+			controller.delivered++
 			controller.update(append(json.RawMessage(nil), value...))
 		}
 	}()
@@ -669,15 +776,24 @@ func (controller *Controller) recordUpdate(value json.RawMessage) {
 	}
 }
 
-// handleRequest answers agent-to-client requests. Teamup never grants a
-// tool permission: managed agents run in their harness's own full-access
-// mode, so a permission request that still arrives is refused with the
-// protocol's generic cancelled outcome, never an allow option.
+// handleRequest answers agent-to-client requests. Without a PermissionAnswer
+// a permission request is refused with the protocol's generic cancelled
+// outcome, never an allow option; the Antigravity adapter chooses its own.
 func (controller *Controller) handleRequest(request envelope) {
 	controller.writeMu.Lock()
 	defer controller.writeMu.Unlock()
 	if request.Method == "session/request_permission" {
-		_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(map[string]any{"outcome": map[string]string{"outcome": "cancelled"}})})
+		type permissionOutcome struct {
+			Outcome  string `json:"outcome"`
+			OptionID string `json:"optionId,omitempty"`
+		}
+		outcome := permissionOutcome{Outcome: "cancelled"}
+		if controller.permissionAnswer != nil {
+			if optionID := controller.permissionAnswer(request.Params); optionID != "" {
+				outcome = permissionOutcome{Outcome: "selected", OptionID: optionID}
+			}
+		}
+		_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Result: mustJSON(map[string]any{"outcome": outcome})})
 		return
 	}
 	_ = controller.writeLocked(envelope{JSONRPC: "2.0", ID: request.ID, Error: &rpcError{Code: -32601, Message: "client method is not supported"}})

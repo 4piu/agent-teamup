@@ -58,6 +58,10 @@ type LaunchOptions struct {
 	AcceptedNotifications []string
 	CloseGrace            time.Duration
 	CancellationGrace     time.Duration
+	// PermissionAnswer, when set, chooses the answer to each
+	// session/request_permission: the optionId to select, or "" to answer
+	// cancelled. It must not block. Nil answers every request cancelled.
+	PermissionAnswer func(params json.RawMessage) (optionID string)
 }
 
 type Capabilities struct {
@@ -94,11 +98,30 @@ type MCPServer struct {
 	Headers []HTTPHeader `json:"headers"`
 }
 
+// StdioMCPServer is a client-supplied stdio MCP server in session/load. It
+// encodes exactly {"name","command","args","env":[{"name","value"}]}, with no
+// "type" field.
+type StdioMCPServer struct {
+	Name    string   `json:"name"`    // 1–128 bytes, unique among the entries
+	Command string   `json:"command"` // canonical absolute path
+	Args    []string `json:"args"`    // at most 16, none containing NUL, CR or LF
+	Env     []EnvVar `json:"env"`     // at most 16; names ^[A-Z_][A-Z0-9_]*$, unique; values without NUL, CR or LF
+}
+
+type EnvVar struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 type Session struct {
 	ID            string
 	ConfigOptions []map[string]any
 	Modes         map[string]any
 	Models        map[string]any
+	// Replayed is, for LoadSessionStdio, the number of session/update frames
+	// delivered to LaunchOptions.Update before the load's answer: the replayed
+	// transcript. Frames after that count are live.
+	Replayed int
 }
 
 type SessionInfo struct {
