@@ -41,8 +41,18 @@
   .app-shell:has(.banner-search[data-phone-search="open"]) .composer { visibility: hidden; }
   .conversation-heading { height: 40px; min-height: 40px; padding: 0 var(--space-1) 0 var(--space-3_5); gap: var(--space-1); flex-wrap: nowrap; }
   .conversation-heading h2 { font-size: var(--text-base); font-weight: 600; line-height: 1.2; }
-  /* A view whose banner carries controls (For you, Questions) grows to hold their 44 px tap boxes. */
-  .conversation-heading:has(.conversation-heading-controls) { height: auto; min-height: 40px; }
+  /* Every banner is 40 px. A control in it (For you's Mark all as read, Questions' switch) is drawn 32 px, centred, and reaches 44 px to tap with an invisible extension. */
+  .conversation-heading-controls { align-items: center; }
+  .conversation-heading-controls button { position: relative; height: 32px !important; min-height: 32px !important; }
+  .conversation-heading-controls button::after { content: ""; position: absolute; inset: calc(var(--space-1_5) * -1) 0; }
+  /* The Questions banner has no room for its title beside the switch, so on the phone the title stays for assistive technology only (app.tsx). */
+  .conversation-heading-controls:has(.segmented) { flex-basis: auto; }
+  /* The switch: one outer border around both halves; the selected half filled, the other plain. */
+  .conversation-heading-controls .segmented { height: 32px; overflow: visible; box-sizing: border-box; }
+  .conversation-heading-controls .segmented button::after { inset: calc(var(--space-1_5) * -1 - 1px) 0; }
+  .conversation-heading-controls .segmented button { height: 30px !important; min-height: 30px !important; border-width: 0 !important; background-color: transparent !important; box-shadow: none !important; border-radius: 0 !important; }
+  .conversation-heading-controls .segmented button:first-child { border-start-start-radius: var(--radius-sm) !important; border-end-start-radius: var(--radius-sm) !important; }
+  .conversation-heading-controls .segmented button:last-child { border-start-end-radius: var(--radius-sm) !important; border-end-end-radius: var(--radius-sm) !important; }
   .conversation-heading > .icon-button, .conversation-heading > button { position: relative; width: 40px !important; height: 40px !important; min-width: 40px; min-height: 40px; padding: 0; border-width: 0 !important; }
   /* PL-5: drawn 40 px, 44 px to tap: an invisible 2 px extension all round (it reaches only the bar's own padding and the list below). */
   .conversation-heading > .icon-button::after, .conversation-heading > button::after { content: ""; position: absolute; inset: -2px; }
@@ -60,7 +70,7 @@
   .composer .recipient-chips li { flex: none; max-width: none; height: 28px; min-height: 28px; padding: 0 0 0 var(--space-2_5); font-size: var(--text-phonesm); white-space: nowrap; }
   .composer .recipient-chips li > .icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-3) * -1); border: 12px solid transparent !important; background-clip: padding-box; border-radius: 50% !important; }
   .composer .recipient-chips .icon { width: 14px; height: 14px; }
-  .composer .add-recipient.icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-2) * -1); border: 8px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); border-radius: 50% !important; }
+  .composer .add-recipient.icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-2) * -1) 0 calc(var(--space-2) * -1) calc(var(--space-1) * -1); border: 8px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); border-radius: 50% !important; }
   .composer .priority-field { flex: none; margin: 0; min-height: 32px; font-size: var(--text-none); }
   .composer .priority-field select { box-sizing: border-box; width: 94px !important; max-width: none !important; height: 44px !important; margin: calc(var(--space-1_5) * -1); padding: 0 var(--space-6) 0 var(--space-2_5) !important; border: var(--space-1_5) solid transparent !important; border-inline-end-width: 0 !important; margin-inline-end: 0; background-clip: padding-box; border-radius: var(--radius-xl) !important; font-size: var(--text-phonesm) !important; background-color: transparent !important; box-shadow: var(--shadow-inset-input) !important; }
 

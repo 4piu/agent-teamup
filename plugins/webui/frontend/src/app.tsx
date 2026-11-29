@@ -787,7 +787,7 @@ export function App({controller, browserAccess}: AppProps) {
         </div>)}
       </div>}
       <div className="conversation-heading">
-        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1}><TruncatedText text={view === "for-you" ? "For you" : view === "mentions" ? "Mentions" : view === "questions" ? "Questions" : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : "Messages"} /></h2>
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1} className={phone && view === "questions" ? "visually-hidden" : undefined}><TruncatedText text={view === "for-you" ? "For you" : view === "mentions" ? "Mentions" : view === "questions" ? "Questions" : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : "Messages"} /></h2>
         {view !== "channel" && <div className="conversation-heading-controls" ref={setHeadingControls} />}
         {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
