@@ -65,9 +65,19 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     const TOL = 1;
     const styleOf = new Map<Element, CSSStyleDeclaration>();
     const cs = (element: Element) => { let value = styleOf.get(element); if (!value) { value = getComputedStyle(element); styleOf.set(element, value); } return value; };
-    const rectOf = (element: Element) => { const box = element.getBoundingClientRect(); return {x: box.x, y: box.y, width: box.width, height: box.height}; };
     const px = (value: string) => parseFloat(value) || 0;
     const clear = (color: string) => /^(rgba\(0, 0, 0, 0\)|transparent)$/.test(color) || /\/ 0\)$/.test(color) || /^rgba\(.*, 0\)$/.test(color);
+    // AT-361 PL-5, Alice's 2026-11-29 ruling: these compact phone controls paint
+    // inside a fully transparent border used only to extend their tap area. Measure
+    // their paint here; B-3 independently probes 44px hit areas and neighbouring controls.
+    const layoutBox = (element: Element) => {
+      const box = element.getBoundingClientRect(), style = cs(element);
+      if (window.innerWidth > 640 || !element.matches(".conversation-heading > button, header.topbar .search-form input[type=search], .composer .recipient-chips li > .icon-button, .composer .add-recipient, .composer .priority-field select, .composer-box .attachment-picker > .icon-button, .composer-box .send-button") || style.backgroundClip !== "padding-box") return box;
+      const inset = (side: string) => clear(style.getPropertyValue(`border-${side}-color`)) ? px(style.getPropertyValue(`border-${side}-width`)) : 0;
+      const left = inset("left"), right = inset("right"), top = inset("top"), bottom = inset("bottom");
+      return new DOMRect(box.x + left, box.y + top, Math.max(0, box.width - left - right), Math.max(0, box.height - top - bottom));
+    };
+    const rectOf = (element: Element) => { const box = layoutBox(element); return {x: box.x, y: box.y, width: box.width, height: box.height}; };
     const paints = (element: Element) => { const style = cs(element); return !clear(style.backgroundColor) || style.backgroundImage !== "none" || (style.boxShadow !== "none" && !/inset/.test(style.boxShadow)) || ["Top", "Right", "Bottom", "Left"].some((side) => px(style.getPropertyValue(`border-${side.toLowerCase()}-width`)) > 0 && style.getPropertyValue(`border-${side.toLowerCase()}-style`) !== "none" && !clear(style.getPropertyValue(`border-${side.toLowerCase()}-color`))); };
     /** BD-5a: an interactive element whose overshoot on every side is within its own padding on that side (page.md SP-2). */
     const withinOwnPadding = (element: Element, over: {left: number; right: number; top: number; bottom: number}) => {
@@ -135,7 +145,9 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
           left = Math.max(left, spread - x); right = Math.max(right, spread + x); top = Math.max(top, spread - y); bottom = Math.max(bottom, spread + y);
         }
       }
-      return {left: box.left - left, top: box.top - top, right: box.right + right, bottom: box.bottom + bottom};
+      // Actual outer rings still count even when the tap-only border does not.
+      const hitBox = element.getBoundingClientRect();
+      return {left: left > 0 ? hitBox.left - left : box.left, top: top > 0 ? hitBox.top - top : box.top, right: right > 0 ? hitBox.right + right : box.right, bottom: bottom > 0 ? hitBox.bottom + bottom : box.bottom};
     };
 
     const all = [...top.querySelectorAll("*")].filter((element) => visible(element));
@@ -162,7 +174,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
 
     for (const element of all) {
       if (isLayer(element)) continue; // BD-5: a layer is drawn over the page, so only what is inside it is measured
-      const box = element.getBoundingClientRect();
+      const box = layoutBox(element);
       if (scrolledAway(element, box)) continue;
       const style = cs(element);
       const ring = extent(element, box);
@@ -221,7 +233,7 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
     // An invisible hit-target margin (a ghost button with negative margins) reaches past its container but shows nothing there.
     // `edge` is the container's content edge; an interactive value inside it that bleeds no more than its own padding (BD-5a) shows nothing past it.
     const paintedRight = (element: Element, edge: number): number => {
-      let right = paints(element) || ["IMG", "SVG", "CANVAS", "VIDEO"].includes(element.tagName.toUpperCase()) ? element.getBoundingClientRect().right : -Infinity;
+      let right = paints(element) || ["IMG", "SVG", "CANVAS", "VIDEO"].includes(element.tagName.toUpperCase()) ? layoutBox(element).right : -Infinity;
       const range = document.createRange();
       for (const node of element.childNodes) {
         if (node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "") { range.selectNodeContents(node); for (const rect of range.getClientRects()) right = Math.max(right, rect.right); }
@@ -266,9 +278,9 @@ export async function boundsFindings(page: Page, caseName: string, scope = "body
         return ["static", "relative"].includes(style.position) && style.float === "none" && !["inline", "contents"].includes(style.display) && !scrolledAway(child, child.getBoundingClientRect());
       });
       for (let first = 0; first < kids.length; first++) {
-        const a = kids[first].getBoundingClientRect();
+        const a = layoutBox(kids[first]);
         for (let second = first + 1; second < kids.length; second++) {
-          const b = kids[second].getBoundingClientRect();
+          const b = layoutBox(kids[second]);
           const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left), high = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
           if (wide > TOL && high > TOL) findings.push({kind: "overlap", el: [kids[first], kids[second]], rects: [rectOf(kids[first]), rectOf(kids[second])], note: `overlap ${Math.round(wide)} x ${Math.round(high)}px`});
         }
