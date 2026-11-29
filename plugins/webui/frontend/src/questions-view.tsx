@@ -8,7 +8,7 @@ import {PagingError, ScrollMore} from "./scroll-more";
 import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
-import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";
+import {Alert, Badge, Button, ListRow, Time, TruncatedText, usePhone} from "./ui";
 import {failureText} from "./failure";
 import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
 
@@ -60,6 +60,13 @@ function excerpt(message: Message): string {
  * waiting for this person's answer, oldest first, and the ones answered.
  * Server-filtered and paged; selecting one opens its full form in place.
  */
+/** The switch's selected half takes focus; false while the switch has not rendered. */
+export function focusSelectedHalf(controls: {querySelector(selector: string): {focus(): void} | null}): boolean {
+  const half = controls.querySelector('.segmented [aria-pressed="true"]');
+  half?.focus();
+  return half != null;
+}
+export function questionsSwitchName(phone: boolean): string { return phone ? "Questions" : "Show"; }
 export function QuestionsView({snapshot, revision, controller, store, memberByID, open, openMessage, onChannel, headingControls}: {
   snapshot: RoomSnapshot; revision: number | undefined; controller: QuestionsController; store: QuestionStore; memberByID: Map<string, Member>;
   /** Opens a source message in its channel; false when it is gone. */
@@ -70,7 +77,15 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   headingControls?: Element | null;
 }) {
   const [tab, setTab] = useState<Tab>("open");
+  const phone = usePhone();
   const [results, setResults] = useState<Results>();
+  // On a phone the heading is visually hidden, so opening the view puts focus on the switch's selected half, once.
+  const focusedOnOpen = useRef(false);
+  useEffect(() => {
+    if (!phone || !headingControls || focusedOnOpen.current) return;
+    if (!focusSelectedHalf(headingControls)) return;
+    focusedOnOpen.current = true;
+  }, [phone, headingControls, results]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -177,7 +192,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const items = results?.items.map((item) => controller.currentQuestion(item))
     // The open list follows terminal truth at once, before its next read.
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
-  const controls = <div className="segmented" role="group" aria-label="Show">
+  const controls = <div className="segmented" role="group" aria-label={questionsSwitchName(phone)}>
       <Button variant={tab === "open" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
         {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
       <Button variant={tab === "answered" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>

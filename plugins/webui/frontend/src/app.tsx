@@ -738,7 +738,7 @@ export function App({controller, browserAccess}: AppProps) {
         </li><li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</Button></li>
         <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Questions
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => { if (!phone) messagesHeadingRef.current?.focus(); }); }}>Questions
           {(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</Button></li>
       </ul>}
       <section className="channels-section" aria-labelledby="channels-heading">

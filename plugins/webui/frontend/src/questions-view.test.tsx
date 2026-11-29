@@ -3,7 +3,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {QuestionStore} from "./question-batch";
 import {MemoryStorage} from "./question-fixtures";
-import {mergeFirstQuestionPage, QuestionsView, type QuestionsController} from "./questions-view";
+import {focusSelectedHalf, mergeFirstQuestionPage, questionsSwitchName, QuestionsView, type QuestionsController} from "./questions-view";
 import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 
 const item = (sequence: number): Message => ({id: `msg_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["mem_human"],
@@ -59,5 +59,21 @@ describe("the Questions view, first paint", () => {
   it("AT-336 U-1 keeps the controls and removes the description", () => {
     expect(markup).toContain('aria-label="Show"');
     expect(markup).not.toContain("Question batches waiting for you and the ones you answered.");
+  });
+});
+
+describe("opening Questions on a phone (AT-370)", () => {
+  it("focus goes to the switch's selected half, and waits while the switch has not rendered", () => {
+    const calls: string[] = [];
+    const selector: string[] = [];
+    const half = {focus: () => calls.push("half")};
+    expect(focusSelectedHalf({querySelector: () => null})).toBe(false);
+    expect(focusSelectedHalf({querySelector: (q) => { selector.push(q); return half; }})).toBe(true);
+    expect(calls).toEqual(["half"]);
+    expect(selector[0]).toContain('[aria-pressed="true"]');
+  });
+  it("the switch group is named Questions on a phone, so the view is still announced", () => {
+    expect(questionsSwitchName(true)).toBe("Questions");
+    expect(questionsSwitchName(false)).toBe("Show");
   });
 });
