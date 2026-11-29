@@ -3,7 +3,7 @@
    pointer device and is always there on touch; there is no drag handle, the row itself is dragged. */
 .person { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
 .person-body { min-width: 0; display: grid; grid-template-rows: 1.25rem 1.25rem; }
-.person-head { display: flex; align-items: center; gap: var(--space-1_5); min-width: 0; height: 1.25rem; }
+.person-head { --head-gap: var(--space-1_5); display: flex; align-items: center; gap: var(--head-gap); min-width: 0; height: 1.25rem; }
 .person-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
 .person-badge { flex: none; white-space: nowrap; }
 .person-presence-dot.ui-badge { padding: 0; border: 0; background: transparent; }
@@ -12,11 +12,11 @@
 @media (hover: hover) {
   .person:hover { background: var(--accent); }
   .person[draggable="true"] { cursor: grab; }
-  /* Pointer: the ⋯ takes its width from the name only while the row is hovered or holds focus; hidden, it is out of the flow
+  /* Pointer: the ⋯ takes its width from the name only while the row is hovered or holds focus; hidden, it is out of the flow and leaves no gap (its margin cancels the flex gap)
      but still reachable by keyboard (focus shows it). */
-  .person-head .member-actions { min-width: 0; width: 0; }
+  .person-head .member-actions { min-width: 0; width: 0; margin-left: calc(-1 * var(--head-gap)); }
   .person-head .member-actions .ui-button { position: absolute; right: 0; top: 50%; transform: translateY(-50%); opacity: 0; min-width: 1.75rem; min-height: 1.75rem; }
-  .person:hover .member-actions, .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { width: 1.75rem; }
+  .person:hover .member-actions, .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { width: 1.75rem; margin-left: 0; }
   .person:hover .member-actions .ui-button, .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { position: static; transform: none; opacity: 1; }
 }
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
@@ -32,7 +32,7 @@
 .roster ul:has(> .person) { gap: var(--space-0_5); padding: var(--space-2); margin-inline: calc(-1 * var(--space-4)); }
 /* Touch (KA-8): the ⋯ is drawn at 1.75rem and answers a 44 x 44 px area around it. It reaches into the row's padding, never into the badge beside it. */
 @media (pointer: coarse) {
-  .person-head { gap: var(--space-2); }
+  .person-head { --head-gap: var(--space-2); }
   .person-head .member-actions .ui-button { position: relative; }
   .person-head .member-actions .ui-button::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
 }
