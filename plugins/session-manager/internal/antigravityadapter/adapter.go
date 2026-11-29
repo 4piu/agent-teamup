@@ -38,7 +38,6 @@ const (
 	textHistory       = "Teamup can't show Antigravity conversations yet."
 	noteAllowed       = "Antigravity asked to run a tool; Teamup allowed it once."
 	noteCancelled     = "Antigravity asked to run a tool without an allow-once choice; Teamup cancelled it."
-	noteUsageUnread   = "Antigravity's usage couldn't be read."
 	noteUsageFailTurn = "Antigravity's usage couldn't be read; the turn's end was judged from its answer alone."
 )
 

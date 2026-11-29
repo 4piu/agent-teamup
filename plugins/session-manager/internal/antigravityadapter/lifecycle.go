@@ -237,7 +237,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	a.skipped = &skipLog{}
 	skipped := a.skipped
 	a.poller = usagepoll.Start(n.Done(), func(readCtx context.Context) bool {
-		a.pollUsage(readCtx, publish, skipped)
+		a.pollUsage(readCtx, publish, skipped, l.UsageFailure)
 		return true
 	})
 	go func() {
@@ -256,11 +256,12 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 }
 
 // pollUsage reads the windows and reports them whole (AG-15).
-func (a *Adapter) pollUsage(ctx context.Context, publish func(adapter.Event), skipped *skipLog) []adapter.LimitWindow {
+func (a *Adapter) pollUsage(ctx context.Context, publish func(adapter.Event), skipped *skipLog, failed func(error)) []adapter.LimitWindow {
 	windows, err := a.readUsage(ctx, skipped)
 	if err != nil {
-		if !errors.Is(err, context.Canceled) {
-			a.note(noteUsageUnread)
+		// AT-359 QS-6: the host's trace keeps one line per worker and error an hour.
+		if failed != nil && !errors.Is(err, context.Canceled) {
+			failed(err)
 		}
 		return nil
 	}

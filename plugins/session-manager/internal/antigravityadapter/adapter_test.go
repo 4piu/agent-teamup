@@ -603,15 +603,35 @@ func TestPromptErrorWithLateUsageReadIsAnError(t *testing.T) { // U-12
 	}
 }
 
-func TestFailedUsagePollWritesANoteAndNoLimits(t *testing.T) { // U-12
+func TestFailedUsagePollReportsUsageFailureAndNoLimits(t *testing.T) { // U-12, QS-6
 	r := newRig(t, map[string]string{"FAKE_AGY_USAGE_EXIT": "1", "FAKE_AGY_USAGE": ""})
-	events := r.start(t, "")
+	var mu sync.Mutex
+	var failures []error
+	l := r.launch("")
+	l.UsageFailure = func(err error) { mu.Lock(); failures = append(failures, err); mu.Unlock() }
+	events, err := r.Start(ctx(t), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Stop(context.Background(), adapter.Subject{}) })
 	seen := until(t, events, kind(adapter.Idle))
 	deadline := time.Now().Add(10 * time.Second)
-	for len(r.notes.all()) == 0 && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(failures)
+		mu.Unlock()
+		if n > 0 {
+			break
+		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := r.notes.all(); len(got) != 1 || got[0] != "|Antigravity's usage couldn't be read." {
+	mu.Lock()
+	defer mu.Unlock()
+	var ce *CommandError
+	if len(failures) != 1 || !errors.As(failures[0], &ce) || ce.ExitCode != 1 {
+		t.Fatalf("failures=%v", failures)
+	}
+	if got := r.notes.all(); len(got) != 0 {
 		t.Fatalf("notes=%v", got)
 	}
 	for _, e := range seen {
