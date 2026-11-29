@@ -50,18 +50,34 @@
   overflow-wrap: normal;
   overflow: auto;
 }
-.worker-tool-box pre[data-empty] { color: var(--muted-foreground); }
+.worker-tool-box pre[data-empty] {
+  color: var(--muted-foreground);
+  font-family: inherit;
+}
 .worker-tool-copy.ui-button {
   position: absolute;
   inset-block-start: var(--space-1);
   inset-inline-end: var(--space-1);
   min-width: 0;
   min-height: 0;
-  background-color: var(--muted);
+  isolation: isolate;
+  background: transparent;
   opacity: 0;
   pointer-events: none;
 }
-.worker-tool-copy.ui-button:hover { background-color: var(--accent); }
+.worker-tool-copy::before {
+  content: "";
+  position: absolute;
+  z-index: calc(var(--z-base) - 1);
+  inset-block: -1px;
+  inset-inline-start: calc(-1 * var(--space-4));
+  inset-inline-end: calc(-1 * var(--space-1));
+  background: linear-gradient(to right, transparent, var(--muted) var(--space-4));
+  pointer-events: none;
+}
+.worker-tool-copy:dir(rtl)::before {
+  background: linear-gradient(to left, transparent, var(--muted) var(--space-4));
+}
 .worker-tool-box:hover .worker-tool-copy,
 .worker-tool-box:focus-within .worker-tool-copy { opacity: 1; pointer-events: auto; }
 @media (hover: none) {
