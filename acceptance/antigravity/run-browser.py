@@ -37,7 +37,7 @@ def allowed(sample):
 assert allowed(resources()) and resources()['load'] < 8, 'start requires load <8 and resource floor'
 scratch.mkdir(mode=0o700)
 evidence.mkdir(mode=0o700)
-for name in ('inputs', 'home', 'tmp', 'rooms', 'catalog'):
+for name in ('inputs', 'home', 'tmp', 'rooms', 'catalog', 'data', 'config', 'cache', 'state', 'runtime'):
     (scratch / name).mkdir(mode=0o700)
 (evidence / 'cases').mkdir(mode=0o700)
 manifest = dict(head=head, retries=0, started=time.time(), gates=[], resources=[], verdict='not-run')
@@ -70,8 +70,15 @@ try:
     manifest['contract_sha256'] = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(args.spec_root) / 'dev-notes/implementation/2026-11-29-at345-antigravity-managed-contract-claude.md', Path(args.spec_root) / 'dev-notes/implementation/interfaces/at345.yaml']}
     if not target_modules.exists():
         target_modules.mkdir(); created_modules = True
+    # Install the same checksum-pinned Inter faces as the maintained runner.
+    fonts = subprocess.check_output(['node', '--input-type=module', '-e',
+        "import {installFonts} from './plugins/webui/browser-tests/container-fonts.mjs'; console.log(JSON.stringify(installFonts(process.argv[1])));",
+        str(scratch / 'data/fonts')], cwd=repo, text=True)
+    manifest['fonts'] = json.loads(fonts)
     # Follow the maintained real-room runner's isolated, pinned Playwright route.
-    env = dict(HOME='/s/home', TMPDIR='/s/tmp', PLAYWRIGHT_BROWSERS_PATH='/ms-playwright',
+    env = dict(HOME='/s/home', TMPDIR='/s/tmp', XDG_DATA_HOME='/s/data', XDG_CONFIG_HOME='/s/config',
+               XDG_CACHE_HOME='/s/cache', XDG_STATE_HOME='/s/state', XDG_RUNTIME_DIR='/s/runtime',
+               PLAYWRIGHT_BROWSERS_PATH='/ms-playwright',
                TEAMUP_W6_MANAGER_BIN='/s/inputs/teamup', TEAMUP_W6_CORE_BIN='/s/inputs/teamup-core',
                TEAMUP_W6_WEBUI_BIN='/s/inputs/teamup-webui', AT345_HOST_BIN='/s/inputs/teamup-session-manager',
                TEAMUP_W6_SCRATCH_ROOT='/s/rooms', TEAMUP_W6_EVIDENCE_ROOT='/e/cases',
