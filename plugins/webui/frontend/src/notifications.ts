@@ -7,9 +7,9 @@ export type NotificationSupport = "unsupported" | "insecure" | "denied" | "avail
 
 /** Whether this browser can show notifications for this page, and why not. */
 export function notificationSupport(): NotificationSupport {
-  if (typeof window === "undefined" || typeof Notification === "undefined") return "unsupported";
-  if (!window.isSecureContext) return "insecure";
-  return Notification.permission === "denied" ? "denied" : "available";
+  if (typeof window === "undefined") return "unsupported";
+  return supportOf({api: () => typeof Notification === "undefined" ? undefined : Notification,
+    secure: () => window.isSecureContext === true});
 }
 
 /** The browser's Notification API as this code uses it. */
@@ -30,10 +30,10 @@ export interface PermissionEnv {
 }
 export interface NotificationState {enabled: boolean; support: NotificationSupport; requestFailed: boolean}
 
-function supportOf(env: PermissionEnv): NotificationSupport {
+function supportOf(env: Pick<PermissionEnv, "secure" | "api">): NotificationSupport {
+  if (!env.secure()) return "insecure";
   const api = env.api();
   if (!api) return "unsupported";
-  if (!env.secure()) return "insecure";
   return api.permission === "denied" ? "denied" : "available";
 }
 
@@ -48,14 +48,13 @@ export function notificationHint(state: NotificationState): string | undefined {
 }
 
 /** What the bell shows and says for a state, in one place so markup and tests agree. */
-export function bellView(state: NotificationState): {tooltip: string; status: string; disabled: boolean} {
-  if (state.enabled) return {tooltip: "Notifications on", status: "On.", disabled: false};
-  if (state.support === "insecure") return {tooltip: "Notifications need a loopback or HTTPS address", status: "Unavailable here: the page needs a loopback or HTTPS address.", disabled: true};
-  if (state.support === "unsupported") return {tooltip: "This browser cannot show notifications", status: "Unavailable here: this browser cannot show notifications.", disabled: true};
-  // Blocked is recoverable: a click reads the browser live, so it stays operable.
-  if (state.support === "denied") return {tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings.", disabled: false};
-  if (state.requestFailed) return {tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again.", disabled: false};
-  return {tooltip: "Notifications off", status: "Off.", disabled: false};
+export function bellView(state: NotificationState): {tooltip: string; status: string} {
+  if (state.enabled) return {tooltip: "Notifications on", status: "On."};
+  if (state.support === "insecure") return {tooltip: "Notifications need a loopback or HTTPS address", status: "Unavailable here: the page needs a loopback or HTTPS address."};
+  if (state.support === "unsupported") return {tooltip: "This browser cannot show notifications", status: "Unavailable here: this browser cannot show notifications."};
+  if (state.support === "denied") return {tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings."};
+  if (state.requestFailed) return {tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again."};
+  return {tooltip: "Notifications off", status: "Off."};
 }
 
 /**
@@ -108,7 +107,7 @@ export class NotificationBell {
     this.set(next.support === "available" && this.env.api()?.permission === "granted" ? {...next, requestFailed: false} : next);
   }
 
-  toggle(): void {
+  toggle(): string | undefined {
     // A click while a request is open cancels it: the late answer is ignored.
     if (this.pending !== undefined) {
       this.intent++; this.pending = undefined;
@@ -124,7 +123,11 @@ export class NotificationBell {
       this.env.writePreference(false);
       return;
     }
-    if (live.support !== "available") { this.intent++; this.set(live); return; }
+    if (live.support !== "available") {
+      this.intent++;
+      this.set(live);
+      return bellView(live).status;
+    }
     this.env.prepare();
     const mine = ++this.intent;
     this.pending = mine;
@@ -161,7 +164,7 @@ export class NotificationBell {
  * start of the text for a message in the open channel, and the channel for
  * new unread messages elsewhere; clicking one brings the tab forward.
  */
-export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean} {
+export function useNotifications(room: RoomView, memberByID: Map<string, Member>): {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => string | undefined; sound: boolean; toggleSound: () => void; soundBlocked: boolean} {
   const store = useBrowserStorage();
   const selfID = room.snapshot?.caller.member_id;
   const self = useRef(selfID); self.current = selfID;

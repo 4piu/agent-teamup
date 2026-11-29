@@ -315,23 +315,44 @@ describe("reading the browser before a click means off", () => {
   });
 });
 
+describe("pressing the bell", () => {
+  it.each([
+    {secure: false, present: false, permission: "default", note: "Unavailable here: the page needs a loopback or HTTPS address."},
+    {secure: true, present: false, permission: "default", note: "Unavailable here: this browser cannot show notifications."},
+    {secure: true, present: true, permission: "denied", note: "Blocked in browser site settings."},
+  ] as const)("returns the status note for $note", ({secure, present, permission, note}) => {
+    const browser = fake("granted");
+    const bell = new NotificationBell(browser.env);
+    browser.secure = secure;
+    browser.present = present;
+    browser.api.permission = permission;
+
+    expect(bell.toggle()).toBe(note);
+    expect(bellView(bell.current()).status).toBe(note);
+    expect(browser.api.requests).toBe(0);
+    expect(browser.preference.writes).toEqual([]);
+  });
+
+  it("toggles available notifications without a note", async () => {
+    const browser = fake("granted");
+    const bell = new NotificationBell(browser.env);
+    expect(bell.toggle()).toBeUndefined();
+    await settle();
+    expect(bell.current().enabled).toBe(true);
+    expect(bell.toggle()).toBeUndefined();
+    expect(bell.current().enabled).toBe(false);
+    expect(browser.preference.writes).toEqual([true, false]);
+  });
+});
+
 describe("what the bell says", () => {
   const view = (patch: Partial<{enabled: boolean; support: "unsupported" | "insecure" | "denied" | "available"; requestFailed: boolean}>) =>
     bellView({enabled: false, support: "available", requestFailed: false, ...patch});
 
   it("blocked in the browser is its own explicit message, distinct from a failed request", () => {
-    expect(view({support: "denied"})).toEqual({tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings.", disabled: false});
-    expect(view({requestFailed: true})).toEqual({tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again.", disabled: false});
+    expect(view({support: "denied"})).toEqual({tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings."});
+    expect(view({requestFailed: true})).toEqual({tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again."});
     expect(view({support: "denied"}).status).not.toBe(view({requestFailed: true}).status);
-  });
-
-  it("only a permanent lack of support disables the bell; blocked and failed stay operable for recovery", () => {
-    expect(view({support: "denied"}).disabled).toBe(false);
-    expect(view({requestFailed: true}).disabled).toBe(false);
-    expect(view({}).disabled).toBe(false);
-    expect(view({support: "unsupported"}).disabled).toBe(true);
-    expect(view({support: "insecure"}).disabled).toBe(true);
-    expect(view({enabled: true, support: "unsupported"}).disabled).toBe(false);
   });
 
   it("every state has a distinct accessible status and the on and off texts are unchanged", () => {

@@ -1,3 +1,4 @@
+import {composerKeyText, useComposerKeyboard} from "./composer-keys";
 import {useComposerSendFocus} from "./compose-focus";
 import {keepCaretInView} from "./caret-view";
 import {cancelReply, rememberAddressing, type ReplyRestore} from "./reply-cancel";
@@ -419,6 +420,20 @@ export function App({controller, browserAccess}: AppProps) {
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
   const bell = bellView(notifications);
+  const bellAnchor = useRef<HTMLSpanElement>(null);
+  const [bellNote, setBellNote] = useState<{text: string}>();
+  useEffect(() => {
+    if (!bellNote) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!bellAnchor.current?.contains(event.target as Node)) setBellNote(undefined);
+    };
+    const timeout = window.setTimeout(() => setBellNote(undefined), 6000);
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener("pointerdown", dismiss, true);
+    };
+  }, [bellNote]);
   // Unsent answers and frozen submissions in this browser (contract E7); storage may be absent.
   const questionStore = useMemo(() => snapshot?.caller.member_id ? new QuestionStore(() => window.localStorage, snapshot.project.project_id, snapshot.caller.member_id) : undefined,
     [snapshot?.project.project_id, snapshot?.caller.member_id]);
@@ -536,6 +551,9 @@ export function App({controller, browserAccess}: AppProps) {
   const recipientDefault = useRecipientDefault();
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
+  const {apple, touchOnly} = useComposerKeyboard();
+  const composerKeys = composerKeyText(sendKey.choice, apple, touchOnly);
+  useRoomViewport();
   const visibleRecipients = recipientPillIDs(recipients, activeRecipientIDs, recipientsAggregate ? channelAudience : []);
   const defaultRecipients = (channelID: string | undefined): {ids: string[]; aggregate: boolean} => {
     if (!channelID) return {ids: [], aggregate: false};
@@ -678,16 +696,19 @@ export function App({controller, browserAccess}: AppProps) {
       <div className="connection visually-hidden" data-state={room.connection} role="status" aria-live="polite">
         {connectionLabel(room)}
       </div>
-      <IconButton className="quick-preference" icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
-        aria-disabled={bell.disabled}
-        label="Notifications" aria-describedby="notifications-state"
-        data-tooltip={bell.tooltip}
-        // A click always reaches the hook, which reads the browser live: the last
-        // render may show "blocked" after the permission was granted outside the page.
-        onClick={() => notifications.toggle()} />
+      <span className="bell-anchor" ref={bellAnchor}>
+        <IconButton className="quick-preference" icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
+          label="Notifications" aria-describedby="notifications-state"
+          data-tooltip={bellNote ? undefined : bell.tooltip}
+          onClick={() => {
+            const text = notifications.toggle();
+            setBellNote(text ? {text} : undefined);
+          }} />
+        <span id="notifications-state" className="visually-hidden">{bell.status}</span>
+        {bellNote && <span className="bell-note" role="status">{bellNote.text}</span>}
+      </span>
       {<IconButton className="quick-preference" icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Message sound"
         data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
-      <span id="notifications-state" className="visually-hidden">{bell.status}</span>
       <div className="mobile-actions">
 		<span className="question-badge-anchor">
 		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
@@ -698,7 +719,7 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
     </header>
 
-    {(channelsOpen || rosterOpen) && <Button variant="ghost" className="drawer-scrim" type="button" aria-label="Close side panel" onClick={closeDrawers} />}
+    {(channelsOpen || rosterOpen) && <Button variant="ghost" className="drawer-scrim" type="button" tabIndex={-1} aria-label="Close side panel" onClick={closeDrawers} />}
 
 	<nav className="shell-landmark" aria-label="Room navigation">
 	<div ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label={channelsOpen ? "Room navigation" : undefined} role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
@@ -892,7 +913,7 @@ export function App({controller, browserAccess}: AppProps) {
               const next=content.slice(0, selectionStart) + "\n" + content.slice(selectionEnd);markDraft();setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);
             }
           }}
-          aria-describedby="composer-keys" required={files.length === 0} />
+          aria-describedby={composerKeys.hint ? "composer-keys" : undefined} required={files.length === 0} />
         {room.submission?.state === "sending" && files.length > 0 && <progress aria-label="Upload progress" max={room.submission.progress?.total}
           value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
@@ -906,10 +927,10 @@ export function App({controller, browserAccess}: AppProps) {
         {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}
         <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
         <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} limits={attachmentPolicy.limits} />
-          <p id="composer-keys" className="hint">{sendKey.choice === "enter" ? "Enter sends · Shift+Enter adds a line" : "Enter adds a line · Ctrl+Enter (⌘+Enter) sends"}</p>
+          {composerKeys.hint && <p id="composer-keys" className="hint">{composerKeys.hint}</p>}
           {room.submission?.state === "sending"
             ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
-            : <IconButton className="send-button" type="submit" icon="send" label="Send message" data-tooltip={sendKey.choice === "enter" ? "Send message (Enter)" : "Send message (Ctrl/⌘+Enter)"} disabled={!canSubmit} />}</div>
+            : <IconButton className="send-button" type="submit" icon="send" label="Send message" data-tooltip={composerKeys.tooltip} disabled={!canSubmit} />}</div>
       </form>}
       </>}
     </main>
@@ -1025,6 +1046,31 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 			for (const [index, sibling] of siblings.entries()) sibling.inert = priorInert[index];
 		};
 	}, [active, panel]);
+}
+
+// Some browsers shrink just the visual viewport for the keyboard. Ignore
+// pinch zoom, which should magnify the existing layout without reflowing it.
+function useRoomViewport(): void {
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const style = document.documentElement.style;
+    const resize = () => {
+      if (viewport.scale === 1 && viewport.height < window.innerHeight) {
+        style.setProperty("--room-viewport-height", `${viewport.height}px`);
+      } else {
+        style.removeProperty("--room-viewport-height");
+      }
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    window.addEventListener("resize", resize);
+    return () => {
+      viewport.removeEventListener("resize", resize);
+      window.removeEventListener("resize", resize);
+      style.removeProperty("--room-viewport-height");
+    };
+  }, []);
 }
 
 /** The same breakpoint as the CSS side drawers; desktop Members is always open. */
