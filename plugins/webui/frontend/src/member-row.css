@@ -4,7 +4,7 @@
 .person { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
 .person-body { min-width: 0; display: grid; grid-template-rows: 1.25rem 1.25rem; }
 .person-head { --head-gap: var(--space-1_5); display: flex; align-items: center; gap: var(--head-gap); min-width: 0; height: 1.25rem; }
-.person-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
+.person-name { flex: 1 1 0; min-width: 5ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
 .person-badge { flex: none; white-space: nowrap; }
 .person-presence-dot.ui-badge { padding: 0; border: 0; background: transparent; }
 .person-head .member-actions { position: relative; flex: none; min-width: 1.75rem; display: flex; justify-content: flex-end; }

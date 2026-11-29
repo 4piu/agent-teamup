@@ -1,5 +1,6 @@
 import {describe, expect, it} from "vitest";
-import {BrowserPreferenceStore, preferenceKey} from "./browser-storage";
+import {readFileSync} from "node:fs";
+import {BrowserPreferenceStore, panelBounds, preferenceKey} from "./browser-storage";
 
 class MemoryStorage {
   values = new Map<string,string>();
@@ -43,4 +44,21 @@ describe("scoped browser storage", () => {
   it("reports malformed same-application event keys without exposing them",()=>{const store=new BrowserPreferenceStore(entry,()=>new MemoryStorage() as unknown as Storage),raw='teamup.webui.v1:{secret';expect(store.storageEvent({key:raw,newValue:'"dark"'})).toBe(false);expect(store.notices()).toEqual(["A browser preference storage event was malformed and was ignored."]);expect(store.notices()[0]).not.toContain("secret");});
   it("ignores another member's activity event before validating its trailing shape",()=>{const store=new BrowserPreferenceStore(entry,()=>new MemoryStorage() as unknown as Storage);store.read("last-human-activity","human_self");const other=`teamup.webui.v1:${JSON.stringify([entry.projectID,entry.publicPrefix,"last-human-activity","other-member","extra"])}`;expect(store.storageEvent({key:other,newValue:"4"})).toBe(false);expect(store.notices()).toEqual([]);});
   it("replaces an invalid notice with unsaved when explicit replacement hits quota",()=>{const storage=new MemoryStorage(),key=preferenceKey(entry,"theme");storage.values.set(key,'"future"');const store=new BrowserPreferenceStore(entry,()=>storage as unknown as Storage);expect(store.read("theme")).toBe("system");expect(store.notices()[0]).toContain("invalid");storage.failWrites=true;store.write("theme","dark");expect(store.read("theme")).toBe("dark");expect(store.notices()).toEqual(["Theme is not saved in this browser; the change lasts for this tab."]);expect(storage.values.get(key)).toBe('"future"');});
+});
+
+describe("panel width bounds", () => {
+  const stored = (value: unknown) => {
+    const storage = new MemoryStorage(); storage.values.set(preferenceKey(entry, "width.roster"), JSON.stringify(value));
+    return new BrowserPreferenceStore(entry, () => storage as unknown as Storage);
+  };
+  it("reads a stored roster width into its bounds, as a drag does", () => {
+    expect(stored(220).read("width.roster")).toBe(288);
+    expect(stored(600).read("width.roster")).toBe(560);
+    expect(stored(400).read("width.roster")).toBe(400);
+    expect(stored(220).notices()).toEqual([]);
+  });
+  it("keeps the roster minimum equal to --roster-min in styles.css", () => {
+    const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+    expect(Number(/--roster-min:\s*([\d.]+)rem/.exec(css)![1]) * 16).toBe(panelBounds.roster[0]);
+  });
 });

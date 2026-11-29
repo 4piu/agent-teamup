@@ -21,7 +21,10 @@ export interface PreferenceValues {
   "last-human-activity": number;
   "last-channel": string;
 }
+/** The side panels' widths in px: [narrowest, widest, default]. A stored width is read into [narrowest, widest], like a drag. The roster's narrowest is --roster-min in styles.css (18rem). */
+export const panelBounds = {channels: [160, 480, 256], roster: [288, 560, 380]} as const;
 type Problem = {id: string; name?: PreferenceName; kind: "invalid" | "unsaved"};
+const clampWidth = (panel: keyof typeof panelBounds, width: number) => Math.min(panelBounds[panel][1], Math.max(panelBounds[panel][0], width));
 const labels: Record<PreferenceName, string> = {
   theme: "Theme", accent: "Accent colour", "width.channels": "Channel panel width", "width.roster": "Roster panel width",
   "recipient-default": "Default recipients", "last-recipients": "Recent recipients",
@@ -37,8 +40,7 @@ const defaults: PreferenceValues = {
 function valid<K extends PreferenceName>(name: K, value: unknown): value is PreferenceValues[K] {
   if (name === "theme") return value === "system" || value === "light" || value === "dark";
   if (name === "accent") return typeof value === "string" && isAccent(value);
-  if (name === "width.channels") return typeof value === "number" && Number.isFinite(value) && value >= 160 && value <= 480;
-  if (name === "width.roster") return typeof value === "number" && Number.isFinite(value) && value >= 200 && value <= 560;
+  if (name === "width.channels" || name === "width.roster") return typeof value === "number" && Number.isFinite(value);
   if (name === "recipient-default") return value === "everyone" || value === "last";
   if (name === "send-key") return value === "modifier-enter" || value === "enter";
   if (name === "auto-away-minutes") return typeof value === "number" && [0,5,10,15,30,60].includes(value);
@@ -85,7 +87,7 @@ export class BrowserPreferenceStore {
     let raw: string | null = this.memory.get(key) ?? null;
     if (this.persistent&&!this.loaded.has(key)) try { raw = this.storage().getItem(key);this.loaded.add(key);if(raw===null)this.memory.delete(key);else this.memory.set(key,raw); } catch { this.persistent = false; this.problem({id:key,name,kind:"unsaved"}); }
     if (raw === null) return defaults[name] as PreferenceValues[K];
-    try { const value: unknown = JSON.parse(raw); if (valid(name, value)) return value; } catch { /* reported below */ }
+    try { const value: unknown = JSON.parse(raw); if (valid(name, value)) return (name === "width.channels" ? clampWidth("channels", value as number) : name === "width.roster" ? clampWidth("roster", value as number) : value) as PreferenceValues[K]; } catch { /* reported below */ }
     this.problem({id: key, name, kind: "invalid"});
     return defaults[name] as PreferenceValues[K];
   }

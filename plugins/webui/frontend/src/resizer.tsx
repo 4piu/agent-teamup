@@ -1,6 +1,5 @@
-import {usePreference} from "./browser-storage";
+import {panelBounds as bounds, usePreference} from "./browser-storage";
 
-const bounds = {channels: [160, 480, 256], roster: [200, 560, 380]} as const;
 type Panel = keyof typeof bounds;
 
 /** The side panels' widths, as CSS variables for the app grid, remembered per browser. */
