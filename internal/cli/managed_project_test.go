@@ -8,7 +8,7 @@ import (
 )
 
 func TestManagedConnectorProjectRefusals(t *testing.T) {
-	for _, app := range []string{"claude", "codex", "opencode", "copilot"} {
+	for _, app := range []string{"claude", "codex", "opencode", "copilot", "antigravity"} {
 		for _, tail := range [][]string{nil, {"--project", "relative"}, {"--project", t.TempDir()}} {
 			t.Run(app+strings.Join(tail, "/"), func(t *testing.T) {
 				args := append([]string{app, "mcp", "--managed"}, tail...)

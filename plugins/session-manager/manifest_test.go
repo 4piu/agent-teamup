@@ -33,7 +33,12 @@ func TestManifestDeclaresOnlyClaudeHost(t *testing.T) {
 	if document.ManifestVersion != 2 || document.PluginID != "teamup.session-manager" || document.ComponentKind != "service" {
 		t.Fatalf("host identity changed: %+v", document)
 	}
-	if len(document.Adapters) != 4 || document.Adapters[0].ID != "claude-stream-json" || document.Adapters[0].Version != "1" || document.Adapters[0].Namespace != "claude-code-session-v1" || document.Adapters[1].ID != "codex-app-server" || document.Adapters[1].Version != "1" || document.Adapters[1].Namespace != "codex" || document.Adapters[2].ID != "copilot-acp" || document.Adapters[2].Version != "1" || document.Adapters[2].Namespace != "copilot" || document.Adapters[3].ID != "opencode-service" || document.Adapters[3].Version != "1" || document.Adapters[3].Namespace != "opencode" {
+	want := []struct{ id, namespace string }{{"antigravity-acp", "antigravity"}, {"claude-stream-json", "claude-code-session-v1"}, {"codex-app-server", "codex"}, {"copilot-acp", "copilot"}, {"opencode-service", "opencode"}}
+	ok := len(document.Adapters) == len(want)
+	for i := 0; ok && i < len(want); i++ {
+		ok = document.Adapters[i].ID == want[i].id && document.Adapters[i].Version == "1" && document.Adapters[i].Namespace == want[i].namespace
+	}
+	if !ok {
 		t.Fatalf("P6-1 adapter declarations: %+v", document.Adapters)
 	}
 	if document.Operations == nil || len(document.Operations) != 0 {

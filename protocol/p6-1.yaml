@@ -321,7 +321,7 @@ components:
     AdapterID:
       description: The manifest adapter_id (R-3). P6-1 hosts declare only claude-stream-json.
       type: string
-      enum: [claude-stream-json, codex-app-server, copilot-acp, opencode-service]
+      enum: [antigravity-acp, claude-stream-json, codex-app-server, copilot-acp, opencode-service]
     Time: {type: string, format: date-time}
     IdempotencyKey: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._~-]+$'}
 
@@ -618,7 +618,7 @@ components:
         default_folder: {type: string, minLength: 1, maxLength: 4096, description: "the project's folder on this host's machine; the Create dialog's Folder starts with it"}
         adapters:
           type: array
-          maxItems: 4
+          maxItems: 5
           items:
             type: object
             additionalProperties: false

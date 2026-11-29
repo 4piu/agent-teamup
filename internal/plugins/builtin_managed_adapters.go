@@ -14,6 +14,7 @@ var builtInManagedAdapters = [...]struct {
 	{"codex-app-server", "codex"},
 	{"copilot-acp", "copilot"},
 	{"opencode-service", "opencode"},
+	{"antigravity-acp", "antigravity"},
 }
 
 func isBuiltInManagedAdapter(adapter ManagedAdapter) bool {

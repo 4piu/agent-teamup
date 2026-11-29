@@ -60,7 +60,7 @@ func TestQuestionReplyMigration(t *testing.T) {
 			defer current.Close()
 			db = current.DB()
 			assertSingleText(t, db, rowsJSON, beforeRows)
-			assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 51)
+			assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 52)
 			for _, state := range []string{"open", "withdrawn", "answered"} {
 				assertSingleInt(t, db, `SELECT count(*) FROM question_batches WHERE state='`+state+`'`, 1)
 			}

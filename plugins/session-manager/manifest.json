@@ -18,6 +18,11 @@
   },
   "managed_adapters": [
     {
+      "adapter_id": "antigravity-acp",
+      "adapter_version": "1",
+      "subject_namespace": "antigravity"
+    },
+    {
       "adapter_id": "claude-stream-json",
       "adapter_version": "1",
       "subject_namespace": "claude-code-session-v1"
@@ -31,11 +36,6 @@
       "adapter_id": "copilot-acp",
       "adapter_version": "1",
       "subject_namespace": "copilot"
-    },
-    {
-      "adapter_id": "antigravity-acp",
-      "adapter_version": "1",
-      "subject_namespace": "antigravity"
     },
     {
       "adapter_id": "opencode-service",

@@ -13,7 +13,19 @@ import (
 	"time"
 )
 
+// ManagedApp names a managed worker app whose stdio MCP connector is this one:
+// the same tools, with the app's own server name and identity.
+type ManagedApp struct {
+	ServerName, AdapterID, AdapterVersion, SubjectNamespace, AppName string
+}
+
+var openCodeApp = ManagedApp{ServerName: "teamup-opencode", AdapterID: "opencode-service", AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, AppName: "OpenCode"}
+
 func managedServer(room persistentRoom, root string) *mcp.Server {
+	return managedServerFor(room, root, openCodeApp.ServerName)
+}
+
+func managedServerFor(room persistentRoom, root, serverName string) *mcp.Server {
 	state := &toolPresentation{}
 	call := func(ctx context.Context, tool string, raw json.RawMessage) (*mcp.CallToolResult, any, error) {
 		ctx, cancel := context.WithTimeout(ctx, bridgeRequestTimeout)
@@ -24,7 +36,7 @@ func managedServer(room persistentRoom, root string) *mcp.Server {
 		}
 		return connectorchat.MailboxMCPText(text)
 	}
-	server := mcp.NewServer(&mcp.Implementation{Name: "teamup-opencode", Version: AdapterVersion}, &mcp.ServerOptions{Instructions: "Teamup is a project chatroom. Send returns at durable admission. Whole-message presentation marks Seen. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit.", Capabilities: &mcp.ServerCapabilities{}})
+	server := mcp.NewServer(&mcp.Implementation{Name: serverName, Version: AdapterVersion}, &mcp.ServerOptions{Instructions: "Teamup is a project chatroom. Send returns at durable admission. Whole-message presentation marks Seen. Call status or a read-only Teamup tool before mutating chat state. Channel instruction changes arrive with successful room-tool results where they fit.", Capabilities: &mcp.ServerCapabilities{}})
 	connectorchat.AddCheckedTool(server, &mcp.Tool{Name: "status", Description: "Report this managed worker's Teamup identity and presence."}, func(ctx context.Context, _ *mcp.CallToolRequest, in connectorchat.EmptyInput) (*mcp.CallToolResult, any, error) {
 		return call(ctx, "status", json.RawMessage(`{}`))
 	})
@@ -131,6 +143,11 @@ type managedWriter struct{ io.Writer }
 
 func (managedWriter) Close() error { return nil }
 func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch, projectRoot string) error {
+	return RunManagedMCPFor(parent, stdin, stdout, launch, projectRoot, openCodeApp)
+}
+
+// RunManagedMCPFor is RunManagedMCP for another app with the same connector.
+func RunManagedMCPFor(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch, projectRoot string, app ManagedApp) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	link, err := managedlink.Open(ctx, launch)
@@ -138,7 +155,7 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		return err
 	}
 	defer link.Close()
-	options := localroom.Options{ProjectRoot: projectRoot, Profile: managedBootstrapProfile(), Subject: launch.Subject, ManagedMemberID: launch.Member, NativeSupport: connectorchat.NativeSupport{Queue: true}, InitialStatus: localroom.AgentStatus{Status: "unknown"}, OnAttached: func(ctx context.Context) { _ = link.Joined(ctx) }, OnConnection: func(ctx context.Context, connected bool) {
+	options := localroom.Options{ProjectRoot: projectRoot, Profile: connectorchat.Profile{AdapterID: app.AdapterID, AdapterVersion: app.AdapterVersion, SubjectNamespace: app.SubjectNamespace, DisplayPrefix: app.AppName}, Subject: launch.Subject, ManagedMemberID: launch.Member, NativeSupport: connectorchat.NativeSupport{Queue: true}, InitialStatus: localroom.AgentStatus{Status: "unknown"}, OnAttached: func(ctx context.Context) { _ = link.Joined(ctx) }, OnConnection: func(ctx context.Context, connected bool) {
 		send, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer stop()
 		state := "lost"
@@ -156,7 +173,7 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		defer stop()
 		_ = room.Close(closeCtx)
 	}()
-	server := managedServer(room, projectRoot)
+	server := managedServerFor(room, projectRoot, app.ServerName)
 	catalogued := managedCatalogued(server)
 	ready := make(chan error, 1)
 	go func() {
@@ -164,8 +181,8 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 		if err == nil {
 			timer := time.NewTimer(10 * time.Second)
 			defer timer.Stop()
-			err = waitManagedCatalog(ctx, catalogued, timer.C, room.LogDiagnostic, func() error {
-				return room.StartDelivery(link.Port(room, "opencode-service", "OpenCode"))
+			err = waitManagedCatalogFor(ctx, app.AppName, catalogued, timer.C, room.LogDiagnostic, func() error {
+				return room.StartDelivery(link.Port(room, app.AdapterID, app.AppName))
 			})
 		}
 		ready <- err
@@ -198,6 +215,10 @@ func managedCatalogued(server *mcp.Server) <-chan struct{} {
 }
 
 func waitManagedCatalog(ctx context.Context, catalogued <-chan struct{}, expired <-chan time.Time, diagnostic func(string), start func() error) error {
+	return waitManagedCatalogFor(ctx, "OpenCode", catalogued, expired, diagnostic, start)
+}
+
+func waitManagedCatalogFor(ctx context.Context, appName string, catalogued <-chan struct{}, expired <-chan time.Time, diagnostic func(string), start func() error) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -207,7 +228,7 @@ func waitManagedCatalog(ctx context.Context, catalogued <-chan struct{}, expired
 		select {
 		case <-catalogued:
 		default:
-			diagnostic("Teamup's tools weren't listed by OpenCode within 10 s; delivering anyway.")
+			diagnostic("Teamup's tools weren't listed by " + appName + " within 10 s; delivering anyway.")
 		}
 	}
 	if err := ctx.Err(); err != nil {

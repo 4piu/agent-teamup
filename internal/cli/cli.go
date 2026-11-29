@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	teamupantigravity "github.com/4piu/agent-teamup/internal/connectors/antigravity"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/managedlink"
@@ -142,6 +143,8 @@ func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		code = runCopilotConnector(args[1:], root, stdin, stdout, stderr)
 	case "opencode":
 		code = runOpenCodeConnector(args[1:], root, stdin, stdout, stderr)
+	case "antigravity":
+		code = runAntigravityConnector(args[1:], root, stdin, stdout, stderr)
 	default:
 		return connectorUsage(stderr)
 	}
@@ -312,6 +315,23 @@ func runCopilotConnector(args []string, projectRoot string, stdin io.Reader, std
 	return connectorHarnessUsage(stderr, "copilot")
 }
 
+// runAntigravityConnector serves only the managed route (host.md §29, AG-3).
+func runAntigravityConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) != 2 || args[0] != "mcp" || args[1] != "--managed" {
+		return connectorUsage(stderr)
+	}
+	launch, err := managedlink.FromEnvironment(os.Getenv, teamupantigravity.SubjectNamespace, teamupantigravity.ValidSession)
+	if err != nil || launch == nil {
+		return usageError(stderr, teamupantigravity.EnvironmentText)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := teamupantigravity.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot); err != nil && !errors.Is(err, context.Canceled) {
+		return commandError(stderr, "run managed Antigravity connector", err)
+	}
+	return ExitOK
+}
+
 func runOpenCodeConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 2 && args[0] == "mcp" && args[1] == "--managed" {
 		launch, err := managedlink.FromEnvironment(os.Getenv, "opencode", func(s string) bool { return regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`).MatchString(s) })
@@ -362,7 +382,7 @@ func runOpenCodeConnector(args []string, projectRoot string, stdin io.Reader, st
 }
 
 func connectorUsage(stderr io.Writer) int {
-	return usageError(stderr, "usage: teamup connector claude|codex|copilot|opencode ...")
+	return usageError(stderr, "usage: teamup connector claude|codex|copilot|opencode|antigravity ...")
 }
 
 func connectorHarnessUsage(stderr io.Writer, name string) int {

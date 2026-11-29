@@ -14,7 +14,7 @@ func ManagedConnectorProject(args []string) (root string, managed bool, err erro
 		return "", false, nil
 	}
 	switch args[1] {
-	case "claude", "codex", "opencode", "copilot":
+	case "claude", "codex", "opencode", "copilot", "antigravity":
 	default:
 		return "", false, nil
 	}

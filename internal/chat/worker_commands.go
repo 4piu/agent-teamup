@@ -307,7 +307,7 @@ func (r *Repository) CreateWorker(ctx context.Context, actor Actor, request Crea
 		if admission.TemplateAdapter == "" {
 			return workerError(422, "unknown_value", "Unknown template: "+args.Template+".")
 		}
-		appNames := map[string]string{"claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode"}
+		appNames := map[string]string{"claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode", "antigravity-acp": "Antigravity"}
 		namespace, ok := admission.Host.Adapters[admission.TemplateAdapter]
 		if !ok {
 			return workerError(409, "adapter_unavailable", "The host "+admission.HostName+" can't run "+appNames[admission.TemplateAdapter]+" workers.")

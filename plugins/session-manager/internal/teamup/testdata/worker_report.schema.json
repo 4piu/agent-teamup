@@ -18,6 +18,7 @@
       "description": "The manifest adapter_id (R-3). P6-1 hosts declare only claude-stream-json.",
       "type": "string",
       "enum": [
+        "antigravity-acp",
         "claude-stream-json",
         "codex-app-server",
         "copilot-acp",
@@ -1092,7 +1093,7 @@
         },
         "adapters": {
           "type": "array",
-          "maxItems": 4,
+          "maxItems": 5,
           "items": {
             "type": "object",
             "additionalProperties": false,
