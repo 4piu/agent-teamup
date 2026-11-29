@@ -181,4 +181,27 @@ func TestAT345A1ManagedAntigravityToolReply(t *testing.T) {
 	if !strings.Contains(string(trace), "Antigravity asked to run a tool; Teamup allowed it once.") {
 		t.Fatal("AT345_PRODUCT_FAILURE: missing allowed permission trace")
 	}
+	// Supplement the real native cancelled response with an explicit room-side
+	// receipt check, without spending another model task.
+	mail := f.post(f.sender(), channel, created.MemberID, "AT345_CANCELLABLE", nil)
+	f.waitFor(15*time.Second, func() bool {
+		raw, _ := os.ReadFile(filepath.Join(fakeDir, "fake-events.jsonl"))
+		return strings.Count(string(raw), `"event": "prompt_started"`) == 2
+	}, "second fake native task started")
+	h.waitState(created.MemberID, "running", 10*time.Second)
+	stop := f.do(http.MethodPost, "/v1/workers/"+created.MemberID+"/commands", owner, map[string]any{"kind": "stop_task", "args": map[string]any{}, "idempotency_key": "at345-a3-receipt-stop"})
+	if stop.Status != 201 {
+		t.Fatalf("Stop task: %d %s", stop.Status, stop.Body)
+	}
+	var admitted p6Command
+	stop.decode(t, &admitted)
+	settled := h.waitCommand(created.MemberID, admitted.CommandID, 15*time.Second)
+	if settled.State != "done" {
+		t.Fatalf("Stop task state %s", settled.State)
+	}
+	f.waitFor(15*time.Second, idle, "cancelled fake task returns idle")
+	f.waitFor(10*time.Second, func() bool { return landSeen(f, mail.ID, created.MemberID) }, "cancelled task mail remains delivered and Seen")
+	proof := f.do(http.MethodGet, "/v1/messages/"+mail.ID, owner, nil)
+	_ = os.WriteFile(filepath.Join(evidence, "a3-delivered-receipt.json"), proof.Body, 0600)
+
 }

@@ -109,6 +109,9 @@ def prompt(req, connections):
     record('prompt_started', session=sid)
     try:
         update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='AT345 working')))
+        if 'AT345_CANCELLABLE' in text:
+            update(sid, dict(sessionUpdate='tool_call', toolCallId='cancel-target', title='Sleep', kind='execute', status='in_progress'))
+            assert cancel.wait(15), 'Stop task did not reach the fake native task'
         marker = re.search(r'AT345_REPLY channel=(chn_[a-z0-9]+) recipient=(mem_[a-z0-9]+) marker=([A-Za-z0-9_-]+)', text)
         if marker:
             assert connection_ready[sid].wait(15), 'MCP setup did not complete'
