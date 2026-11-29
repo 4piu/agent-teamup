@@ -2,7 +2,10 @@ import {expect, test, type Page, type Locator} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {clearDefaultRecipients, chooseRecipient} from "./composer-helpers";
 
+import {seedCatalogRoom, surfaces, useMock} from "./catalog-surfaces";
+
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+useMock(mock);
 const button = (page: Page, name: string) => page.getByRole("button", {name, exact: true});
 const field = (page: Page) => page.getByRole("combobox", {name: "Search messages", exact: true});
 const menu = (page: Page) => page.getByRole("menu");
@@ -214,3 +217,26 @@ test.describe("AT-361 breakpoint", () => {
     }
   });
 });
+
+// F-4: the bounds walk checks painted overflow; these independently check the
+// compact banner geometry and its invisible 44px control extensions.
+for (const width of [320,390,640]) for (const theme of ["light","dark"] as const) {
+  test.describe(`AT-361 F-4 banners ${width} ${theme}`,()=>{
+    test.use({viewport:{width,height:844},isMobile:true,hasTouch:true});
+    test("B-3 For you and Questions keep compact banners and reachable tap targets",async({page,request},info)=>{
+      test.skip(info.project.name!=="desktop","explicit phone geometry runs once");
+      await seedCatalogRoom(page,request);await page.emulateMedia({colorScheme:theme});
+      await openPaired(page);await expectPageConnected(page);
+      for(const id of ["room-for-you","room-questions"]) {
+        await surfaces.find(s=>s.id===id)!.open(page);await settleAnimations(page);
+        await height(page.locator(".conversation-heading"),40);
+        const controls=page.locator(".conversation-heading-controls button");
+        expect(await controls.count()).toBeGreaterThan(0);
+        if(id==="room-for-you")await height(button(page,"Mark all as read"),32);
+        else await height(page.locator(".conversation-heading-controls .segmented"),32);
+        await tapAreas(page,'.conversation-heading-controls button');
+        expect.soft(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      }
+    });
+  });
+}
