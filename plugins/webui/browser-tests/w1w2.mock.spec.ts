@@ -81,20 +81,20 @@ test("W1-9 R-9: member and description byte counters and avatar validation", asy
 
 async function statusCalls(page: Page) {return (await (await page.request.get(`${origin}/test/mailbox-calls`)).json()).filter((c: any) => c.path.endsWith("human-status"));}
 async function awayPreference(page: Page, value: string) {
-  const menu = await profile(page); const select = menu.getByRole("combobox", {name: "Set me away after", exact: true});
+  const menu = await profile(page); const select = menu.getByRole("combobox", {name: "Away after idle", exact: true});
   await select.selectOption(value); await page.keyboard.press("Escape"); return select;
 }
 test("W2-1 R-15/interface storage: default and every preference; automatic return", async ({page}) => {
   await page.clock.install(); await openPaired(page); const menu = await profile(page);
-  const select = menu.getByRole("combobox", {name: "Set me away after", exact: true}); await expect(select).toHaveValue("10");
-  await expect(select.locator("option")).toHaveText(["Never", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "60 minutes"]);
+  const select = menu.getByRole("combobox", {name: "Away after idle", exact: true}); await expect(select).toHaveValue("10");
+  await expect(select.locator("option")).toHaveText(["5 min", "10 min", "15 min", "30 min", "1 hour", "Never"]);
   await select.selectOption("5"); expect(await page.evaluate(() => localStorage.getItem("teamup.autoAwayMinutes"))).toBe("5");
   await page.keyboard.press("Escape"); await page.clock.runFor(299000); expect(await statusCalls(page)).toEqual([]);
   await page.clock.runFor(1000); await expect.poll(() => statusCalls(page)).toEqual([{path: "/api/v1/session/human-status", state: "away", automatic: true}]);
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
   await expect.poll(async () => (await statusCalls(page)).at(-1)).toMatchObject({state: "available", automatic: true});
   expect(await page.evaluate(() => Number(localStorage.getItem("teamup.lastActivityAt")))).toBeGreaterThan(0);
-  await page.reload(); const again = await profile(page); await expect(again.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveValue("5");
+  await page.reload(); const again = await profile(page); await expect(again.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveValue("5");
 });
 for (const state of ["busy", "away", "never"] as const) test(`W2-1 R-15 table: ${state} remains unchanged`, async ({page}) => {
   await page.clock.install(); await openPaired(page); await awayPreference(page, state === "never" ? "0" : "5");

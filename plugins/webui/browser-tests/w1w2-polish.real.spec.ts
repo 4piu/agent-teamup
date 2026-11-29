@@ -44,8 +44,8 @@ test("P-1 R-4 changed-elsewhere uses existing inline warning styling",async({pag
 for(const size of [{width:1440,height:900},{width:900,height:900},{width:390,height:844}])for(const theme of ["light","dark"] as const)
 test(`P-2 R-15 / DS-14 the away label and its minutes control, one line or stacked, with the whole value shown at ${size.width} ${theme}`,async({page})=>{
  await open(page);await page.setViewportSize(size);await page.evaluate(value=>{document.documentElement.dataset.theme=value;},theme);
- const popover=await profile(page),select=popover.getByRole("combobox",{name:"Set me away after",exact:true});await expect(select).toBeVisible();
- const geometry=await select.evaluate(el=>{const label=el.closest("label")!,walker=document.createTreeWalker(label,NodeFilter.SHOW_TEXT);let text:Node|null=null;while((text=walker.nextNode())){if(text.textContent?.includes("Set me away after"))break;}if(!text)throw new Error("Away label text is absent");
+ const popover=await profile(page),select=popover.getByRole("combobox",{name:"Away after idle",exact:true});await expect(select).toBeVisible();
+ const geometry=await select.evaluate(el=>{const label=el.closest("label")!,walker=document.createTreeWalker(label,NodeFilter.SHOW_TEXT);let text:Node|null=null;while((text=walker.nextNode())){if(text.textContent?.includes("Away after idle"))break;}if(!text)throw new Error("Away label text is absent");
  const range=document.createRange();range.selectNodeContents(text);const box=el.getBoundingClientRect(),css=getComputedStyle(el),rects=[...range.getClientRects()];
  const canvas=document.createElement("canvas").getContext("2d")!;canvas.font=css.font;const value=(el as HTMLSelectElement).selectedOptions[0]?.text??"";
  return {label:rects.map(r=>({x:r.x,y:r.y,height:r.height,right:r.right})),control:{x:box.x,y:box.y,bottom:box.bottom,width:box.width},value,valueWidth:canvas.measureText(value).width,padding:parseFloat(css.paddingLeft)+parseFloat(css.paddingRight)};});

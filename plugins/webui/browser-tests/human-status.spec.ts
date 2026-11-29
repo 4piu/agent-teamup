@@ -2,6 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
 import {chooseStatus} from "./preference-controls";
+import {expectLayoutBounds} from "./bounds";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function settings(page: Page) {
   const picker = await profile(page); await picker.click();
@@ -45,9 +46,26 @@ test("manual status works when a browser filter blocks the activity URL", async 
   expect(calls[index - 1]).toEqual({path: "/api/v1/session:use"});
   expect(calls.filter((call: {path: string}) => call.path === "/api/v1/session:use")).toHaveLength(1);
 });
+test("AT-344 AW-1/AW-2 the away row reads \"Away after idle\" with short options and no trailing text (1440 desktop, 390 phone)", async ({page}, info) => {
+  const width = info.project.name === "phone" ? 390 : 1440;
+  if (width === 1440) await page.setViewportSize({width, height: 900});
+  const panel = await settings(page);
+  const select = panel.getByRole("combobox", {name: "Away after idle", exact: true});
+  await expect(select).toBeVisible();
+  await expect(select.locator("option")).toHaveText(["5 min", "10 min", "15 min", "30 min", "1 hour", "Never"]);
+  expect(await select.locator("option").evaluateAll(o => o.map(e => (e as HTMLOptionElement).value))).toEqual(["5", "10", "15", "30", "60", "0"]);
+  await expect(select).toHaveValue("10");
+  const row = select.locator("xpath=ancestor::label[1]");
+  await expect(row).toHaveText(/^Away after idle\s*(5 min|10 min|15 min|30 min|1 hour|Never)?\s*$/);
+  await expect(row).not.toContainText("Set me away after");
+  expect(await row.evaluate(el => el.lastElementChild?.tagName)).not.toBe("SPAN"); // no trailing text after the control
+  await expect(row).toHaveAttribute("title", "Without keyboard, pointer or focus activity");
+  await expectLayoutBounds(page, info, `AT-344 away row ${width}`);
+  expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+});
 test("auto-away uses no activity call, restores on input, and honors Off", async ({page, request}) => {
   const panel = await settings(page);
-  await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
+  await panel.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("5");
   await page.keyboard.press("Escape");
   await page.clock.fastForward(5 * 60000);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; automatic?: boolean}) => call.path.endsWith("human-status") && call.automatic).length).toBe(1);
@@ -57,13 +75,13 @@ test("auto-away uses no activity call, restores on input, and honors Off", async
   await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("data-status", "away");
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
   await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("data-status", "available");
-  const reopened = await settings(page); await reopened.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("0");
+  const reopened = await settings(page); await reopened.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("0");
   await page.keyboard.press("Escape");
   await page.clock.fastForward(60 * 60000);
   calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
   expect(calls.filter((call: {path: string}) => call.path.endsWith("human-status"))).toHaveLength(2);
   await page.reload(); const afterReload = await settings(page);
-  await expect(afterReload.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveValue("0");
+  await expect(afterReload.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveValue("0");
 });
 test("a failed manual activity request never sends status", async ({page, request}) => {
   let intercepted = 0;
@@ -76,7 +94,7 @@ test("a failed manual activity request never sends status", async ({page, reques
 });
 
 test("another tab's input postpones this tab's idle timer", async ({page, context, request}) => {
-  const panel = await settings(page); await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
+  const panel = await settings(page); await panel.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("5");
   await page.keyboard.press("Escape");
   // Playwright's clock is context-wide, so each advance affects both tabs.
   const other = await context.newPage();

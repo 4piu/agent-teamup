@@ -221,7 +221,7 @@ test("real core publishes manual status and browser automatic away independently
   await chooseStatus(page, picker, "available");
   await picker.click();
   const panel = page.getByRole("dialog", {name: "Choose your status", exact: true});
-  await panel.getByRole("combobox", {name: "Set me away after", exact: true}).selectOption("5");
+  await panel.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("5");
   await page.keyboard.press("Escape");
   await page.clock.fastForward(5 * 60000);
   await expect(picker).toHaveAttribute("data-status", "away");

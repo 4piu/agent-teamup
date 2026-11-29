@@ -29,12 +29,12 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await expect(settings.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
   await expect(settings.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
-  await expect(settings.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveCount(0);
+  await expect(settings.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveCount(0);
   await settings.getByRole("radio", {name: theme === "dark" ? "Dark" : "Light", exact: true}).check();
   await page.screenshot({path: info.outputPath(`settings-${theme}.png`)});
   await page.keyboard.press("Escape");
   const picker = await ownProfile(page); await picker.click();
-  await expect(page.getByRole("combobox", {name: "Set me away after", exact: true})).toHaveCount(1);
+  await expect(page.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveCount(1);
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   await page.screenshot({path: info.outputPath(`profile-${theme}.png`)});
 });

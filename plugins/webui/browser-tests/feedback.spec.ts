@@ -231,7 +231,7 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   const own = page.getByRole("button", {name: "Your status", exact: true}); await own.click();
   const choices = page.getByRole("dialog", {name: "Choose your status", exact: true});
   await expect(choices.getByRole("button")).toHaveText(["Available", "Busy", "Away"]);
-  await expect(choices.getByRole("combobox", {name: "Set me away after", exact: true})).toBeVisible();
+  await expect(choices.getByRole("combobox", {name: "Away after idle", exact: true})).toBeVisible();
   const sidebar = (await page.locator("#channel-panel").boundingBox())!, menu = (await choices.boundingBox())!;
   expect(menu.x).toBeGreaterThanOrEqual(sidebar.x); expect(menu.x + menu.width).toBeLessThanOrEqual(sidebar.x + sidebar.width);
   await page.screenshot({path: info.outputPath("walkthrough-profile-menu.png")}); await page.keyboard.press("Escape");
