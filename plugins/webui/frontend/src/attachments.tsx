@@ -294,7 +294,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
         attachmentPageSizePreference.set(String(nextSize));
         void pager.setSize(nextSize);
       }}>
-        {attachmentPageSizes.map((value) => <option key={value} value={value}>{value}</option>)}
+        {attachmentPageSizes.map((value) => <option key={value} value={value}>{value} per page</option>)}
       </Select>
       <IconButton icon="chevronLeft" label="Previous page" disabled={index === 0 || loading} onClick={() => void pager.previous()} />
       <span className="attachment-page-number">Page <Input className="ui-input" type="number" min={1} max={pages} step={1} aria-label="Page number"
