@@ -1,3 +1,5 @@
+import {openPhoneSearch} from "./phone-controls";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {settleSeen} from "./seen-helpers";
 import {seedDemoWorker} from "./worker-preconditions";
 import {expect, type APIRequestContext, type Page} from "@playwright/test";
@@ -28,7 +30,7 @@ const drawerSettled = (page: Page) => page.evaluate(() => new Promise<void>((res
 const members = async (page: Page) => { if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click(); await expect(page.locator("#roster-panel")).toBeVisible(); await drawerSettled(page); };
 const channels = async (page: Page) => { if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click(); };
 const settings = async (page: Page, tab: string) => {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const panel = dialog(page, "Settings");
   await expect(panel).toBeVisible();
   await panel.getByRole("tab", {name: tab, exact: true}).click();
@@ -148,7 +150,7 @@ export const surfaces: Surface[] = [
   {id: "room-eight-recipients", open: message("msg_real_eight")},
   {id: "composer-urgent", open: async (page) => { await page.getByLabel("Priority").selectOption("urgent"); await page.waitForTimeout(200); }},
   {id: "recipient-picker", open: async (page) => { await page.getByRole("button", {name: /Everyone in # global/}).click(); await page.getByRole("button", {name: "Add recipient", exact: true}).click(); await page.waitForTimeout(300); }},
-  {id: "search-results", scope: ".search-dropdown", open: async (page) => { const box = page.getByRole("combobox", {name: "Search messages"}); await box.fill("dashboard"); await page.waitForTimeout(800); }},
+  {id: "search-results", scope: ".search-dropdown", open: async (page) => { await openPhoneSearch(page); const box = page.getByRole("combobox", {name: "Search messages"}); await box.fill("dashboard"); await page.waitForTimeout(800); }},
   {id: "roster", scope: "#roster-panel", open: async (page) => {
     await members(page);
     // S-3: the drawer's Add agent control may appear under the opening pointer.

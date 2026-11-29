@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {seedDemoWorker} from "./worker-preconditions";
 import {cardEdit} from "./member-card-helpers";
 // RINGFIT FR-2 (AT-326): rings draw only after a key press, so R-46's outline check presses a caret key first.
@@ -45,7 +46,7 @@ test("P6 R-35: Settings keeps plugin words plain and removes worker diagnostics"
 await loadDemo(page);
  await expect(page.getByRole("button",{name:"Room admin"})).toHaveCount(0);await expect(page.getByRole("button",{name:"Runtime / Workers"})).toHaveCount(0);
  if(page.viewportSize()!.width<600)await page.keyboard.press("Escape");
- await page.getByRole("button",{name:"Settings"}).click();const settings=page.getByRole("dialog",{name:"Settings"});await settings.getByRole("tab",{name:"Plugins",exact:true}).click();
+ await openRoomSettings(page);const settings=page.getByRole("dialog",{name:"Settings"});await settings.getByRole("tab",{name:"Plugins",exact:true}).click();
  await expect(settings.locator(".plugin-row").filter({hasText:"Managed agents"})).toContainText("On");
  await expect(settings.locator(".plugin-row").filter({hasText:"Discord bridge"}).getByRole("button",{name:"Turn on"})).toBeVisible();
  for(const word of ["binding","revision","controller","adapter","Owner service"])await expect(settings.getByRole("tabpanel")).not.toContainText(new RegExp(word,"i"));

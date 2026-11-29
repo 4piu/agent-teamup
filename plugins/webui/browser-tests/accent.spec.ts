@@ -1,4 +1,5 @@
 import {setChoiceByHit} from "./choice-hit";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -26,8 +27,8 @@ async function seed(page: Page) {
 }
 async function load(page: Page) { await openPaired(page); await expectPageConnected(page); }
 async function openSettings(page: Page) {
-  if (page.viewportSize()!.width < 600) await expect(page.getByRole("button", {name: "Settings", exact: true})).toBeVisible();
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  if (page.viewportSize()!.width < 600) await expect(page.getByRole("button", {name: "More", exact: true})).toBeVisible();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await expect(panel.getByRole("radio", {name: "Teal"})).toBeVisible();
   return panel;

@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Locator} from "./csp-test";
@@ -25,7 +26,7 @@ async function openProfile(page: Page, row: Locator) {
 async function diagnostics(page: Page) {
   // A collapsed People pane is modal; close it before opening Settings.
   if (await page.locator("#roster-panel").getAttribute("aria-modal") === "true") await page.keyboard.press("Escape");
-  await page.getByRole("button", {name:"Settings", exact:true}).click();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name:"Settings", exact:true});
   await panel.getByRole("tab", {name:"Diagnostics", exact:true}).click();
   await expect(panel.getByRole("heading", {name:"Plugins", exact:true})).toBeVisible();

@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page} from "./csp-test";
 import {closeSync, ftruncateSync, mkdirSync, openSync, readdirSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
@@ -29,7 +30,7 @@ test.afterEach(async () => {if (room) await room.cleanup();});
 
 async function diagnostics(page: Page) {
   await pairFromTerminal(page, room.launchURL, () => room.browserOutput);
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const dialog = page.getByRole("dialog", {name: "Settings", exact: true});
   await dialog.getByRole("tab", {name: "Diagnostics", exact: true}).click();
   return dialog.getByRole("tabpanel");

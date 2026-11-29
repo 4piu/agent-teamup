@@ -1,4 +1,5 @@
 import {newestAttachments, openAttachmentSort} from "./attachment-sort";
+import {openSettings as openRoomSettings} from "./phone-controls";
 // PAGEPOLISH (AT-303) T-5 to T-9: a real room and Web UI, desktop and phone. Cases: pagepolish-cases.md.
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice, openChannelDetails} from "./message-actions";
@@ -289,7 +290,7 @@ test("T-6c your own reaction names You first; +N more loads the remaining emoji 
 const dash = "–";
 async function attachmentList(page: Page, kind: "Room" | "Channel") {
   if (kind === "Room") {
-    await page.getByRole("button", {name: "Settings", exact: true}).click();
+    await openRoomSettings(page);
     const panel = page.getByRole("dialog", {name: "Settings", exact: true});
     await panel.getByRole("tab", {name: "Attachments", exact: true}).click();
     return panel.getByRole("region", {name: "Room attachments"});
@@ -375,7 +376,7 @@ test("T-7 a new attachment updates the open page's totals in place", async ({pag
 // ---------------------------------------------------------------- T-8: Settings > General
 
 async function generalPanel(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await panel.getByRole("tab", {name: "General", exact: true}).click();
   return panel;

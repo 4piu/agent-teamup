@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {openMemberCard,closeMemberCard} from "./member-card-helpers";
 import {pairW1W2FromTerminal as pairFromTerminal} from "./w1w2-helpers";
 import {expect, test, type Page} from "./csp-test";
@@ -294,7 +295,7 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   await expect(imageDialog.locator("img")).toBeVisible();
   await expect.poll(() => imageDialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   await page.getByRole("tab", {name: "Attachments", exact: true}).click();
   const list = page.getByRole("region", {name: "Room attachments", exact: true});
   await expect(list).toContainText("3 files");

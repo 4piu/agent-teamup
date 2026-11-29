@@ -186,7 +186,11 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("button",{name:`Remove ${longName}`,exact:true})).toBeVisible();
     const box = (await picker.boundingBox())!;expect(box.width).toBe(44);expect(box.height).toBe(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for(const chip of await page.locator(".recipient-chips li").all()) {const b=(await chip.boundingBox())!;expect(b.x).toBeGreaterThanOrEqual(0);expect(b.x+b.width).toBeLessThanOrEqual(320);}
+    const strip=page.locator(".recipient-chips");
+    expect(await strip.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+    const ys=await strip.locator("li").evaluateAll(els=>els.map(el=>el.getBoundingClientRect().y));
+    expect(Math.max(...ys)-Math.min(...ys)).toBeLessThanOrEqual(1);
+    await page.getByRole("button",{name:`Remove ${longName}`,exact:true}).scrollIntoViewIfNeeded();
     await page.getByRole("button",{name:`Remove ${longName}`,exact:true}).click();
     await picker.click();await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).locator('[data-recipient-id="mem_codex"]')).toHaveCount(1);await page.keyboard.press("Escape");
     const code = row(page).getByRole("button",{name:"Copy code"}).first();await code.focus();

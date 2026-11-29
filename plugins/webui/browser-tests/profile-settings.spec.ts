@@ -1,4 +1,5 @@
 import {setChoiceByHit} from "./choice-hit";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
@@ -20,10 +21,18 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await page.emulateMedia({colorScheme: theme});
   await expect(page.locator(".topbar .status-dot")).toHaveCount(0);
   await expect(page.getByRole("button", {name: /^Theme:/})).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Notifications", exact: true})).toHaveCount(1);
-  await expect(page.getByRole("button", {name: "Message sound", exact: true})).toHaveCount(1);
-  await expect(page.getByRole("button", {name: "Message sound", exact: true})).toBeVisible();
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  if (page.viewportSize()!.width <= 640) {
+    await expect(page.getByRole("button",{name:"Notifications",exact:true})).not.toBeVisible();
+    await expect(page.getByRole("button",{name:"Message sound",exact:true})).not.toBeVisible();
+    await page.getByRole("button",{name:"More",exact:true}).click();
+    await expect(page.getByRole("menuitem",{name:/^Notifications\b/})).toBeVisible();
+    await expect(page.getByRole("menuitem",{name:/^Sound\b/})).toBeVisible();
+    await page.keyboard.press("Escape");
+  } else {
+    await expect(page.getByRole("button",{name:"Notifications",exact:true})).toHaveCount(1);
+    await expect(page.getByRole("button",{name:"Message sound",exact:true})).toBeVisible();
+  }
+  await openRoomSettings(page);
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
   await expect(settings.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toHaveCount(0);
   await expect(settings.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);

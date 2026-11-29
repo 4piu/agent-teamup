@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 // PAGETIDY (AT-319) B-1 to B-5: a real room and Web UI, desktop and phone. Oracles: the spec's TD-1 to TD-13 and layouts TD-L1, TD-L2.
 // Row geometry is read from the row element (`.channel-row`); the badge's right edge must sit at that row's right padding.
 import {expect, type Locator, type Page, type Request} from "@playwright/test";
@@ -180,7 +181,7 @@ test("PAGETIDY B-3 no Next unread channel button; N opens the next unread channe
 
 const tabNames = (panel: Locator) => panel.getByRole("tab").allTextContents();
 async function openSettings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await expect(panel).toBeVisible();
   return panel;

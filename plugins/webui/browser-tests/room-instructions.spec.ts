@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {test, expect, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
@@ -7,7 +8,7 @@ async function openSettings(page:Page,theme:string) {
   const paired=await page.request.post(origin()+auth.public_prefix+"pair",{headers:{Origin:origin()},data:{name:"Policy test",code:auth.code}});expect(paired.ok()).toBe(true);
   await page.goto(origin()+(await paired.json()).authenticated_path);
   await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
-  await page.getByRole("button",{name:"Settings",exact:true}).click();
+  await openRoomSettings(page);
   await page.getByRole("tab",{name:"Room",exact:true}).click();
   await expect(page.getByRole("textbox",{name:"Room instructions",exact:true})).toBeVisible();
 }
@@ -40,9 +41,9 @@ for(const theme of ["light","dark"]){
   const snapshot=await(await page.request.get(origin()+"/test/snapshot")).json();expect(snapshot.instructions[0].text).toBe("Coordinate clearly.");
   await edit(page);await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);await draft(page).fill("");await expect(draft(page)).toHaveValue("");await expect(editor(page).getByRole("button",{name:"Clear",exact:true})).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT")).toHaveLength(1);
   await fit(page);await save(page).click();await expect(save(page)).toHaveCount(0);await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
-  await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await page.getByRole("tab",{name:"Room",exact:true}).click();await expect(draft(page)).toHaveValue("");await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
+  await page.reload();await openRoomSettings(page);await page.getByRole("tab",{name:"Room",exact:true}).click();await expect(draft(page)).toHaveValue("");await expect(draft(page)).toHaveAttribute("placeholder","Cleared");
   await page.request.post(origin()+"/test/room-instructions",{data:{value:{text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},notify:false}});
-  await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();await page.getByRole("tab",{name:"Room",exact:true}).click();await expect(draft(page)).toHaveAttribute("placeholder","Not yet set");await expect(policy).toContainText("Revision 0");
+  await page.reload();await openRoomSettings(page);await page.getByRole("tab",{name:"Room",exact:true}).click();await expect(draft(page)).toHaveAttribute("placeholder","Not yet set");await expect(policy).toContainText("Revision 0");
   await edit(page);await draft(page).fill("First human policy");await save(page).click();await expect(save(page)).toHaveCount(0);expect((await calls(page)).filter(c=>c.method==="PUT").at(-1)!.body!.expected_revision).toBe(0);
  });
  test("a remote update refreshes an unedited box and is reviewed explicitly against an edited draft",async({page},info)=>{
@@ -80,7 +81,7 @@ for(const theme of ["light","dark"]){
  });
  test("ordinary member can read but has no operator editor",async({page})=>{
   const snapshot=await(await page.request.get(origin()+"/test/snapshot")).json();snapshot.caller.role="agent";snapshot.through_sequence++;
-  await page.request.post(origin()+"/test/snapshot",{data:snapshot});await page.reload();await page.getByRole("button",{name:"Settings",exact:true}).click();
+  await page.request.post(origin()+"/test/snapshot",{data:snapshot});await page.reload();await openRoomSettings(page);
   const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel.getByRole("tab",{name:"Room",exact:true}),"TD-7: Room is the operator's tab").toHaveCount(0);
   // Spec 5d821a6 (TD-9): General ends with the read-only instructions for a person who isn't the operator.
   await expect(panel.getByRole("tab",{name:"General",exact:true})).toHaveAttribute("aria-selected","true");

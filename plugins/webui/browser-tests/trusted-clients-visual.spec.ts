@@ -1,9 +1,10 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import AxeBuilder from "@axe-core/playwright";
 import {expect,test,type Page}from "@playwright/test";
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`,prefix="/test-launch/";
 async function code(page:Page){return(await(await page.request.get(`${mock}/test/auth`)).json()).code;}
 async function pair(page:Page){await page.goto(`${mock}${prefix}`);await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(await code(page));await page.getByRole("button",{name:"Pair browser",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Current browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");}
-async function settings(page:Page){await page.getByRole("button",{name:"Settings",exact:true}).click();await page.getByRole("tab",{name:"Access",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
+async function settings(page:Page){await openRoomSettings(page);await page.getByRole("tab",{name:"Access",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 for(const theme of ["light","dark"]as const)test(`trusted browser default empty error and many-row layout in ${theme}`,async({page},info)=>{
  await page.emulateMedia({colorScheme:theme});await page.setViewportSize({width:320,height:640});await page.goto(`${mock}${prefix}`);

@@ -1,4 +1,6 @@
 import {setChoiceByHit} from "./choice-hit";
+import {compactPhone, openPhoneSearch} from "./phone-controls";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -10,7 +12,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const composer = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
 const search = (page: Page) => page.getByRole("combobox", {name: "Search messages", exact: true});
 async function settings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   return page.getByRole("dialog", {name: "Settings", exact: true});
 }
 test.beforeEach(async ({page, request}) => {
@@ -24,8 +26,11 @@ test("the attachment button sits below-left of the input with no idle helper row
   const button = page.getByRole("button", {name: "Attach files", exact: true});
   const input = (await composer(page).boundingBox())!;
   const attach = (await button.boundingBox())!;
-  expect(attach.y).toBeGreaterThanOrEqual(input.y + input.height);
-  expect(attach.x).toBeLessThanOrEqual(input.x + 2);
+  if (compactPhone(page)) {
+    const box=(await page.locator(".composer-box").boundingBox())!;
+    expect(attach.x).toBeLessThan(input.x); expect(attach.y+attach.height/2).toBeGreaterThanOrEqual(box.y);
+    expect(attach.y+attach.height/2).toBeLessThanOrEqual(box.y+box.height);
+  } else { expect(attach.y).toBeGreaterThanOrEqual(input.y+input.height); expect(attach.x).toBeLessThanOrEqual(input.x+2); }
   await expect(page.locator(".draft-attachments")).toHaveCount(0);
   await expect(page.getByText(/Paste screenshots or drop files here/)).toHaveCount(0);
 });
@@ -144,10 +149,12 @@ test("the image overlay fills the screen, zooms and pans, resets, and returns fo
 test("banner search is global by default, opens a dropdown and dismisses outside without losing the draft", async ({page}, info) => {
   await composer(page).fill("keep this draft");
   const header = (await page.locator(".topbar").boundingBox())!;
+  await openPhoneSearch(page);
   const box = (await search(page).boundingBox())!;
   expect(box.y).toBeGreaterThanOrEqual(header.y);
   expect(box.y + box.height).toBeLessThanOrEqual(header.y + header.height);
   if (info.project.name === "desktop") expect(Math.abs(box.x + box.width / 2 - (header.x + header.width / 2))).toBeLessThan(2);
+  await openPhoneSearch(page);
   await search(page).fill("Status");
   await search(page).press("Enter");
   const dropdown = page.getByRole("dialog", {name: "Search messages", exact: true});
@@ -155,18 +162,20 @@ test("banner search is global by default, opens a dropdown and dismisses outside
   await expect(dropdown.locator('.search-results[data-stale="false"]')).toHaveCount(1);
   await expect(dropdown.getByRole("radio", {name: "All channels", exact: true})).toBeChecked();
   expect(await dropdown.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
-  await composer(page).click();
+  if (compactPhone(page)) await page.getByRole("button",{name:"Close search",exact:true}).click(); else await composer(page).click();
   await expect(dropdown).toHaveCount(0);
   await expect(composer(page)).toHaveValue("keep this draft");
+  await openPhoneSearch(page);
   await search(page).click();
   await expect(dropdown).toBeVisible();
   await search(page).press("Escape");
   await expect(dropdown).toHaveCount(0);
-  await expect(search(page)).toBeFocused();
+  await expect(compactPhone(page) ? page.getByRole("button",{name:"Search",exact:true}) : search(page)).toBeFocused();
 });
 
 for (const colorScheme of ["light", "dark"] as const) test(`new controls fit and are accessible in ${colorScheme}`, async ({page}, info) => {
   await page.emulateMedia({colorScheme});
+  await openPhoneSearch(page);
   await search(page).fill("Status");
   await search(page).press("Enter");
   await expect(page.getByRole("dialog", {name: "Search messages", exact: true})).toBeVisible();
@@ -177,6 +186,7 @@ for (const colorScheme of ["light", "dark"] as const) test(`new controls fit and
 
 test("task walkthrough captures default, empty, long file rows and an oversize error", async ({page, request}, info) => {
   await page.screenshot({path: info.outputPath("walkthrough-default.png")});
+  await openPhoneSearch(page);
   await search(page).fill("no such message exists"); await search(page).press("Enter");
   await expect(page.getByText("No messages match.", {exact: true})).toBeVisible();
   await page.screenshot({path: info.outputPath("walkthrough-empty.png")}); await search(page).press("Escape");
@@ -212,6 +222,7 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
     await page.reload();
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   }
+  await openPhoneSearch(page);
   await search(page).fill("paragraph"); await search(page).press("Enter");
   const dropdown = page.getByRole("dialog", {name: "Search messages", exact: true});
   const excerpt = dropdown.locator(".search-excerpt").first(); await expect(excerpt).toBeVisible();
@@ -225,7 +236,8 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   if (info.project.name === "phone") {
     const title = page.locator(".project-name h1");
     expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await expect(page.getByRole("button", {name: "Message sound", exact: true})).toBeVisible();
+    await expect(page.getByRole("button", {name: "Message sound", exact: true})).not.toBeVisible();
+    await expect(page.getByRole("button", {name: "More", exact: true})).toBeVisible();
     const row = page.locator(".message-row:not([data-continued=true])").last();
     const name = (await row.locator(".sender").boundingBox())!, actions = (await row.locator(".actions-anchor").boundingBox())!;
     expect(Math.abs(name.y + name.height / 2 - actions.y - actions.height / 2)).toBeLessThan(3);

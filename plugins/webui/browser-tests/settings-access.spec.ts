@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {chooseBrowserExpiry, expectBrowserExpiry, trustedBrowserRow} from "./trusted-browser-helpers";
 const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients");
 const trustedPolicyURL = (url: URL) => url.pathname.endsWith("/trusted-clients/policy");
@@ -19,7 +20,7 @@ async function pair(page: Page, name = "My browser") {
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 }
 async function openSettings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   return page.getByRole("dialog", {name: "Settings", exact: true});
 }
 async function openAccess(page: Page) {

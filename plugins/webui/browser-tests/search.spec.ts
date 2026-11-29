@@ -1,3 +1,4 @@
+import {openPhoneSearch} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
@@ -15,6 +16,7 @@ const query = 'cafe "deployment confirmed"';
 // Alternative: timing sleeps do not pin that interleaving. Cost: focused
 // model-free fixtures; real-core tests separately prove matching semantics.
 async function open(page: Page) {
+  await openPhoneSearch(page);
   await field(page).click();
   await expect(field(page)).toBeFocused();
 }
@@ -173,7 +175,7 @@ test("slash respects typing and Escape closes the non-modal dropdown with focus 
   await expect(panel(page).getByRole("radio", {name: "All channels", exact: true})).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
-  await expect(field(page)).toBeFocused();
+  await expect(page.viewportSize()!.width <= 640 ? page.getByRole("button",{name:"Search",exact:true}) : field(page)).toBeFocused();
 });
 
 

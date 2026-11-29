@@ -29,9 +29,10 @@ async function tabTo(page: Page, target: ReturnType<Page["locator"]>) {
 }
 
 test("Settings tabs: arrows move between tabs, Home and End go to the ends, Tab leaves the strip", async ({page}) => {
-  const opener = page.getByRole("button", {name: "Settings", exact: true});
+  const opener = page.getByRole("button", {name: page.viewportSize()!.width <= 640 ? "More" : "Settings", exact: true});
   await tabTo(page, opener);
   await press(page, "Enter");
+  if(page.viewportSize()!.width <= 640){await press(page,"End");await press(page,"Enter");}
   const panel = page.getByRole("dialog", {name: "Settings"});
   await expect(panel).toBeVisible();
   const tabs = panel.getByRole("tab");
@@ -67,9 +68,10 @@ async function expectFocusRules(page: Page, opener: ReturnType<Page["locator"]>,
 }
 
 test("Settings: focus goes in on open, Escape closes it, focus returns to Settings", async ({page}) => {
-  const opener = page.getByRole("button", {name: "Settings", exact: true});
+  const opener = page.getByRole("button", {name: page.viewportSize()!.width <= 640 ? "More" : "Settings", exact: true});
   await tabTo(page, opener);
   await press(page, "Enter");
+  if(page.viewportSize()!.width <= 640){await press(page,"End");await press(page,"Enter");}
   await expectFocusRules(page, opener, page.getByRole("dialog", {name: "Settings"}));
 });
 

@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {pairW1W2FromTerminal} from './w1w2-helpers';
@@ -228,14 +229,14 @@ test('READSCROLL A-9: a genuinely background tab leaves live arrivals unread and
 // Supports A-10; the final-head 15-minute exploratory desktop/phone session is separate.
 test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists off, and dialog fits', async ({page, readscroll: f}, info) => {
   const c = await f.seed('screen-check', 14, 12); await f.open(page);
-  await page.getByRole('button', {name: 'Settings', exact: true}).click();
+  await openRoomSettings(page);
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
   const setting = settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true});
   await expect(setting).toBeChecked();
   await expect(settings.getByRole('checkbox', {name: 'Load more messages on scroll', exact: true})).toBeVisible();
   await setting.uncheck(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
   await page.reload(); await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected');
-  await page.getByRole('button', {name: 'Settings', exact: true}).click(); await expect(setting).not.toBeChecked(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
+  await openRoomSettings(page); await expect(setting).not.toBeChecked(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
   await channel(page, c.name); await pane(page).evaluate(node => {node.scrollTop = node.scrollHeight;}); await paint(page);
   await page.waitForTimeout(1100); expect(await f.count(c.id)).toBe(12);
   await personal(page); await page.getByRole('button', {name: 'Mark all as read', exact: true}).click();

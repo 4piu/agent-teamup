@@ -65,8 +65,14 @@ test("a click while the permission is denied makes no request, even before a ref
   await stand(page, "default");
   await expect(bell(page)).toHaveAttribute("data-tooltip", "Notifications off");
   await setPermission(page, "denied");
-  await bell(page).click({force: true});
-  await expect(page.locator(".bell-note")).toHaveText("Blocked in browser site settings.");
-  await expect(bell(page)).not.toHaveAttribute("data-tooltip");
+  if (page.viewportSize()!.width <= 640) {
+    await page.getByRole("button",{name:"More",exact:true}).click();
+    const row=page.getByRole("menuitem",{name:/^Notifications\b/});
+    await row.click(); await expect(row.locator(".ui-menu-detail")).toHaveText("Blocked in browser site settings.");
+  } else {
+    await bell(page).click({force:true});
+    await expect(page.locator(".bell-note")).toHaveText("Blocked in browser site settings.");
+    await expect(bell(page)).not.toHaveAttribute("data-tooltip");
+  }
   expect(await requests(page)).toBe(0);
 });

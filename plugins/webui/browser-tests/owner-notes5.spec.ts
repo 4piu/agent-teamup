@@ -1,4 +1,6 @@
 import {setChoiceByHit} from "./choice-hit";
+import {togglePreference} from "./preference-controls";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -23,7 +25,7 @@ async function selectChannel(page: Page, name: string) {
   await expect(page.locator("#messages-heading")).toHaveText(`# ${name}`);
 }
 async function settings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   return page.getByRole("dialog", {name: "Settings", exact: true});
 }
 async function rename(page: Page) {
@@ -163,7 +165,7 @@ test("Settings separates General, Room, Access, Attachments, Plugins and Diagnos
   await expect(panel.getByRole("tab", {name: "Diagnostics", exact: true})).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Settings", exact: true})).toBeFocused();
+  await expect(page.getByRole("button", {name: page.viewportSize()!.width <= 640 ? "More" : "Settings", exact: true})).toBeFocused();
 });
 
 test("a non-admin has personal Web UI settings but no plugin or diagnostics controls", async ({page, request}) => {
@@ -184,7 +186,7 @@ test("theme stays in Settings and sound stays in the app bar after reload", asyn
   await load(page);
   const sound = page.getByRole("button", {name: "Message sound", exact: true, includeHidden: true});
   await expect(sound).toHaveAttribute("aria-pressed", "true");
-  await sound.click();
+  await togglePreference(page,"sound");
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   const panel = await settings(page);
   await expect(panel.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);

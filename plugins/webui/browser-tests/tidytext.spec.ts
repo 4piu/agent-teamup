@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {mock, p6Fixture, p6Worker} from "./p6-fixture";
@@ -20,7 +21,7 @@ async function patchMember(page: Page, id: string, patch: Record<string, unknown
   expect((await page.request.post(`${mock}/test/snapshot`, {data: room})).ok()).toBe(true);
 }
 async function settings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   return page.getByRole("dialog", {name: "Settings", exact: true});
 }
 

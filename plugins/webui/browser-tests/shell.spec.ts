@@ -125,7 +125,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
   await scroller(page).dispatchEvent("scroll");
   const anchorID = await anchor.getAttribute("data-message-id");
   const anchorTop = (await anchor.boundingBox())!.y;
-  await page.getByRole("button", {name: "Settings"}).focus();
+  await page.getByRole("button", {name: page.viewportSize()!.width <= 640 ? "More" : "Settings"}).focus();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_new", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "A late arrival"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:30:00Z", read_state: [p5Receipt("human_self")]}});
@@ -134,7 +134,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
   await expect(page.locator("main .visually-hidden[role=status]").filter({hasText: /new message/})).toHaveText("1 new message in # global");
   const kept = page.locator(`#message-scroller li[data-message-id="${anchorID}"]`);
   expect(Math.abs((await kept.boundingBox())!.y - anchorTop)).toBeLessThan(2);
-  await expect(page.getByRole("button", {name: "Settings"})).toBeFocused();
+  await expect(page.getByRole("button", {name: page.viewportSize()!.width <= 640 ? "More" : "Settings"})).toBeFocused();
   await jump.click();
   await expect.poll(() => atBottom(page)).toBe(true);
   await expect(jump).toBeHidden();

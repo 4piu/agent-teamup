@@ -1,3 +1,4 @@
+import {openPhoneSearch} from "./phone-controls";
 import {settleSeen} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -213,6 +214,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
     await expect(tip, "archived: hover says who reacted").toHaveText(/ reacted with 👍$/);
     await page.mouse.move(1, 1);
     // A real keyboard path (a script focus is not :focus-visible): from the search box at the top, Tab forward to the chip.
+    await openPhoneSearch(page);
     await page.getByRole("combobox", {name: "Search messages"}).focus();
     for (let step = 0; step < 150 && !(await chip(page).evaluate(element => element === document.activeElement)); step++) await page.keyboard.press("Tab");
     await expect(chip(page), "archived: the chip takes keyboard focus").toBeFocused();

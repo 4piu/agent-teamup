@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator} from "./csp-test";
 import {openPaired} from "./auth-helpers";
@@ -95,7 +96,7 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
         } finally { await context.close(); }
       }
     }
-    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await openRoomSettings(page);
     const panel = page.getByRole("dialog",{name:"Settings",exact:true});
     await panel.getByRole("tab",{name:state.startsWith("Room") ? "Room" : state,exact:true}).click();
     if (state.startsWith("Room")) {

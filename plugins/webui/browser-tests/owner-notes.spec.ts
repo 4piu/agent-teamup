@@ -38,7 +38,8 @@ test("the top bar shows no project ID or connection dot, and connection changes 
   await expect(connection).toHaveClass(/visually-hidden/);
   await expect(connection).toHaveText("");
   await expect(page.locator(".topbar .status-dot")).toHaveCount(0);
-  await expect(page.getByRole("button", {name: "Settings"})).toHaveAttribute("data-tooltip", "Settings");
+  const settingsEntry=page.viewportSize()!.width <= 640 ? "More" : "Settings";
+  await expect(page.getByRole("button",{name:settingsEntry,exact:true})).toHaveAttribute("data-tooltip",settingsEntry);
 });
 
 test("a lost connection is one notice in the page flow above the messages, never over them", async ({page, request}) => {

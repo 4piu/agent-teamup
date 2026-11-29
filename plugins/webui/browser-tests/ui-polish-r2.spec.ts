@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {clearDefaultRecipients} from "./composer-helpers";
@@ -115,7 +116,7 @@ test("C-3 / AT-369: hover and focus reveal ⋯ without moving row content; touch
 
 // C-4: the decided Settings texts (contract B.4). General and Access show exactly the listed help texts and labels.
 async function settingsTab(page: Page, tab: string) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await panel.getByRole("tab", {name: tab, exact: true}).click();
   return panel;

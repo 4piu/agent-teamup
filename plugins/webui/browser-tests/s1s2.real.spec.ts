@@ -1,3 +1,4 @@
+import {openPhoneSearch} from "./phone-controls";
 import AxeBuilder from "@axe-core/playwright";
 import {randomUUID} from "node:crypto";
 import {test, expect, openRoom, navigation} from "./s1s2-fixture";
@@ -217,7 +218,7 @@ test("SB-1 S2-1: a message sent after load is the first fresh search result with
   expect(admitted.message.accepted_sequence).toBeGreaterThan(snapshot.through_sequence);
   await expect(page.locator(`[data-message-id="${admitted.message.id}"]`)).toBeVisible();
   const queried = page.waitForResponse(value => new URL(value.url()).pathname.endsWith("/api/v1/messages") && new URL(value.url()).searchParams.get("q") === word);
-  const field = page.getByRole("combobox", {name: "Search messages", exact: true});
+  await openPhoneSearch(page); const field = page.getByRole("combobox", {name: "Search messages", exact: true});
   await field.fill(word); await field.press("Enter");
   const firstPage = await queried;
   expect(firstPage.status()).toBe(200);

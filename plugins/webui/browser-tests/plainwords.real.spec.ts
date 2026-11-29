@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {chooseBrowserExpiry} from "./trusted-browser-helpers";
 import {test,expect,type Page} from "./csp-test";
 import {W3Room} from "./w3-real-fixture";
@@ -50,7 +51,7 @@ async function send(page:Page,text:string){
   await page.getByRole("button",{name:"Send message",exact:true}).click();return result;
 }
 async function card(page:Page,name:string){if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();return openMemberCard(page,personRow(page,name));}
-async function access(page:Page){await page.getByRole("button",{name:"Settings",exact:true}).click();await page.getByRole("tab",{name:"Access",exact:true}).click();return page.getByRole("region",{name:"Trusted browsers",exact:true});}
+async function access(page:Page){await openRoomSettings(page);await page.getByRole("tab",{name:"Access",exact:true}).click();return page.getByRole("region",{name:"Trusted browsers",exact:true});}
 async function denied(page:Page,text:string){const dialog=page.getByRole("dialog",{name:"Browser connection",exact:true});await expect(dialog).toBeVisible();await expect(dialog.getByText(text,{exact:true})).toBeVisible();await expect(dialog.getByRole("link",{name:"Open project address",exact:true})).toBeVisible();await expect(dialog).not.toContainText("is invalid");}
 
 test("A-1 real room session ended outside launcher repairs send and card once",async({page})=>{

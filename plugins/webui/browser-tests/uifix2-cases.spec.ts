@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
@@ -105,7 +106,7 @@ for (const status of [404, 500] as const) {
   test(`A-4 a restart setting read ${status} offers Retry, and Retry shows the restart select once the room recovers`, async ({page, request}) => {
     await request.post(`${mock}/test/at12`, {data: {setting: {mode: String(status)}}});
     await ready(page);
-    await page.getByRole("button", {name: "Settings", exact: true}).click();
+    await openRoomSettings(page);
     const panel = page.getByRole("dialog", {name: "Settings", exact: true});
     await panel.getByRole("tab", {name: "Room", exact: true}).click();
     const error = panel.getByRole("alert").filter({hasText: "Couldn't load restart behavior"});
@@ -229,7 +230,7 @@ test("A-8 a channel-dialog save error, a plugin action error and a plugin-list r
     ? route.fulfill({status: 500, contentType: "application/json", body: JSON.stringify({error: {code: "internal_error"}})}) : route.fulfill({json: list}));
   await page.route(url => /\/api\/v1\/plugins\/.+/.test(url.pathname), route => route.request().method() !== "GET" && actionFails
     ? route.fulfill({status: 500, contentType: "application/json", body: JSON.stringify({error: {code: "internal_error"}})}) : route.fulfill({json: {ok: true}}));
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
   await settings.getByRole("tab", {name: "Plugins", exact: true}).click();
   await expect(settings.getByRole("alert")).toBeVisible();
@@ -240,7 +241,7 @@ test("A-8 a channel-dialog save error, a plugin action error and a plugin-list r
   readFails = false;
   // The list is read again when the tab is opened afresh (PL-1).
   await settings.getByRole("button", {name: "Close", exact: true}).click();
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   await settings.getByRole("tab", {name: "Plugins", exact: true}).click();
   await expect(settings.locator(".plugin-row").first()).toBeVisible();
   await expect(settings.getByRole("alert")).toHaveCount(0);

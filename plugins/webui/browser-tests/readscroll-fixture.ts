@@ -1,4 +1,5 @@
 import {setChoiceByHit} from "./choice-hit";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {test as base, expect, type Locator, type Page} from '@playwright/test';
 import {dirname, join, resolve} from 'node:path';
 import {writeFileSync} from 'node:fs';
@@ -88,7 +89,7 @@ export async function openRowMenu(page: Page, row: Locator, name: string) {
 }
 export async function personal(page: Page) {await navigation(page); await page.getByRole('button', {name: 'For you', exact: true}).click(); await expect(page.locator('#messages-heading')).toHaveText('For you');}
 export async function automatic(page: Page, on: boolean) {
-  await page.getByRole('button', {name: 'Settings', exact: true}).click();
+  await openRoomSettings(page);
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
   await setChoiceByHit(settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true}), on);
   await settings.getByRole('button', {name: 'Close', exact: true}).click();

@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -22,7 +23,7 @@ async function channel(page: Page, name: string) {
   await page.locator(".channel-button").filter({hasText: `# ${name}`}).click();
 }
 async function settings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   return page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
 }
 const older = (url: string) => {

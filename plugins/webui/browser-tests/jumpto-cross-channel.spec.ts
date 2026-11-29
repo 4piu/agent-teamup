@@ -1,3 +1,5 @@
+import {openPhoneSearch} from "./phone-controls";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
@@ -54,14 +56,14 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(80);
     let control: Locator, notice: Locator, overlay: Locator | undefined;
     if (origin === "Search") {
-      const search = page.getByRole("combobox", {name: "Search messages"});
+      await openPhoneSearch(page); const search = page.getByRole("combobox", {name: "Search messages"});
       await search.fill(needle); await search.press("Enter");
       overlay = page.getByRole("dialog", {name: "Search messages", exact: true});
       control = overlay.locator(".search-result").filter({hasText: needle});
       await expect(control).toHaveCount(1);
       notice = overlay;
     } else if (origin === "attachments") {
-      await page.getByRole("button", {name: "Settings", exact: true}).click();
+      await openRoomSettings(page);
       overlay = page.getByRole("dialog", {name: "Settings", exact: true});
       await overlay.getByRole("tab", {name: "Attachments", exact: true}).click();
       notice = overlay.locator('[data-attachment-id="att_a4c"]');

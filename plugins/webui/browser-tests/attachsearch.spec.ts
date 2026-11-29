@@ -1,3 +1,4 @@
+import {openPhoneSearch} from "./phone-controls";
 // AT-165 ATTACHSEARCH A-1 (mock-server arm): Search finds messages by their
 // files' names and shows a files line. Oracles: spec AS-1, AS-2, AS-3, AS-5.
 // Matching semantics themselves are proven by the real-core chat tests (U-2).
@@ -46,8 +47,11 @@ test.beforeEach(async ({page, request}) => {
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
 async function search(page: Page, text: string) {
+  await openPhoneSearch(page);
   await field(page).click();
+  await openPhoneSearch(page);
   await field(page).fill(text);
+  await openPhoneSearch(page);
   await field(page).press("Enter");
   await expect(panel(page).locator(".search-results")).toHaveAttribute("data-stale", "false");
 }

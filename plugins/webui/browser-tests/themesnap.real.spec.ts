@@ -1,4 +1,5 @@
 import {setChoiceByHit} from "./choice-hit";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {test,expect,openRoom} from './s1s2-fixture';
 import type {Page,TestInfo} from '@playwright/test';
 
@@ -7,7 +8,7 @@ import type {Page,TestInfo} from '@playwright/test';
 async function setup(page:Page,room:any){
  await openRoom(page,room);const gallery=await page.context().newPage();
  try{const url=new URL(page.url());await gallery.addInitScript(()=>history.replaceState(null,'',location.pathname+'?ui-primitives=1'));await gallery.goto(url.toString());await expect(gallery.getByRole('heading',{name:'Web UI primitives',exact:true})).toBeVisible();const markup=await gallery.locator('.ui-button[data-variant]').evaluateAll(nodes=>{const seen=new Set<string>();return nodes.filter(node=>{const key=node.getAttribute('data-variant')!;if(seen.has(key))return false;seen.add(key);return true;}).map(node=>node.outerHTML);});expect(markup).toHaveLength(6);
- await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('dialog',{name:'Settings',exact:true}).evaluate((dialog,values)=>{const region=document.createElement('section');region.id='themesnap-probes';region.setAttribute('aria-label','Theme test probes');region.innerHTML=values.join('');for(const node of region.children){node.removeAttribute('id');node.setAttribute('data-themesnap-probe','');}dialog.append(region);},markup);
+ await openRoomSettings(page);await page.getByRole('dialog',{name:'Settings',exact:true}).evaluate((dialog,values)=>{const region=document.createElement('section');region.id='themesnap-probes';region.setAttribute('aria-label','Theme test probes');region.innerHTML=values.join('');for(const node of region.children){node.removeAttribute('id');node.setAttribute('data-themesnap-probe','');}dialog.append(region);},markup);
  }finally{await gallery.close();}
  await page.mouse.move(0,0);await page.waitForTimeout(200);
 }

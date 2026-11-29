@@ -1,4 +1,4 @@
-import {expect, type APIRequestContext, type Page} from "@playwright/test";
+import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {messageAction, openChannelDetails} from "./message-actions";
 
 // The BOUNDS walk's own screens, beyond the catalog's surfaces; shared by the walk and the accessibility walk (DSYS-1 A-3).
@@ -13,6 +13,11 @@ const replyScene = (action: "Reply" | "Reply all") => async (page: Page) => {
   await page.waitForTimeout(300);
 };
 export const extras: Array<{id: string; prepare?: (request: APIRequestContext) => Promise<void>; open: (page: Page) => Promise<void>}> = [
+  {id: "phone-more", open: async (page) => {
+    test.skip(page.viewportSize()!.width > 640, "More belongs to the compact phone layout");
+    await page.getByRole("button", {name:"More",exact:true}).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+  }},
   {id: "composer-reply", open: replyScene("Reply")},
   {id: "composer-reply-all", open: replyScene("Reply all")},
   {id: "dialog-channel-details-reader",

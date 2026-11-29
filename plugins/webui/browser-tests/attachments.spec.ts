@@ -1,4 +1,5 @@
 import {newestAttachments} from "./attachment-sort";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -15,7 +16,7 @@ async function load(page: Page) {
   await expect(page.getByRole("button", {name: "Attach files", exact: true})).toBeVisible();
 }
 async function settings(page: Page) {
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await panel.getByRole("tab", {name: "Attachments", exact: true}).click();
   await expect(panel.getByRole("region", {name: "Room attachments"})).not.toHaveAttribute("aria-busy", "true");
@@ -238,7 +239,7 @@ test("non-operators have no attachment management controls", async ({page, reque
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/snapshot`, {data: {...room, caller: {role: "agent", member_id: "mem_codex"}}});
   await load(page);
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   await expect(page.getByRole("tab", {name: "Attachments", exact: true})).toHaveCount(0);
   await expect(page.getByRole("button", {name: /^Remove attachment /})).toHaveCount(0);
 });

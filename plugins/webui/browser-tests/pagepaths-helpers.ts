@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, type APIRequestContext, type Locator, type Page} from '@playwright/test';
 import {openPaired} from './auth-helpers';
 import {mock, paint, rows, expectConnected} from './pagescale-helpers';
@@ -15,7 +16,7 @@ export async function seed(request:APIRequestContext,jumpOnly=false){
 }
 export async function start(page:Page){await openPaired(page);await expectConnected(page);await expect(rows(page).first()).toBeVisible();await paint(page);}
 export async function attachments(page:Page){
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await openRoomSettings(page);
   const panel=page.getByRole('dialog',{name:'Settings',exact:true});
   await panel.getByRole('tab',{name:'Attachments',exact:true}).click();
   const list=panel.getByRole('region',{name:'Room attachments'});

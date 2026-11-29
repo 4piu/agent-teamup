@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -239,8 +240,9 @@ test("desktop supports secure bootstrap, keyboard composition, and modal focus",
   const recorded = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json();
   expect(recorded).toEqual({channel_id: "chn_global", recipient_member_ids: ["human_peer"], priority:"normal", content:{format:"text/markdown",text:"Browser keyboard proof"},reply_to_message_id:null,selector_provenance:null,mentions:[]});
 
-  const admin = page.getByRole("button", {name: "Settings"});
+  const admin = page.getByRole("button", {name: page.viewportSize()!.width <= 640 ? "More" : "Settings",exact:true});
   await admin.focus(); await page.keyboard.press("Enter");
+  if(page.viewportSize()!.width <= 640){await page.keyboard.press("End");await page.keyboard.press("Enter");}
   const adminDialog = page.getByRole("dialog", {name: "Settings"});
   await expect(adminDialog).toBeVisible();
   await expect(adminDialog.getByRole("button", {name: "Close"})).toBeFocused();
@@ -274,7 +276,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
     posts.push(input);return route.continue();
   });
   await loadRoom(page);
-  await page.getByRole("button",{name:"Settings"}).click();
+  await openRoomSettings(page);
   const panel=page.getByRole("dialog",{name:"Settings"});
   await panel.getByRole("tab",{name:"Diagnostics",exact:true}).click();
   await expect(panel.locator(".binding")).toHaveCount(0);

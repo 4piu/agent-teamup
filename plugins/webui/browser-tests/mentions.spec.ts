@@ -1,3 +1,4 @@
+import {openPhoneSearch} from "./phone-controls";
 import {seedDemoRead} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -34,8 +35,8 @@ async function append(request: APIRequestContext, message: unknown) {
 
 test("keyboard and touch mention picks send exact spans without changing addressing", async ({page, request}, info) => {
   await ready(page);
-  const notification = page.getByRole("button", {name: "Notifications"});
-  const sound = page.getByRole("button", {name: "Message sound"});
+  const notification = page.getByRole("button", {name: "Notifications", includeHidden: true});
+  const sound = page.getByRole("button", {name: "Message sound", includeHidden: true});
   const beforeNotification = await notification.getAttribute("aria-pressed");
   const beforeSound = await sound.getAttribute("aria-pressed");
   const beforeUnread = await page.locator(".unread-badge").count();
@@ -93,7 +94,7 @@ test("search keeps a late matched excerpt when an earlier mention is outside it"
   const text = `@Owner ${"x".repeat(220)} needle`;
   await append(request, mentioned("msg_late_search", 201, text, [{start: 0, length: 6, kind: "member", id: "human_self", name: "Owner", state: "active", source: "explicit"}]));
   await ready(page);
-  const search = page.getByRole("combobox", {name: "Search messages"});
+  await openPhoneSearch(page); const search = page.getByRole("combobox", {name: "Search messages"});
   await search.fill("needle"); await search.press("Enter");
   const result = page.getByRole("dialog", {name: "Search messages"}).locator(".search-result").filter({hasText: "needle"});
   await expect(result.locator("mark")).toHaveText("needle");
@@ -141,7 +142,7 @@ test("Markdown and code keep formatting while chips rename on every body project
   await openPersonal(page, info.project.name, "For you");
   await expect(page.getByRole("region", {name: "Messages for you"}).locator(".mention-chip").filter({hasText:"Renamed Owner"}).first()).toBeVisible();
   if (info.project.name === "desktop") {
-    const search = page.getByRole("combobox", {name: "Search messages"});
+    await openPhoneSearch(page); const search = page.getByRole("combobox", {name: "Search messages"});
     await search.fill("Local_Boss"); await search.press("Enter");
     await expect(page.getByRole("dialog", {name: "Search messages"}).locator(".mention-chip").filter({hasText:"Renamed Owner"}).first()).toBeVisible();
     await search.press("Escape");

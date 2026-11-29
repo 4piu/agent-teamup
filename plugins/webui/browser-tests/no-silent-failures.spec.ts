@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {readMessageEnd} from "./seen-helpers";
 const sidebarOrderURL = (url: URL) => url.pathname.endsWith("/sidebar-order");
 const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_self/unread");
@@ -182,7 +183,7 @@ test("T-5 denied notifications are off and disabled in Settings with the browser
     localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","notifications"]', "true");
   });
   await connected(page);
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
   const toggle = settings.getByRole("switch", {name: "Desktop notifications", exact: true});
   await expect(toggle).not.toBeChecked();

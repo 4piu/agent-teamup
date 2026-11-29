@@ -1,3 +1,4 @@
+import {openPhoneSearch} from "./phone-controls";
 import { randomUUID } from 'node:crypto';
 import { test, expect, openRoom, navigation } from './s1s2-fixture';
 import type { Page } from '@playwright/test';
@@ -163,7 +164,7 @@ test('PAGEFIX1 A-5 F-5 phone Enter and reverted typing keep 40 results without r
         await send(room, h, channel, [recipient.id], `pagefixneedle result ${n}`);
     await openRoom(page, room);
     await page.clock.install();
-    const field = page.getByRole('combobox', { name: 'Search messages' });
+    await openPhoneSearch(page); const field = page.getByRole('combobox', { name: 'Search messages' });
     await field.fill('pagefixneedle');
     await field.press('Enter');
     const panel = page.getByRole('dialog', { name: 'Search messages', exact: true }), results = panel.locator('.search-result');

@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 // PAGETIDY (AT-319) B-4, the reader's arm: a person who cannot administer the room sees no Room tab and no Change button.
 import {expect, test} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
@@ -9,7 +10,7 @@ test("PAGETIDY B-4 a non-operator's Settings: General then Access, no Room tab o
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/snapshot`, {data: {...room, caller: {role: "agent", member_id: "mem_codex"}}});
   await openPaired(page); await expectPageConnected(page);
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await expect(panel).toBeVisible();
   const tabs = await panel.getByRole("tab").allTextContents();

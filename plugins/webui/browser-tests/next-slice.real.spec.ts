@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {cardEdit} from "./member-card-helpers";
 import {expect,test,type Page,type Locator} from "./csp-test";
 import {dirname,resolve} from "node:path";
@@ -91,7 +92,7 @@ test("AT220-01 slice: running room name appears in the header and not in General
  // Restart invalidates handles, so read the operator control with a fresh handle.
  const op=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/operator",{attach_human:false,connector_protocol:1});expect(op.status).toBe(201);operator=op.body.session_handle;
  const current=await room.coreCall<{entries:Array<{key:string;running:unknown}>}>("GET","/v1/config",undefined,operator);expect(current.status,"setup: running display name").toBe(200);expect(current.body.entries.find(e=>e.key==="display_name")?.running).toBe("Next slice running name");
- await open(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});
+ await open(page);await openRoomSettings(page);const panel=page.getByRole("dialog",{name:"Settings",exact:true});
  await expect(panel.getByText(changes,{exact:true})).toHaveCount(0);await expect(panel.getByRole("group",{name:"Room name",exact:true})).toHaveCount(0);
  await expect(page.getByRole("heading",{level:1,includeHidden:true})).toHaveText("Next slice running name");
 });

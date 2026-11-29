@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {pairFromTerminal} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
@@ -259,7 +260,7 @@ test.fixme("P6-2 integration: WebUI starts and stops a busy task on the exact ma
   await pairFromTerminal(page, launchURL, () => browserOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   recordPhase("webui-connected");
-  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
+  await openRoomSettings(page); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
   const panel = page.getByRole("dialog", {name: "Settings"});
   await expect(panel.getByText("Catalog is fresh and ready.")).toBeVisible();
   await panel.getByRole("button", {name: "Load worker launch choices"}).click();
@@ -375,7 +376,7 @@ test.fixme("P6-2 integration: WebUI starts and stops a busy task on the exact ma
   }, {timeout: 15_000}).toMatchObject({id: memberID, status: "busy", delivery_paused: false, control_mode: "managed"});
   recordPhase("long-task-running", `pid=${nativeCommandPID} start_ticks=${nativeCommandStartTicks}`);
 
-  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
+  await openRoomSettings(page); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
   await expect(binding.locator("dt:has-text('Turn') + dd")).toHaveText("working", {timeout: 20_000});
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Pause worker"})).toBeVisible();
@@ -402,7 +403,7 @@ test.fixme("P6-2 integration: WebUI starts and stops a busy task on the exact ma
   expect(deferredAdmission.message.read_state).toEqual([{member_id: memberID, state: "unread"}]);
   recordPhase("deferred-admission", `message=${deferredAdmission.message.id} read_state=unread`);
 
-  await page.getByRole("button", {name: "Settings"}).click(); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
+  await openRoomSettings(page); await page.getByRole("dialog", {name: "Settings"}).getByRole("tab", {name: "Diagnostics", exact: true}).click();
   await expect(binding.getByText("Pausing", {exact: true})).toBeVisible();
   await binding.getByRole("button", {name: "Inspect binding"}).click();
   await expect(binding.getByRole("button", {name: "Stop task"})).toBeVisible();

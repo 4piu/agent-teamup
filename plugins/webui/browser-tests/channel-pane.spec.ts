@@ -1,4 +1,5 @@
 import {setChoiceByHit} from "./choice-hit";
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -110,7 +111,7 @@ test("an empty channel keeps its hint without a surrounding box", async ({page},
 test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ shown left of the badge)", async ({page, request}, testInfo) => {
   if (testInfo.project.name === "phone") {
     // Keep the unread geometry fixture stable while opening the channel for its touch Actions button.
-    await page.getByRole("button", {name: "Settings", exact: true}).click();
+    await openRoomSettings(page);
     const settings = page.getByRole("dialog", {name: "Settings", exact: true});
     await setChoiceByHit(settings.getByRole("checkbox", {name: "Mark messages as read on scroll", exact: true}), false);
     await settings.getByRole("button", {name: "Close", exact: true}).click();

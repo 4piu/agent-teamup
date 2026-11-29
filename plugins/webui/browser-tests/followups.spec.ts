@@ -1,3 +1,5 @@
+import {openPhoneSearch} from "./phone-controls";
+import {openSettings as openRoomSettings} from "./phone-controls";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -76,7 +78,7 @@ for (const theme of ["light", "dark"] as const) for (const source of ["message",
     await page.getByRole("button", {name: "Send message", exact: true}).click();
     let scope = page.locator('[data-message-id="msg_upload_1"]');
     if (source === "room-list") {
-      await page.getByRole("button", {name: "Settings", exact: true}).click();
+      await openRoomSettings(page);
       await page.getByRole("tab", {name: "Attachments", exact: true}).click();
       scope = page.getByRole("region", {name: "Room attachments", exact: true});
     } else if (source === "channel-list") {
@@ -149,7 +151,7 @@ test("failed automatic search page stops and explicit retry keeps its query and 
       await route.fulfill({status: 503, json: {error: {message: "Search unavailable"}}});
     } else await route.continue();
   });
-  const field = page.getByRole("combobox", {name: "Search messages", exact: true});
+  await openPhoneSearch(page); const field = page.getByRole("combobox", {name: "Search messages", exact: true});
   await field.fill("Status"); await field.press("Enter");
   const dropdown = page.getByRole("dialog", {name: "Search messages", exact: true});
   await expect(dropdown.locator(".search-result")).toHaveCount(20);
@@ -200,7 +202,7 @@ test("a failed file page read stops, keeps the rows and retries explicitly", asy
     }
     await route.continue();
   });
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   await page.getByRole("tab", {name: "Attachments", exact: true}).click();
   const list = page.getByRole("region", {name: "Room attachments", exact: true});
   await expect(list.locator(".attachment-item")).toHaveCount(50);

@@ -24,9 +24,12 @@ test.describe("AT-356 touch-only phone",()=>{
   });
   test(`AT-356 B-2 insecure bell answers a touch ${theme}`,async({page,request},info)=>{
    test.skip(info.project.name==="phone","Own phone configuration");await page.emulateMedia({colorScheme:theme});await load(page,request);expect(new URL(page.url()).hostname).not.toMatch(/localhost|^127\./);expect(await page.evaluate(()=>isSecureContext)).toBe(false);
-   const bell=page.getByRole("button",{name:"Notifications",exact:true});await expect(bell).toHaveAttribute("data-tooltip","Notifications can't work at this address");await bell.tap();await expect(page.locator(".bell-note")).toHaveText(note);
-   await page.screenshot({path:info.outputPath(`bell-${theme}.png`)});await page.touchscreen.tap(380,400);await expect(page.locator(".bell-note")).toHaveCount(0);
-   await bell.tap();await expect(page.locator(".bell-note")).toHaveText(note);await expect(page.locator(".bell-note")).toHaveCount(0,{timeout:7000});
+   await page.getByRole("button",{name:"More",exact:true}).tap();
+   const notifications=page.getByRole("menuitem",{name:/^Notifications\b/});
+   await expect(notifications.locator(".ui-menu-detail")).toHaveText(note);
+   await notifications.tap();await expect(notifications.locator(".ui-menu-detail")).toHaveText(note);
+   await page.screenshot({path:info.outputPath(`bell-${theme}.png`)});await page.touchscreen.tap(5,400);await expect(page.getByRole("menu")).not.toBeVisible();
+   await page.getByRole("button",{name:"More",exact:true}).tap();await expect(notifications.locator(".ui-menu-detail")).toHaveText(note);await page.keyboard.press("Escape");
    await expect(page.locator("#composer-keys")).toHaveCount(0);await expect(page.getByRole("textbox",{name:"Message",exact:true})).not.toHaveAttribute("aria-describedby",/composer-keys/);
   });
   test(`AT-356 B-3 keyboard viewport restores without a gap ${theme}`,async({page,request},info)=>{

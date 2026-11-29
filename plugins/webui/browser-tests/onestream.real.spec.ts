@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {test,expect} from './s1s2-fixture';
 import {pairFromTerminal} from './auth-helpers';
 import {chooseRecipient,clearDefaultRecipients} from './composer-helpers';
@@ -9,7 +10,7 @@ const waiting='This browser already has 4 Teamup tabs open for this project. Thi
 const untrusted='This browser is not trusted for this project. Pair it again from the project address.';
 const delay=(ms:number)=>new Promise(done=>setTimeout(done,ms));
 async function ready(page:Page){await expect(page.getByRole('textbox',{name:'Message',exact:true})).toBeEnabled({timeout:10000});await expect(page.locator('.connection')).toHaveAttribute('data-state','connected');}
-async function access(page:Page){await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('tab',{name:'Access',exact:true}).click();return page.getByRole('region',{name:'Trusted browsers',exact:true});}
+async function access(page:Page){await openRoomSettings(page);await page.getByRole('tab',{name:'Access',exact:true}).click();return page.getByRole('region',{name:'Trusted browsers',exact:true});}
 // Observe actual HTTP/1.1 browser traffic. No request interception, fabricated
 // browser response, clock advancement or product instrumentation is used.
 function traffic(page:Page){const rows:{at:number,path:string,method:string,done?:number,failed?:string}[]=[];const active=new Map<any,typeof rows[number]>();

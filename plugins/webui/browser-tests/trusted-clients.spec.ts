@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {beginBrowserRename} from "./trusted-browser-helpers";
 const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients");
 const trustedPolicyURL = (url: URL) => url.pathname.endsWith("/trusted-clients/policy");
@@ -13,7 +14,7 @@ async function pair(page:Page,name="My browser",p=prefix){
  await page.getByRole("button",{name:"Save and continue",exact:true}).click();
  await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");return state;
 }
-async function settings(page:Page){await page.getByRole("button",{name:"Settings",exact:true}).click();await page.getByRole("tab",{name:"Access",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
+async function settings(page:Page){await openRoomSettings(page);await page.getByRole("tab",{name:"Access",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
 async function visibility(page:Page,value:"hidden"|"visible"){await page.evaluate(value=>{Object.defineProperty(document,"visibilityState",{configurable:true,value});document.dispatchEvent(new Event("visibilitychange"));},value);}
 test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 test("public entry pairs once and returns with only a locator, no legacy request or bearer storage",async({page})=>{

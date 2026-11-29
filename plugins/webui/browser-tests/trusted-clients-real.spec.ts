@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {beginBrowserRename} from "./trusted-browser-helpers";
 import {expect,test,type Page,type BrowserContext}from './csp-test';
 import {spawn,execFileSync,type ChildProcess}from "node:child_process";
@@ -53,7 +54,7 @@ async function pair(page:Page,name:string){
  const codes=[...output.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)];if(!codes.length)throw new Error("Fixture launcher did not expose a current code in memory.");
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(codes.at(-1)![1]);await page.getByRole("textbox",{name:"Browser name",exact:true}).fill(name);await page.getByRole("button",{name:"Pair",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
 }
-async function settings(page:Page){await page.getByRole("button",{name:"Settings",exact:true}).click();await page.getByRole("tab",{name:"Access",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
+async function settings(page:Page){await openRoomSettings(page);await page.getByRole("tab",{name:"Access",exact:true}).click();await expect(page.getByRole("region",{name:"Trusted browsers",exact:true})).toBeVisible();}
 test.beforeAll(async()=>{
  test.setTimeout(300_000);
  evidence=process.env.TEAMUP_TRUSTED_EVIDENCE_ROOT??"";if(!isAbsolute(evidence)||!existsSync(evidence))throw new Error("Provide an existing absolute main-disk TEAMUP_TRUSTED_EVIDENCE_ROOT.");root=mkdtempSync(join(evidence,"fixture-"));project=join(root,"project");const bin=join(root,"bin"),bundle=join(root,"webui-bundle");for(const path of[project,bin,bundle,join(root,"config"),join(root,"data"),join(root,"runtime"),join(root,"cache")])mkdirSync(path,{mode:0o700});

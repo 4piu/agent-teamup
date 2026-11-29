@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect,test,type Locator,type Page,type TestInfo} from "./csp-test";
 import {mkdirSync,writeFileSync} from "node:fs";
 import {dirname,join,resolve} from "node:path";
@@ -28,7 +29,7 @@ async function settings(page:Page){
  const snapshot=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/api/v1/snapshot")&&r.status()===200);
  await pairFromTerminal(page,room.launchURL,()=>room.browserOutput);await snapshot;
  await expect(page.locator(".connection"),"setup: paired real page connected").toHaveAttribute("data-state","connected");
- await page.getByRole("button",{name:"Settings",exact:true}).click();
+ await openRoomSettings(page);
  const panel=page.getByRole("dialog",{name:"Settings",exact:true});await expect(panel).toBeVisible();await panel.getByRole("tab",{name:"Room",exact:true}).click();return panel;
 }
 for(const [value,label] of [["off","Leave all agents stopped"],["last_state","Restart agents that were running"],["on","Start all agents"]] as const){

@@ -1,3 +1,4 @@
+import {openSettings as openRoomSettings} from "./phone-controls";
 import {execFileSync, spawn, type ChildProcess} from "node:child_process";
 import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
@@ -161,7 +162,7 @@ export function required(name: string): string {const value = process.env[name];
 export async function openPlugins(page: Page, room: PluginPageRoom, launchURL = room.launchURL, terminalOutput = () => room.browserOutput) {
   await pairFromTerminal(page, launchURL, terminalOutput);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await panel.getByRole("tab", {name: "Plugins", exact: true}).click(); return panel;
 }
