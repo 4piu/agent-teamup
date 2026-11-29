@@ -33,6 +33,11 @@
       "subject_namespace": "copilot"
     },
     {
+      "adapter_id": "antigravity-acp",
+      "adapter_version": "1",
+      "subject_namespace": "antigravity"
+    },
+    {
       "adapter_id": "opencode-service",
       "adapter_version": "1",
       "subject_namespace": "opencode"

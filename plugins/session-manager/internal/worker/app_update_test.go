@@ -1,13 +1,13 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -228,17 +228,22 @@ func TestAppUpdateLogsDistinctStartFailures(t *testing.T) {
 	}
 }
 
-func TestAppUpdateMigratesHostStore(t *testing.T) {
+// The predecessor schema (version 3, with app_version) is refused unchanged:
+// the owner's stores are converted by hand at the install (AT-345).
+func TestHostStoreRefusesVersion3Unchanged(t *testing.T) {
+	ddl, err := os.ReadFile("testdata/host-store-v3.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "v3.sqlite3")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(hostDDL + `;
+	if _, err = db.Exec(string(ddl) + `;
 		INSERT INTO meta VALUES(1,3,'room','host',1);
 		INSERT INTO workers(member_id,adapter,folder,template_id,template_json,run_switch,state,created_at_us,updated_at_us)
-		VALUES('member','claude-stream-json','/project','template','{}','stopped','stopped',1,1)`)
-	if err != nil {
+		VALUES('member','claude-stream-json','/project','template','{}','stopped','stopped',1,1)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -247,22 +252,33 @@ func TestAppUpdateMigratesHostStore(t *testing.T) {
 	if err := os.Chmod(path, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		store, err := OpenHostStore(context.Background(), path, "room", "host")
-		if err != nil {
-			t.Fatal(err)
-		}
-		var version *string
-		err = store.db.QueryRow("SELECT app_version FROM workers WHERE member_id='member'").Scan(&version)
-		if closeErr := store.Close(); closeErr != nil {
-			t.Fatal(closeErr)
-		}
-		if err != nil || version != nil {
-			t.Fatalf("existing row version=%v, err=%v", version, err)
-		}
+	before, _ := os.ReadFile(path)
+	store, err := OpenHostStore(context.Background(), path, "room", "host")
+	if store != nil {
+		store.Close()
 	}
-	if strings.Contains(hostDDL, "app_version") {
-		t.Fatal("migration test no longer provisions the pre-migration schema")
+	if err == nil || err.Error() != "The worker store is from an older Teamup. Run the release upgrade first. ("+path+")" {
+		t.Fatalf("v3 store: %v", err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Fatal("refused store was modified")
+	}
+}
+
+func TestHostStoreAdmitsAnAntigravityWorker(t *testing.T) {
+	s, _ := openActorStore(t)
+	w := sampleWorker()
+	w.Adapter, w.SubjectNamespace, w.SubjectValue = "antigravity-acp", stringPtr("antigravity"), stringPtr("7feb2913-9f4c-49f3-a328-1a8f1dc67fbd")
+	if err := s.save(context.Background(), &w, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.loadWorker(context.Background(), w.MemberID)
+	if err != nil || got.Adapter != "antigravity-acp" {
+		t.Fatalf("round trip: %+v %v", got, err)
+	}
+	w.MemberID, w.SubjectValue, w.Adapter = "other", stringPtr("x"), "not-an-app"
+	if err := s.save(context.Background(), &w, nil); err == nil {
+		t.Fatal("unknown adapter admitted")
 	}
 }
 

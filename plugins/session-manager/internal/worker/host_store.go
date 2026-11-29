@@ -16,13 +16,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// hostDDL is the original v3 schema. hostAppVersionDDL upgrades it in place.
+// hostDDL is the schema, version 4.
 //
 //go:embed host-store.sql
 var hostDDL string
 
-//go:embed host-store-app-version.sql
-var hostAppVersionDDL string
+const hostSchemaVersion = 4
 
 type HostStore struct{ db *sql.DB }
 
@@ -61,8 +60,8 @@ type outcomeRecord struct {
 	RecordedAtUS                       int64
 }
 
-// OpenHostStore creates the current schema or adds app_version to a matching
-// original v3 store. Schema and identity checks precede any upgrade.
+// OpenHostStore creates the current schema in an empty file or opens a store of
+// exactly that schema for this room and host; any other shape is refused.
 func OpenHostStore(ctx context.Context, path, roomID, hostID string) (*HostStore, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || roomID == "" || hostID == "" {
 		return nil, errors.New("absolute host store path and room/host identity are required")
@@ -132,50 +131,36 @@ func initializeHostSchema(ctx context.Context, db *sql.DB, roomID, hostID string
 		if _, err = tx.ExecContext(ctx, hostDDL); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO meta VALUES(1,3,?,?,?)`, roomID, hostID, time.Now().UTC().UnixMicro()); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO meta VALUES(1,?,?,?,?)`, hostSchemaVersion, roomID, hostID, time.Now().UTC().UnixMicro()); err != nil {
 			return err
 		}
-	} else {
-		var version int
-		var room, host string
-		if err := tx.QueryRowContext(ctx, `SELECT schema_version,room_id,host_id FROM meta WHERE id=1`).Scan(&version, &room, &host); err != nil || version != 3 || room != roomID || host != hostID {
-			return errIncompatibleHostSchema
-		}
-		original, current, err := referenceHostSchemas(ctx)
-		if err != nil {
-			return err
-		}
-		if reflect.DeepEqual(actual, current) {
-			return tx.Commit()
-		}
-		if !reflect.DeepEqual(actual, original) {
-			return errIncompatibleHostSchema
-		}
+		return tx.Commit()
 	}
-	if _, err := tx.ExecContext(ctx, hostAppVersionDDL); err != nil {
+	var version int
+	var room, host string
+	if err := tx.QueryRowContext(ctx, `SELECT schema_version,room_id,host_id FROM meta WHERE id=1`).Scan(&version, &room, &host); err != nil || version != hostSchemaVersion || room != roomID || host != hostID {
+		return errIncompatibleHostSchema
+	}
+	reference, err := referenceHostSchema(ctx)
+	if err != nil {
 		return err
+	}
+	if !reflect.DeepEqual(actual, reference) {
+		return errIncompatibleHostSchema
 	}
 	return tx.Commit()
 }
 
-func referenceHostSchemas(ctx context.Context) (original, current [][4]string, err error) {
+func referenceHostSchema(ctx context.Context) ([][4]string, error) {
 	reference, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer reference.Close()
 	if _, err := reference.ExecContext(ctx, hostDDL); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	original, err = hostSchema(ctx, reference)
-	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := reference.ExecContext(ctx, hostAppVersionDDL); err != nil {
-		return nil, nil, err
-	}
-	current, err = hostSchema(ctx, reference)
-	return original, current, err
+	return hostSchema(ctx, reference)
 }
 
 type schemaQueryer interface {

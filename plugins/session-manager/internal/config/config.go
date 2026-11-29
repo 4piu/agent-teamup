@@ -14,14 +14,15 @@ import (
 )
 
 const (
-	FormatVersion       = 1
-	CodexAdapterID      = "codex-app-server"
-	ClaudeAdapterID     = "claude-stream-json"
-	CopilotAdapterID    = "copilot-acp"
-	OpenCodeAdapterID   = "opencode-service"
-	MaximumProfiles     = 64
-	MaximumTextBytes    = 16 << 10
-	MaximumCommandBytes = 4 << 10
+	FormatVersion        = 1
+	CodexAdapterID       = "codex-app-server"
+	ClaudeAdapterID      = "claude-stream-json"
+	CopilotAdapterID     = "copilot-acp"
+	AntigravityAdapterID = "antigravity-acp"
+	OpenCodeAdapterID    = "opencode-service"
+	MaximumProfiles      = 64
+	MaximumTextBytes     = 16 << 10
+	MaximumCommandBytes  = 4 << 10
 )
 
 var profileIDPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
@@ -34,6 +35,7 @@ type Document struct {
 	CodexBinary          string
 	OpenCodeBinary       string
 	CopilotBinary        string
+	AntigravityBinary    string
 	ClaudeBinary         string
 	RecoveryWarningMs    *int
 	LimitRetryIntervalMs *int
@@ -43,10 +45,10 @@ type Document struct {
 	RestartPolicy        *RestartPolicy
 }
 type Profile struct {
-	Adapter, SupportedVersion, AuthenticationMethod, Workspace             string
-	CodexBinary, ClaudeBinary, CopilotBinary, OpenCodeBinary, TeamupBinary string
-	Model, ReasoningEffort, Sandbox, ApprovalPolicy, BaseInstructions      string
-	AllowExternalClients                                                   bool
+	Adapter, SupportedVersion, AuthenticationMethod, Workspace                                string
+	CodexBinary, ClaudeBinary, CopilotBinary, OpenCodeBinary, AntigravityBinary, TeamupBinary string
+	Model, ReasoningEffort, Sandbox, ApprovalPolicy, BaseInstructions                         string
+	AllowExternalClients                                                                      bool
 }
 
 func (d Document) Validate() error {
@@ -73,7 +75,7 @@ func (d Document) Validate() error {
 			return fmt.Errorf("profile %q has an invalid ID", id)
 		}
 		switch p.Adapter {
-		case CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, OpenCodeAdapterID:
+		case CodexAdapterID, ClaudeAdapterID, CopilotAdapterID, OpenCodeAdapterID, AntigravityAdapterID:
 		default:
 			return fmt.Errorf("unknown adapter %q", p.Adapter)
 		}
@@ -93,6 +95,14 @@ func (d Document) Validate() error {
 		}
 		if p.Adapter == CopilotAdapterID && p.BaseInstructions != "" {
 			return errors.New("Copilot doesn't take base_instructions")
+		}
+		if p.Adapter == AntigravityAdapterID {
+			if p.Sandbox != "danger-full-access" {
+				return errors.New("Antigravity requires danger-full-access")
+			}
+			if p.BaseInstructions != "" {
+				return errors.New("Antigravity doesn't take base_instructions")
+			}
 		}
 		if p.Adapter == OpenCodeAdapterID {
 			if p.Sandbox != "danger-full-access" {

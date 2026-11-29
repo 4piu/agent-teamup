@@ -1,16 +1,16 @@
--- Teamup host store, schema version 3. Normative (system/host.md). Edited in place.
+-- Teamup host store, schema version 4. Normative (system/host.md). Edited in place.
 -- File: <project>/.teamup/data/host/<host_id>.sqlite3, mode 0600, one per host service.
 -- At open: if the meta row is absent and no other table exists, create this schema in one transaction.
 -- Any other shape (old tables, another schema_version, another room_id or host_id) is refused and the host
 -- doesn't start: `The worker store is from an older Teamup. Run the release upgrade first. (<path>)`
--- (P6 R-39). The current schema adds host-store-app-version.sql to this original v3 schema.
+-- (P6 R-39). No migration code: the owner's stores are converted by hand at the install (AT-345).
 -- Times are microseconds since the Unix epoch, UTC. JSON columns hold compact UTF-8 JSON.
 
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE meta (
   id              INTEGER PRIMARY KEY CHECK (id = 1),
-  schema_version  INTEGER NOT NULL CHECK (schema_version = 3),
+  schema_version  INTEGER NOT NULL CHECK (schema_version = 4),
   room_id         TEXT    NOT NULL,            -- prj_… of the room this store belongs to
   host_id         TEXT    NOT NULL,            -- svc_… of this host service
   created_at_us   INTEGER NOT NULL
@@ -19,7 +19,7 @@ CREATE TABLE meta (
 -- One row per managed worker this host runs. Written only by that worker's actor.
 CREATE TABLE workers (
   member_id           TEXT    PRIMARY KEY,                      -- mem_…
-  adapter             TEXT    NOT NULL CHECK (adapter IN ('claude-stream-json','codex-app-server','copilot-acp','opencode-service')),
+  adapter             TEXT    NOT NULL CHECK (adapter IN ('antigravity-acp','claude-stream-json','codex-app-server','copilot-acp','opencode-service')),
   subject_namespace   TEXT,                                     -- NULL until Create/Adopt returns
   subject_value       TEXT,
   folder              TEXT    NOT NULL,
@@ -38,6 +38,7 @@ CREATE TABLE workers (
   launch_nonce        TEXT,                                     -- 64 hex chars; NULL when no app is running (R-38)
   created_at_us       INTEGER NOT NULL,
   updated_at_us       INTEGER NOT NULL,
+  app_version         TEXT    CHECK (app_version IS NULL OR length(CAST(app_version AS BLOB)) <= 128),
   CHECK ((subject_namespace IS NULL) = (subject_value IS NULL)),
   CHECK ((state = 'running') = (sub_state IS NOT NULL)),
   CHECK ((state = 'recovering') = (recovering_since_us IS NOT NULL)),

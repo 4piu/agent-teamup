@@ -32,7 +32,8 @@
           "codex-app-server",
           "claude-stream-json",
           "opencode-service",
-          "copilot-acp"
+          "copilot-acp",
+          "antigravity-acp"
         ]
       },
       "reasoning_effort": {
@@ -100,6 +101,25 @@
           "properties": {
             "adapter": {
               "const": "opencode-service"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "sandbox": {
+              "const": "danger-full-access"
+            },
+            "base_instructions": {
+              "const": ""
+            }
+          }
+        }
+      },
+      {
+        "if": {
+          "properties": {
+            "adapter": {
+              "const": "antigravity-acp"
             }
           }
         },

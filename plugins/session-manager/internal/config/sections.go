@@ -31,6 +31,7 @@ type pluginSection struct {
 	CodexBinary          string         `json:"codex_binary"`
 	ClaudeBinary         string         `json:"claude_binary"`
 	CopilotBinary        string         `json:"copilot_binary"`
+	AntigravityBinary    string         `json:"antigravity_binary"`
 	OpenCodeBinary       string         `json:"opencode_binary"`
 	TeamupBinary         string         `json:"teamup_binary"`
 }
@@ -87,6 +88,7 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 	result.CodexBinary = section.CodexBinary
 	result.OpenCodeBinary = section.OpenCodeBinary
 	result.CopilotBinary = section.CopilotBinary
+	result.AntigravityBinary = section.AntigravityBinary
 	result.Templates = map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(templates)) > 0 {
 		if err := json.Unmarshal(templates, &result.Templates); err != nil {
@@ -124,13 +126,15 @@ func (document Document) WithSections(templates, plugin json.RawMessage) (Docume
 			profile.CopilotBinary = section.CopilotBinary
 		case OpenCodeAdapterID:
 			profile.OpenCodeBinary = section.OpenCodeBinary
+		case AntigravityAdapterID:
+			profile.AntigravityBinary = section.AntigravityBinary
 		}
 		profile.TeamupBinary = section.TeamupBinary
 		result.Profiles[id] = profile
 	}
 	// The binaries are checked even when no template uses them.
 	for name, value := range map[string]string{"codex_binary": section.CodexBinary, "claude_binary": section.ClaudeBinary,
-		"copilot_binary": section.CopilotBinary, "opencode_binary": section.OpenCodeBinary, "teamup_binary": section.TeamupBinary} {
+		"copilot_binary": section.CopilotBinary, "antigravity_binary": section.AntigravityBinary, "opencode_binary": section.OpenCodeBinary, "teamup_binary": section.TeamupBinary} {
 		if err := validateOptionalCommand(value); err != nil {
 			return Document{}, fmt.Errorf("plugin settings: %s: %w", name, err)
 		}

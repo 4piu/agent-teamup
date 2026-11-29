@@ -23,6 +23,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/antigravityadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencodeadapter"
@@ -102,6 +103,10 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			d := current.Load()
 			return &copilotadapter.Adapter{Executable: d.CopilotBinary, Project: d.Workspace, MaxCandidates: maxCandidates(d)}
 		}
+		factories[config.AntigravityAdapterID] = func() adapter.Adapter {
+			d := current.Load()
+			return &antigravityadapter.Adapter{Executable: d.AntigravityBinary, Project: d.Workspace, MaxCandidates: maxCandidates(d)}
+		}
 		factories[config.OpenCodeAdapterID] = func() adapter.Adapter {
 			d := current.Load()
 			return &opencodeadapter.Adapter{Executable: d.OpenCodeBinary, Project: d.Workspace, MaxCandidates: maxCandidates(d)}
@@ -145,10 +150,16 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			if a, ok := app.(*opencodeadapter.Adapter); ok {
 				a.Executable = current.Load().OpenCodeBinary
 			}
+			if a, ok := app.(*antigravityadapter.Adapter); ok {
+				a.Executable = current.Load().AntigravityBinary
+			}
 			return append(os.Environ(), "TEAMUP_MANAGED_LINK="+socket, "TEAMUP_MANAGED_MEMBER="+member, "TEAMUP_MANAGED_NONCE="+nonce)
 		}}
 		opts.UsageFailure = func(err error) { trace.usageFailure(w.MemberID, opts.AppName, err) }
 		opts.TraceNote = func(requestID, note string) { trace.turnNote(w.MemberID, requestID, note) }
+		if a, ok := app.(*antigravityadapter.Adapter); ok {
+			a.TraceNote = opts.TraceNote
+		}
 		opts.TurnEnded = func(requestID, outcome string) { trace.turnEnded(w.MemberID, requestID, outcome) }
 		opts.TraceLimited = func(requestID string, frames []json.RawMessage) { trace.limited(w.MemberID, requestID, frames) }
 		opts.Landed = func(requestID string, started bool, reason string) {
@@ -706,6 +717,8 @@ func appName(id string) string {
 		return "Copilot"
 	case config.OpenCodeAdapterID:
 		return "OpenCode"
+	case config.AntigravityAdapterID:
+		return "Antigravity"
 	}
 	return id
 }
