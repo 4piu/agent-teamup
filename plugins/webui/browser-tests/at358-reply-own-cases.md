@@ -1,6 +1,6 @@
 # AT-358 browser cases and run plan
 
-Frozen spec: dev-notes/implementation/2026-11-29-at358-reply-own-keeps-recipient-claude.md, RO-1 / RO-2.
+Frozen spec (amended notes b0aecb7): dev-notes/implementation/2026-11-29-at358-reply-own-keeps-recipient-claude.md, RO-1 / RO-2.
 Base: main 84731641f0cf476e20cd5da596e216599ae3d2ac.
 
 - B-1 (RO-1), desktop and phone: make the room contain exactly one person (the caller) and one active agent; put that agent in #ops. Explicitly address and send a message to the agent through the composer. Verify the admitted channel and recipient, and find the resulting sent message by its unique text. Reply through the sent message's action. The composer must quote that message and show exactly the agent pill, with no Everyone pill.
@@ -20,3 +20,7 @@ Cleanup: retain the tester worktree and branch until landing; retain evidence un
 ## Preserved setup correction
 
 The first control run stopped before Reply: /test/last-message returns the admission input, which has no sender_member_id or id. Both projects failed the invalid sender assertion. Retain that original output as setup-first-results; locate the actual sent row by its unique text instead. This does not change the recipient oracle.
+
+## Amended RO-1 coverage
+
+The spec now names the sole member in every display path. B-1 also checks the default name and Remove control before sending, Cancel reply restore, a draft kept across a channel round trip, and the picker offering that member without Everyone (1). The earlier corrected control proved the own-reply failure on both projects; retain it. Run the extended case on the same main control as well (expected first failure: default named pill shows Everyone), then on the newly composed reviewed product head.

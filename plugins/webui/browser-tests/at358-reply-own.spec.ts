@@ -25,6 +25,8 @@ test("AT-358 B-1: Reply on your own message keeps the only agent's pill", async 
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.locator(".channel-button").filter({hasText: /^# ops$/}).click();
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
+  await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
+  await expect(page.getByRole("button", {name: `Remove ${agent.display_name}`, exact: true})).toBeVisible();
   await clearDefaultRecipients(page);
   await chooseRecipient(page, agent.id);
   await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
@@ -42,4 +44,23 @@ test("AT-358 B-1: Reply on your own message keeps the only agent's pill", async 
   await expect(page.locator(".composer-reply")).toContainText(sent.content.text);
   await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
   await expect(page.getByRole("button", {name: "Remove everyone in # ops", exact: true})).toHaveCount(0);
+  await page.getByRole("button", {name: "Cancel reply", exact: true}).click();
+  await expect(page.locator(".composer-reply")).toHaveCount(0);
+  await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
+  const input = page.getByRole("textbox", {name: "Message", exact: true});
+  await input.fill("Keep this one-member draft");
+  for (const channel of ["global", "ops"]) {
+    if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+    await page.locator(".channel-button").filter({hasText: new RegExp(`^# ${channel}$`)}).click();
+    await expect(page.locator("#messages-heading")).toHaveText(`# ${channel}`);
+  }
+  await expect(input).toHaveValue("Keep this one-member draft");
+  await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
+  await clearDefaultRecipients(page);
+  await page.getByRole("button", {name: "Add recipient", exact: true}).click();
+  const picker = page.getByRole("dialog", {name: "Add recipient", exact: true});
+  await expect(picker.locator('[data-recipient-id="*"]')).toHaveCount(0);
+  await expect(picker.locator(`[data-recipient-id="${agent.id}"]`)).toHaveText(agent.display_name);
+  await picker.locator(`[data-recipient-id="${agent.id}"]`).click();
+  await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
 });
