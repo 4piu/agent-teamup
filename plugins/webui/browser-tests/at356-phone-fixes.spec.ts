@@ -28,7 +28,7 @@ test.describe("AT-356 touch-only phone",()=>{
    const bell=page.getByRole("button",{name:"Notifications",exact:true});await bell.tap();await expect(page.locator(".bell-note")).toHaveText(note);await expect(bell).toHaveAttribute("data-tooltip","Notifications can't work at this address");
    await page.screenshot({path:info.outputPath(`bell-${theme}.png`)});await page.touchscreen.tap(380,400);await expect(page.locator(".bell-note")).toHaveCount(0);
    await bell.tap();await expect(page.locator(".bell-note")).toHaveText(note);await expect(page.locator(".bell-note")).toHaveCount(0,{timeout:7000});
-   await expect(page.locator("#composer-keys")).toHaveCount(0);await expect(page.getByRole("button",{name:"Send message",exact:true})).not.toHaveAttribute("aria-describedby",/composer-keys/);
+   await expect(page.locator("#composer-keys")).toHaveCount(0);await expect(page.getByRole("textbox",{name:"Message",exact:true})).not.toHaveAttribute("aria-describedby",/composer-keys/);
   });
   test(`AT-356 B-3 keyboard viewport restores without a gap ${theme}`,async({page,request},info)=>{
    test.skip(info.project.name==="phone","Own phone configuration");await page.emulateMedia({colorScheme:theme});await load(page,request);await page.getByRole("textbox",{name:"Message",exact:true}).focus();
