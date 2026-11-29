@@ -156,6 +156,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     const message = controller.currentQuestion(selected);
     const asker = memberByID.get(message.sender_member_id);
     return <section className="questions-view question-detail messages-region" aria-labelledby="question-detail-heading">
+      {headingControls ? createPortal(<span className="question-detail-heading-spacer" aria-hidden="true" />, headingControls) : null}
       <div className="question-detail-bar">
         <Button variant="link" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</Button>
       </div>

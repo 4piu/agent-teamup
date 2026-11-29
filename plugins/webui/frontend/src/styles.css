@@ -499,6 +499,7 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 .compact-form .check-label .ui-truncated { min-width: 0; }
 
 .ui-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
+.ui-dialog .compact-form .ui-form-control :is(.ui-select, .ui-input) { width: 100%; max-width: none; }
 .ui-dialog details { margin-top: var(--space-1); }
 .ui-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); }
 
@@ -794,7 +795,7 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 .attachment-item a, a.draft-file { color: var(--primary-ink); font-size: var(--text-sm); font-weight: 500; text-decoration: none; }
 button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; background: none; color: var(--primary-ink); padding: 0; cursor: pointer; }
 .attachment-list-row .ui-list-title-line { display: grid !important; }
-.attachment-list-row .ui-list-primary { max-width: 100%; }
+.attachment-list-row .ui-list-title, .attachment-list-row .ui-list-primary, .attachment-list-row .ui-truncated { width: 100%; max-width: 100%; min-width: 0; }
 .attachment-list-row .attachment-details { color: var(--muted-foreground); display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1_5); min-width: 0; font-size: var(--text-sm); }
 .attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--card); padding-bottom: var(--space-1); }
 .attachment-search { position: relative; display: block; margin: var(--space-1_5) 0 0; }
@@ -968,7 +969,8 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .search-files > svg { display: inline-block; width: 16px; height: 16px; vertical-align: middle; margin-right: var(--space-1); }
 
 .plugin-source { margin-top: var(--space-3); }
-.plugin-source { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); }
+.plugin-source > h4 { margin: 0 0 var(--space-2); }
+.plugin-source-box { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); }
 .plugin-source-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .plugin-source-controls > input[type="text"] { flex: 1; min-width: 0; }
 .plugin-source-reference, .plugin-source-fingerprint { overflow-wrap: anywhere; }
@@ -1054,7 +1056,8 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 /* AT-342 DSYS-2: remaining list and detail surfaces use the shared page rhythm. */
 .question-detail > * { width: 100%; max-width: 40rem; margin-inline: 0; }
 .question-detail .question-card { max-width: 40rem; }
-.banner-search .search-results { margin-bottom: var(--space-3); gap: 0; }
+.question-detail-heading-spacer { display: block; width: 0; height: var(--control-height); }
+.banner-search .search-results { margin-bottom: 0; gap: 0; }
 .details-panel section.attachment-list { margin-block-start: 0; }
 .runtime-group-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .runtime-group-heading h3 { margin: 0; }

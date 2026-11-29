@@ -203,19 +203,21 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
   const disabled = Boolean(runtime.packageChecking || pending || Object.keys(runtime.pluginPending).length);
   return <section className="plugin-source" aria-labelledby={`${addressID}-heading`}>
     <h4 id={`${addressID}-heading`}>Install a plugin</h4>
-    <label htmlFor={addressID}>Package address</label>
-    <div className="plugin-source-controls">
-      <Input className="ui-input" id={addressID} type="text" placeholder="https://…" value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
-      <Button variant="outline" disabled={disabled || !runtime.packageAddress} onClick={() => void controller.runtime.checkPackageAddress()}>Check</Button>
-      <Button variant="outline" disabled={disabled} onClick={() => file.current?.click()}>Choose a file…</Button>
-      <Input ref={file} type="file" hidden disabled={disabled} accept=".tar.gz,.tgz,application/gzip" onChange={event => {
-        const selected = event.target.files?.[0]; event.target.value = "";
-        if (selected) void controller.runtime.checkPackageFile(selected);
-      }}/>
+    <div className="plugin-source-box">
+      <label htmlFor={addressID}>Package address</label>
+      <div className="plugin-source-controls">
+        <Input className="ui-input" id={addressID} type="text" placeholder="https://…" value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
+        <Button variant="outline" disabled={disabled || !runtime.packageAddress} onClick={() => void controller.runtime.checkPackageAddress()}>Check</Button>
+        <Button variant="outline" disabled={disabled} onClick={() => file.current?.click()}>Choose a file…</Button>
+        <Input ref={file} type="file" hidden disabled={disabled} accept=".tar.gz,.tgz,application/gzip" onChange={event => {
+          const selected = event.target.files?.[0]; event.target.value = "";
+          if (selected) void controller.runtime.checkPackageFile(selected);
+        }}/>
+      </div>
+      <p role="status">{runtime.packageChecking ? "Checking the package…" : installing ? `Installing ${packageName(installing)} ${installing.plugin_version}…` : ""}</p>
+      {runtime.packageError && <p role="alert">{runtime.packageError}</p>}
+      {pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}
     </div>
-    <p role="status">{runtime.packageChecking ? "Checking the package…" : installing ? `Installing ${packageName(installing)} ${installing.plugin_version}…` : ""}</p>
-    {runtime.packageError && <p role="alert">{runtime.packageError}</p>}
-    {pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}
   </section>;
 }
 
