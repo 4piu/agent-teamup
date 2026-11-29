@@ -33,6 +33,8 @@ for (const width of [1440, 900]) {
       await page.setViewportSize({width, height: 900});
       await load(page);
       const card = await openMemberCard(page, personRow(page, worker));
+      // Probe the settled outer padding, rather than a moving scale-in edge.
+      await card.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
       const box = (await card.boundingBox())!;
       const point = {x: corner.endsWith("left") ? box.x + 2 : box.x + box.width - 2,
         y: corner.startsWith("top") ? box.y + 2 : box.y + box.height - 2};
@@ -135,6 +137,8 @@ test("AT-351 B-3: a bottom-edge card grows away from its avatar and scrolls insi
   expect(page.viewportSize()!.height - anchor.y - anchor.height).toBeLessThanOrEqual(80);
   const card = await openMemberCard(page, row);
   await expect(card).toHaveAttribute("data-side", "top");
+  // Compare settled boxes on both sides of the growth; retain the strict 1px limit.
+  await card.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
   const before = (await card.boundingBox())!;
   await control(request, "grow");
   await expect(card.locator(".member-usage-block")).toHaveCount(24);
