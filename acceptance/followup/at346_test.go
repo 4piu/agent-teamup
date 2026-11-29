@@ -152,7 +152,7 @@ func TestAT346A1ModelRefused(t *testing.T) {
 		t.Fatalf("fixture: repair model %s needs an effort the page repair does not set", repaired)
 	}
 
-	res := f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "at346-create", "args": map[string]any{"host": h.hostID, "template": "at346-oc", "folder": f.project, "model": refused, "effort": refusedEffort, "display_name": "at346-opencode", "description": "", "autocompact": "auto"}})
+	res := f.do("POST", "/v1/workers", h.owner, map[string]any{"kind": "create", "idempotency_key": "at346-create", "args": map[string]any{"host": h.hostID, "template": "at346-oc", "folder": f.project, "model": refused, "effort": refusedEffort, "display_name": "at334-opencode", "description": "", "autocompact": "auto"}})
 	var c p6Created
 	res.decode(t, &c)
 	if res.Status != 201 || c.MemberID == "" {
