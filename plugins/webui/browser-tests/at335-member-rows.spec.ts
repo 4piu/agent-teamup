@@ -170,8 +170,11 @@ test("AT-335 B-1: every member state is one 56px two-line row at every width and
         const offline = await lineGeometry(row(page, names.offline));
         check(offline.presence.right, `${colorScheme} ${width}: Offline agent presence stays inside line 2`).toBeLessThanOrEqual(offline.lineRight + .5);
         check(offline.presence.overflow, `${colorScheme} ${width}: shortened Offline agent presence is ellipsized`).toBe("ellipsis");
-        if (width === 900) check(offline.presence.clipped, `${colorScheme} ${width}: Offline agent exercises presence shortening`).toBe(true);
-        else check(offline.presence.clipped, `${colorScheme} ${width}: Offline agent presence stays whole`).toBe(false);
+        if (width === 900) {
+          const panel = await page.locator("#roster-panel").boundingBox();
+          check(panel!.width, `${colorScheme} ${width}: roster keeps the AT-352 288px floor`).toBeGreaterThanOrEqual(287.5);
+        }
+        check(offline.presence.clipped, `${colorScheme} ${width}: Offline agent presence stays whole`).toBe(false);
 
         const busy = await lineGeometry(row(page, names.busy));
         check(busy.presence.clipped, `${colorScheme} ${width}: presence stays whole while row text can shrink`).toBe(false);

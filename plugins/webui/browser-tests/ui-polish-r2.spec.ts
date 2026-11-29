@@ -100,8 +100,9 @@ test("C-3: pointer rows keep no slot for the hidden ⋯; on hover or focus it sh
   expect(Math.abs(hovered.more!.width - compact)).toBeLessThanOrEqual(.5);
   expect(Math.abs(hovered.more!.height - compact)).toBeLessThanOrEqual(.5);
   expect(await target.locator(".person-badge").evaluate((badge) => getComputedStyle(badge).visibility)).toBe("visible");
-  // Keyboard focus on ⋯ shows it too.
+  // Keyboard focus on ⋯ shows it too; pointer-returned focus alone stays hidden (AT-352).
   await page.mouse.move(2, 2);
+  await page.keyboard.press("Tab");
   await target.locator(".member-actions .ui-button").focus();
   await expect(target.locator(".member-actions .ui-button")).toHaveCSS("opacity", "1");
   await expect(target.locator(".person-badge")).toHaveCSS("visibility", "visible");
