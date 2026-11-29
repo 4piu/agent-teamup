@@ -1,4 +1,5 @@
 import {useLayoutEffect, useRef, useState} from "react";
+import {copyText} from "../copy-text";
 import {IconButton} from "./icon-button";
 
 /** Splits a value for a middle ellipsis: the tail keeps the end of a path or ID, the head takes the rest. */
@@ -52,7 +53,7 @@ export function TruncatedText({text, middle, filename, mono, copyLabel, classNam
     return () => { active = false; observer.disconnect(); };
   }, [filename, head, tail, text]);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(text); setCopied("copied"); } catch { setCopied("failed"); }
+    try { await copyText(text); setCopied("copied"); } catch { setCopied("failed"); }
   };
   return <span className={`ui-truncated${mono ? " ui-truncated-mono" : ""}${className ? ` ${className}` : ""}`}>
     <span ref={box} className="ui-truncated-text" title={text} data-fitted={filename && fitted?.text === text || undefined}>

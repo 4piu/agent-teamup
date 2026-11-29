@@ -1,3 +1,4 @@
+import {newRequestKey} from "./request-key";
 import type {SeenResponse, Channel, ConnectionState, Dismissal, DismissBody, InboxView, UnreadSummary, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
 import {RuntimeController} from "./runtime";
@@ -592,7 +593,7 @@ export class RoomController {
     if (this.pendingMessages.has(request.channel_id)) throw new OwnWording("Resolve the previous exact message submission before sending another message.");
     // Files are immutable browser blobs. Retain this exact ordered snapshot,
     // not the editable draft, for every uncertain response's exact-key retry.
-    const pending = {request: structuredClone(request), files: [...files], idempotencyKey: crypto.randomUUID(), state: "sending" as const};
+    const pending = {request: structuredClone(request), files: [...files], idempotencyKey: newRequestKey(), state: "sending" as const};
     this.pendingMessages.set(request.channel_id, pending);
     return await this.performMessageSubmission(pending);
   }
@@ -612,7 +613,7 @@ export class RoomController {
   }
 
   async setBYOCPause(memberID:string, paused:boolean):Promise<import("./types").WorkerCommand> {
-    return this.workers.submit(memberID,paused?"pause":"resume",{},crypto.randomUUID());
+    return this.workers.submit(memberID,paused?"pause":"resume",{},newRequestKey());
   }
 
   private refreshWorkerMember(memberID: string): Promise<void> {
@@ -661,7 +662,7 @@ export class RoomController {
    */
   async createChannel(body: {name: string; description?: string}, instruction = "", opened?: (channelID: string) => void): Promise<void> {
     if (this.pendingChannelCreation) throw new OwnWording("Resolve the previous exact channel creation before creating another channel.");
-    const pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void} = {body: JSON.stringify(body), key: crypto.randomUUID(), request: structuredClone(body), instruction};
+    const pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void} = {body: JSON.stringify(body), key: newRequestKey(), request: structuredClone(body), instruction};
     this.pendingChannelCreation = pending;
     pending.opened = opened;
     await this.performChannelCreation(pending);

@@ -1,4 +1,5 @@
 import {useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject} from "react";
+import {newRequestKey} from "./request-key";
 import {adminBodies, channelDraftChanges, channelNameProblem, dismissalRequest, roomPermissions, profileChangeExplanation} from "./admin";
 import {AvatarImage, randomSeed} from "./avatar";
 import {IconButton} from "./icons";
@@ -402,7 +403,7 @@ function RemoveWorkerForm({member,controller,onDone}: {member:Member;controller:
 }
 function RemoveBYOCForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
   const {busy, error, perform, clearError} = useAdministration();
-  const [request] = useState(() => ({revision: member.revision, key: `webui-dismiss-${crypto.randomUUID()}`}));
+  const [request] = useState(() => ({revision: member.revision, key: `webui-dismiss-${newRequestKey()}`}));
   const [submitted, setSubmitted] = useState<DismissBody | null>(null);
   const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
   if (dismissed) return <><DismissedStatus member={member} controller={controller} /><div className="dialog-actions"><Button variant="outline" type="button" autoFocus onClick={onDone}>Close</Button></div></>;

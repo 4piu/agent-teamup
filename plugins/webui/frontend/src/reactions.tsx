@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from "react";
+import {newRequestKey} from "./request-key";
 import {EmojiPickerBody} from "./emoji-picker";
 import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
@@ -90,7 +91,7 @@ export function useMessageReactions(message: Message, controller: RoomController
     setPicker(undefined);
     requestAnimationFrame(() => (from?.isConnected ? from : opener.current)?.focus());
   };
-  const choose = (emoji: string, add: boolean) => void mutate({emoji, add, key: crypto.randomUUID()});
+  const choose = (emoji: string, add: boolean) => void mutate({emoji, add, key: newRequestKey()});
   const row = hasReactionRow(message, Boolean(failed)) ? <div className="message-reactions" aria-label="Reactions">
       {items.map((item) => <Button key={item.emoji} variant="ghost" type="button" className="reaction-chip" data-own={item.reacted_by_caller} aria-label={reactionLabel(item)} aria-pressed={item.reacted_by_caller}
         data-tooltip={reactionTooltip(item, names?.selfID, names?.nameOf ?? (() => undefined))} data-tooltip-press="true"

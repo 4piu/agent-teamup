@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {newRequestKey} from "./request-key";
 import type { RoomController } from "./state";
 import type { HostAdapter, Member, OpenCommand, WorkerCommand, WorkerKind } from "./types";
 import { HTTPError, TransportResponseLostError } from "./transport";
@@ -116,7 +117,7 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
         if (busy || command && !terminal || disabled && !uncertain)
             return;
         if (!uncertain)
-            request.current = { key: crypto.randomUUID(), args: structuredClone(args) };
+            request.current = { key: newRequestKey(), args: structuredClone(args) };
         const sent = request.current!;
         closeAtSubmit.current = Boolean(closeOnAdmission);
         setBusy(true);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {newRequestKey} from "./request-key";
 import type { RoomController } from "./state";
 import type { AddExistingWorkerArgs, CreateWorkerArgs, HostAdapter, WorkerCommand, WorkerHost } from "./types";
 import { TransportResponseLostError } from "./transport";
@@ -118,7 +119,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
             if (!host || !selected || !adapter || !("value" in compactChoice)) return;
             setAdmitted({host, templates});
             const common = { autocompact: compactChoice.value, host: host.host_id, template: selected.key, display_name: name.trim(), description };
-            request.current = { kind: mode, key: crypto.randomUUID(), args: mode === "create" ? { ...common, folder, model, effort: efforts.length ? effort : null } : { ...common, adapter: selected.value.adapter, conversation } };
+            request.current = { kind: mode, key: newRequestKey(), args: mode === "create" ? { ...common, folder, model, effort: efforts.length ? effort : null } : { ...common, adapter: selected.value.adapter, conversation } };
         }
         const sent = request.current!;
         setBusy(true);

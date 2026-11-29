@@ -88,14 +88,49 @@ describe("the pairing code", () => {
       expect(markup).not.toMatch(/>Copy<\/button>/);
     }
   });
+  it("U-2 copies the exact selected text without navigator.clipboard and reports refusal", async () => {
+    const text = "  α example\nsecond line  ";
+    const execCommand = vi.fn((command: string) => {
+      expect(command).toBe("copy");
+      const field = document.activeElement;
+      expect(field).toBeInstanceOf(HTMLTextAreaElement);
+      const {value, selectionStart, selectionEnd} = field as HTMLTextAreaElement;
+      expect(value.slice(selectionStart, selectionEnd)).toBe(text);
+      return true;
+    });
+    const button = document.createElement("button");
+    document.body.append(button);
+    button.focus();
+    vi.stubGlobal("navigator", {});
+    Object.defineProperty(document, "execCommand", {configurable: true, value: execCommand});
+    try {
+      expect(await copyPairingCode(text)).toBe(codeCopied);
+      expect(document.activeElement).toBe(button);
+      expect(document.querySelector("textarea")).toBeNull();
+      execCommand.mockReturnValueOnce(false);
+      expect(await copyPairingCode(text)).toBe(codeCopyFailed);
+      expect(execCommand).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(button);
+      expect(document.querySelector("textarea")).toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, "execCommand");
+      vi.unstubAllGlobals();
+      button.remove();
+    }
+  });
   it("announces a successful copy, and says the copy failed instead of failing silently", async () => {
     const writeText = vi.fn(async () => {});
-    expect(await copyPairingCode("ABCD-1234", {writeText})).toBe(codeCopied);
-    expect(writeText).toHaveBeenCalledWith("ABCD-1234");
-    expect(codeCopied).toBe("Code copied.");
-    expect(await copyPairingCode("ABCD-1234", {writeText: async () => { throw new Error("denied"); }})).toBe(codeCopyFailed);
-    expect(await copyPairingCode("ABCD-1234", undefined)).toBe(codeCopyFailed);
-    expect(codeCopyFailed).toBe("Copying failed; select the code instead.");
+    vi.stubGlobal("navigator", {clipboard: {writeText}});
+    try {
+      expect(await copyPairingCode("ABCD-1234")).toBe(codeCopied);
+      expect(writeText).toHaveBeenCalledWith("ABCD-1234");
+      expect(codeCopied).toBe("Code copied.");
+      writeText.mockRejectedValueOnce(new Error("denied"));
+      expect(await copyPairingCode("ABCD-1234")).toBe(codeCopyFailed);
+      expect(codeCopyFailed).toBe("Copying failed; select the code instead.");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

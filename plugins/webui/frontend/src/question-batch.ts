@@ -1,3 +1,4 @@
+import {newRequestKey} from "./request-key";
 import {HTTPError, TransportResponseLostError} from "./transport";
 import type {Message, Question, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import {failureText} from "./failure";
@@ -193,7 +194,7 @@ export class QuestionStore {
   /** Freezes one Submit under a fresh key. Call before sending its request. */
   addPending(messageID: string, payload: AnswersPayload): PendingSubmission {
     this.lastCreatedMs = Math.max(Date.now(), this.lastCreatedMs + 1);
-    const record: PendingSubmission = {key: crypto.randomUUID(), payload: structuredClone(payload), created_at: new Date(this.lastCreatedMs).toISOString()};
+    const record: PendingSubmission = {key: newRequestKey(), payload: structuredClone(payload), created_at: new Date(this.lastCreatedMs).toISOString()};
     this.write(this.pendingPrefix(messageID) + record.key, JSON.stringify(record));
     this.notify();
     return record;
@@ -220,7 +221,7 @@ export class QuestionStore {
 
   /** Freezes one Withdraw under a fresh key. Call before sending its request. */
   addPendingWithdraw(messageID: string): {key: string; created_at: string} {
-    const record = {key: crypto.randomUUID(), created_at: new Date().toISOString()};
+    const record = {key: newRequestKey(), created_at: new Date().toISOString()};
     this.write(this.withdrawKey(messageID), JSON.stringify(record));
     this.notify();
     return record;

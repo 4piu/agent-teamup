@@ -1,3 +1,4 @@
+import {newRequestKey} from "./request-key";
 import type { PluginStatus } from "./types";
 import { HTTPError, TransportResponseLostError, type RoomTransport } from "./transport";
 import { failureText, OwnWording } from "./failure";
@@ -108,7 +109,7 @@ export class RuntimeController {
         const pack = this.state.stagedPackage;
         if (!pack || this.state.releasePending || Object.keys(this.state.pluginPending).length) return;
         this.patch({stagedPackage: undefined});
-        await this.releaseChange({path: `/api/v1/plugin-packages/${pack.package_id}:install`, body: JSON.stringify({idempotency_key: crypto.randomUUID()}), pluginID: pack.plugin_id,
+        await this.releaseChange({path: `/api/v1/plugin-packages/${pack.package_id}:install`, body: JSON.stringify({idempotency_key: newRequestKey()}), pluginID: pack.plugin_id,
             label: this.state.plugins.some(p => p.plugin_id === pack.plugin_id) ? "Updating" : "Installing", package: pack});
     }
     dismissChangeError() { this.patch({changeError: undefined}); }
@@ -123,11 +124,11 @@ export class RuntimeController {
             this.patch({releases, releasesLoading: false});
     }
     async installRelease(pluginID: string, version: string) {
-        return this.releaseChange({path: "/api/v1/plugin-releases:install", body: JSON.stringify({plugin_id: pluginID, version, idempotency_key: crypto.randomUUID()}), pluginID,
+        return this.releaseChange({path: "/api/v1/plugin-releases:install", body: JSON.stringify({plugin_id: pluginID, version, idempotency_key: newRequestKey()}), pluginID,
             label: this.state.plugins.some(p => p.plugin_id === pluginID) ? "Updating" : "Installing"});
     }
     async removePlugin(plugin: PluginStatus) {
-        return this.releaseChange({path: `/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}:remove`, body: JSON.stringify({idempotency_key: crypto.randomUUID()}), pluginID: plugin.plugin_id, label: "Removing"});
+        return this.releaseChange({path: `/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}:remove`, body: JSON.stringify({idempotency_key: newRequestKey()}), pluginID: plugin.plugin_id, label: "Removing"});
     }
     async retryReleaseChange() { if (this.state.releaseRetry) await this.releaseChange(this.state.releaseRetry); }
     private async releaseChange(change: ReleaseChange) {

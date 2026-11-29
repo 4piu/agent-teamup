@@ -1,4 +1,5 @@
 import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {copyText} from "./copy-text";
 import {Avatar} from "./avatar";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
@@ -95,7 +96,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(message.content.text);
+      await copyText(message.content.text);
       setCopied("Message copied.");
     } catch {
       setCopied("Copying failed; select the text instead.");
@@ -267,7 +268,7 @@ export const RenderedHTML = memo(function RenderedHTML({html}: {html: string}) {
       if (status.isConnected && copyAttempts.current.get(status) === attempt) status.textContent = text;
     };
     status.textContent = "";
-    try { await navigator.clipboard.writeText(payload); publish("Code copied."); }
+    try { await copyText(payload); publish("Code copied."); }
     catch { publish("Copy failed."); }
   };
   return <div className="markdown-body" onClick={(event) => void copyCode(event)} dangerouslySetInnerHTML={{__html: html}} />;

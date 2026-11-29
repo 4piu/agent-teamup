@@ -1,4 +1,5 @@
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
+import {copyText} from "./copy-text";
 import type {RoomController} from "./state";
 import type {ConversationItem, Member} from "./types";
 import {renderMarkdown} from "./markdown";
@@ -243,7 +244,7 @@ function ToolDetail({label, text}: {label: "Input" | "Output"; text: string}) {
     setCopyStatus("");
     let status: string;
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       status = "Copied.";
     } catch {
       status = "Copy failed.";

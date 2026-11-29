@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {copyText} from "./copy-text";
 import {createBrowserTransport} from "./transport";
 import {BrowserAccess} from "./browser-session";
 import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./trusted-clients";
@@ -41,10 +42,9 @@ export function expiryText(client: Pick<TrustedClient, "expire_after_days" | "ex
 export const codeCopied = "Code copied.";
 export const codeCopyFailed = "Copying failed; select the code instead.";
 /** Copies the pairing code and says how it went; a failure is never silent. */
-export async function copyPairingCode(code: string, clipboard: Pick<Clipboard, "writeText"> | undefined = typeof navigator === "undefined" ? undefined : navigator.clipboard): Promise<string> {
+export async function copyPairingCode(code: string): Promise<string> {
   try {
-    if (!clipboard) throw new Error("no clipboard");
-    await clipboard.writeText(code);
+    await copyText(code);
     return codeCopied;
   } catch { return codeCopyFailed; }
 }
