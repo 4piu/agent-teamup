@@ -27,7 +27,7 @@ async function height(locator: Locator, value: number) {
   expect.soft(Math.abs(box!.height - value), `height must be ${value}px`).toBeLessThanOrEqual(1);
 }
 async function paintedHeight(locator: Locator, value:number) {
-  const height=await locator.evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return b.height-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth);});
+  const height=await locator.evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el),clear=(color:string)=>color==="transparent" || /^rgba\([^)]*, 0\)$/.test(color) || /\/ 0\)$/.test(color);return b.height-(clear(s.borderTopColor)?parseFloat(s.borderTopWidth):0)-(clear(s.borderBottomColor)?parseFloat(s.borderBottomWidth):0);});
   expect.soft(Math.abs(height-value),`painted height must be ${value}px`).toBeLessThanOrEqual(1);
 }
 async function settleAnimations(page:Page) {
@@ -128,6 +128,7 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       snapshot.through_sequence++;await request.post(`${mock}/test/snapshot`,{data:snapshot});
       await notificationStand(page); await page.emulateMedia({colorScheme:theme}); await openPaired(page); await expectPageConnected(page);
       await height(page.locator("header.topbar"),48); await height(page.locator(".conversation-heading"),40);
+      await paintedHeight(button(page,"Edit channel"),40);
       const projectStyle=await page.locator(".project-name h1").evaluate(el=>({wrap:getComputedStyle(el).whiteSpace,overflow:getComputedStyle(el).textOverflow}));
       expect.soft(projectStyle).toEqual({wrap:"nowrap",overflow:"ellipsis"});
       const title = await page.locator(".conversation-heading h2").evaluate(el => ({size:getComputedStyle(el).fontSize,weight:getComputedStyle(el).fontWeight,wrap:getComputedStyle(el).whiteSpace}));
@@ -135,13 +136,13 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("");
       const addressing = (await page.locator(".composer-meta").boundingBox())!;
       expect.soft(addressing.height).toBeGreaterThanOrEqual(31);
-      for (const pill of await page.locator(".recipient-chips li").all()) await height(pill,28);
+      for (const pill of await page.locator(".recipient-chips li").all()) {await height(pill,28);await expect(pill).toHaveCSS("font-size","13px");await paintedHeight(pill.getByRole("button"),20);}
       const priority = await page.getByRole("combobox",{name:"Priority",exact:true}).evaluate(el => {const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {drawnHeight:b.height-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth),font:s.fontSize};});
       expect.soft(Math.abs(priority.drawnHeight-32)).toBeLessThanOrEqual(1); expect.soft(priority.font).toBe("13px");
       const box=(await page.locator(".composer-box").boundingBox());
       expect(box,"text box region exists").not.toBeNull(); expect.soft(box!.height).toBeGreaterThanOrEqual(39);
       await page.getByRole("textbox",{name:"Message",exact:true}).fill("One line");
-      await tapAreas(page,'header.topbar button, .conversation-heading button, .composer-meta button, .composer-meta select, .composer-box .attachment-picker button, .composer-box .send-button');
+      await tapAreas(page,'header.topbar button, .conversation-heading button, .composer-meta button, .composer-meta select, .composer-box .attachment-picker button, .composer-box .send-button, .composer-box textarea');
       for(const label of ["Attach files","Send message"]) {
         const drawn=await button(page,label).evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {w:b.width-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth),h:b.height-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth)};});
         expect.soft(Math.abs(drawn.w-32)).toBeLessThanOrEqual(1);expect.soft(Math.abs(drawn.h-32)).toBeLessThanOrEqual(1);
