@@ -1,7 +1,7 @@
 import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 
-// Amendment A3: the roster's default width is 380 px, a stored width is kept, and the conversation keeps its minimum.
+// Amendment A3: the roster's default width is 380 px, capped to 30vw at narrow desktop widths; a stored width is kept, and the conversation keeps its minimum.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const scoped = (name: string) => `teamup.webui.v1:${JSON.stringify(["prj_browser_test", "/test-launch/", name])}`;
 
@@ -64,7 +64,8 @@ test("C-A3.3: the conversation column keeps its 20 rem minimum at 1024 px with b
     conversation: document.querySelector("main#main-content")!.getBoundingClientRect().width,
     rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
     overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth}));
-  expect(Math.round(widths.roster)).toBe(380);
+  // AT-337 keeps the 380 px default above 75rem and caps it to 30vw below that breakpoint.
+  expect(Math.round(widths.roster)).toBe(Math.round(Math.min(380, 1024 * .30)));
   expect(widths.conversation).toBeGreaterThanOrEqual(20 * widths.rem - 1);
   expect(widths.overflow).toBeLessThanOrEqual(0);
 });
