@@ -964,6 +964,9 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); min-height: max(var(--control-height), var(--hit-height)); font-weight: 400; cursor: pointer; }
 .ui-dialog fieldset, .details-panel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ui-dialog legend, .details-panel legend { padding: 0; }
+/* AT-349: the channel's agent checklist is a bordered box about eight rows tall that scrolls inside; rows are the compact control height (44px at phone width via --hit-height). */
+.agent-checklist { --agent-row: max(1.75rem, var(--hit-height)); box-sizing: border-box; margin-top: var(--space-2); padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); max-height: calc(8.5 * var(--agent-row) + 2 * var(--space-1) + 2px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.agent-checklist label.ui-choice { min-height: var(--agent-row); gap: var(--space-2); }
 /* SP-2: a text action under a message starts on the body's x: an empty picture stack leaves no gap before the label (L). */
 .receipt-trigger .avatar-stack:empty { display: none; }
 /* The viewer's toolbar is a dark surface in both themes: its outline buttons take the viewer's own colours (M). */

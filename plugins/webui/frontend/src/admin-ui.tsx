@@ -233,8 +233,8 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
         instructionBase.current = {revision:latest.revision,text:latest.text};setInstructionText(latest.text);setInstructionConflict(false);redrawReview(value => value + 1);
       })}} />}
     {!channel.global && <fieldset disabled={busy}><legend>Agents in this channel</legend>
-      {snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label ui-choice">
-        <Input className="ui-choice-mark" type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> <TruncatedText text={member.display_name} /></label>)}
+      <div className="agent-checklist">{snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label ui-choice">
+        <Input className="ui-choice-mark" type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> <TruncatedText text={member.display_name} /></label>)}</div>
       {cohortStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current agents: ${cohort.map(authorName).join(", ") || "none"}.`}
         secondaryAction={{label: "Use theirs", onClick: () => { setCohortIDs(cohort); cohortBase.current = {revision: channel.revision, ids: cohort}; redrawReview(value => value + 1); }}}
         action={{label: "Keep mine", onClick: () => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}} />}
