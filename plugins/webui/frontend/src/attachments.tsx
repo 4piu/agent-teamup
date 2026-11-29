@@ -6,7 +6,7 @@ import {AttachmentPager, pageRange, type AttachmentOrder} from "./attachment-pag
 import {FileDownload, ImageViewer} from "./image-viewer";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, RoomView} from "./types";
-import {Alert, Button, Dialog, FileInput, Input, ListRow, Select, Time} from "./ui";
+import {Alert, Button, Dialog, FileInput, Input, ListRow, Menu, Select, Time} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
 import {failureText} from "./failure";
 
@@ -224,6 +224,8 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   </>;
 }
 
+const sortNames: Record<AttachmentOrder, string> = {size: "Largest first", newest: "Newest first"};
+
 /**
  * An attachment list as 50-row pages with a search and a sort (PAGEPOLISH A-1 to A-4): the totals line, `<first>–<last> of <total>`
  * and Previous / Next. The paging state lives in `AttachmentPager`.
@@ -232,6 +234,16 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   room: RoomView; controller: RoomController; channelID?: string; showMessage: (item: AttachmentEntry) => Promise<boolean | undefined>;
 }) {
   const region = useRef<HTMLElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
+  // ST-7: the header gets its bottom border once the list has scrolled under it.
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const mark = sentinel.current;
+    if (!mark || typeof IntersectionObserver === "undefined") return;
+    const watch = new IntersectionObserver(([entry]) => setStuck(!entry.isIntersecting));
+    watch.observe(mark);
+    return () => watch.disconnect();
+  }, []);
   const [, setVersion] = useState(0);
   const [shownError, setShownError] = useState<string>();
   const pager = useMemo(() => new AttachmentPager((request) => controller.listAttachments(request.order, channelID, request.cursor, request.limit, request.q),
@@ -256,23 +268,21 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const failure = error ?? shownError;
   useEffect(() => { if (failure) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block: "nearest"})); }, [failure]);
   return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={loading}>
-    <div className="attachment-list-heading"><h3>Attachments</h3>
-      <label>Sort <Select value={order} onChange={(event) => void pager.setOrder(event.target.value as AttachmentOrder)}>
-        <option value="size">Largest first</option><option value="newest">Newest first</option>
-      </Select></label></div>
-    <div className="attachment-list-group">
-    <div className="attachment-list-head"><label className="attachment-search"><Icon name="search" />
-      <Input className="ui-input" type="search" value={q} maxLength={200} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} /></label>
-    {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
+    <div ref={sentinel} className="attachment-list-sentinel" aria-hidden="true" />
+    <div className="attachment-list-head" data-stuck={stuck || undefined}>
+      <div className="attachment-toolbar"><label className="attachment-search"><Icon name="search" />
+        <Input className="ui-input" type="search" value={q} maxLength={200} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} /></label>
+        <Menu trigger={<IconButton icon="sort" label={`Sort: ${sortNames[order]}`} />} items={(Object.keys(sortNames) as AttachmentOrder[]).map((value) => ({id: value, label: sortNames[value], checked: value === order}))}
+          onSelect={(value) => void pager.setOrder(value as AttachmentOrder)} /></div>
+      {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
     </div>
     {loading && !page && <p className="empty" role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p className="empty">{applied ? `No files match "${applied}".` : "No attachments."}</p>}
     <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller}
       showMessage={async (entry) => { const shown = await showMessage(entry); if (shown === false) setShownError("This message isn't available."); return shown; }} removed={() => pager.removeRow(item.id)} />)}</ul>
     {failure && <Alert tone="error" title="Couldn’t load files." detail={failure} action={{label: "Retry", onClick: () => { setShownError(undefined); void (page ? pager.refresh() : pager.open()); }}} />}
-    </div>
     {page && range && <nav className="attachment-pages" aria-label="Attachment pages"><span className="attachment-range">{range}</span>
-      <Button variant="outline" type="button" disabled={pager.state.index === 0 || loading} onClick={() => void pager.previous()}>Previous</Button>
-      <Button variant="outline" type="button" disabled={!page.next_cursor || loading} onClick={() => void pager.next()}>Next</Button></nav>}
+      <IconButton icon="chevronLeft" label="Previous page" disabled={pager.state.index === 0 || loading} onClick={() => void pager.previous()} />
+      <IconButton icon="chevronRight" label="Next page" disabled={!page.next_cursor || loading} onClick={() => void pager.next()} /></nav>}
   </section>;
 }

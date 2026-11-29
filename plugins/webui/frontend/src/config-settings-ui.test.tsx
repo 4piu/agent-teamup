@@ -109,10 +109,10 @@ it("U-2 F-2/F-3 Reload follows files_edited, is off while a reload runs, and rea
   let finish!:(value:unknown)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
   const reloading=act(async()=>{button().click();});
-  await reloading;expect(button().disabled).toBe(true);expect(button().textContent).toBe("Reloading…");
+  await reloading;expect(button().disabled).toBe(true);expect(button().getAttribute("aria-label")).toBe("Reload settings");expect(button().querySelector("svg")?.getAttribute("data-icon")).toBe("spinner");
   edited=false;
   await act(async()=>{finish({outcome:"applied",problems:[]});});
-  expect(button().disabled).toBe(true);expect(button().textContent).toBe("Reload");
+  expect(button().disabled).toBe(true);expect(button().getAttribute("aria-label")).toBe("Reload settings");expect(button().querySelector("svg")?.getAttribute("data-icon")).toBe("refresh");
   const before=fetchJSON.mock.calls.length;
   await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
   expect(fetchJSON.mock.calls.length).toBe(before+1);

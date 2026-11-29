@@ -73,6 +73,7 @@
     --color-notice-warning-ink: var(--notice-warning-ink);
     --color-on-solid: var(--viewer-foreground);
     --color-scrim: var(--scrim);
+    --color-scrim-strong: var(--scrim-strong);
     --color-tooltip: var(--tooltip);
     --color-tooltip-foreground: var(--tooltip-foreground);
     --color-input: var(--input);
@@ -138,7 +139,6 @@
   .ui-form-row {
     box-sizing: border-box;
     min-width: 0;
-    min-height: 52px;
     margin: 0;
     padding: var(--space-3) var(--space-4);
   }
@@ -150,6 +150,8 @@
     align-items: center;
     gap: var(--space-2) var(--space-4);
   }
+  /* ST-4: stacked options align the label with the first option's text line. */
+  .form-row:has(> .ui-form-control > .ui-choice ~ .ui-choice) { align-items: start; }
   .form-row[data-wide] { grid-template-columns: minmax(0, 1fr); }
   .form-row.settings-advanced-toggle { grid-template-columns: minmax(0, 1fr) auto; }
   .ui-form-label { min-width: 0; overflow-wrap: anywhere; }

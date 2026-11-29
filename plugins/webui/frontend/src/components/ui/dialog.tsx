@@ -53,7 +53,7 @@ function DialogContent({
 }) {
   return (
     <DialogPortal keepMounted>
-      <DialogOverlay className={panel ? "z-overlay" : "z-modal"} />
+      <DialogOverlay className={panel ? (typeof className === "string" && /\bimage-viewer\b/.test(className) ? "z-overlay bg-scrim-strong backdrop-blur-sm" : "z-overlay") : "z-modal"} />
       <DialogPrimitive.Popup
         render={<dialog />}
         data-slot="dialog-content"

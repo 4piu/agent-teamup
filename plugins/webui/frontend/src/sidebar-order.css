@@ -22,3 +22,9 @@
 
 .order-notice { margin: var(--space-1_5) 0; padding: var(--space-1_5) var(--space-2); display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
 .order-notice > span { flex: 1; min-width: 0; }
+
+/* ST-6: a channel row highlights as one piece. The handle and the ⋯ draw no fill of their own in any state; on their own hover only the icon darkens. */
+.channel-row.orderable > .drag-handle, .channel-row.orderable > .drag-handle:is(:hover, :focus-visible, :active, [aria-expanded="true"]),
+.channel-row .channel-actions, .channel-row .channel-actions:is(:hover, :focus-visible, :active, [aria-expanded="true"]) { background: transparent; }
+.channel-row .channel-actions { color: var(--muted-foreground); }
+.channel-row.orderable > .drag-handle:hover, .channel-row .channel-actions:hover { color: var(--foreground); }

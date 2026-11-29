@@ -209,7 +209,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .attachment-error > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .attachment-error > span:last-child { flex: none; }
 .ui-dialog.image-viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--viewer-foreground); overflow: hidden; }
-.ui-dialog.image-viewer::backdrop { background: var(--scrim-strong); }
+/* ST-10: the viewer's backdrop is the dialog part's overlay (components/ui/dialog.tsx): the strong scrim plus an 8 px blur of the page behind; a browser without backdrop-filter shows the scrim alone. */
 .image-viewer h2 { position: absolute; left: 1rem; top: .75rem; margin: 0; max-width: calc(100% - 20rem); font-size: var(--text-base); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--viewer-foreground); background: var(--viewer-bar); padding: var(--space-0_5) var(--space-1_5); border-radius: var(--radius-sm); }
 .image-viewer-toolbar { position: absolute; right: .5rem; top: .5rem; z-index: calc(var(--z-base) + 2); display: flex; align-items: center; gap: var(--space-1_5); background: var(--viewer-surface); border-radius: var(--radius-md); padding: var(--space-1); }
 .image-viewer-toolbar .icon-button, .image-viewer-toolbar button { color: var(--viewer-foreground); background: transparent; border: 1px solid var(--viewer-border); min-width: 32px; min-height: 32px; border-radius: var(--radius-sm); font: inherit; }
@@ -602,7 +602,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .picture-option .member-avatar { display: block; }
 
 /* Settings: tabs for this browser's choices, plugins and diagnostics. */
-.settings-tabs-wrap { position: relative; min-width: 0; margin-bottom: var(--space-4); }
+.settings-tabs-wrap { position: relative; min-width: 0; }
 .settings-tabs {
   display: flex;
   gap: var(--space-3);
@@ -610,19 +610,13 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
   border-bottom: 1px solid var(--border);
   padding-inline: var(--space-1);
 }
+/* ST-1/ST-2: the tab's own classes (runtime-ui.tsx) set 16 px medium and the one 2 px underline (its border; the kit's bar is off). */
 .settings-tabs [role="tab"] {
   position: relative;
   flex: none;
   white-space: nowrap;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
   background: transparent;
-  color: var(--muted-foreground);
-  font-size: var(--text-control);
-  font-weight: 600;
 }
-.settings-tabs [role="tab"][aria-selected="true"] { color: var(--foreground); border-bottom-color: var(--primary); }
 .settings-tab-cue {
   position: absolute;
   inset-block: 0 1px;
@@ -798,15 +792,19 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .attachment-list-row .ui-list-title, .attachment-list-row .ui-list-primary, .attachment-list-row .ui-truncated { width: 100%; max-width: 100%; min-width: 0; }
 .attachment-list-row .ui-list-primary { text-overflow: clip; }
 .attachment-list-row .attachment-details { color: var(--muted-foreground); display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1_5); min-width: 0; font-size: var(--text-sm); }
-.attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--card); padding-bottom: var(--space-1); }
-.attachment-search { position: relative; display: block; margin: var(--space-1_5) 0 0; }
+/* ST-7: one header line (search and a sort icon button), the count under it; it stays at the top while the list scrolls, with a bottom border once the list is under it. */
+.attachment-list-sentinel { height: 1px; margin-bottom: -1px; pointer-events: none; }
+.attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--card); padding: var(--space-1) 0; border-bottom: 1px solid transparent; }
+.attachment-list-head[data-stuck] { border-bottom-color: var(--border); }
+.attachment-list-head .field-note { margin: var(--space-1) 0 0; }
+.attachment-toolbar { display: flex; align-items: center; gap: var(--space-2); }
+.attachment-toolbar > .icon-button { flex: none; }
+.attachment-search { position: relative; display: block; flex: 1; min-width: 0; margin: 0; }
 .attachment-search .icon { position: absolute; inset-inline-start: var(--space-2); top: 50%; transform: translateY(-50%); width: 1rem; height: 1rem; color: var(--muted-foreground); pointer-events: none; }
 .attachment-search input { width: 100%; padding-inline-start: var(--space-8); }
-.attachment-pages { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); margin: var(--space-2) 0; }
+.attachment-pages { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); margin: var(--space-2) 0; }
 .attachment-range { margin-right: auto; color: var(--muted-foreground); font-size: var(--text-sm); }
 .ui-form-control .ui-select.restart-select { width: max-content; }
-.attachment-list-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
-.attachment-list-heading label { display: flex; align-items: center; gap: var(--space-1_5); }
 .attachment-list > ul > li { padding: 0; border: 0; }
 /* Adopt from a list: one line per conversation, the row is the choice. */
 /* One fixed height from the first frame, so rows arriving never move the
@@ -1019,6 +1017,10 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 
 /* DSYS-1 review: a radio or checkbox row is the mark and its label on one line, the whole row the hit area (C); a fieldset in a dialog or panel has no frame of its own (I). */
 label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); min-height: max(var(--control-height), var(--hit-height)); font-weight: 400; cursor: pointer; }
+/* ST-4/ST-5: options in a settings row sit on a 28 px pitch (a 20 px line and the 8 px gap); a coarse pointer keeps a 44 px tap area by extending it invisibly. */
+.ui-form-control :is(label.ui-choice, .accent-swatch) { min-height: var(--leading-sm); position: relative; }
+.ui-form-control label.ui-choice .choice-mark { margin: 0; }
+@media (pointer: coarse) { .ui-form-control :is(label.ui-choice, .accent-swatch)::after { content: ""; position: absolute; inset-inline: 0; top: 50%; height: 44px; transform: translateY(-50%); } }
 .ui-dialog fieldset, .details-panel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .ui-dialog legend, .details-panel legend { padding: 0; }
 /* AT-349: the channel's agent checklist is a bordered box about eight rows tall that scrolls inside; rows are the compact control height (44px at phone width via --hit-height). */
@@ -1087,3 +1089,14 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .runtime-plugin-list > .runtime-card:last-child { border-bottom: 0; }
 .runtime-card > .ui-details-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
 .runtime-card > .ui-details-summary > strong { font-weight: 500; overflow-wrap: anywhere; }
+
+/* ST-8: the attachment list runs the width of its container with 1 px dividers; the hover fill is inset 4 px from both sides and rounded, so it never touches the edges. */
+.attachment-list > ul.ui-list { max-width: none; }
+.attachment-list .attachment-item { position: relative; isolation: isolate; padding: var(--space-3); border: 0; border-radius: 0; background: transparent; }
+.attachment-list .attachment-item + .attachment-item { border-top: 1px solid var(--border); }
+.attachment-list .attachment-item:is(:hover, :has(.ui-list-primary:focus-visible)) { background: transparent; }
+.attachment-list .attachment-item::before { content: ""; position: absolute; inset-block: 0; inset-inline: var(--space-1); z-index: calc(var(--z-base) - 1); border-radius: var(--radius-md); pointer-events: none; }
+.attachment-list .attachment-item:is(:hover, :has(.ui-list-primary:focus-visible))::before { background: var(--accent); }
+/* ST-7: the sort menu's checked choice. */
+.ui-menu-check { display: inline-grid; place-items: center; width: 1rem; flex: none; }
+.ui-menu-check .icon { width: 1rem; height: 1rem; }

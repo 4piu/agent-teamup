@@ -15,6 +15,8 @@ export interface MenuItem {
   /** Not available now: the item stays focusable and selectable so its owner can say why, and reads as dimmed and aria-disabled. */
   unavailable?: boolean;
   destructive?: boolean;
+  /** A choice among the items: the current one is checked. Items that set it are one radio group. */
+  checked?: boolean;
   /** Why the item is as it is; read out with the item as its accessible description. */
   description?: string;
 }
@@ -31,6 +33,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
   const [internalOpen, setInternalOpen] = useState(false);
   const movingAnchor = useMovingAnchor(triggerElement, !point && (open ?? internalOpen));
   const popup = useRef<HTMLDivElement>(null);
+  const choices = items.some((item) => item.checked !== undefined);
   // Item actions own their resulting focus; only Escape requests an explicit return.
   const closeReason = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -44,15 +47,23 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
     <BaseMenu.Portal keepMounted><BaseMenu.Positioner positionMethod="fixed" className="ui-positioner z-toast" align={point ? "start" : undefined} sideOffset={point ? -2 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
       <BaseMenu.Popup ref={popup} tabIndex={0} finalFocus={finalFocus ? () => closeReason.current === "escape-key" ? finalFocus() : false : undefined} className={cn("ui-popup ui-menu max-w-(--available-width) min-w-48", menuPopupClass, className)}>
         {note && <div className="ui-menu-note m-0 px-2 py-1.5 text-sm wrap-anywhere text-muted-foreground" role="status">{note}</div>}
-        {items.map((item) => <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<BaseMenu.Item className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
+        {choices ? <BaseMenu.RadioGroup value={items.find((item) => item.checked)?.id ?? ""}>{items.map((item) => { const Item = (item.checked === undefined ? BaseMenu.Item : BaseMenu.RadioItem) as typeof BaseMenu.Item; return <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<Item {...(item.checked === undefined ? {} : {value: item.id})} className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
           aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {
             // Let the library finish its selection focus before the action moves it.
             queueMicrotask(() => onSelect(item.id));
           }}
           aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
-          {item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
+          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
-        </BaseMenu.Item></Fragment>)}
+        </Item></Fragment>; })}</BaseMenu.RadioGroup> : <>{items.map((item) => { const Item = (item.checked === undefined ? BaseMenu.Item : BaseMenu.RadioItem) as typeof BaseMenu.Item; return <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<Item {...(item.checked === undefined ? {} : {value: item.id})} className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
+          aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {
+            // Let the library finish its selection focus before the action moves it.
+            queueMicrotask(() => onSelect(item.id));
+          }}
+          aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
+          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
+          {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
+        </Item></Fragment>; })}</>}
       </BaseMenu.Popup>
     </BaseMenu.Positioner></BaseMenu.Portal>
   </BaseMenu.Root>;

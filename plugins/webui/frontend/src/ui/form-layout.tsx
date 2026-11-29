@@ -4,7 +4,7 @@ import {FieldDescription, FieldLabel, FieldLegend, FieldSet} from "@/components/
 
 /** A bordered group of settings rows with an optional legend above it. */
 export function FormSection({title, children, className}: {title?: string; children: ReactNode; className?: string}) {
-  return <FieldSet className={`ui-form-section gap-0${className ? ` ${className}` : ""}`}>{title && <FieldLegend className="ui-form-title mb-2">{title}</FieldLegend>}<div className="ui-form-group">{children}</div></FieldSet>;
+  return <FieldSet className={`ui-form-section gap-0${className ? ` ${className}` : ""}`}>{title && <FieldLegend variant="label" className="ui-form-title mb-2">{title}</FieldLegend>}<div className="ui-form-group">{children}</div></FieldSet>;
 }
 
 /**

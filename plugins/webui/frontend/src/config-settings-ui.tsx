@@ -1,6 +1,7 @@
 import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
 import type {ConfigDocument, ConfigEntry} from "./config-settings";
 import {changedElsewhere, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
+import {IconButton} from "./icons";
 import {Alert, Button, FormDisclosure, FormRow, FormSection, Input, Select, Switch} from "./ui";
 
 import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
@@ -19,7 +20,7 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   return <div className="config-toolbar">
     {view.error && <Alert className="config-read-error" tone="error" title={view.error} action={{label:"Retry",onClick:()=>void store.load()}}/>}
     {view.reloadText && <div className="config-reload-result" role="status" tabIndex={0}><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
-    <Button variant="outline" size="sm" disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()}>{view.reloading ? "Reloading…" : "Reload"}</Button>
+    <IconButton icon={view.reloading ? "spinner" : "refresh"} label="Reload settings" disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()} />
   </div>;
 }
 

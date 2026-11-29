@@ -337,7 +337,6 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
         </label>)}
       </div>
       <Button variant="outline" type="button" onClick={() => setOptions(pictureOptions(choice))}>More pictures</Button>
-      <p className="field-note">Shown to everyone using this project's Web UI.</p>
     </fieldset>
     {needsReview && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}

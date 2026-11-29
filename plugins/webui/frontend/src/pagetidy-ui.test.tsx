@@ -71,7 +71,7 @@ it("General reports a failed configuration read and Retry recovers without openi
     const fetchJSON=vi.fn().mockRejectedValueOnce(new Error("Configuration unavailable")).mockResolvedValue({revision:"r1",problems:[],entries:[],templates:{},plugins:{},files_edited:true});
     const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
     await act(async()=>root.render(<ConfigReload store={store}/>));
-    const reload=()=>[...host.querySelectorAll("button")].find(button=>button.textContent==="Reload")!;
+    const reload=()=>[...host.querySelectorAll("button")].find(button=>button.getAttribute("aria-label")==="Reload settings")!;
     expect(reload().disabled).toBe(true);
     expect(host.querySelector('[role="alert"]'),"General must expose the failed read").not.toBeNull();
     const retry=[...host.querySelectorAll("button")].find(button=>button.textContent==="Retry");
