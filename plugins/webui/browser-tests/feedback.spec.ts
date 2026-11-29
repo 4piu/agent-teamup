@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -44,7 +45,7 @@ test("your profile is at the sidebar bottom, not in the roster", async ({page}) 
 
 test("send-key choice persists and the other Enter combination inserts a line", async ({page, request}) => {
   const panel = await settings(page);
-  await panel.getByRole("radio", {name: "Enter", exact: true}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Enter", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await page.reload();
   await composer(page).fill("beforeafter");
@@ -64,7 +65,7 @@ test("send-key choice persists and the other Enter combination inserts a line", 
 test("IME Enter never sends with either preference", async ({page, request}) => {
   for (const choice of ["Enter", "Ctrl+Enter / ⌘+Enter"]) {
     const panel = await settings(page);
-    await panel.getByRole("radio", {name: choice, exact: true}).check();
+    await setChoiceByHit(panel.getByRole("radio", {name: choice, exact: true}));
     await panel.getByRole("button", {name: "Close", exact: true}).click();
     await composer(page).fill("composing");
     await composer(page).dispatchEvent("keydown", {key: "Enter", code: "Enter", ctrlKey: true, isComposing: true});
@@ -88,7 +89,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
   await expect(everyone.locator("li").filter({hasText: "Owner"})).toHaveCount(1);
   await page.keyboard.press("Escape");
   const panel = await settings(page);
-  await panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true}).check();
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   // Hidden own receipt: one reader is left, so the trigger names that reader.
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Claude 98d7fe32; show who");
@@ -239,7 +240,7 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   await page.screenshot({path: info.outputPath("walkthrough-profile-menu.png")}); await page.keyboard.press("Escape");
   if (info.project.name === "phone") await page.getByRole("button", {name: "Close", exact: true}).click();
   const panel = await settings(page); await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");
-  await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).uncheck();
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}), false);
   await expect(panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true})).toBeDisabled();
   // R-8 / AT220-01: General has no room-name row; the Room tab owns it.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);

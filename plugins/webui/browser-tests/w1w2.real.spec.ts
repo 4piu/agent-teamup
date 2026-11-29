@@ -133,7 +133,7 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`W1-4 R
   let release!: () => void; const gate = new Promise<void>(r => release = r); let result: any;
   await page.route(url => url.pathname.endsWith("/api/v1/config:reload"), async route => {await gate; const response = await route.fetch(); result = await response.json(); await route.fulfill({response});});
   await panel.getByRole("button", {name: "Reload settings", exact: true}).click();
-  try {await expect(panel.getByText("Reloading…", {exact: true})).toBeVisible({timeout: 1000});} finally {release();}
+  try {await expect(headerReload).toBeDisabled(); await expect(headerReload.locator(".spin")).toBeVisible({timeout: 1000});} finally {release();}
   await expect(panel).toContainText(outcome === "applied" ? "Reloaded." : "Reload refused:");
   expect(result.outcome).toBe(outcome); if (outcome === "refused") for (const problem of result.problems) await expect(panel).toContainText(problem);
   if (outcome === "refused") {

@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
@@ -29,7 +30,7 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await expect(settings.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
   await expect(settings.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveCount(0);
-  await settings.getByRole("radio", {name: theme === "dark" ? "Dark" : "Light", exact: true}).check();
+  await setChoiceByHit(settings.getByRole("radio", {name: theme === "dark" ? "Dark" : "Light", exact: true}));
   await page.screenshot({path: info.outputPath(`settings-${theme}.png`)});
   await page.keyboard.press("Escape");
   const picker = await ownProfile(page); await picker.click();

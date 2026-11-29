@@ -193,7 +193,10 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   await expect(range(list, 1, 50, 55)).toBeVisible();
   await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
   await expect(list.locator(".attachment-item")).toHaveCount(50);
-  await list.locator('[data-attachment-id="att_list_054"]').getByRole("button", {name: "Show message", exact: true}).click();
+  const showMessage = list.locator('[data-attachment-id="att_list_054"]').getByRole("button", {name: "Show message", exact: true});
+  // ST-7's sticky header covers a row aligned at the scrollport's top.
+  await showMessage.evaluate(element => element.scrollIntoView({block: "center"}));
+  await showMessage.click();
   await expect(panel).toHaveCount(0);
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await expect(page.locator('[data-message-id="msg_ops_files"] article')).toBeFocused();

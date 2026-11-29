@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -111,7 +112,7 @@ test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ show
     // Keep the unread geometry fixture stable while opening the channel for its touch Actions button.
     await page.getByRole("button", {name: "Settings", exact: true}).click();
     const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-    await settings.getByRole("checkbox", {name: "Mark messages as read on scroll", exact: true}).uncheck();
+    await setChoiceByHit(settings.getByRole("checkbox", {name: "Mark messages as read on scroll", exact: true}), false);
     await settings.getByRole("button", {name: "Close", exact: true}).click();
   }
   const name = "VeryLongChannelName".repeat(8).slice(0, 128);
