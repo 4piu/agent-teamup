@@ -21,7 +21,9 @@ for (const width of [1440, 900]) for (const kind of ['member-card', 'status'] as
   const box=(await select.boundingBox())!; await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
   await select.click(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
   await expect(select).toBeFocused(); await expect(popup).toBeVisible();
-  await page.mouse.click(10,10); await expect(popup).toHaveCount(0);
+  await page.mouse.click(10,10);
+  if(kind==='status') {await expect(popup).toHaveAttribute('data-closed',''); await expect(popup).not.toBeVisible();}
+  else await expect(popup).toHaveCount(0);
   if(kind==='member-card') await expect(memberCard(page)).toHaveCount(0);
  });
 }
