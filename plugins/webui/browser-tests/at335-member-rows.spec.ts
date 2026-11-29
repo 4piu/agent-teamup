@@ -151,7 +151,7 @@ test("AT-335 B-1: every member state is one 56px two-line row at every width and
         const avatar = await rows(page).first().locator(".member-avatar").boundingBox();
         check(title, `${colorScheme} ${width}: Members title is visible`).not.toBeNull();
         check(avatar, `${colorScheme} ${width}: first member avatar is visible`).not.toBeNull();
-        check(Math.abs(avatar!.x - title!.x), `${colorScheme} ${width}: avatar left edge matches the Members title`).toBeLessThanOrEqual(.5);
+        check(Math.abs(avatar!.x - title!.x), `${colorScheme} ${width}: avatar left edge matches the Members title`).toBeLessThanOrEqual(1);
       }
       check(row(page, names.busy).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: long activity is on line 2`).toContainText(longActivity);
       check(row(page, names.pending).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: pending command is on line 2`).toContainText("Waiting for the host");

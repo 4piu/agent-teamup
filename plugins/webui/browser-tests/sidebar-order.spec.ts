@@ -271,7 +271,7 @@ test("the window gaining focus refreshes the order", async ({browser, page, requ
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`the channel boxes, the details panel, member cards and a notice in ${colorScheme}`, async ({page, request}, testInfo) => {
+  test(`the channel boxes, the details panel, member rows and a notice in ${colorScheme}`, async ({page, request}, testInfo) => {
     await page.emulateMedia({colorScheme});
     await load(page);
     await showChannels(page);
@@ -312,7 +312,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (phone(page)) await page.keyboard.press("Escape");
     await showMembers(page);
     const cards = memberRows(page);
-    expect(await cards.first().evaluate((element) => getComputedStyle(element).borderTopStyle)).toBe("solid");
+    expect(await cards.first().evaluate((element) => getComputedStyle(element).borderTopStyle)).toBe("none");
     expect(parseFloat(await cards.first().evaluate((element) => getComputedStyle(element).borderTopLeftRadius))).toBeGreaterThan(0);
     const names = await memberNames(page).allTextContents();
     const source = memberRow(page, names.at(-1)!);
@@ -325,7 +325,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await source.hover();
     const transfer = await nativeDrag(page, source, target, false);
     await expect(source).toHaveAttribute("data-dragging", "true");
-    expect(await source.evaluate((element) => getComputedStyle(element).borderTopStyle)).toBe("solid");
+    expect(await source.evaluate((element) => getComputedStyle(element).borderTopStyle)).toBe("none");
     await page.screenshot({path: testInfo.outputPath(`member-cards-${colorScheme}-${testInfo.project.name}.png`)});
     await source.dispatchEvent("dragend", {dataTransfer: transfer});
   });
