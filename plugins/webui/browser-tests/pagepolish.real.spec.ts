@@ -364,7 +364,9 @@ test("T-7 a new attachment updates the open page's totals in place", async ({pag
     await expect(list).toContainText(new RegExp(`${FILES + 1} files · `));
     // Leave the room as found for the other viewport: remove the new file, and the open page steps back to 120.
     await newestAttachments(list);
-    await list.getByRole("button", {name: "Remove attachment late-arrival.txt", exact: true}).click();
+    const remove = list.getByRole("button", {name: "Remove attachment late-arrival.txt", exact: true});
+    await remove.evaluate(element => element.scrollIntoView({block: "center"}));
+    await remove.click();
     await page.getByRole("dialog", {name: "Remove late-arrival.txt?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
     await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();
   } finally { await other.close(); }

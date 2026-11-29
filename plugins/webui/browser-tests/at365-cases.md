@@ -8,3 +8,10 @@ AT-365 B-1 — styling acceptance on c2d57a247, base c52549b6e.
 - Bounds at 1440/900/390 (both themes) and axe at 1440/390 (both themes, violet/amber) on room-global, room-long-channel, all six Settings tabs, member cards (worker/historical/human), channel details and image viewer.
 
 Styling path: no new behaviour-failure control or pixel comparison gate. This batch updates the existing cases made stale by the frozen rules. Existing field-level Reload recovery buttons keep their old name.
+
+Method corrections, with original evidence retained:
+- ST-5 input-centre clicks assert the hit belongs to the same input/label before a real pointer/touch, then assert checked state. Four original candidate-only input failures pass; main controls pass.
+- ST-12 busy Reload is disabled Reload settings with visible spinner, preserving draft/result oracles.
+- Explicitly dismiss the new sort radio menu with Escape and assert closure before list actions; centre row actions below the sticky header.
+- Desktop member actions first hover their row, per AT-369; original direct-click failures reproduced on exact main. Member details now has direct bounds and axe checks in light/dark as well as existing validation.
+- Existing Settings preference actions use the same strict own-label method; no force clicks, synthetic input changes, or weaker state assertions.

@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -60,7 +61,7 @@ test("a chosen preset applies at once, without a reload, and is remembered by th
   const before = await token(page, "--primary");
   let navigations = 0;
   page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations++; });
-  await panel.getByRole("radio", {name: "Violet"}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Violet"}));
   await expect(page.locator("html")).toHaveAttribute("data-accent", "violet");
   expect(await token(page, "--primary")).not.toBe(before);
   expect(navigations).toBe(0);
@@ -88,7 +89,7 @@ test("an invalid stored accent is kept, reported until replaced, and never overw
   expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe("pink-secret");
   const panel = await openSettings(page);
   await expect(panel.getByRole("radio", {name: "Teal"})).toBeChecked();
-  await panel.getByRole("radio", {name: "Blue"}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Blue"}));
   await expect(notice).toHaveCount(0);
   expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBe('\"blue\"');
 });
@@ -122,11 +123,11 @@ test("blocked storage keeps the choice for this tab and shows one notice", async
   });
   await load(page);
   const panel = await openSettings(page);
-  await panel.getByRole("radio", {name: "Rose"}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Rose"}));
   await expect(page.locator("html")).toHaveAttribute("data-accent", "rose");
   await expect(page.locator(".preference-notice")).toHaveCount(1);
   await expect(page.locator(".preference-notice")).toContainText("lasts for this tab");
-  await panel.getByRole("radio", {name: "Blue"}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Blue"}));
   await expect(page.locator(".preference-notice")).toHaveCount(1);
   expect(await page.evaluate((key) => localStorage.getItem(key), thisProject)).toBeNull();
 });
@@ -137,7 +138,7 @@ test("each preset resolves its own accent while the semantic colours stay fixed"
   const seen = new Set<string>(), fixed = ["--presence-on", "--presence-off", "--destructive", "--success", "--status-available", "--status-busy", "--status-away", "--badge-error-bg", "--connection-bg"];
   const baseline: Record<string, string> = {};
   for (const [label] of presets) {
-    await panel.getByRole("radio", {name: label, exact: true}).check();
+    await setChoiceByHit(panel.getByRole("radio", {name: label, exact: true}));
     seen.add(await token(page, "--primary"));
     for (const name of fixed) { const value = await token(page, name); baseline[name] ??= value; expect(value, `${label} ${name}`).toBe(baseline[name]); }
   }
@@ -149,7 +150,7 @@ for (const [label, id] of presets) for (const colorScheme of ["light", "dark"] a
     await page.emulateMedia({colorScheme});
     await load(page);
     const panel = await openSettings(page);
-    await panel.getByRole("radio", {name: label, exact: true}).check();
+    await setChoiceByHit(panel.getByRole("radio", {name: label, exact: true}));
     await expect(page.locator("html")).toHaveAttribute("data-accent", id);
     await expect(panel.getByRole("radio", {name: label, exact: true})).toBeChecked();
     await page.screenshot({path: info.outputPath(`appearance-${id}-${colorScheme}-${info.project.name}.png`)});

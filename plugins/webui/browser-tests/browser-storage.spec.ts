@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
@@ -16,14 +17,14 @@ test("a failed preference write stays tab-local and shows one accessible notice"
   });
   await page.getByRole("button", {name:"Settings", exact:true}).click();
   const dialog = page.getByRole("dialog", {name:"Settings", exact:true});
-  await dialog.getByRole("radio", {name:"Light", exact:true}).check();
+  await setChoiceByHit(dialog.getByRole("radio", {name:"Light", exact:true}));
   const notice = page.locator(".storage-notice");
   await expect(notice).toHaveCount(1);
   await expect(notice).toContainText("Theme is not saved in this browser");
   await expect(notice).not.toContainText("QuotaExceededError");
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).analyze()).violations).toEqual([]);
 
-  await dialog.getByRole("radio", {name:"Dark", exact:true}).check();
+  await setChoiceByHit(dialog.getByRole("radio", {name:"Dark", exact:true}));
   await expect(notice).toHaveCount(1);
 
 });
@@ -33,7 +34,7 @@ test("a later quota failure keeps an already loaded dark theme",async({page})=>{
   await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
   await page.evaluate(()=>{Storage.prototype.setItem=()=>{throw new DOMException("quota","QuotaExceededError");};});
   await page.getByRole("button",{name:"Settings",exact:true}).click();
-  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("radio",{name:"Enter",exact:true}).check();
+  await setChoiceByHit(page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("radio",{name:"Enter",exact:true}));
   await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
   await expect(page.locator(".storage-notice")).toContainText("Send shortcut is not saved");
 });

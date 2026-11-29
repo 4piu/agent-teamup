@@ -1,3 +1,4 @@
+import {expectLayoutBounds} from "./bounds";
 import {cardEdit} from "./member-card-helpers";
 import {expect, test, type Page} from "./csp-test";
 import AxeBuilder from "@axe-core/playwright";
@@ -51,6 +52,12 @@ test("W1-9 R-9: member and description byte counters and avatar validation", asy
   if (page.viewportSize()!.width < 600) await toggle.click();
   await cardEdit(page, "Codex 01a0b89d", "Edit details"); // WU-4: the ✎ after the name
   const panel = page.getByRole("dialog").filter({has: page.getByRole("textbox", {name: "Name", exact: true})});
+  await panel.evaluate(async element => { await Promise.all(element.getAnimations({subtree: true}).filter(a => a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => undefined))); });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(t => {document.documentElement.dataset.theme = t;}, theme);
+    await expectLayoutBounds(page, "member-details");
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+  }
   const name = panel.getByRole("textbox", {name: "Name", exact: true});
   await name.fill("é".repeat(65)); await panel.getByRole("textbox", {name: "Description", exact: true}).fill("🚀");
   await expect(panel).toContainText("130/128"); await expect(panel).toContainText("4/4096");

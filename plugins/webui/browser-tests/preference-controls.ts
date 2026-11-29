@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {expect, type Locator, type Page} from "@playwright/test";
 
 /** Frequent toggles live only in the app bar, on desktop and phone. */
@@ -22,7 +23,7 @@ export async function cycleTheme(page: Page) {
   const labels = ["System", "Light", "Dark"];
   for (let index = 0; index < labels.length; index++) {
     if (await panel.getByRole("radio", {name: labels[index], exact: true}).isChecked()) {
-      await panel.getByRole("radio", {name: labels[(index + 1) % labels.length], exact: true}).check(); break;
+      await setChoiceByHit(panel.getByRole("radio", {name: labels[(index + 1) % labels.length], exact: true})); break;
     }
   }
   await panel.getByRole("button", {name: "Close", exact: true}).click();

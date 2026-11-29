@@ -25,6 +25,8 @@ export async function closeMemberCard(page: Page) {
 /** CP-2 / CP-6: settings open from their value; member details from the row menu. */
 export async function cardEdit(page: Page, name: string, label: "Change model" | "Change auto-compact limit" | "Edit details") {
   if (label === "Edit details") {
+    // Pointer-only row actions are revealed by entering their row (AT-369).
+    if (await page.evaluate(() => matchMedia("(hover: hover)").matches)) await personRow(page, name).hover();
     await personRow(page, name).getByRole("button", {name: `Actions for ${name}`, exact: true}).click();
     await page.getByRole("menuitem", {name: label, exact: true}).click();
   } else {

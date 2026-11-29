@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {test as base, expect, type Locator, type Page} from '@playwright/test';
 import {dirname, join, resolve} from 'node:path';
 import {writeFileSync} from 'node:fs';
@@ -89,7 +90,7 @@ export async function personal(page: Page) {await navigation(page); await page.g
 export async function automatic(page: Page, on: boolean) {
   await page.getByRole('button', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
-  await settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true}).setChecked(on);
+  await setChoiceByHit(settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true}), on);
   await settings.getByRole('button', {name: 'Close', exact: true}).click();
 }
 export async function topAligned(page: Page, id: string) {

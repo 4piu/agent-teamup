@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -20,7 +21,7 @@ async function settings(page: Page) {
 }
 async function setDisplay(page: Page, show: boolean) {
   const panel = await settings(page);
-  await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).setChecked(show);
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}), show);
   await panel.getByRole("button", {name: "Close", exact: true}).click();
 }
 test.beforeEach(async ({page, request}) => {
@@ -46,7 +47,7 @@ test("receipts default on, hide locally across reload, and leave failure warning
   await page.keyboard.press("Escape");
   const panel = await settings(page);
   await expect(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true})).toBeChecked();
-  await panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}).uncheck();
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}), false);
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: Removed");

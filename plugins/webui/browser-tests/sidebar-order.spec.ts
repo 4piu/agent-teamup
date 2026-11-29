@@ -133,6 +133,7 @@ test("a channel and member move one place through their reorder controls", async
   await showMembers(page);
   const before = await memberNames(page).allTextContents();
   const first = memberRow(page, before[0]);
+  if (!phone(page)) await first.hover();
   await first.getByRole("button", {name: `Actions for ${before[0]}`}).click();
   await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
   await expect(memberNames(page)).toHaveText([before[1], before[0], ...before.slice(2)]);

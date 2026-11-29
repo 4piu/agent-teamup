@@ -1,3 +1,4 @@
+import {setChoiceByHit} from "./choice-hit";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -85,7 +86,7 @@ test("the add picker expands the channel audience, not unrelated agents", async 
 test("last-used recipients are per channel, remembered after reload and restored after send", async ({page, request}) => {
   await load(page);
   const panel = await settings(page);
-  await panel.getByRole("radio", {name: "The people I last wrote to in that channel", exact: true}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "The people I last wrote to in that channel", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await clearDefaultRecipients(page);
   await chooseRecipient(page, "mem_codex");
@@ -120,7 +121,7 @@ test("last-used defaults exclude dismissed recipients without changing an active
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Keep my explicit draft");
   const panel = await settings(page);
-  await panel.getByRole("radio", {name: "Everyone in the channel", exact: true}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Everyone in the channel", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);
   await page.getByRole("button", {name: "Send message", exact: true}).click();
@@ -175,7 +176,7 @@ test("a non-admin has personal Web UI settings but no plugin or diagnostics cont
   await expect(panel.getByRole("radio", {name: "Light", exact: true})).toBeVisible();
   await expect(panel.locator(".plugin-row, .worker-card")).toHaveCount(0);
   await expect(panel.getByText("Diagnostics", {exact: true})).toHaveCount(0);
-  await panel.getByRole("radio", {name: "Dark", exact: true}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Dark", exact: true}));
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
@@ -187,7 +188,7 @@ test("theme stays in Settings and sound stays in the app bar after reload", asyn
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   const panel = await settings(page);
   await expect(panel.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
-  await panel.getByRole("radio", {name: "Dark", exact: true}).check();
+  await setChoiceByHit(panel.getByRole("radio", {name: "Dark", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await page.reload();
   await expect(sound).toHaveAttribute("aria-pressed", "false");
