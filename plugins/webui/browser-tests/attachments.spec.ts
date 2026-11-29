@@ -1,3 +1,4 @@
+import {newestAttachments} from "./attachment-sort";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -143,8 +144,8 @@ test("an attachment-only draft keeps its original channel until explicitly retar
 const dash = "–";
 const rowIDs = (list: Locator) => list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")));
 const range = (list: Locator, first: number, last: number, total: number) => list.getByText(`${first}${dash}${last} of ${total}`, {exact: true});
-const next = (list: Locator) => list.getByRole("button", {name: "Next", exact: true});
-const previous = (list: Locator) => list.getByRole("button", {name: "Previous", exact: true});
+const next = (list: Locator) => list.getByRole("button", {name: "Next page", exact: true});
+const previous = (list: Locator) => list.getByRole("button", {name: "Previous page", exact: true});
 const ids = (from: number, to: number) => Array.from({length: to - from + 1}, (_, index) => `att_list_${String(from + index).padStart(3, "0")}`);
 
 async function seedList(request: APIRequestContext, count = 55) {
@@ -165,6 +166,13 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   const panel = await settings(page);
   const list = panel.getByRole("region", {name: "Room attachments"});
   await expect(list.locator(".attachment-item")).toHaveCount(50);
+  await expect(list.getByRole("heading", {name: "Attachments", exact: true})).toHaveCount(0);
+  // ST-7: the search/sort header stays flush with the scrolling body's edge.
+  const body = panel.locator(".settings-body"), head = list.locator(".attachment-list-head");
+  await body.evaluate(element => { element.scrollTop = 200; });
+  await expect.poll(async () => Math.abs((await head.boundingBox())!.y - (await body.boundingBox())!.y)).toBeLessThanOrEqual(1);
+  await expect(head).toHaveAttribute("data-stuck", "true");
+  await body.evaluate(element => { element.scrollTop = 0; });
   await expect(list.locator(".attachment-item").first()).toContainText("log-0.log");
   await expect(list).toContainText("55 files");
   await expect(range(list, 1, 50, 55)).toBeVisible();
@@ -181,7 +189,7 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   await next(list).click();
   await expect(range(list, 51, 55, 55)).toBeVisible();
   // Changing the sort restarts at page 1.
-  await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
+  await newestAttachments(list);
   await expect(range(list, 1, 50, 55)).toBeVisible();
   await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
   await expect(list.locator(".attachment-item")).toHaveCount(50);
@@ -277,7 +285,7 @@ test("a stale file page cannot replace a different sort", async ({page, request}
   try {
     await next(list).click();
     await sent;
-    await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
+    await newestAttachments(list);
     await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
     release();
     await expect(range(list, 1, 50, 55)).toBeVisible();

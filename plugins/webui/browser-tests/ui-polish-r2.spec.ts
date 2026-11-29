@@ -173,10 +173,9 @@ test("C-5: section headings use sentence case and base type, and row labels are 
   const ink = await probe("--foreground");
   const headings = await panel.locator(".ui-form-section > legend").evaluateAll((items) => items.map((h) => { const css = getComputedStyle(h); return {text: h.textContent, size: css.fontSize, weight: css.fontWeight, transform: css.textTransform, spacing: css.letterSpacing, colour: css.color, top: css.marginTop, bottom: css.marginBottom, sectionGap: getComputedStyle(h.parentElement!).marginTop, first: h.parentElement!.matches(":first-child")}; }));
   expect(headings.length).toBeGreaterThan(2);
-  const rem = parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize));
   const space = (variable: string) => page.evaluate((name) => { const element = document.createElement("div"); element.style.height = `var(${name})`; document.body.append(element); const value = getComputedStyle(element).height; element.remove(); return value; }, variable);
   for (const heading of headings) {
-    expect(heading.size, heading.text!).toBe(`${rem}px`);
+    expect(heading.size, heading.text!).toBe("14px");
     expect(heading.weight).toBe("600");
     expect(heading.transform).toBe("none");
     expect(heading.spacing).toBe("normal");

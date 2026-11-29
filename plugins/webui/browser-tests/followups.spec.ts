@@ -89,7 +89,7 @@ for (const theme of ["light", "dark"] as const) for (const source of ["message",
     await expect(viewer.locator("img")).toBeVisible();
     expect(await viewer.evaluate((element) => element.parentElement?.closest("[role=dialog], #roster-panel, #channel-panel, .details-panel") === null)).toBe(true);
     await expect(viewer.getByRole("button", {name: "Close image", exact: true})).toBeFocused();
-    for (const name of ["Zoom out", "Zoom in", "Fit", "Close image"]) {
+    for (const name of ["Zoom out", "Zoom in", "Fit to screen", "Close image"]) {
       const control = viewer.getByRole("button", {name, exact: true});
       await expect(control).toBeVisible();
       expect(await control.evaluate((element) => ({opacity: getComputedStyle(element).opacity, color: getComputedStyle(element).color})))
@@ -100,7 +100,7 @@ for (const theme of ["light", "dark"] as const) for (const source of ["message",
 
     await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
     await expect(viewer.getByLabel("Image zoom", {exact: true})).toHaveText("125%");
-    await page.keyboard.press("Tab"); await expect(viewer.getByRole("button", {name: "Fit", exact: true})).toBeFocused();
+    await page.keyboard.press("Tab"); await expect(viewer.getByRole("button", {name: "Fit to screen", exact: true})).toBeFocused();
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(viewer).toHaveCount(0); await expect(opener).toBeFocused();
@@ -207,7 +207,7 @@ test("a failed file page read stops, keeps the rows and retries explicitly", asy
   await expect(list.getByText("1–50 of 55", {exact: true})).toBeVisible();
   const before = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
   await page.waitForTimeout(350); expect(continuations, "no scrolling load: nothing reads the next page until Next is pressed").toBe(0);
-  await list.getByRole("button", {name: "Next", exact: true}).click();
+  await list.getByRole("button", {name: "Next page", exact: true}).click();
   await expect.poll(() => continuations).toBe(1);
   await expect(list.getByRole("alert")).toContainText("Couldn’t load files.");
   await expect(list.getByRole("button", {name: "Retry", exact: true})).toBeInViewport();
@@ -219,7 +219,7 @@ test("a failed file page read stops, keeps the rows and retries explicitly", asy
   await expect(list).not.toHaveAttribute("aria-busy", "true");
   await expect(list.getByRole("alert")).toHaveCount(0);
   expect(await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")))).toEqual(before);
-  await list.getByRole("button", {name: "Next", exact: true}).click();
+  await list.getByRole("button", {name: "Next page", exact: true}).click();
   await expect(list.getByText("51–55 of 55", {exact: true})).toBeVisible();
   const second = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
   expect(second).toHaveLength(5);

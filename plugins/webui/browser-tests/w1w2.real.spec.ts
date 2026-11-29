@@ -126,13 +126,13 @@ for (const outcome of ["applied", "unchanged", "refused"] as const) test(`W1-4 R
     mkdirSync(dirname(pluginFile), {recursive: true});
     writeFileSync(pluginFile, JSON.stringify({codex_binary: "x".repeat(1025)}));
   }
-  const headerReload = panel.locator(":scope > .ui-dialog-header").getByRole("button", {name: "Reload", exact: true});
+  const headerReload = panel.locator(":scope > .ui-dialog-header").getByRole("button", {name: "Reload settings", exact: true});
   // SETRELOAD ruling 2026-11-10: unchanged files disable the header action.
   if (outcome === "unchanged") { await expect(headerReload).toBeDisabled(); return; }
   await refreshSettingsFromTabActivation(page); await expect(headerReload).toBeEnabled();
   let release!: () => void; const gate = new Promise<void>(r => release = r); let result: any;
   await page.route(url => url.pathname.endsWith("/api/v1/config:reload"), async route => {await gate; const response = await route.fetch(); result = await response.json(); await route.fulfill({response});});
-  await panel.getByRole("button", {name: "Reload", exact: true}).first().click();
+  await panel.getByRole("button", {name: "Reload settings", exact: true}).click();
   try {await expect(panel.getByText("Reloading…", {exact: true})).toBeVisible({timeout: 1000});} finally {release();}
   await expect(panel).toContainText(outcome === "applied" ? "Reloaded." : "Reload refused:");
   expect(result.outcome).toBe(outcome); if (outcome === "refused") for (const problem of result.problems) await expect(panel).toContainText(problem);

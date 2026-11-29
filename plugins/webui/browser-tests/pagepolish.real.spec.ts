@@ -1,3 +1,4 @@
+import {newestAttachments, openAttachmentSort} from "./attachment-sort";
 // PAGEPOLISH (AT-303) T-5 to T-9: a real room and Web UI, desktop and phone. Cases: pagepolish-cases.md.
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice, openChannelDetails} from "./message-actions";
@@ -309,24 +310,27 @@ for (const kind of ["Room", "Channel"] as const) {
     await expect(list.locator(".attachment-item")).toHaveCount(50);
     await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();
     await expect(list.locator(".scroll-more"), "no scrolling load").toHaveCount(0);
-    await expect(list.getByRole("button", {name: "Previous", exact: true})).toBeDisabled();
-    await expect(list.getByRole("combobox", {name: "Sort", exact: true}).locator("option")).toHaveText(["Largest first", "Newest first"]);
+    await expect(list.getByRole("button", {name: "Previous page", exact: true})).toBeDisabled();
+    const choices = await openAttachmentSort(list);
+    await expect(choices.first()).toHaveAttribute("aria-checked", "true");
+    await expect(choices.last()).toHaveAttribute("aria-checked", "false");
+    await page.keyboard.press("Escape");
     await expect(list).toContainText(new RegExp(`${FILES} files · `));
     const pageOne = await names(list);
-    await list.getByRole("button", {name: "Next", exact: true}).click();
+    await list.getByRole("button", {name: "Next page", exact: true}).click();
     await expect(list.getByText(`51${dash}100 of ${FILES}`, {exact: true})).toBeVisible();
     const pageTwo = await names(list);
     expect(pageTwo).toHaveLength(50);
     expect(pageTwo.filter(name => pageOne.includes(name)), "pages do not overlap").toEqual([]);
-    await list.getByRole("button", {name: "Next", exact: true}).click();
+    await list.getByRole("button", {name: "Next page", exact: true}).click();
     await expect(list.getByText(`101${dash}${FILES} of ${FILES}`, {exact: true})).toBeVisible();
     await expect(list.locator(".attachment-item")).toHaveCount(20);
-    await expect(list.getByRole("button", {name: "Next", exact: true})).toBeDisabled();
-    await list.getByRole("button", {name: "Previous", exact: true}).click();
+    await expect(list.getByRole("button", {name: "Next page", exact: true})).toBeDisabled();
+    await list.getByRole("button", {name: "Previous page", exact: true}).click();
     await expect(list.getByText(`51${dash}100 of ${FILES}`, {exact: true})).toBeVisible();
     expect(await names(list), "Previous shows exactly the rows that page showed").toEqual(pageTwo);
     // Sort restarts at page 1.
-    await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
+    await newestAttachments(list);
     await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();
     // Search: typed slowly, one request after the last key (300 ms), case-insensitive, totals count matches.
     requests.length = 0;
@@ -336,7 +340,7 @@ for (const kind of ["Room", "Channel"] as const) {
     await expect(list).toContainText(/20 files · /);
     expect(requests.filter(search => /q=/i.test(search)).length, "the debounce sends one search, not one per key").toBeLessThanOrEqual(2);
     expect((await names(list)).every(name => /^invoice-/.test(name))).toBe(true);
-    await expect(list.getByRole("button", {name: "Next", exact: true})).toBeDisabled();
+    await expect(list.getByRole("button", {name: "Next page", exact: true})).toBeDisabled();
     await searchFiles(list).fill("x".repeat(250));
     expect((await searchFiles(list).inputValue()).length, "A-1: Search files stops at 200 characters").toBe(200);
     await searchFiles(list).fill("zzzz");
@@ -359,7 +363,7 @@ test("T-7 a new attachment updates the open page's totals in place", async ({pag
     await expect(list.getByText(`1${dash}50 of ${FILES + 1}`, {exact: true})).toBeVisible();
     await expect(list).toContainText(new RegExp(`${FILES + 1} files · `));
     // Leave the room as found for the other viewport: remove the new file, and the open page steps back to 120.
-    await list.getByRole("combobox", {name: "Sort", exact: true}).selectOption("newest");
+    await newestAttachments(list);
     await list.getByRole("button", {name: "Remove attachment late-arrival.txt", exact: true}).click();
     await page.getByRole("dialog", {name: "Remove late-arrival.txt?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
     await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();

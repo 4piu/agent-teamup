@@ -118,6 +118,8 @@ test("the image overlay fills the screen, zooms and pans, resets, and returns fo
   const rectangle = (await viewer.boundingBox())!;
   expect(rectangle.width).toBe(page.viewportSize()!.width);
   expect(rectangle.height).toBe(page.viewportSize()!.height);
+  // ST-10: the overlay behind the full-screen viewer blurs the busy room.
+  await expect(page.locator('[data-slot="dialog-overlay"]').last()).toHaveCSS("backdrop-filter", "blur(8px)");
   await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
   await expect(viewer.getByLabel("Image zoom", {exact: true})).toHaveText("125%");
   const canvas = viewer.getByRole("group", {name: /^Image view:/});
@@ -128,7 +130,7 @@ test("the image overlay fills the screen, zooms and pans, resets, and returns fo
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 20); await page.mouse.up();
   await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(70px, 20px\)/);
-  await viewer.getByRole("button", {name: "Fit", exact: true}).click();
+  await viewer.getByRole("button", {name: "Fit to screen", exact: true}).click();
   await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(0px, 0px\) scale\(1\)/);
   await expect(viewer.getByRole("link", {name: "Download screen.png", exact: true})).toHaveAttribute("download", "screen.png");
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);

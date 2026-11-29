@@ -25,6 +25,8 @@ async function groupedRows(panel: Locator, width: number) {
     }
     const bordered = Boolean(group && !group.matches('[role="tabpanel"], .settings-panel'));
     return {label:label.textContent?.trim(), weight:getComputedStyle(label).fontWeight, bordered,
+      contentHeight:Math.max(labelColumn.bottom, c.bottom) - Math.min(labelColumn.top, c.top),
+      borderY:parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth),
       height:row.getBoundingClientRect().height, paddingX:parseFloat(style.paddingLeft), paddingY:parseFloat(style.paddingTop),
       stacked:c.top >= l.bottom - 1, columns:c.left >= l.right - 1,
       wide:Boolean(control.querySelector("textarea")), disclosure:row.matches("button[aria-expanded]"), labelColumnWidth:labelColumn.width,
@@ -36,7 +38,7 @@ async function groupedRows(panel: Locator, width: number) {
   for (const row of rows) {
     expect.soft(row.weight, `${row.label}: label weight`).toBe("400");
     expect.soft(row.bordered, `${row.label}: enclosed by a bordered group`).toBe(true);
-    expect.soft(row.height, `${row.label}: row height`).toBeGreaterThanOrEqual(52);
+    expect.soft(Math.abs(row.height - row.contentHeight - 24 - row.borderY), `${row.label}: ST-4 content plus 12px top and bottom`).toBeLessThanOrEqual(1);
     expect.soft(row.paddingX, `${row.label}: horizontal padding`).toBe(16);
     expect.soft(row.paddingY, `${row.label}: vertical padding`).toBe(12);
     expect.soft(row.disclosure ? row.columns : width < 640 ? row.stacked : row.columns || row.stacked, `${row.label}: responsive label/value placement`).toBe(true);
@@ -58,7 +60,7 @@ async function groupedRows(panel: Locator, width: number) {
   const titles = await panel.locator('[data-slot="field-legend"]').evaluateAll(elements => elements.filter(e => e.getClientRects().length).map(e => ({text:e.textContent?.trim(),weight:getComputedStyle(e).fontWeight,size:parseFloat(getComputedStyle(e).fontSize)})));
   for (const title of titles) {
     expect.soft(title.weight, `${title.text}: title weight`).toBe("600");
-    expect.soft(title.size, `${title.text}: title size`).toBe(16);
+    expect.soft(title.size, `${title.text}: title size`).toBe(14);
   }
 }
 
