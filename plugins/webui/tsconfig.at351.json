@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["browser-tests/member-card-hover.spec.ts", "browser-tests/member-hover-env.d.ts"]
+}

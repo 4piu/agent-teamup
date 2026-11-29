@@ -8,6 +8,7 @@ import {demoRoom, realRoom} from "./demo-room.mjs";
 import {searchMessage} from "./mock-search.mjs";
 import {pagepathsRoom, unreadSummary} from "./pagepaths-fixture.mjs";
 import {browserRouteAllowed} from "./mock-allowlist.mjs";
+import {memberHoverFixture} from "./member-hover-fixture.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
@@ -155,6 +156,7 @@ function events(request, response, event, value, quiet = false) {
 }
 // Like the real core, a member whose live state changed is sent on the open
 // streams as a live.member event, besides the durable invalidation.
+const memberHover = memberHoverFixture(() => snapshot, value => publishSnapshot(value));
 function publishSnapshot(value, notify = true) {
   for(const list of [value.members,value.live?.members])for(const member of list??[]) {
     if(member.avatar_seed===undefined)member.avatar_seed=null;
@@ -394,6 +396,10 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     return json(response,{ids:appended,through_sequence:snapshot.through_sequence,emission_ms:performance.now()-emissionStart});
   }
   if (url.pathname === "/test/snapshot" && request.method === "GET") return json(response, snapshot);
+  if (url.pathname === "/test/member-hover" && request.method === "POST") {
+    const {action} = await body(request);
+    return json(response, memberHover.control(action));
+  }
   // P6 caller tests supply payload-free hints; no native/model process is used.
   if (url.pathname === "/test/p6-event" && request.method === "POST") {
     const hint = await body(request);
@@ -406,6 +412,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/search-calls") return json(response, searchCalls);
   if (url.pathname === "/test/snapshot" && request.method === "POST") { publishSnapshot(await body(request), url.searchParams.get("notify") !== "0"); return json(response, {ok: true}); }
   if (url.pathname === "/test/reset" && request.method === "POST") {
+    memberHover.stop();
     pagepaths = false; pagepathsHold = false; roomInstructionCalls = [];recovery={quiet:false,duplicate:false,recording:false,events:[]};
     attachmentFiles = new Map(); attachmentLimits = {...defaultAttachmentLimits};
     projectDisplayName = null;
