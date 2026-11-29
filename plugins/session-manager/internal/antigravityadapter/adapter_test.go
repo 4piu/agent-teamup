@@ -542,6 +542,20 @@ func TestPromptErrorAtZeroPercentIsLimited(t *testing.T) { // U-12
 	}
 }
 
+func TestPromptErrorAtZeroPercentResetsAtTheLaterWindow(t *testing.T) { // U-12
+	r := newRig(t, nil)
+	events := r.start(t, "")
+	until(t, events, kind(adapter.Limits))
+	t.Setenv("FAKE_AGY_USAGE", "Claude and GPT models\tFive Hour Limit Remaining\t0%\t2026-12-02T00:00:00Z\nGemini Models\tWeekly Limit Remaining\t0%\t2026-12-06T00:55:54Z\nOther\tFive Hour Limit Remaining\t0%\t2026-12-03T00:00:00Z\n")
+	if err := r.Land(ctx(t), "req_1", "fail now"); err != nil {
+		t.Fatal(err)
+	}
+	seen := until(t, events, kind(adapter.Limited))
+	if got := seen[len(seen)-1].ResetAt; !got.Equal(time.Date(2026, 12, 6, 0, 55, 54, 0, time.UTC)) {
+		t.Fatalf("ResetAt=%v", got)
+	}
+}
+
 func TestPromptErrorWithWindowsLeftIsAnError(t *testing.T) { // U-12
 	r := newRig(t, nil)
 	events := r.start(t, "")

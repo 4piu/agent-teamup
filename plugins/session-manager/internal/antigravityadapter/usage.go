@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
@@ -22,9 +23,29 @@ const (
 
 var slugRun = regexp.MustCompile(`[^a-z0-9]+`)
 
+// skipLog remembers the usage lines already logged, once per process, across
+// the poller and failed-turn reads.
+type skipLog struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+func (s *skipLog) first(line string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen == nil {
+		s.seen = map[string]bool{}
+	}
+	if s.seen[line] {
+		return false
+	}
+	s.seen[line] = true
+	return true
+}
+
 // readUsage is AG-15's `agy -p /usage`: a model-free read bounded to
 // usagepoll.Timeout. skipped records, per process, the lines already logged.
-func (a *Adapter) readUsage(ctx context.Context, skipped map[string]bool) ([]adapter.LimitWindow, error) {
+func (a *Adapter) readUsage(ctx context.Context, skipped *skipLog) ([]adapter.LimitWindow, error) {
 	result, err := a.run(ctx, a.usageBound(), "-p", "/usage")
 	if err != nil {
 		return nil, err
@@ -33,8 +54,7 @@ func (a *Adapter) readUsage(ctx context.Context, skipped map[string]bool) ([]ada
 		return nil, &CommandError{Command: "-p /usage", ExitCode: result.ExitCode, Stderr: result.Stderr}
 	}
 	windows := parseUsage(result.Stdout, time.Now().UTC(), func(line string) {
-		if !skipped[line] {
-			skipped[line] = true
+		if skipped.first(line) {
 			log.Printf("Antigravity usage line skipped: %q", line)
 		}
 	})

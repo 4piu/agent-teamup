@@ -19,11 +19,11 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/antigravityadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/codexadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/config"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/antigravityadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/copilotadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/managedlink"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencodeadapter"

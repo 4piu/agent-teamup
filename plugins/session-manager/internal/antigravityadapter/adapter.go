@@ -81,6 +81,7 @@ type Adapter struct {
 	cancel                  context.CancelFunc
 	observerDone, relayDone <-chan struct{}
 	poller                  *usagepoll.Poller
+	skipped                 *skipLog
 	turns                   sync.WaitGroup
 	frames                  *turnFrames
 

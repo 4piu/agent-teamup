@@ -202,6 +202,19 @@ func TestListSessionCatalogAcceptsRowsOfOtherFolders(t *testing.T) {
 	}
 }
 
+func TestForeignFolderRowIsRefusedByPageAndListButAcceptedByCatalog(t *testing.T) {
+	rows := catalogRows(2, "/scratch/workspace", "/scratch/other")
+	if got, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessionCatalog(testContext(t), "/scratch/workspace"); err != nil || len(got) != 2 {
+		t.Fatalf("catalog rows=%d err=%v", len(got), err)
+	}
+	if _, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessionPage(testContext(t), "/scratch/workspace", nil); err == nil {
+		t.Fatal("ListSessionPage accepted a row of another folder")
+	}
+	if _, err := newScriptedPeer(nil, nil, catalogAnswer(rows)).ListSessions(testContext(t), "/scratch/workspace"); err == nil {
+		t.Fatal("ListSessions accepted a row of another folder")
+	}
+}
+
 func TestListSessionCatalogRefusesBadRows(t *testing.T) {
 	relative := catalogRows(2, "/a")
 	relative[1]["cwd"] = "relative/dir"

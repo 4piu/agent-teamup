@@ -234,7 +234,8 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	publish(adapter.Event{Kind: adapter.Idle})
 	// Live frames that arrived before this point follow the Idle, in order.
 	gate.open(loaded.Replayed)
-	skipped := map[string]bool{}
+	a.skipped = &skipLog{}
+	skipped := a.skipped
 	a.poller = usagepoll.Start(n.Done(), func(readCtx context.Context) bool {
 		a.pollUsage(readCtx, publish, skipped)
 		return true
@@ -255,7 +256,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 }
 
 // pollUsage reads the windows and reports them whole (AG-15).
-func (a *Adapter) pollUsage(ctx context.Context, publish func(adapter.Event), skipped map[string]bool) []adapter.LimitWindow {
+func (a *Adapter) pollUsage(ctx context.Context, publish func(adapter.Event), skipped *skipLog) []adapter.LimitWindow {
 	windows, err := a.readUsage(ctx, skipped)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -360,7 +361,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 func (a *Adapter) failedTurn(requestID string, remote *acp.ControllerError, err error, publish func(adapter.Event), frames *turnFrames, taken func()) []adapter.Event {
 	failure := adapter.Event{Kind: adapter.Error, Err: err, RequestID: requestID, TraceNote: fmtPromptFailed(remote.Code)}
 	ctx, cancel := context.WithTimeout(context.Background(), a.usageBound())
-	windows, readErr := a.readUsage(ctx, map[string]bool{})
+	windows, readErr := a.readUsage(ctx, a.skipped)
 	cancel()
 	if readErr != nil {
 		failure.TraceNote = noteUsageFailTurn
