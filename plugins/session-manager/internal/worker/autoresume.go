@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"github.com/google/uuid"
 )
 
@@ -91,22 +90,6 @@ func (a *Actor) landLimitNote(ctx context.Context) error {
 	a.startObservations = startObservations{}
 	a.recoveryDelay = 0
 	return a.write(ctx, w, a.operation)
-}
-func limitWindows(windows []adapter.LimitWindow) []teamup.RuntimeLimitWindow {
-	out := make([]teamup.RuntimeLimitWindow, 0, len(windows))
-	for _, w := range windows {
-		var label *string
-		if w.BucketLabel != "" {
-			label = stringPtr(w.BucketLabel)
-		}
-		var reset *time.Time
-		if !w.ResetsAt.IsZero() {
-			t := w.ResetsAt.UTC()
-			reset = &t
-		}
-		out = append(out, teamup.RuntimeLimitWindow{BucketID: w.BucketID, BucketLabel: label, Slot: w.Slot, Kind: w.Kind, WindowMinutes: w.WindowMinutes, UsedPercent: w.UsedPercent, ResetsAt: reset, ObservedAt: w.ObservedAt.UTC(), Source: w.Source})
-	}
-	return out
 }
 
 // Before the note lands, limited itself is the durable promise to resume.

@@ -84,11 +84,14 @@ func usageWindows(usage opencode.Usage, at time.Time) []adapter.LimitWindow {
 			continue
 		}
 		w := adapter.LimitWindow{
-			BucketID: "opencode-go", BucketLabel: "OpenCode Go", Slot: slot, Kind: "other",
+			BucketID: "opencode-go", BucketLabel: "OpenCode Go", Slot: slot, Kind: "other", WindowMinutes: 43200,
 			UsedPercent: min(100, max(0, *meter.Percent)), ResetsAt: meter.ResetsAt.UTC(),
 			ObservedAt: at, Source: "opencode.usage",
 		}
-		if slot == "weekly" {
+		switch slot {
+		case "rolling":
+			w.Kind, w.WindowMinutes = "five_hour", 300
+		case "weekly":
 			w.Kind, w.WindowMinutes = "weekly", 10080
 		}
 		windows = append(windows, w)

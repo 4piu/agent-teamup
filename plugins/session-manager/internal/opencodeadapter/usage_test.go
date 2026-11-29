@@ -10,6 +10,7 @@ import (
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup/teamuptest"
 )
 
 func TestUsageReadings(t *testing.T) {
@@ -49,10 +50,11 @@ func TestUsageReadings(t *testing.T) {
 		if event.Kind != adapter.Limits || len(event.Windows) != 3 {
 			t.Fatal(event)
 		}
+		teamuptest.CheckWorkerReportLimits(t, (&Adapter{}).ID(), event.Windows)
 		want := []adapter.LimitWindow{
-			{BucketID: "opencode-go", BucketLabel: "OpenCode Go", Slot: "rolling", Kind: "other", UsedPercent: 0, ResetsAt: reset.UTC(), ObservedAt: start.UTC(), Source: "opencode.usage"},
+			{BucketID: "opencode-go", BucketLabel: "OpenCode Go", Slot: "rolling", Kind: "five_hour", WindowMinutes: 300, UsedPercent: 0, ResetsAt: reset.UTC(), ObservedAt: start.UTC(), Source: "opencode.usage"},
 			{BucketID: "opencode-go", BucketLabel: "OpenCode Go", Slot: "weekly", Kind: "weekly", WindowMinutes: 10080, UsedPercent: used, ResetsAt: reset.UTC(), ObservedAt: start.UTC(), Source: "opencode.usage"},
-			{BucketID: "opencode-go", BucketLabel: "OpenCode Go", Slot: "monthly", Kind: "other", UsedPercent: used, ResetsAt: reset.UTC(), ObservedAt: start.UTC(), Source: "opencode.usage"},
+			{BucketID: "opencode-go", BucketLabel: "OpenCode Go", Slot: "monthly", Kind: "other", WindowMinutes: 43200, UsedPercent: used, ResetsAt: reset.UTC(), ObservedAt: start.UTC(), Source: "opencode.usage"},
 		}
 		if !reflect.DeepEqual(event.Windows, want) {
 			t.Fatalf("windows=%+v, want %+v", event.Windows, want)

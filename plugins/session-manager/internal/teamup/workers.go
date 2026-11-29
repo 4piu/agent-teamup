@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 )
 
 // HostCommand is the normative P6-1 host command, not a service operation.
@@ -44,6 +46,24 @@ type RuntimeLimitWindow struct {
 	ObservedAt    time.Time  `json:"observed_at"`
 	Source        string     `json:"source"`
 	Historical    bool       `json:"historical"`
+}
+
+// ReportLimitWindows maps an adapter observation to the room's worker report.
+func ReportLimitWindows(windows []adapter.LimitWindow) []RuntimeLimitWindow {
+	out := make([]RuntimeLimitWindow, 0, len(windows))
+	for _, w := range windows {
+		var label *string
+		if w.BucketLabel != "" {
+			label = new(w.BucketLabel)
+		}
+		var reset *time.Time
+		if !w.ResetsAt.IsZero() {
+			t := w.ResetsAt.UTC()
+			reset = &t
+		}
+		out = append(out, RuntimeLimitWindow{BucketID: w.BucketID, BucketLabel: label, Slot: w.Slot, Kind: w.Kind, WindowMinutes: w.WindowMinutes, UsedPercent: w.UsedPercent, ResetsAt: reset, ObservedAt: w.ObservedAt.UTC(), Source: w.Source})
+	}
+	return out
 }
 
 // Nullable fields are required on the wire; only rebind may be omitted. Reason

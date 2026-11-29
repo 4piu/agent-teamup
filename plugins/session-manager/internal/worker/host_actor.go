@@ -1041,7 +1041,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		a.options.TraceLimited(e.RequestID, e.RawFrames)
 	}
 	if e.Kind == adapter.Limits {
-		a.limits = limitWindows(e.Windows)
+		a.limits = teamup.ReportLimitWindows(e.Windows)
 		a.report(ctx)
 		return nil
 	}

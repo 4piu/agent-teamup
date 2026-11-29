@@ -44,15 +44,28 @@ func decodeWorkerBody(request *http.Request, target any, schemaName string) erro
 	if err := decodeStrict(request, &raw); err != nil {
 		return err
 	}
+	if err := ValidateWorkerDocument(raw, schemaName); err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, target)
+}
+
+// ValidateWorkerDocument validates JSON against the committed schema used by
+// the room to admit worker requests and reports.
+func ValidateWorkerDocument(raw []byte, schemaName string) error {
 	schemas, err := workerSchemas()
 	if err != nil {
 		return fmt.Errorf("compile worker interface: %w", err)
+	}
+	schema := schemas[schemaName]
+	if schema == nil {
+		return fmt.Errorf("unknown worker schema %q", schemaName)
 	}
 	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
-	if err := schemas[schemaName].Validate(value); err != nil {
+	if err := schema.Validate(value); err != nil {
 		field := "body"
 		var validation *jsonschema.ValidationError
 		if errors.As(err, &validation) {
@@ -76,7 +89,7 @@ func decodeWorkerBody(request *http.Request, target any, schemaName string) erro
 		}
 		return &workerFieldError{field: field}
 	}
-	return json.Unmarshal(raw, target)
+	return nil
 }
 
 type workerFieldError struct{ field string }

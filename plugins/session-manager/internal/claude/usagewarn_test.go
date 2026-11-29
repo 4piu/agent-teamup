@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"strings"
 	"testing"
@@ -181,6 +182,35 @@ func TestContextUsageBeforeInit(t *testing.T) {
 		<-done
 		if len(reading) != 1 || <-reading != [2]int64{11025, 1000000} || s.Activity() != ActivityUnknown {
 			t.Fatal("missing startup context or session already initialized")
+		}
+	})
+}
+
+func TestContextUsageTimeoutBeforeInit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newUnstartedClaude(t)
+		failures := make(chan error, 1)
+		s.usageFailure = func(err error) { failures <- err }
+		reading := make(chan [2]int64, 1)
+		started := time.Now()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.readStartupContext(func(used, window int64) { reading <- [2]int64{used, window} })
+		}()
+		_, request := s.next(t)
+		if request["subtype"] != "get_context_usage" {
+			t.Fatal(request)
+		}
+		if err := <-failures; !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "get_context_usage") {
+			t.Fatalf("startup context timeout trace = %v", err)
+		}
+		if elapsed := time.Since(started); elapsed != 10*time.Second {
+			t.Fatalf("startup context failure arrived after %v, want 10s", elapsed)
+		}
+		<-done
+		if len(reading) != 0 {
+			t.Fatal("startup context timeout published an observation")
 		}
 	})
 }

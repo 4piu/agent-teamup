@@ -169,7 +169,7 @@ func quotaWindows(raw json.RawMessage, at time.Time) ([]adapter.LimitWindow, err
 			label = "Premium requests"
 		}
 		windows = append(windows, adapter.LimitWindow{
-			BucketID: "copilot", BucketLabel: label, Slot: slot, Kind: "other",
+			BucketID: "copilot", BucketLabel: label, Slot: slot, Kind: "other", WindowMinutes: 43200,
 			UsedPercent: min(100, max(0, 100-*remaining)), ResetsAt: reset.UTC(),
 			ObservedAt: at, Source: "copilot.quota",
 		})

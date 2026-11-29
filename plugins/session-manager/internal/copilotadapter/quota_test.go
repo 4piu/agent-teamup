@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup/teamuptest"
 )
 
 func TestQuotaWindows(t *testing.T) {
@@ -24,8 +25,9 @@ func TestQuotaWindows(t *testing.T) {
 	if err != nil || len(windows) != 1 {
 		t.Fatal(windows, err)
 	}
+	teamuptest.CheckWorkerReportLimits(t, (&Adapter{}).ID(), windows)
 	w := windows[0]
-	if w.BucketID != "copilot" || w.Slot != "premium_interactions" || w.BucketLabel != "Premium requests" || w.Kind != "other" || w.WindowMinutes != 0 || w.Source != "copilot.quota" || math.Abs(w.UsedPercent-4.4) > 1e-10 || w.ResetsAt.Format(time.RFC3339Nano) != "2026-11-29T14:12:25.544Z" {
+	if w.BucketID != "copilot" || w.Slot != "premium_interactions" || w.BucketLabel != "Premium requests" || w.Kind != "other" || w.WindowMinutes != 43200 || w.Source != "copilot.quota" || math.Abs(w.UsedPercent-4.4) > 1e-10 || w.ResetsAt.Format(time.RFC3339Nano) != "2026-11-29T14:12:25.544Z" {
 		t.Fatal(w)
 	}
 	const unlimited = `{"quotaSnapshots":{"chat":{"entitlementRequests":0,"isUnlimitedEntitlement":true,"resetDate":""}}}`
@@ -66,6 +68,10 @@ func TestQuotaCadence(t *testing.T) {
 			}
 			return nil, nil
 		}, func(event adapter.Event) { events <- event }, func(err error) { failures <- err })
+		defer func() {
+			close(done)
+			p.Wait()
+		}()
 		at := <-calls
 		time.Sleep(10 * time.Second)
 		p.Trigger()
@@ -81,15 +87,17 @@ func TestQuotaCadence(t *testing.T) {
 			t.Fatal(elapsed)
 		}
 		time.Sleep(15 * time.Minute)
-		if elapsed := (<-calls).Sub(at); elapsed != 16*time.Minute {
+		readStarted := <-calls
+		if elapsed := readStarted.Sub(at); elapsed != 16*time.Minute {
 			t.Fatal(elapsed)
 		}
-		time.Sleep(15 * time.Second)
 		if err := <-failures; !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
-		close(done)
-		p.Wait()
+		if elapsed := time.Since(readStarted); elapsed != 15*time.Second {
+			t.Fatalf("quota failure arrived after %v, want 15s", elapsed)
+		}
+		synctest.Wait()
 		if len(events) != 2 || len(failures) != 0 {
 			t.Fatal("timeout produced an event or repeated failure")
 		}
@@ -123,9 +131,13 @@ touch quota.requested
 			if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
+			started := time.Now()
 			ctx, cancel := context.WithTimeout(context.Background(), bound)
 			defer cancel()
 			windows, err := readQuota(ctx, binary, project)
+			if elapsed := time.Since(started); !timeout && elapsed >= 2*time.Second {
+				t.Fatalf("answered quota process took %v to reap, want under 2s", elapsed)
+			}
 			if timeout && !errors.Is(err, context.DeadlineExceeded) || !timeout && (err != nil || len(windows) != 0) {
 				t.Fatalf("windows=%+v error=%v", windows, err)
 			}
