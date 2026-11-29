@@ -69,6 +69,14 @@ async function nativeDrag(page: Page, handle: ReturnType<Page["locator"]>, targe
   await target.dispatchEvent("dragover", {dataTransfer: transfer, clientX: box.x + box.width / 2, clientY: box.y + box.height * (lowerHalf ? .75 : .25)});
   return transfer;
 }
+async function dragMemberRow(page: Page, source: ReturnType<Page["locator"]>, target: ReturnType<Page["locator"]>, drop = true) {
+  const start = (await source.locator(".person-name").boundingBox())!;
+  const end = (await target.boundingBox())!;
+  await page.mouse.move(start.x + Math.min(20, start.width / 2), start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + Math.min(20, start.width / 2), end.y + 2, {steps: 12});
+  if (drop) await page.mouse.up();
+}
 // One save is in flight at a time and further moves wait for it, so a step that follows a move waits for it to be
 // saved on the server and for each page to have processed the response, which re-enables its handles.
 const savedRevision = async (request: APIRequestContext, revision: number, ...pages: Page[]) => {
@@ -160,8 +168,7 @@ test("dragging a channel by its handle and a member by its row moves each", asyn
   const names = await memberNames(page).allTextContents();
   const last = memberRow(page, names.at(-1)!);
   await last.hover();
-  const transfer = await nativeDrag(page, last, memberRow(page, names[0]), false);
-  await last.dispatchEvent("dragend", {dataTransfer: transfer});
+  await dragMemberRow(page, last, memberRow(page, names[0]));
   await expect(memberNames(page)).toHaveText([names.at(-1)!, ...names.slice(0, -1)]);
   await savedRevision(request, 2, page);
 });
@@ -323,10 +330,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       return;
     }
     await source.hover();
-    const transfer = await nativeDrag(page, source, target, false);
+    await dragMemberRow(page, source, target, false);
     await expect(source).toHaveAttribute("data-dragging", "true");
     expect(await source.evaluate((element) => getComputedStyle(element).borderTopStyle)).toBe("none");
     await page.screenshot({path: testInfo.outputPath(`member-cards-${colorScheme}-${testInfo.project.name}.png`)});
-    await source.dispatchEvent("dragend", {dataTransfer: transfer});
+    await page.mouse.up();
   });
 }
