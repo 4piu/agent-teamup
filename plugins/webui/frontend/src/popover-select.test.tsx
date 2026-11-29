@@ -53,3 +53,36 @@ it.each([
     host.remove();
   }
 });
+
+it("keeps the popover open when a press on its text ends outside", async () => {
+  (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<>
+      <Popover label="Choose your status" trigger={<button type="button">Your status</button>}>
+        <p id="status-text">Select this text</p>
+      </Popover>
+      <div id="outside">Conversation</div>
+    </>));
+    const trigger = host.querySelector("button")!;
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+    const text = document.querySelector<HTMLElement>("#status-text")!;
+    const outside = host.querySelector<HTMLElement>("#outside")!;
+    await act(async () => {
+      pointer(text, "pointerdown");
+      text.dispatchEvent(new MouseEvent("mousedown", {bubbles: true}));
+    });
+    await act(async () => {
+      pointer(outside, "pointerup");
+      outside.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
