@@ -22,7 +22,8 @@
   header.topbar .more-button { order: 4; }
   header.topbar .bell-anchor, header.topbar .quick-preference, header.topbar .topbar-settings { display: none; }
   header.topbar .icon-button { flex: none; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; padding: 0; }
-  header.topbar .icon-button:is([aria-expanded="true"], [data-popup-open], :hover) { background: var(--on-deep-hover) !important; color: inherit; }
+  header.topbar .icon-button:is([aria-expanded="true"], [data-popup-open], :active) { background: var(--on-deep-hover) !important; color: inherit; }
+  @media (hover: hover) { header.topbar .icon-button:hover { background: var(--on-deep-hover) !important; color: inherit; } }
   header.topbar .search-form { display: contents; }
   header.topbar .banner-search[data-phone-search="closed"] .search-form { display: none; }
   /* Search open: Back, the field, Clear. */
