@@ -113,3 +113,5 @@ B-3 method correction: scroll each control into view before probing the minimum4
 Bounds method ruling (Alice, notes 62fe634): at phone widths, only the listed PL-5 compact controls with padding-box paint and fully transparent borders use their painted rectangle. Actual outer rings, painted overflow, text clipping and a11y remain checked. B-3 still independently probes 44 px hit areas and neighbouring-control ownership. The eleven original failed bounds surfaces require a focused delta.
 
 B-2 readiness correction: after reopening More, await the visible menu before sending Escape. This exercises dismissal of an open menu rather than sending Escape before it mounts; no fixed sleep or oracle change. The first run is retained.
+
+Rita's data-scroll review note: B-3 explicitly asserts five Remove controls and one Add control after selecting the overflowing multi-pill fixture, scrolls each into reach, probes its >=44px hit region and compares Remove/Add rectangles for overlap at that scroll position. The same checks cover the default recipient fixture. This coverage is independent of the bounds scroller exemption.

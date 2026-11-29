@@ -52,6 +52,19 @@ async function tapAreas(page: Page, selector: string) {
         const belongs=hit && (hit===el || el.contains(hit) || (label instanceof HTMLLabelElement && label.control===el));
         if(!belongs)errors.push(`${name}: required ${width}x${height} tap area clipped/covered at ${x},${y}; hit ${hit?.tagName} ${hit?.getAttribute("aria-label")??""}`);
       }
+      // PL-5 remains independent of data-scroll's bounds exemption. Compare the
+      // Remove/Add targets explicitly at each scroll position as well as hit probing.
+      if(el.matches(".recipient-chips button, .add-recipient")) {
+        const own={left:cx-width/2,right:cx+width/2,top:cy-height/2,bottom:cy+height/2};
+        for(const other of document.querySelectorAll(".recipient-chips button, .add-recipient")) {
+          if(other===el)continue;
+          const rect=other.getBoundingClientRect(),style=getComputedStyle(other);
+          if(!rect.width || !rect.height || style.visibility==="hidden" || style.display==="none")continue;
+          const x=rect.x+rect.width/2,y=rect.y+rect.height/2,w=Math.max(44,rect.width),h=Math.max(44,rect.height);
+          const overlapX=Math.min(own.right,x+w/2)-Math.max(own.left,x-w/2),overlapY=Math.min(own.bottom,y+h/2)-Math.max(own.top,y-h/2);
+          if(overlapX>.01 && overlapY>.01)errors.push(`${name}: recipient tap boxes overlap ${overlapX}x${overlapY} with ${other.getAttribute("aria-label")}`);
+        }
+      }
       return errors;
     });
     failures.push(...result);count++;
@@ -149,6 +162,9 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       }
       await clearDefaultRecipients(page);
       for(const id of ["human_peer","mem_claude","mem_codex","mem_worker1","mem_worker2"]) await chooseRecipient(page,id);
+      await expect(page.locator(".recipient-chips button")).toHaveCount(5);
+      await expect(page.locator(".add-recipient")).toHaveCount(1);
+      await tapAreas(page,'.recipient-chips button, .add-recipient');
       const priorityBox=(await page.getByRole("combobox",{name:"Priority",exact:true}).boundingBox())!;
       expect.soft(priorityBox.x+priorityBox.width).toBeLessThanOrEqual(width);
       const strip=page.locator(".recipient-chips");
