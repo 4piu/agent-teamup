@@ -58,7 +58,7 @@ func refuse(t *testing.T, f *fakeNative, stream string) (adapter.Event, *Adapter
 		case e := <-es:
 			kinds = append(kinds, e.Kind)
 			if e.Kind == adapter.Limited || e.Kind == adapter.Idle || e.Kind == adapter.Error {
-				if e.Kind != adapter.Limited {
+				if e.Kind == adapter.Idle {
 					t.Fatalf("%v then %+v", kinds, e)
 				}
 				return e, a
@@ -146,4 +146,67 @@ func TestOtherFailuresAreIdle(t *testing.T) {
 	if f.usageReads != 0 {
 		t.Fatal("read the account")
 	}
+}
+
+const (
+	// The recorded 402 failure of 2026-11-29 (AT-346), message shortened.
+	payAsYouGoMessage = "Insufficient balance. This request is pay-as-you-go, billed to OpenCode Models credits. OpenCode Go covers only requests to the OpenCode Go provider."
+	quota402Error     = `{"type":"provider.quota","message":"` + payAsYouGoMessage + `","status":402}`
+)
+
+func assertRefused(t *testing.T, a *Adapter, e adapter.Event, message string) {
+	t.Helper()
+	var refused *adapter.ModelRefusedError
+	if e.Kind != adapter.Error || e.RequestID != "request-1" || !errors.As(e.Err, &refused) || refused.Message != message ||
+		a.Classify(e.Err) != adapter.ModelRefused || len(e.RawFrames) == 0 {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestQuota402IsAModelRefusalWithoutAUsageRead(t *testing.T) { // U-1
+	f := newFake()
+	f.usage = opencode.Usage{Go: map[string]opencode.UsageMeter{"weekly": {Limited: true, ResetsAt: time.UnixMilli(1794182400000)}}}
+	e, a := refuse(t, f, refusedStream(1793936224212, quota402Error))
+	assertRefused(t, a, e, payAsYouGoMessage)
+	if f.usageReads != 0 {
+		t.Fatal(f.usageReads)
+	}
+}
+
+func TestQuotaWithoutA402IsAModelRefusalOnlyWhenTheReadShowsNoLimit(t *testing.T) { // U-2
+	quota := strings.Replace(freeError, "provider.free-limit", "provider.quota", 1)
+	idle := map[string]opencode.UsageMeter{"weekly": {ResetsAt: time.UnixMilli(1794182400000)}}
+	limited := map[string]opencode.UsageMeter{"weekly": {Limited: true, ResetsAt: time.UnixMilli(1794182400000)}}
+	t.Run("limited meter", func(t *testing.T) {
+		f := newFake()
+		f.usage = opencode.Usage{Go: limited}
+		e, _ := refuse(t, f, refusedStream(1793936224212, quota))
+		if e.Kind != adapter.Limited || !e.ResetAt.Equal(time.UnixMilli(1794182400000)) {
+			t.Fatalf("%+v", e)
+		}
+	})
+	for name, usage := range map[string]opencode.Usage{"no limited meter": {Go: idle}, "data null": {}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake()
+			f.usage = usage
+			e, a := refuse(t, f, refusedStream(1793936224212, quota))
+			assertRefused(t, a, e, "Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.")
+		})
+	}
+	t.Run("failed read", func(t *testing.T) {
+		f := newFake()
+		f.usageErr = errors.New("OpenCode API request failed")
+		e, _ := refuse(t, f, refusedStream(1793936224212, quota))
+		if e.Kind != adapter.Limited {
+			t.Fatalf("%+v", e)
+		}
+	})
+	t.Run("free limit unchanged", func(t *testing.T) {
+		f := newFake()
+		f.usage = opencode.Usage{Go: idle}
+		e, _ := refuse(t, f, refusedStream(1793936224212, freeError))
+		if e.Kind != adapter.Limited {
+			t.Fatalf("%+v", e)
+		}
+	})
 }

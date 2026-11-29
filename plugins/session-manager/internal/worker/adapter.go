@@ -12,6 +12,7 @@ const (
 	setupRequired           failureClass = "setup_required"
 	conversationUnavailable failureClass = "conversation_unavailable"
 	modelUnavailable        failureClass = "model_unavailable"
+	modelRefused            failureClass = "model_refused"
 	appChanged              failureClass = "app_changed"
 )
 
@@ -27,6 +28,8 @@ func startFailureClass(class adapter.Class) (failureClass, bool) {
 		return setupRequired, true
 	case adapter.ConversationUnavailable:
 		return conversationUnavailable, true
+	case adapter.ModelRefused:
+		return modelRefused, true
 	default:
 		return "", false
 	}

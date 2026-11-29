@@ -1036,6 +1036,9 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	if (e.Kind == adapter.Idle || e.Kind == adapter.Limited || e.Kind == adapter.Error) && e.TraceNote != "" && a.options.TraceNote != nil {
 		a.options.TraceNote(e.RequestID, e.TraceNote)
 	}
+	if e.Kind == adapter.Error && len(e.RawFrames) > 0 && a.options.TraceLimited != nil {
+		a.options.TraceLimited(e.RequestID, e.RawFrames)
+	}
 	if e.Kind == adapter.Limits {
 		a.limits = limitWindows(e.Windows)
 		a.report(ctx)
@@ -1284,6 +1287,14 @@ func (a *Actor) handleAppLoss(ctx context.Context, w WorkerRecord, err error, fa
 		w.State = "recovering"
 		w.Reason = nil
 	} else {
+		if text == "" && class == modelRefused {
+			var refused *adapter.ModelRefusedError
+			message := ""
+			if errors.As(err, &refused) {
+				message = refused.Message
+			}
+			text = modelRefusedText(a.options.AppName, value(w.Model), message)
+		}
 		if text == "" {
 			detail := ""
 			var userAction *adapter.UserActionError

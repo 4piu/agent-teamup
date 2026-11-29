@@ -107,7 +107,16 @@ const (
 	QuotaExhausted
 	SetupRequired
 	ConversationUnavailable
+	// ModelRefused: the app refused the worker's model (for OpenCode, a model
+	// that is not paid for). The person changes the model.
+	ModelRefused
 )
+
+// ModelRefusedError is an app's refusal of the chosen model; Message is the
+// app's own text.
+type ModelRefusedError struct{ Message string }
+
+func (e *ModelRefusedError) Error() string { return e.Message }
 
 // MaxCandidatesBound is the most conversations an app lists in a capability
 // report, and the default of the max_candidates setting (SCALEHOST).

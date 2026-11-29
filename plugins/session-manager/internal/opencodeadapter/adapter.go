@@ -534,6 +534,10 @@ func (a *Adapter) Classify(err error) adapter.Class {
 	if errors.Is(err, errSignIn) {
 		return adapter.AuthRequired
 	}
+	var refused *adapter.ModelRefusedError
+	if errors.As(err, &refused) {
+		return adapter.ModelRefused
+	}
 	if errors.Is(err, opencode.ErrSessionNotFound) || errors.Is(err, errConversationUnavailable) {
 		return adapter.ConversationUnavailable
 	}
@@ -609,6 +613,11 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 	// worker stays busy meanwhile and takes no landing.
 	a.mu.Unlock()
 	event := adapter.Event{Kind: adapter.Limited, RequestID: request, RawFrames: frames}
+	// A 402 is a refused model, not a usage limit (AT-346 OQ-1): no read needed.
+	if e.ErrorType == "provider.quota" && e.ErrorStatus == 402 {
+		a.refuseModel(publish, request, frames, e.ErrorMessage)
+		return
+	}
 	if e.ErrorType == "provider.rate-limit" {
 		if e.RetryAfterMs > 0 {
 			event.ResetAt = e.At.Add(time.Duration(e.RetryAfterMs) * time.Millisecond)
@@ -620,15 +629,34 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 		if err != nil {
 			event.TraceNote = "the account usage read failed: " + err.Error()
 		}
+		limited := false
 		for _, meter := range usage.Go {
-			if meter.Limited && meter.ResetsAt.After(event.ResetAt) {
-				event.ResetAt = meter.ResetsAt
+			if meter.Limited {
+				limited = true
+				if meter.ResetsAt.After(event.ResetAt) {
+					event.ResetAt = meter.ResetsAt
+				}
 			}
+		}
+		// A successful read with no limited meter means the account isn't at
+		// a limit, so the quota refusal is about the model (OQ-1).
+		if err == nil && !limited && e.ErrorType == "provider.quota" {
+			a.refuseModel(publish, request, frames, e.ErrorMessage)
+			return
 		}
 	}
 	a.mu.Lock()
 	a.busy = false
 	publish(event)
+	a.mu.Unlock()
+}
+
+// refuseModel ends the turn as the app's refusal of the model (OQ-2): an Error
+// whose Classify is ModelRefused, with the raw frames for the host log.
+func (a *Adapter) refuseModel(publish func(adapter.Event), request string, frames []json.RawMessage, message string) {
+	a.mu.Lock()
+	a.busy = false
+	publish(adapter.Event{Kind: adapter.Error, RequestID: request, RawFrames: frames, Err: &adapter.ModelRefusedError{Message: message}})
 	a.mu.Unlock()
 }
 

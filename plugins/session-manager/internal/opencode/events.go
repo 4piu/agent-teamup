@@ -37,7 +37,10 @@ type ExecutionEvent struct {
 	// Error is the failure's message, Reason an interrupt's reason.
 	Error     string
 	ErrorType string
-	Reason    string
+	// ErrorStatus is a failure's HTTP status, zero when absent; ErrorMessage its message alone.
+	ErrorStatus  int
+	ErrorMessage string
+	Reason       string
 	// RetryAfterMs is a failure's retry-after, zero when absent.
 	RetryAfterMs int64
 	At           time.Time
@@ -184,9 +187,11 @@ func parseExecutionEvent(raw []byte) (ExecutionEvent, bool) {
 			Type         string `json:"type"`
 			Message      string `json:"message"`
 			RetryAfterMs int64  `json:"retryAfterMs"`
+			Status       int    `json:"status"`
 		}
 		if json.Unmarshal(envelope.Data.Error, &failure) == nil {
 			event.ErrorType, event.RetryAfterMs = failure.Type, failure.RetryAfterMs
+			event.ErrorStatus, event.ErrorMessage = failure.Status, failure.Message
 			event.Error = strings.TrimSpace(failure.Type + ": " + failure.Message)
 		}
 	case "session.execution.interrupted":

@@ -38,7 +38,7 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 			return "", fmt.Errorf("sub-state on needs_you worker")
 		}
 		switch reason {
-		case "conversation_unavailable", "auth_required", "quota_exhausted", "setup_required", "model_unavailable", "app_changed":
+		case "conversation_unavailable", "auth_required", "quota_exhausted", "setup_required", "model_unavailable", "model_refused", "app_changed":
 		default:
 			return "", fmt.Errorf("unclassified needs_you reason %q", reason)
 		}

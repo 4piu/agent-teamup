@@ -2,6 +2,7 @@ package worker
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -48,4 +49,21 @@ func needsYouText(class failureClass, app, detail string) (string, error) {
 	default:
 		return "", fmt.Errorf("unclassified needs_you reason %q", class)
 	}
+}
+
+// modelRefusedText is the needs-you reason for a model the app refused: the
+// app's own message, trimmed, at most 500 characters, ended with a full stop
+// when it has no end mark.
+func modelRefusedText(app, model, message string) string {
+	message = strings.TrimSpace(message)
+	if r := []rune(message); len(r) > 500 {
+		message = string(r[:499]) + "…"
+	}
+	if message != "" && !strings.ContainsAny(message[len(message)-1:], ".!?") {
+		message += "."
+	}
+	if message == "" {
+		message = "No reason was given."
+	}
+	return fmt.Sprintf("%s refused the model %s: %s Change the model, then press Start.", app, model, message)
 }

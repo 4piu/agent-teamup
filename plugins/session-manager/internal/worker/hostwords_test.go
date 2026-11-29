@@ -306,3 +306,30 @@ func TestHostWordsRoomAnswersThroughTheRealClient(t *testing.T) {
 		})
 	}
 }
+
+// AT-346 U-3: a refused model is a needs-you reason with the app's own message.
+func TestHostWordsModelRefusedReason(t *testing.T) {
+	long := strings.Repeat("é", 600)
+	for _, row := range []struct{ name, message, want string }{
+		{"as given", "Insufficient balance.", "OpenCode refused the model opencode/glm-5.3: Insufficient balance. Change the model, then press Start."},
+		{"trimmed, full stop added", "  Not paid for  ", "OpenCode refused the model opencode/glm-5.3: Not paid for. Change the model, then press Start."},
+		{"question and bang end", "Really?", "OpenCode refused the model opencode/glm-5.3: Really? Change the model, then press Start."},
+		{"cut at 500", long, "OpenCode refused the model opencode/glm-5.3: " + strings.Repeat("é", 499) + "…. Change the model, then press Start."},
+	} {
+		if got := modelRefusedText("OpenCode", "opencode/glm-5.3", row.message); got != row.want {
+			t.Fatalf("%s: %q", row.name, got)
+		}
+	}
+}
+
+func TestHostWordsRefusedModelErrorIsNeedsYou(t *testing.T) {
+	a, app, _, _ := wordsActor(t, runningWorker())
+	app.class = adapter.ModelRefused
+	model := "opencode/glm-5.3"
+	a.worker.Model = &model
+	v := mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Error, Err: &adapter.ModelRefusedError{Message: "Insufficient balance."}}))
+	want := "Claude Code refused the model opencode/glm-5.3: Insufficient balance. Change the model, then press Start."
+	if v.Worker.State != "needs_you" || value(v.Worker.Reason) != want {
+		t.Fatalf("%s %q", v.Worker.State, value(v.Worker.Reason))
+	}
+}
