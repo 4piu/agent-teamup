@@ -11,11 +11,14 @@ button:not(.ui-button) { font: inherit; }
 :where(:root:not([data-input="keyboard"])) :focus-visible { outline: 0; }
 :where(:root:not([data-input="keyboard"])) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select):focus { border-color: var(--ring); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
-.app-shell { --channels-track: min(var(--channels-w, 16rem), 24vw); --roster-track: min(var(--roster-w, 23.75rem), 30vw); position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-track)) minmax(20rem, 1fr) minmax(12.5rem, var(--roster-track)); height: 100dvh; min-height: 0; }
+.app-shell { --channels-track: var(--channels-w, 16rem); --roster-track: var(--roster-w, 23.75rem); position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-track)) minmax(20rem, 1fr) minmax(12.5rem, var(--roster-track)); height: 100dvh; min-height: 0; }
+@media (max-width: 75rem) {
+  .app-shell { --channels-track: min(var(--channels-w, 16rem), 24vw); --roster-track: min(var(--roster-w, 23.75rem), 30vw); }
+}
 .shell-landmark { display: contents; }
 .panel-resizer { position: absolute; top: 5rem; bottom: 0; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; z-index: calc(var(--z-base) + 2); }
-nav.shell-landmark .panel-resizer { left: calc(var(--channels-track) - .75rem); }
-aside.shell-landmark .panel-resizer { right: calc(var(--roster-track) - .75rem); }
+nav.shell-landmark .panel-resizer { grid-column: 1 / 2; right: -.75rem; }
+aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 .panel-resizer::after { content: ""; position: absolute; inset: 0 auto 0 50%; width: 1px; background: var(--border); }
 .panel-resizer:hover::after, .panel-resizer:focus-visible::after { width: 3px; margin-left: -1px; background: var(--primary); }
 .skip-links { position: absolute; }
