@@ -103,3 +103,5 @@ Targeted strict TypeScript check passes for the new cases, phone-controls, at356
 Current reviewed product candidate: `44f6148c97e5a4a357836b59e041f685ac6c22e0` (Rita approved the four-commit range). Latest requested additions are explicit 641/640 breakpoint coverage and More focus after Settings closes. Browser verdicts remain pending Wanda’s lane release.
 
 Preparation validation: targeted strict TypeScript check passes for the new spec/helper, AT-356, preference controls, search, notification permission, feedback and bounds extras (with the existing browser environment declarations). All 59 changed TypeScript files pass compiler syntax diagnostics; git diff --check passes. A broader strict check hits existing missing Node/fixture declarations and historical typing errors, so no whole-browser-tree typecheck pass is claimed. Temporary check config is removed before commit.
+
+Boundary discriminator explicitly requires Notifications, Message sound and Settings visible with no More at 641; Search, Members and More visible with direct bell/sound/Settings hidden at 640. This guards the surviving usePhone 700px mutation.

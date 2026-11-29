@@ -173,12 +173,17 @@ test.describe("AT-361 breakpoint", () => {
         await expect(button(page,"Search")).toBeVisible();
         await expect(field(page)).not.toBeVisible();
         await expect(button(page,"Settings")).not.toBeVisible();
+        await expect(button(page,"Notifications")).not.toBeVisible();
+        await expect(button(page,"Message sound")).not.toBeVisible();
+        await expect(button(page,"Members")).toBeVisible();
         await height(page.locator("header.topbar"),48);
         await expect(page.locator(".composer-box")).toHaveCSS("display","grid");
       } else {
         await expect(button(page,"More")).not.toBeVisible();
         await expect(field(page)).toBeVisible();
         await expect(button(page,"Settings")).toBeVisible();
+        await expect(button(page,"Notifications")).toBeVisible();
+        await expect(button(page,"Message sound")).toBeVisible();
         await expect(page.locator(".composer-box")).toHaveCSS("display","contents");
       }
     }
