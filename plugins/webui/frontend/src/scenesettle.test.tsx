@@ -14,6 +14,8 @@ let positions: WeakMap<HTMLElement, number>, placements: string[], seen: Array<{
 // A small loaded window keeps the render cheap: the page renders every loaded message, and 100 of them took most of the test's time.
 const windowSize = 30, windowStart = 300 - windowSize + 1, firstUnreadSequence = windowStart + 19;
 const firstUnread = `msg_chn_a_${firstUnreadSequence}`;
+// The mocked content is the window's own height (the first message starts at 100, each takes 60); a kept place lies inside it, below the first unread.
+const keptPlace = 1300;
 class ShortPageRoom extends PathsRoom {
   override async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     return super.fetchJSON<T>(path.startsWith("/api/v1/messages?") ? path.replace(/limit=\d+/, `limit=${windowSize}`) : path, init);
@@ -34,7 +36,7 @@ beforeEach(() => {
   frames = new Map(); nextFrame = 0; positions = new WeakMap(); placements = []; seen = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(6000);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(100 + windowSize * 60);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function(this: HTMLElement) {
     return this.id === "message-scroller" && document.querySelector(".unread-bar") ? 460 : 500;
   });
@@ -115,13 +117,13 @@ it("U-1 a person's scroll before the summary keeps their place and offers the un
   const release = await start();
   await act(async () => {
     scroller().dispatchEvent(new WheelEvent("wheel", {deltaY: -100}));
-    scroller().scrollTop = 4000;
+    scroller().scrollTop = keptPlace;
     scroller().dispatchEvent(new Event("scroll", {bubbles: true}));
   });
   await frame(); expect(seen).toEqual([]);
   await release(); await frame(); await frame();
   expect(placements).toEqual([]);
-  expect(scroller().scrollTop).toBe(4000);
+  expect(scroller().scrollTop).toBe(keptPlace);
   expect(controller.current().unreadEntry).toMatchObject({id: firstUnread, reached: false});
   expect(document.querySelector(".unread-bar")).not.toBeNull();
   expect(seen.flatMap(write => write.ids)).toContain(firstUnread);
