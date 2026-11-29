@@ -112,6 +112,17 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
 
 test("AT-351 B-3: a bottom-edge card grows away from its avatar and scrolls inside", async ({page, request}, info) => {
   await page.setViewportSize({width: 1440, height: 900});
+  // Start with a short report that fits above the avatar. The full demo report
+  // is already taller than that space and legitimately opens to the left,
+  // which never exercises the specified above/below growth transition.
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  for (const list of [snapshot.members, snapshot.live.members]) {
+    const member = list.find((item: {id: string}) => item.id === "mem_worker1");
+    member.runtime = null;
+    member.worker.context = null;
+    member.activity.observed_at = null;
+  }
+  expect((await request.post(`${mock}/test/snapshot`, {data: snapshot})).ok()).toBe(true);
   await load(page);
   const row = personRow(page, worker);
   const trigger = row.locator(".member-avatar-button");

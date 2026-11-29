@@ -2,6 +2,7 @@
 
 ## Changelog
 
+- 2026-11-29: first fail-before proved all eight B-1 failures and B-2 passed; B-3 starts from a short report so it opens above the bottom-edge avatar before content grows.
 - 2026-11-29: tester-owned B-1 to B-3 cases and deterministic activity/growth fixture prepared on main d5922e6e.
 
 Spec: `dev-notes/implementation/2026-11-29-at351-member-card-hover-claude.md`.
@@ -18,6 +19,6 @@ The fixture changes mock data only; no native worker, model, live room or DOM st
 
 Preparation checks (passed): `node --check browser-tests/member-hover-fixture.mjs`, `node --check browser-tests/mock-server.mjs`, and `node node_modules/typescript/bin/tsc --project tsconfig.at351.json --noEmit` from `plugins/webui`.
 
-Fail-before command after Dave's explicit **window over**: from `plugins/webui`, use the pinned browser runner with its worktree-owned output directory: `TEAMUP_BROWSER_SHARDS=1 npm run test:browser -- member-card-hover.spec.ts --project=desktop --retries=0`. Record exact tester head, base, full command, resource preflight, first assertions and traces under `teamup-work/logs/at351/`. No browser or container has run in the preparation stage; failing-on-main evidence is pending that release.
+Fail-before command: from `plugins/webui`, use the pinned browser runner with its worktree-owned output directory: `TEAMUP_BROWSER_SHARDS=1 npm run test:browser -- member-card-hover.spec.ts --project=desktop --retries=0`. The first authorized run at tester head `6acaf5c7` on main base `d5922e6e` produced eight B-1 assertion failures, one B-2 pass (closed in 201.9 ms, no reopening), and one B-3 setup failure (the full initial report opened left). Its complete evidence is under `teamup-work/logs/at351/fail-before-6acaf5c7/`. The B-3 fixture correction clears optional initial runtime/context/observed fields so the initial card fits above the avatar; it preserves all growth, placement and scrolling assertions. Only B-3 is rerun for this correction. Dave released the run on 2026-11-29; use one spec at a time and load below 4.
 
-Cleanup: keep test-at351 and its worktree for fail-before, composition and acceptance until landing; no browser, container, server or native session started during preparation. The dependency link used for typechecking is removed before handoff.
+Cleanup: keep test-at351 and its worktree for composition and acceptance until landing; preserve first-failure evidence until installation live smoke. Stop fixture timers and remove browser/container/server processes and the temporary dependency link before handoff. No native or model session is used.
