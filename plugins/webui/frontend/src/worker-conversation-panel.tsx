@@ -9,6 +9,7 @@ import {WorkerCardCommands} from "./member-runtime";
 import {conversationTurns, type ConversationPart} from "./worker-conversation-turns";
 import {WorkerConversation} from "./worker-conversation";
 import {Alert, Button, Dialog, Tab, Tabs, Time} from "./ui";
+import {Icon} from "./icons";
 
 export function conversationStatus(member: Member, offline: boolean): string {
   const name = member.display_name;
@@ -256,10 +257,7 @@ function ToolDetail({label, text}: {label: "Input" | "Output"; text: string}) {
       <pre tabIndex={0} role="group" aria-label={label} data-empty={!text || undefined}>{text || `No ${lowerLabel}`}</pre>
       {text !== "" && <>
         <Button className="worker-tool-copy" variant="ghost" size="icon-sm" aria-label={`Copy ${lowerLabel}`} data-tooltip="Copy" onClick={copy}>
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="9" y="9" width="11" height="11" rx="2"/>
-            <path d="M5 15V6a2 2 0 012-2h8"/>
-          </svg>
+          <Icon name="copy"/>
         </Button>
         <span className="worker-tool-copy-status" role="status">{copyStatus}</span>
       </>}

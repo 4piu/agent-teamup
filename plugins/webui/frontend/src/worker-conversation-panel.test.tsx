@@ -70,12 +70,12 @@ it("AT-343 U-1 names and groups tool details and omits Copy for empty output", a
       const box = rail.querySelector<HTMLPreElement>(`[role="group"][aria-label="${name}"]`)!;
       expect(box.tabIndex).toBe(0);
       expect(box.parentElement?.previousElementSibling?.textContent).toBe(name);
-      const copy = rail.querySelector(`button[aria-label="Copy ${name.toLowerCase()}"]`);
+      const copy = box.parentElement!.querySelector("button");
       if (id === "empty" && name === "Output") {
         expect(box.textContent).toBe("No output");
         expect(copy).toBeNull();
       } else {
-        expect(copy).toBeInstanceOf(HTMLButtonElement);
+        expect(copy?.getAttribute("aria-label")).toBe(`Copy ${name.toLowerCase()}`);
       }
     }
   }
