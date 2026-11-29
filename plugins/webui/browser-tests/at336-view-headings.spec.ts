@@ -138,7 +138,7 @@ for (const width of [1440, 900, 390]) test.describe(`AT-336 B-1 at ${width}px`, 
       await checkState(page, info, `${width}-${theme}-Mentions`, page.locator(".mentions-view .search-result").first(), []);
 
       await openView(page, "Questions");
-      const show = page.getByRole("group", {name: "Show", exact: true});
+      const show = page.getByRole("group", {name: phone ? "Questions" : "Show", exact: true});
       const needsAnswer = show.getByRole("button").filter({hasText: "Needs your answer"});
       const answered = show.getByRole("button", {name: "Answered", exact: true});
       await expect(needsAnswer.locator(".question-count-badge")).toHaveText("1");

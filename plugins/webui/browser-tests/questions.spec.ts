@@ -38,6 +38,14 @@ async function openQuestions(page: Page) {
   await page.getByRole("button", {name: /^Questions/}).click();
   await expect(page.locator("#messages-heading")).toHaveText("Questions");
 }
+async function questionsEntry(page: Page, keyboard = false) {
+  if (page.viewportSize()!.width < 600) {
+    const channels = page.getByRole("button", {name: "Channels", exact: true});
+    if (keyboard) { await channels.focus(); await channels.press("Enter"); }
+    else await channels.click();
+  }
+  return page.getByRole("button", {name: /^Questions/}).filter({visible: true}).first();
+}
 const inline = (page: Page) => page.getByRole("region", {name: "Questions for you"});
 
 test.beforeEach(async ({request}) => {
@@ -45,6 +53,53 @@ test.beforeEach(async ({request}) => {
   await script(request, []);
 });
 test.afterAll(async ({request}) => { await script(request, []); await request.post(`${mock}/test/reset`); });
+
+test("AT-370 opening Questions puts visible focus on the phone switch and names it", async ({page, request}, info) => {
+  await seed(request, [asked("msg_at370")]);
+  await load(page);
+  const phone = info.project.name === "phone";
+
+  const entry = await questionsEntry(page);
+  await entry.click();
+  await expect(page.locator("#messages-heading")).toHaveText("Questions");
+  const group = page.getByRole("group", {name: phone ? "Questions" : "Show", exact: true});
+  await expect(group).toBeVisible();
+  if (!phone) {
+    await expect(page.locator("#messages-heading")).toBeFocused();
+    return;
+  }
+
+  const selected = group.getByRole("button", {pressed: true});
+  await expect(selected).toContainText("Needs your answer");
+  await expect(selected).toBeVisible();
+  await expect(selected).toBeFocused();
+  const box = await selected.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(844);
+
+  // The defect affected a hardware-keyboard user. Re-open from a fresh view
+  // with Enter so the focused half must also carry the visible keyboard ring.
+  await page.reload();
+  await expectPageConnected(page);
+  const keyboardEntry = await questionsEntry(page, true);
+  await keyboardEntry.focus();
+  await keyboardEntry.press("Enter");
+  const keyboardGroup = page.getByRole("group", {name: "Questions", exact: true});
+  const keyboardSelected = keyboardGroup.getByRole("button", {pressed: true});
+  await expect(keyboardSelected).toBeFocused();
+  const focus = await keyboardSelected.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return {input: document.documentElement.dataset.input, focusVisible: node.matches(":focus-visible"),
+      outlineStyle: style.outlineStyle, outlineWidth: parseFloat(style.outlineWidth)};
+  });
+  expect(focus.input).toBe("keyboard");
+  expect(focus.focusVisible).toBe(true);
+  expect(focus.outlineStyle).not.toBe("none");
+  expect(focus.outlineWidth).toBeGreaterThan(0);
+});
 
 test("the answerer's inline form starts empty, and neither selecting, typing nor Enter submits", async ({page, request}) => {
   await seed(request, [asked("msg_q1")]);
