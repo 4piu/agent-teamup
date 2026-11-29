@@ -51,7 +51,7 @@ env.update(GOWORK='off', GOTOOLCHAIN='local', GOPROXY='off', GOSUMDB='off', GOMA
 if a.case == 'native':
     env['AT345_NATIVE_AUTHORIZED'] = 'four-tasks'
 if a.case == 'A-6':
-    env['AT345_NATIVE_AUTHORIZED'] = 'zero-tasks'
+    env['AT345_NATIVE_AUTHORIZED'] = 'one-a6-task'
 manifest = dict(head=head, product_base=base, retries=0, case=a.case, started=time.time(), preflight=initial, commands=[], resources=[], verdict='not-run')
 status = 2
 try:

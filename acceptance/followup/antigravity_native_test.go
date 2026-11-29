@@ -371,10 +371,10 @@ func at345Processes(parts ...string) []string {
 	return out
 }
 
-// A-6 creates its own native conversation without a model prompt, then adopts it.
+// A-6 creates one prompted native conversation, then adopts it (Alice 2026-11-29).
 func TestAT345NativeAddExisting(t *testing.T) {
-	if os.Getenv("AT345_NATIVE_AUTHORIZED") != "zero-tasks" {
-		t.Fatal("explicit zero-task native grant required")
+	if os.Getenv("AT345_NATIVE_AUTHORIZED") != "one-a6-task" {
+		t.Fatal("explicit one-task A6 native grant required")
 	}
 	f := newFixture(t)
 	var env []string
@@ -389,8 +389,8 @@ func TestAT345NativeAddExisting(t *testing.T) {
 		}
 	}
 	f.env = env
-	// ACP transport is bounded; session/new is the only persistent native change.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// One authorized one-word prompt makes the native conversation discoverable.
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	p := exec.CommandContext(ctx, "/home/foo/.local/bin/agy", "acp")
 	p.Dir = f.project
@@ -415,6 +415,7 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	}()
 	scan := bufio.NewScanner(out)
 	scan.Buffer(make([]byte, 4096), 2<<20)
+	var answer strings.Builder
 	call := func(n int, method string, params any) map[string]any {
 		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": n, "method": method, "params": params})
 		if _, e = in.Write(append(b, '\n')); e != nil {
@@ -424,6 +425,16 @@ func TestAT345NativeAddExisting(t *testing.T) {
 			var m map[string]any
 			if json.Unmarshal(scan.Bytes(), &m) != nil {
 				t.Fatal("invalid native ACP response")
+			}
+			if m["method"] == "session/update" {
+				params, _ := m["params"].(map[string]any)
+				update, _ := params["update"].(map[string]any)
+				if update["sessionUpdate"] == "agent_message_chunk" {
+					content, _ := update["content"].(map[string]any)
+					if text, ok := content["text"].(string); ok {
+						answer.WriteString(text)
+					}
+				}
 			}
 			if m["id"] == float64(n) {
 				if err := m["error"]; err != nil {
@@ -458,6 +469,14 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	if model == "" {
 		t.Fatal("native current model missing")
 	}
+	model = "gemini-3.8-flash-low"
+	call(3, "session/set_model", map[string]any{"sessionId": id, "modelId": model})
+	call(4, "session/prompt", map[string]any{"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": "Reply with exactly the one word READY. Do not use any tools."}}})
+	proof, _ := json.Marshal(map[string]any{"session": id, "model": model, "deliberate_tasks": 1, "answer": answer.String(), "folder": f.project})
+	_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-native-setup.json"), proof, 0600)
+	if strings.TrimSpace(answer.String()) != "READY" {
+		t.Fatalf("native one-word setup answer %q", answer.String())
+	}
 	_ = in.Close()
 	_ = p.Wait()
 	p.Process = nil
@@ -485,7 +504,7 @@ func TestAT345NativeAddExisting(t *testing.T) {
 			}
 		}
 		return false
-	}, "own zero-prompt native session offered in Add existing candidates")
+	}, "own prompted native session offered in Add existing candidates")
 	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "add_existing", "idempotency_key": "at345-a6-adopt", "args": map[string]any{"host": h.hostID, "template": "antigravity", "adapter": "antigravity-acp", "conversation": id, "display_name": "AT345 own adopted conversation", "description": "A6", "autocompact": "auto"}})
 	if r.Status != 201 {
 		t.Fatalf("adopt: %d %s", r.Status, r.Body)

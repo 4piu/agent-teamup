@@ -81,9 +81,11 @@ Alice's e20c827 ruling confirms A-4's `medium` target. Switch back to low
 through Change model while idle before A-5, without sending an extra mail
 for the switch. Do not silently substitute another model if one is unavailable.
 
-Budget four deliberate mail tasks: A-2's reply, A-3's cancellable task,
-A-4's reply and A-5's post-restart reply. Create and A-6's native session
-creation use model-free ACP operations (new, set_model, close); listing,
+Budget: four deliberate mail tasks in the shared lifecycle: A-2's reply, A-3's cancellable task,
+A-4's reply and A-5's post-restart reply. Dave authorized one repeated A-2 after
+the limits-field method correction, and one A-6 setup prompt (six total).
+Alice ruled a person's discoverable conversation has a prompt: A-6 uses one
+READY reply at gemini-3.8-flash-low, then adopts that exact ID. Create, listing,
 loading, usage and deleting do not need model inference. Record unavoidable
 host onboarding prompts separately from those four tasks. Do not run an
 extra print-mode prompt, exploratory model turn or model benchmark. Record
