@@ -73,6 +73,8 @@ for(const input of ["pointer","Enter"] as const) {
       await list.getByRole("searchbox",{name:"Search files",exact:true}).fill(data.name);
       await expect(rows(list)).toHaveCount(1);
       const row=rows(list).first(),primary=row.locator(".ui-list-primary");
+      // A debounced search may keep one old row while the query changes.
+      await expect(primary).toHaveAccessibleName(data.name);
       const activate=async()=>{if(input==="pointer")await primary.click();else await primary.press("Enter");};
       const before=downloads.length;
       if(format.kind==="image") {
@@ -162,12 +164,14 @@ for(const scope of ["Room","Channel"] as const) for(const theme of ["light","dar
 test("AT366 empty states: no files and no-match search hide the whole pager",async({page,browser})=>{
   await room.pair(page);const populated=await listFor(page);
   await populated.getByRole("searchbox",{name:"Search files",exact:true}).fill("AT366-no-matching-file");
+  await expect(populated.getByText('No files match "AT366-no-matching-file".',{exact:true})).toBeVisible();
   await expect(rows(populated)).toHaveCount(0);
   await expect(populated.getByRole("navigation",{name:"Attachment pages",exact:true})).toHaveCount(0);
   const empty=new PolishRoom();await empty.start();
   const context=await browser.newContext({viewport:page.viewportSize()!});
   try {
     const other=await context.newPage();await empty.pair(other);const list=await listFor(other);
+    await expect(list.getByText("No attachments.",{exact:true})).toBeVisible();
     await expect(rows(list)).toHaveCount(0);
     await expect(list.getByRole("navigation",{name:"Attachment pages",exact:true})).toHaveCount(0);
   } finally {await context.close();await empty.stop();}
