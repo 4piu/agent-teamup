@@ -56,20 +56,29 @@ async function space3(page: Page) {
   });
 }
 
-async function expectControlInsideHeading(heading: Locator, control: Locator, label: string) {
+async function expectControlInsideHeading(heading: Locator, control: Locator, label: string, phone: boolean) {
   await expect(control, `${label} is visible`).toBeVisible();
-  const geometry = await control.evaluate((node) => {
+  const geometry = await control.evaluate((node, phone) => {
     const heading = document.querySelector<HTMLElement>(".conversation-heading")!;
-    const outer = heading.getBoundingClientRect(), box = node.getBoundingClientRect();
+    const painted = phone ? node.closest<HTMLElement>(".segmented") ?? node : node;
+    const outer = heading.getBoundingClientRect(), controlBox = node.getBoundingClientRect(), box = painted.getBoundingClientRect();
     const border = parseFloat(getComputedStyle(heading).borderBottomWidth) || 0;
-    return {inside: heading.contains(node), top: box.top - outer.top,
+    return {inside: heading.contains(node), controlFullyInside: controlBox.left >= outer.left && controlBox.top >= outer.top && controlBox.right <= outer.right && controlBox.bottom <= outer.bottom - border,
+      headingHeight: outer.height, paintedHeight: box.height, top: box.top - outer.top,
       divider: outer.bottom - border - box.bottom, right: outer.right - box.right,
       fullyInside: box.left >= outer.left && box.top >= outer.top && box.right <= outer.right && box.bottom <= outer.bottom - border};
-  });
+  }, phone);
   expect.soft(geometry.inside, `${label} belongs to the heading row`).toBe(true);
+  expect.soft(geometry.controlFullyInside, `${label} control box lies inside the heading row`).toBe(true);
   expect.soft(geometry.fullyInside, `${label} box lies inside the heading row`).toBe(true);
-  expect.soft(geometry.top, `${label} has at least 8px above it`).toBeGreaterThanOrEqual(8);
-  expect.soft(geometry.divider, `${label} has at least 8px above the divider`).toBeGreaterThanOrEqual(8);
+  if (phone) {
+    expect.soft(geometry.headingHeight, `${label} is in the 44px phone banner`).toBeCloseTo(44, 0);
+    expect.soft(geometry.paintedHeight, `${label} has the 32px painted phone height`).toBeCloseTo(32, 0);
+    expect.soft(Math.abs(geometry.top - geometry.divider), `${label} is vertically centred above the divider`).toBeLessThanOrEqual(1);
+  } else {
+    expect.soft(geometry.top, `${label} has at least 8px above it`).toBeGreaterThanOrEqual(8);
+    expect.soft(geometry.divider, `${label} has at least 8px above the divider`).toBeGreaterThanOrEqual(8);
+  }
   expect.soft(geometry.right, `${label} has at least 8px to the heading's right edge`).toBeGreaterThanOrEqual(8);
 }
 
@@ -102,10 +111,10 @@ async function expectForYouTitleLine(control: Locator, label: string) {
 }
 
 async function checkState(page: Page, info: import("@playwright/test").TestInfo, name: string,
-  content: Locator, controls: Array<[string, Locator]>) {
+  content: Locator, controls: Array<[string, Locator]>, phone = false) {
   const heading = page.locator(".conversation-heading");
   await expect(heading).toBeVisible();
-  for (const [label, control] of controls) await expectControlInsideHeading(heading, control, label);
+  for (const [label, control] of controls) await expectControlInsideHeading(heading, control, label, phone);
   await expectContentGap(page, content, name);
   const findings = await boundsFindings(page, name);
   if (findings.length) await info.attach(`layout-bounds-${name.replaceAll(" ", "-")}.json`,
@@ -131,7 +140,7 @@ for (const width of [1440, 900, 390]) test.describe(`AT-336 B-1 at ${width}px`, 
 
       await openView(page, "For you");
       const markAll = page.getByRole("button", {name: "Mark all as read", exact: true});
-      await checkState(page, info, `${width}-${theme}-For-you`, page.locator("[data-for-you-id]").first(), [["Mark all as read", markAll]]);
+      await checkState(page, info, `${width}-${theme}-For-you`, page.locator("[data-for-you-id]").first(), [["Mark all as read", markAll]], phone);
       if (width === 390) await expectForYouTitleLine(markAll, `390-${theme}-For-you`);
 
       await openView(page, "Mentions");
@@ -143,12 +152,12 @@ for (const width of [1440, 900, 390]) test.describe(`AT-336 B-1 at ${width}px`, 
       const answered = show.getByRole("button", {name: "Answered", exact: true});
       await expect(needsAnswer.locator(".question-count-badge")).toHaveText("1");
       await checkState(page, info, `${width}-${theme}-Questions-needs-answer`, page.locator(".question-row").first(),
-        [["Needs your answer", needsAnswer], ["Answered", answered]]);
+        [["Needs your answer", needsAnswer], ["Answered", answered]], phone);
 
       await answered.click();
       await expect(answered).toHaveAttribute("aria-pressed", "true");
       await checkState(page, info, `${width}-${theme}-Questions-answered`, page.locator(".question-row").first(),
-        [["Needs your answer", needsAnswer], ["Answered", answered]]);
+        [["Needs your answer", needsAnswer], ["Answered", answered]], phone);
     }
   });
 });
