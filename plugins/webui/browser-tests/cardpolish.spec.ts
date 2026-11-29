@@ -263,19 +263,19 @@ async function opening(page: Page, root: Locator, text: string, reduced: boolean
   if (reduced) expect(first.duration).toBeLessThanOrEqual(1); else expect(first.duration).toBeCloseTo(ms(first[token]), 0);
   await expect(root).toBeVisible();
 }
-async function closesInstantly(page: Page, root: Locator) {
+async function closesWithMotion(page: Page, root: Locator, reduced: boolean) {
   await page.keyboard.press("Escape");
-  // Closing may unmount synchronously. If retained, there can be no timed exit.
-  if (await root.count()) expect(await root.evaluate(el => el.getAnimations({subtree: true}).filter(a => a.playState === "running").length)).toBe(0);
+  // System follows emulated reduced motion. Normal now retains a visual exit copy; Off remains immediate.
+  if (reduced && await root.count()) expect(await root.evaluate(el => el.getAnimations({subtree: true}).filter(a => a.playState === "running").length)).toBe(0);
   await expect(root).toHaveCount(0);
 }
 for (const reduced of [false, true]) test(`CARDPOLISH B-5 motion and first-frame text reduced=${reduced}`, async ({page}) => {
   await page.emulateMedia({reducedMotion: reduced ? "reduce" : "no-preference"}); await load(page, "idle", true);
   await watchOpening(page, ".member-card, .member-sheet"); const card = await openMemberCard(page, personRow(page, workerName));
-  await opening(page, card, workerName, reduced); await closesInstantly(page, card);
+  await opening(page, card, workerName, reduced); await closesWithMotion(page, card, reduced);
   await watchOpening(page, '[role="menu"]'); await personRow(page, workerName).getByRole("button", {name: `Actions for ${workerName}`, exact: true}).click();
-  await opening(page, page.getByRole("menu"), "Edit details", reduced); await closesInstantly(page, page.getByRole("menu"));
-  await watchOpening(page, '.ui-popover:has(h3)'); await gauge(page).click(); await opening(page, usage(page), "Claude", reduced); await closesInstantly(page, usage(page));
+  await opening(page, page.getByRole("menu"), "Edit details", reduced); await closesWithMotion(page, page.getByRole("menu"), reduced);
+  await watchOpening(page, '.ui-popover:has(h3)'); await gauge(page).click(); await opening(page, usage(page), "Claude", reduced); await closesWithMotion(page, usage(page), reduced);
   await page.route(url => url.pathname.endsWith(`/workers/${workerID}/conversation`), route => route.fulfill({json: {conversation: "cp", older: null, newer: "cp:end", replaced: false, items: [
     {id: "p1", kind: "prompt", at: null, text: "Current request", text_bytes: 15},
     ...[1, 2].map(n => ({id: `t${n}`, kind: "tool", at: null, tool: {name: "Bash", summary: `step ${n}`, status: "done", input: "in", output: "out", input_bytes: 2, output_bytes: 3}})),
@@ -298,5 +298,5 @@ for (const reduced of [false, true]) test(`CARDPOLISH B-5 motion and first-frame
   else {expect(styles.some(s => /height|all/.test(s.property) && s.duration.split(",").some(d => Math.abs(ms(d) - ms(s.fast)) < 0.5 && ms(d) > 1))).toBe(true); expect(styles.some(s => /opacity|all/.test(s.property) && s.duration.split(",").some(d => Math.abs(ms(d) - ms(s.fast)) < 0.5 && ms(d) > 1))).toBe(true);}
   await page.waitForTimeout(300); expect(Math.abs((await group.boundingBox())!.y - before)).toBeLessThanOrEqual(1);
   await group.click(); await expect(group).toHaveAttribute("aria-expanded", "false");
-  await closesInstantly(page, panel);
+  await closesWithMotion(page, panel, reduced);
 });

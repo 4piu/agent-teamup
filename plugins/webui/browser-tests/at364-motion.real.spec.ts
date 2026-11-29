@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import {WorkerviewRoom,type WVWorker} from "./workerview-fixture";
 import {personRow,openMemberCard} from "./member-card-helpers";
-import {openSettings} from "./phone-controls";
+import {openSettings as openSettingsControl} from "./phone-controls";
 import {boundsFindings} from "./bounds";
 import {setChoiceByHit} from "./choice-hit";
 import {armMotion,takeMotion,checkMotion} from "./at364-motion-sampler";
@@ -14,10 +14,17 @@ let room:WorkerviewRoom,worker:WVWorker;
 test.beforeEach(async({page},info)=>{
   test.skip((info.project.name==="phone")!==info.title.endsWith("390"),"one matching viewport project per case");
   room=new WorkerviewRoom(`motion-${info.testId.replace(/\W/g,"").slice(-16)}`,plugin);
-  await room.setup(plugin);worker=await room.create("AT364 motion worker");room.seed(worker,1,8);
+  await room.setup(plugin);worker=await room.create("AT364 motion worker");room.seed(worker,1,60);
   await room.load(page);
 });
 test.afterEach(async()=>{await room?.cleanup();});
+async function closePhonePane(page:Page) {
+  if(page.viewportSize()!.width<=640 && await page.locator('.drawer-scrim[data-open="true"]').count()){
+    await page.getByRole("button",{name:"Close side panel",exact:true}).dispatchEvent("click");
+    await expect(page.locator(".drawer-scrim")).not.toBeVisible();
+  }
+}
+async function openSettings(page:Page) {await closePhonePane(page);await openSettingsControl(page);}
 async function choice(page:Page,value:"System"|"Normal"|"Fast"|"Off",leave=false) {
   await openSettings(page);const dialog=page.getByRole("dialog",{name:"Settings",exact:true});
   const group=dialog.getByRole("radiogroup",{name:"Animations",exact:true});
@@ -38,11 +45,24 @@ for(const width of [1440,390]) {
    {name:"conversation",selector:".worker-conversation-panel",open:()=>room.open(page,worker),close:()=>page.getByRole("dialog",{name:worker.name,exact:true}).getByRole("button",{name:"Close",exact:true}).click(),start:180,end:180},
    {name:width===390?"member sheet":"member popover",selector:".member-card,.member-sheet",open:async()=>{await room.showMembers(page);await openMemberCard(page,personRow(page,worker.name));},close:()=>page.keyboard.press("Escape"),start:width===390?180:120,end:120},
    {name:"menu",selector:'[role="menu"]',open:()=>actions(page),close:()=>page.keyboard.press("Escape"),start:120,end:120},
-   {name:"dialog",selector:'.ui-dialog:not(.worker-conversation-panel):not(.member-sheet)',open:()=>openSettings(page),close:()=>page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click(),start:180,end:120}
+   {name:"Settings panel",selector:".settings-panel",open:()=>openSettings(page),close:()=>page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click(),start:180,end:180},
+   {name:"channel-details panel",selector:".details-panel:not(.settings-panel)",open:async()=>{await closePhonePane(page);await page.getByRole("button",{name:/^(Edit channel|Channel details)$/}).click();},close:()=>page.locator(".details-panel:not(.settings-panel)").getByRole("button",{name:"Close",exact:true}).click(),start:180,end:180},
+   {name:"dialog",selector:'.ui-dialog:not(.details-panel):not(.worker-conversation-panel):not(.member-sheet)',open:async()=>{await actions(page);await page.getByRole("menuitem",{name:"Edit details",exact:true}).click();},close:()=>page.keyboard.press("Escape"),start:180,end:120}
   ];
   for(const s of surfaces){
    await armMotion(page,s.selector);await s.open();const opened=await takeMotion(page,info,`${s.name}-open`);checkMotion(opened,s.start,false);
+   if(s.name==="conversation") {
+    const list=page.locator(".worker-conversation-scroller");
+    await list.evaluate(el=>{el.scrollTop=Math.min(120,el.scrollHeight-el.clientHeight);el.dispatchEvent(new Event("scroll",{bubbles:true}));});
+    await expect.poll(()=>list.evaluate(el=>el.scrollTop),{message:"scrolled conversation precondition"}).toBeGreaterThan(0);
+   }
    await armMotion(page,s.selector);await s.close();const closed=await takeMotion(page,info,`${s.name}-close`);checkMotion(closed,s.end,true);
+   if(s.name==="conversation") {
+    const offsets=closed.frames.flatMap(f=>f.parts.flatMap((p:any)=>p.scrolls)).filter((v:any)=>v!==null);
+    expect(offsets.length,"closing copy records reading position").toBeGreaterThan(1);
+    expect(Math.min(...offsets),"reading position preserved during slide out").toBeGreaterThan(0);
+    expect(Math.max(...offsets)-Math.min(...offsets),"no scroll jump in closing copy").toBeLessThanOrEqual(.5);
+   }
   }
   expect(await boundsFindings(page,`AT364 B-1 ${width}`)).toEqual([]);
  });

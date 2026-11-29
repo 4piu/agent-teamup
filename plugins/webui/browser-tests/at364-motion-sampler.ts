@@ -23,6 +23,7 @@ export async function armMotion(page:Page, selector:string) {
           x:r.x-m.e-(o[0]||0)*(1-m.a),y:r.y-m.f-(o[1]||0)*(1-m.d),width:el.offsetWidth,height:el.offsetHeight,
           side:el.getAttribute("data-side")??el.parentElement?.getAttribute("data-side"),
           align:el.getAttribute("data-align")??el.parentElement?.getAttribute("data-align"),transform:css.transform,
+          scrolls:[...el.querySelectorAll<HTMLElement>(".worker-conversation-scroller")].map(e=>e.scrollTop),
           active:el.getAnimations().some(a=>a.playState==="running"||a.pending)};
       }),neighbours:[".messages-region",".composer"].map(s=>{
         const r=document.querySelector(s)?.getBoundingClientRect();return r?{x:r.x,y:r.y,width:r.width,height:r.height}:null;
