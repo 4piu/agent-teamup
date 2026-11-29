@@ -185,3 +185,35 @@ func TestAMailDeliveredDuringARunningTurnWaitsForItsOwnTurn(t *testing.T) {
 }
 
 var _ = opencode.EventFrame
+
+// The old delivered test pinned three rules OQ-5 keeps: a delivered event for
+// an unknown inbox ID or another session is ignored, and a repeat counts once.
+func TestDeliveredEventsForOtherMessagesAndRepeatsAreIgnored(t *testing.T) {
+	f, a, es := landed(t)
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_other"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: "other", InboxID: "msg_fake"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventStarted, SessionID: sid}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_fake"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_fake"}
+	f.events <- opencode.ExecutionEvent{Kind: opencode.EventSucceeded, SessionID: sid}
+	seen, _ := next(t, es, adapter.Idle)
+	taken := 0
+	for _, e := range seen {
+		if e.Kind == adapter.Taken {
+			taken++
+			if e.RequestID != "request-1" {
+				t.Fatalf("%+v", e)
+			}
+		}
+	}
+	if taken != 1 {
+		t.Fatalf("Taken %d times: %v", taken, kindsOf(seen))
+	}
+	// The repeat didn't leave the request pending for the next turn.
+	a.mu.Lock()
+	left := len(a.pendingAsks) + len(a.aheadAsks) + len(a.landings)
+	a.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d leftovers", left)
+	}
+}
