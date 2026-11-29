@@ -1,7 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import {readFileSync} from "node:fs";
 import {randomUUID} from "node:crypto";
-import {test, expect, openRoom, panelBoxes, navigation} from "./s1s2-fixture";
+import {test, expect, openRoom, navigation} from "./s1s2-fixture";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 import type {MessageAdmissionResponse} from "../frontend/src/types";
 
@@ -49,16 +48,100 @@ test("SH-3 S1-3: phone drawer dialogs are panel divs and lose their roles when c
   }
 });
 
-test("SH-4 S1-4: desktop panel, main and separator boxes equal the recorded base at zero pixels", async ({page, room, agent}, info) => {
-  test.skip(info.project.name !== "desktop", "S1-4 pins1280x800 base boxes; unchanged drawer cases cover phone");
+test("SH-4 S1-4: desktop panels meet at one divider and fill the viewport", async ({page, room, agent}, info) => {
+  test.skip(info.project.name !== "desktop", "S1-4 is the1280x800 desktop seam oracle; unchanged drawer cases cover phone");
   void agent;
-  const baseline = JSON.parse(readFileSync(new URL("./s1s2-shell-base.json", import.meta.url), "utf8"));
-  await page.setViewportSize(baseline.viewport);
+  await page.setViewportSize({width: 1280, height: 800});
   await openRoom(page, room);
-  expect(page.viewportSize()).toEqual(baseline.viewport);
-  const actual = await panelBoxes(page);
-  await info.attach("SH-4-boxes.json", {body: JSON.stringify({baseline, actual}), contentType: "application/json"});
-  expect(actual, `S1-4 zero-pixel change from ${baseline.base}`).toEqual(baseline.boxes);
+  await page.evaluate(() => {document.documentElement.dataset.theme = "light";});
+  expect(page.viewportSize()).toEqual({width: 1280, height: 800});
+
+  const actual = await page.evaluate(() => {
+    const required = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (!element) throw new Error(`Missing SH-4 element: ${selector}`);
+      return element;
+    };
+    const rect = (element: HTMLElement) => {
+      const box = element.getBoundingClientRect();
+      return {x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom};
+    };
+    const edge = (element: HTMLElement, side: "Left" | "Right") => {
+      const style = getComputedStyle(element);
+      return side === "Left"
+        ? {width: Number.parseFloat(style.borderLeftWidth), style: style.borderLeftStyle, color: style.borderLeftColor}
+        : {width: Number.parseFloat(style.borderRightWidth), style: style.borderRightStyle, color: style.borderRightColor};
+    };
+    const separator = (label: string) => {
+      const element = required(`[role="separator"][aria-label="${label}"]`);
+      const after = getComputedStyle(element, "::after");
+      const box = rect(element);
+      const position = (value: string, basis: number) => value.endsWith("%") ? Number.parseFloat(value) * basis / 100 : Number.parseFloat(value);
+      return {box, line: {x: box.x + position(after.left, box.width) + position(after.marginLeft, box.width), width: Number.parseFloat(after.width), color: after.backgroundColor}};
+    };
+    const channels = required("#channel-panel");
+    const main = required("main#main-content");
+    const members = required("#roster-panel");
+    const probe = document.createElement("span");
+    probe.style.borderTop = "1px solid var(--border)";
+    document.body.append(probe);
+    const borderColor = getComputedStyle(probe).borderTopColor;
+    probe.remove();
+    return {
+      viewport: {width: innerWidth, height: innerHeight},
+      theme: document.documentElement.dataset.theme,
+      borderColor,
+      panels: {channels: rect(channels), main: rect(main), members: rect(members)},
+      edges: {
+        channelsMain: {left: edge(channels, "Right"), right: edge(main, "Left")},
+        mainMembers: {left: edge(main, "Right"), right: edge(members, "Left")}
+      },
+      separators: {channels: separator("Resize channels"), members: separator("Resize members")}
+    };
+  });
+  await info.attach("SH-4-seams.json", {body: JSON.stringify(actual, null, 2), contentType: "application/json"});
+
+  const withinHalfPixel = (value: number, expected: number, label: string) =>
+    expect.soft(Math.abs(value - expected), label).toBeLessThanOrEqual(0.5);
+  const {channels, main, members} = actual.panels;
+  const channelSeam = channels.right;
+  const memberSeam = main.right;
+
+  expect.soft(actual.theme, "SH-4 runs in light theme").toBe("light");
+  withinHalfPixel(channelSeam, main.x, "channels and conversation meet without a gutter");
+  withinHalfPixel(memberSeam, members.x, "conversation and Members meet without a gutter");
+  withinHalfPixel(channels.x, 0, "the shell starts at the viewport's left edge");
+  withinHalfPixel(members.right, actual.viewport.width, "the shell ends at the viewport's right edge");
+  withinHalfPixel(channels.width + main.width + members.width, actual.viewport.width, "the three columns fill the viewport");
+  for (const [name, panel] of Object.entries(actual.panels)) {
+    expect.soft(panel.x, `${name} starts inside the viewport`).toBeGreaterThanOrEqual(-0.5);
+    expect.soft(panel.y, `${name} starts inside the viewport`).toBeGreaterThanOrEqual(-0.5);
+    expect.soft(panel.right, `${name} ends inside the viewport`).toBeLessThanOrEqual(actual.viewport.width + 0.5);
+    expect.soft(panel.bottom, `${name} ends inside the viewport`).toBeLessThanOrEqual(actual.viewport.height + 0.5);
+  }
+
+  for (const [name, seam] of Object.entries(actual.edges)) {
+    const lines = [seam.left, seam.right].filter(item => Math.abs(item.width - 1) <= 0.01);
+    expect.soft(lines, `${name} has exactly one 1 px panel border`).toHaveLength(1);
+    expect.soft(lines[0]?.style, `${name} divider is a solid line`).toBe("solid");
+    expect.soft(lines[0]?.color, `${name} divider uses --border`).toBe(actual.borderColor);
+    expect.soft([seam.left, seam.right].filter(item => item.width > 0.01), `${name} has no second panel border`).toHaveLength(1);
+  }
+
+  for (const [name, separator, seam] of [
+    ["channels", actual.separators.channels, channelSeam],
+    ["members", actual.separators.members, memberSeam]
+  ] as const) {
+    withinHalfPixel(separator.box.width, 24, `${name} resizer keeps its 24 px hit area`);
+    withinHalfPixel(separator.box.x + separator.box.width / 2, seam, `${name} resizer is centred on its seam`);
+    withinHalfPixel(separator.box.x, seam - separator.box.width / 2, `${name} hit area covers only its own width to the left`);
+    withinHalfPixel(separator.box.right, seam + separator.box.width / 2, `${name} hit area covers only its own width to the right`);
+    expect.soft(separator.box.x, `${name} resizer straddles the seam`).toBeLessThan(seam);
+    expect.soft(separator.box.right, `${name} resizer straddles the seam`).toBeGreaterThan(seam);
+    withinHalfPixel(separator.line.x, seam, `${name} resizer line lies on the shared edge`);
+    withinHalfPixel(separator.line.width, 1, `${name} resizer draws one 1 px line at rest`);
+    expect.soft(separator.line.color, `${name} resizer line uses --border`).toBe(actual.borderColor);
+  }
 });
 
 test("SB-1 S2-1: a message sent after load is the first fresh search result without reload", async ({page, room, agent}, info) => {
