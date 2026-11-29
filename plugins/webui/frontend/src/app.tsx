@@ -640,8 +640,10 @@ export function App({controller, browserAccess}: AppProps) {
       setPriority((current) => priorityAfterSend(current, true, unchanged, readLastPriority()));
       if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); replyRestore.current = undefined; setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
     } catch (error) {
-      if (controller.current().messageSubmissions?.[request.channel_id]?.state !== "uncertain") submittedDraftVersions.current.delete(request.channel_id);
-      if (draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
+      // An uncertain send is told by the notice with Retry alone; only a refusal gets the error line (AT-354 SF-1, SF-2).
+      const uncertain = controller.current().messageSubmissions?.[request.channel_id]?.state === "uncertain";
+      if (!uncertain) submittedDraftVersions.current.delete(request.channel_id);
+      if (!uncertain && draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
     } finally {
       // CO-25 names its target. While the Send button was busy, focus may have been lent to the form (KEEPPLACE P-10); that is not the person's choice.
       finishFocus();
@@ -662,7 +664,7 @@ export function App({controller, browserAccess}: AppProps) {
         setPriority((current) => priorityAfterSend(current, true, true, readLastPriority())); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); replyRestore.current = undefined;
         setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
       }
-    } catch (error) { setComposeError(failureText(error)); }
+    } catch (error) { if (controller.current().messageSubmissions?.[channelID]?.state !== "uncertain") setComposeError(failureText(error)); }
     finally { finishFocus(); }
   };
 

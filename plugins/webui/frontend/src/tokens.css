@@ -69,7 +69,6 @@
   --warning: #8b4a10; --warning-soft: #ffead5;
   --error-soft: #fff0f0; --error-border: #efb3b3; --error-ink: #741f1f; --error-solid: #b42318;
   --notice-warning-bg: #fff8e8; --notice-warning-border: #d6a05d; --notice-warning-ink: #8b4a10;
-  --instruction-bg: #fff8db; --instruction-border: #e5d17d;
   --connection-bg: #ffe8a3; --connection-ink: #4a2e00; --connection-border: #c78b21;
   --badge-idle-bg: #e8ece6; --badge-idle-ink: #2f3a35;
   --badge-busy-bg: #dceeff; --badge-busy-ink: #0d3f73;
@@ -104,8 +103,7 @@
     --warning: #ffbf82; --warning-soft: #4b3321;
     --error-soft: #371e1e; --error-border: #713434; --error-ink: #ffc4c4; --error-solid: #b42318;
     --notice-warning-bg: #3a2c14; --notice-warning-border: #7a5a24; --notice-warning-ink: #ffd59e;
-    --instruction-bg: #342f1b; --instruction-border: #655c2e;
-    --connection-bg: #61440c; --connection-ink: #fff2bf; --connection-border: #d6a05d;
+      --connection-bg: #61440c; --connection-ink: #fff2bf; --connection-border: #d6a05d;
     --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df;
     --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff;
     --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3;
@@ -137,7 +135,6 @@
   --warning: #ffbf82; --warning-soft: #4b3321;
   --error-soft: #371e1e; --error-border: #713434; --error-ink: #ffc4c4; --error-solid: #b42318;
   --notice-warning-bg: #3a2c14; --notice-warning-border: #7a5a24; --notice-warning-ink: #ffd59e;
-  --instruction-bg: #342f1b; --instruction-border: #655c2e;
   --connection-bg: #61440c; --connection-ink: #fff2bf; --connection-border: #d6a05d;
   --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df;
   --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff;

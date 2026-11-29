@@ -11,7 +11,14 @@ import {channelA, me, PathsRoom, range, settle} from "./paths-fixture";
 let host: HTMLDivElement, root: Root, controller: RoomController;
 let frames: Map<number, FrameRequestCallback>, nextFrame: number;
 let positions: WeakMap<HTMLElement, number>, placements: string[], seen: Array<{ids: string[]; placed: boolean}>;
-const firstUnread = "msg_chn_a_250";
+// A small loaded window keeps the render cheap: the page renders every loaded message, and 100 of them took most of the test's time.
+const windowSize = 30, windowStart = 300 - windowSize + 1, firstUnreadSequence = windowStart + 19;
+const firstUnread = `msg_chn_a_${firstUnreadSequence}`;
+class ShortPageRoom extends PathsRoom {
+  override async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
+    return super.fetchJSON<T>(path.startsWith("/api/v1/messages?") ? path.replace(/limit=\d+/, `limit=${windowSize}`) : path, init);
+  }
+}
 const scroller = () => document.getElementById("message-scroller")!;
 const target = () => scroller().querySelector<HTMLElement>(`li[data-message-id="${firstUnread}"] article`)!;
 const box = (top: number, height: number) => ({top, bottom: top + height, height, left: 0, right: 800, width: 800, x: 0, y: top, toJSON() {}});
@@ -38,7 +45,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
     if (this.tagName === "ARTICLE") {
       const sequence = Number(this.closest<HTMLElement>("li[data-message-id]")?.dataset.messageId?.split("_").at(-1));
-      return box(100 + (sequence - 201) * 60 - (scroller()?.scrollTop ?? 0), 60);
+      return box(100 + (sequence - windowStart) * 60 - (scroller()?.scrollTop ?? 0), 60);
     }
     return box(100, this.clientHeight);
   });
@@ -67,12 +74,12 @@ async function frame() {
 
 async function start() {
   const messages = range(1, 300).map(message => ({...message, read_state: [{member_id: me, owes_reply: false,
-    seen_at: message.accepted_sequence >= 250 ? null : "2026-11-09T12:00:00Z", reply_state: null, replied_at: null}]}));
-  const room = new PathsRoom({[channelA]: messages});
+    seen_at: message.accepted_sequence >= firstUnreadSequence ? null : "2026-11-09T12:00:00Z", reply_state: null, replied_at: null}]}));
+  const room = new ShortPageRoom({[channelA]: messages});
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  const summary = {through_sequence: 300, total: 51, urgent: 0, channels: [{channel_id: channelA, unread: 51,
-    first_unread_message_id: firstUnread, first_unread_sequence: 250}]};
+  const summary = {through_sequence: 300, total: 300 - firstUnreadSequence + 1, urgent: 0, channels: [{channel_id: channelA, unread: 300 - firstUnreadSequence + 1,
+    first_unread_message_id: firstUnread, first_unread_sequence: firstUnreadSequence}]};
   room.extra.set(`/api/v1/members/${me}/unread`, () => gate.then(() => summary));
   room.extra.set(`/api/v1/members/${me}/inbox:seen`, (_path, init) => {
     const {ids} = JSON.parse(String(init?.body)) as {ids: string[]};
@@ -83,8 +90,8 @@ async function start() {
   room.emit("live.snapshot", {members: [], runtime: {state: "ready"}}); await settle();
   const store = new BrowserPreferenceStore({projectID: "scenesettle", publicPrefix: "/test/"});
   await act(async () => { root.render(<BrowserStorageProvider store={store}><App controller={controller}/></BrowserStorageProvider>); await settle(60); });
-  expect(controller.current().messages).toHaveLength(100);
-  expect(controller.current().messages[0].accepted_sequence).toBe(201);
+  expect(controller.current().messages).toHaveLength(windowSize);
+  expect(controller.current().messages[0].accepted_sequence).toBe(windowStart);
   expect(controller.current().entryCaptured).toBe(false);
   await frame(); expect(seen).toEqual([]);
   return async () => { await act(async () => { release(); await settle(80); }); };
@@ -101,7 +108,7 @@ it("U-1 late summary places the first unread at the top before Seen, even before
   await frame();
   expect(seen.every(write => write.placed)).toBe(true);
   expect(seen.flatMap(write => write.ids)).not.toContain(firstUnread);
-  expect(scroller().scrollTop).toBe(2940);
+  expect(scroller().scrollTop).toBe((firstUnreadSequence - windowStart) * 60);
 });
 
 it("U-1 a person's scroll before the summary keeps their place and offers the unread bar", async () => {
