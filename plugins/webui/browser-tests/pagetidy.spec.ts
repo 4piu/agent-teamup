@@ -5,7 +5,7 @@ import {expectPageConnected, openPaired} from "./auth-helpers";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
 
-test("PAGETIDY B-4 a non-operator's Settings: General then Access, no Room tab, no Change on Project name", async ({page, request}) => {
+test("PAGETIDY B-4 a non-operator's Settings: General then Access, no Room tab or room-name row", async ({page, request}) => {
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/snapshot`, {data: {...room, caller: {role: "agent", member_id: "mem_codex"}}});
   await openPaired(page); await expectPageConnected(page);
@@ -16,7 +16,7 @@ test("PAGETIDY B-4 a non-operator's Settings: General then Access, no Room tab, 
   expect(tabs.slice(0, 2)).toEqual(["General", "Access"]);
   expect(tabs, "no Room tab for a non-operator").not.toContain("Room");
   await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");
-  await expect(panel.getByRole("group", {name: "Project name", exact: true}).getByRole("button", {name: "Change", exact: true}), "Change is the operator's only").toHaveCount(0);
+  await expect(panel.getByRole("group", {name: "Room name", exact: true}), "General has no room-name row").toHaveCount(0);
   // Spec 5d821a6: General ends with the read-only Room instructions; no text box, no Save, and no restart setting.
   await expect(panel.getByText("Room instructions", {exact: true}).first()).toBeVisible();
   await expect(panel.locator(".room-policy")).toContainText("Work together clearly.");

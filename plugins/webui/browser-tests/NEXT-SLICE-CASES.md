@@ -1,5 +1,7 @@
 # Next Web UI slice tester cases
 
+Changelog: 2026-11-29 — AT-352 removes the room-name row from General; AT220-01 reads the running name from the header, while the Room tab remains its settings surface.
+
 Changelog: 2026-10-29 — R-8 / AT220-01: accent cases expose the primary Save with an unsaved Room instructions draft instead of the retired Project name editor. Every Save, screenshot, contrast, channel, drawer and message assertion is unchanged. Source: Delivery msg_1h3bhbg7dtc0c4c12d9c3en5kg; prior 21 keys left their accent checks unreached.
 
 Changelog: 2026-10-29 — R-8 / AT220-01: feedback and Settings Access now require no Project name textbox, a visible named read-only section/value and the exact CLI change hint. Other settings/navigation/geometry assertions remain unchanged. Source: Delivery msg_7zckzjjpbed08qcv9r2d5pxza4. No case executed.
@@ -26,7 +28,7 @@ Current base: `redesign` `75c43fa6`. Authority: consolidated P7 `implementation/
 | W6-09 teamup_updated | Draft retained read-only, paste/newline cannot change it, draft-changing composer actions disabled; Reload remains | Existing real protocol mismatch across restart; existing banner is a precondition; terminal reached <=15 s; trace |
 | W6-09 room_too_old | Same terminal composer property | Existing proxy faults only successful bootstrap room version, real launcher produces refusal; trace |
 | W6-09 replaced | Same terminal composer property | Inject only the documented final `connection.closed` frame into the real page's stream; this tests the slice's consumption of terminal state, not S5's room replacement production. S5 lifecycle remains the integration regression below |
-| AT220-01 | Running display_name from actual config shown read-only with exact `Change it with: teamup config set display_name <name>` and no Project name textbox | CLI set/restart, fresh operator GET config positive control; real page Settings/header; trace |
+| AT220-01 | Running display_name from actual config appears in the header; General has no room-name row and the Room tab owns `Room name` | CLI set/restart, fresh operator GET config positive control; real page Settings/header; trace |
 | AT220-02 persist | One member PATCH carrying revision and avatar_seed; persisted member seed and second tab reload artwork agree | Model-free real member enrollment, actual UI picture selection, PATCH capture, direct real member readback, second tab |
 | AT220-02 combined / R-10 | Name, description and avatar commit in exactly one PATCH with one revision, one member revision increment | Actual real member transaction and readback; no local avatar or partial metadata save substitute |
 | AT220-02 conflict / R-10 | Genuine 409 keeps all three drafts; unchanged member-level notice and review action; no picture-CAS notice; reviewed retry uses newer member revision | Race injects a real concurrent member PATCH immediately before browser PATCH; first refused PATCH must already contain all edited fields; traces and body capture |
@@ -56,8 +58,8 @@ Every replacement below is authorized by R-8/R-10/R-13, not an attempt to make o
 - 128-code-point field input → configured 128-code-point name rendered intact with same overflow bound (R-8).
 - overlong local editor validation → no editor or save; config owns value validation (R-8).
 - profile-settings light/dark project textbox/placeholder → read-only section and exact CLI change command; other a11y/theme/settings checks retained (R-8).
-- profile-settings no-edit/no-write case → read-only configured/default names, exact command, no Save/Cancel and zero writes (R-8).
-- preference-controls retains exported helper name for callers, opens read-only Settings rather than requiring a removed textbox.
+- profile-settings no-edit/no-write case → configured/default room names in the header and Room tab, absent from General, with zero writes (R-8).
+- preference-controls retains its exported helper name for callers and opens the Room tab's `Room name` textbox.
 
 ## Integration marking
 

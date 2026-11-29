@@ -77,7 +77,8 @@ test("SH-4 S1-4: desktop panels meet at one divider and fill the viewport", asyn
       const after = getComputedStyle(element, "::after");
       const box = rect(element);
       const position = (value: string, basis: number) => value.endsWith("%") ? Number.parseFloat(value) * basis / 100 : Number.parseFloat(value);
-      return {box, line: {x: box.x + position(after.left, box.width) + position(after.marginLeft, box.width), width: Number.parseFloat(after.width), color: after.backgroundColor}};
+      return {box, line: {x: box.x + position(after.left, box.width) + position(after.marginLeft, box.width), y: box.y + Number.parseFloat(after.top),
+        width: Number.parseFloat(after.width), height: Number.parseFloat(after.height), color: after.backgroundColor, pointerEvents: after.pointerEvents}};
     };
     const channels = required("#channel-panel");
     const main = required("main#main-content");
@@ -86,11 +87,14 @@ test("SH-4 S1-4: desktop panels meet at one divider and fill the viewport", asyn
     probe.style.borderTop = "1px solid var(--border)";
     document.body.append(probe);
     const borderColor = getComputedStyle(probe).borderTopColor;
+    probe.style.borderTopColor = "var(--primary)";
+    const primaryColor = getComputedStyle(probe).borderTopColor;
     probe.remove();
     return {
       viewport: {width: innerWidth, height: innerHeight},
       theme: document.documentElement.dataset.theme,
       borderColor,
+      primaryColor,
       panels: {channels: rect(channels), main: rect(main), members: rect(members)},
       edges: {
         channelsMain: {left: edge(channels, "Right"), right: edge(main, "Left")},
@@ -138,9 +142,64 @@ test("SH-4 S1-4: desktop panels meet at one divider and fill the viewport", asyn
     withinHalfPixel(separator.box.right, seam + separator.box.width / 2, `${name} hit area covers only its own width to the right`);
     expect.soft(separator.box.x, `${name} resizer straddles the seam`).toBeLessThan(seam);
     expect.soft(separator.box.right, `${name} resizer straddles the seam`).toBeGreaterThan(seam);
-    withinHalfPixel(separator.line.x, seam, `${name} resizer line lies on the shared edge`);
-    withinHalfPixel(separator.line.width, 1, `${name} resizer draws one 1 px line at rest`);
-    expect.soft(separator.line.color, `${name} resizer line uses --border`).toBe(actual.borderColor);
+    withinHalfPixel(separator.line.x, seam, `${name} resizer pseudo-element stays on the shared edge`);
+    expect.soft(separator.line.color, `${name} resizer draws nothing at rest`).toBe("rgba(0, 0, 0, 0)");
+    expect.soft(separator.line.pointerEvents, `${name} line never expands the hit area`).toBe("none");
+
+    const handle = page.getByRole("separator", {name: name === "channels" ? "Resize channels" : "Resize members", exact: true});
+    const readLine = () => handle.evaluate(element => {
+      const box = element.getBoundingClientRect(), after = getComputedStyle(element, "::after");
+      const position = (value: string, basis: number) => value.endsWith("%") ? Number.parseFloat(value) * basis / 100 : Number.parseFloat(value);
+      const y = box.y + Number.parseFloat(after.top);
+      return {x: box.x + position(after.left, box.width) + position(after.marginLeft, box.width), y,
+        bottom: y + Number.parseFloat(after.height), width: Number.parseFloat(after.width), color: after.backgroundColor,
+        pointerEvents: after.pointerEvents, hit: {x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom}};
+    });
+    await handle.hover();
+    const hovered = await readLine();
+    withinHalfPixel(hovered.x + hovered.width / 2, seam, `${name} hover line stays centred on the divider`);
+    withinHalfPixel(hovered.y, main.y, `${name} hover line starts at the panels, below the banner`);
+    withinHalfPixel(hovered.bottom, main.bottom, `${name} hover line reaches the panels' bottom`);
+    withinHalfPixel(hovered.width, 3, `${name} hover line is 3 px`);
+    expect.soft(hovered.color, `${name} hover line uses --primary`).toBe(actual.primaryColor);
+    expect.soft(hovered.pointerEvents, `${name} hover line is not hit-tested`).toBe("none");
+    expect.soft(hovered.hit, `${name} hover leaves the hit area unchanged`).toEqual(separator.box);
+
+    await handle.focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(handle, `${name} returns to keyboard focus`).toBeFocused();
+    const focused = await readLine();
+    withinHalfPixel(focused.x + focused.width / 2, seam, `${name} focus line stays centred on the divider`);
+    withinHalfPixel(focused.y, main.y, `${name} focus line starts at the panels, below the banner`);
+    withinHalfPixel(focused.bottom, main.bottom, `${name} focus line reaches the panels' bottom`);
+    withinHalfPixel(focused.width, 3, `${name} focus line is 3 px`);
+    expect.soft(focused.color, `${name} focus line uses --primary`).toBe(actual.primaryColor);
+    expect.soft(focused.pointerEvents, `${name} focus line is not hit-tested`).toBe("none");
+  }
+
+  // The widened-content oracle needs room beyond the retired 52rem cap after
+  // the roster's derived 18rem floor; keep the original seam oracle at 1280.
+  await page.setViewportSize({width: 1440, height: 800});
+  for (const label of ["Resize channels", "Resize members"]) {
+    const handle = page.getByRole("separator", {name: label, exact: true});
+    await handle.focus(); await page.keyboard.press("Home");
+    await expect(handle).toHaveAttribute("aria-valuenow", label === "Resize channels" ? "160" : "288");
+  }
+  const fill = await page.evaluate(() => {
+    const measure = (parentSelector: string, childSelector: string) => {
+      const parent = document.querySelector<HTMLElement>(parentSelector), child = document.querySelector<HTMLElement>(childSelector);
+      if (!parent || !child) throw new Error(`Missing SH-4 fill element: ${parentSelector} > ${childSelector}`);
+      const style = getComputedStyle(parent), box = child.getBoundingClientRect();
+      return {available: parent.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight),
+        child: box.width, overflow: parent.scrollWidth - parent.clientWidth};
+    };
+    return {messages: measure(".messages-region", ".messages-region > *"), composer: measure(".composer", ".composer > .composer-meta")};
+  });
+  for (const [name, area] of Object.entries(fill)) {
+    withinHalfPixel(area.child, area.available, `${name} fills the widened conversation panel`);
+    expect.soft(area.overflow, `${name} does not overflow the conversation panel`).toBeLessThanOrEqual(1);
+    expect.soft(area.available, `${name} exercises a width above the retired 52rem cap`).toBeGreaterThan(832);
   }
 });
 

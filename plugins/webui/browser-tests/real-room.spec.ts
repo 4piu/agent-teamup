@@ -319,11 +319,11 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   expect(removed.status()).toBe(410);
 });
 
-test("AT220-01 integration: configured project name survives second-tab reload without changing identity", async ({page,context},info)=>{
+test("AT220-01 integration: configured room name survives second-tab reload without changing identity", async ({page,context},info)=>{
  info.annotations.push({type:"stage",description:"integration: legacy real-room harness and full redesign gate; new slice coverage is next-slice.real.spec.ts"});
  teamup("config","set","display_name","Disposable 协作 🚀");teamup("config","reload");
  await pairFromTerminal(page,launchURL,()=>browserOutput);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const before=await (await page.request.get(await browserAPI(page, "/snapshot"))).json();
- const panel=await openProjectRename(page);await expect(panel.getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");const other=await context.newPage();
+ const panel=await openProjectRename(page);await expect(panel.getByRole("textbox",{name:"Room name",exact:true})).toHaveValue("Disposable 协作 🚀");await expect(page).toHaveTitle("Disposable 协作 🚀 · Teamup");const other=await context.newPage();
  try{await pairFromTerminal(other,launchURL,()=>browserOutput);await other.reload();await expect(other).toHaveTitle("Disposable 协作 🚀 · Teamup");const config=await (await other.request.get(await browserAPI(other, "/config"))).json();expect(config.entries.find((e:{key:string})=>e.key==="display_name").running).toBe("Disposable 协作 🚀");const after=await (await other.request.get(await browserAPI(other, "/snapshot"))).json();expect(after.project).toEqual(before.project);}finally{await other.close();}
 });
 

@@ -245,6 +245,29 @@ test("AT-335 B-4: desktop menu Move down and Alt+Up each move once and retain ro
   await expect.poll(focusedRow).toBe(movingID);
 });
 
+test("AT-352: pointer-returned focus does not keep the member action or its badge inset", async ({page}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "desktop pointer flow");
+  await loadFixture(page);
+  await page.route(url => url.pathname.endsWith("/api/v1/workers/mem_at335_idle/conversation"), route => route.fulfill({json: {
+    conversation: "at352", older: null, newer: "at352:end", replaced: false, items: []
+  }}));
+  const item = row(page, names.idle);
+  const action = item.getByRole("button", {name: `Actions for ${names.idle}`, exact: true});
+  await action.click();
+  await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();
+  const panel = page.getByRole("dialog", {name: names.idle, exact: true});
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  await expect(panel).toHaveCount(0);
+  await page.mouse.move(page.viewportSize()!.width - 10, 10);
+
+  await expect.poll(() => action.evaluate(element => getComputedStyle(element).opacity)).toBe("0");
+  const edges = await item.evaluate(element => ({
+    head: element.querySelector<HTMLElement>(".person-head")!.getBoundingClientRect().right,
+    badge: element.querySelector<HTMLElement>(".person-badge")!.getBoundingClientRect().right
+  }));
+  expect(Math.abs(edges.badge - edges.head), JSON.stringify(edges)).toBeLessThanOrEqual(1);
+});
+
 test("AT-335 B-5: a touch swipe from a member row scrolls without changing order", async ({page, request, context}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch flow");
   await loadFixture(page, {fillers: 14});

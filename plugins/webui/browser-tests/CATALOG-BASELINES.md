@@ -1,5 +1,7 @@
 # Catalog baseline mapping
 
+Changelog: 2026-11-29 — AT-352 removes the room-name row from Settings General; the Room tab remains the only settings surface that shows and edits `Room name`, with no pixel gate or reference retake.
+
 Changelog: 2026-11-18 — Correct the AT-323 roster gauge rule references to CP-8; classifications and PNGs are unchanged.
 
 Changelog: 2026-11-18 — AT-323 CARDPOLISH retakes 42 dark references (32 desktop, 10 phone) and adds `usage-popover` for both viewports; every key is classified below. The 1% screenshot oracle is unchanged.
@@ -163,7 +165,7 @@ References are the actuals of the unchanged screenshot assertion on the pinned c
 
 | Dark key | Page rule |
 |---|---|
-| desktop-1440 and phone-390 / settings-general | TD-7, TD-9: the tab strip gains `Room`; General holds Project name, Appearance, Notifications and Messages only. `Reload` shows disabled once the configuration is read; main's own capture shows the same (`logs/pagetidy/settings-base/`), and the old reference's enabled state predates that. |
+| desktop-1440 and phone-390 / settings-general | TD-7, TD-9: the tab strip gains `Room`; General holds Appearance, Notifications and Messages only, with no room-name row. `Reload` shows disabled once the configuration is read; main's own capture shows the same (`logs/pagetidy/settings-base/`), and the old reference's enabled state predates that. |
 | phone-390 / settings-attachments | TD-7: the tab strip gains `Room`. **Stale reference, not AT-319:** the old reference predates the list's `Search files` box and its `Previous`/`Next` and `1–1 of 1` paging row, which `AttachmentList` already shows on main, and shows `Reload` enabled where main now shows it disabled once the configuration is read. The retained main-control capture (`logs/pagetidy/settings-base/`) shows the same controls and the same disabled `Reload`; the old reference passed on main only inside the 1% tolerance. |
 | phone-390 / human-status-popover | TD-1, TD-2: the sidebar rows lose the pencil and the open row shows its badge with `⋯` 4 px left of it; TD-6 removes the `Next unread channel` button, so the list sits higher. **Global badge 14 → 15 is not an AT-319 change:** at capture the global badge reads 15 on both main and the candidate, with the same three reads (`snapshot`, `messages` through 212, `unread`) and no Seen request before the picture (`logs/pagetidy/popover-diag.md`); the old reference's 14 passed on main only inside the 1% tolerance, which a one-digit badge fits within. The initial 15 / settled 14 pair above concerns the scenes that open a channel through the settle helper, not this one. |
 | phone-390 / room-reply-chain | TD-6: the `Next unread channel` bar above the composer is gone. |

@@ -85,17 +85,14 @@ test("TIDYTEXT B-2 TT-4 online agent with historical values: earlier-session not
   await expect(card.locator(".member-presence")).toHaveText("Online");
 });
 
-test("TIDYTEXT B-3 TT-5 Settings General: absent project name is muted None", async ({page}) => {
+test("TIDYTEXT B-3 TT-5 Settings General has no room-name row when the name is absent", async ({page}) => {
   // Use the mock server config, including running display_name; P6 stubs only worker settings.
   await page.unrouteAll({behavior: "wait"});
   await page.request.post(`${mock}/test/project-config`, {data: {display_name: null}});
   await load(page);
-  const dialog = await settings(page), value = dialog.locator(".project-name-value");
-  await expect.soft(value).toHaveText("None");
-  expect.soft(await value.evaluate(el => {
-    const probe = document.createElement("span"); probe.style.color = "var(--muted-foreground)"; el.append(probe);
-    const result = getComputedStyle(el).color === getComputedStyle(probe).color; probe.remove(); return result;
-  })).toBe(true);
+  const dialog = await settings(page);
+  await expect.soft(dialog.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
+  await expect.soft(dialog.locator(".project-name-value")).toHaveCount(0);
 });
 
 test("TIDYTEXT B-3 TT-6 channel details: description appears once in its row", async ({page}) => {

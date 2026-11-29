@@ -6,10 +6,12 @@ export async function togglePreference(page: Page, kind: "notifications" | "soun
   await quick.click();
 }
 
-/** Opens Settings → General, where the project name is read-only (P7 A24); returns the Settings dialog that holds it. */
+/** Opens Settings → Room, the only settings tab that shows and edits the room name. */
 export async function openProjectRename(page: Page) {
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   if (!await panel.isVisible()) await page.getByRole("button", {name: "Settings", exact: true}).click();
+  await panel.getByRole("tab", {name: "Room", exact: true}).click();
+  await expect(panel.getByRole("tab", {name: "Room", exact: true})).toHaveAttribute("aria-selected", "true");
   await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact:true})).toHaveCount(0);
   return panel;
 }

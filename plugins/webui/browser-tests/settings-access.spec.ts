@@ -7,7 +7,7 @@ import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 
 // AT-40: Settings → Access (pairing code, trusted browsers, expiry presets),
-// the General text boxes, and avatars in the recipient picker.
+// General's controls, and avatars in the recipient picker.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix = "/test-launch/";
 async function pair(page: Page, name = "My browser") {
   const state = await (await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
@@ -37,18 +37,17 @@ test("Access follows General, holds every access control, and General holds none
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   expect(tabs).toEqual(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
   for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pair a browser", {exact: true}).first(), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
-  // R-8 / AT220-01: the named project section is read-only until W-1.
-  await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
-  await expect(panel.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
-  await expect(panel.locator(".project-name-value")).toBeVisible();
+  // R-8 / AT220-01: General has no room-name row; the Room tab owns it.
+  await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
+  await expect(panel.locator(".project-name-value")).toHaveCount(0);
   await expect(panel.getByText("Change it with: teamup config set display_name <name>", {exact: true})).toHaveCount(0);
   await panel.getByRole("tab", {name: "Access", exact: true}).click();
   await expect(panel.getByText("Pair a browser", {exact: true}).first()).toBeVisible();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
   await expect(panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})).toBeVisible();
-  await expect(panel.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
-  // R-8 keeps the project-name row in General; Access must not show its new presentation.
-  await expect(panel.getByRole("group", {name: "Project name", exact: true})).toHaveCount(0);
+  await expect(panel.getByRole("textbox", {name: "Room name", exact: true})).toHaveCount(0);
+  // Access also has no room-name row.
+  await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
   // The strip works like the others: arrow keys move focus, and the selected tab is the one in the tab order.
   await panel.getByRole("tab", {name: "Access", exact: true}).focus();
   await page.keyboard.press("ArrowLeft");

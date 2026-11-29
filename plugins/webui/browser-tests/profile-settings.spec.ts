@@ -15,7 +15,7 @@ test.beforeEach(async ({page, request}) => {
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
 });
 
-for (const theme of ["light", "dark"] as const) test(`one place per setting and a named project row in ${theme}`, async ({page}, info) => {
+for (const theme of ["light", "dark"] as const) test(`one place per setting and no room-name row in General in ${theme}`, async ({page}, info) => {
   await page.emulateMedia({colorScheme: theme});
   await expect(page.locator(".topbar .status-dot")).toHaveCount(0);
   await expect(page.getByRole("button", {name: /^Theme:/})).toHaveCount(0);
@@ -24,9 +24,8 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await expect(page.getByRole("button", {name: "Message sound", exact: true})).toBeVisible();
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-  await expect(settings.getByRole("textbox", {name: "Project name", exact: true})).toHaveCount(0);
   await expect(settings.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toHaveCount(0);
-  await expect(settings.getByRole("group", {name: "Project name", exact: true})).toBeVisible();
+  await expect(settings.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: "Play a sound", exact: true})).toHaveCount(0);
   await expect(settings.getByRole("checkbox", {name: /Show a notification/})).toHaveCount(0);
   await expect(settings.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveCount(0);

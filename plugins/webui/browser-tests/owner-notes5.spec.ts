@@ -10,8 +10,7 @@ import {openProjectRename} from "./preference-controls";
 // sound cross asynchronous boundaries. Alternative: DOM-only smoke tests
 // miss stale saves and silent chimes. Cost: a recording audio/notification
 // stand-in; this proves scheduling, not audible hardware output or Safari.
-// P7 R-8: shared failure text and Retry; raw server text stays hidden.
-const projectReadFailure = "The room had a problem with this. Try again; if it keeps happening, restart the room.";
+// P7 R-8: a failed name read is logged; the last header name remains and focus retries.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 async function load(page: Page) {
   await openPaired(page);
@@ -198,16 +197,16 @@ test("theme stays in Settings and sound stays in the app bar after reload", asyn
   await expect(again.getByRole("radio", {name: "Dark", exact: true})).toBeChecked();
 });
 
-test("A24: configured project name is shared across pages, reloads and clears to no heading",async({page,context,request})=>{
- await setName(request,"协作 🚀");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("协作 🚀");await expect(page).toHaveTitle("协作 🚀 · Teamup");const dialog=await rename(page);await expect(dialog.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toHaveCount(0);await expect(dialog.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);const peer=await context.newPage();await load(peer);await expect(peer.getByRole("heading",{level:1})).toHaveText("协作 🚀");await peer.close();await page.reload();await expect(page).toHaveTitle("协作 🚀 · Teamup");await setName(request,null);await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveCount(0);const unnamed=await rename(page);await expect(unnamed.locator(".project-name-value")).toHaveText("None");await expect(page).toHaveTitle("Teamup");
+test("A24: configured room name is shared across pages, reloads and clears to no heading",async({page,context,request})=>{
+ await setName(request,"协作 🚀");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("协作 🚀");await expect(page).toHaveTitle("协作 🚀 · Teamup");const dialog=await settings(page);await expect(dialog.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toHaveCount(0);await expect(dialog.getByRole("group",{name:"Room name",exact:true})).toHaveCount(0);const peer=await context.newPage();await load(peer);await expect(peer.getByRole("heading",{level:1})).toHaveText("协作 🚀");await peer.close();await page.reload();await expect(page).toHaveTitle("协作 🚀 · Teamup");await setName(request,null);await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveCount(0);await expect(page).toHaveTitle("Teamup");
 });
 
-test("A24: read-only config replaces alias CAS and exposes no save or conflict actions",async({page,request})=>{
- await setName(request,"First");await load(page);const dialog=await rename(page);await setName(request,"Someone else's name");await focusReload(page);await expect(dialog).toContainText("Someone else's name");await expect(dialog.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(dialog.getByRole("group",{name:"Project name",exact:true}).getByRole("button",{name:/^(Save|Keep mine|Use theirs)$/})).toHaveCount(0);await expect(dialog.getByRole("alert").filter({hasText:"Changed elsewhere"})).toHaveCount(0);
+test("A24: an untouched Room name follows an external config refresh without conflict actions",async({page,request})=>{
+ await setName(request,"First");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("First");await setName(request,"Someone else's name");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Someone else's name");await expect(page.getByRole("alert").filter({hasText:"Changed elsewhere"})).toHaveCount(0);
 });
 
 test("A24: external name refresh has no editable draft or Cancel and writes nothing",async({page,request})=>{
- const writes:string[]=[];page.on("request",r=>{if(r.method()!=="GET"&&/\/(project|config)$/.test(new URL(r.url()).pathname))writes.push(r.url());});await load(page);const dialog=await rename(page);await setName(request,"New shared name");await focusReload(page);await expect(dialog).toContainText("New shared name");await expect(dialog.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);await expect(dialog.getByRole("group",{name:"Project name",exact:true}).getByRole("button",{name:"Cancel",exact:true})).toHaveCount(0);expect(writes).toEqual([]);
+ const writes:string[]=[];page.on("request",r=>{if(r.method()!=="GET"&&/\/(project|config)$/.test(new URL(r.url()).pathname))writes.push(r.url());});await load(page);await setName(request,"New shared name");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("New shared name");await expect(page.getByRole("button",{name:"Cancel",exact:true})).toHaveCount(0);expect(writes).toEqual([]);
 });
 
 test("A24: delayed older config read cannot roll back a newer running-name read",async({page,request})=>{
@@ -215,13 +214,13 @@ test("A24: delayed older config read cannot roll back a newer running-name read"
  try{await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await pending;await setName(request,"Newest");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");release();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await expect(page).toHaveTitle("Newest · Teamup");}finally{release();}
 });
 
-test("A24: a failed config name read is visible and never enables a local save",async({page})=>{
- await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}));await load(page);await page.getByRole("button",{name:"Settings",exact:true}).click();const panel=page.getByRole("dialog",{name:"Settings",exact:true});const group=panel.getByRole("group",{name:"Project name",exact:true});await expect(group.getByRole("alert").getByText(projectReadFailure,{exact:true})).toBeVisible();await expect(group.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await expect(group).not.toContainText("Config read failed");await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
+test("A24: a failed config name read is logged, keeps the last header name and retries on focus",async({page,request})=>{
+ await setName(request,"Last known name");await load(page);const consoleMessages:string[]=[];page.on("console",message=>consoleMessages.push(message.text()));await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}),{times:1});await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Last known name");await expect(page).toHaveTitle("Last known name · Teamup");await expect.poll(()=>consoleMessages).toEqual(expect.arrayContaining([expect.stringContaining("Config read failed")]));await expect(page.getByText("Config read failed",{exact:true})).toHaveCount(0);await setName(request,"Recovered name");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Recovered name");
 });
 
 
 test("A24: a configured 128-code-point Unicode name renders without truncating emoji",async({page,request})=>{
- const name="🚀".repeat(128);await setName(request,name);await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText(name);expect(await page.locator(".topbar").evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThanOrEqual(1);const panel=await rename(page);await expect(panel).toContainText(name);await expect(panel.getByRole("group",{name:"Project name",exact:true}).getByRole("textbox",{name:"Project name",exact:true})).toHaveCount(0);
+ const name="🚀".repeat(128);await setName(request,name);await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText(name);expect(await page.locator(".topbar").evaluate(n=>n.scrollWidth-n.clientWidth)).toBeLessThanOrEqual(1);const panel=await settings(page);await expect(panel.getByRole("group",{name:"Room name",exact:true})).toHaveCount(0);
 });
 
 
