@@ -210,7 +210,7 @@ func TestAT346A1ModelRefused(t *testing.T) {
 	}
 
 	// A-1e: change to an OpenCode Go model, then Start.
-	at334RepairPage(t, h, c.MemberID, refused, repaired)
+	at334RepairPage(t, h, c.MemberID, refused, repaired, reason)
 	if w := h.llWorker(c.MemberID); w.State != "needs_you" {
 		t.Fatalf("OQ-3: model change woke worker: %+v", w)
 	}

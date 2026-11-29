@@ -302,7 +302,7 @@ s=sqlite3.connect(sys.argv[1]);s.execute("DELETE FROM credential WHERE id='cred_
 	if err != nil {
 		t.Fatal(err)
 	}
-	at334RepairPage(t, h, c.MemberID, listed, repaired)
+	at334RepairPage(t, h, c.MemberID, listed, repaired, "OpenCode no longer offers the model "+listed+". Change the model, then press Start.")
 	if w := h.llWorker(c.MemberID); w.State != "needs_you" {
 		t.Fatalf("MC-2: model change woke worker: %+v", w)
 	}

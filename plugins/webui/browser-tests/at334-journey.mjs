@@ -22,7 +22,7 @@ try {
  const row=page.locator('#roster-panel .person').filter({has:page.locator('.person-name',{hasText:input.name})});
  await page.mouse.move(0,0);await row.locator('.member-avatar-button').hover();
  const card=page.locator('.member-card, .member-sheet');
- await expect(card).toContainText(`OpenCode no longer offers the model ${input.previous}. Change the model, then press Start.`);
+ await expect(card.getByText(input.expectedReason,{exact:true})).toBeVisible();
  await card.getByRole('button',{name:/^Model: /}).click();
  const dialog=page.getByRole('dialog',{name:`Change ${input.name}'s model`,exact:true});
  await expect(dialog).toContainText('Applies when it next starts.');

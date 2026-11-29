@@ -15,7 +15,7 @@ import (
 
 // Shipping Web UI, real scratch room, pinned browser container. The page makes
 // the model change; Go checks that it stayed needs_you, then presses Start.
-func at334RepairPage(t *testing.T, h *p6RealHost, member, previous, model string) {
+func at334RepairPage(t *testing.T, h *p6RealHost, member, previous, model, expectedReason string) {
 	t.Helper()
 	f := h.f
 	bundle := filepath.Join(f.root, "at334-web")
@@ -60,7 +60,7 @@ func at334RepairPage(t *testing.T, h *p6RealHost, member, previous, model string
 	}, "scratch shipping web UI")
 	rawURL, _ := os.ReadFile(urlFile)
 	request := filepath.Join(f.root, "page-request.json")
-	raw, _ := json.Marshal(map[string]any{"url": strings.TrimSpace(string(rawURL)), "code": pairingPattern.FindString(terminal.String()), "name": "at334-opencode", "member": member, "model": model, "previous": previous, "output": f.root})
+	raw, _ := json.Marshal(map[string]any{"url": strings.TrimSpace(string(rawURL)), "code": pairingPattern.FindString(terminal.String()), "name": "at334-opencode", "member": member, "model": model, "previous": previous, "expectedReason": expectedReason, "output": f.root})
 	if err := os.WriteFile(request, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
