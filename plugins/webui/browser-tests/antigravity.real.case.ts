@@ -20,6 +20,7 @@ class AntigravityRoom extends W6RealRoom {
     copyFileSync(process.env.AT345_HOST_BIN!, join(bundle, "teamup-session-manager"));
     this.fake = join(this.root, "bin", "agy");
     copyFileSync(resolve(plugin, "../../acceptance/antigravity/fake-agy.py"), this.fake);
+    if (process.env.AT345_NATIVE_MODELS) copyFileSync(process.env.AT345_NATIVE_MODELS, join(dirname(this.fake), "native-models.tsv"));
     const config = join(this.project, ".teamup/config");
     mkdirSync(join(config, "plugins"), {recursive:true});
     writeFileSync(join(config, "plugins/teamup.session-manager.json"), JSON.stringify({
@@ -105,7 +106,7 @@ for (const width of [1440, 900, 390]) for (const theme of ["light", "dark"]) {
       await expect(dialog.getByText("App: Antigravity", {exact:true})).toBeVisible();
       if (mode === "Create agent") {
         const model = dialog.getByRole("combobox", {name:"Model", exact:true});
-        await expect(model.locator("option[value]:not([value=''])")).toHaveText(["gemini-3.8-flash-low", "gemini-3.8-flash-medium"]);
+        await expect(model.locator("option[value]:not([value=''])")).toHaveText(process.env.AT345_NATIVE_MODELS ? readFileSync(process.env.AT345_NATIVE_MODELS, "utf8").trim().split("\n").map(line => line.split("\t")[0]) : ["gemini-3.8-flash-low", "gemini-3.8-flash-medium"]);
         await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toHaveCount(0);
       }
       expect(await boundsFindings(page, `AT345 ${mode} ${width} ${theme}`)).toEqual([]);

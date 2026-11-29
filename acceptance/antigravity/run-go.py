@@ -89,7 +89,7 @@ finally:
     cleanup = []
     if Path(env['FU_BINARY']).exists():
         for project in (scratch / 'rooms').glob('case-*/project'):
-            room_env = dict(env, HOME=str(project.parent / 'home'), XDG_CONFIG_HOME=str(project.parent / 'config'), XDG_DATA_HOME=str(project.parent / 'data'), XDG_STATE_HOME=str(project.parent / 'state'), XDG_RUNTIME_DIR=str(project.parent / 'run'))
+            room_env = dict(env, TEAMUP_ENABLE_TEST_COMMANDS='1', HOME=str(project.parent / 'home'), XDG_CONFIG_HOME=str(project.parent / 'config'), XDG_DATA_HOME=str(project.parent / 'data'), XDG_STATE_HOME=str(project.parent / 'state'), XDG_RUNTIME_DIR=str(project.parent / 'run'))
             result = subprocess.run([env['FU_BINARY'], 'server', 'down', '--force'], cwd=project, env=room_env, capture_output=True, text=True, timeout=20)
             cleanup.append(dict(project=str(project), exit=result.returncode))
             logs = project / '.teamup/logs'

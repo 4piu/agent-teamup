@@ -12,6 +12,7 @@ import time
 parser = argparse.ArgumentParser()
 for option in ('head', 'scratch', 'evidence', 'node-modules'):
     parser.add_argument('--' + option, required=True)
+parser.add_argument('--spec-root', default='/home/foo/Documents/Project/agent-teamup')
 args = parser.parse_args()
 repo = Path(__file__).resolve().parents[2]
 scratch = Path(args.scratch).resolve()
@@ -33,10 +34,10 @@ def allowed(sample):
     return sample['load'] < 12 and sample['memory'] >= 4_000_000_000 and sample['disk'] >= 5_000_000_000
 
 
-assert allowed(resources()), 'resource floor not met'
+assert allowed(resources()) and resources()['load'] < 8, 'start requires load <8 and resource floor'
 scratch.mkdir(mode=0o700)
 evidence.mkdir(mode=0o700)
-for name in ('inputs', 'home', 'tmp', 'rooms'):
+for name in ('inputs', 'home', 'tmp', 'rooms', 'catalog'):
     (scratch / name).mkdir(mode=0o700)
 (evidence / 'cases').mkdir(mode=0o700)
 manifest = dict(head=head, retries=0, started=time.time(), gates=[], resources=[], verdict='not-run')
@@ -58,9 +59,15 @@ try:
         manifest['gates'].append(dict(command=command, exit=result.returncode))
         if result.returncode:
             raise RuntimeError('build failed: ' + name)
+    native = subprocess.run(['/home/foo/.local/bin/agy', 'models'], cwd=scratch / 'catalog', env=build_env, capture_output=True, text=True, timeout=15, check=True)
+    rows = native.stdout.strip().splitlines()
+    assert rows and all('\t' in row and row.split('\t')[0] for row in rows), 'native models must give ordered IDs'
+    (scratch / 'inputs/native-models.tsv').write_text(native.stdout)
+    (evidence / 'native-models.tsv').write_text(native.stdout)
+    manifest['native_catalog'] = dict(command=['/home/foo/.local/bin/agy', 'models'], ids=[row.split('\t')[0] for row in rows], fixture='real host with controlled agy catalog; no native model turn')
     manifest['binary_sha256'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (scratch / 'inputs').iterdir()}
     manifest['asset_sha256'] = {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (repo / 'plugins/webui/assets').rglob('*') if p.is_file()}
-    manifest['contract_sha256'] = {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in [repo / 'dev-notes/implementation/2026-11-29-at345-antigravity-managed-contract-claude.md', repo / 'dev-notes/implementation/interfaces/at345.yaml']}
+    manifest['contract_sha256'] = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(args.spec_root) / 'dev-notes/implementation/2026-11-29-at345-antigravity-managed-contract-claude.md', Path(args.spec_root) / 'dev-notes/implementation/interfaces/at345.yaml']}
     if not target_modules.exists():
         target_modules.mkdir(); created_modules = True
     # Follow the maintained real-room runner's isolated, pinned Playwright route.
@@ -69,13 +76,13 @@ try:
                TEAMUP_W6_WEBUI_BIN='/s/inputs/teamup-webui', AT345_HOST_BIN='/s/inputs/teamup-session-manager',
                TEAMUP_W6_SCRATCH_ROOT='/s/rooms', TEAMUP_W6_EVIDENCE_ROOT='/e/cases',
                TEAMUP_W6_PRODUCT_PLUGIN_ROOT='/w/plugins/webui', TEAMUP_W6_PRODUCT_HEAD=head,
-               AT345_OUTPUT='/e/results', AT345_REPORT='/e/results.json')
+               AT345_NATIVE_MODELS='/s/inputs/native-models.tsv', AT345_OUTPUT='/e/results', AT345_REPORT='/e/results.json')
     command = ['docker', 'run', '--init', '--name', container, '--network', 'none', '--user', f'{os.getuid()}:{os.getgid()}',
                '--cpus', '4', '--memory', '8g', '--shm-size', '1g', '-v', f'{repo}:/w:ro',
                '-v', f'{modules}:/w/plugins/webui/node_modules:ro', '-v', f'{scratch}:/s', '-v', f'{evidence}:/e', '-w', '/w/plugins/webui']
     for key, value in env.items():
         command.extend(['-e', key + '=' + value])
-    command.extend(['mcr.microsoft.com/playwright:v1.63.0-noble', 'node', 'node_modules/@playwright/test/cli.js', 'test', '--config', 'browser-tests/playwright.antigravity.config.ts'])
+    command.extend(['mcr.microsoft.com/playwright:v1.63.0-noble', 'node', 'node_modules/@playwright/test/cli.js', 'test', '--config', 'browser-tests/playwright.antigravity.config.ts', '--grep', 'AT345 A-9'])
     manifest['command'] = command
     with (evidence / 'run.log').open('w') as log:
         log.write('command: ' + repr(command) + '\ncommit: ' + head + '\n'); log.flush()

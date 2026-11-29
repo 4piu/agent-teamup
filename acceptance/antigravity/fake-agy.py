@@ -44,9 +44,14 @@ def update(sid, body):
     emit(dict(method='session/update', params=dict(sessionId=sid, update=body)))
 
 
+def model_lines():
+    path = root / 'native-models.tsv'
+    return path.read_text().strip() if path.exists() else 'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)'
+
+
 def catalog(sid):
     model = sessions()[sid]['model']
-    return dict(models=dict(currentModelId=model, availableModels=[dict(modelId=m, name=m) for m in ['gemini-3.8-flash-low', 'gemini-3.8-flash-medium']]),
+    return dict(models=dict(currentModelId=model, availableModels=[dict(modelId=m, name=m) for m in [line.split('\t')[0] for line in model_lines().splitlines()]]),
                 modes=dict(currentModeId='auto', availableModes=[dict(id='auto', name='Auto')]), configOptions=[])
 
 
@@ -191,7 +196,7 @@ try:
     if args == ['--version']:
         print('1.5.19')
     elif args == ['models']:
-        print('gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\ngemini-3.8-flash-medium\tGemini 3.8 Flash (Medium)')
+        print(model_lines())
     elif args == ['-p', '/usage']:
         print('Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-06T00:55:54Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z')
     elif len(args) == 4 and args[:3] == ['conversations', 'clean', '--yes']:
