@@ -41,6 +41,7 @@ import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, At
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
 import {useNotifications, bellView} from "./notifications";
+import {moreMenuItems} from "./more-menu";
 import {lastRecipients, rememberRecipients, sendKeyAction, useBrowserStorage, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll, useMarkReadOnScroll} from "./preferences";
 import {useAccent} from "./accent";
 import {useTheme} from "./theme";
@@ -49,7 +50,7 @@ import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./app.css";
 import {openModalSelector} from "./ui/modal";
-import {Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, type Notice as StackNotice} from "./ui";
+import {Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, usePhone, type Notice as StackNotice} from "./ui";
 import {formatDay, formatTime, fullTime} from "./time-format";
 import {UsageMeter, useUsageSummary} from "./usage-ui";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
@@ -421,6 +422,7 @@ export function App({controller, browserAccess}: AppProps) {
   const replyPreviews = useReplyPreviews(room.messages, memberByID, controller, replyTo);
   const notifications = useNotifications(room, memberByID);
   const bell = bellView(notifications);
+  const phone = usePhone();
   const bellAnchor = useRef<HTMLSpanElement>(null);
   const [bellNote, setBellNote] = useState<{text: string}>();
   useEffect(() => {
@@ -714,11 +716,13 @@ export function App({controller, browserAccess}: AppProps) {
         data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
       <div className="mobile-actions">
 		<span className="question-badge-anchor">
-		<IconButton buttonRef={channelsButtonRef} icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
+		<IconButton buttonRef={channelsButtonRef} className="channels-button" icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
 		{(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</span>
-		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
+		<IconButton buttonRef={rosterButtonRef} className="members-button" icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
-      <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
+      <IconButton buttonRef={runtimeButtonRef} className="topbar-settings" icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
+      {phone && <Menu className="more-menu" align="end" trigger={<IconButton className="more-button" icon="more" label="More" />} items={moreMenuItems(notifications, notifications.sound)}
+        onSelect={id => { if (id === "notifications") notifications.toggle(); else if (id === "sound") notifications.toggleSound(); else setRuntimeOpen(true); }} />}
       </div>
     </header>
 
@@ -888,6 +892,7 @@ export function App({controller, browserAccess}: AppProps) {
           <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { markDraft(); setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
         {!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
+        <div className="composer-box">
         <Textarea className="ui-input ui-textarea" id="composer-text" rows={1} ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
           aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
           onSelect={event=>{if (composeLocked) return; const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
@@ -934,6 +939,7 @@ export function App({controller, browserAccess}: AppProps) {
           {room.submission?.state === "sending"
             ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
             : <IconButton className="send-button" type="submit" icon="send" label="Send message" data-tooltip={composerKeys.tooltip} disabled={!canSubmit} />}</div>
+        </div>
       </form>}
       </>}
     </main>

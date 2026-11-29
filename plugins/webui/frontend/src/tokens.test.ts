@@ -69,7 +69,7 @@ describe("the static token check", () => {
     expect(scanned.flatMap(([name, css]) => violations(css, name))).toEqual([]);
   });
   it("covers every stylesheet in the source tree", () => {
-    expect(Object.keys(named).sort()).toEqual(["accent-presets.css", "app.css", "config-settings.css", "conversation.css", "dialog-controls.css", "dialog-results.css", "member-card.css", "member-row.css", "questions.css", "room-instructions.css", "shadcn-variants.css", "shadcn.css", "sidebar-order.css", "styles.css", "tokens.css", "ui/ui.css", "usage.css", "worker-conversation.css"]);
+    expect(Object.keys(named).sort()).toEqual(["accent-presets.css", "app.css", "config-settings.css", "conversation.css", "dialog-controls.css", "dialog-results.css", "member-card.css", "member-row.css", "phone.css", "questions.css", "room-instructions.css", "shadcn-variants.css", "shadcn.css", "sidebar-order.css", "styles.css", "tokens.css", "ui/ui.css", "usage.css", "worker-conversation.css"]);
   });
 });
 

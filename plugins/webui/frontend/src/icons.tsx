@@ -25,6 +25,7 @@ const paths = {
   reply: <path d="M10 8L5 12l5 4M5 12h9a5 5 0 015 5v1" />,
   replyAll: <path d="M11 8l-4 4 4 4M7 8l-4 4 4 4M7 12h8a5 5 0 015 5v1" />,
   copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 012-2h8" /></>,
+  back: <path d="M19 12H5M11 6l-6 6 6 6" />,
   more: <><circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" /></>,
   check: <path d="M5 12l4 4L19 6" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,

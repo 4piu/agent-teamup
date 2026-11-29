@@ -1,6 +1,6 @@
 import {messageSenderName} from "./composition";
 import {useEffect, useId, useRef, useState, type RefObject} from "react";
-import {Icon} from "./icons";
+import {Icon, IconButton} from "./icons";
 import {Avatar} from "./avatar";
 import {ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
@@ -8,7 +8,7 @@ import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 import {MentionSearchExcerpt} from "./mentions";
 import {unreadFor} from "./composition";
-import {Alert, Badge, Button, Input, ListRow, Time, TruncatedText} from "./ui";
+import {Alert, Badge, Button, Input, ListRow, Time, TruncatedText, usePhone} from "./ui";
 import {failureText} from "./failure";
 import {openFailureText} from "./open-failure";
 
@@ -35,6 +35,11 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   onChannel:(id:string)=>void;
 }) {
   const [query, setQuery] = useState("");
+  // At phone width search is a button until asked for (AT-361 PL-1); Back and Escape return focus to it.
+  const phone = usePhone();
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const focusSearchButton = useRef(false);
+  useEffect(() => { if (!expanded && focusSearchButton.current) { focusSearchButton.current = false; searchButton.current?.focus(); } }, [expanded]);
   const [scope, setScope] = useState<Scope>("all");
   const [results, setResults] = useState<Results>();
   const [busy, setBusy] = useState(false);
@@ -123,8 +128,9 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
     catch { if (mine === openAttempt.current) setOpenFailed(message); }
   };
   return <div ref={panelRef as RefObject<HTMLDivElement | null>} className="banner-search" onKeyDown={(event) => {
-    if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); close(); inputRef.current?.focus(); }
-  }} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
+    if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); close(); if (phone) focusSearchButton.current = true; else inputRef.current?.focus(); }
+  }} data-phone-search={phone ? (expanded ? "open" : "closed") : undefined} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
+    {phone && !expanded && <IconButton buttonRef={searchButton} className="search-open-button" icon="search" label="Search" onClick={expand} />}
     <form role="search" className="search-form" onSubmit={(event) => {
       event.preventDefault();
       // Enter searches now; the pending pause would otherwise search again
@@ -134,6 +140,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       if (!stale && answered(results)) return;
       void run(false);
     }}>
+      {phone && expanded && <IconButton className="search-back-button" type="button" icon="back" label="Close search" onClick={() => { focusSearchButton.current = true; close(); }} />}
       <Input className="ui-input" ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"
         aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? `${statusID}-popup` : undefined}
         onFocus={() => { if (!expanded) expand(); }} onClick={expand}
@@ -141,7 +148,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           const first = panelRef?.current?.querySelector<HTMLButtonElement>(".ui-list-primary");
           if (first) { event.preventDefault(); first.focus(); }
         } }}
-        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else close(); setQuery(event.target.value); }} />
+        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else if (!phone) close(); setQuery(event.target.value); }} />
+      {phone && expanded && <IconButton className="search-clear-button" type="button" icon="close" label="Clear search" onClick={() => { setQuery(""); inputRef.current?.focus(); }} />}
     </form>
     {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
       <div className="search-scope" role="group" aria-label="Where to search">

@@ -1,0 +1,69 @@
+.composer-box { display: contents; }
+/* AT-361: the compact phone layout, at 640 px and below. Wider than that nothing here applies. Controls the kit sizes with
+   utilities carry !important where they must differ. A control drawn smaller than 44 px is a real 44 px box (a transparent
+   6 px or 12 px border, background clipped to the padding box), so its tap area is measurable and neighbours never overlap. */
+.ui-menu-label { flex: 1 1 auto; text-align: start; }
+.ui-menu-value { flex: none; color: var(--muted-foreground); font-size: var(--text-sm); }
+.ui-menu-detail { flex: 1 1 100%; padding-inline-start: calc(var(--space-6) + var(--space-1)); margin-top: calc(var(--space-1) * -1); color: var(--muted-foreground); font-size: var(--text-xs); line-height: 1.35; white-space: normal; }
+.ui-menu .ui-menu-item:has(.ui-menu-detail) { flex-wrap: wrap; }
+.ui-menu.more-menu { width: 260px !important; min-width: 260px !important; max-width: calc(100vw - 16px); }
+.ui-menu.more-menu .ui-menu-item { min-height: 44px; padding-block: var(--space-1_5); gap: var(--space-3); }
+
+@media (max-width: 640px) {
+  /* Top bar: one 48 px row. */
+  header.topbar { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-0_5); height: 48px; min-height: 48px; padding: 0 var(--space-1); }
+  header.topbar .banner-actions, header.topbar .mobile-actions { display: contents; }
+  header.topbar .question-badge-anchor { order: 0; position: relative; flex: none; }
+  header.topbar .project-name { order: 1; flex: 1 1 0; min-width: 0; padding-inline-start: var(--space-1); }
+  header.topbar .project-name h1 { margin: 0; font-size: var(--text-phonemd); font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header.topbar .banner-search { order: 2; flex: none; width: auto; min-width: 0; max-width: none; margin: 0; }
+  header.topbar .members-button { order: 3; }
+  header.topbar .more-button { order: 4; }
+  header.topbar .bell-anchor, header.topbar .quick-preference, header.topbar .topbar-settings { display: none; }
+  header.topbar .icon-button { flex: none; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; padding: 0; }
+  header.topbar .icon-button[aria-expanded="true"], header.topbar .more-button[data-popup-open] { background: var(--on-deep-hover); }
+  header.topbar .search-form { display: contents; }
+  header.topbar .banner-search[data-phone-search="closed"] .search-form { display: none; }
+  /* Search open: Back, the field, Clear. */
+  header.topbar:has(.banner-search[data-phone-search="open"]) { padding-inline: var(--space-1); }
+  header.topbar:has(.banner-search[data-phone-search="open"]) :is(.project-name, .question-badge-anchor, .members-button, .more-button) { display: none; }
+  header.topbar .banner-search[data-phone-search="open"] { order: 0; flex: 1 1 0; min-width: 0; width: 100%; }
+  header.topbar .banner-search[data-phone-search="open"] .search-form { display: flex; align-items: center; gap: var(--space-0_5); margin: 0; }
+  header.topbar .banner-search[data-phone-search="open"] .search-form input[type="search"] { flex: 1 1 0; min-width: 0; width: auto; height: 36px; }
+  header.topbar .banner-search[data-phone-search="open"] { z-index: var(--z-dropdown); }
+  header.topbar .search-form input[type="search"]::-webkit-search-cancel-button { display: none; }
+  header.topbar .banner-search .search-dropdown { position: fixed; top: 48px; left: 0; right: 0; width: auto; max-width: none; height: calc(var(--room-viewport-height, 100dvh) - 48px); max-height: none; transform: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
+
+  /* Channel banner: 40 px. */
+  .app-shell:has(.banner-search[data-phone-search="open"]) .composer { visibility: hidden; }
+  .conversation-heading { height: 40px; min-height: 40px; padding: 0 var(--space-1) 0 var(--space-3_5); gap: var(--space-1); flex-wrap: nowrap; }
+  .conversation-heading h2 { font-size: var(--text-base); font-weight: 600; line-height: 1.2; }
+  .conversation-heading > .icon-button, .conversation-heading > button { width: 40px !important; height: 40px !important; min-width: 40px; min-height: 40px; padding: 0; }
+
+  /* Composer: two rows. */
+  .composer { padding: var(--space-2) var(--space-2_5); gap: var(--space-1_5); }
+  .composer .composer-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); min-height: 32px; margin: 0; }
+  .composer .recipients-field { --recipient-height: 28px; flex: 1 1 0; min-width: 0; align-items: center; gap: var(--space-1_5); }
+  .composer .recipients-field .to-label { min-height: 28px; font-size: var(--text-phonesm); font-weight: 400; }
+  .composer .recipient-chips { flex: 1 1 0; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); height: 44px; margin-block: calc(var(--space-2) * -1); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .composer .recipient-chips::-webkit-scrollbar { display: none; }
+  .composer .recipient-chips li { flex: none; max-width: none; height: 28px; min-height: 28px; padding: 0 0 0 var(--space-2_5); font-size: var(--text-phonesm); white-space: nowrap; }
+  .composer .recipient-chips li > .icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-3) * -1); border: 12px solid transparent !important; background-clip: padding-box; border-radius: 50% !important; }
+  .composer .recipient-chips .icon { width: 14px; height: 14px; }
+  .composer .add-recipient.icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-2) * -1); border: 8px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); border-radius: 50% !important; }
+  .composer .priority-field { flex: none; margin: 0; min-height: 32px; font-size: var(--text-none); }
+  .composer .priority-field select { box-sizing: border-box; width: 100px !important; max-width: none !important; height: 44px !important; margin: calc(var(--space-1_5) * -1); padding: 0 var(--space-6) 0 var(--space-2_5) !important; border: var(--space-1_5) solid transparent !important; background-clip: padding-box; border-radius: var(--radius-xl) !important; font-size: var(--text-phonesm) !important; background-color: transparent !important; box-shadow: var(--shadow-inset-input) !important; }
+
+  .composer-box { display: grid; grid-template-columns: 4px 32px minmax(0, 1fr) 32px 4px; align-items: end; row-gap: 0; position: relative; }
+  .composer-box::before { content: ""; align-self: stretch; grid-area: 2 / 1 / 3 / -1; border: 1px solid var(--input); border-radius: var(--radius-xl); pointer-events: none; }
+  .composer-box::after { content: ""; align-self: stretch; grid-area: 1 / 1 / 2 / -1; }
+  .composer-box:has(textarea:focus-visible)::before { border-color: var(--ring); outline: var(--ring-width) solid var(--ring); outline-offset: -1px; }
+  .composer-box > :not(textarea, .composer-actions, .draft-attachments) { grid-column: 1 / -1; margin-top: var(--space-1_5); }
+  .composer-box > .draft-attachments { grid-column: 1 / -1; grid-row: 1; margin-bottom: var(--space-1_5); }
+  .composer-box > textarea { grid-column: 3; grid-row: 2; margin: 0; min-height: 38px; padding: calc(var(--space-2) + var(--space-0_5) / 2) var(--space-1) !important; border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none; resize: none; }
+  .composer-box .composer-actions { display: contents; }
+  .composer-box .composer-actions > .hint { display: none; }
+  .composer-box .attachment-picker { grid-column: 2; grid-row: 2; align-self: end; position: relative; width: 32px; height: 32px; margin-bottom: var(--space-1); }
+  .composer-box .attachment-picker > .icon-button { box-sizing: border-box; position: absolute; inset: -6px; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; padding: 0; border: 6px solid transparent !important; background-clip: padding-box; border-radius: var(--radius-xl) !important; }
+  .composer-box .send-button { box-sizing: border-box; grid-column: 4; grid-row: 2; align-self: end; justify-self: center; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-1_5) * -1) calc(var(--space-1_5) * -1) calc(var(--space-0_5) * -1); padding: 0; border: 6px solid transparent !important; background-clip: padding-box; border-radius: var(--radius-xl) !important; }
+}

@@ -29,6 +29,8 @@
   --shadow-sm: 0 1px 3px 0 oklch(0 0 0 / 15%), 0 1px 2px -1px oklch(0 0 0 / 15%);
   --shadow-md: 0 4px 12px -1px oklch(0 0 0 / 22%), 0 2px 4px -2px oklch(0 0 0 / 18%);
   --shadow-lg: 0 10px 24px -3px oklch(0 0 0 / 26%), 0 4px 6px -4px oklch(0 0 0 / 20%);
+  --shadow-inset-input: inset 0 0 0 1px var(--input); --shadow-inset-border: inset 0 0 0 1px var(--border);
+  --text-phonesm: 0.8125rem; --text-phonemd: 0.9375rem; --text-none: 0rem;
   --shadow-halo: 0 0 0 2px var(--card);
   --shadow-error-ring: 0 0 0 1px var(--destructive);
   --shadow-fade-start: -0.4rem 0 0.4rem var(--card);

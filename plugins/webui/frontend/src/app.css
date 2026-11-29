@@ -16,6 +16,7 @@
 @import "./usage.css" layer(legacy);
 @import "./worker-conversation.css" layer(legacy);
 @import "./styles.css" layer(legacy);
+@import "./phone.css" layer(legacy);
 
 .ui-dialog .compact-form :is([data-slot="native-select-wrapper"], select[data-slot="native-select"]) {
   width: 100%;
