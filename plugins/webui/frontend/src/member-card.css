@@ -32,6 +32,9 @@
 .member-facts dd[data-short] { white-space: nowrap; }
 /* The Copy button sits in the value's line without making the row taller than its label. */
 .member-facts .ui-truncated .ui-button { width: max(var(--space-6), var(--hit-height)); height: max(var(--space-6), var(--hit-height)); }
+/* AT-350: a label and the first line of a value with a copy button share a baseline; the button's extra height falls above and below the line. */
+.member-facts dt:has(+ dd .ui-truncated), .member-facts dd:has(.ui-truncated) { align-self: baseline; }
+.member-facts .ui-truncated { vertical-align: baseline; }
 .member-facts .fact[data-historical="true"] dd { color: var(--muted-foreground); }
 .member-facts .fact[role="note"] dd { color: var(--foreground); }
 .member-facts .activity-reason { display: block; color: var(--foreground); }
