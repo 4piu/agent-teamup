@@ -808,6 +808,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .attachment-page-number .ui-input { width: calc(3ch + var(--control-padding) * 2 + 2px); text-align: center; appearance: textfield; }
 .attachment-page-number input::-webkit-inner-spin-button, .attachment-page-number input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 @media (max-width: 640px) {
+  .attachment-pages { --control-padding: var(--space-2); }
   .attachment-range { display: none; }
   .attachment-pages > [data-slot="native-select-wrapper"] { margin-inline-end: auto; }
 }
