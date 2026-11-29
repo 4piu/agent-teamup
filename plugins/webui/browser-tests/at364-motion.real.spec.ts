@@ -139,17 +139,18 @@ for(const width of [1440,390]) {
   const popupID=await page.getByRole("menu").getAttribute("id");expect(popupID).toBeTruthy();
   await page.keyboard.press("Escape");
   // Observe actual close progress, then read and reopen atomically inside that frame.
-  const {before,after}=await trigger.evaluate((el,id)=>new Promise<{before:number;after:number}>((resolve,reject)=>{
+  const {before,after,reopened}=await trigger.evaluate((el,id)=>new Promise<{before:number;after:number;reopened:boolean}>((resolve,reject)=>{
    const timeout=setTimeout(()=>reject(new Error("no painted mid-close opacity within 1 second")),1000);
    const sample=()=>{
     const popup=document.getElementById(id!);const opacity=popup?Number(getComputedStyle(popup).opacity):NaN;
     if(opacity>0&&opacity<1){
      (el as HTMLElement).click();
-     requestAnimationFrame(()=>{clearTimeout(timeout);const current=document.getElementById(id!);resolve({before:opacity,after:current?Number(getComputedStyle(current).opacity):-1});});
+     queueMicrotask(()=>{clearTimeout(timeout);const current=document.getElementById(id!);resolve({before:opacity,after:current?Number(getComputedStyle(current).opacity):-1,reopened:el.getAttribute("aria-expanded")==="true"});});
     }else requestAnimationFrame(sample);
    };requestAnimationFrame(sample);
   }),popupID);
   await expect(page.getByRole("menu")).toBeVisible();
+  expect(reopened,"reopen state committed before the continuity sample").toBe(true);
   expect(before,"interruption occurs during close").toBeGreaterThan(0);expect(before).toBeLessThan(1);
   expect(Math.abs(after-before),"reopen continues from current opacity").toBeLessThan(.25);
   await page.keyboard.press("Escape");
