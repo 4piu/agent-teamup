@@ -7,7 +7,7 @@
 .ui-menu-detail { flex: 1 1 100%; padding-inline-start: calc(var(--space-6) + var(--space-1)); margin-top: calc(var(--space-1) * -1); color: var(--muted-foreground); font-size: var(--text-xs); line-height: 1.35; white-space: normal; }
 .ui-menu .ui-menu-item:has(.ui-menu-detail) { flex-wrap: wrap; }
 .ui-menu.more-menu { width: 260px !important; min-width: 260px !important; max-width: calc(100vw - 16px); }
-.ui-menu.more-menu .ui-menu-item { min-height: 44px; padding-block: var(--space-1_5); gap: var(--space-3); }
+.ui-menu.more-menu .ui-menu-item { min-height: 44px; padding-block: var(--space-1_5); column-gap: var(--space-3) !important; row-gap: 0 !important; }
 
 @media (max-width: 640px) {
   /* Top bar: one 48 px row. */
@@ -21,7 +21,7 @@
   header.topbar .more-button { order: 4; }
   header.topbar .bell-anchor, header.topbar .quick-preference, header.topbar .topbar-settings { display: none; }
   header.topbar .icon-button { flex: none; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; padding: 0; }
-  header.topbar .icon-button[aria-expanded="true"], header.topbar .more-button[data-popup-open] { background: var(--on-deep-hover); }
+  header.topbar .icon-button:is([aria-expanded="true"], [data-popup-open], :hover) { background: var(--on-deep-hover) !important; color: inherit; }
   header.topbar .search-form { display: contents; }
   header.topbar .banner-search[data-phone-search="closed"] .search-form { display: none; }
   /* Search open: Back, the field, Clear. */
