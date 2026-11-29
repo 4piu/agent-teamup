@@ -191,7 +191,7 @@ test("AT366 B-2 changes underneath: a jumped page refreshes and a removed last p
     // The new large file belongs at the beginning, so the jumped page must
     // re-read its offset and pull in the preceding row rather than append it.
     await expect(list.getByText("at366-late.txt",{exact:true})).toHaveCount(0);
-    const removing=await rows(list).locator(".ui-list-primary").allTextContents();expect(removing).toHaveLength(6);
+    const removing=await rows(list).locator(".ui-list-primary").evaluateAll(nodes=>nodes.map(node=>node.getAttribute("aria-label")!));expect(removing).toHaveLength(6);
     for(const name of removing) {
       const remove=list.getByRole("button",{name:`Remove attachment ${name.trim()}`,exact:true});
       await remove.evaluate(el=>el.scrollIntoView({block:"center"}));await remove.click();
