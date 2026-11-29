@@ -102,6 +102,17 @@ const touchActionGeometry = (button: Locator) => button.evaluate(element => {
   };
 });
 
+const lineGeometry = (item: Locator) => item.evaluate(element => {
+  const line = element.querySelector<HTMLElement>(".person-line")!;
+  const metric = (selector: string) => {
+    const node = line.querySelector<HTMLElement>(selector)!;
+    const box = node.getBoundingClientRect();
+    return {right: box.right, clipped: node.scrollWidth > node.clientWidth + 1, overflow: getComputedStyle(node).textOverflow};
+  };
+  return {lineRight: line.getBoundingClientRect().right, presence: metric(".member-presence"),
+    fact: line.querySelector(".person-fact-text") ? metric(".person-fact-text") : null};
+});
+
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
 });
@@ -155,6 +166,18 @@ test("AT-335 B-1: every member state is one 56px two-line row at every width and
       }
       check(row(page, names.busy).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: long activity is on line 2`).toContainText(longActivity);
       check(row(page, names.pending).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: pending command is on line 2`).toContainText("Waiting for the host");
+      if (width === 900 || width === 390) {
+        const offline = await lineGeometry(row(page, names.offline));
+        check(offline.presence.right, `${colorScheme} ${width}: Offline agent presence stays inside line 2`).toBeLessThanOrEqual(offline.lineRight + .5);
+        check(offline.presence.overflow, `${colorScheme} ${width}: shortened Offline agent presence is ellipsized`).toBe("ellipsis");
+        if (width === 900) check(offline.presence.clipped, `${colorScheme} ${width}: Offline agent exercises presence shortening`).toBe(true);
+        else check(offline.presence.clipped, `${colorScheme} ${width}: Offline agent presence stays whole`).toBe(false);
+
+        const busy = await lineGeometry(row(page, names.busy));
+        check(busy.presence.clipped, `${colorScheme} ${width}: presence stays whole while row text can shrink`).toBe(false);
+        check(busy.fact?.clipped, `${colorScheme} ${width}: row text shrinks before presence`).toBe(true);
+        check(busy.fact?.overflow, `${colorScheme} ${width}: shortened row text is ellipsized`).toBe("ellipsis");
+      }
       const findings = await boundsFindings(page, `AT-335 B-1 ${colorScheme} ${width}`, "#roster-panel");
       await testInfo.attach(`layout-bounds-${colorScheme}-${width}.json`, {body: JSON.stringify(findings, null, 2), contentType: "application/json"});
       check(findings, `${colorScheme} ${width}: layout bounds`).toEqual([]);

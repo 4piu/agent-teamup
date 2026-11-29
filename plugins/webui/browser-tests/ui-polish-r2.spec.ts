@@ -54,15 +54,19 @@ test("C-2: every recipient picker row's content starts at the row's left padding
   expect(offsets.some((row) => row.id === "*")).toBe(true);
 });
 
-test("C-3: pointer rows keep no slot for the hidden ⋯, which shows over the badge on hover or focus; touch keeps it visible at 44 px", async ({page}, info) => {
+test("C-3: pointer rows keep no slot for the hidden ⋯; on hover or focus it shows after the badge, which stays; touch keeps it visible at 44 px", async ({page}, info) => {
   await load(page);
   const rows = page.locator("#roster-panel .person");
   expect(await rows.count()).toBeGreaterThan(3);
   const geometry = () => rows.evaluateAll((items) => items.map((row) => {
     const head = row.querySelector(".person-head")!.getBoundingClientRect();
+    const name = row.querySelector(".person-name")!.getBoundingClientRect();
     const badge = row.querySelector(".person-badge")!.getBoundingClientRect();
     const more = row.querySelector(".member-actions .ui-button") as HTMLElement | null;
-    return {head: {right: head.right}, badge: {left: badge.left, right: badge.right, top: badge.top, width: badge.width}, more: more ? {opacity: getComputedStyle(more).opacity, width: more.getBoundingClientRect().width, height: more.getBoundingClientRect().height, centre: more.getBoundingClientRect().left + more.getBoundingClientRect().width / 2} : null};
+    const moreBox = more?.getBoundingClientRect();
+    return {row: {height: row.getBoundingClientRect().height}, head: {right: head.right}, name: {right: name.right},
+      badge: {left: badge.left, right: badge.right, top: badge.top, width: badge.width},
+      more: more && moreBox ? {opacity: getComputedStyle(more).opacity, left: moreBox.left, right: moreBox.right, width: moreBox.width, height: moreBox.height, centre: moreBox.left + moreBox.width / 2} : null};
   }));
   if (info.project.name === "phone") {
     // Touch: ⋯ always visible in its own 44 px column; the badge and the ⋯ do not overlap.
@@ -80,22 +84,27 @@ test("C-3: pointer rows keep no slot for the hidden ⋯, which shows over the ba
   for (const row of idle) expect(Math.abs(row.badge.right - row.head.right)).toBeLessThanOrEqual(1);
   expect(new Set(idle.map((row) => Math.round(row.badge.right))).size).toBe(1);
   for (const row of idle.filter((item) => item.more)) expect(row.more!.opacity).toBe("0");
-  // Hover: ⋯ over the badge's place, the badge hidden, nothing moved.
+  // AT-335 replaced the old over-badge hover rule: shown, the compact ⋯ follows the visible badge and takes its width from the name.
   const target = rows.nth(idle.findIndex((row) => row.more));
   await target.hover();
   const hovered = (await geometry())[idle.findIndex((row) => row.more)];
   const before = idle[idle.findIndex((row) => row.more)];
+  const gap = parseFloat(await target.locator(".person-head").evaluate((head) => getComputedStyle(head).columnGap));
   expect(hovered.more!.opacity).toBe("1");
-  expect(hovered.more!.centre).toBeGreaterThanOrEqual(hovered.badge.left);
-  expect(hovered.more!.centre).toBeLessThanOrEqual(hovered.badge.right + 1);
-  expect(hovered.more!.width).toBeGreaterThanOrEqual(parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) * 2 - 1); // its 2 rem target
-  expect(await target.locator(".person-badge").evaluate((badge) => getComputedStyle(badge).visibility)).toBe("hidden");
-  expect(hovered.badge).toEqual(before.badge);
+  expect(Math.abs(hovered.more!.right - hovered.head.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(hovered.badge.right + gap - hovered.more!.left)).toBeLessThanOrEqual(1);
+  expect(hovered.name.right).toBeLessThanOrEqual(hovered.badge.left + 1);
+  expect(Math.abs(hovered.badge.top - before.badge.top)).toBeLessThanOrEqual(.5);
+  expect(Math.abs(hovered.row.height - 56)).toBeLessThanOrEqual(.5);
+  const compact = parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) * 1.75;
+  expect(Math.abs(hovered.more!.width - compact)).toBeLessThanOrEqual(.5);
+  expect(Math.abs(hovered.more!.height - compact)).toBeLessThanOrEqual(.5);
+  expect(await target.locator(".person-badge").evaluate((badge) => getComputedStyle(badge).visibility)).toBe("visible");
   // Keyboard focus on ⋯ shows it too.
   await page.mouse.move(2, 2);
   await target.locator(".member-actions .ui-button").focus();
   await expect(target.locator(".member-actions .ui-button")).toHaveCSS("opacity", "1");
-  await expect(target.locator(".person-badge")).toHaveCSS("visibility", "hidden");
+  await expect(target.locator(".person-badge")).toHaveCSS("visibility", "visible");
 });
 
 // C-4: the decided Settings texts (contract B.4). General and Access show exactly the listed help texts and labels.
