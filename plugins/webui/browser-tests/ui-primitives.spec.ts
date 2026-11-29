@@ -45,7 +45,11 @@ test("Sheet traps focus and closes on Esc, the backdrop and a swipe down from th
  expect(await sheet.evaluate(element=>element.contains(document.activeElement))).toBe(true);
  await page.keyboard.press("Escape");await expect(sheet).toHaveCount(0);await expect(page.locator("#ui-sheet")).toBeFocused();
  await open();await page.mouse.click(5,5);await expect(sheet).toHaveCount(0);
- await open();const handle=await sheet.locator(".ui-sheet-grab").boundingBox();
+ await open();
+ // This case drives a physical swipe from measured coordinates: read them after
+ // the opening transform finishes, so the handle cannot move away before down.
+ await sheet.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+ const handle=await sheet.locator(".ui-sheet-grab").boundingBox();
  await page.mouse.move(handle!.x+handle!.width/2,handle!.y+handle!.height/2);await page.mouse.down();await page.mouse.move(handle!.x+handle!.width/2,handle!.y+20);await page.mouse.up();
  await expect(sheet).toBeVisible();
  await page.mouse.move(handle!.x+handle!.width/2,handle!.y+handle!.height/2);await page.mouse.down();await page.mouse.move(handle!.x+handle!.width/2,handle!.y+handle!.height/2+120,{steps:5});await page.mouse.up();
