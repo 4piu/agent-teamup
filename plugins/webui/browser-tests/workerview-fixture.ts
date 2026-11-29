@@ -97,7 +97,7 @@ export class WorkerviewRoom extends W6RealRoom {
   }
   async showMembers(page:Page) {if(!await page.locator("#roster-panel").isVisible())await page.getByRole("button",{name:"Members",exact:true}).click();}
   async open(page:Page,w:WVWorker) {
-    await this.showMembers(page);await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();
+    await this.showMembers(page);await personRow(page,w.name).hover();await personRow(page,w.name).getByRole("button",{name:`Actions for ${w.name}`,exact:true}).click();
     await page.getByRole("menuitem",{name:"Open conversation",exact:true}).click();await expect(panel(page,w.name)).toBeVisible();return panel(page,w.name);
   }
 }
