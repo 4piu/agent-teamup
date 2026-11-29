@@ -50,6 +50,68 @@ it("WV-18 renders prompt text, safe Markdown, and a tool disclosure with explici
   expect(document.querySelector(".worker-conversation-details")?.textContent).toContain("Shown 7 bytes of 2.9 KB.");
   expect([...document.querySelectorAll("pre")].map(pre=>pre.textContent)).toEqual(["go test","OK"]);
 });
+it("AT-343 U-1 names and groups tool details and omits Copy for empty output", async () => {
+  const call = newest.items[2];
+  const page = {...newest, items: [...newest.items, {
+    ...call, id: "empty", tool: {...call.tool!, status: "done" as const, output: "", output_bytes: 0}
+  }]};
+  const {controller} = controllerWith([host], page);
+  await controller.workers.refreshHosts();
+  await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>, controller);
+
+  for (const id of ["t", "empty"]) {
+    const row = document.querySelector(`li[data-conversation-item="${id}"]`)!;
+    await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Details"]')!.click());
+    const details = row.querySelector(".worker-conversation-details")!;
+    expect(details.hasAttribute("hidden")).toBe(false);
+    const rail = details.querySelector(".worker-conversation-details-rail")!;
+    expect(rail).toBeInstanceOf(HTMLElement);
+    for (const name of ["Input", "Output"]) {
+      const box = rail.querySelector<HTMLPreElement>(`[role="group"][aria-label="${name}"]`)!;
+      expect(box.tabIndex).toBe(0);
+      expect(box.parentElement?.previousElementSibling?.textContent).toBe(name);
+      const copy = rail.querySelector(`button[aria-label="Copy ${name.toLowerCase()}"]`);
+      if (id === "empty" && name === "Output") {
+        expect(box.textContent).toBe("No output");
+        expect(copy).toBeNull();
+      } else {
+        expect(copy).toBeInstanceOf(HTMLButtonElement);
+      }
+    }
+  }
+});
+
+it("AT-343 U-2 copies the displayed text and only the latest attempt publishes status", async () => {
+  const input = "  go test\n\n  ./...\t";
+  const call = newest.items[2];
+  const page = {...newest, items: [{...call, tool: {...call.tool!, input}}]};
+  const {controller} = controllerWith([host], page);
+  await controller.workers.refreshHosts();
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+  vi.spyOn(window, "navigator", "get").mockReturnValue(Object.create(navigator, {
+    clipboard: {value: {writeText}}
+  }));
+  await mount(<WorkerConversationPanel member={member} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>, controller);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Details"]')!.click());
+  const copy = document.querySelector<HTMLButtonElement>('[aria-label="Copy input"]')!;
+  const status = copy.parentElement!.querySelector('[role="status"]')!;
+  await act(async () => copy.click());
+  expect(writeText).toHaveBeenLastCalledWith(input);
+  expect(status.textContent).toBe("Copied.");
+
+  let resolveEarlier!: () => void;
+  writeText.mockImplementationOnce(() => new Promise<void>(resolve => {resolveEarlier = resolve;}));
+  await act(async () => copy.click());
+  expect(status.textContent).toBe("");
+  writeText.mockRejectedValueOnce(new Error("Clipboard denied"));
+  await act(async () => copy.click());
+  expect(status.textContent).toBe("Copy failed.");
+
+  await act(async () => resolveEarlier());
+  expect(status.textContent).toBe("Copy failed.");
+  expect(writeText.mock.calls).toEqual([[input], [input], [input]]);
+});
+
 it.each([
  ["operator","managed",true,true], ["operator","managed",false,false], ["operator","byoc",true,false], ["member","managed",true,false],
 ] as const)("WV-17 menu role=%s mode=%s online=%s offers Conversation=%s",async(role,mode,online,expected)=>{

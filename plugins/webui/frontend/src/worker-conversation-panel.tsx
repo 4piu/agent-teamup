@@ -232,6 +232,41 @@ function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;exp
     <ol ref={list} id={id} hidden={!expanded} aria-hidden={!expanded} inert={!expanded}>{children}</ol>
   </li>;
 }
+function ToolDetail({label, text}: {label: "Input" | "Output"; text: string}) {
+  const attempt = useRef(0);
+  const [copyStatus, setCopyStatus] = useState("");
+  const lowerLabel = label.toLowerCase();
+
+  async function copy() {
+    const current = ++attempt.current;
+    setCopyStatus("");
+    let status: string;
+    try {
+      await navigator.clipboard.writeText(text);
+      status = "Copied.";
+    } catch {
+      status = "Copy failed.";
+    }
+    if (attempt.current === current) setCopyStatus(status);
+  }
+
+  return <div className="worker-tool-detail">
+    <div className="worker-tool-caption">{label}</div>
+    <div className="worker-tool-box">
+      <pre tabIndex={0} role="group" aria-label={label} data-empty={!text || undefined}>{text || `No ${lowerLabel}`}</pre>
+      {text !== "" && <>
+        <Button className="worker-tool-copy" variant="ghost" size="icon-sm" aria-label={`Copy ${lowerLabel}`} data-tooltip="Copy" onClick={copy}>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+            <rect x="9" y="9" width="11" height="11" rx="2"/>
+            <path d="M5 15V6a2 2 0 012-2h8"/>
+          </svg>
+        </Button>
+        <span className="worker-tool-copy-status" role="status">{copyStatus}</span>
+      </>}
+    </div>
+  </div>;
+}
+
 const ConversationEntry = memo(function ConversationEntry({item, running, expanded, onToggle}: {item: ConversationItem; running: boolean; expanded:boolean; onToggle?:(button:HTMLElement)=>void}) {
   const id=useId(),button=useRef<HTMLButtonElement>(null);
   const html = useMemo(() => item.kind === "reply" ? renderMarkdown(item.text ?? "") : "", [item.kind, item.text]);
@@ -244,7 +279,14 @@ const ConversationEntry = memo(function ConversationEntry({item, running, expand
         <span className="worker-conversation-summary" onClick={()=>button.current && onToggle?.(button.current)}>{tool.summary}</span>
         <Button ref={button} className="worker-tool-details" variant="ghost" size="icon" aria-label="Details" data-tooltip={expanded?"Hide details":"Show details"} aria-expanded={expanded} aria-controls={id} onClick={event=>onToggle?.(event.currentTarget)}><Chevron expanded={expanded}/></Button>
       </div>
-      <div id={id} hidden={!expanded} className="worker-conversation-details"><strong>Input</strong><pre tabIndex={0}>{tool.input}</pre><CutNote text={tool.input} full={tool.input_bytes}/><strong>Output</strong><pre tabIndex={0}>{tool.output}</pre><CutNote text={tool.output} full={tool.output_bytes}/></div>
+      <div id={id} hidden={!expanded} className="worker-conversation-details">
+        <div className="worker-conversation-details-rail">
+          <ToolDetail label="Input" text={tool.input}/>
+          <CutNote text={tool.input} full={tool.input_bytes}/>
+          <ToolDetail label="Output" text={tool.output}/>
+        </div>
+        <CutNote text={tool.output} full={tool.output_bytes}/>
+      </div>
     </> : item.kind==="prompt" ? <div className="worker-conversation-request">
       <p className="worker-conversation-prompt">{item.text}</p><CutNote text={item.text??""} full={item.text_bytes}/>
     </div> : <><div className="markdown"><RenderedHTML html={html}/></div><CutNote text={item.text??""} full={item.text_bytes}/></>}
