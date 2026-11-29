@@ -500,7 +500,6 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 
 .ui-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
 .ui-dialog .compact-form .ui-form-control :is(.ui-select, .ui-input) { width: 100%; max-width: none; }
-.ui-dialog .compact-form [data-slot="native-select-wrapper"] { width: 100%; min-width: 0; }
 .ui-dialog details { margin-top: var(--space-1); }
 .ui-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); }
 
@@ -702,7 +701,7 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 .search-form input[type="search"] { width: 100%; }
 .search-scope { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); }
 .search-results { list-style: none; padding: 0; margin: var(--space-2) 0; display: grid; gap: var(--space-1); }
-.search-result { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2_5); width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--radius-md); padding: var(--space-2); color: inherit; font: inherit; cursor: pointer; }
+.search-result { width: 100%; text-align: left; color: inherit; font: inherit; }
 .search-result:hover, .search-result:focus-visible { border-color: var(--border); background: var(--primary-soft); }
 .search-result-body { display: grid; gap: var(--space-1); min-width: 0; }
 .search-result-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); }

@@ -47,18 +47,18 @@
 .settings-body .room-policy-editor textarea { max-width: none; }
 
 .settings-body > .ui-form-section, .trusted-settings > .ui-form-section:not(:first-child) { margin-top: var(--space-6); }
-.settings-body :is(.attachment-list-head, .attachment-list > .ui-list, .plugin-list, .runtime-toolbar) {
+.settings-body :is(.attachment-list-group, .plugin-list, .runtime-toolbar) {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
-.settings-body :is(.attachment-list > .ui-list, .plugin-list):empty { display: none; }
+.settings-body :is(.attachment-list-group > .ui-list, .plugin-list):empty { display: none; }
 .settings-body .plugin-list { gap: 0; }
-.settings-body :is(.attachment-list > .ui-list > li, .plugin-row, .runtime-card, .runtime-toolbar) {
+.settings-body :is(.attachment-list-group > .ui-list > li, .plugin-row, .runtime-card, .runtime-toolbar) {
   min-height: 52px;
   padding: var(--space-3) var(--space-4);
 }
 .settings-body :is(.plugin-row, .runtime-card) { border: 0; margin: 0; }
-.settings-body :is(.attachment-list > .ui-list > li + li, .plugin-row + .plugin-row, .runtime-card + .runtime-card) {
+.settings-body :is(.attachment-list-group > .ui-list > li + li, .plugin-row + .plugin-row, .runtime-card + .runtime-card) {
   border-top: 1px solid var(--border);
   border-radius: 0;
 }
@@ -66,10 +66,11 @@
   font-size: var(--text-base);
   font-weight: 600;
 }
-.settings-body .attachment-list-head { padding: var(--space-3) var(--space-4); }
+.settings-body .attachment-list-heading { margin-bottom: var(--space-2); }
+.settings-body .attachment-list-heading h3 { margin: 0; }
+.settings-body .attachment-list-head { padding: var(--space-3) var(--space-4) 0; }
 .settings-body .diagnostics > section > h3 { margin: 0 0 var(--space-2); }
 .settings-body .diagnostics .runtime-card { border-inline: 1px solid var(--border); border-radius: 0; }
 .settings-body .diagnostics .runtime-card:first-of-type { border-top: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .settings-body .diagnostics .runtime-card:last-of-type { border-bottom: 1px solid var(--border); border-end-start-radius: var(--radius-lg); border-end-end-radius: var(--radius-lg); }
-.settings-body .attachment-list > .ui-list { margin-top: var(--space-6); }
 .settings-body :is(.plugin-row > div > strong, .runtime-card > summary, .runtime-card dt) { font-weight: 400; }

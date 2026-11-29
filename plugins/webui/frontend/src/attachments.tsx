@@ -209,18 +209,21 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   const failure = error ?? shownError;
   useEffect(() => { if (failure) requestAnimationFrame(() => region.current?.querySelector<HTMLElement>(".ui-alert")?.scrollIntoView({block: "nearest"})); }, [failure]);
   return <section ref={region} tabIndex={-1} className="attachment-list" aria-label={channelID ? "Channel attachments" : "Room attachments"} aria-busy={loading}>
-    <div className="attachment-list-head"><div className="attachment-list-heading"><h3>Attachments</h3>
+    <div className="attachment-list-heading"><h3>Attachments</h3>
       <label>Sort <Select value={order} onChange={(event) => void pager.setOrder(event.target.value as AttachmentOrder)}>
         <option value="size">Largest first</option><option value="newest">Newest first</option>
       </Select></label></div>
-    <label className="attachment-search"><Icon name="search" />
-      <Input className="ui-input" type="search" value={q} maxLength={200} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} /></label></div>
+    <div className="attachment-list-group">
+    <div className="attachment-list-head"><label className="attachment-search"><Icon name="search" />
+      <Input className="ui-input" type="search" value={q} maxLength={200} aria-label="Search files" placeholder="Search files" onChange={(event) => pager.setQuery(event.target.value)} /></label>
     {page && <p className="field-note" title={`${page.total_bytes} bytes`}>{page.total_count} {page.total_count === 1 ? "file" : "files"} · {attachmentBytes(page.total_bytes)}</p>}
+    </div>
     {loading && !page && <p className="empty" role="status">Loading attachments…</p>}
     {page?.attachments.length === 0 && <p className="empty">{applied ? `No files match "${applied}".` : "No attachments."}</p>}
     <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller}
       showMessage={async (entry) => { const shown = await showMessage(entry); if (shown === false) setShownError("This message isn't available."); return shown; }} removed={() => pager.removeRow(item.id)} />)}</ul>
     {failure && <Alert tone="error" title="Couldn’t load files." detail={failure} action={{label: "Retry", onClick: () => { setShownError(undefined); void (page ? pager.refresh() : pager.open()); }}} />}
+    </div>
     {page && range && <nav className="attachment-pages" aria-label="Attachment pages"><span className="attachment-range">{range}</span>
       <Button variant="outline" type="button" disabled={pager.state.index === 0 || loading} onClick={() => void pager.previous()}>Previous</Button>
       <Button variant="outline" type="button" disabled={!page.next_cursor || loading} onClick={() => void pager.next()}>Next</Button></nav>}
