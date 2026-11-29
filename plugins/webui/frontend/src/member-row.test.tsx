@@ -35,6 +35,10 @@ it("MR-1..MR-3 presence is the dot; line 2 holds only what the dot cannot say; a
     expect(seen.querySelector(".person-line")?.textContent).toBe("Busy · Last seen Oct 29");
     const busy = render({...member, kind: "agent", control_mode: "byoc", activity: {...idle, status: "busy"}, runtime: {title: {text: "Fix the build"}} as never});
     expect(busy.querySelector(".person-badge")?.textContent).toBe("Busy");
+    expect(busy.querySelector(".ui-badge-dot, .ui-badge-spinner")).toBeNull();
+    expect(busy.querySelector(".person-badge")?.hasAttribute("data-fixed")).toBe(true);
+    expect(render({...member, kind: "agent", control_mode: "byoc", activity: idle}).querySelector(".person-badge")?.hasAttribute("data-fixed")).toBe(true);
+    expect(render({...member, kind: "agent", control_mode: "byoc", activity: {...idle, status: "waiting"}}).querySelector(".person-badge")?.hasAttribute("data-fixed")).toBe(false);
     expect(busy.querySelector(".person-line")?.textContent).toBe("Busy · Fix the build");
   } finally { controller.stop(); }
 });
@@ -54,7 +58,7 @@ it("seam pending row age ticks even when preload is false",async()=>{
  }finally{act(()=>root.unmount());controller.stop();element.remove();vi.restoreAllMocks();vi.useRealTimers();}
 });
 
-it("UIFIX shows an offline paused agent as a dot and Mail paused", () => {
+it("UIFIX shows an offline paused agent as Mail paused, text only", () => {
  const member = {id:"mem_agent",kind:"agent",display_name:"Agent",presence:"offline",membership:"active",control_mode:"byoc",mail_paused:true,worker:null,activity:null,runtime:null,last_online_at:null} as Member;
  const controller = new RoomController({} as RoomTransport);
  const reorder: Reorder = {sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}), menuOrder: () => ({up: () => {}, down: () => {}})};
@@ -63,7 +67,7 @@ it("UIFIX shows an offline paused agent as a dot and Mail paused", () => {
   host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
   const badge = host.querySelector(".person-badge");
   expect(badge?.textContent).toBe("Mail paused");
-  expect(badge?.querySelector(".ui-badge-dot")).not.toBeNull();
+  expect(badge?.querySelector(".ui-badge-dot, .ui-badge-spinner")).toBeNull();
  } finally { controller.stop(); }
 });
 

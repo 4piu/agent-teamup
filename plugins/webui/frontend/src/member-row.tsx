@@ -32,7 +32,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const lastSeen = !online ? member.last_online_at ?? undefined : undefined;
   const badges = offline ? <span className="person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="neutral">{member.kind === "agent" && member.mail_paused ? "Host offline · mail paused" : "Host offline"}</Badge></span>
     : presenceOnly ? null
-    : <Badge tone={badge.tone} dot={badge.label === "Mail paused" || badge.label.startsWith("Busy")} busy={badge.busy} className="person-badge">{badge.label}</Badge>;
+    : <Badge tone={badge.tone} className="person-badge" data-fixed={badge.label === "Busy" || badge.label === "Idle" || undefined}><span>{badge.label}</span></Badge>;
   const hasLine = Boolean(badges || line || lastSeen || lineTime);
   const parts: React.ReactNode[] = [];
   if (line) parts.push(<span key="fact" className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span>);
