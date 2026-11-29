@@ -5,6 +5,8 @@ import AxeBuilder from "@axe-core/playwright";
 import {WorkerviewRoom,type WVWorker} from "./workerview-fixture";
 import {personRow,openMemberCard} from "./member-card-helpers";
 import {openSettings as openSettingsControl} from "./phone-controls";
+import {messageAction} from "./message-actions";
+import {clearDefaultRecipients} from "./composer-helpers";
 import {boundsFindings} from "./bounds";
 import {setChoiceByHit} from "./choice-hit";
 import {armMotion,takeMotion,checkMotion,checkMirrored} from "./at364-motion-sampler";
@@ -83,6 +85,34 @@ for(const width of [1440,390]) {
    await armMotion(page,".tooltip-layer");await page.mouse.move(0,0);checkMotion(await takeMotion(page,info,"tooltip-close"),120,true);
   }
   expect(await boundsFindings(page,`AT364 B-1 ${width}`)).toEqual([]);
+ });
+ test(`AT364 B-1 page-drawn recipient and mention lists ${width}`,async({page},info)=>{
+  await page.setViewportSize({width,height:900});await choice(page,"Normal");await closePhonePane(page);
+  await clearDefaultRecipients(page);
+  const box=page.getByRole("textbox",{name:"Message",exact:true});
+  const lists=[
+   {name:"recipient picker",selector:".recipient-picker",open:()=>page.getByRole("button",{name:"Add recipient",exact:true}).click(),close:()=>page.keyboard.press("Escape")},
+   {name:"member suggestions",selector:".mention-picker",open:()=>box.fill("@AT364"),close:()=>box.press("Escape")},
+   {name:"channel suggestions",selector:".mention-picker",open:()=>box.fill("#glo"),close:()=>box.press("Escape")}
+  ];
+  for(const list of lists){
+   await armMotion(page,list.selector);await list.open();
+   const opened=await takeMotion(page,info,`${list.name}-open`);checkMotion(opened,120,false);
+   await armMotion(page,list.selector);await list.close();
+   const closed=await takeMotion(page,info,`${list.name}-close`);checkMotion(closed,120,true);checkMirrored(opened,closed);
+   await box.fill("");
+  }
+  // A real room message supplies the existing Reactions popup; the worker is fake and both gates are released.
+  await room.say(worker);await room.waitState(worker.member,"running","busy");
+  room.release(worker,"edit");room.release(worker,"finish");await room.waitState(worker.member,"running","idle");
+  const row=page.locator("[data-message-id]").filter({hasText:"(WORKERVIEW) scripted shell and edit"}).first();
+  await row.scrollIntoViewIfNeeded();await expect(row).toBeVisible();
+  const selector='[role="dialog"][aria-label="Reactions"]';
+  await armMotion(page,selector);await messageAction(page,row,"Add reaction");
+  const opened=await takeMotion(page,info,"Reactions-open");checkMotion(opened,120,false);
+  await expect(page.getByRole("searchbox",{name:"Search emoji",exact:true})).toBeVisible();
+  await armMotion(page,selector);await page.keyboard.press("Escape");
+  const closed=await takeMotion(page,info,"Reactions-close");checkMotion(closed,120,true);checkMirrored(opened,closed);
  });
  test(`AT364 B-2 closing releases input and focus immediately ${width}`,async({page},info)=>{
   await page.setViewportSize({width,height:900});await choice(page,"Normal");
