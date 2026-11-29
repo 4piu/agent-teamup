@@ -151,18 +151,21 @@ describe("AT-347 the card's Usage reads like Context", () => {
   const w = (kind: "five_hour" | "weekly", resets_at: string | null, historical = false) => ({...item, historical, bucket_id: "c", bucket_label: null, slot: kind, kind,
     window_minutes: kind === "weekly" ? 10080 : 300, used_percent: kind === "weekly" ? 4 : 20, resets_at});
   it("U-1 one full-width block per window: caption under the bar, meters unchanged", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-10-20T12:00:00Z"));
+    try {
     const m = agent({...emptyRuntime, limits: [w("weekly", "2026-10-21T12:00:00Z"), w("five_hour", "2026-10-20T13:10:00Z")]});
     const markup = renderToStaticMarkup(<MemberCardBody member={m} />);
     expect(markup).not.toContain("member-usage-segment");
     const caps = markup.split('class="member-usage-block"').slice(1).map(x => x.match(/<span class="limit-text">(.*?)<\/span><\/span><\/span>/)![1].replace(/<[^>]*>/g, ""));
-    expect(caps[0]).toMatch(/^5-hour · 20% · resets .+/);
-    expect(caps[1]).toMatch(/^Weekly · 4% · resets .+/);
+    expect(caps[0]).toMatch(/^5-hour · 20% · resets \d+:\d\d [AP]M$/);
+    expect(caps[1]).toMatch(/^Weekly · 4% · resets [A-Z][a-z]{2} \d+$/);
     expect(markup).toContain('aria-label="5-hour limit"');
     expect(markup).toContain('aria-valuetext="20% used, resets ');
     expect(markup).toContain('aria-label="Weekly limit"');
     const none = text(label(agent({...emptyRuntime, limits: [w("weekly", null)]})).Usage.value);
     expect(none).toBe("Weekly · 4%");
-    expect(renderToStaticMarkup(label(agent({...emptyRuntime, limits: [w("weekly", "2026-10-21T12:00:00Z")]})).Usage.value as never)).toContain('title="');
+    expect(renderToStaticMarkup(label(agent({...emptyRuntime, limits: [w("weekly", "2026-10-21T12:00:00Z")]})).Usage.value as never)).toContain('title="Wednesday, October 21, 2026 at ');
+    } finally { clock.mockRestore(); }
   });
   it("U-2 only the historical window's block carries the marker", () => {
     const html = renderToStaticMarkup(label(agent({...emptyRuntime, limits: [w("five_hour", null, true), w("weekly", null)]})).Usage.value as never);
