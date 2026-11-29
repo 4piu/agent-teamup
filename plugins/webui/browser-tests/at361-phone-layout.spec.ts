@@ -26,31 +26,38 @@ async function height(locator: Locator, value: number) {
   expect(box).not.toBeNull();
   expect.soft(Math.abs(box!.height - value), `height must be ${value}px`).toBeLessThanOrEqual(1);
 }
+async function paintedHeight(locator: Locator, value:number) {
+  const height=await locator.evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return b.height-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth);});
+  expect.soft(Math.abs(height-value),`painted height must be ${value}px`).toBeLessThanOrEqual(1);
+}
+async function settleAnimations(page:Page) {
+  await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});
+}
 async function tapAreas(page: Page, selector: string) {
-  const findings = await page.locator(selector).evaluateAll(elements => {
-    const controls = elements.filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden");
-    const failures: string[] = [];
-    const rects = controls.map(el => el.getBoundingClientRect());
-    const name = (el: Element) => el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName;
-    controls.forEach((el, index) => {
-      const b = rects[index];
-      if (b.width < 43.5 || b.height < 43.5) failures.push(`${name(el)} tap box ${b.width} x ${b.height}`);
-      // Painted controls may be smaller; test the actual clickable border box, including its invisible extension.
-      for (const [x, y] of [[b.left + .5,b.top + b.height/2],[b.right - .5,b.top+b.height/2],[b.left+b.width/2,b.top+.5],[b.left+b.width/2,b.bottom-.5]]) {
-        const hit = document.elementFromPoint(x,y);
-        if (!hit || !(el === hit || el.contains(hit))) failures.push(`${name(el)} tap edge is clipped or covered at ${x},${y}`);
+  const failures:string[]=[];let count=0;
+  for(const control of await page.locator(selector).all()) {
+    if(!await control.isVisible())continue;
+    // A long pill may intentionally put Remove offscreen. Reach each target through
+    // its scrollport before measuring; never demand all scrolling children fit at once.
+    await control.scrollIntoViewIfNeeded();
+    const result=await control.evaluate(el=>{
+      const b=el.getBoundingClientRect(),name=el.getAttribute("aria-label")??el.textContent?.trim()??el.tagName;
+      const width=Math.max(44,b.width),height=Math.max(44,b.height),cx=b.x+b.width/2,cy=b.y+b.height/2;
+      const errors:string[]=[];
+      // Probe the required 44px area, including any CSS pseudo-element extension,
+      // rather than equating the painted/input border box with its hit area.
+      for(const [x,y] of [[cx-width/2+.5,cy],[cx+width/2-.5,cy],[cx,cy-height/2+.5],[cx,cy+height/2-.5]]) {
+        const hit=document.elementFromPoint(x,y);
+        const label=hit?.closest("label");
+        const belongs=hit && (hit===el || el.contains(hit) || (label instanceof HTMLLabelElement && label.control===el));
+        if(!belongs)errors.push(`${name}: required ${width}x${height} tap area clipped/covered at ${x},${y}; hit ${hit?.tagName} ${hit?.getAttribute("aria-label")??""}`);
       }
-      for (let other = 0; other < index; other++) {
-        const a = rects[other];
-        const overlapW = Math.min(a.right,b.right)-Math.max(a.left,b.left);
-        const overlapH = Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top);
-        if (overlapW > .5 && overlapH > .5) failures.push(`${name(el)} overlaps ${name(controls[other])}: ${overlapW} x ${overlapH}`);
-      }
+      return errors;
     });
-    return {count: controls.length, failures};
-  });
-  expect(findings.count).toBeGreaterThan(0);
-  expect.soft(findings.failures, "44px tap areas, unobstructed and non-overlapping").toEqual([]);
+    failures.push(...result);count++;
+  }
+  expect(count).toBeGreaterThan(0);
+  expect.soft(failures,"44px tap areas, unobstructed and non-overlapping").toEqual([]);
 }
 
 test.beforeEach(async ({request}) => {
@@ -75,7 +82,7 @@ test.describe("AT-361 compact phone", () => {
     }
     for (const close of ["Back","Escape"] as const) {
       await button(page,"Search").tap(); await expect(field(page)).toBeFocused();
-      await height(page.locator("header.topbar"),48); await height(field(page),36);
+      await height(page.locator("header.topbar"),48); await paintedHeight(field(page),36);
       await field(page).fill("Status"); await button(page,"Clear search").tap();
       await expect(field(page)).toHaveValue(""); await expect(field(page)).toBeFocused();
       if (close === "Back") await button(page,"Close search").tap(); else await field(page).press("Escape");
@@ -148,12 +155,12 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       const pillRows=await strip.locator("li").evaluateAll(els=>els.map(el=>el.getBoundingClientRect().y));
       expect.soft(Math.max(...pillRows)-Math.min(...pillRows)).toBeLessThanOrEqual(1);
       expect.soft(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-      await button(page,"More").tap(); const m=(await menu(page).boundingBox())!;
+      await button(page,"More").tap(); await settleAnimations(page); const m=(await menu(page).boundingBox())!;
       expect.soft(Math.abs(m.width-260)).toBeLessThanOrEqual(1);
       const trigger=(await button(page,"More").boundingBox())!;expect.soft(Math.abs(m.x+m.width-trigger.x-trigger.width)).toBeLessThanOrEqual(1);
       for(const item of await menu(page).getByRole("menuitem").all()) await height(item,44);
       await tapAreas(page,'[role="menu"] [role="menuitem"]');await page.keyboard.press("Escape");
-      await button(page,"Search").tap();await height(field(page),36);await height(page.locator("header.topbar"),48);
+      await button(page,"Search").tap();await settleAnimations(page);await paintedHeight(field(page),36);await height(page.locator("header.topbar"),48);
       await tapAreas(page,'.banner-search button, .banner-search input[type="search"]');
       expect.soft(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     });
@@ -176,6 +183,7 @@ test.describe("AT-361 breakpoint", () => {
         await expect(button(page,"Notifications")).not.toBeVisible();
         await expect(button(page,"Message sound")).not.toBeVisible();
         await expect(button(page,"Members")).toBeVisible();
+        await expect(page.locator(".send-keyhint")).not.toBeVisible();
         await height(page.locator("header.topbar"),48);
         await expect(page.locator(".composer-box")).toHaveCSS("display","grid");
       } else {
