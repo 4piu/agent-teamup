@@ -110,7 +110,7 @@ test("Alt+↓ and Alt+↑ move a focused channel row, save at once and announce 
   expect(testInfo.project.name).toBe("desktop");
 });
 
-test("a channel and member move one place by drag or, on touch, row menus", async ({page, request}) => {
+test("a channel and member move one place through their reorder controls", async ({page, request}) => {
   await load(page);
   await moveChannel(page, "# webui", "Move up", "# reviews");
   await showChannels(page);
@@ -126,18 +126,7 @@ test("a channel and member move one place by drag or, on touch, row menus", asyn
   const before = await memberNames(page).allTextContents();
   const first = memberRow(page, before[0]);
   await first.getByRole("button", {name: `Actions for ${before[0]}`}).click();
-  if (phone(page)) {
-    await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
-  } else {
-    // CP-5: member menu moves belong only to touch. Keep the same saved-order
-    // oracle through the desktop drag control after checking both are absent.
-    for (const name of ["Move up", "Move down"]) await expect(page.getByRole("menuitem", {name, exact:true})).toHaveCount(0);
-    await page.keyboard.press("Escape");
-    await first.hover();
-    const next = memberRow(page, before[1]);
-    const height = (await next.boundingBox())!.height;
-    await first.getByRole("button", {name:`Drag ${before[0]} to reorder`}).dragTo(next, {targetPosition:{x:60,y:height-2}});
-  }
+  await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
   await expect(memberNames(page)).toHaveText([before[1], before[0], ...before.slice(2)]);
   await savedRevision(request, 2, page);
   expect((await saved(request)).document.members).toHaveLength(before.length);
@@ -161,7 +150,7 @@ test("on touch every row's menu moves it up or down, and an end row says why it 
   expect((await saved(request)).document.revision).toBe(1);
 });
 
-test("dragging a row by its handle moves it", async ({page, request}) => {
+test("dragging a channel by its handle and a member by its row moves each", async ({page, request}) => {
   test.skip(phone(page), "drag is a pointer behaviour");
   await load(page);
   await channelRow(page, "# webui").hover();
@@ -171,7 +160,8 @@ test("dragging a row by its handle moves it", async ({page, request}) => {
   const names = await memberNames(page).allTextContents();
   const last = memberRow(page, names.at(-1)!);
   await last.hover();
-  await last.getByRole("button", {name: `Drag ${names.at(-1)} to reorder`}).dragTo(memberRow(page, names[0]), {targetPosition: {x: 60, y: 2}});
+  const transfer = await nativeDrag(page, last, memberRow(page, names[0]), false);
+  await last.dispatchEvent("dragend", {dataTransfer: transfer});
   await expect(memberNames(page)).toHaveText([names.at(-1)!, ...names.slice(0, -1)]);
   await savedRevision(request, 2, page);
 });
@@ -333,10 +323,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       return;
     }
     await source.hover();
-    const transfer = await nativeDrag(page, source.getByRole("button", {name: `Drag ${names.at(-1)} to reorder`}), target, false);
+    const transfer = await nativeDrag(page, source, target, false);
     await expect(source).toHaveAttribute("data-dragging", "true");
     expect(await source.evaluate((element) => getComputedStyle(element).borderTopStyle)).toBe("solid");
     await page.screenshot({path: testInfo.outputPath(`member-cards-${colorScheme}-${testInfo.project.name}.png`)});
-    await source.getByRole("button", {name: `Drag ${names.at(-1)} to reorder`}).dispatchEvent("dragend", {dataTransfer: transfer});
+    await source.dispatchEvent("dragend", {dataTransfer: transfer});
   });
 }
