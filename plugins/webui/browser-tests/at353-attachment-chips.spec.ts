@@ -76,18 +76,23 @@ for (const theme of ["light","dark"] as const) test(`AT-353 B-2 resize every fra
   await page.setViewportSize({width:1440,height:900}); await page.emulateMedia({colorScheme:theme}); await seed(request,sets.mixed); await load(page,sets.mixed);
   const before = await geometry(page.locator(message));
   await page.evaluate(selector => {
-    const w = window as unknown as {at353Frames: Array<{width:number; widths:number[]; heights:number[]}>; at353Stop:boolean}; w.at353Frames=[]; w.at353Stop=false;
-    const sample = () => {const set=document.querySelector(selector)!; const boxes=[...set.children].map(c=>c.getBoundingClientRect()); w.at353Frames.push({width:set.getBoundingClientRect().width,widths:boxes.map(b=>b.width),heights:boxes.map(b=>b.height)}); if(!w.at353Stop)requestAnimationFrame(sample);};requestAnimationFrame(sample);
+    const w = window as unknown as {at353Frames: Array<{width:number; widths:number[]; heights:number[]}>; at353Observer:ResizeObserver}; w.at353Frames=[];
+    const set=document.querySelector(selector)!;
+    // Alice's painted-frame ruling: create this observer after the mounted page's
+    // sizing observer. Sample after that observer has updated W, before paint.
+    // rAF runs earlier and would pair the new R with the previous W.
+    w.at353Observer = new ResizeObserver(() => {const boxes=[...set.children].map(c=>c.getBoundingClientRect());w.at353Frames.push({width:set.getBoundingClientRect().width,widths:boxes.map(b=>b.width),heights:boxes.map(b=>b.height)});});
+    w.at353Observer.observe(set);
   },message);
   const handle=page.getByRole("separator",{name:"Resize members",exact:true}), b=(await handle.boundingBox())!;
   await page.mouse.move(b.x+b.width/2,b.y+150); await page.mouse.down(); await page.mouse.move(b.x-220,b.y+150,{steps:24}); await page.mouse.up();
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-  const frames=await page.evaluate(()=>{const w=window as unknown as {at353Frames:Array<{width:number;widths:number[];heights:number[]}>;at353Stop:boolean};w.at353Stop=true;return w.at353Frames;});
+  const frames=await page.evaluate(()=>{const w=window as unknown as {at353Frames:Array<{width:number;widths:number[];heights:number[]}>;at353Observer:ResizeObserver};w.at353Observer.disconnect();return w.at353Frames;});
   await info.attach("resize-frames",{body:JSON.stringify(frames),contentType:"application/json"});
   expect(new Set(frames.map(f=>Math.round(f.width))).size,"real intermediate conversation widths").toBeGreaterThan(3);
   for(const f of frames){expect.soft(Math.max(...f.widths)-Math.min(...f.widths),"frame equal widths").toBeLessThanOrEqual(.5);expect.soft(Math.max(...f.heights)-Math.min(...f.heights),"frame equal heights").toBeLessThanOrEqual(.5);}
   const natural=Math.max(before.minimum,...before.chips.map(c=>c.natural));
-  for(const f of frames){const cols=Math.max(1,Math.min(3,Math.floor((f.width+before.gap+.01)/(before.minimum+before.gap))));const expected=Math.min(natural,(f.width-(cols-1)*before.gap)/cols);for(const w of f.widths)expect.soft(Math.abs(w-expected),"frame width follows current row without old-size flash").toBeLessThanOrEqual(2);}
+  for(const f of frames){const cols=Math.max(1,Math.min(3,Math.floor((f.width+before.gap+.01)/(before.minimum+before.gap))));const expected=Math.min(natural,(f.width-(cols-1)*before.gap)/cols);for(const w of f.widths)expect.soft(Math.abs(w-expected),"painted-phase width follows current row without old-size flash").toBeLessThanOrEqual(.5);}
   const after=await geometry(page.locator(message)); expect(Math.abs(after.width-before.width)).toBeGreaterThan(100); expect(Math.abs(after.chips[0].width-before.chips[0].width),"W follows available row").toBeGreaterThan(5); check(after,sets.mixed,"after panel resize");
 });
 for(const width of [1440,900,390]) for(const theme of ["light","dark"] as const) test(`AT-353 B-3 composer/conversation guards ${width} ${theme}`,async({page,request},info)=>{
