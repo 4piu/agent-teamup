@@ -111,7 +111,26 @@ catalog once at the final head, according to the testing protocol; preserve
 all original reports. Do not repeat a completed broad run for an unchanged
 head merely because these focused cases also exist.
 
-## Prepared model-free command
+## Go-only A-1 grant and command
+
+Dave's `msg_y96tcdrfx11yzt712k3zvfzknc` permits A-1 once when load is below 4
+and no browser run is active; stop above load 8. A-2 through A-8 on main are
+recorded as blocked at its missing adapter, without native/model calls. A-9
+needs a later explicit scheduling grant; ask Dave after 08:45Z.
+
+`acceptance/followup/antigravity_test.go` uses the maintained scratch-room
+builder and the same fake for A-1 without launching any browser.
+`run-go.py` builds the core then invokes only that acceptance case, checks
+reservation/resources, and retains command/base/tester-head logs.
+After a fresh start-condition check, use new scratch/evidence paths:
+
+```sh
+python3 acceptance/antigravity/run-go.py --head <full-tester-head> --base <exact-main-head> \
+  --scratch /home/foo/Documents/Project/teamup-work/scratch/at345/tess-a1-main \
+  --evidence /home/foo/Documents/Project/teamup-work/logs/at345/tess/a1-main
+```
+
+## Prepared model-free browser command
 
 `fake-agy.py`, `antigravity.real.case.ts` and
 `playwright.antigravity.config.ts` implement the real-host A-1 and the A-9
@@ -138,7 +157,7 @@ syntax parse is not a test result. Current validation consists only of Python
 and TypeScript syntax parses and `git diff --check`; all runtime oracles remain
 unproven.
 
-## Fail-before evidence and execution hold
+## Fail-before evidence and execution hold history
 
 Dave's assignment `msg_wsaqcr08x0bmzjncfgtxyv70n8` explicitly holds every heavy
 run until he confirms the fail-before window. Preparing and committing this
