@@ -19,7 +19,7 @@ test.beforeEach(async({page},info)=>{
 });
 test.afterEach(async()=>{await room?.cleanup();});
 async function closePhonePane(page:Page) {
-  if(page.viewportSize()!.width<=640 && await page.locator('.drawer-scrim[data-open="true"]').count()){
+  if(page.viewportSize()!.width<=640 && await page.getByRole("button",{name:"Close side panel",exact:true}).isVisible()){
     await page.getByRole("button",{name:"Close side panel",exact:true}).dispatchEvent("click");
     await expect(page.locator(".drawer-scrim")).not.toBeVisible();
   }
@@ -72,7 +72,7 @@ for(const width of [1440,390]) {
   const point=await page.getByRole("menu").evaluate(el=>{
    const r=el.getBoundingClientRect(),button=document.createElement("button");
    button.id="at364-underlay";button.textContent="Motion underlay";
-   Object.assign(button.style,{position:"fixed",left:`${r.x+r.width/2-24}px`,top:`${r.y+r.height/2-20}px`,width:"48px",height:"40px",zIndex:"1"});
+   Object.assign(button.style,{position:"fixed",left:`${r.x+r.width/2-24}px`,top:`${r.y+r.height/2-20}px`,width:"48px",height:"40px",zIndex:String(Number(getComputedStyle(document.documentElement).getPropertyValue("--z-toast"))-1)});
    button.addEventListener("click",()=>{const w=window as any;w.__at364Click={at:performance.now(),closing:!!document.querySelector('[data-ending-style],[data-ui-exit]')};});
    document.body.append(button);return {x:r.x+r.width/2,y:r.y+r.height/2};
   });
@@ -102,7 +102,15 @@ for(const width of [1440,390]) {
   const labels=await settings.locator('.ui-form-label-text').allTextContents();expect(labels.indexOf("Animations")).toBe(labels.indexOf("Accent colour")+1);
   await settings.getByRole("button",{name:"Close",exact:true}).click();await expect(settings).toHaveCount(0);
   for(const mode of ["Normal","Fast"] as const){
-   await choice(page,mode);await armMotion(page,'[role="menu"]');await actions(page);const rec=await takeMotion(page,info,`${mode}-open`);checkMotion(rec,mode==="Fast"?60:120,false);
+   await choice(page,mode,true);
+   const short=await page.getByRole("dialog",{name:"Settings",exact:true}).evaluate(el=>{
+    const seconds=(s:string)=>s.split(",").map(v=>parseFloat(v)*(v.trim().endsWith("ms")?1:1000));
+    return {choice:seconds(getComputedStyle(el.querySelector(".choice-mark")!).transitionDuration),switch:seconds(getComputedStyle(el.querySelector(".switch-track")!,"::after").transitionDuration)};
+   });
+   for(const durations of Object.values(short))for(const duration of durations)expect(duration,"short control durations follow selected speed").toBeCloseTo(mode==="Fast"?60:120,0);
+   await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();
+   await expect(page.getByRole("dialog",{name:"Settings",exact:true})).toHaveCount(0);
+   await armMotion(page,'[role="menu"]');await actions(page);const rec=await takeMotion(page,info,`${mode}-open`);checkMotion(rec,mode==="Fast"?60:120,false);
    await armMotion(page,'[role="menu"]');await page.keyboard.press("Escape");checkMotion(await takeMotion(page,info,`${mode}-close`),mode==="Fast"?60:120,true);
   }
   for(const mode of ["Off","System"] as const){
