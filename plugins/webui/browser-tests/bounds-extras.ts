@@ -13,6 +13,11 @@ const replyScene = (action: "Reply" | "Reply all") => async (page: Page) => {
   await page.waitForTimeout(300);
 };
 export const extras: Array<{id: string; prepare?: (request: APIRequestContext) => Promise<void>; open: (page: Page) => Promise<void>}> = [
+  ...(["member", "channel"] as const).map(kind=>({id:`composer-${kind}-suggestions`,open:async(page:Page)=>{
+    const box=page.getByRole("textbox",{name:"Message",exact:true});
+    await box.pressSequentially(kind==="member"?"@":"#");
+    await expect(page.getByRole("listbox",{name:kind==="member"?"Members to mention":"Channels to mention",exact:true})).toBeVisible();
+  }})),
   {id: "phone-more", open: async (page) => {
     test.skip(page.viewportSize()!.width > 640, "More belongs to the compact phone layout");
     await page.getByRole("button", {name:"More",exact:true}).click();
