@@ -164,6 +164,9 @@ func quotaWindows(raw json.RawMessage, at time.Time) ([]adapter.LimitWindow, err
 			json.Unmarshal(bucket.Reset, &reset) != nil || reset.IsZero() {
 			return nil, fmt.Errorf("invalid Copilot quota for %q", slot)
 		}
+		if !reset.After(at) {
+			reset = time.Time{}
+		}
 		label := slot
 		if slot == "premium_interactions" {
 			label = "Premium requests"

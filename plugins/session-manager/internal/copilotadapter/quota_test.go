@@ -20,16 +20,32 @@ import (
 
 func TestQuotaWindows(t *testing.T) {
 	const sample = `{"quotaSnapshots":{"chat":{"entitlementRequests":0,"isUnlimitedEntitlement":true,"remainingPercentage":100},"premium_interactions":{"entitlementRequests":200,"isUnlimitedEntitlement":false,"remainingPercentage":95.6,"resetDate":"2026-11-29T14:12:25.544Z"}}}`
-	at := time.Now().UTC()
-	windows, err := quotaWindows([]byte(sample), at)
-	if err != nil || len(windows) != 1 {
-		t.Fatal(windows, err)
+	reset := time.Date(2026, time.November, 29, 14, 12, 25, 544000000, time.UTC)
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want time.Time
+	}{
+		{name: "reset before read", at: reset.Add(time.Minute)},
+		{name: "reset at read", at: reset},
+		{name: "reset after read", at: reset.Add(-time.Nanosecond), want: reset},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			windows, err := quotaWindows([]byte(sample), tc.at)
+			if err != nil || len(windows) != 1 {
+				t.Fatal(windows, err)
+			}
+			teamuptest.CheckWorkerReportLimits(t, (&Adapter{}).ID(), windows)
+			w := windows[0]
+			if w.BucketID != "copilot" || w.Slot != "premium_interactions" || w.BucketLabel != "Premium requests" || w.Kind != "other" || w.WindowMinutes != 43200 || w.Source != "copilot.quota" || math.Abs(w.UsedPercent-4.4) > 1e-10 {
+				t.Fatal(w)
+			}
+			if !w.ResetsAt.Equal(tc.want) {
+				t.Fatalf("reset = %v, want %v", w.ResetsAt, tc.want)
+			}
+		})
 	}
-	teamuptest.CheckWorkerReportLimits(t, (&Adapter{}).ID(), windows)
-	w := windows[0]
-	if w.BucketID != "copilot" || w.Slot != "premium_interactions" || w.BucketLabel != "Premium requests" || w.Kind != "other" || w.WindowMinutes != 43200 || w.Source != "copilot.quota" || math.Abs(w.UsedPercent-4.4) > 1e-10 || w.ResetsAt.Format(time.RFC3339Nano) != "2026-11-29T14:12:25.544Z" {
-		t.Fatal(w)
-	}
+	at := reset.Add(time.Minute)
 	const unlimited = `{"quotaSnapshots":{"chat":{"entitlementRequests":0,"isUnlimitedEntitlement":true,"resetDate":""}}}`
 	if windows, err := quotaWindows([]byte(unlimited), at); err != nil || len(windows) != 0 {
 		t.Fatal(windows, err)
