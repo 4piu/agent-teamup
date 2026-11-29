@@ -34,7 +34,7 @@ test("Popover and Menu retain no nodes or listeners after 50 cycles",async({page
 test("CSP stays unchanged with zero violations in Chromium and WebKit",async({page,browserName},info)=>{
  test.skip(browserName!=="chromium"||info.project.name!=="desktop","one cross-engine oracle is sufficient");
  const check=async(p:import("@playwright/test").Page)=>{await p.addInitScript(()=>{(window as unknown as {__csp:string[]}).__csp=[];document.addEventListener("securitypolicyviolation",event=>(window as unknown as {__csp:string[]}).__csp.push(event.violatedDirective));});const response=await p.goto(url);await p.locator("#ui-menu").click();await p.getByRole("menu").waitFor();const csp=response?.headers()["content-security-policy"]??"";expect(csp).toContain("style-src 'self'");expect(csp).toContain("script-src 'self'");expect(csp).not.toMatch(/unsafe-inline|nonce-/);expect(await p.evaluate(()=>(window as unknown as {__csp:string[]}).__csp)).toEqual([]);};
- await check(page);const browser=await webkit.launch();const context=await browser.newContext();const other=await context.newPage();try{await check(other);}finally{await browser.close();}
+ await check(page);const browser=await webkit.launch({args:[]});const context=await browser.newContext();const other=await context.newPage();try{await check(other);}finally{await browser.close();}
 });
 
 test("Sheet traps focus and closes on Esc, the backdrop and a swipe down from the handle",async({page})=>{
