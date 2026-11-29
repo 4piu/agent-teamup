@@ -37,15 +37,15 @@ test("AUTORESUME L-15/R-37: limits show each window without links and mark histo
     await request.post(`${mock}/test/worker`, { data: { member_id: member, worker: { ...record.worker, resumes_at:null, limits } } });
     await load(page);
     const card = await openMemberCard(page, personRow(page, name));
-    // WU-3: one Usage fact, one segment per window; a historical window greys its own segment.
+    // WU-3: one Usage fact, one block per window; a historical window greys its own block.
     const usage = fact(page, card, "Usage");
     const first = usage.getByRole("meter", {name:"5-hour limit",exact:true}), second = usage.getByRole("meter", {name:"Weekly limit",exact:true});
     await expect(first).toHaveAttribute("aria-valuetext", /^37% used, resets /);
     await expect(second).toHaveAttribute("aria-valuetext", /^12% used, resets /);
     await expect(first).toHaveAttribute("aria-valuenow", "37");
     await expect(second).toHaveAttribute("aria-valuenow", "12");
-    // The fact itself reads as historical when any window is (WU-3); each segment carries its own mark.
-    const segment = (meter: typeof first) => meter.locator("xpath=ancestor::*[contains(@class,'member-usage-segment')][1]");
+    // The fact itself reads as historical when any window is (WU-3); each block carries its own mark.
+    const segment = (meter: typeof first) => meter.locator("xpath=ancestor::*[contains(@class,'member-usage-block')][1]");
     await expect(segment(second)).toHaveAttribute("data-historical", "true");
     await expect(segment(first)).not.toHaveAttribute("data-historical", "true");
     await expect(usage.locator("a")).toHaveCount(0);

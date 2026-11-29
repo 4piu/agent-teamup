@@ -147,7 +147,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const color of colors) expect(contrast(color, rgb(panel))).toBeGreaterThanOrEqual(3);
     await expect(meters.and(card.locator("[aria-valuenow='8']"))).toHaveAttribute("aria-valuetext", /^8% used, resets /);
     await expect(meters.and(card.locator("[aria-valuenow='96']"))).toHaveAttribute("aria-valuetext", /^96% used, resets /);
-    await expect(card.locator(".member-usage-segment", {hasText: /96% · /})).toBeVisible();
+    await expect(card.locator(".member-usage-block", {hasText: / · 96% · resets /})).toBeVisible();
     await expect(card).not.toContainText(/almost|close to|warning/i);
     await card.screenshot({path: testInfo.outputPath(`limit-bars-${colorScheme}-${testInfo.project.name}.png`)});
   });
