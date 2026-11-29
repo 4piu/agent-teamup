@@ -6,11 +6,11 @@
 .person-head { position: relative; --head-gap: var(--space-1_5); display: flex; align-items: center; gap: var(--head-gap); min-width: 0; height: 1.25rem; }
 .person-name { flex: 1 1 0; min-width: 5ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
 .person-badge { flex: none; white-space: nowrap; }
-/* The presence dot (AT-369), drawn 10 px at the avatar's bottom-right corner. Online: filled; offline: a 2 px ring, hollow centre. */
-.person-dot { position: absolute; left: calc(-1 * var(--space-3) - 8px); top: calc(0.625rem + 1.125rem - 8px); box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; box-shadow: var(--shadow-halo); }
-.person-body:has(.person-line) .person-dot { top: calc(1.25rem + 1.125rem - 8px); }
-.person-dot[data-presence="online"] { background: var(--success); }
-.person-dot[data-presence="offline"] { border: 2px solid var(--muted-foreground); background: transparent; }
+/* The presence dot (AT-369) is the avatar's own dot, drawn 10 px at its bottom-right corner with an even 2 px halo. Online: filled --success; offline: a 2 px --muted-foreground ring, hollow centre.
+   The span after the name carries the presence for assistive technology only. */
+.person .presence-dot { right: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; background: var(--success); box-shadow: var(--shadow-halo); }
+.person .presence-dot[data-online="false"] { border: 2px solid var(--muted-foreground); background: var(--card); }
+.person-dot { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .person-part { display: contents; }
 /* Busy and Idle share one width (the wider, Busy) with the word centred: an invisible "Busy" sizes the pill. */
 .ui-badge[data-fixed] { display: inline-grid; justify-items: center; }
