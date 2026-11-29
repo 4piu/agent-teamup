@@ -471,11 +471,15 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 .segmented button { border: 0; background: transparent; color: var(--foreground); padding: var(--space-1_5) var(--space-3); cursor: pointer; }
 .segmented button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 650; }
 .plugin-settings > p:first-child { margin-block-start: 0; }
-.plugin-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
-.plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-2_5) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.plugin-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.plugin-row:last-child { border-bottom: 0; }
 .plugin-row > .hint, .plugin-row > .plugin-actions { grid-column: 1 / -1; }
-.plugin-row > div:first-child { overflow-wrap: anywhere; }
+.plugin-row > .plugin-copy { overflow-wrap: anywhere; }
+.plugin-copy > strong { display: block; font-weight: 500; }
+.plugin-copy > .hint { display: block; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: var(--space-1_5); }
+.plugin-remove { color: var(--error-ink); }
 .ui-dialog .compact-form { margin: 0; }
 /* A long option never widens a dialog past the screen (owner, 2026-10-14). */
 /* Add agent keeps one width as its fields appear (rule 13). */
@@ -702,7 +706,7 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 .search-result-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); }
 .search-result-head strong { color: var(--foreground); }
 .search-excerpt { overflow-wrap: anywhere; white-space: pre-wrap; }
-.search-excerpt mark, .search-file-name mark { background: var(--primary-soft); color: var(--foreground); font-weight: 700; border-radius: var(--radius-sm); padding: 0 var(--space-0_5); }
+.search-excerpt mark, .search-file-name mark { background: var(--primary-soft); color: inherit; padding: 0; margin: 0; }
 .search-results:empty { display: none; }
 .search-results[data-stale="true"] { opacity: .55; }
 .banner-search { position: relative; flex: 1 1 24rem; width: 100%; max-width: 36rem; min-width: 8rem; margin-inline: auto; z-index: var(--z-sticky); }
@@ -918,6 +922,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .ui-list-row.search-result { border: 0; border-radius: var(--radius-lg); cursor: default; }
 .ui-list-row.search-result:hover { background: var(--accent); }
 .attachment-list-row .attachment-size { color: var(--muted-foreground); font-size: var(--text-sm); text-align: end; white-space: nowrap; }
+.attachment-list-row .attachment-facts { display: grid; justify-items: end; color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-sm); white-space: nowrap; }
 .attachment-list .ui-list { max-width: none; }
 .attachment-list-row .ui-list-media { display: flex; align-items: center; min-height: max(var(--leading-sm), 24px); }
 .attachment-list-row .ui-list-media .icon { width: 1rem; height: 1rem; }
@@ -963,6 +968,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .search-files > svg { display: inline-block; width: 16px; height: 16px; vertical-align: middle; margin-right: var(--space-1); }
 
 .plugin-source { margin-top: var(--space-3); }
+.plugin-source { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); }
 .plugin-source-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .plugin-source-controls > input[type="text"] { flex: 1; min-width: 0; }
 .plugin-source-reference, .plugin-source-fingerprint { overflow-wrap: anywhere; }
@@ -1044,3 +1050,17 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
     linear-gradient(to top, var(--border), transparent) center bottom / 100% var(--space-2) no-repeat scroll;
 }
 .plugin-source h4 { font-size: var(--text-base); line-height: var(--leading-base); }
+
+/* AT-342 DSYS-2: remaining list and detail surfaces use the shared page rhythm. */
+.question-detail > * { width: 100%; max-width: 40rem; margin-inline: 0; }
+.question-detail .question-card { max-width: 40rem; }
+.banner-search .search-results { margin-bottom: var(--space-3); gap: 0; }
+.details-panel section.attachment-list { margin-block-start: 0; }
+.runtime-group-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.runtime-group-heading h3 { margin: 0; }
+.diagnostics > section.diagnostics-plugins { margin-block-start: 0; }
+.runtime-plugin-list { margin-top: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.runtime-plugin-list > .runtime-card { margin: 0; padding: var(--space-3) var(--space-4); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+.runtime-plugin-list > .runtime-card:last-child { border-bottom: 0; }
+.runtime-card > .ui-details-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.runtime-card > .ui-details-summary > strong { font-weight: 500; overflow-wrap: anywhere; }

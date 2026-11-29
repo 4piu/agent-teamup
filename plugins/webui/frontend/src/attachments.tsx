@@ -168,8 +168,8 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
   return <>
     <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={activate}
-      meta={<span className="attachment-details"><span>{sender} · # {channel}</span><Time value={item.created_at}/></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{error}</span> : undefined}
-      trailing={<><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><FileDownload url={url} name={item.file_name}/>
+      meta={<span className="attachment-details"><span>{sender} · # {channel}</span></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{error}</span> : undefined}
+      trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>showOpen.run(()=>showMessage(item))}/>
         <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
     {image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}

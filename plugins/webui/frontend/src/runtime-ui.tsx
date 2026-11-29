@@ -99,8 +99,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
       : runtime.storage && runtime.storage.attachments_bytes > runtime.storage.attachments_warn_bytes
         && <Alert tone="warning" title={`Attachments use ${attachmentBytes(runtime.storage.attachments_bytes)}. Nothing is removed automatically.`} className="storage-notice" />}
     {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel="Dismiss error" />}
-    <div className="runtime-toolbar"><Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>Refresh runtime</Button></div>
-    <section aria-labelledby="plugins-heading"><h3 id="plugins-heading">Plugins</h3>{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</section>
+    <section className="diagnostics-plugins" aria-labelledby="plugins-heading"><div className="runtime-group-heading"><h3 id="plugins-heading">Plugins</h3><Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>Refresh runtime</Button></div><div className="runtime-plugin-list">{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</div></section>
   </div>;
 }
 
@@ -158,7 +157,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
       const newer = release && newerRelease(release.newest_version, plugin.observed_version);
       return <li key={plugin.plugin_id} className="plugin-row">
-        <div><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
+        <div className="plugin-copy"><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
         <Badge className="plugin-state">{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>}
         {runtime.clientNotes?.[plugin.plugin_id] && <p className="hint">{runtime.clientNotes[plugin.plugin_id]}</p>}
@@ -171,7 +170,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
             {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
           </>}
           {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
-          {!webui && <Button variant="destructive" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
+          {!webui && <Button variant="outline" className="plugin-remove" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
         </div>}
       </li>;
     })}</ul>}
@@ -290,7 +289,7 @@ function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: Plu
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
-  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><span>{plugin.plugin_id} <Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></span></summary>
+  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><strong>{pluginName(plugin)}</strong><Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></summary>
     <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{runningVersionText(plugin)}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{runtimeRowText(plugin)}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>

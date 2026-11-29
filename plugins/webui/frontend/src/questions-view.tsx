@@ -155,7 +155,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   if (selected) {
     const message = controller.currentQuestion(selected);
     const asker = memberByID.get(message.sender_member_id);
-    return <section className="questions-view messages-region" aria-labelledby="question-detail-heading">
+    return <section className="questions-view question-detail messages-region" aria-labelledby="question-detail-heading">
       <div className="question-detail-bar">
         <Button variant="link" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</Button>
       </div>
