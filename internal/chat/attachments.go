@@ -426,6 +426,7 @@ type AttachmentFilter struct {
 	ChannelID string
 	Limit     int
 	Cursor    string
+	Offset    int
 	// Query keeps files whose name contains it, ignoring case (Unicode simple
 	// case folding). Empty keeps every file.
 	Query string
@@ -433,6 +434,8 @@ type AttachmentFilter struct {
 
 // MaxAttachmentQueryChars bounds AttachmentFilter.Query, in characters.
 const MaxAttachmentQueryChars = 200
+
+const maxAttachmentOffset = 1_000_000
 
 // AttachmentPage is one page of the file list. Totals cover every current
 // row the filter selects, read with the page.
@@ -452,9 +455,9 @@ type attachmentCursor struct {
 }
 
 // ListAttachments pages current attachments by size or by message order,
-// both descending with the attachment ID breaking ties. Pages are read fresh
-// by key: a row is never repeated or skipped because others changed, but
-// this is not a snapshot across pages.
+// both descending with the attachment ID breaking ties. An offset counts
+// from the start of the current result set. A cursor resumes from its last
+// key. Each page and its totals are read in the same snapshot.
 func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilter) (AttachmentPage, error) {
 	if filter.Order != attachmentOrderSize && filter.Order != attachmentOrderNewer {
 		return AttachmentPage{}, fmt.Errorf("%w: order must be size or newest", ErrInvalidRequest)
@@ -467,6 +470,12 @@ func (r *Repository) ListAttachments(ctx context.Context, filter AttachmentFilte
 	}
 	if filter.Limit < 1 || filter.Limit > maxHistoryLimit {
 		return AttachmentPage{}, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidRequest, maxHistoryLimit)
+	}
+	if filter.Offset < 0 || filter.Offset > maxAttachmentOffset {
+		return AttachmentPage{}, fmt.Errorf("%w: offset must be between 0 and %d", ErrInvalidRequest, maxAttachmentOffset)
+	}
+	if filter.Offset != 0 && filter.Cursor != "" {
+		return AttachmentPage{}, fmt.Errorf("%w: offset and cursor cannot be used together", ErrInvalidRequest)
 	}
 	if !utf8.ValidString(filter.Query) {
 		return AttachmentPage{}, fmt.Errorf("%w: q must be valid UTF-8", ErrInvalidRequest)
@@ -534,6 +543,10 @@ FROM message_attachments a JOIN messages m ON m.message_id = a.message_id`+where
 	}
 	query += " ORDER BY " + key + " DESC, a.attachment_id DESC LIMIT ?"
 	args = append(args, filter.Limit+1)
+	if filter.Offset > 0 {
+		query += " OFFSET ?"
+		args = append(args, filter.Offset)
+	}
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return AttachmentPage{}, fmt.Errorf("list attachments: %w", err)
@@ -605,6 +618,9 @@ func listMatchingAttachments(ctx context.Context, tx *sql.Tx, filter AttachmentF
 		}
 		page.TotalCount++
 		total += entry.SizeBytes
+		if page.TotalCount <= int64(filter.Offset) {
+			continue
+		}
 		entryKey := entry.SizeBytes
 		if filter.Order == attachmentOrderNewer {
 			entryKey = entry.AcceptedSequence
