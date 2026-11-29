@@ -41,7 +41,7 @@ function editDisk(values: Record<string, unknown>) {
   mkdirSync(dirname(settingsFile()), {recursive: true});
   writeFileSync(settingsFile(), JSON.stringify({...document, ...values}, null, 2));
 }
-async function open(page: Page) {await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); return panel;}
+async function open(page: Page) {await pairW1W2FromTerminal(page, room.launchURL, () => room.browserOutput); await expect(page.locator(".connection"), "setup: real page connected").toHaveAttribute("data-state", "connected"); const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); const advanced = panel.getByRole("button", {name: "Advanced", exact: true}); if (await advanced.getAttribute("aria-expanded") !== "true") await advanced.click(); return panel;}
 async function save(row: Locator) {await row.getByRole("button", {name: "Save", exact: true}).click();}
 async function heldSave(page: Page) {
   let release!: () => void, entered!: () => void;

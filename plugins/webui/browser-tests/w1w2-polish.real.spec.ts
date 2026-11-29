@@ -59,12 +59,12 @@ test(`P-2 R-15 / DS-14 the away label and its minutes control, one line or stack
 });
 test("P-3 R-5 room and channel instruction textareas use panel control width",async({page})=>{
  await open(page);const panel=await roomTab(page),field=panel.getByRole("textbox",{name:"Room instructions",exact:true});await field.scrollIntoViewIfNeeded();await capture(page,"P-3-room-width");
- // Alice's P-3 ruling (spec 5d821a6): entry fields are at most 12 rem; the instructions area sits below the groups at the tab's content width, capped at 26.25 rem.
+ // AT-338 layout sheet: entry fields keep SP-8 sizes; Room instructions fills its padded wide row under the label.
  const rem=await page.evaluate(()=>parseFloat(getComputedStyle(document.documentElement).fontSize));
  const entryField=await entry(panel,"display_name").getByRole("textbox").boundingBox();
  expect(entryField!.width,"P-3: a Room entry field is at most 12 rem").toBeLessThanOrEqual(12*rem+1);
- const roomField=await field.boundingBox(),content=await field.locator('xpath=ancestor::*[@role="tabpanel"][1]').evaluate(el=>{const style=getComputedStyle(el);return el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);});
- expect(Math.abs(roomField!.width-Math.min(content,26.25*rem)),"P-3: the instructions area is the tab's content width, capped at 26.25 rem").toBeLessThanOrEqual(1);
+ const roomField=await field.boundingBox(),content=await field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ui-form-row ")][1]').evaluate(el=>{const style=getComputedStyle(el);return el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);});
+ expect(Math.abs(roomField!.width-content),"AT-338: Room instructions fills the wide row's content width").toBeLessThanOrEqual(1);
  await page.keyboard.press("Escape");const snap=await room.coreCall<{channels:Array<{id:string;name:string}>}>("GET","/v1/snapshot",undefined,operator);expect(snap.status).toBe(200);
  if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Channels",exact:true}).click();
  await page.locator(".channel-button").filter({hasText:`# ${snap.body.channels[0].name}`}).click();await page.getByRole("button",{name:"Edit channel",exact:true}).click();

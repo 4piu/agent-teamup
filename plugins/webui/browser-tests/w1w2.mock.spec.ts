@@ -11,7 +11,7 @@ const config = () => ({revision: "w1w2-fixture-revision", problems: ["plugins/de
   {key: "on_demand", label: "Start and stop the room automatically", group: "room", unit: "boolean", minimum: null, maximum: null, never_value: null, saved: true, running: false, default: false, start_only: true, applies_at_next_start: true, meaning: "Whether the room stops itself when idle."},
   {key: "allow_dismissed_rejoin", label: "Let removed agents join again", group: "room", unit: "boolean", minimum: null, maximum: null, never_value: null, saved: false, running: false, default: false, start_only: false, applies_at_next_start: false, meaning: "Whether a dismissed agent may rejoin."}],
   plugins: {"demo.plugin": {enabled: true}, "missing.plugin": {enabled: false}}, templates: {Example: {adapter: "fixture"}}});
-async function roomTab(page: Page) {const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); return panel;}
+async function roomTab(page: Page) {const panel = await settings(page); await panel.getByRole("tab", {name: "Room", exact: true}).click(); const advanced = panel.getByRole("button", {name: "Advanced", exact: true}); if (await advanced.getAttribute("aria-expanded") !== "true") await advanced.click(); return panel;}
 let configDocument: ReturnType<typeof config>;
 test.beforeEach(async ({page, request}) => {
   await request.post(`${origin}/test/reset`); await request.post(`${origin}/test/seed-demo`);
@@ -26,7 +26,7 @@ for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered 
   // S-1: the Room tab shows the room groups only; plugin sections and Worker templates moved out.
   expect(headings).toEqual(["Messages and delivery", "Attachments and usage", "Logs and backups"]);
   for (const gone of ["Demo Plugin", "missing.plugin", "Worker templates"]) expect(headings).not.toContain(gone);
-  const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Close a silent connection after"); await expect(row, "TD-13: the raw key is hint text").toContainText("connection_timeout_ms");
+  const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Close a silent connection after"); await expect(row, "AT-338 ST-9: raw setting keys are not shown").not.toContainText("connection_timeout_ms");
   await expect(row, "TD-13: saved equals the default, so no Default line").not.toContainText("Default:");
   await expect(entry(panel, "on_demand")).toContainText("Applies at next start · running: false");
   await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toHaveCount(0);
