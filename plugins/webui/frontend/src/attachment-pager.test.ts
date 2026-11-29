@@ -24,18 +24,22 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("attachment paging (A-1 to A-3)", () => {
-  it("shows 50 rows a page with the range, and Previous returns the same rows", async () => {
-    const {fetch} = room();
+  it("shows 50 rows a page with the range, and Previous uses the saved cursor", async () => {
+    const {fetch, calls} = room();
     const pager = new AttachmentPager(fetch, () => undefined);
     await pager.open();
     expect(pageRange(pager.state)).toBe("1–50 of 120");
     const first = ids(pager);
     await pager.next();
+    const second = ids(pager);
     expect(pageRange(pager.state)).toBe("51–100 of 120");
     await pager.next();
     expect(pageRange(pager.state)).toBe("101–120 of 120");
     expect(pager.state.page!.next_cursor).toBeNull();
-    await pager.previous(); await pager.previous();
+    await pager.previous();
+    expect(calls.at(-1)).toMatchObject({cursor: "c50", offset: undefined});
+    expect(ids(pager)).toEqual(second);
+    await pager.previous();
     expect(ids(pager)).toEqual(first);
     expect(pager.state.index).toBe(0);
   });
@@ -65,11 +69,42 @@ describe("attachment paging (A-1 to A-3)", () => {
     await pager.open(); await pager.next(); await pager.next();
     world.remove(100);
     await pager.refresh();
+    expect(world.calls.slice(-2)).toEqual([
+      {order: "size", q: "", cursor: "c100", offset: undefined, limit: 50},
+      {order: "size", q: "", cursor: "c50", offset: undefined, limit: 50},
+    ]);
     expect(pager.state.index).toBe(1);
     expect(pageRange(pager.state)).toBe("51–100 of 100");
     world.remove(60);
+    const reads = world.calls.length;
     await pager.refresh();
+    expect(world.calls.slice(reads)).toEqual([
+      {order: "size", q: "", cursor: "c50", offset: undefined, limit: 50},
+    ]);
     expect(pageRange(pager.state)).toBe("51–60 of 60");
+  });
+  it("recovers by offset when the cursor is exhausted but its page still exists", async () => {
+    const world = room();
+    let cursorExhausted = false;
+    const pager = new AttachmentPager(async (request) => {
+      const page = await world.fetch(request);
+      // Room changes can leave all current rows for this page before the old cursor.
+      return cursorExhausted && request.cursor === "c50" ? {...page, attachments: [], next_cursor: null} : page;
+    }, () => undefined);
+    await pager.open();
+    await pager.next();
+    cursorExhausted = true;
+    const reads = world.calls.length;
+
+    await pager.refresh();
+
+    expect(world.calls.slice(reads)).toEqual([
+      {order: "size", q: "", cursor: "c50", offset: undefined, limit: 50},
+      {order: "size", q: "", cursor: undefined, offset: 50, limit: 50},
+    ]);
+    expect(pager.state.index).toBe(1);
+    expect(ids(pager)).toHaveLength(50);
+    expect(pageRange(pager.state)).toBe("51–100 of 120");
   });
   it("tells a search with no matches apart, and keeps the typed text", async () => {
     const {fetch} = room();
