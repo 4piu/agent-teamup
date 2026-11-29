@@ -9,6 +9,7 @@
 .ui-menu.more-menu { width: 260px !important; min-width: 260px !important; max-width: calc(100vw - 16px); }
 .ui-menu.more-menu .ui-menu-item { min-height: 44px; padding-block: var(--space-1_5); column-gap: var(--space-3) !important; row-gap: 0 !important; }
 
+/* The breakpoint is `phoneQuery` in ui/overflow-actions.tsx; keep the two equal. */
 @media (max-width: 640px) {
   /* Top bar: one 48 px row. */
   header.topbar { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-0_5); height: 48px; min-height: 48px; padding: 0 var(--space-1); }

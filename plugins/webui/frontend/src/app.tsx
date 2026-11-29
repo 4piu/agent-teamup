@@ -720,8 +720,8 @@ export function App({controller, browserAccess}: AppProps) {
 		{(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</span>
 		<IconButton buttonRef={rosterButtonRef} className="members-button" icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
-      <IconButton buttonRef={runtimeButtonRef} className="topbar-settings" icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
-      {phone && <Menu className="more-menu" align="end" trigger={<IconButton className="more-button" icon="more" label="More" />} items={moreMenuItems(notifications, notifications.sound)}
+      <IconButton buttonRef={phone ? undefined : runtimeButtonRef} className="topbar-settings" icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
+      {phone && <Menu className="more-menu" align="end" trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label="More" />} items={moreMenuItems(notifications, notifications.sound)}
         onSelect={id => { if (id === "notifications") notifications.toggle(); else if (id === "sound") notifications.toggleSound(); else setRuntimeOpen(true); }} />}
       </div>
     </header>

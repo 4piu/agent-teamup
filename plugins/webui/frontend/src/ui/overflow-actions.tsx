@@ -17,7 +17,9 @@ function useMedia(query: string): boolean {
 /** True on a device that cannot hover (touch): the stable media query, read at mount and on its change event. */
 export const useHoverNone = () => useMedia("(hover: none)");
 /** True at 640 px and below: the phone layout (AT-361). */
-export const usePhone = () => useMedia("(max-width: 640px)");
+/** The phone breakpoint; `phone.css` repeats it in its `@media` rule, so change both together. */
+export const phoneQuery = "(max-width: 640px)";
+export const usePhone = () => useMedia(phoneQuery);
 /** True below 640 px, where a menu becomes a sheet. */
 export const useNarrow = () => useMedia("(max-width: 40rem)");
 
