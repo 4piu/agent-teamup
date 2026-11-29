@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -553,6 +554,22 @@ func TestPromptErrorAtZeroPercentResetsAtTheLaterWindow(t *testing.T) { // U-12
 	seen := until(t, events, kind(adapter.Limited))
 	if got := seen[len(seen)-1].ResetAt; !got.Equal(time.Date(2026, 12, 6, 0, 55, 54, 0, time.UTC)) {
 		t.Fatalf("ResetAt=%v", got)
+	}
+}
+
+func TestUnreadableUsageLineIsLoggedOncePerProcess(t *testing.T) { // U-12, AG-15
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r := newRig(t, map[string]string{"FAKE_AGY_USAGE": "garbled line\n" + recordedUsage})
+	events := r.start(t, "")
+	until(t, events, kind(adapter.Limits))
+	if err := r.Land(ctx(t), "req_1", "fail now"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, events, kind(adapter.Error))
+	if n := strings.Count(buf.String(), "garbled line"); n != 1 {
+		t.Fatalf("logged %d times:\n%s", n, buf.String())
 	}
 }
 
