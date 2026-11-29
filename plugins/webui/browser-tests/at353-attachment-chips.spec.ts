@@ -34,7 +34,10 @@ async function geometry(set: Locator) {
       const nameBox = name.getBoundingClientRect();
       return {x:b.x, y:b.y, width:b.width, height:b.height, natural: b.width - nameBox.width + nameWidth, full, fitted: content.querySelector(".ui-truncated-fitted")?.textContent, title: content.querySelector("[title]")?.getAttribute("title") ?? name.getAttribute("title")};
     });
-    return {x:r.x, width:container.clientWidth, gap, minimum, chips, scrollWidth:container.scrollWidth, clientWidth:container.clientWidth, height:r.height, maxHeight:parseFloat(style.maxHeight)};
+    // AC-5 constrains the composer scrollport, whether it is the grid or an outer wrapper.
+    let scrollport: HTMLElement | null = container;
+    while (scrollport && !(getComputedStyle(scrollport).overflowY === "auto" && Number.isFinite(parseFloat(getComputedStyle(scrollport).maxHeight)))) scrollport = scrollport.parentElement;
+    return {x:r.x, width:container.clientWidth, gap, minimum, chips, scrollWidth:container.scrollWidth, clientWidth:container.clientWidth, height:r.height, maxHeight:scrollport ? parseFloat(getComputedStyle(scrollport).maxHeight) : null, scrollportHeight:scrollport?.getBoundingClientRect().height ?? null};
   });
 }
 function check(g: Awaited<ReturnType<typeof geometry>>, names: string[], label: string) {
@@ -64,7 +67,7 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:theme}); await seed(request,names); await load(page,names);
     for (const selector of [".attachment-chips",message]) {
       const g = await geometry(page.locator(selector)); await info.attach(selector.startsWith(".attachment-chips") ? "composer-geometry" : "message-geometry", {body:JSON.stringify(g),contentType:"application/json"}); check(g,names,selector);
-      if (selector === ".attachment-chips") expect.soft(g.maxHeight,"composer retains 8rem scroll cap").toBe(128);
+      if (selector === ".attachment-chips") {expect.soft(g.maxHeight,"composer retains 8rem scroll cap").toBe(g.minimum * 2 / 3); expect.soft(g.scrollportHeight!,"composer scrollport stays within 8rem").toBeLessThanOrEqual(g.minimum * 2 / 3 + .5);}
     }
   });
 }
