@@ -146,6 +146,12 @@ test("an attachment-only draft keeps its original channel until explicitly retar
 const dash = "–";
 const rowIDs = (list: Locator) => list.locator(".attachment-item").evaluateAll(items => items.map(item => item.getAttribute("data-attachment-id")));
 const range = (list: Locator, first: number, last: number, total: number) => list.getByText(`${first}${dash}${last} of ${total}`, {exact: true});
+async function expectRange(list: Locator, first: number, last: number, total: number) {
+  const label = range(list, first, last, total);
+  await expect(label).toHaveText(`${first}${dash}${last} of ${total}`);
+  if (list.page().viewportSize()!.width <= 640) await expect(label).toBeHidden();
+  else await expect(label).toBeVisible();
+}
 const next = (list: Locator) => list.getByRole("button", {name: "Next page", exact: true});
 const previous = (list: Locator) => list.getByRole("button", {name: "Previous page", exact: true});
 const ids = (from: number, to: number) => Array.from({length: to - from + 1}, (_, index) => `att_list_${String(from + index).padStart(3, "0")}`);
@@ -177,22 +183,22 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   await body.evaluate(element => { element.scrollTop = 0; });
   await expect(list.locator(".attachment-item").first()).toContainText("log-0.log");
   await expect(list).toContainText("55 files");
-  await expect(range(list, 1, 50, 55)).toBeVisible();
+  await expectRange(list, 1, 50, 55);
   await expect(list.locator(".scroll-more")).toHaveCount(0);
   await expect(previous(list)).toBeDisabled();
   const first = await rowIDs(list);
   await next(list).click();
-  await expect(range(list, 51, 55, 55)).toBeVisible();
+  await expectRange(list, 51, 55, 55);
   expect(await rowIDs(list)).toEqual(ids(50, 54));
   await expect(next(list)).toBeDisabled();
   await previous(list).click();
-  await expect(range(list, 1, 50, 55)).toBeVisible();
+  await expectRange(list, 1, 50, 55);
   expect(await rowIDs(list), "Previous returns the same rows").toEqual(first);
   await next(list).click();
-  await expect(range(list, 51, 55, 55)).toBeVisible();
+  await expectRange(list, 51, 55, 55);
   // Changing the sort restarts at page 1.
   await newestAttachments(list);
-  await expect(range(list, 1, 50, 55)).toBeVisible();
+  await expectRange(list, 1, 50, 55);
   await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
   await expect(list.locator(".attachment-item")).toHaveCount(50);
   const showMessage = list.locator('[data-attachment-id="att_list_054"]').getByRole("button", {name: "Show message", exact: true});
@@ -250,7 +256,7 @@ test("live file refresh reads the open page again with the new file, without gap
   await load(page);
   const panel = await settings(page);
   const list = panel.getByRole("region", {name: "Room attachments"});
-  await expect(range(list, 1, 50, 105)).toBeVisible();
+  await expectRange(list, 1, 50, 105);
   expect(await rowIDs(list)).toEqual(ids(0, 49));
   const fresh = {...entries[0], id: "att_newest", file_name: "new.log", size_bytes: 9999};
   await request.post(`${mock}/test/attachments`, {data: {entries: [...entries, fresh]}});
@@ -259,14 +265,14 @@ test("live file refresh reads the open page again with the new file, without gap
     created_at: "2026-10-13T20:00:00Z", read_state: [], attachments: [fresh]}});
   await expect(list.locator(".attachment-item").first()).toContainText("new.log");
   await expect(list).toContainText("106 files");
-  await expect(range(list, 1, 50, 106)).toBeVisible();
+  await expectRange(list, 1, 50, 106);
   const pageOne = await rowIDs(list);
   expect(pageOne).toEqual([fresh.id, ...ids(0, 48)]);
   await next(list).click();
-  await expect(range(list, 51, 100, 106)).toBeVisible();
+  await expectRange(list, 51, 100, 106);
   const pageTwo = await rowIDs(list);
   await next(list).click();
-  await expect(range(list, 101, 106, 106)).toBeVisible();
+  await expectRange(list, 101, 106, 106);
   const all = [...pageOne, ...pageTwo, ...await rowIDs(list)];
   expect(all).toEqual([fresh.id, ...entries.map(entry => entry.id)]);
   expect(new Set(all).size).toBe(106);
@@ -293,7 +299,7 @@ test("a stale file page cannot replace a different sort", async ({page, request}
     await newestAttachments(list);
     await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
     release();
-    await expect(range(list, 1, 50, 55)).toBeVisible();
+    await expectRange(list, 1, 50, 55);
     await expect(list.locator(".attachment-item")).toHaveCount(50);
     await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
   } finally { release(); }
@@ -304,31 +310,31 @@ test("removing a file keeps paging coherent: the other rows stay and a page that
   await load(page);
   const panel = await settings(page);
   const list = panel.getByRole("region", {name: "Room attachments"});
-  await expect(range(list, 1, 50, 101)).toBeVisible();
+  await expectRange(list, 1, 50, 101);
   await next(list).click();
-  await expect(range(list, 51, 100, 101)).toBeVisible();
+  await expectRange(list, 51, 100, 101);
   await next(list).click();
-  await expect(range(list, 101, 101, 101)).toBeVisible();
+  await expectRange(list, 101, 101, 101);
   // Removing the only row of the last page: the page comes back empty and the list steps back to the last page with rows.
   await list.getByRole("button", {name: "Remove attachment log-100.log", exact: true}).click();
   await page.getByRole("dialog", {name: "Remove log-100.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list).toContainText("100 files");
-  await expect(range(list, 51, 100, 100)).toBeVisible();
+  await expectRange(list, 51, 100, 100);
   expect(await rowIDs(list)).toEqual(ids(50, 99));
   await expect(next(list)).toBeDisabled();
   await previous(list).click();
-  await expect(range(list, 1, 50, 100)).toBeVisible();
+  await expectRange(list, 1, 50, 100);
   expect(await rowIDs(list)).toEqual(ids(0, 49));
   // Removing a row on page 1: the others stay, and the next page continues without a gap or a duplicate.
   await list.getByRole("button", {name: "Remove attachment log-0.log", exact: true}).click();
   await page.getByRole("dialog", {name: "Remove log-0.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list).toContainText("99 files");
-  await expect(range(list, 1, 50, 99)).toBeVisible();
+  await expectRange(list, 1, 50, 99);
   const pageOne = await rowIDs(list);
   expect(pageOne).toEqual(ids(1, 50));
   await expect(list).not.toContainText("log-0.log");
   await next(list).click();
-  await expect(range(list, 51, 99, 99)).toBeVisible();
+  await expectRange(list, 51, 99, 99);
   const all = [...pageOne, ...await rowIDs(list)];
   expect(all).toEqual(entries.slice(1, 100).map(entry => entry.id));
   expect(new Set(all).size).toBe(99);
