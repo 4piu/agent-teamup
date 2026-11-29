@@ -27,7 +27,14 @@
 .person-fact-dot, .person-fact-time { flex: none; white-space: pre; }
 .person-line[data-warn] { color: var(--notice-warning-ink); }
 .person-line[data-stale] .person-fact-time { font-style: italic; }
-.roster ul:has(> .person) { gap: var(--space-0_5); padding: var(--space-2); margin-inline: 0; }
+/* The list's padding and the row's padding are both --space-2; the list reaches back over the panel's padding so the avatar's left edge sits under the title's. */
+.roster ul:has(> .person) { gap: var(--space-0_5); padding: var(--space-2); margin-inline: calc(-1 * var(--space-4)); }
+/* Touch (KA-8): the ⋯ is drawn at 1.75rem and answers a 44 x 44 px area around it. It reaches into the row's padding, never into the badge beside it. */
+@media (pointer: coarse) {
+  .person-head { gap: var(--space-2); }
+  .person-head .member-actions .ui-button { position: relative; }
+  .person-head .member-actions .ui-button::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+}
 
 /* The retry button of an uncertain change opens under the row's ⋯ like its status line. */
 /* A refusal or progress note hangs below its row, over the next one. */
