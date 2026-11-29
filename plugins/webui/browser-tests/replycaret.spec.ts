@@ -45,8 +45,9 @@ test("A-1 (RC-1): Cancel reply in another channel leaves that channel's default 
   await cancel(page).click();
   await expect(page.locator(".composer-reply")).toHaveCount(0);
   await expect(input(page)).toBeFocused();
-  // The one aggregate pill of # webui's audience, and nothing from # global.
-  await expect(page.getByRole("button", {name: "Remove Everyone in # webui", exact: true})).toBeVisible();
+  // AT-358 RO-1: #webui has only Reviewer besides the caller.
+  await expect(page.getByRole("button", {name: "Remove Reviewer", exact: true})).toBeVisible();
+  await expect(chips(page).locator("li > span")).toHaveText(["Reviewer"]);
   await expect(chips(page)).not.toContainText("Codex");
   await expect(page.locator(".draft-retarget")).toHaveCount(0);
   await input(page).fill("Sent after Cancel reply");
