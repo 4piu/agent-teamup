@@ -17,6 +17,13 @@ import (
 // the same tools, with the app's own server name and identity.
 type ManagedApp struct {
 	ServerName, AdapterID, AdapterVersion, SubjectNamespace, AppName string
+	// ServeFirst answers the app's MCP requests before the managed link and
+	// the room attachment are up. An app that starts the connector inside its
+	// own session load (Antigravity) holds that load until the connector
+	// answers, while the host, busy in that load, cannot yet answer the
+	// link's hello or the room attachment; the connector would be killed
+	// unanswered and never restarted.
+	ServeFirst bool
 }
 
 var openCodeApp = ManagedApp{ServerName: "teamup-opencode", AdapterID: "opencode-service", AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, AppName: "OpenCode"}
@@ -26,10 +33,20 @@ func managedServer(room persistentRoom, root string) *mcp.Server {
 }
 
 func managedServerFor(room persistentRoom, root, serverName string) *mcp.Server {
+	return managedServerWith(func(context.Context) (persistentRoom, error) { return room, nil }, root, serverName)
+}
+
+// managedServerWith serves the tools of a room that roomFor returns when a
+// tool is called, so the server can answer before the room exists.
+func managedServerWith(roomFor func(context.Context) (persistentRoom, error), root, serverName string) *mcp.Server {
 	state := &toolPresentation{}
 	call := func(ctx context.Context, tool string, raw json.RawMessage) (*mcp.CallToolResult, any, error) {
 		ctx, cancel := context.WithTimeout(ctx, bridgeRequestTimeout)
 		defer cancel()
+		room, err := roomFor(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
 		text, err := runPresentedTool(ctx, room, root, state, tool, raw)
 		if err != nil {
 			return nil, nil, err
@@ -148,6 +165,9 @@ func RunManagedMCP(parent context.Context, stdin io.Reader, stdout io.Writer, la
 
 // RunManagedMCPFor is RunManagedMCP for another app with the same connector.
 func RunManagedMCPFor(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch, projectRoot string, app ManagedApp) error {
+	if app.ServeFirst {
+		return runManagedMCPServeFirst(parent, stdin, stdout, launch, projectRoot, app)
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	link, err := managedlink.Open(ctx, launch)
@@ -193,6 +213,85 @@ func RunManagedMCPFor(parent context.Context, stdin io.Reader, stdout io.Writer,
 	err = server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
 	cancel()
 	if startErr := <-ready; startErr != nil && !errors.Is(startErr, context.Canceled) {
+		return startErr
+	}
+	return err
+}
+
+// runManagedMCPServeFirst is RunManagedMCPFor for an app that holds its own
+// startup until the connector answers (ManagedApp.ServeFirst): the link and
+// the room attach in the background while the MCP server already serves.
+func runManagedMCPServeFirst(parent context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch, projectRoot string, app ManagedApp) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	var link *managedlink.Link
+	var room *localroom.Room
+	var openErr error
+	opened := make(chan struct{})
+	go func() {
+		defer close(opened)
+		if link, openErr = managedlink.Open(ctx, launch); openErr != nil {
+			return
+		}
+		options := localroom.Options{ProjectRoot: projectRoot, Profile: connectorchat.Profile{AdapterID: app.AdapterID, AdapterVersion: app.AdapterVersion, SubjectNamespace: app.SubjectNamespace, DisplayPrefix: app.AppName}, Subject: launch.Subject, ManagedMemberID: launch.Member, NativeSupport: connectorchat.NativeSupport{Queue: true}, InitialStatus: localroom.AgentStatus{Status: "unknown"}, OnAttached: func(ctx context.Context) { _ = link.Joined(ctx) }, OnConnection: func(ctx context.Context, connected bool) {
+			send, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer stop()
+			state := "lost"
+			if connected {
+				state = "connected"
+			}
+			_ = link.Status(send, state)
+		}}
+		room, openErr = localroom.New(connectorchat.Passive(ctx), options)
+	}()
+	defer func() {
+		cancel()
+		<-opened
+		if room != nil {
+			closeCtx, stop := context.WithTimeout(context.Background(), bridgeRequestTimeout)
+			_ = room.Close(closeCtx)
+			stop()
+		}
+		if link != nil {
+			link.Close()
+		}
+	}()
+	// ready reads the background result; it is valid once opened is closed.
+	ready := func(ctx context.Context) error {
+		select {
+		case <-opened:
+			return openErr
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	server := managedServerWith(func(ctx context.Context) (persistentRoom, error) {
+		if err := ready(ctx); err != nil {
+			return nil, err
+		}
+		return room, nil
+	}, projectRoot, app.ServerName)
+	catalogued := managedCatalogued(server)
+	started := make(chan error, 1)
+	go func() {
+		err := ready(ctx)
+		if err == nil {
+			if err = room.EnsureConnected(ctx); err == nil {
+				timer := time.NewTimer(10 * time.Second)
+				defer timer.Stop()
+				err = waitManagedCatalogFor(ctx, app.AppName, catalogued, timer.C, room.LogDiagnostic, func() error {
+					return room.StartDelivery(link.Port(room, app.AdapterID, app.AppName))
+				})
+			}
+		}
+		started <- err
+		if err != nil {
+			cancel()
+		}
+	}()
+	err := server.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: managedWriter{stdout}, MaxLineLength: 1 << 20})
+	cancel()
+	if startErr := <-started; startErr != nil && !errors.Is(startErr, context.Canceled) {
 		return startErr
 	}
 	return err

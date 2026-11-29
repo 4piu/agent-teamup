@@ -33,6 +33,6 @@ func ValidSession(value string) bool { return sessionID.MatchString(value) }
 // RunManagedMCP serves the managed connector until the managed link or stdin closes.
 func RunManagedMCP(ctx context.Context, stdin io.Reader, stdout io.Writer, launch managedlink.Launch, projectRoot string) error {
 	return opencode.RunManagedMCPFor(ctx, stdin, stdout, launch, projectRoot, opencode.ManagedApp{
-		ServerName: ServerName, AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, AppName: AppName,
+		ServerName: ServerName, AdapterID: AdapterID, AdapterVersion: AdapterVersion, SubjectNamespace: SubjectNamespace, AppName: AppName, ServeFirst: true,
 	})
 }
