@@ -308,8 +308,15 @@ for (const kind of ["Room", "Channel"] as const) {
     const requests: string[] = [];
     page.on("request", request => { if (/\/attachments\?/.test(request.url())) requests.push(new URL(request.url()).search); });
     const list = await attachmentList(page, kind);
+    const expectRange = async (text: string) => {
+      const range = list.locator(".attachment-range");
+      // AL-4 keeps the range correct; the phone layout hides its paint only.
+      await expect(range).toHaveText(text);
+      if (page.viewportSize()!.width <= 640) await expect(range).toBeHidden();
+      else await expect(range).toBeVisible();
+    };
     await expect(list.locator(".attachment-item")).toHaveCount(50);
-    await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();
+    await expectRange(`1${dash}50 of ${FILES}`);
     await expect(list.locator(".scroll-more"), "no scrolling load").toHaveCount(0);
     await expect(list.getByRole("button", {name: "Previous page", exact: true})).toBeDisabled();
     const choices = await openAttachmentSort(list);
@@ -319,24 +326,24 @@ for (const kind of ["Room", "Channel"] as const) {
     await expect(list).toContainText(new RegExp(`${FILES} files · `));
     const pageOne = await names(list);
     await list.getByRole("button", {name: "Next page", exact: true}).click();
-    await expect(list.getByText(`51${dash}100 of ${FILES}`, {exact: true})).toBeVisible();
+    await expectRange(`51${dash}100 of ${FILES}`);
     const pageTwo = await names(list);
     expect(pageTwo).toHaveLength(50);
     expect(pageTwo.filter(name => pageOne.includes(name)), "pages do not overlap").toEqual([]);
     await list.getByRole("button", {name: "Next page", exact: true}).click();
-    await expect(list.getByText(`101${dash}${FILES} of ${FILES}`, {exact: true})).toBeVisible();
+    await expectRange(`101${dash}${FILES} of ${FILES}`);
     await expect(list.locator(".attachment-item")).toHaveCount(20);
     await expect(list.getByRole("button", {name: "Next page", exact: true})).toBeDisabled();
     await list.getByRole("button", {name: "Previous page", exact: true}).click();
-    await expect(list.getByText(`51${dash}100 of ${FILES}`, {exact: true})).toBeVisible();
+    await expectRange(`51${dash}100 of ${FILES}`);
     expect(await names(list), "Previous shows exactly the rows that page showed").toEqual(pageTwo);
     // Sort restarts at page 1.
     await newestAttachments(list);
-    await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();
+    await expectRange(`1${dash}50 of ${FILES}`);
     // Search: typed slowly, one request after the last key (300 ms), case-insensitive, totals count matches.
     requests.length = 0;
     await searchFiles(list).pressSequentially("INVOICE", {delay: 60});
-    await expect(list.getByText(`1${dash}20 of 20`, {exact: true})).toBeVisible();
+    await expectRange(`1${dash}20 of 20`);
     await expect(list.locator(".attachment-item")).toHaveCount(20);
     await expect(list).toContainText(/20 files · /);
     expect(requests.filter(search => /q=/i.test(search)).length, "the debounce sends one search, not one per key").toBeLessThanOrEqual(2);
@@ -347,7 +354,7 @@ for (const kind of ["Room", "Channel"] as const) {
     await searchFiles(list).fill("zzzz");
     await expect(list.getByText('No files match "zzzz".', {exact: true})).toBeVisible();
     await searchFiles(list).fill("");
-    await expect(list.getByText(`1${dash}50 of ${FILES}`, {exact: true})).toBeVisible();
+    await expectRange(`1${dash}50 of ${FILES}`);
   });
 }
 
