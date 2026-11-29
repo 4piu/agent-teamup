@@ -19,9 +19,10 @@ head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True
 assert head == a.head
 base = subprocess.check_output(['git', 'rev-parse', a.base], cwd=repo, text=True).strip()
 assert not subprocess.check_output(['git', 'status', '--porcelain'], cwd=repo, text=True).strip()
-subprocess.run(['git', 'merge-base', '--is-ancestor', base, head], cwd=repo, check=True)
 changed = subprocess.check_output(['git', 'diff', '--name-only', base, head], cwd=repo, text=True).splitlines()
-assert all(path.startswith(('acceptance/', 'plugins/webui/browser-tests/')) for path in changed), 'tester overlay only'
+# A tests-first candidate need not descend from the developer branch. Its tree
+# must differ only in tester-owned acceptance/browser/conformance files.
+assert all(path.startswith(('acceptance/', 'plugins/webui/browser-tests/')) or path == 'conformance/session_manager_manifest_test.go' for path in changed), 'tester overlay only'
 scratch, evidence = Path(a.scratch).resolve(), Path(a.evidence).resolve()
 assert not scratch.exists() and not evidence.exists()
 assert scratch.parent.is_dir() and evidence.parent.is_dir()
