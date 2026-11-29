@@ -803,7 +803,14 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .attachment-search .icon { position: absolute; inset-inline-start: var(--space-2); top: 50%; transform: translateY(-50%); width: 1rem; height: 1rem; color: var(--muted-foreground); pointer-events: none; }
 .attachment-search input { width: 100%; padding-inline-start: var(--space-8); }
 .attachment-pages { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); margin: var(--space-2) 0; }
-.attachment-range { margin-right: auto; color: var(--muted-foreground); font-size: var(--text-sm); }
+.attachment-range, .attachment-page-number { color: var(--muted-foreground); font-size: var(--text-sm); white-space: nowrap; }
+.attachment-pages .attachment-page-size { width: auto; }
+.attachment-page-number .ui-input { width: calc(3ch + var(--control-padding) * 2 + 2px); text-align: center; appearance: textfield; }
+.attachment-page-number input::-webkit-inner-spin-button, .attachment-page-number input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+@media (max-width: 640px) {
+  .attachment-range { display: none; }
+  .attachment-pages > [data-slot="native-select-wrapper"] { margin-inline-end: auto; }
+}
 .ui-form-control .ui-select.restart-select { width: max-content; }
 .attachment-list > ul > li { padding: 0; border: 0; }
 /* Adopt from a list: one line per conversation, the row is the choice. */

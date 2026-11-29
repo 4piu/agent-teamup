@@ -2,13 +2,14 @@ import {useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject} f
 import {Icon, IconButton} from "./icons";
 import {useOpenFailure} from "./open-failure";
 import {useBrowserResource} from "./browser-resources";
-import {AttachmentPager, pageRange, type AttachmentOrder} from "./attachment-pager";
+import {AttachmentPager, attachmentPageSizes, pageCount, pageRange, parseAttachmentPageSize, type AttachmentOrder} from "./attachment-pager";
 import {FileDownload, ImageViewer} from "./image-viewer";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, RoomView} from "./types";
 import {Alert, Button, Dialog, FileInput, Input, ListRow, Menu, Select, Time} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
 import {failureText} from "./failure";
+import {LocalValue} from "./local-value";
 
 // A removable chip keeps its own element: removing one file removes that file's chip, so keyboard focus hands on from the right place.
 const chipKeys = new WeakMap<File, number>();
@@ -214,7 +215,7 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??"deleted channel";
   const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
   return <>
-    <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={activate}
+    <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={kind === "download" ? undefined : activate}
       meta={<span className="attachment-details"><span>{sender} · # {channel}</span></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{error}</span> : undefined}
       trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>showOpen.run(()=>showMessage(item))}/>
@@ -226,10 +227,8 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
 
 const sortNames: Record<AttachmentOrder, string> = {size: "Largest first", newest: "Newest first"};
 
-/**
- * An attachment list as 50-row pages with a search and a sort (PAGEPOLISH A-1 to A-4): the totals line, `<first>–<last> of <total>`
- * and Previous / Next. The paging state lives in `AttachmentPager`.
- */
+const attachmentPageSizePreference = new LocalValue("teamup:attachment-page-size");
+
 export function AttachmentList({room, controller, channelID, showMessage}: {
   room: RoomView; controller: RoomController; channelID?: string; showMessage: (item: AttachmentEntry) => Promise<boolean | undefined>;
 }) {
@@ -246,8 +245,9 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
   }, []);
   const [, setVersion] = useState(0);
   const [shownError, setShownError] = useState<string>();
-  const pager = useMemo(() => new AttachmentPager((request) => controller.listAttachments(request.order, channelID, request.cursor, request.limit, request.q),
-    () => setVersion((value) => value + 1)), [controller, channelID]);
+  const [pageDraft, setPageDraft] = useState<string>();
+  const pager = useMemo(() => new AttachmentPager((request) => controller.listAttachments(request.order, channelID, request.cursor, request.limit, request.q, request.offset),
+    () => setVersion((value) => value + 1), undefined, parseAttachmentPageSize(attachmentPageSizePreference.get())), [controller, channelID]);
   useEffect(() => { void pager.open(); return () => pager.close(); }, [pager]);
   useEffect(() => { if (pager.state.page === undefined && !pager.state.loading && room.connection === "connected") void pager.open(); }, [room.connection]);
   const seenRevision = useRef(room.attachmentRevision);
@@ -256,8 +256,14 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     seenRevision.current = room.attachmentRevision;
     void pager.refresh();
   }, [room.attachmentRevision]);
-  const {page, loading, error, order, q, applied} = pager.state;
+  const {page, loading, error, order, q, applied, index, size} = pager.state;
   const range = pageRange(pager.state);
+  const pages = pageCount(page?.total_count ?? 0, size);
+  const commitPage = () => {
+    if (pageDraft === undefined) return;
+    setPageDraft(undefined);
+    void pager.jump(pageDraft);
+  };
   // A new page starts at its first row.
   const shownIndex = useRef(pager.state.index);
   useEffect(() => {
@@ -281,8 +287,20 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller}
       showMessage={async (entry) => { const shown = await showMessage(entry); if (shown === false) setShownError("This message isn't available."); return shown; }} removed={() => pager.removeRow(item.id)} />)}</ul>
     {failure && <Alert tone="error" title="Couldn’t load files." detail={failure} action={{label: "Retry", onClick: () => { setShownError(undefined); void (page ? pager.refresh() : pager.open()); }}} />}
-    {page && range && <nav className="attachment-pages" aria-label="Attachment pages"><span className="attachment-range">{range}</span>
-      <IconButton icon="chevronLeft" label="Previous page" disabled={pager.state.index === 0 || loading} onClick={() => void pager.previous()} />
-      <IconButton icon="chevronRight" label="Next page" disabled={!page.next_cursor || loading} onClick={() => void pager.next()} /></nav>}
+    {page && <nav className="attachment-pages" aria-label="Attachment pages">
+      {range && <span className="attachment-range">{range}</span>}
+      <Select className="attachment-page-size" aria-label="Files per page" value={size} onChange={(event) => {
+        const nextSize = parseAttachmentPageSize(event.target.value);
+        attachmentPageSizePreference.set(String(nextSize));
+        void pager.setSize(nextSize);
+      }}>
+        {attachmentPageSizes.map((value) => <option key={value} value={value}>{value}</option>)}
+      </Select>
+      <IconButton icon="chevronLeft" label="Previous page" disabled={index === 0 || loading} onClick={() => void pager.previous()} />
+      <span className="attachment-page-number">Page <Input className="ui-input" type="number" min={1} max={pages} step={1} aria-label="Page number"
+        value={pageDraft ?? index + 1} onChange={(event) => setPageDraft(event.target.value)} onBlur={commitPage}
+        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commitPage(); } }} /> of {pages}</span>
+      <IconButton icon="chevronRight" label="Next page" disabled={!page.next_cursor || loading} onClick={() => void pager.next()} />
+    </nav>}
   </section>;
 }

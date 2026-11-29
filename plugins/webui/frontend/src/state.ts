@@ -1032,11 +1032,12 @@ export class RoomController {
     return {normal_delay_ms, low_delay_ms};
   }
 
-  async listAttachments(order: "size" | "newest", channelID?: string, cursor?: string, limit = 50, q = ""): Promise<AttachmentPage> {
+  async listAttachments(order: "size" | "newest", channelID?: string, cursor?: string, limit = 50, q = "", offset?: number): Promise<AttachmentPage> {
     const query = new URLSearchParams({order, limit: String(limit)});
     if (channelID) query.set("channel_id", channelID);
     if (q) query.set("q", q);
     if (cursor) query.set("cursor", cursor);
+    if (offset !== undefined) query.set("offset", String(offset));
     return await this.transport.fetchJSON<AttachmentPage>(`/api/v1/attachments?${query}`);
   }
 
