@@ -89,7 +89,8 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
           else lastTap.current = {t: event.timeStamp, at: t.at};
         }
         tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}
-      onPointerCancel={(event) => { tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}>
+      onPointerCancel={(event) => { tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}
+      onLostPointerCapture={(event) => { if (pointers.current.delete(event.pointerId)) { if (tap.current?.id === event.pointerId) tap.current = undefined; rebase(); } }}>
       {unavailable ? <p role="alert">File unavailable.</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}
         style={{transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`}} />}
     </div>
