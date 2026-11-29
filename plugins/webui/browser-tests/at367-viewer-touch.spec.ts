@@ -38,16 +38,17 @@ async function openViewer(page: Page) {
 
 async function view(page: Page): Promise<View> {
   return page.locator(".image-viewport img").evaluate((image) => {
-    const match = /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\((-?[\d.]+)\)$/.exec(image.getAttribute("style")?.replace(/^transform:\s*|;$/g, "") ?? "");
+    const match = /^translate\((-?[\d.]+)px(?:, (-?[\d.]+)px)?\) scale\((-?[\d.]+)\)$/.exec(image.getAttribute("style")?.replace(/^transform:\s*|;$/g, "") ?? "");
     if (!match) throw new Error(`Unrecognised image transform: ${image.getAttribute("style")}`);
-    return {x: Number(match[1]), y: Number(match[2]), scale: Number(match[3])};
+    return {x: Number(match[1]), y: Number(match[2] ?? 0), scale: Number(match[3])};
   });
 }
 
-function expectView(actual: View, expected: View) {
-  expect(actual.scale).toBeCloseTo(expected.scale, 4);
-  expect(actual.x).toBeCloseTo(expected.x, 1);
-  expect(actual.y).toBeCloseTo(expected.y, 1);
+async function expectView(page: Page, expected: View) {
+  await expect.poll(async () => {
+    const actual = await view(page);
+    return Math.abs(actual.scale - expected.scale) < .00005 && Math.abs(actual.x - expected.x) < .05 && Math.abs(actual.y - expected.y) < .05;
+  }).toBe(true);
 }
 
 test.beforeEach(async ({page, request}) => {
@@ -72,34 +73,37 @@ test("B-1/B-2 real two-touch owns pinch, pan, hand-over, double tap and page zoo
   try {
     await touch.send("touchStart", start);
     await touch.send("touchMove", pinch);
-    expectView(await view(page), {scale: 2, x: -40, y: -20});
+    await expectView(page, {scale: 2, x: -40, y: -20});
     expect(await page.evaluate(() => visualViewport?.scale ?? 1)).toBe(1);
 
     await touch.send("touchMove", panned);
-    expectView(await view(page), {scale: 2, x: -15, y: -5});
+    await expectView(page, {scale: 2, x: -15, y: -5});
 
     const beforeHandover = await view(page);
+    // Both inspector backends accept the point being lifted on a partial
+    // touchEnd. WebKit also requires the point on the final touchEnd.
     await touch.send("touchEnd", [panned[0]]);
-    expectView(await view(page), beforeHandover);
-    const continued = {...panned[0], x: panned[0].x + 30, y: panned[0].y + 10};
+    await expectView(page, beforeHandover);
+    const continued = {...panned[1], x: panned[1].x + 30, y: panned[1].y + 10};
     await touch.send("touchMove", [continued]);
-    expectView(await view(page), {scale: 2, x: 15, y: 5});
-    await touch.send("touchEnd", []);
+    await expectView(page, {scale: 2, x: 15, y: 5});
+    await touch.send("touchEnd", [continued]);
 
     await viewer.getByRole("button", {name: "Fit to screen", exact: true}).click();
     const one = {id: 3, x: centre.x - 20, y: centre.y + 10};
+    const oneMoved = {...one, x: one.x + 35, y: one.y - 25};
     await touch.send("touchStart", [one]);
-    await touch.send("touchMove", [{...one, x: one.x + 35, y: one.y - 25}]);
-    await touch.send("touchEnd", []);
-    expectView(await view(page), {scale: 1, x: 35, y: -25});
+    await touch.send("touchMove", [oneMoved]);
+    await touch.send("touchEnd", [oneMoved]);
+    await expectView(page, {scale: 1, x: 35, y: -25});
 
     await viewer.getByRole("button", {name: "Fit to screen", exact: true}).click();
     const tap = {id: 4, x: centre.x + 30, y: centre.y - 15};
     for (let pair = 0; pair < 2; pair++) {
       for (let count = 0; count < 2; count++) {
-        await touch.send("touchStart", [tap]); await touch.send("touchEnd", []);
+        await touch.send("touchStart", [tap]); await touch.send("touchEnd", [tap]);
       }
-      expectView(await view(page), pair === 0 ? {scale: 2, x: -60, y: 30} : {scale: 1, x: 0, y: 0});
+      await expectView(page, pair === 0 ? {scale: 2, x: -60, y: 30} : {scale: 1, x: 0, y: 0});
     }
 
     if (browserName === "webkit") {
@@ -121,10 +125,19 @@ test("B-1/B-2 real two-touch owns pinch, pan, hand-over, double tap and page zoo
     }
 
     const pagePinch = [{id: 5, x: centre.x - 30, y: centre.y}, {id: 6, x: centre.x + 30, y: centre.y}];
+    const pagePinchMoved = [{...pagePinch[0], x: centre.x - 75}, {...pagePinch[1], x: centre.x + 75}];
     await touch.send("touchStart", pagePinch);
-    await touch.send("touchMove", [{...pagePinch[0], x: centre.x - 75}, {...pagePinch[1], x: centre.x + 75}]);
-    await touch.send("touchEnd", []);
-    await expect.poll(() => page.evaluate(() => visualViewport?.scale ?? 1)).toBeGreaterThan(1);
+    await touch.send("touchMove", pagePinchMoved);
+    await touch.send("touchEnd", [pagePinchMoved[0]]);
+    await touch.send("touchEnd", [pagePinchMoved[1]]);
+    if (browserName === "chromium") {
+      await expect.poll(() => page.evaluate(() => visualViewport?.scale ?? 1)).toBeGreaterThan(1);
+    } else {
+      // WebKit's inspector touch backend does not perform browser page zoom;
+      // the blank-page control also remains at 1. Listener restoration is
+      // proved above by the unprevented Safari gesture event.
+      expect(await page.evaluate(() => visualViewport?.scale ?? 1)).toBe(1);
+    }
   } finally {
     await touch.close();
   }
