@@ -1,0 +1,18 @@
+# AT-358 browser cases and run plan
+
+Frozen spec: dev-notes/implementation/2026-11-29-at358-reply-own-keeps-recipient-claude.md, RO-1 / RO-2.
+Base: main 84731641f0cf476e20cd5da596e216599ae3d2ac.
+
+- B-1 (RO-1), desktop and phone: make the room contain exactly one person (the caller) and one active agent; put that agent in #ops. Explicitly address and send a message to the agent through the composer. Verify the posted sender, channel and recipient. Reply through the sent message's action. The composer must quote that message and show exactly the agent pill, with no Everyone pill.
+- Existing reply/composer/recipient regressions (RO-2): composer-reply.spec.ts, replycaret.spec.ts, recipient-picker.spec.ts and recipient-picker-retention.spec.ts. These cover reply targets and cancellation, editing/focus, explicit recipients, Everyone and retained recipient selections. Confirm the final selection against the candidate source diff.
+- Layout bounds and accessibility walks, restricted to affected surfaces: room-global, room-reply-chain, room-message-actions, room-eight-recipients and recipient-picker. Bounds uses its existing 1440/900/390 widths and themes; accessibility uses its existing 1440/390 widths, themes and accents.
+
+## Expected fail-before (source evidence, browser proof pending)
+
+On base 84731641f, composition.ts replyRecipients receives an own message with kept=[mem_claude] and audience less self={mem_claude}. Its own/audience branch permits others.size > 0 and equal sets, returning ["*"]. prepareReply therefore selects the aggregate Everyone pill. B-1 must fail at the final named-agent pill assertion with Everyone in # ops as the actual text. This is a prediction, not a browser result.
+
+## Execution and evidence
+
+Run B-1 against the committed main shipping assets with this tester overlay first. Preserve the first command, exact head, output and unexpected case keys. Then run B-1 and the selected existing cases/walks against the reviewed candidate with tester commits first and committed shipping assets unchanged. Do not rebuild assets. Record fresh versus carried proof in one manifest under teamup-work/logs/at358/tess. Start each isolated container only with load < 8 and at least 4 GB available RAM. No full browser suite or catalog run is selected.
+
+Cleanup: retain the tester worktree and branch until landing; retain evidence until install smoke. Remove temporary typecheck configuration before commit.
