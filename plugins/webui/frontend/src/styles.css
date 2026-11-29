@@ -708,7 +708,7 @@ button:not(.ui-button) { font: inherit; }
 .status-popover { width: max-content; --popover-max-width: min(calc(100vw - 2rem), var(--available-width)); }
 .status-popover button { display: flex; align-items: center; gap: var(--space-2_5); width: 100%; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .status-popover button:hover, .status-popover button[aria-pressed="true"] { background: var(--primary-soft); }
-.status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1_5); padding: var(--space-1_5); border-top: 1px solid var(--border); font-size: var(--text-sm); }
+.status-popover label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1_5); padding: var(--space-1_5) 0; border-top: 1px solid var(--border); font-size: var(--text-sm); }
 .status-popover select { max-width: 100%; }
 /* At desktop width the popover stays inside the 256 px sidebar; the away row stacks there (the control under its label, DS-14) and never squeezes the select. */
 @media (min-width: 1024px) { .status-popover { --popover-max-width: min(calc(100vw - 2rem), var(--available-width), 15rem); } }
