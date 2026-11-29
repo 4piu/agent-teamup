@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """One model-free AT-345 A-1 Go run. Refuses an active browser reservation."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -52,6 +53,9 @@ try:
     commands = [['go', 'build', '-p=2', '-o', env['FU_BINARY'], './cmd/teamup-core'],
                 ['go', 'test', '-p=2', '-tags=acceptance,p6one', '-count=1', '-timeout=8m', '-run=^TestAT345A1ManagedAntigravityToolReply$', '-v', './acceptance/followup']]
     for index, command in enumerate(commands):
+        if index == 1:
+            env['FU_EXPECTED_SHA256'] = hashlib.sha256(Path(env['FU_BINARY']).read_bytes()).hexdigest()
+            manifest['binary_sha256'] = env['FU_EXPECTED_SHA256']
         with (evidence / ('build.log' if index == 0 else 'a1.log')).open('w') as log:
             log.write('command: ' + repr(command) + '\ncommit: ' + head + '\nproduct_base: ' + base + '\nretries: 0\n'); log.flush()
             process = subprocess.Popen(command, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
