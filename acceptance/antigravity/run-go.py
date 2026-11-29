@@ -14,6 +14,7 @@ import time
 parser = argparse.ArgumentParser()
 for name in ('head', 'base', 'scratch', 'evidence'):
     parser.add_argument('--' + name, required=True)
+parser.add_argument('--case', choices=('A-1', 'native'), default='A-1')
 a = parser.parse_args()
 repo = Path(__file__).resolve().parents[2]
 head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
@@ -47,11 +48,13 @@ for name in ('build', 'rooms', 'tmp'):
 env = {k: v for k, v in os.environ.items() if not k.startswith(('TEAMUP_', 'FU_', 'OPENCODE', 'CLAUDE_CODE_'))}
 env.update(GOWORK='off', GOTOOLCHAIN='local', GOPROXY='off', GOSUMDB='off', GOMAXPROCS='2', CGO_ENABLED='0',
            GOTMPDIR=str(scratch / 'tmp'), FU_BINARY=str(scratch / 'build/teamup-core'), FU_SCRATCH=str(scratch / 'rooms'), AT345_EVIDENCE=str(evidence))
-manifest = dict(head=head, product_base=base, retries=0, case='A-1', started=time.time(), preflight=initial, commands=[], resources=[], verdict='not-run')
+if a.case == 'native':
+    env['AT345_NATIVE_AUTHORIZED'] = 'four-tasks'
+manifest = dict(head=head, product_base=base, retries=0, case=a.case, started=time.time(), preflight=initial, commands=[], resources=[], verdict='not-run')
 status = 2
 try:
     commands = [['go', 'build', '-p=2', '-o', env['FU_BINARY'], './cmd/teamup-core'],
-                ['go', 'test', '-p=2', '-tags=acceptance,p6one', '-count=1', '-timeout=8m', '-run=^TestAT345A1ManagedAntigravityToolReply$', '-v', './acceptance/followup']]
+                ['go', 'test', '-p=2', '-tags=acceptance,p6one', '-count=1', '-timeout=' + ('25m' if a.case == 'native' else '8m'), '-run=^' + ('TestAT345NativeLifecycle' if a.case == 'native' else 'TestAT345A1ManagedAntigravityToolReply') + '$', '-v', './acceptance/followup']]
     for index, command in enumerate(commands):
         if index == 1:
             env['FU_EXPECTED_SHA256'] = hashlib.sha256(Path(env['FU_BINARY']).read_bytes()).hexdigest()
@@ -61,7 +64,7 @@ try:
             process = subprocess.Popen(command, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             while process.poll() is None:
                 sample = probe(); manifest['resources'].append(sample)
-                if sample['load'] > 12 or sample['memory'] < 4_000_000_000 or sample['disk'] < 5_000_000_000 or time.time() - manifest['started'] > 720:
+                if sample['load'] > 12 or sample['memory'] < 4_000_000_000 or sample['disk'] < 5_000_000_000 or time.time() - manifest['started'] > (1620 if a.case == 'native' else 720):
                     manifest['setup_failure'] = 'reservation/resource change or timeout'
                     os.killpg(process.pid, signal.SIGTERM)
                     try:
