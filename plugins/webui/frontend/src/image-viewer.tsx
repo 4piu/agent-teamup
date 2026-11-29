@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Icon, IconButton} from "./icons";
 import {Button, Dialog} from "./ui";
+import {FIT, clampScale, doubleTap, drag as dragView, isDoubleTap, pinch, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
 
 export function FileDownload({url, name}: {url: string; name: string}) {
   return <a className="icon-button" href={url} download={name} aria-label={`Download ${name}`} data-tooltip={`Download ${name}`}><Icon name="download" /></a>;
@@ -14,12 +15,29 @@ export function FileDownload({url, name}: {url: string; name: string}) {
 export function ImageViewer({url, name, close}: {url: string; name: string; close: () => void}) {
   const viewport = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const drag = useRef<{id: number; x: number; y: number}>(undefined);
+  // Pointers down on the image area, in viewport-centre coordinates, and the
+  // gesture they started: one pointer pans, two pinch (IV-1 to IV-3).
+  const pointers = useRef(new Map<number, Point>());
+  const gesture = useRef<{view: View; a: Point; b: Point}>(undefined);
+  const tap = useRef<{id: number; t: number; at: Point; moved: boolean}>(undefined);
+  const lastTap = useRef<{t: number; at: Point}>(undefined);
+  const current = useRef<View>({scale: 1, x: 0, y: 0});
   const [view, setView] = useState({scale: 1, x: 0, y: 0});
   const [unavailable, setUnavailable] = useState(false);
-  const scale = (value: number) => Math.min(8, Math.max(.25, value));
-  const zoom = (factor: number) => setView((old) => ({...old, scale: scale(old.scale * factor)}));
-  const fit = () => setView({scale: 1, x: 0, y: 0});
+  const scale = clampScale;
+  const apply = (next: View) => { current.current = next; setView(next); };
+  const zoom = (factor: number) => apply({...current.current, scale: scale(current.current.scale * factor)});
+  const fit = () => apply(FIT);
+  const local = (event: {clientX: number; clientY: number}): Point => {
+    const box = viewport.current!.getBoundingClientRect();
+    return {x: event.clientX - box.left - box.width / 2, y: event.clientY - box.top - box.height / 2};
+  };
+  // Restart the gesture from where the view is now, so changing the number of
+  // fingers never jumps (IV-3).
+  const rebase = () => {
+    const points = [...pointers.current.values()];
+    gesture.current = points.length >= 2 ? {view: current.current, a: points[0], b: points[1]} : undefined;
+  };
   useEffect(() => {
     // React focuses autoFocus before showModal; focus the close control once
     // the dialog is in the top layer instead of leaving it on Zoom out.
@@ -27,10 +45,15 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
     const element = viewport.current;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
-      setView((old) => ({...old, scale: scale(old.scale * Math.exp(-event.deltaY * .002))}));
+      zoom(Math.exp(-event.deltaY * .002));
     };
+    // IV-5: Safari zooms the page with its own gesture events; the viewer
+    // covers the page, so take them all while it is open.
+    const gestures = (event: Event) => event.preventDefault();
+    const names = ["gesturestart", "gesturechange", "gestureend"];
     element?.addEventListener("wheel", wheel, {passive: false});
-    return () => element?.removeEventListener("wheel", wheel);
+    for (const name of names) document.addEventListener(name, gestures, {passive: false});
+    return () => { element?.removeEventListener("wheel", wheel); for (const name of names) document.removeEventListener(name, gestures); };
   }, []);
   // Lists hide their own row actions until hover. A body portal keeps the
   // viewer out of those selectors and of the drawer's inherited styles.
@@ -47,15 +70,26 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       onKeyDown={(event) => {
         if (unavailable) return;
         const moves: Record<string, [number, number]> = {ArrowLeft: [-40, 0], ArrowRight: [40, 0], ArrowUp: [0, -40], ArrowDown: [0, 40]};
-        if (moves[event.key]) { event.preventDefault(); const [x, y] = moves[event.key]; setView((old) => ({...old, x: old.x + x, y: old.y + y})); }
+        if (moves[event.key]) { event.preventDefault(); const [x, y] = moves[event.key]; apply({...current.current, x: current.current.x + x, y: current.current.y + y}); }
         else if (["+", "=", "-", "0"].includes(event.key)) { event.preventDefault(); if (event.key === "0") fit(); else zoom(event.key === "-" ? 1 / 1.25 : 1.25); }
       }}
       onPointerDown={(event) => { if (event.button !== 0 || unavailable) return; event.preventDefault(); event.currentTarget.focus();
-        event.currentTarget.setPointerCapture(event.pointerId); drag.current = {id: event.pointerId, x: event.clientX, y: event.clientY}; }}
-      onPointerMove={(event) => { const prior = drag.current; if (!prior || prior.id !== event.pointerId) return;
-        const dx = event.clientX - prior.x, dy = event.clientY - prior.y; drag.current = {id: prior.id, x: event.clientX, y: event.clientY};
-        setView((old) => ({...old, x: old.x + dx, y: old.y + dy})); }}
-      onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }} onLostPointerCapture={() => { drag.current = undefined; }}>
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pointers.current.set(event.pointerId, local(event)); rebase();
+        tap.current = pointers.current.size === 1 ? {id: event.pointerId, t: event.timeStamp, at: local(event), moved: false} : undefined; }}
+      onPointerMove={(event) => { const prior = pointers.current.get(event.pointerId); if (!prior) return;
+        const at = local(event); pointers.current.set(event.pointerId, at);
+        if (tap.current && distance(tap.current.at, at) > DOUBLE_TAP_PX) tap.current.moved = true;
+        const points = [...pointers.current.values()];
+        if (points.length >= 2 && gesture.current) apply(pinch(gesture.current, points[0], points[1]));
+        else if (points.length === 1) apply(dragView(current.current, prior, at)); }}
+      onPointerUp={(event) => { const t = tap.current;
+        if (t && t.id === event.pointerId && !t.moved && event.timeStamp - t.t <= DOUBLE_TAP_MS) {
+          if (isDoubleTap(lastTap.current, event.timeStamp, t.at)) { lastTap.current = undefined; apply(doubleTap(current.current, t.at)); }
+          else lastTap.current = {t: event.timeStamp, at: t.at};
+        }
+        tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}
+      onPointerCancel={(event) => { tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}>
       {unavailable ? <p role="alert">File unavailable.</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}
         style={{transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`}} />}
     </div>

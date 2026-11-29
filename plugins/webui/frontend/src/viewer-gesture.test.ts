@@ -1,0 +1,75 @@
+import {describe, expect, it} from "vitest";
+import {FIT, anchorAt, doubleTap, drag, isDoubleTap, pinch, type Point, type View} from "./viewer-gesture";
+
+// Where an image point (from the image centre, unscaled) is drawn.
+const draw = (view: View, p: Point): Point => ({x: view.x + view.scale * p.x, y: view.y + view.scale * p.y});
+const under = (view: View, screen: Point): Point => ({x: (screen.x - view.x) / view.scale, y: (screen.y - view.y) / view.scale});
+const near = (a: Point, b: Point) => { expect(Math.abs(a.x - b.x)).toBeLessThanOrEqual(.5); expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(.5); };
+
+describe("image viewer gestures", () => {
+  it("pinch out x2 at an off-centre midpoint keeps the point under the midpoint (IV-1)", () => {
+    const view: View = {scale: 1.5, x: 10, y: -20};
+    const a = {x: 100, y: 50}, b = {x: 160, y: 50};
+    const mid = {x: 130, y: 50};
+    const before = under(view, mid);
+    const next = pinch({view, a, b}, {x: 70, y: 50}, {x: 190, y: 50});
+    expect(next.scale).toBeCloseTo(3);
+    near(draw(next, before), mid);
+  });
+  it("clamps the scale at both limits and still anchors", () => {
+    const start = {view: FIT, a: {x: 0, y: 0}, b: {x: 10, y: 0}};
+    expect(pinch(start, {x: -500, y: 0}, {x: 500, y: 0}).scale).toBe(8);
+    const small = pinch(start, {x: 5, y: 0}, {x: 5.5, y: 0});
+    expect(small.scale).toBe(.25);
+    near(draw(small, under(FIT, {x: 5, y: 0})), {x: 5.25, y: 0});
+  });
+  it("moving both fingers moves the image with the midpoint (IV-2)", () => {
+    const view: View = {scale: 2, x: 5, y: 5};
+    const a = {x: 0, y: 0}, b = {x: 40, y: 0};
+    const next = pinch({view, a, b}, {x: 30, y: 25}, {x: 70, y: 25});
+    expect(next.scale).toBeCloseTo(2);
+    expect(next.x).toBeCloseTo(35);
+    expect(next.y).toBeCloseTo(30);
+  });
+  it("pinch and move together in one gesture (IV-1 with IV-2)", () => {
+    const view: View = {scale: 1, x: 0, y: 0};
+    const a = {x: -20, y: 0}, b = {x: 20, y: 0};
+    const before = under(view, {x: 0, y: 0});
+    const next = pinch({view, a, b}, {x: 30, y: 10}, {x: 130, y: 10});
+    expect(next.scale).toBeCloseTo(2.5);
+    near(draw(next, before), {x: 80, y: 10});
+  });
+  it("two fingers to one continues from where the view is, without a jump (IV-3)", () => {
+    const start = {view: FIT, a: {x: 0, y: 0}, b: {x: 50, y: 0}};
+    const pinched = pinch(start, {x: -25, y: 0}, {x: 75, y: 0});
+    // The remaining finger is at 75,0; the next move of it is a pure drag.
+    const next = drag(pinched, {x: 75, y: 0}, {x: 80, y: 3});
+    expect(next.scale).toBe(pinched.scale);
+    expect(next.x).toBeCloseTo(pinched.x + 5);
+    expect(next.y).toBeCloseTo(pinched.y + 3);
+  });
+  it("one finger drags (IV-3)", () => {
+    expect(drag({scale: 3, x: 1, y: 2}, {x: 10, y: 10}, {x: 4, y: 16})).toEqual({scale: 3, x: -5, y: 8});
+  });
+  it("double tap goes to 2x fit centred on the tap, and back to fit (IV-4)", () => {
+    const tap = {x: 60, y: -40};
+    const zoomed = doubleTap(FIT, tap);
+    expect(zoomed.scale).toBe(2);
+    near(draw(zoomed, under(FIT, tap)), {x: 0, y: 0});
+    expect(doubleTap(zoomed, tap)).toEqual(FIT);
+    expect(doubleTap({scale: 5, x: 3, y: 3}, tap)).toEqual(FIT);
+  });
+  it("two taps within 300 ms and 24 px pair; others do not (IV-4)", () => {
+    const first = {t: 1000, at: {x: 0, y: 0}};
+    expect(isDoubleTap(first, 1300, {x: 16, y: 16})).toBe(true);
+    expect(isDoubleTap(first, 1301, {x: 0, y: 0})).toBe(false);
+    expect(isDoubleTap(first, 1100, {x: 25, y: 0})).toBe(false);
+    expect(isDoubleTap(undefined, 1100, {x: 0, y: 0})).toBe(false);
+  });
+  it("anchorAt keeps the anchored point when only the scale changes", () => {
+    const view: View = {scale: 2, x: 7, y: 9};
+    const p = {x: 33, y: -12};
+    const next = anchorAt(view, 4, p, p);
+    near(draw(next, under(view, p)), p);
+  });
+});
