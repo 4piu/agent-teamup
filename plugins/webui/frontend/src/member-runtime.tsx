@@ -252,7 +252,7 @@ export function limitText(used: number, resetsAt: string | null, render: (value:
 
 /** "Weekly limit"; several windows of one kind are told apart by bucket and slot. */
 function limitLabel(window: RuntimeLimitWindow, all: RuntimeLimitWindow[]): string {
-  const kind = window.kind === "five_hour" ? "5-hour" : window.kind === "weekly" ? "Weekly" : `${window.window_minutes}-minute`;
+  const kind = window.kind === "five_hour" ? "5-hour" : window.kind === "weekly" ? "Weekly" : window.window_minutes === 43200 ? "Monthly" : `${window.window_minutes}-minute`;
   const shared = all.filter((other) => other.kind === window.kind && other.window_minutes === window.window_minutes).length > 1;
   return shared ? `${kind} (${window.bucket_label ?? window.bucket_id} ${window.slot})` : kind;
 }

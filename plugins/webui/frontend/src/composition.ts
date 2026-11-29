@@ -186,7 +186,7 @@ export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
     item(window_tokens ? `context ${Math.round(used_tokens / window_tokens * 100)}%` : `context ${used_tokens} tokens`, runtime.context);
   }
   for (const window of runtime.limits) {
-    const label = window.kind === "five_hour" ? "5h" : window.kind === "weekly" ? "weekly" : `${window.window_minutes} min`;
+    const label = window.kind === "five_hour" ? "5h" : window.kind === "weekly" ? "weekly" : window.window_minutes === 43200 ? "monthly" : `${window.window_minutes} min`;
     item(`${label} ${Math.round(window.used_percent)}%`, window, window.resets_at);
   }
   if (runtime.branch) item(`branch ${runtime.branch.name}`, runtime.branch);

@@ -91,6 +91,17 @@ describe("the profile card keeps every detail that left the row", () => {
     expect(text(facts.Usage.value)).toContain("Weekly (spark secondary)");
     expect(text(facts.Usage.value)).toContain("5-hour");
   });
+  it("names a 43200-minute window Monthly and leaves other lengths alone (QS-7)", () => {
+    const window = (slot: string, kind: "weekly" | "five_hour" | "other", window_minutes: number) =>
+      ({...item, bucket_id: "copilot", bucket_label: null, slot, kind, window_minutes, used_percent: 50, resets_at: null});
+    const facts = label(agent({...emptyRuntime, limits: [window("a", "other", 43200), window("b", "five_hour", 300), window("c", "weekly", 10080), window("d", "other", 1440)]}));
+    const value = text(facts.Usage.value);
+    expect(value).toContain("Monthly");
+    expect(value).not.toContain("43200-minute");
+    expect(value).toContain("5-hour");
+    expect(value).toContain("Weekly");
+    expect(value).toContain("1440-minute");
+  });
   it("renders each usage limit as a meter whose value reads '72% used, resets <time>'", () => {
     const markup = renderToStaticMarkup(<MemberCardBody member={agent(full)} />);
     expect(markup).toContain('role="meter"');

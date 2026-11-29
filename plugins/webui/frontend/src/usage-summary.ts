@@ -30,7 +30,7 @@ const kindOrder: Record<RuntimeLimitWindow["kind"], number> = {five_hour: 0, wee
 
 const appName = (window: RuntimeLimitWindow): string => window.bucket_label || appNames[window.bucket_id] || window.bucket_id;
 const windowName = (window: RuntimeLimitWindow): string =>
-  window.kind === "five_hour" ? "5-hour" : window.kind === "weekly" ? "weekly" : `${window.window_minutes}-minute`;
+  window.kind === "five_hour" ? "5-hour" : window.kind === "weekly" ? "weekly" : window.window_minutes === 43200 ? "monthly" : `${window.window_minutes}-minute`;
 
 /** U-8: a reading is fresh when it is current, recent and its window hasn't reset. */
 export function isFreshReading(window: RuntimeLimitWindow, now: number): boolean {

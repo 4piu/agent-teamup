@@ -20,6 +20,10 @@ describe("the usage summary", () => {
     expect(lines[0]).toMatchObject({percent: 50, fresh: true, warn: false});
     expect(lines[0].text).toMatch(/^Claude · 5-hour 50%, resets /);
   });
+  it("names a 43200-minute window monthly (QS-7)", () => {
+    const lines = usageLines([member("a", [win({bucket_id: "copilot", slot: "other", kind: "other", window_minutes: 43200, used_percent: 30})])], NOW, 80);
+    expect(lines.map((line) => line.text.replace(/, resets .*$/, ""))).toEqual(["Copilot · monthly 30%"]);
+  });
   it("greys readings that are historical, older than 15 minutes or past their reset, and never warns on them", () => {
     for (const patch of [{historical: true}, {observed_at: ago(16)}, {resets_at: ago(1)}]) {
       const [line] = usageLines([member("a", [win({used_percent: 95, ...patch})])], NOW, 80);

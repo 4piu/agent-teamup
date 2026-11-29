@@ -128,6 +128,13 @@ describe("runtime line", () => {
     expect(parts[3].historical).toBe(true);
     expect(runtimeParts(null)).toEqual([]);
   });
+  it("names a 43200-minute window monthly in the runtime line", () => {
+    const item = {observed_at: "2026-10-11T23:00:00Z", source: "s", historical: false};
+    const parts = runtimeParts({harness: null, model: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, subagents: null, compaction: null, title: null, context: null,
+      limits: [{...item, bucket_id: "copilot", bucket_label: null, slot: "other", kind: "other", window_minutes: 43200, used_percent: 30, resets_at: null},
+        {...item, bucket_id: "copilot", bucket_label: null, slot: "x", kind: "other", window_minutes: 1440, used_percent: 5, resets_at: null}]});
+    expect(parts.map((part) => part.text)).toEqual(["monthly 30%", "1440 min 5%"]);
+  });
   it("shows used tokens when the context window is unknown", () => {
     const parts = runtimeParts({harness: null, model: null, plan: null, credits: null, session_cost: null, cwd: null, branch: null, limits: [],
       subagents: null, compaction: null, title: null,
