@@ -12,6 +12,7 @@ import {execFileSync} from "node:child_process";
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const serverText="The room had a problem with this. Try again; if it keeps happening, restart the room.";
+const uncertainText="The message may have been sent. Retry sends the same message; it won't arrive twice.";
 let room:W6RealRoom;
 let closeFault:(()=>Promise<void>)|undefined;
 let started=0;
@@ -79,7 +80,7 @@ test("A-2 two room 401s produce launcher 503 and page Retry",async({page})=>{
   const launch=await proxy(async(r,s)=>{if(r.method==="POST"&&r.url==="/v1/messages"&&remaining>0){if(remaining===2){const handle=String(r.headers.authorization).replace(/^TeamupSession /,"");const ended=await room.coreCall("DELETE","/v1/session",undefined,handle);expect(ended.status).toBe(204);records.push({outside_session_close:"two-refusal precondition",status:ended.status});}remaining--;s.writeHead(401,{"Content-Type":"application/json"});s.end(JSON.stringify({error:{code:"unauthenticated",message:"session is not authenticated"}}));return true;}return false;});
   await paired(page,launch.launchURL,launch.output);const response=await send(page,"PLAINWORDS rejected twice");
   expect(response.status()).toBe(503);expect(await response.json()).toEqual({error:{code:"room_reconnecting",message:"The project room isn't answering this browser right now. Try again."}});
-  await expect(page.getByText(serverText,{exact:true})).toBeVisible();await expect(page.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await noDenied(page);
+  const composer=page.locator(".composer"),notice=composer.locator(".notice.warning");await expect(notice).toHaveText(uncertainText+"Retry");await expect(composer.getByRole("alert")).toHaveCount(0);await expect(composer.locator('.notice.warning, [role="alert"].validation-error')).toHaveCount(1);await expect(notice.getByRole("button",{name:"Retry",exact:true})).toBeVisible();await noDenied(page);
   expect(remaining).toBe(0);expect(records.filter((r:any)=>r.path==="/v1/messages")).toHaveLength(2);
 });
 

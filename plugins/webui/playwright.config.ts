@@ -1,5 +1,6 @@
 import {defineConfig, devices} from "@playwright/test";
 const port=Number(process.env.TEAMUP_MOCK_PORT??4179),host=process.env.TEAMUP_MOCK_HOST??"127.0.0.1",origin=`http://${host}:${port}`;
+const resolverHosts = [...new Set([host, "at355.test", "at356.test"])].filter(value => value !== "127.0.0.1");
 
 export default defineConfig({
   testDir: "./browser-tests",
@@ -13,7 +14,7 @@ export default defineConfig({
   use: {
     baseURL: `${origin}/test-launch/`,
     browserName: "chromium",
-    launchOptions: host === "127.0.0.1" ? undefined : {args: [`--host-resolver-rules=MAP ${host} 127.0.0.1`]},
+    launchOptions: {args: [`--host-resolver-rules=${resolverHosts.map(value => `MAP ${value} 127.0.0.1`).join(", ")}`]},
     trace: "retain-on-failure"
   },
   projects: [

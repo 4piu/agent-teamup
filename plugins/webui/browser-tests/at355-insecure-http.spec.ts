@@ -3,7 +3,7 @@ import {messageAction} from "./message-actions";
 
 const port = process.env.TEAMUP_MOCK_PORT ?? "4179";
 const control = `http://127.0.0.1:${port}`;
-const pageOrigin = `http://${process.env.TEAMUP_MOCK_HOST ?? "127.0.0.1"}:${port}`;
+const pageOrigin = `http://${process.env.TEAMUP_MOCK_HOST ?? "at355.test"}:${port}`;
 const targetID = "msg_at355_insecure";
 const targetText = "Copy this exact insecure-page message.";
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

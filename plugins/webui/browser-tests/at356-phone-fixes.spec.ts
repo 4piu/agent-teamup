@@ -6,7 +6,6 @@ async function load(page:Page,request:APIRequestContext){
  const auth=await(await request.get(`${control}/test/auth`)).json();await page.goto(`${origin}${auth.public_prefix}`);
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(auth.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("AT-356 phone acceptance");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
 }
-const focus=(page:Page)=>page.evaluate(()=>({tag:document.activeElement?.tagName,label:document.activeElement?.getAttribute("aria-label"),text:document.activeElement?.textContent}));
 test.afterAll(async({request})=>{await request.post(`${control}/test/reset`);});
 test.describe("AT-356 touch-only phone",()=>{
  test.use({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -14,12 +13,12 @@ test.describe("AT-356 touch-only phone",()=>{
   test(`AT-356 B-1 outside tap closes each drawer without click-through ${theme}`,async({page,request},info)=>{
    test.skip(info.project.name==="phone","Own phone configuration");await page.emulateMedia({colorScheme:theme});await load(page,request);
    for(const name of ["Channels","Members"]){
-    const toggle=page.getByRole("button",{name,exact:true});if(await toggle.getAttribute("aria-expanded")==="true")await page.getByRole("button",{name:"Close side panel",exact:true}).click();
-    await toggle.click();await expect(page.locator(".drawer-scrim")).toBeVisible();await page.getByRole("button",{name:"Close side panel",exact:true}).click();const expected=await focus(page);
+    const toggle=page.getByRole("button",{name,exact:true}),scrim=page.locator(".drawer-scrim"),close=page.getByRole("button",{name:"Close side panel",exact:true});if(await toggle.getAttribute("aria-expanded")==="true"){await close.dispatchEvent("click");await expect(scrim).not.toBeVisible();}
+    await toggle.click();await expect(scrim).toBeVisible();await close.dispatchEvent("click");await expect(scrim).not.toBeVisible();await expect(toggle).toBeFocused();
     await toggle.click();await expect(page.locator(".drawer-scrim")).toBeVisible();
     const pane=page.locator(name==="Channels"?"#channel-panel":"#roster-panel"),b=(await pane.boundingBox())!;const x=b.x>1?2:388;
     await page.evaluate(()=>{(window as unknown as {at356Clicks:string[]}).at356Clicks=[];document.addEventListener("click",e=>{(window as unknown as {at356Clicks:string[]}).at356Clicks.push((e.target as Element).className);},{once:true,capture:true});});
-    await page.touchscreen.tap(x,500);await expect(page.locator(".drawer-scrim")).not.toBeVisible();expect(await focus(page)).toEqual(expected);expect(await page.evaluate(()=>(window as unknown as {at356Clicks:string[]}).at356Clicks)).toEqual([expect.stringContaining("drawer-scrim")]);
+    await page.touchscreen.tap(x,500);await expect(scrim).not.toBeVisible();await expect(toggle).toBeFocused();expect(await page.evaluate(()=>(window as unknown as {at356Clicks:string[]}).at356Clicks)).toEqual([expect.stringContaining("drawer-scrim")]);
     expect((await(await request.get(`${control}/test/message-attempts`)).json()).admissions).toBe(0);
    }
   });

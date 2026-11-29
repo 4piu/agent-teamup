@@ -13,6 +13,8 @@ import {memberHoverFixture} from "./member-hover-fixture.mjs";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
 const origin = `http://${process.env.TEAMUP_MOCK_HOST ?? "127.0.0.1"}:${port}`;
+const acceptedOrigins = new Set([origin, `http://at355.test:${port}`, `http://at356.test:${port}`]);
+const originAllowed = request => acceptedOrigins.has(request.headers.origin);
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
 // S-3: catalog's server timestamps and pairing issue/expiry share its page clock.
@@ -225,7 +227,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (request.method === "GET" && publicRoute === "entry") return json(response, {project_id: project.project_id, public_prefix: project.public_prefix});
     if (request.method === "GET" && ["", "app.js", "app.css"].includes(publicRoute)) return asset(response, publicRoute || "index.html", publicRoute === "app.js" ? "text/javascript; charset=utf-8" : publicRoute === "app.css" ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
     if (request.method === "POST" && publicRoute === "pair") {
-      if (request.headers.origin !== origin || !request.headers["content-type"]?.startsWith("application/json")) return authError(response, "forbidden", 403);
+      if (!originAllowed(request) || !request.headers["content-type"]?.startsWith("application/json")) return authError(response, "forbidden", 403);
       const input = await body(request);
       if (!trimAuthName(input.name) || [...trimAuthName(input.name)].length > 128 || /\p{Cc}/u.test(input.name)) return json(response, {error:{code:"invalid_request",message:"Enter a browser name of 1–128 characters."}},400);
       if (project.failures >= 10) return authError(response,"pairing_locked",429,{reset_at:project.expires_at});
@@ -244,13 +246,13 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (!client) return authError(response,"unauthenticated");
     if (local === "browser-session" && request.method === "GET") return json(response,{project_id:project.project_id,client_id:client.id,activation_required:true});
     if (local === "browser-session:activate" && request.method === "POST") {
-      if (request.headers.origin !== origin || !request.headers["content-type"]?.startsWith("application/json")) return authError(response,"forbidden",403);
+      if (!originAllowed(request) || !request.headers["content-type"]?.startsWith("application/json")) return authError(response,"forbidden",403);
       if (client.expire_after_days !== null && clockNow() - Date.parse(client.last_activated_at) >= client.expire_after_days * 86400000) {authDrop(project,client);return authError(response,"expired");}
       client.activated = true;client.last_activated_at = clockStamp();client.last_used_at = client.last_activated_at;
       return json(response,{project_id:project.project_id,client_id:client.id,csrf_token:client.csrf});
     }
     if (!client.activated) return authError(response,"activation_required");
-    if (!["GET","HEAD"].includes(request.method) && (request.headers.origin !== origin || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
+    if (!["GET","HEAD"].includes(request.method) && (!originAllowed(request) || request.headers["x-teamup-csrf"] !== client.csrf)) return authError(response,"forbidden",403);
     client.last_used_at = clockStamp();
     if (local === "browser-session:alive" && request.method === "POST") {
       const input = await body(request);
