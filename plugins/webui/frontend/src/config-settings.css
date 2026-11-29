@@ -74,4 +74,5 @@
 .settings-body :is(.plugin-row > div > strong, .runtime-card > summary, .runtime-card dt) { font-weight: 400; }
 /* ST-7: in Settings the fixed header sits flush at the tab line (the body's top padding is pulled back over it), so rows never show above it. */
 .settings-body .attachment-list-sentinel { margin-top: calc(var(--space-4) * -1); }
-.settings-body .attachment-list-head { padding-top: calc(var(--space-4) + var(--space-1)); }
+/* A sticky box keeps clear of its scroller's padding, so it sticks 16 px higher to reach the tab line. */
+.settings-body .attachment-list-head { top: calc(var(--space-4) * -1); padding-top: calc(var(--space-4) + var(--space-1)); }

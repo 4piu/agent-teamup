@@ -1093,7 +1093,8 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 /* ST-8: the attachment list runs the width of its container with 1 px dividers; the hover fill is inset 4 px from both sides and rounded, so it never touches the edges. */
 .attachment-list > ul.ui-list { max-width: none; }
 .attachment-list .attachment-item { position: relative; isolation: isolate; padding: var(--space-3); border: 0; border-radius: 0; background: transparent; }
-.attachment-list .attachment-item + .attachment-item { border-top: 1px solid var(--border); }
+/* The divider is a line under each row but the last, behind the inset hover fill (a pseudo-element, so the kit's own border rules cannot remove it). */
+.attachment-list .attachment-item:not(:last-child)::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 1px; background: var(--border); z-index: calc(var(--z-base) - 2); pointer-events: none; }
 .attachment-list .attachment-item:is(:hover, :has(.ui-list-primary:focus-visible)) { background: transparent; }
 .attachment-list .attachment-item::before { content: ""; position: absolute; inset-block: 0; inset-inline: var(--space-1); z-index: calc(var(--z-base) - 1); border-radius: var(--radius-md); pointer-events: none; }
 .attachment-list .attachment-item:is(:hover, :has(.ui-list-primary:focus-visible))::before { background: var(--accent); }
