@@ -11,7 +11,7 @@ import {browserRouteAllowed} from "./mock-allowlist.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
-const origin = `http://127.0.0.1:${port}`;
+const origin = `http://${process.env.TEAMUP_MOCK_HOST ?? "127.0.0.1"}:${port}`;
 const prefix = "/test-launch";
 const now = "2026-09-21T12:00:00Z";
 // S-3: catalog's server timestamps and pairing issue/expiry share its page clock.

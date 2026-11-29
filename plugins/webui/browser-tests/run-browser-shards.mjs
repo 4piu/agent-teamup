@@ -209,7 +209,10 @@ async function runFontProof(shard, baseEnv) {
   const output = join(shard.output, 'fontface');
   mkdirSync(output, {recursive: true});
   const args = [playwright, 'test', '--config', 'browser-tests/playwright.fontface.config.ts'];
-  const child = spawn(process.execPath, args, {cwd: plugin, env: {...baseEnv, TEAMUP_BROWSER_OUTPUT_DIR: output}, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
+  // An acceptance case may opt the normal shard into a non-loopback host.
+  // The independent font proof keeps its fixed 127.0.0.1 fixture origin.
+  const {TEAMUP_MOCK_HOST: _mockHost, ...proofEnv} = baseEnv;
+  const child = spawn(process.execPath, args, {cwd: plugin, env: {...proofEnv, TEAMUP_BROWSER_OUTPUT_DIR: output}, detached: true, stdio: ['ignore', 'pipe', 'pipe']});
   shard.child = child;
   const prefix = chunk => process.stdout.write(`[shard ${shard.index}/fontface] ${chunk}`);
   child.stdout.on('data', prefix); child.stderr.on('data', prefix);

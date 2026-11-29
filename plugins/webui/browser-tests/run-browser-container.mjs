@@ -118,6 +118,7 @@ try {
     TEAMUP_W6_MANAGER_BIN: '/inputs/teamup', TEAMUP_W6_CORE_BIN: '/inputs/teamup-core', TEAMUP_W6_WEBUI_BIN: '/inputs/teamup-webui', TEAMUP_W3_HOST_BIN: '/inputs/teamup-fu-fixture-service', TEAMUP_W6_SESSION_MANAGER_BUNDLE: '/inputs/session-manager', TEAMUP_W6_PRODUCT_PLUGIN_ROOT: '/w/plugins/webui', TEAMUP_W6_PRODUCT_HEAD: head, TEAMUP_W6_SCRATCH_ROOT: '/s/rooms',
     WORKERVIEW_HOST_BIN: '/inputs/session-manager/teamup-session-manager', WORKERVIEW_FAKE_CLAUDE: '/inputs/fake-claude', PLAINWORDS_CLOCK_BIN: '/inputs/clock-webui', PLAINWORDS_MISSING_BIN: '/inputs/missing-webui', PLAINWORDS_HOST_DRIVER: '/inputs/plainwords-host-test'};
   if (process.env.TEAMUP_MOCK_PORT !== undefined) env.TEAMUP_MOCK_PORT = process.env.TEAMUP_MOCK_PORT;
+  if (process.env.TEAMUP_MOCK_HOST !== undefined) env.TEAMUP_MOCK_HOST = process.env.TEAMUP_MOCK_HOST;
   container = `teamup-browser-${randomUUID()}`;
   command = ['run', '--rm', '--init', '--name', container, '--network', 'host', '--cpus', '4', '--memory', process.env.TEAMUP_BROWSER_MEMORY ?? '10g', '--shm-size', '1g', '--user', `${process.getuid()}:${process.getgid()}`,
     '-v', `${repo}:/w:ro`, '-v', `${realpathSync(join(plugin, 'node_modules'))}:/w/plugins/webui/node_modules:ro`, '-v', `${output}:/w/plugins/webui/test-results`, '-v', `${scratch}/inputs:/inputs:ro`, '-v', `${scratch}:/s`, '-w', '/w/plugins/webui',

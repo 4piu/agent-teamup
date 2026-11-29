@@ -1,5 +1,5 @@
 import {defineConfig, devices} from "@playwright/test";
-const port=Number(process.env.TEAMUP_MOCK_PORT??4179),origin=`http://127.0.0.1:${port}`;
+const port=Number(process.env.TEAMUP_MOCK_PORT??4179),host=process.env.TEAMUP_MOCK_HOST??"127.0.0.1",origin=`http://${host}:${port}`;
 
 export default defineConfig({
   testDir: "./browser-tests",
@@ -13,6 +13,7 @@ export default defineConfig({
   use: {
     baseURL: `${origin}/test-launch/`,
     browserName: "chromium",
+    launchOptions: host === "127.0.0.1" ? undefined : {args: [`--host-resolver-rules=MAP ${host} 127.0.0.1`]},
     trace: "retain-on-failure"
   },
   projects: [
@@ -20,8 +21,8 @@ export default defineConfig({
     {name: "phone", use: {...devices["Desktop Chrome"], viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true}}
   ],
   webServer: {
-    command: `TEAMUP_MOCK_PORT=${port} node browser-tests/mock-server.mjs`,
-    url: `${origin}/health`,
+    command: `TEAMUP_MOCK_PORT=${port} TEAMUP_MOCK_HOST=${host} node browser-tests/mock-server.mjs`,
+    url: `http://127.0.0.1:${port}/health`,
     reuseExistingServer: false,
     timeout: 10_000
   }
