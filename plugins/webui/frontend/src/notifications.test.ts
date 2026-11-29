@@ -317,7 +317,7 @@ describe("reading the browser before a click means off", () => {
 
 describe("pressing the bell", () => {
   it.each([
-    {secure: false, present: false, permission: "default", note: "Unavailable here: the page needs a loopback or HTTPS address."},
+    {secure: false, present: false, permission: "default", note: "Notifications can't work at this address. Open the page with https, or on this computer."},
     {secure: true, present: false, permission: "default", note: "Unavailable here: this browser cannot show notifications."},
     {secure: true, present: true, permission: "denied", note: "Blocked in browser site settings."},
   ] as const)("returns the status note for $note", ({secure, present, permission, note}) => {
@@ -353,6 +353,10 @@ describe("what the bell says", () => {
     expect(view({support: "denied"})).toEqual({tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings."});
     expect(view({requestFailed: true})).toEqual({tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again."});
     expect(view({support: "denied"}).status).not.toBe(view({requestFailed: true}).status);
+  });
+
+  it("gives the insecure bell a plain-language tooltip", () => {
+    expect(view({support: "insecure"}).tooltip).toBe("Notifications can't work at this address");
   });
 
   it("every state has a distinct accessible status and the on and off texts are unchanged", () => {
