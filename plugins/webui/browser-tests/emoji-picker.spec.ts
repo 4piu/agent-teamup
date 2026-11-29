@@ -217,9 +217,9 @@ test("fifty opens and closes return the DOM and listeners to the pre-open baseli
   const cdp = await page.context().newCDPSession(page);
   // Chromium keeps the last removed subtree alive until focus moves to something else, so each reading is taken with
   // focus in the composer and the pointer away from the messages.
-  const settle = async () => { await page.getByRole("textbox", {name: "Message"}).first().focus(); await page.mouse.move(1, 1); };
-  const measure = async () => {
-    await settle();
+  const settle = async () => { await page.getByRole("textbox", {name: "Message"}).first().focus(); await page.mouse.move(1, 1); await page.waitForTimeout(400); };
+  const measure = async (settled = false) => {
+    if (!settled) await settle();
     for (let i = 0; i < 3; i++) await cdp.send("HeapProfiler.collectGarbage");
     const counted = await cdp.send("Memory.getDOMCounters");
     return {nodes: counted.nodes, listeners: counted.jsEventListeners, heap: (await cdp.send("Runtime.getHeapUsage")).usedSize, elements: await page.evaluate(() => document.getElementsByTagName("*").length)};
@@ -235,8 +235,10 @@ test("fifty opens and closes return the DOM and listeners to the pre-open baseli
     await Promise.all(nodes.flatMap(node => node.getAnimations().map(animation => animation.finished.catch(() => {}))));
   });
   await expect(page.locator('[role="dialog"][aria-label="Reactions"]')).toHaveCount(0);
+  // Match baseline focus/pointer state before either element or GC reading.
+  await settle();
   const elementsAfterClose = await page.evaluate(() => document.getElementsByTagName("*").length);
-  const after = await measure();
+  const after = await measure(true);
   // b3758db I arm: retain raw counters even when the unchanged zero oracle fails.
   for (let i = 0; i < 3; i++) await cdp.send("HeapProfiler.collectGarbage");
   await page.waitForTimeout(1000);
