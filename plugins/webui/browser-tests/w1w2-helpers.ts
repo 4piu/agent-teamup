@@ -11,7 +11,7 @@ export async function settings(page: Page) {
 // FormRow owns its label/help and wraps the inner save form; keep this locator
 // stable while Save changes its accessible name to Saving….
 export function entry(panel: Locator, key: string): Locator {
-  return panel.locator(`[data-config-key="${key}"] .ui-form-row`);
+  return panel.locator(`.ui-form-row[data-config-key="${key}"]`);
 }
 // R-17 changes pairing to Pair browser; leave earlier-slice auth helpers intact.
 export async function pairW1W2FromTerminal(page: Page, entryURL: string, terminalOutput: () => string) {

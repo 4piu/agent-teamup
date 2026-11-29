@@ -75,7 +75,7 @@ test("W3-6 R-18: recovering warning follows worker.state and clears",async({page
  const card=await room.card(page,name);await expect(chips(card).getByText("Recovering",{exact:true})).toBeVisible();
  const reason="Can't reach Claude Code. Still trying.";
  await room.report(created.member_id,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString(),reason});
- await expect(chips(card).getByText(`Recovering · ${reason}`,{exact:true})).toBeVisible();await expect(fact(card,"Reason")).toHaveCount(0);
+ await expect(chips(card).getByText("Recovering",{exact:true})).toBeVisible();await expect(card.locator(".member-card-reason")).toHaveText(reason);await expect(fact(card,"Reason")).toHaveCount(0);
  await room.report(created.member_id,{state:"recovering",sub_state:null,recovering_since:new Date().toISOString(),reason:null});
  await expect(chips(card).getByText("Recovering",{exact:true})).toBeVisible();await expect(card).not.toContainText(reason);
  await closeMemberCard(page);await menu(page,name,["Stop"]);
@@ -83,7 +83,7 @@ test("W3-6 R-18: recovering warning follows worker.state and clears",async({page
 test("W3-8 R-18/D-R21: needs-you reason, no Reason fact and exact actions",async({page})=>{
  const name="W3 Needs you",reason="Sign in to Codex on this machine, then press Start.";
  await reported(page,name,{state:"needs_you",sub_state:null,reason});const card=await room.card(page,name);
- await expect(chips(card).getByText(`Needs you · ${reason}`,{exact:true})).toBeVisible();await expect(fact(card,"Reason")).toHaveCount(0);
+ await expect(chips(card).getByText("Needs you",{exact:true})).toBeVisible();await expect(card.locator(".member-card-reason")).toHaveText(reason);await expect(fact(card,"Reason")).toHaveCount(0);
  await closeMemberCard(page);await menu(page,name,["Start","Stop","Clear conversation"]);
 });
 test("W3-10 R-20: pending model retains reported pair until host report and done",async({page})=>{

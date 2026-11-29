@@ -24,7 +24,7 @@ for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered 
   await page.emulateMedia({colorScheme: theme}); await openPaired(page); const panel = await roomTab(page);
   const headings = await panel.locator("legend").allTextContents();
   // S-1: the Room tab shows the room groups only; plugin sections and Worker templates moved out.
-  expect(headings).toContain("Room");
+  expect(headings).toEqual(["Messages and delivery", "Attachments and usage", "Logs and backups"]);
   for (const gone of ["Demo Plugin", "missing.plugin", "Worker templates"]) expect(headings).not.toContain(gone);
   const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Close a silent connection after"); await expect(row, "TD-13: the raw key is hint text").toContainText("connection_timeout_ms");
   await expect(row, "TD-13: saved equals the default, so no Default line").not.toContainText("Default:");

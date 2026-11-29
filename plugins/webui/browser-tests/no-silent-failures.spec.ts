@@ -181,7 +181,7 @@ test("T-5 denied notifications are off and disabled in Settings with the browser
   await connected(page);
   await page.getByRole("button", {name: "Settings", exact: true}).click();
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-  const toggle = settings.getByRole("checkbox", {name: /notification/i});
+  const toggle = settings.getByRole("switch", {name: "Desktop notifications", exact: true});
   await expect(toggle).not.toBeChecked();
   await expect(toggle).toBeDisabled();
   await expect(settings.getByText("Your browser blocked notifications for this page.", {exact: true})).toBeVisible();
