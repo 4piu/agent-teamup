@@ -117,8 +117,8 @@ for (const width of [1440, 900, 390]) for (const theme of ["light", "dark"]) {
       await info.attach(`${mode}-${width}-${theme}`, {body:await page.screenshot({fullPage:true}), contentType:"image/png"});
       if (mode === "Create agent") {
         await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("AT345 browser fixture");
-        const request = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/v1/workers"));
-        const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/v1/workers"));
+        const request = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/api/v1/workers"));
+        const response = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/api/v1/workers"));
         await dialog.getByRole("button", {name:"Create", exact:true}).click();
         const sent = (await request).postDataJSON();
         expect(sent.args.effort ?? null).toBeNull();
