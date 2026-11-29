@@ -107,13 +107,24 @@ for (const width of [1440, 900, 390]) for (const theme of ["light", "dark"]) {
       if (mode === "Create agent") {
         const model = dialog.getByRole("combobox", {name:"Model", exact:true});
         await expect(model.locator("option[value]:not([value=''])")).toHaveText(process.env.AT345_NATIVE_MODELS ? readFileSync(process.env.AT345_NATIVE_MODELS, "utf8").trim().split("\n").map(line => line.split("\t")[0]) : ["gemini-3.8-flash-low", "gemini-3.8-flash-medium"]);
-        await expect(dialog.getByRole("combobox", {name:"Effort", exact:true})).toHaveCount(0);
+        const effort = dialog.getByRole("combobox", {name:"Effort", exact:true});
+        await expect(effort).toBeDisabled();
+        await expect(effort.locator("option")).toHaveText(["Not offered by this model"]);
       }
       expect(await boundsFindings(page, `AT345 ${mode} ${width} ${theme}`)).toEqual([]);
       const audit = await new AxeBuilder({page}).include('[role="dialog"]').analyze();
       expect(audit.violations).toEqual([]);
       await info.attach(`${mode}-${width}-${theme}`, {body:await page.screenshot({fullPage:true}), contentType:"image/png"});
-      await page.keyboard.press("Escape"); await expect(dialog).toHaveCount(0);
+      if (mode === "Create agent") {
+        await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("AT345 browser fixture");
+        const request = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/api/v1/workers"));
+        const response = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/api/v1/workers"));
+        await dialog.getByRole("button", {name:"Create", exact:true}).click();
+        const sent = (await request).postDataJSON();
+        expect(sent.args.effort ?? null).toBeNull();
+        expect((await response).status()).toBe(201);
+      } else await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
     }
   });
 }

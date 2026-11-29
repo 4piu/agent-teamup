@@ -102,7 +102,8 @@ read the app's own current model rather than assuming the template's model.
 ### A-9: browser and visual evidence
 
 Inspect the Add agent flow through the real Web UI proxy. Read exact model
-option values and visible app text; confirm the Effort control is absent.
+option values and visible app text; confirm Effort is disabled with its sole option “Not offered by this model”
+and the Create request carries no effort (Alice notes 07b3526).
 Exercise both create and adopt states without extra model tasks. Run the
 batch's cases with the existing accessibility and `boundsFindings` checks,
 at the three widths and two themes. Keep the fixed screenshots required by
