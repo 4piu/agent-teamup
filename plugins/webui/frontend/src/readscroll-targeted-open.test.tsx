@@ -4,8 +4,12 @@
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
-// The cases render the whole app, so under 174 parallel workers they exceed 5 s on the shadcn page (about 15% slower than before); the 5 s limit is a harness bound, not the oracle (Alice, 2026-11-20, DSYS-1).
-vi.setConfig({testTimeout: 15_000});
+// These cases exercise navigation through the article that App scrolls to and focuses.
+// Keep the real message windows and use a small row fixture for their contents.
+vi.mock("./message-row", async original => ({
+  ...await original<typeof import("./message-row")>(),
+  MessageRow: ({message}: import("./message-row").MessageRowProps) => <article className="message-row" tabIndex={-1}>{message.content.text}</article>,
+}));
 const captured = vi.hoisted(() => ({open: undefined as undefined | ((message: {id: string; channel_id: string}) => Promise<boolean | undefined>)}));
 vi.mock("./search", async original => ({...await original<object>(), SearchPanel: (props: {open: typeof captured.open}) => { captured.open = props.open; return null; }}));
 import {App} from "./app";
