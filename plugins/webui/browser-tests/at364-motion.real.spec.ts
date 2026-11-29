@@ -92,8 +92,8 @@ for(const width of [1440,390]) {
   const box=page.getByRole("textbox",{name:"Message",exact:true});
   const lists=[
    {name:"recipient picker",selector:".recipient-picker",open:()=>page.getByRole("button",{name:"Add recipient",exact:true}).click(),close:()=>page.keyboard.press("Escape")},
-   {name:"member suggestions",selector:".mention-picker",open:()=>box.fill("@AT364"),close:()=>box.press("Escape")},
-   {name:"channel suggestions",selector:".mention-picker",open:()=>box.fill("#glo"),close:()=>box.press("Escape")}
+   {name:"member suggestions",selector:".mention-picker",open:async()=>{await box.fill("");await box.pressSequentially("@AT364");},close:()=>box.press("Escape")},
+   {name:"channel suggestions",selector:".mention-picker",open:async()=>{await box.fill("");await box.pressSequentially("#glo");},close:()=>box.press("Escape")}
   ];
   for(const list of lists){
    await armMotion(page,list.selector);await list.open();
@@ -136,12 +136,20 @@ for(const width of [1440,390]) {
   // Interrupt a second close by reopening the same menu, before its endpoint.
   await actions(page);
   await page.getByRole("menu").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+  const popupID=await page.getByRole("menu").getAttribute("id");expect(popupID).toBeTruthy();
   await page.keyboard.press("Escape");
-  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-  const before=await page.locator('[role="menu"]:visible').evaluate(el=>Number(getComputedStyle(el).opacity));
-  // Invoke the real trigger in-page: Playwright actionability waits can outlast the 120 ms close.
-  await trigger.evaluate(el=>(el as HTMLElement).click());await expect(page.getByRole("menu")).toBeVisible();
-  const after=await page.getByRole("menu").evaluate(el=>Number(getComputedStyle(el).opacity));
+  // Observe actual close progress, then read and reopen atomically inside that frame.
+  const {before,after}=await trigger.evaluate((el,id)=>new Promise<{before:number;after:number}>((resolve,reject)=>{
+   const timeout=setTimeout(()=>reject(new Error("no painted mid-close opacity within 1 second")),1000);
+   const sample=()=>{
+    const popup=document.getElementById(id!);const opacity=popup?Number(getComputedStyle(popup).opacity):NaN;
+    if(opacity>0&&opacity<1){
+     (el as HTMLElement).click();
+     requestAnimationFrame(()=>{clearTimeout(timeout);const current=document.getElementById(id!);resolve({before:opacity,after:current?Number(getComputedStyle(current).opacity):-1});});
+    }else requestAnimationFrame(sample);
+   };requestAnimationFrame(sample);
+  }),popupID);
+  await expect(page.getByRole("menu")).toBeVisible();
   expect(before,"interruption occurs during close").toBeGreaterThan(0);expect(before).toBeLessThan(1);
   expect(Math.abs(after-before),"reopen continues from current opacity").toBeLessThan(.25);
   await page.keyboard.press("Escape");
