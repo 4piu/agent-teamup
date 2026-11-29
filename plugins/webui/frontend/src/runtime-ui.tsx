@@ -24,7 +24,7 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
-export function SettingsPanel({controller, close, panelRef, webui, access, attachments, headerActions, roomSettings, generalInstructions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode}) {
+export function SettingsPanel({controller, close, panelRef, returnTo, webui, access, attachments, headerActions, roomSettings, generalInstructions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; returnTo?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode}) {
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
@@ -60,7 +60,7 @@ export function SettingsPanel({controller, close, panelRef, webui, access, attac
       target?.focus(); target?.scrollIntoView({block: "nearest", inline: "nearest"});
     });
   };
-  return <Dialog open dialogRef={panelRef} className="details-panel settings-panel" title="Settings" onClose={close} headerActions={headerActions}>
+  return <Dialog open dialogRef={panelRef} returnTo={returnTo} className="details-panel settings-panel" title="Settings" onClose={close} headerActions={headerActions}>
     {tabs.length > 1 && <div className="settings-tabs-wrap"><Tabs ref={(node) => { tabStrip.current = node; setStripNode(node); }} onScroll={measureTabs} className="settings-tabs" data-scroll="" aria-label="Settings sections"
       onKeyDown={(event) => {
         // The strip activates a tab as focus moves (the kit's Tabs only move focus when this leaves the key alone).

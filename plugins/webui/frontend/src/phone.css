@@ -7,6 +7,7 @@
 .ui-menu-detail { flex: 1 1 100%; padding-inline-start: calc(var(--space-6) + var(--space-1)); margin-top: calc(var(--space-1) * -1); color: var(--muted-foreground); font-size: var(--text-xs); line-height: 1.35; white-space: normal; }
 .ui-menu .ui-menu-item:has(.ui-menu-detail) { flex-wrap: wrap; }
 .ui-menu.more-menu { width: 260px !important; min-width: 260px !important; max-width: calc(100vw - 16px); }
+.ui-menu.more-menu .ui-menu-item + .ui-menu-item { margin-top: 1px; }
 .ui-menu.more-menu .ui-menu-item { min-height: 44px; padding-block: var(--space-1_5); column-gap: var(--space-3) !important; row-gap: 0 !important; }
 
 /* The breakpoint is `phoneQuery` in ui/overflow-actions.tsx; keep the two equal. */
@@ -31,7 +32,7 @@
   header.topbar:has(.banner-search[data-phone-search="open"]) :is(.project-name, .question-badge-anchor, .members-button, .more-button) { display: none; }
   header.topbar .banner-search[data-phone-search="open"] { order: 0; flex: 1 1 0; min-width: 0; width: 100%; }
   header.topbar .banner-search[data-phone-search="open"] .search-form { display: flex; align-items: center; gap: var(--space-0_5); margin: 0; }
-  header.topbar .banner-search[data-phone-search="open"] .search-form input[type="search"] { flex: 1 1 0; min-width: 0; width: auto; height: 36px; }
+  header.topbar .banner-search[data-phone-search="open"] .search-form input[type="search"] { box-sizing: border-box; flex: 1 1 0; min-width: 0; width: auto; height: 44px; margin-block: calc(var(--space-1) * -1); border: 4px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-input) !important; }
   header.topbar .banner-search[data-phone-search="open"] { z-index: var(--z-dropdown); }
   header.topbar .search-form input[type="search"]::-webkit-search-cancel-button { display: none; }
   header.topbar .banner-search .search-dropdown { position: fixed; top: 48px; left: 0; right: 0; width: auto; max-width: none; height: calc(var(--room-viewport-height, 100dvh) - 48px); max-height: none; transform: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
@@ -40,7 +41,14 @@
   .app-shell:has(.banner-search[data-phone-search="open"]) .composer { visibility: hidden; }
   .conversation-heading { height: 40px; min-height: 40px; padding: 0 var(--space-1) 0 var(--space-3_5); gap: var(--space-1); flex-wrap: nowrap; }
   .conversation-heading h2 { font-size: var(--text-base); font-weight: 600; line-height: 1.2; }
-  .conversation-heading > .icon-button, .conversation-heading > button { width: 40px !important; height: 40px !important; min-width: 40px; min-height: 40px; padding: 0; }
+  /* A view whose banner carries controls (For you, Questions) grows to hold their 44 px tap boxes. */
+  .conversation-heading:has(.conversation-heading-controls) { height: auto; min-height: 40px; }
+  .conversation-heading > .icon-button, .conversation-heading > button { position: relative; width: 40px !important; height: 40px !important; min-width: 40px; min-height: 40px; padding: 0; border-width: 0 !important; }
+  /* PL-5: drawn 40 px, 44 px to tap: an invisible 2 px extension all round (it reaches only the bar's own padding and the list below). */
+  .conversation-heading > .icon-button::after, .conversation-heading > button::after { content: ""; position: absolute; inset: -2px; }
+  /* The extension rises 2 px over the bar's lower edge, which the pane would otherwise clip, and sinks 2 px over the list. */
+  main.conversation { overflow-clip-margin: 2px; }
+  .conversation-heading > .icon-button, .conversation-heading > button { z-index: calc(var(--z-base) + 1); }
 
   /* Composer: two rows. */
   .composer { padding: var(--space-2) var(--space-2_5); gap: var(--space-1_5); }
@@ -54,15 +62,16 @@
   .composer .recipient-chips .icon { width: 14px; height: 14px; }
   .composer .add-recipient.icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-2) * -1); border: 8px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); border-radius: 50% !important; }
   .composer .priority-field { flex: none; margin: 0; min-height: 32px; font-size: var(--text-none); }
-  .composer .priority-field select { box-sizing: border-box; width: 100px !important; max-width: none !important; height: 44px !important; margin: calc(var(--space-1_5) * -1); padding: 0 var(--space-6) 0 var(--space-2_5) !important; border: var(--space-1_5) solid transparent !important; background-clip: padding-box; border-radius: var(--radius-xl) !important; font-size: var(--text-phonesm) !important; background-color: transparent !important; box-shadow: var(--shadow-inset-input) !important; }
+  .composer .priority-field select { box-sizing: border-box; width: 94px !important; max-width: none !important; height: 44px !important; margin: calc(var(--space-1_5) * -1); padding: 0 var(--space-6) 0 var(--space-2_5) !important; border: var(--space-1_5) solid transparent !important; border-inline-end-width: 0 !important; margin-inline-end: 0; background-clip: padding-box; border-radius: var(--radius-xl) !important; font-size: var(--text-phonesm) !important; background-color: transparent !important; box-shadow: var(--shadow-inset-input) !important; }
 
-  .composer-box { display: grid; grid-template-columns: 4px 32px minmax(0, 1fr) 32px 4px; align-items: end; row-gap: 0; position: relative; }
+  /* The addressing row's tap areas reach 6 px below it and the text box's own reaches 2 px above it: 10 px between leaves clear space. The text box keeps 2 px clear of Send as well. */
+  .composer-box { margin-top: var(--space-1); display: grid; grid-template-columns: 4px 32px minmax(0, 1fr) 32px 4px; align-items: end; row-gap: 0; position: relative; }
   .composer-box::before { content: ""; align-self: stretch; grid-area: 2 / 1 / 3 / -1; border: 1px solid var(--input); border-radius: var(--radius-xl); pointer-events: none; }
   .composer-box::after { content: ""; align-self: stretch; grid-area: 1 / 1 / 2 / -1; }
   .composer-box:has(textarea:focus-visible)::before { border-color: var(--ring); outline: var(--ring-width) solid var(--ring); outline-offset: -1px; }
   .composer-box > :not(textarea, .composer-actions, .draft-attachments) { grid-column: 1 / -1; margin-top: var(--space-1_5); }
   .composer-box > .draft-attachments { grid-column: 1 / -1; grid-row: 1; margin-bottom: var(--space-1_5); }
-  .composer-box > textarea { grid-column: 3; grid-row: 2; margin: 0; min-height: 38px; padding: calc(var(--space-2) + var(--space-0_5) / 2) var(--space-1) !important; border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none; resize: none; }
+  .composer-box > textarea { box-sizing: border-box; width: auto; min-width: 0; grid-column: 3; grid-row: 2; margin: calc(var(--space-0_5) * -1) var(--space-2) calc(var(--space-0_5) * -1) var(--space-1_5); min-height: 44px; padding: calc(var(--space-2) + var(--space-0_5) / 2) var(--space-1) !important; border: 2px solid transparent !important; border-inline-width: 0 !important; background-clip: padding-box; background: transparent !important; box-shadow: none !important; outline: none; resize: none; }
   .composer-box .composer-actions { display: contents; }
   .composer-box .composer-actions > .hint { display: none; }
   .composer-box .attachment-picker { grid-column: 2; grid-row: 2; align-self: end; position: relative; width: 32px; height: 32px; margin-bottom: var(--space-1); }

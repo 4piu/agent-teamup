@@ -32,8 +32,8 @@ export interface MenuItem {
  * trigger. It is not modal, so the page behind keeps scrolling and the menu follows its trigger.
  */
 /** `note` is plain text above the items (with its own button, if it needs one), for something the person should read before choosing. */
-export function Menu({trigger, items, onSelect, onOpenChange, className, note, open, point, focusFirst, finalFocus, align}: {trigger: ReactElement; items: MenuItem[]; onSelect: (id: string) => void;
-  onOpenChange?: (open: boolean) => void; className?: string; note?: ReactNode; open?: boolean; point?: {x: number; y: number}; focusFirst?: boolean; finalFocus?: () => HTMLElement | null; align?: "start" | "center" | "end"}) {
+export function Menu({trigger, items, onSelect, onOpenChange, className, note, open, point, focusFirst, finalFocus, align, edge = 8}: {trigger: ReactElement; items: MenuItem[]; onSelect: (id: string) => void;
+  onOpenChange?: (open: boolean) => void; className?: string; note?: ReactNode; open?: boolean; point?: {x: number; y: number}; focusFirst?: boolean; finalFocus?: () => HTMLElement | null; align?: "start" | "center" | "end"; /** Least distance in px between the menu and the window edge (8 by default). */ edge?: number}) {
   const base = useId();
   const [triggerElement, setTriggerElement] = useState<HTMLElement | null>(null);
   const [internalOpen, setInternalOpen] = useState(false);
@@ -50,7 +50,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
   return <BaseMenu.Root open={open} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;setInternalOpen(open);onOpenChange?.(open);}}>
     <BaseMenu.Trigger ref={setTriggerElement} render={trigger} />
     {/* Keep the press point inside the menu gutter even when collision makes it open above. */}
-    <BaseMenu.Portal keepMounted><BaseMenu.Positioner positionMethod="fixed" className="ui-positioner z-toast" align={point ? "start" : align} sideOffset={point ? -2 : 4} collisionPadding={8} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
+    <BaseMenu.Portal keepMounted><BaseMenu.Positioner positionMethod="fixed" className="ui-positioner z-toast" align={point ? "start" : align} sideOffset={point ? -2 : 4} collisionPadding={edge} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
       <BaseMenu.Popup ref={popup} tabIndex={0} finalFocus={finalFocus ? () => closeReason.current === "escape-key" ? finalFocus() : false : undefined} className={cn("ui-popup ui-menu max-w-(--available-width) min-w-48", menuPopupClass, className)}>
         {note && <div className="ui-menu-note m-0 px-2 py-1.5 text-sm wrap-anywhere text-muted-foreground" role="status">{note}</div>}
         {choices ? <BaseMenu.RadioGroup value={items.find((item) => item.checked)?.id ?? ""}>{items.map((item) => { const Item = (item.checked === undefined ? BaseMenu.Item : BaseMenu.RadioItem) as typeof BaseMenu.Item; return <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<Item {...(item.checked === undefined ? {} : {value: item.id})} className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}

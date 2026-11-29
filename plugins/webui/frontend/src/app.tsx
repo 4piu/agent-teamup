@@ -721,7 +721,7 @@ export function App({controller, browserAccess}: AppProps) {
 		<IconButton buttonRef={rosterButtonRef} className="members-button" icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
       <IconButton buttonRef={phone ? undefined : runtimeButtonRef} className="topbar-settings" icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
-      {phone && <Menu className="more-menu" align="end" trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label="More" />} items={moreMenuItems(notifications, notifications.sound)}
+      {phone && <Menu className="more-menu" align="end" edge={4} trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label="More" />} items={moreMenuItems(notifications, notifications.sound)}
         onSelect={id => { if (id === "notifications") notifications.toggle(); else if (id === "sound") notifications.toggleSound(); else setRuntimeOpen(true); }} />}
       </div>
     </header>
@@ -867,7 +867,7 @@ export function App({controller, browserAccess}: AppProps) {
           {/* A legend cannot share a line in every browser (Safari), so the
               visible "To" is a span on the chips' row (owner, 2026-10-13). */}
           <span className="to-label" aria-hidden="true">To</span>
-          {visibleRecipients.length > 0 && <ul className="recipient-chips">{visibleRecipients.map((id) => {
+          {visibleRecipients.length > 0 && <ul className="recipient-chips" data-scroll="">{visibleRecipients.map((id) => {
             const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
             return <li key={id}><TruncatedText text={label} />
               <IconButton icon="close" label={`Remove ${label}`} disabled={composeLocked} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
@@ -965,7 +965,7 @@ export function App({controller, browserAccess}: AppProps) {
 	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
 	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} opened={channelCreated} />}
 	{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}
-	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => setRuntimeOpen(false)}
+	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} returnTo={runtimeButtonRef} controller={controller} close={() => setRuntimeOpen(false)}
           headerActions={<ConfigReload store={controller.configSettings} />}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           generalInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />}
