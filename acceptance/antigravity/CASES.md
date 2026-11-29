@@ -2,7 +2,7 @@
 
 ## Changelog
 
-- 2026-11-29: record the final seven-task grant, clarified disabled Effort oracle, and focused page acceptance scope. Native cancellation is supplemented by a model-free actual-room receipt assertion in A-1.
+- 2026-11-29: record the final eight-task grant, clarified disabled Effort oracle, and focused page acceptance scope. Native cancellation is supplemented by a model-free actual-room receipt assertion in A-1.
 
 - 2026-11-29: add executable model-free A-1/A-9 real-room/browser route; incorporate Alice's e20c827 A-4 model ruling; no run permission received.
 - 2026-11-29: initial tester case list at base `956af8e4cedf4852ff50e8f9f941bb8a9f4db8ea`; execution held pending Dave's fail-before grant. A-4's model exception was subsequently confirmed by Alice at e20c827.
@@ -85,7 +85,7 @@ for the switch. Do not silently substitute another model if one is unavailable.
 
 Budget: four deliberate mail tasks in the shared lifecycle: A-2's reply, A-3's cancellable task,
 A-4's reply and A-5's post-restart reply. Dave authorized one repeated A-2 after
-the limits-field method correction, and two A-6 setup prompts (seven total, including the final separately authorized corrected native-load oracle). No additional model task is authorized.
+the limits-field method correction, and two A-6 setup prompts and one final native A-3 delivery-receipt task (eight total, each extra task separately authorized). No additional model task is authorized.
 Alice ruled a person's discoverable conversation has a prompt: A-6 uses one
 READY reply at gemini-3.8-flash-low, then adopts that exact ID. Create, listing,
 loading, usage and deleting do not need model inference. Record unavoidable
