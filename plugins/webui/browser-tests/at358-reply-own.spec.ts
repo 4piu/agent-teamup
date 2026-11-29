@@ -9,6 +9,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 test("AT-358 B-1: Reply on your own message keeps the only agent's pill", async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  await request.post(`${mock}/test/persist-sends`, {data: {on: true}});
   const room: RoomSnapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   room.members = room.members.filter(member => ["human_self", "mem_claude"].includes(member.id));
   room.live.members = structuredClone(room.members);
@@ -32,10 +33,12 @@ test("AT-358 B-1: Reply on your own message keeps the only agent's pill", async 
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.content.text)
     .toBe("AT-358: this message goes to the sole agent");
   const sent: Message = await (await request.get(`${mock}/test/last-message`)).json();
-  expect(sent.sender_member_id).toBe("human_self");
   expect(sent.channel_id).toBe("chn_ops");
   expect(sent.recipient_member_ids).toEqual([agent.id]);
-  await messageAction(page, page.locator(`[data-message-id="${sent.id}"]`), "Reply");
+  // last-message records admission input; find the actual message in the page.
+  const row = page.locator("[data-message-id]").filter({hasText: sent.content.text});
+  await expect(row).toHaveCount(1);
+  await messageAction(page, row, "Reply");
   await expect(page.locator(".composer-reply")).toContainText(sent.content.text);
   await expect(page.locator(".recipient-chips li > span")).toHaveText([agent.display_name]);
   await expect(page.getByRole("button", {name: "Remove everyone in # ops", exact: true})).toHaveCount(0);
