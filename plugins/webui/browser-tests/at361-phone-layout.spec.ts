@@ -161,8 +161,8 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
         expect.soft(Math.abs(drawn.w-32)).toBeLessThanOrEqual(1);expect.soft(Math.abs(drawn.h-32)).toBeLessThanOrEqual(1);
       }
       await clearDefaultRecipients(page);
-      for(const id of ["human_peer","mem_claude","mem_codex","mem_worker1","mem_worker2"]) await chooseRecipient(page,id);
-      await expect(page.locator(".recipient-chips button")).toHaveCount(5);
+      for(const id of ["human_peer","mem_claude","mem_codex","mem_worker1"]) await chooseRecipient(page,id);
+      await expect(page.locator(".recipient-chips button")).toHaveCount(4);
       await expect(page.locator(".add-recipient")).toHaveCount(1);
       await tapAreas(page,'.recipient-chips button, .add-recipient');
       const priorityBox=(await page.getByRole("combobox",{name:"Priority",exact:true}).boundingBox())!;

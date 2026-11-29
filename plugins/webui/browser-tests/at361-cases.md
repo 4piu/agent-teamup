@@ -115,3 +115,5 @@ Bounds method ruling (Alice, notes 62fe634): at phone widths, only the listed PL
 B-2 readiness correction: after reopening More, await the visible menu before sending Escape. This exercises dismissal of an open menu rather than sending Escape before it mounts; no fixed sleep or oracle change. The first run is retained.
 
 Rita's data-scroll review note: B-3 explicitly asserts five Remove controls and one Add control after selecting the overflowing multi-pill fixture, scrolls each into reach, probes its >=44px hit region and compares Remove/Add rectangles for overlap at that scroll position. The same checks cover the default recipient fixture. This coverage is independent of the bounds scroller exemption.
+
+Fixture correction for the explicit multi-pill probe: select four of five recipients, keeping one available so Add stays present. Assert four Remove controls plus one Add; all hit-area/overlap and overflow assertions remain unchanged. Selecting every candidate legitimately hides Add and did not exercise the intended adjacent-control fixture.
