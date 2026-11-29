@@ -372,8 +372,13 @@ func at345Processes(parts ...string) []string {
 }
 
 // A-6 creates one prompted native conversation, then adopts it (Alice 2026-11-29).
-func TestAT345NativeAddExisting(t *testing.T) {
-	if os.Getenv("AT345_NATIVE_AUTHORIZED") != "one-a6-task" {
+func TestAT345NativeAddExisting(t *testing.T) { runAT345AddExisting(t, false) }
+
+// Method preflight runs the entire adoption path with no native app or inference.
+func TestAT345AddExistingMethodPreflight(t *testing.T) { runAT345AddExisting(t, true) }
+
+func runAT345AddExisting(t *testing.T, modelFree bool) {
+	if !modelFree && os.Getenv("AT345_NATIVE_AUTHORIZED") != "one-a6-task" {
 		t.Fatal("explicit one-task A6 native grant required")
 	}
 	f := newFixture(t)
@@ -389,10 +394,25 @@ func TestAT345NativeAddExisting(t *testing.T) {
 		}
 	}
 	f.env = env
+	binary := "/home/foo/.local/bin/agy"
+	if modelFree {
+		dir := filepath.Join(f.root, "fake-agy")
+		if e := os.MkdirAll(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		raw, e := os.ReadFile(filepath.Join(f.repoRoot(), "acceptance/antigravity/fake-agy.py"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		binary = filepath.Join(dir, "agy")
+		if e = os.WriteFile(binary, raw, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
 	// One authorized one-word prompt makes the native conversation discoverable.
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	p := exec.CommandContext(ctx, "/home/foo/.local/bin/agy", "acp")
+	p := exec.CommandContext(ctx, binary, "acp")
 	p.Dir = f.project
 	p.Env = f.env
 	in, e := p.StdinPipe()
@@ -458,7 +478,7 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _, _ = f.run("server", "down", "--force")
-		c := exec.Command("/home/foo/.local/bin/agy", "conversations", "clean", "--yes", id)
+		c := exec.Command(binary, "conversations", "clean", "--yes", id)
 		c.Dir = f.project
 		c.Env = f.env
 		b, e := c.CombinedOutput()
@@ -471,18 +491,20 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	}
 	model = "gemini-3.8-flash-low"
 	call(3, "session/set_model", map[string]any{"sessionId": id, "modelId": model})
-	call(4, "session/prompt", map[string]any{"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": "Reply with exactly the one word READY. Do not use any tools."}}})
-	proof, _ := json.Marshal(map[string]any{"session": id, "model": model, "deliberate_tasks": 1, "answer": answer.String(), "folder": f.project})
-	_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-native-setup.json"), proof, 0600)
-	if strings.TrimSpace(answer.String()) != "READY" {
-		t.Fatalf("native one-word setup answer %q", answer.String())
+	if !modelFree {
+		call(4, "session/prompt", map[string]any{"sessionId": id, "prompt": []map[string]string{{"type": "text", "text": "Reply with exactly the one word READY. Do not use any tools."}}})
+		proof, _ := json.Marshal(map[string]any{"session": id, "model": model, "deliberate_tasks": 1, "answer": answer.String(), "folder": f.project})
+		_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-native-setup.json"), proof, 0600)
+		if strings.TrimSpace(answer.String()) != "READY" {
+			t.Fatalf("native one-word setup answer %q", answer.String())
+		}
 	}
 	_ = in.Close()
 	_ = p.Wait()
 	p.Process = nil
 	// Agy's selected model is process-local. The native load response, not
 	// the setup process's selection, is the adoption oracle (AG-11).
-	p = exec.CommandContext(ctx, "/home/foo/.local/bin/agy", "acp")
+	p = exec.CommandContext(ctx, binary, "acp")
 	p.Dir, p.Env = f.project, f.env
 	in, e = p.StdinPipe()
 	if e != nil {
@@ -510,7 +532,7 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	_ = p.Wait()
 	p.Process = nil
 	f.installSessionManager()
-	section, _ := json.Marshal(map[string]any{"antigravity_binary": "/home/foo/.local/bin/agy", "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
+	section, _ := json.Marshal(map[string]any{"antigravity_binary": binary, "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
 	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
 	f.writeCfg("templates.json", `{"antigravity":{"adapter":"antigravity-acp","sandbox":"danger-full-access"}}`)
 	f.up()
@@ -546,6 +568,8 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	}
 	h.waitState(created.MemberID, "running", 30*time.Second)
 	w := h.worker(created.MemberID)
+	workerProof, _ := json.Marshal(w)
+	_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-adopted-worker.json"), workerProof, 0600)
 	if w.Model == nil || *w.Model != model {
 		t.Fatalf("adopted model %v expected %s", func() any {
 			if w.Model == nil {
