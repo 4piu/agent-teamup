@@ -65,6 +65,7 @@ test("paste creates a removable screenshot and opens the sent image only in a po
   await item.getByRole("button", {name: /^screenshot-/}).click();
   const dialog = page.getByRole("dialog", {name: /^screenshot-/});
   await expect(dialog.locator("img")).toBeVisible();
+  await expect(dialog).toHaveCSS("touch-action", "none");
   await expect.poll(async () => dialog.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(dialog.getByRole("link", {name: /^Download screenshot-/})).toHaveAttribute("download", /screenshot-.*\.png/);
   await page.keyboard.press("Escape");

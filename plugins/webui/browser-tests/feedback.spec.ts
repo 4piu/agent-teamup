@@ -114,7 +114,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
 
 
 
-test("the image overlay fills the screen, zooms and pans, resets, and returns focus", async ({page}, info) => {
+test("the image overlay owns page touch, fills the screen, zooms and pans, resets, and returns focus", async ({page}, info) => {
   const buffer = await page.screenshot();
   await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "screen.png", mimeType: "image/png", buffer});
   await page.getByRole("button", {name: "Send message", exact: true}).click();
@@ -129,6 +129,8 @@ test("the image overlay fills the screen, zooms and pans, resets, and returns fo
   await viewer.getByRole("button", {name: "Zoom in", exact: true}).click();
   await expect(viewer.getByLabel("Image zoom", {exact: true})).toHaveText("125%");
   const canvas = viewer.getByRole("group", {name: /^Image view:/});
+  await expect(viewer).toHaveCSS("touch-action", "none");
+  await expect(canvas).toHaveCSS("touch-action", "none");
   await canvas.focus();
   await page.keyboard.press("ArrowRight");
   await expect(viewer.locator("img")).toHaveAttribute("style", /translate\(40px, 0px\)/);

@@ -89,6 +89,7 @@ for (const theme of ["light", "dark"] as const) for (const source of ["message",
     await opener.click();
     const viewer = page.getByRole("dialog", {name: "preview.png", exact: true});
     await expect(viewer.locator("img")).toBeVisible();
+    await expect(viewer).toHaveCSS("touch-action", "none");
     expect(await viewer.evaluate((element) => element.parentElement?.closest("[role=dialog], #roster-panel, #channel-panel, .details-panel") === null)).toBe(true);
     await expect(viewer.getByRole("button", {name: "Close image", exact: true})).toBeFocused();
     for (const name of ["Zoom out", "Zoom in", "Fit to screen", "Close image"]) {

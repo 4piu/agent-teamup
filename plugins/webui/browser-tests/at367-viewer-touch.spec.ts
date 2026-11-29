@@ -1,0 +1,131 @@
+import {openPaired} from "./auth-helpers";
+import {expect, test, type BrowserName, type Page} from "./csp-test";
+
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4R8AAAAASUVORK5CYII=", "base64");
+type Point = {x: number; y: number; id: number};
+type View = {scale: number; x: number; y: number};
+type RawTouch = {send: (type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel", points: Point[]) => Promise<unknown>; close: () => Promise<void>};
+
+async function rawTouch(page: Page, browserName: BrowserName): Promise<RawTouch> {
+  if (browserName === "chromium") {
+    const session = await page.context().newCDPSession(page);
+    return {
+      send: (type, touchPoints) => session.send("Input.dispatchTouchEvent", {type, touchPoints}),
+      close: () => session.detach()
+    };
+  }
+  // Playwright exposes only one-finger tap for WebKit, while WebKit's own
+  // Inspector protocol exposes real multi-touch. This is the in-process
+  // server page and its page-proxy session; no DOM event is synthesized.
+  const internal = page as Page & {_connection: {toImpl: (value: Page) => {delegate: {_pageProxySession: {send: (method: string, params: unknown) => Promise<unknown>}}}}};
+  const session = internal._connection.toImpl(internal).delegate._pageProxySession;
+  return {
+    send: (type, touchPoints) => session.send("Input.dispatchTouchEvent", {type, touchPoints: touchPoints.map((point) => ({...point, x: Math.round(point.x), y: Math.round(point.y)}))}),
+    close: async () => {}
+  };
+}
+
+async function openViewer(page: Page) {
+  await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: "touch.png", mimeType: "image/png", buffer: png});
+  await page.getByRole("button", {name: "Send message", exact: true}).click();
+  const opener = page.locator('[data-message-id="msg_upload_1"]').getByRole("button", {name: "touch.png", exact: true});
+  await opener.click();
+  const viewer = page.getByRole("dialog", {name: "touch.png", exact: true});
+  await expect(viewer.locator("img")).toBeVisible();
+  return {opener, viewer, viewport: viewer.getByRole("group", {name: /^Image view:/})};
+}
+
+async function view(page: Page): Promise<View> {
+  return page.locator(".image-viewport img").evaluate((image) => {
+    const match = /^translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\((-?[\d.]+)\)$/.exec(image.getAttribute("style")?.replace(/^transform:\s*|;$/g, "") ?? "");
+    if (!match) throw new Error(`Unrecognised image transform: ${image.getAttribute("style")}`);
+    return {x: Number(match[1]), y: Number(match[2]), scale: Number(match[3])};
+  });
+}
+
+function expectView(actual: View, expected: View) {
+  expect(actual.scale).toBeCloseTo(expected.scale, 4);
+  expect(actual.x).toBeCloseTo(expected.x, 1);
+  expect(actual.y).toBeCloseTo(expected.y, 1);
+}
+
+test.beforeEach(async ({page, request}) => {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  await openPaired(page);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+});
+
+test("B-1/B-2 real two-touch owns pinch, pan, hand-over, double tap and page zoom", async ({page, browserName}) => {
+  const {viewer, viewport} = await openViewer(page);
+  await expect(viewer).toHaveCSS("touch-action", "none");
+  await expect(viewport).toHaveCSS("touch-action", "none");
+  expect(await page.evaluate(() => visualViewport?.scale ?? 1)).toBe(1);
+  const box = (await viewport.boundingBox())!;
+  const centre = {x: box.x + box.width / 2, y: box.y + box.height / 2};
+  const midpoint = {x: centre.x + 40, y: centre.y + 20};
+  const start = [{id: 1, x: midpoint.x - 30, y: midpoint.y}, {id: 2, x: midpoint.x + 30, y: midpoint.y}];
+  const pinch = [{id: 1, x: midpoint.x - 60, y: midpoint.y}, {id: 2, x: midpoint.x + 60, y: midpoint.y}];
+  const panned = pinch.map((point) => ({...point, x: point.x + 25, y: point.y + 15}));
+  const touch = await rawTouch(page, browserName);
+  try {
+    await touch.send("touchStart", start);
+    await touch.send("touchMove", pinch);
+    expectView(await view(page), {scale: 2, x: -40, y: -20});
+    expect(await page.evaluate(() => visualViewport?.scale ?? 1)).toBe(1);
+
+    await touch.send("touchMove", panned);
+    expectView(await view(page), {scale: 2, x: -15, y: -5});
+
+    const beforeHandover = await view(page);
+    await touch.send("touchEnd", [panned[0]]);
+    expectView(await view(page), beforeHandover);
+    const continued = {...panned[0], x: panned[0].x + 30, y: panned[0].y + 10};
+    await touch.send("touchMove", [continued]);
+    expectView(await view(page), {scale: 2, x: 15, y: 5});
+    await touch.send("touchEnd", []);
+
+    await viewer.getByRole("button", {name: "Fit to screen", exact: true}).click();
+    const one = {id: 3, x: centre.x - 20, y: centre.y + 10};
+    await touch.send("touchStart", [one]);
+    await touch.send("touchMove", [{...one, x: one.x + 35, y: one.y - 25}]);
+    await touch.send("touchEnd", []);
+    expectView(await view(page), {scale: 1, x: 35, y: -25});
+
+    await viewer.getByRole("button", {name: "Fit to screen", exact: true}).click();
+    const tap = {id: 4, x: centre.x + 30, y: centre.y - 15};
+    for (let pair = 0; pair < 2; pair++) {
+      for (let count = 0; count < 2; count++) {
+        await touch.send("touchStart", [tap]); await touch.send("touchEnd", []);
+      }
+      expectView(await view(page), pair === 0 ? {scale: 2, x: -60, y: 30} : {scale: 1, x: 0, y: 0});
+    }
+
+    if (browserName === "webkit") {
+      expect(await viewport.evaluate((element) => {
+        const event = new Event("gesturestart", {bubbles: true, cancelable: true});
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      })).toBe(true);
+    }
+
+    await viewer.getByRole("button", {name: "Close image", exact: true}).click();
+    await expect(viewer).toHaveCount(0);
+    if (browserName === "webkit") {
+      expect(await page.evaluate(() => {
+        const event = new Event("gesturestart", {bubbles: true, cancelable: true});
+        document.body.dispatchEvent(event);
+        return event.defaultPrevented;
+      })).toBe(false);
+    }
+
+    const pagePinch = [{id: 5, x: centre.x - 30, y: centre.y}, {id: 6, x: centre.x + 30, y: centre.y}];
+    await touch.send("touchStart", pagePinch);
+    await touch.send("touchMove", [{...pagePinch[0], x: centre.x - 75}, {...pagePinch[1], x: centre.x + 75}]);
+    await touch.send("touchEnd", []);
+    await expect.poll(() => page.evaluate(() => visualViewport?.scale ?? 1)).toBeGreaterThan(1);
+  } finally {
+    await touch.close();
+  }
+});

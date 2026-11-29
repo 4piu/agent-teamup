@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "node frontend/tools/run-unit-tests.mjs",
     "test:browser": "node browser-tests/run-browser-container.mjs browser",
+    "test:browser:at367": "node browser-tests/run-browser-container.mjs at367",
     "test:browser:real": "playwright test --config playwright.real.config.ts",
     "test:browser:catalog": "node browser-tests/run-browser-container.mjs catalog",
     "gen:emoji": "node frontend/tools/emoji-data.mjs"
