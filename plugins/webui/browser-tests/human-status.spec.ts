@@ -56,7 +56,8 @@ test("AT-344 AW-1/AW-2 the away row reads \"Away after idle\" with short options
   expect(await select.locator("option").evaluateAll(o => o.map(e => (e as HTMLOptionElement).value))).toEqual(["5", "10", "15", "30", "60", "0"]);
   await expect(select).toHaveValue("10");
   const row = select.locator("xpath=ancestor::label[1]");
-  await expect(row).toHaveText(/^Away after idle\s*(5 min|10 min|15 min|30 min|1 hour|Never)?\s*$/);
+  // A native select puts all its option texts into the label's text; the row's own words are what is outside the select.
+  expect((await row.evaluate(el => {const copy = el.cloneNode(true) as HTMLElement; copy.querySelectorAll("select").forEach(x => x.remove()); return (copy.textContent ?? "").replace(/\s+/g, " ").trim();}))).toBe("Away after idle");
   await expect(row).not.toContainText("Set me away after");
   expect(await row.evaluate(el => el.lastElementChild?.tagName)).not.toBe("SPAN"); // no trailing text after the control
   await expect(row).toHaveAttribute("title", "Without keyboard, pointer or focus activity");
