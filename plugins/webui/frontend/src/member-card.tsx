@@ -76,15 +76,16 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
           header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={() => setOpen(false)} /></div>}>
           <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={() => setOpen(false)} />
         </Sheet>
-      : showCard && <Popover anchor={anchor} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" initialFocus={false} finalFocus={false}
+      : showCard && <Popover anchor={anchor} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" holdSide initialFocus={false} finalFocus={false}
+          onPointerEnter={() => machine.cardEnter()} onPointerLeave={() => machine.cardLeave()}
           onOpenChange={(next) => { if (!next) machine.outside(); }}>
-          <div id={id} className="member-card-content" onPointerEnter={() => machine.cardEnter()} onPointerLeave={() => machine.cardLeave()}
+          <div id={id} className="member-card-content"
             onKeyDown={event=>{
               if(event.key!=="Tab")return;
               const controls=[...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']")];
               if(event.shiftKey && document.activeElement===controls[0]){event.preventDefault();anchor?.focus();}
               else if(!event.shiftKey && document.activeElement===controls.at(-1) && anchor){const next=nextStop(anchor);if(next){event.preventDefault();next.focus();machine.outside();}}
-            }} onFocus={() => machine.cardFocusIn()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
+            }} onFocus={(event) => machine.cardFocusIn((event.target as Element).matches(":focus-visible"))} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
             <BoundMemberCard onAction={action.choose} member={member} controller={controller} />
           </div>
         </Popover>}

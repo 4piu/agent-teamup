@@ -65,22 +65,31 @@ describe("usage-limit bars", () => {
 describe("opening and closing the card", () => {
   it("W3 retains the card after pointer leave while focus is inside, then closes on focus leaving", () => {
     const {timers, m} = machine();
-    m.activate("mouse"); m.cardEnter(); m.cardFocusIn(); m.cardLeave();
+    m.activate("mouse"); m.cardEnter(); m.cardFocusIn(true); m.cardLeave();
     timers.advance(graceMs + 1); expect(m.open).toBe(true);
     m.cardFocusOut(false); expect(m.open).toBe(false);
   });
   it("W3 focus cancels an existing close timer and preserves a return to the anchor", () => {
     const {timers, m} = machine();
-    m.activate("mouse"); m.cardLeave(); m.cardFocusIn();
+    m.activate("mouse"); m.cardLeave(); m.cardFocusIn(true);
     timers.advance(graceMs + 1); expect(m.open).toBe(true);
     m.cardFocusOut(true); expect(m.open).toBe(true);
     m.cardLeave(); timers.advance(graceMs); expect(m.open).toBe(false);
   });
   it("W3 keeps pointer-held cards on focus leaving and Escape/outside still close", () => {
     const {m} = machine();
-    m.activate("mouse"); m.cardEnter(); m.cardFocusIn(); m.cardFocusOut(false); expect(m.open).toBe(true);
-    m.cardFocusIn(); m.escape(); expect(m.open).toBe(false);
-    m.activate("mouse"); m.cardFocusIn(); m.outside(); expect(m.open).toBe(false);
+    m.activate("mouse"); m.cardEnter(); m.cardFocusIn(true); m.cardFocusOut(false); expect(m.open).toBe(true);
+    m.cardFocusIn(true); m.escape(); expect(m.open).toBe(false);
+    m.activate("mouse"); m.cardFocusIn(true); m.outside(); expect(m.open).toBe(false);
+  });
+  it("U-1 AT-351 closes graceMs after the pointer leaves a card holding only a click's focus, however often its content changes", () => {
+    const {timers, m} = machine();
+    m.hoverEnter("mouse"); timers.advance(hoverDelayMs); m.hoverLeave("mouse"); m.cardEnter();
+    m.cardFocusIn(false); // a click on a control inside the card
+    for (let tick = 0; tick < 20; tick++) { timers.advance(500); expect(m.open).toBe(true); }
+    m.cardLeave(); timers.advance(graceMs - 1); expect(m.open).toBe(true);
+    timers.advance(1); expect(m.open).toBe(false);
+    timers.advance(5000); expect(m.open).toBe(false);
   });
   it("opens after hovering about 300 ms, and not before", () => {
     const {timers, m} = machine();

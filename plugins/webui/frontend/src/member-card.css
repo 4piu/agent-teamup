@@ -11,6 +11,8 @@
 .presence-dot[data-online="false"] { background: var(--card); border-color: var(--presence-off); }
 
 .member-card.ui-popover { box-sizing: border-box; width: 22rem; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow: auto; padding: var(--space-3); font-size: var(--text-sm); }
+/* AT-351 HC-3: once the side is held, the card scrolls inside the room that side has. */
+.member-card.ui-popover[data-held] { max-height: min(calc(100dvh - 16px), var(--available-height)); }
 .member-card-content { display: grid; gap: var(--space-2_5); min-width: 0; }
 .member-sheet-header { padding: 0 var(--space-4) var(--space-2); }
 .member-card-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding-bottom: var(--space-3); }

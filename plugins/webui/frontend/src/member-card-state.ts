@@ -28,7 +28,8 @@ export class CardMachine {
   hoverLeave(pointer: string): void { if (pointer === "touch") return; if (this.open && !this.focusWithin) this.later(false, graceMs); else this.cancel(); }
   cardEnter(): void { this.overCard = true; this.cancel(); }
   cardLeave(): void { this.overCard = false; if (!this.focusWithin) this.later(false, graceMs); }
-  cardFocusIn(): void { this.focusWithin = true; this.cancel(); }
+  /** Only keyboard-visible focus holds the card open; the focus a click leaves on a control inside it does not. */
+  cardFocusIn(keyboard: boolean): void { if (keyboard) { this.focusWithin = true; this.cancel(); } }
   cardFocusOut(toAnchor: boolean): void { this.focusWithin = false; if (!this.overCard && !toAnchor) { this.cancel(); this.set(false); } }
   /** Only keyboard-visible focus opens it; a click's focus does not. */
   focus(keyboard: boolean): void { if (keyboard) { this.cancel(); this.set(true); } }
