@@ -218,6 +218,36 @@ func RunManagedMCPFor(parent context.Context, stdin io.Reader, stdout io.Writer,
 	return err
 }
 
+// roomWaitBound bounds a tool call that arrives before the link and the room
+// attach have finished; a variable so that a test need not wait it out.
+var roomWaitBound = bridgeRequestTimeout
+
+// errRoomPending is what such a call returns when the wait ends first.
+var errRoomPending = errors.New("Teamup's room isn't connected yet; still waiting for the host.")
+
+// lateRoom hands a tool call the room once the background open has finished.
+// room reads the open's result and is called only after opened is closed.
+type lateRoom struct {
+	opened <-chan struct{}
+	room   func() (persistentRoom, error)
+}
+
+func (l *lateRoom) get(ctx context.Context) (persistentRoom, error) {
+	wait, stop := context.WithTimeout(ctx, roomWaitBound)
+	defer stop()
+	select {
+	case <-l.opened:
+	case <-wait.Done():
+		// An open that finished as the wait ended keeps its own error.
+		select {
+		case <-l.opened:
+		default:
+			return nil, errRoomPending
+		}
+	}
+	return l.room()
+}
+
 // runManagedMCPServeFirst is RunManagedMCPFor for an app that holds its own
 // startup until the connector answers (ManagedApp.ServeFirst): the link and
 // the room attach in the background while the MCP server already serves.
@@ -228,6 +258,12 @@ func runManagedMCPServeFirst(parent context.Context, stdin io.Reader, stdout io.
 	var room *localroom.Room
 	var openErr error
 	opened := make(chan struct{})
+	late := &lateRoom{opened: opened, room: func() (persistentRoom, error) {
+		if openErr != nil {
+			return nil, openErr
+		}
+		return room, nil
+	}}
 	go func() {
 		defer close(opened)
 		if link, openErr = managedlink.Open(ctx, launch); openErr != nil {
@@ -265,12 +301,7 @@ func runManagedMCPServeFirst(parent context.Context, stdin io.Reader, stdout io.
 			return ctx.Err()
 		}
 	}
-	server := managedServerWith(func(ctx context.Context) (persistentRoom, error) {
-		if err := ready(ctx); err != nil {
-			return nil, err
-		}
-		return room, nil
-	}, projectRoot, app.ServerName)
+	server := managedServerWith(late.get, projectRoot, app.ServerName)
 	catalogued := managedCatalogued(server)
 	started := make(chan error, 1)
 	go func() {
