@@ -12,12 +12,12 @@
 @media (hover: hover) {
   .person:hover { background: var(--accent); }
   .person[draggable="true"] { cursor: grab; }
-  /* Pointer: the ⋯ takes its width from the name only while the row is hovered or holds focus; hidden, it is out of the flow and leaves no gap (its margin cancels the flex gap)
-     but still reachable by keyboard (focus shows it). */
+  /* Pointer: the ⋯ takes its width from the name only while the row is hovered, its menu is open, or it holds keyboard focus (focus a pointer action returns to the ⋯ does not count); hidden, it is out of the flow and leaves no gap (its margin cancels the flex gap)
+     but still reachable by keyboard (keyboard focus shows it). */
   .person-head .member-actions { min-width: 0; width: 0; margin-left: calc(-1 * var(--head-gap)); }
   .person-head .member-actions .ui-button { position: absolute; right: 0; top: 50%; transform: translateY(-50%); opacity: 0; min-width: 1.75rem; min-height: 1.75rem; }
-  .person:hover .member-actions, .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { width: 1.75rem; margin-left: 0; }
-  .person:hover .member-actions .ui-button, .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { position: static; transform: none; opacity: 1; }
+  .person:hover .member-actions, :root[data-input="keyboard"] .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { width: 1.75rem; margin-left: 0; }
+  .person:hover .member-actions .ui-button, :root[data-input="keyboard"] .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { position: static; transform: none; opacity: 1; }
 }
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
 
