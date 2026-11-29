@@ -14,7 +14,7 @@ import time
 parser = argparse.ArgumentParser()
 for name in ('head', 'base', 'scratch', 'evidence'):
     parser.add_argument('--' + name, required=True)
-parser.add_argument('--case', choices=('A-1', 'native', 'A-6', 'A-6-preflight'), default='A-1')
+parser.add_argument('--case', choices=('A-1', 'native', 'A-6', 'A-6-preflight', 'A-3'), default='A-1')
 a = parser.parse_args()
 repo = Path(__file__).resolve().parents[2]
 head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
@@ -52,11 +52,13 @@ if a.case == 'native':
     env['AT345_NATIVE_AUTHORIZED'] = 'four-tasks'
 if a.case == 'A-6':
     env['AT345_NATIVE_AUTHORIZED'] = 'one-a6-task'
+if a.case == 'A-3':
+    env['AT345_NATIVE_AUTHORIZED'] = 'one-a3-task'
 manifest = dict(head=head, product_base=base, retries=0, case=a.case, started=time.time(), preflight=initial, commands=[], resources=[], verdict='not-run')
 status = 2
 try:
     commands = [['go', 'build', '-p=2', '-o', env['FU_BINARY'], './cmd/teamup-core'],
-                ['go', 'test', '-p=2', '-tags=acceptance,p6one', '-count=1', '-timeout=' + ('25m' if a.case == 'native' else '8m'), '-run=^' + ('TestAT345NativeLifecycle' if a.case == 'native' else 'TestAT345NativeAddExisting' if a.case == 'A-6' else 'TestAT345AddExistingMethodPreflight' if a.case == 'A-6-preflight' else 'TestAT345A1ManagedAntigravityToolReply') + '$', '-v', './acceptance/followup']]
+                ['go', 'test', '-p=2', '-tags=acceptance,p6one', '-count=1', '-timeout=' + ('25m' if a.case == 'native' else '8m'), '-run=^' + ('TestAT345NativeLifecycle' if a.case == 'native' else 'TestAT345NativeAddExisting' if a.case == 'A-6' else 'TestAT345AddExistingMethodPreflight' if a.case == 'A-6-preflight' else 'TestAT345NativeStopReceipt' if a.case == 'A-3' else 'TestAT345A1ManagedAntigravityToolReply') + '$', '-v', './acceptance/followup']]
     for index, command in enumerate(commands):
         if index == 1:
             env['FU_EXPECTED_SHA256'] = hashlib.sha256(Path(env['FU_BINARY']).read_bytes()).hexdigest()

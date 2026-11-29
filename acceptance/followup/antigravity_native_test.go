@@ -22,8 +22,16 @@ import (
 
 // Four model tasks only: A-2 reply, A-3 cancellable task, A-4 reply and A-5 reply.
 // The native wrapper records protocol method names but never prompt/tool bodies.
-func TestAT345NativeLifecycle(t *testing.T) {
-	if os.Getenv("AT345_NATIVE_AUTHORIZED") != "four-tasks" {
+func TestAT345NativeLifecycle(t *testing.T) { runAT345NativeLifecycle(t, false) }
+
+func TestAT345NativeStopReceipt(t *testing.T) { runAT345NativeLifecycle(t, true) }
+
+func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
+	grant := "four-tasks"
+	if onlyStop {
+		grant = "one-a3-task"
+	}
+	if os.Getenv("AT345_NATIVE_AUTHORIZED") != grant {
 		t.Fatal("native model budget must be explicitly enabled")
 	}
 	f := newFixture(t)
@@ -222,31 +230,33 @@ func TestAT345NativeLifecycle(t *testing.T) {
 			t.Error("no active state observed during " + marker)
 		}
 	}
-	t.Run("A2-reply-context-quota", func(t *testing.T) {
-		turn("AT345_NATIVE_A2")
-		f.waitFor(30*time.Second, func() bool {
-			w := worker()
-			b, _ := json.Marshal(w)
+	if !onlyStop {
+		t.Run("A2-reply-context-quota", func(t *testing.T) {
+			turn("AT345_NATIVE_A2")
+			f.waitFor(30*time.Second, func() bool {
+				w := worker()
+				b, _ := json.Marshal(w)
+				_ = os.WriteFile(filepath.Join(evidence, "a2-worker.json"), b, 0600)
+				var limits []struct {
+					Label string `json:"bucket_label"`
+				}
+				_ = json.Unmarshal(w["limits"], &limits)
+				labelled := len(limits) > 0
+				for _, limit := range limits {
+					labelled = labelled && limit.Label != ""
+				}
+				return string(w["context"]) != "null" && len(w["context"]) > 0 && labelled
+			}, "native context and labelled usage windows")
+			b, _ := json.Marshal(worker())
 			_ = os.WriteFile(filepath.Join(evidence, "a2-worker.json"), b, 0600)
-			var limits []struct {
-				Label string `json:"bucket_label"`
-			}
-			_ = json.Unmarshal(w["limits"], &limits)
-			labelled := len(limits) > 0
-			for _, limit := range limits {
-				labelled = labelled && limit.Label != ""
-			}
-			return string(w["context"]) != "null" && len(w["context"]) > 0 && labelled
-		}, "native context and labelled usage windows")
-		b, _ := json.Marshal(worker())
-		_ = os.WriteFile(filepath.Join(evidence, "a2-worker.json"), b, 0600)
-	})
-	if t.Failed() {
-		return
+		})
+		if t.Failed() {
+			return
+		}
 	}
 	t.Run("A3-stop-current-task", func(t *testing.T) {
 		before, _ := os.ReadFile(filepath.Join(dir, "native-events.jsonl"))
-		f.post(f.sender(), channel, c.MemberID, "AT345_CANCELLABLE: Use your terminal tool to run sleep 90. Do not send any message. Wait for it before ending the turn.", nil)
+		mail := f.post(f.sender(), channel, c.MemberID, "AT345_CANCELLABLE: Use your terminal tool to run sleep 90. Do not send any message. Wait for it before ending the turn.", nil)
 		f.waitFor(30*time.Second, func() bool {
 			b, _ := os.ReadFile(filepath.Join(dir, "native-events.jsonl"))
 			fresh := string(b[len(before):])
@@ -258,8 +268,19 @@ func TestAT345NativeLifecycle(t *testing.T) {
 		if !strings.Contains(string(b), `"stop_reason": "cancelled"`) {
 			t.Error("no native cancelled stopReason")
 		}
+		f.waitFor(10*time.Second, func() bool { return landSeen(f, mail.ID, c.MemberID) }, "actual native cancelled task mail is delivered and Seen")
+		proof := f.do(http.MethodGet, "/v1/messages/"+mail.ID, owner, nil)
+		if proof.Status != 200 {
+			t.Fatalf("receipt read: %d %s", proof.Status, proof.Body)
+		}
+		if err := os.WriteFile(filepath.Join(evidence, "a3-native-delivered-receipt.json"), proof.Body, 0600); err != nil {
+			t.Fatal(err)
+		}
 	})
 	if t.Failed() {
+		return
+	}
+	if onlyStop {
 		return
 	}
 	t.Run("A4-change-model", func(t *testing.T) {
