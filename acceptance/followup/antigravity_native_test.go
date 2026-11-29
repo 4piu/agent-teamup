@@ -3,6 +3,8 @@
 package followup
 
 import (
+	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -357,4 +359,149 @@ func at345Processes(parts ...string) []string {
 		}
 	}
 	return out
+}
+
+// A-6 creates its own native conversation without a model prompt, then adopts it.
+func TestAT345NativeAddExisting(t *testing.T) {
+	if os.Getenv("AT345_NATIVE_AUTHORIZED") != "zero-tasks" {
+		t.Fatal("explicit zero-task native grant required")
+	}
+	f := newFixture(t)
+	var env []string
+	for _, v := range f.env {
+		if !strings.HasPrefix(v, "HOME=") && !strings.HasPrefix(v, "XDG_") {
+			env = append(env, v)
+		}
+	}
+	for _, v := range os.Environ() {
+		if strings.HasPrefix(v, "HOME=") || strings.HasPrefix(v, "XDG_") {
+			env = append(env, v)
+		}
+	}
+	f.env = env
+	// ACP transport is bounded; session/new is the only persistent native change.
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p := exec.CommandContext(ctx, "/home/foo/.local/bin/agy", "acp")
+	p.Dir = f.project
+	p.Env = f.env
+	in, e := p.StdinPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	out, e := p.StdoutPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = p.Start(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		_ = in.Close()
+		if p.Process != nil {
+			_ = p.Process.Kill()
+		}
+		_ = p.Wait()
+	}()
+	scan := bufio.NewScanner(out)
+	scan.Buffer(make([]byte, 4096), 2<<20)
+	call := func(n int, method string, params any) map[string]any {
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": n, "method": method, "params": params})
+		if _, e = in.Write(append(b, '\n')); e != nil {
+			t.Fatal(e)
+		}
+		for scan.Scan() {
+			var m map[string]any
+			if json.Unmarshal(scan.Bytes(), &m) != nil {
+				t.Fatal("invalid native ACP response")
+			}
+			if m["id"] == float64(n) {
+				if err := m["error"]; err != nil {
+					t.Fatalf("native %s: %v", method, err)
+				}
+				v, ok := m["result"].(map[string]any)
+				if !ok {
+					t.Fatal("missing native result")
+				}
+				return v
+			}
+		}
+		t.Fatalf("native ACP ended before %s: %v", method, scan.Err())
+		return nil
+	}
+	call(1, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}, "clientInfo": map[string]any{"name": "AT345 A6 tester", "version": "1"}})
+	result := call(2, "session/new", map[string]any{"cwd": f.project, "mcpServers": []any{}})
+	id, _ := result["sessionId"].(string)
+	if id == "" {
+		t.Fatal("native session/new missing ID")
+	}
+	t.Cleanup(func() {
+		_, _, _ = f.run("server", "down", "--force")
+		c := exec.Command("/home/foo/.local/bin/agy", "conversations", "clean", "--yes", id)
+		c.Dir = f.project
+		c.Env = f.env
+		b, e := c.CombinedOutput()
+		t.Logf("A6 owned session cleanup %s: %v %s", id, e, b)
+	})
+	models, _ := result["models"].(map[string]any)
+	model, _ := models["currentModelId"].(string)
+	if model == "" {
+		t.Fatal("native current model missing")
+	}
+	_ = in.Close()
+	_ = p.Wait()
+	p.Process = nil
+	f.installSessionManager()
+	section, _ := json.Marshal(map[string]any{"antigravity_binary": "/home/foo/.local/bin/agy", "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
+	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
+	f.writeCfg("templates.json", `{"antigravity":{"adapter":"antigravity-acp","sandbox":"danger-full-access"}}`)
+	f.up()
+	f.must("plugin", "enable", sessionManagerID, "--json")
+	owner := f.operator()
+	h := &p6RealHost{f: f, owner: owner}
+	f.waitFor(60*time.Second, func() bool {
+		var d struct {
+			Hosts []struct {
+				ID     string          `json:"host_id"`
+				Report json.RawMessage `json:"report"`
+			} `json:"hosts"`
+		}
+		f.do(http.MethodGet, "/v1/hosts", owner, nil).decode(t, &d)
+		for _, x := range d.Hosts {
+			if strings.Contains(string(x.Report), id) {
+				h.hostID = x.ID
+				_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-host-report.json"), x.Report, 0600)
+				return true
+			}
+		}
+		return false
+	}, "own zero-prompt native session offered in Add existing candidates")
+	r := f.do(http.MethodPost, "/v1/workers", owner, map[string]any{"kind": "add_existing", "idempotency_key": "at345-a6-adopt", "args": map[string]any{"host": h.hostID, "template": "antigravity", "adapter": "antigravity-acp", "conversation": id, "display_name": "AT345 own adopted conversation", "description": "A6", "autocompact": "auto"}})
+	if r.Status != 201 {
+		t.Fatalf("adopt: %d %s", r.Status, r.Body)
+	}
+	var created p6Created
+	r.decode(t, &created)
+	cmd := h.waitCommand(created.MemberID, created.Command.CommandID, 150*time.Second)
+	if cmd.State != "done" {
+		t.Fatalf("adopt state %s text %v", cmd.State, cmd.ResultText)
+	}
+	h.waitState(created.MemberID, "running", 30*time.Second)
+	w := h.worker(created.MemberID)
+	if w.Model == nil || *w.Model != model {
+		t.Fatalf("adopted model %v expected %s", w.Model, model)
+	}
+	db, e := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(f.teamup(), "data/room.sqlite3"), RawQuery: "mode=ro"}).String())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer db.Close()
+	var got string
+	if e = db.QueryRow("SELECT connector_subject_value FROM agent_members WHERE member_id = ?", created.MemberID).Scan(&got); e != nil {
+		t.Fatal(e)
+	}
+	if got != id {
+		t.Fatalf("adopted ID changed %s -> %s", id, got)
+	}
+	t.Logf("A6 preserved native session=%s model=%s folder=%s", id, model, f.project)
 }
