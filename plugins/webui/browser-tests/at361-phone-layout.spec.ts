@@ -239,7 +239,9 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
             await height(group,32);
             const halves=await group.locator("button").evaluateAll(els=>els.map(el=>{const b=el.getBoundingClientRect();return {left:b.left,right:b.right};}));
             expect(halves).toHaveLength(2);
-            expect.soft(Math.abs(halves[0].right-halves[1].left),"switch halves abut without overlap").toBeLessThanOrEqual(.01);
+            // Alice ruling: notes 344c5d7, no overlap and divider gap at most 1px.
+            expect.soft(halves[1].left-halves[0].right,"switch halves do not overlap").toBeGreaterThanOrEqual(0);
+            expect.soft(halves[1].left-halves[0].right,"switch divider gap is at most 1px").toBeLessThanOrEqual(1);
           }
           const banner=(await page.locator(".conversation-heading").boundingBox())!;
           for(const control of await controls.all()) {
