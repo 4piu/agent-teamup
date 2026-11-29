@@ -1,7 +1,7 @@
 import {expect, type Locator, type Page} from "@playwright/test";
 
 export const personRow = (page: Page, name: string) => page.locator("#roster-panel .person").filter({has: page.locator(".person-name", {hasText: name})});
-export const memberCard = (page: Page) => page.locator(".member-card, .member-sheet");
+export const memberCard = (page: Page) => page.locator(".member-card:not([data-ui-exit] *), .member-sheet:not([data-ui-exit] *)");
 
 /** Opens a member's profile card the way the device does it: hover with a pointer, a tap on touch. */
 export async function openMemberCard(page: Page, row: Locator): Promise<Locator> {

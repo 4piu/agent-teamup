@@ -145,7 +145,7 @@ for(const width of [1440,390]) {
   const view=await room.open(page,worker);const running=view.locator(".worker-conversation-icon.running").first();
   await expect(running,"fixture has a running tool icon").toBeVisible();
   expect(await running.evaluate(el=>el.getAnimations().filter(a=>a.playState==="running"||a.pending).length),"Off stops ongoing worker spin").toBe(0);
-  room.release(worker,"finish");await room.waitState(worker.member,"running","idle");
+  room.release(worker,"edit");room.release(worker,"finish");await room.waitState(worker.member,"running","idle");
   await view.getByRole("button",{name:"Close",exact:true}).click();
   await page.reload();await expect(page.locator('.connection')).toHaveAttribute('data-state','connected');
   await openSettings(page);settings=page.getByRole("dialog",{name:"Settings",exact:true});await expect(settings.getByRole("radiogroup",{name:"Animations",exact:true}).getByRole("radio",{name:"Off",exact:true})).toBeChecked();

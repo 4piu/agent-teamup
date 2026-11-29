@@ -272,7 +272,7 @@ async function closesWithMotion(page: Page, root: Locator, reduced: boolean) {
 for (const reduced of [false, true]) test(`CARDPOLISH B-5 motion and first-frame text reduced=${reduced}`, async ({page}) => {
   await page.emulateMedia({reducedMotion: reduced ? "reduce" : "no-preference"}); await load(page, "idle", true);
   await watchOpening(page, ".member-card, .member-sheet"); const card = await openMemberCard(page, personRow(page, workerName));
-  await opening(page, card, workerName, reduced); await closesWithMotion(page, card, reduced);
+  await opening(page, card, workerName, reduced, phone(page) ? "normal" : "fast"); await closesWithMotion(page, card, reduced);
   await watchOpening(page, '[role="menu"]'); await personRow(page, workerName).getByRole("button", {name: `Actions for ${workerName}`, exact: true}).click();
   await opening(page, page.getByRole("menu"), "Edit details", reduced); await closesWithMotion(page, page.getByRole("menu"), reduced);
   await watchOpening(page, '.ui-popover:has(h3)'); await gauge(page).click(); await opening(page, usage(page), "Claude", reduced); await closesWithMotion(page, usage(page), reduced);
