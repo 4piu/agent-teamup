@@ -2,6 +2,8 @@
 
 ## Changelog
 
+- 2026-11-29: record the final seven-task grant, clarified disabled Effort oracle, and focused page acceptance scope. Native cancellation is supplemented by a model-free actual-room receipt assertion in A-1.
+
 - 2026-11-29: add executable model-free A-1/A-9 real-room/browser route; incorporate Alice's e20c827 A-4 model ruling; no run permission received.
 - 2026-11-29: initial tester case list at base `956af8e4cedf4852ff50e8f9f941bb8a9f4db8ea`; execution held pending Dave's fail-before grant. A-4's model exception was subsequently confirmed by Alice at e20c827.
 
@@ -25,7 +27,7 @@ Tess owns A-1 through A-9. Theo owns M-1, the separate pre-install migration reh
 | A-6 | Make a conversation with the owner's own `agy` in this scratch project's folder. Add existing lists it; adopting it succeeds, preserves its conversation ID and folder, and shows the model the native app reports. | AG-4, AG-6, AG-11 |
 | A-7 | Start an existing Antigravity worker with the real app isolated in a disposable home containing no credential. The worker becomes `needs_you` and shows exactly `Sign in to Antigravity on this machine, then press Start.` No `-p /usage` process runs during this failed Start. | AG-7, AG-16 |
 | A-8 | Remove A-2's worker with the delete option. The command finishes successfully, the managed process is stopped, and a fresh native `agy conversations list` no longer contains that exact conversation ID. | AG-17 |
-| A-9 | With an Antigravity host connected, open Create agent and Add existing on desktop and phone. The app is named `Antigravity`, the Create model choices are the native full IDs in reported order, and no Effort choice is shown. Check text, accessibility and layout bounds at 1440, 900 and 390 px in light and dark, including the dialog and its menus. | Interfaces: screens; AG-2; AGENTS §5 |
+| A-9 | With an Antigravity host connected, open Create agent and Add existing on desktop and phone. The app is named `Antigravity`, the Create model choices are the native full IDs in reported order, and Effort is disabled with its sole option Not offered by this model; the Create request carries no effort. Check text, accessibility and layout bounds at 1440, 900 and 390 px in light and dark, including the dialog and its menus. | Interfaces: screens; AG-2; AGENTS §5 |
 
 ## Execution and observation method
 
@@ -83,7 +85,7 @@ for the switch. Do not silently substitute another model if one is unavailable.
 
 Budget: four deliberate mail tasks in the shared lifecycle: A-2's reply, A-3's cancellable task,
 A-4's reply and A-5's post-restart reply. Dave authorized one repeated A-2 after
-the limits-field method correction, and one A-6 setup prompt (six total).
+the limits-field method correction, and two A-6 setup prompts (seven total, including the final separately authorized corrected native-load oracle). No additional model task is authorized.
 Alice ruled a person's discoverable conversation has a prompt: A-6 uses one
 READY reply at gemini-3.8-flash-low, then adopts that exact ID. Create, listing,
 loading, usage and deleting do not need model inference. Record unavoidable
@@ -109,10 +111,7 @@ batch's cases with the existing accessibility and `boundsFindings` checks,
 at the three widths and two themes. Keep the fixed screenshots required by
 AGENTS §3 for Alice's visual review. Do not rebaseline screenshots.
 
-At final acceptance, schedule the required full default browser run and
-catalog once at the final head, according to the testing protocol; preserve
-all original reports. Do not repeat a completed broad run for an unchanged
-head merely because these focused cases also exist.
+This batch uses the focused A-9 matrix with bounds and accessibility on both dialogs. The combined install browser suite and screenshot catalog are separately scheduled by the delivery/design PMs under AGENTS §5. Preserve all original reports.
 
 ## Go-only A-1 grant and command
 
