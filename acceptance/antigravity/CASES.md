@@ -2,7 +2,8 @@
 
 ## Changelog
 
-- 2026-11-29: initial tester case list at base `956af8e4cedf4852ff50e8f9f941bb8a9f4db8ea`; execution held pending Dave's fail-before grant. A-4's model exception awaits Alice's ruling.
+- 2026-11-29: add executable model-free A-1/A-9 real-room/browser route; incorporate Alice's e20c827 A-4 model ruling; no run permission received.
+- 2026-11-29: initial tester case list at base `956af8e4cedf4852ff50e8f9f941bb8a9f4db8ea`; execution held pending Dave's fail-before grant. A-4's model exception was subsequently confirmed by Alice at e20c827.
 
 ## Authority and scope
 
@@ -19,7 +20,7 @@ Tess owns A-1 through A-9. Theo owns M-1, the separate pre-install migration reh
 | A-1 | In a scratch room with the real host and core and a model-free fake `agy`, create an Antigravity worker and send it one mail. The fake asks permission before calling Teamup's actual stdio `send` tool; Teamup selects allow-once without human input, the reply appears from that worker in the room, and the worker reaches `running` / `idle`. Delivery begins after the connector's successful `tools/list`, and the landing's trace contains `Antigravity asked to run a tool; Teamup allowed it once.` | AG-3, AG-5, AG-7, AG-8, AG-9 |
 | A-2 | In another scratch room, create a worker using the owner's installed, signed-in `agy` and `gemini-3.8-flash-low`; send one mail asking it to reply through Teamup. Its tool reply arrives without anyone approving a tool; the card shows activity during the turn, then `running` / `idle`, reported context, and usage windows labelled with their groups. | AG-5, AG-7, AG-8, AG-9, AG-12, AG-13, AG-15 |
 | A-3 | Give A-2's worker one long task and use Stop current task after that prompt starts. The native prompt ends with `cancelled`, the worker returns to `running` / `idle`, and that mail is recorded as delivered. | AG-10, AG-9 |
-| A-4 | While A-2's worker is idle, change its model to `gemini-3.8-flash-medium`, then send one mail requesting a Teamup reply. The change command finishes `done`, the card reports that exact new model ID, and the next turn replies through Teamup. | AG-11; model exception pending Alice's ruling |
+| A-4 | While A-2's worker is idle, change its model to `gemini-3.8-flash-medium`, then send one mail requesting a Teamup reply. The change command finishes `done`, the card reports that exact new model ID, and the next turn replies through Teamup. | AG-11; Alice e20c827 confirms the medium target |
 | A-5 | Restart only this scratch room's session manager, retaining A-2's worker. It reconnects on the same `antigravity:<uuid>` subject and answers the next mail through Teamup. | AG-7 |
 | A-6 | Make a conversation with the owner's own `agy` in this scratch project's folder. Add existing lists it; adopting it succeeds, preserves its conversation ID and folder, and shows the model the native app reports. | AG-4, AG-6, AG-11 |
 | A-7 | Start an existing Antigravity worker with the real app isolated in a disposable home containing no credential. The worker becomes `needs_you` and shows exactly `Sign in to Antigravity on this machine, then press Start.` No `-p /usage` process runs during this failed Start. | AG-7, AG-16 |
@@ -76,10 +77,9 @@ that the signed-out Start never starts the usage command. A zero usage-window
 report alone does not prove that absence.
 
 Choose `gemini-3.8-flash-low` explicitly rather than accepting an app default.
-A-4 alone is written with the acceptance table's `medium` choice, pending the
-contract ruling. If that exception is confirmed, switch back to low through
-Change model while idle before A-5, without sending an extra mail for the
-switch. Do not silently substitute another model if one is unavailable.
+Alice's e20c827 ruling confirms A-4's `medium` target. Switch back to low
+through Change model while idle before A-5, without sending an extra mail
+for the switch. Do not silently substitute another model if one is unavailable.
 
 Budget four deliberate mail tasks: A-2's reply, A-3's cancellable task,
 A-4's reply and A-5's post-restart reply. Create and A-6's native session
@@ -110,6 +110,33 @@ At final acceptance, schedule the required full default browser run and
 catalog once at the final head, according to the testing protocol; preserve
 all original reports. Do not repeat a completed broad run for an unchanged
 head merely because these focused cases also exist.
+
+## Prepared model-free command
+
+`fake-agy.py`, `antigravity.real.case.ts` and
+`playwright.antigravity.config.ts` implement the real-host A-1 and the A-9
+width/theme matrix. `run-browser.py` builds real binaries without rebuilding
+shipping page assets and runs these cases in the pinned Playwright container.
+It disables the other native apps and uses no account or model. A-2 through
+A-8 remain the native lifecycle recipe above; they are not implemented by
+this model-free runner.
+
+After Dave grants execution, create the parent directories under the assigned
+logs/scratch roots, commit the tester files, and run from the tester worktree:
+
+```sh
+python3 acceptance/antigravity/run-browser.py --head <full-tester-head> \
+  --scratch /home/foo/Documents/Project/teamup-work/scratch/at345/tess-fail-before \
+  --evidence /home/foo/Documents/Project/teamup-work/logs/at345/tess/fail-before \
+  --node-modules /home/foo/Documents/Project/agent-teamup/plugins/webui/node_modules
+```
+
+The tester head consists of the assigned exact base plus tester-only commits;
+the logs identify that full head and the retained case list identifies the
+product base. Use new evidence/scratch names for candidate acceptance. A
+syntax parse is not a test result. Current validation consists only of Python
+and TypeScript syntax parses and `git diff --check`; all runtime oracles remain
+unproven.
 
 ## Fail-before evidence and execution hold
 
