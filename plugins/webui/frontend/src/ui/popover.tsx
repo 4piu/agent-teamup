@@ -15,6 +15,19 @@ const skipNativeSelectPress: NonNullable<ComponentProps<typeof BasePopover.Popup
   }
 };
 
+type Side = "top" | "bottom" | "left" | "right";
+
+/**
+ * How a popover avoids the viewport edge. A `holdSide` popover shifts along its anchor from its first frame, so it never
+ * opens on the far alignment and then moves to the near one (AT-363, MO-3); it may flip to the other side only until the
+ * side it opened with is read, then it keeps that side.
+ */
+export function collisionFor(holdSide: boolean | undefined, held: Side | undefined, fallbackAxisSide: "start" | "end" | "none" | undefined) {
+  if (held) return {side: "none", align: "shift", fallbackAxisSide: "none"} as const;
+  if (holdSide) return {align: "shift"} as const;
+  return fallbackAxisSide ? {fallbackAxisSide} : undefined;
+}
+
 /**
  * Content anchored to a trigger or to any element: it flips and shifts to stay on screen, Escape and an outside click
  * close it, and focus returns to the trigger (or to `finalFocus`). Give `open` and `onOpenChange` to control it (a choice
@@ -46,7 +59,7 @@ export function Popover({trigger, anchor, children, label, open, onOpenChange, s
   return <BasePopover.Root open={open} onOpenChange={(next, details) => {onOpenChange?.(next, details); if (!details.isCanceled) setInternalOpen(next);}}>
     {trigger && <BasePopover.Trigger ref={setTriggerElement} render={trigger} />}
     {/* The popover stays 8 CSS pixels inside the viewport, or inside a supplied boundary (the page's popover inset). */}
-    <BasePopover.Portal keepMounted><BasePopover.Positioner ref={setPositioner} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} positionMethod="fixed" className="ui-positioner z-toast" anchor={movingAnchor} side={held ?? side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={held ? {side: "none", fallbackAxisSide: "none"} : fallbackAxisSide ? {fallbackAxisSide} : undefined} collisionPadding={8}>
+    <BasePopover.Portal keepMounted><BasePopover.Positioner ref={setPositioner} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} positionMethod="fixed" className="ui-positioner z-toast" anchor={movingAnchor} side={held ?? side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={collisionFor(holdSide, held, fallbackAxisSide)} collisionPadding={8}>
       <BasePopover.Popup className={cn("ui-popup ui-popover max-w-popover p-3", popoverPopupClass, className)} aria-label={label} data-held={held ? "" : undefined}
         onPointerDownCapture={skipNativeSelectPress} onMouseDownCapture={skipNativeSelectPress} initialFocus={initialFocus} finalFocus={finalFocus}>{children}</BasePopover.Popup>
     </BasePopover.Positioner></BasePopover.Portal>

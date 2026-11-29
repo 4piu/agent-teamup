@@ -15,7 +15,7 @@ vi.mock("./ui", async original => {
   const actual = await original<Record<string, any>>();
   return {...actual, Popover: (props: Record<string, unknown>) => { if (props.label === "Reactions") seen.popover.push(props); return <actual.Popover {...props} />; }};
 });
-import {Popover} from "./ui/popover";
+import {collisionFor, Popover} from "./ui/popover";
 import {useMessageReactions} from "./reactions";
 
 afterEach(() => { seen.positioner.length = 0; seen.popover.length = 0; document.body.replaceChildren(); });
@@ -47,5 +47,15 @@ describe("W5-9 popover collision handling", () => {
     }
     await mount(<Harness />);
     expect(seen.popover.at(-1)).toMatchObject({label: "Reactions", side: "bottom", align: "end", fallbackAxisSide: "none"});
+  });
+  it("AT-363 MO-3 a held-side popover shifts along its anchor from its first frame instead of flipping its alignment", async () => {
+    await mount(<Popover label="Card" open anchor={null} side="bottom" align="start" holdSide>x</Popover>);
+    // First render, before the held side is read: the side may still flip, the alignment only shifts.
+    expect(seen.positioner[0]).toMatchObject({side: "bottom", align: "start", collisionAvoidance: {align: "shift"}});
+    expect(seen.positioner[0]!.collisionAvoidance).not.toHaveProperty("side", "none");
+  });
+  it("AT-363 once the side is held it is kept, and the alignment still shifts", async () => {
+    expect(collisionFor(true, "left", undefined)).toEqual({side: "none", align: "shift", fallbackAxisSide: "none"});
+    expect(collisionFor(false, undefined, undefined)).toBeUndefined();
   });
 });
