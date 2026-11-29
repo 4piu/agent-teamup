@@ -1,0 +1,108 @@
+import {test,expect,type Page} from "./csp-test";
+import {dirname,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import AxeBuilder from "@axe-core/playwright";
+import {WorkerviewRoom,type WVWorker} from "./workerview-fixture";
+import {personRow,openMemberCard} from "./member-card-helpers";
+import {openSettings} from "./phone-controls";
+import {boundsFindings} from "./bounds";
+import {setChoiceByHit} from "./choice-hit";
+import {armMotion,takeMotion,checkMotion} from "./at364-motion-sampler";
+test.setTimeout(120000);
+const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
+let room:WorkerviewRoom,worker:WVWorker;
+test.beforeEach(async({page},info)=>{
+  test.skip((info.project.name==="phone")!==info.title.endsWith("390"),"one matching viewport project per case");
+  room=new WorkerviewRoom(`motion-${info.testId.replace(/\W/g,"").slice(-16)}`,plugin);
+  await room.setup(plugin);worker=await room.create("AT364 motion worker");room.seed(worker,1,8);
+  await room.load(page);
+});
+test.afterEach(async()=>{await room?.cleanup();});
+async function choice(page:Page,value:"System"|"Normal"|"Fast"|"Off",leave=false) {
+  await openSettings(page);const dialog=page.getByRole("dialog",{name:"Settings",exact:true});
+  const group=dialog.getByRole("radiogroup",{name:"Animations",exact:true});
+  await expect(group,"MO-6 permanent fail-before: Appearance has Animations").toBeVisible();
+  await setChoiceByHit(group.getByRole("radio",{name:value,exact:true}));
+  if(!leave){await dialog.getByRole("button",{name:"Close",exact:true}).click();await expect(dialog).toHaveCount(0);}
+  return group;
+}
+async function actions(page:Page) {
+  await room.showMembers(page);const row=personRow(page,worker.name);await row.hover();
+  await row.getByRole("button",{name:`Actions for ${worker.name}`,exact:true}).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+}
+for(const width of [1440,390]) {
+ test(`AT364 B-1 Normal mirrored motion and fixed placement ${width}`,async({page},info)=>{
+  test.setTimeout(180000);await page.setViewportSize({width,height:900});await choice(page,"Normal");
+  const surfaces:{name:string;selector:string;open:()=>Promise<unknown>;close:()=>Promise<unknown>;start:number;end:number}[]=[
+   {name:"conversation",selector:".worker-conversation-panel",open:()=>room.open(page,worker),close:()=>page.getByRole("dialog",{name:worker.name,exact:true}).getByRole("button",{name:"Close",exact:true}).click(),start:180,end:180},
+   {name:width===390?"member sheet":"member popover",selector:".member-card,.member-sheet",open:async()=>{await room.showMembers(page);await openMemberCard(page,personRow(page,worker.name));},close:()=>page.keyboard.press("Escape"),start:width===390?180:120,end:120},
+   {name:"menu",selector:'[role="menu"]',open:()=>actions(page),close:()=>page.keyboard.press("Escape"),start:120,end:120},
+   {name:"dialog",selector:'.ui-dialog:not(.worker-conversation-panel):not(.member-sheet)',open:()=>openSettings(page),close:()=>page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click(),start:180,end:120}
+  ];
+  for(const s of surfaces){
+   await armMotion(page,s.selector);await s.open();const opened=await takeMotion(page,info,`${s.name}-open`);checkMotion(opened,s.start,false);
+   await armMotion(page,s.selector);await s.close();const closed=await takeMotion(page,info,`${s.name}-close`);checkMotion(closed,s.end,true);
+  }
+  expect(await boundsFindings(page,`AT364 B-1 ${width}`)).toEqual([]);
+ });
+ test(`AT364 B-2 closing releases input and focus immediately ${width}`,async({page},info)=>{
+  await page.setViewportSize({width,height:900});await choice(page,"Normal");
+  await actions(page);const trigger=personRow(page,worker.name).getByRole("button",{name:`Actions for ${worker.name}`,exact:true});
+  const point=await page.getByRole("menu").evaluate(el=>{
+   const r=el.getBoundingClientRect(),button=document.createElement("button");
+   button.id="at364-underlay";button.textContent="Motion underlay";
+   Object.assign(button.style,{position:"fixed",left:`${r.x+r.width/2-24}px`,top:`${r.y+r.height/2-20}px`,width:"48px",height:"40px",zIndex:"1"});
+   button.addEventListener("click",()=>{const w=window as any;w.__at364Click={at:performance.now(),closing:!!document.querySelector('[data-ending-style],[data-ui-exit]')};});
+   document.body.append(button);return {x:r.x+r.width/2,y:r.y+r.height/2};
+  });
+  await armMotion(page,'[role="menu"]');await page.keyboard.press("Escape");
+  expect(await trigger.evaluate(el=>document.activeElement===el),"focus returns before close finishes").toBe(true);
+  await page.mouse.click(point.x,point.y);
+  const click=await page.evaluate(()=>(window as any).__at364Click);
+  expect(click,"underlying control receives the physical click").toBeTruthy();expect(click.closing,"click occurred while close was painted").toBe(true);
+  const closed=await takeMotion(page,info,"input-released-close");checkMotion(closed,120,true);
+  await page.locator("#at364-underlay").evaluate(el=>el.remove());
+  // Interrupt a second close by reopening the same menu, before its endpoint.
+  await actions(page);await page.keyboard.press("Escape");
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  const before=await page.locator('[role="menu"]').evaluate(el=>Number(getComputedStyle(el).opacity));
+  await trigger.click();await expect(page.getByRole("menu")).toBeVisible();
+  const after=await page.getByRole("menu").evaluate(el=>Number(getComputedStyle(el).opacity));
+  expect(before,"interruption occurs during close").toBeGreaterThan(0);expect(before).toBeLessThan(1);
+  expect(Math.abs(after-before),"reopen continues from current opacity").toBeLessThan(.25);
+  await page.keyboard.press("Escape");
+ });
+ test(`AT364 B-3 live settings Fast Off System and persistence ${width}`,async({page},info)=>{
+  await page.setViewportSize({width,height:900});await page.emulateMedia({reducedMotion:"no-preference"});
+  await openSettings(page);let settings=page.getByRole("dialog",{name:"Settings",exact:true});
+  const group=settings.getByRole("radiogroup",{name:"Animations",exact:true});
+  await expect(group).toBeVisible();await expect(group.getByRole("radio")).toHaveCount(4);await expect(group.getByRole("radio",{name:"System",exact:true})).toBeChecked();
+  expect(await settings.locator('.ui-form-label-text').allTextContents()).toEqual(expect.arrayContaining(["Theme","Accent colour","Animations"]));
+  const labels=await settings.locator('.ui-form-label-text').allTextContents();expect(labels.indexOf("Animations")).toBe(labels.indexOf("Accent colour")+1);
+  await settings.getByRole("button",{name:"Close",exact:true}).click();await expect(settings).toHaveCount(0);
+  for(const mode of ["Normal","Fast"] as const){
+   await choice(page,mode);await armMotion(page,'[role="menu"]');await actions(page);const rec=await takeMotion(page,info,`${mode}-open`);checkMotion(rec,mode==="Fast"?60:120,false);
+   await armMotion(page,'[role="menu"]');await page.keyboard.press("Escape");checkMotion(await takeMotion(page,info,`${mode}-close`),mode==="Fast"?60:120,true);
+  }
+  for(const mode of ["Off","System"] as const){
+   await choice(page,mode);await page.emulateMedia({reducedMotion:"reduce"});
+   await actions(page);expect(await page.getByRole("menu").evaluate(el=>el.getAnimations().filter(a=>a.playState==="running"||a.pending).length)).toBe(0);
+   await page.keyboard.press("Escape");
+   expect(await page.locator('[role="menu"]:visible').count(),"Off closes immediately").toBe(0);
+  }
+  await page.emulateMedia({reducedMotion:"no-preference"});await armMotion(page,'[role="menu"]');await actions(page);checkMotion(await takeMotion(page,info,"system-restores-normal"),120,false);await page.keyboard.press("Escape");
+  await page.emulateMedia({reducedMotion:"reduce"});await choice(page,"Normal");await armMotion(page,'[role="menu"]');await actions(page);checkMotion(await takeMotion(page,info,"explicit-normal-overrides-reduce"),120,false);await page.keyboard.press("Escape");
+  await choice(page,"Fast");await armMotion(page,'[role="menu"]');await actions(page);checkMotion(await takeMotion(page,info,"explicit-fast-overrides-reduce"),60,false);await page.keyboard.press("Escape");
+  await choice(page,"Off");
+  await room.say(worker);await room.waitState(worker.member,"running","busy");
+  const view=await room.open(page,worker);const running=view.locator(".worker-conversation-icon.running").first();
+  await expect(running,"fixture has a running tool icon").toBeVisible();
+  expect(await running.evaluate(el=>el.getAnimations().filter(a=>a.playState==="running"||a.pending).length),"Off stops ongoing worker spin").toBe(0);
+  room.release(worker,"finish");await room.waitState(worker.member,"running","idle");
+  await view.getByRole("button",{name:"Close",exact:true}).click();
+  await page.reload();await expect(page.locator('.connection')).toHaveAttribute('data-state','connected');
+  await openSettings(page);settings=page.getByRole("dialog",{name:"Settings",exact:true});await expect(settings.getByRole("radiogroup",{name:"Animations",exact:true}).getByRole("radio",{name:"Off",exact:true})).toBeChecked();
+  expect(await new AxeBuilder({page}).include('[role="dialog"]').analyze().then(r=>r.violations)).toEqual([]);
+ });
+}
