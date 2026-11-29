@@ -480,6 +480,35 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	_ = in.Close()
 	_ = p.Wait()
 	p.Process = nil
+	// Agy's selected model is process-local. The native load response, not
+	// the setup process's selection, is the adoption oracle (AG-11).
+	p = exec.CommandContext(ctx, "/home/foo/.local/bin/agy", "acp")
+	p.Dir, p.Env = f.project, f.env
+	in, e = p.StdinPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	out, e = p.StdoutPipe()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = p.Start(); e != nil {
+		t.Fatal(e)
+	}
+	scan = bufio.NewScanner(out)
+	scan.Buffer(make([]byte, 4096), 2<<20)
+	call(5, "initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
+	loaded := call(6, "session/load", map[string]any{"sessionId": id, "cwd": f.project, "mcpServers": []any{}})
+	loadedModels, _ := loaded["models"].(map[string]any)
+	model, _ = loadedModels["currentModelId"].(string)
+	if model == "" {
+		t.Fatal("native load current model missing")
+	}
+	loadProof, _ := json.Marshal(map[string]any{"session": id, "folder": f.project, "models": loadedModels})
+	_ = os.WriteFile(filepath.Join(os.Getenv("AT345_EVIDENCE"), "a6-native-load.json"), loadProof, 0600)
+	_ = in.Close()
+	_ = p.Wait()
+	p.Process = nil
 	f.installSessionManager()
 	section, _ := json.Marshal(map[string]any{"antigravity_binary": "/home/foo/.local/bin/agy", "claude_binary": "/bin/false", "codex_binary": "/bin/false", "copilot_binary": "/bin/false", "opencode_binary": "/bin/false"})
 	f.writeCfg("plugins/"+sessionManagerID+".json", string(section))
@@ -518,7 +547,12 @@ func TestAT345NativeAddExisting(t *testing.T) {
 	h.waitState(created.MemberID, "running", 30*time.Second)
 	w := h.worker(created.MemberID)
 	if w.Model == nil || *w.Model != model {
-		t.Fatalf("adopted model %v expected %s", w.Model, model)
+		t.Fatalf("adopted model %v expected %s", func() any {
+			if w.Model == nil {
+				return nil
+			}
+			return *w.Model
+		}(), model)
 	}
 	db, e := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: filepath.Join(f.teamup(), "data/room.sqlite3"), RawQuery: "mode=ro"}).String())
 	if e != nil {
