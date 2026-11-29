@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	_ "modernc.org/sqlite"
@@ -72,9 +73,18 @@ func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQu
 			return p, err
 		}
 		var parts []OpenCodePart
-		if hasParts && kind == "assistant" && size <= scanBudget {
-			if parts, err = openCodeParts(ctx, db, id); err != nil {
+		// A row's parts count against the read budget with its own data, and
+		// are read only when the row fits it (AT-371 OC-2).
+		if hasParts && kind == "assistant" && size <= scanBudget && openCodeContentEmpty([]byte(data)) {
+			var extra int64
+			if extra, err = openCodePartBytes(ctx, db, id); err != nil {
 				return p, err
+			}
+			size += extra
+			if size <= scanBudget {
+				if parts, err = openCodeParts(ctx, db, id); err != nil {
+					return p, err
+				}
 			}
 		}
 		items := ParseOpenCodeParts(id, kind, []byte(data), parts)
@@ -183,10 +193,24 @@ func openCodeHasParts(ctx context.Context, db *sql.DB) (bool, error) {
 	return n > 0, err
 }
 
-// openCodeParts reads one message's parts in ordinal order. A part over the
-// row bound comes back with empty data and is skipped (OC-2).
+// openCodeContentEmpty reports whether an assistant row has no inline
+// content, so that it takes its content from its parts (OC-1).
+func openCodeContentEmpty(raw []byte) bool {
+	var data struct{ Content []json.RawMessage }
+	return json.Unmarshal(raw, &data) == nil && len(data.Content) == 0
+}
+
+// openCodePartBytes is the size of one message's parts, read before them.
+func openCodePartBytes(ctx context.Context, db *sql.DB, messageID string) (int64, error) {
+	var n int64
+	err := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(length(CAST(data AS BLOB))),0) FROM session_part WHERE message_id=?`, messageID).Scan(&n)
+	return n, err
+}
+
+// openCodeParts reads one message's parts in ordinal order; the caller has
+// checked that they fit the read budget.
 func openCodeParts(ctx context.Context, db *sql.DB, messageID string) ([]OpenCodePart, error) {
-	rows, err := db.QueryContext(ctx, `SELECT ordinal,CASE WHEN length(CAST(data AS BLOB))<=8388608 THEN data ELSE '' END FROM session_part WHERE message_id=? ORDER BY ordinal`, messageID)
+	rows, err := db.QueryContext(ctx, `SELECT ordinal,data FROM session_part WHERE message_id=? ORDER BY ordinal`, messageID)
 	if err != nil {
 		return nil, err
 	}
