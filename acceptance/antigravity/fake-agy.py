@@ -16,6 +16,7 @@ lock = threading.Lock()
 permissions = {}
 children = []
 active = {}
+connection_ready = {}
 
 
 def record(event, **fields):
@@ -105,6 +106,7 @@ def prompt(req, connections):
         update(sid, dict(sessionUpdate='agent_message_chunk', content=dict(type='text', text='AT345 working')))
         marker = re.search(r'AT345_REPLY channel=(chn_[a-z0-9]+) recipient=(mem_[a-z0-9]+) marker=([A-Za-z0-9_-]+)', text)
         if marker:
+            assert connection_ready[sid].wait(15), 'MCP setup did not complete'
             mcp = connections[sid]
             mcp.tool(sid, 'status', {})
             channel, recipient, token = marker.groups()
@@ -159,7 +161,17 @@ def acp():
             # Actual command, arguments and managed launch environment supplied by the host.
             for server in p['mcpServers']:
                 assert server['name'] == 'teamup' and 'type' not in server
-                connections[sid] = MCP(server)
+                connection_ready[sid] = threading.Event()
+                def connect(sid=sid, server=server):
+                    try:
+                        connections[sid] = MCP(server)
+                    except Exception as exc:
+                        record('fixture_error', error=str(exc))
+                    finally:
+                        connection_ready[sid].set()
+                # The host admits the managed link after Start returns. Native
+                # MCP startup must not hold up the ACP load answer.
+                threading.Thread(target=connect, daemon=True).start()
             value = catalog(sid)
         elif method == 'session/set_model':
             sessions(lambda values: values[p['sessionId']].update(model=p['modelId']))
