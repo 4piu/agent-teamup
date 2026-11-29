@@ -104,7 +104,12 @@ const message = (id: string) => async (page: Page) => {
   await settleSeen(page);
   await settleScroll(page);
 };
-const workerMenu = async (page: Page, name = worker) => { await members(page); await personRow(page, name).hover(); await page.getByRole("button", {name: `Actions for ${name}`}).click(); };
+const workerMenu = async (page: Page, name = worker) => {
+  await members(page);
+  const trigger = page.getByRole("button", {name: `Actions for ${name}`, exact: true});
+  await page.locator("#roster-panel .person").filter({has: trigger}).hover();
+  await trigger.click();
+};
 const workerDialog = (item: string, name = worker) => async (page: Page) => { if (item === "Change model") { await members(page); await cardEdit(page, name, item); } else { await workerMenu(page, name); await page.getByRole("menuitem", {name: item}).click(); } await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(300); };
 const channelDestructiveDialog = (action: "Archive channel" | "Delete channel") => async (page: Page) => {
   await openCatalogChannel(page, "release-readiness-and-rollout-coordination-for-the-fourth-quarter-2026", "msg_real_long_channel");

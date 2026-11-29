@@ -45,9 +45,6 @@ async function open(page: Page, index = 1) {
 /** The search field, category row and footer are pinned inside the popup, the popup lies inside the viewport, and the body is the one scroller between them. */
 async function expectGeometry(page: Page, label: string) {
   const view = page.viewportSize()!, dialog = picker(page);
-  const box = (await dialog.boundingBox())!;
-  expect(box.x, `${label}: left`).toBeGreaterThanOrEqual(-0.5); expect(box.y, `${label}: top`).toBeGreaterThanOrEqual(-0.5);
-  expect(box.x + box.width, `${label}: right`).toBeLessThanOrEqual(view.width + 0.5); expect(box.y + box.height, `${label}: bottom`).toBeLessThanOrEqual(view.height + 0.5);
   // SP-1 / R-5: an empty preview occupies no space; the populated footer
   // keeps the same viewport and ordering oracle as the other pinned regions.
   const footer = dialog.locator('[data-region="footer"]');
@@ -57,8 +54,15 @@ async function expectGeometry(page: Page, label: string) {
   await dialog.locator('[data-emoji]').first().focus();
   await expect(footer).not.toBeEmpty();
   await expect(footer).toBeVisible();
-  const parts: Record<string, NonNullable<Awaited<ReturnType<Locator["boundingBox"]>>>> = {};
-  for (const region of ["search", "categories", "body", "footer"]) parts[region] = (await dialog.locator(`[data-region="${region}"]`).boundingBox())!;
+  // The preview changes layout, and the popup may still be scaling. Read the
+  // final root and its regions in one task, so every edge belongs to one frame.
+  await dialog.evaluate(async el => {await Promise.all(el.getAnimations().map(animation => animation.finished.catch(() => {})));});
+  const {box, parts} = await dialog.evaluate(el => ({
+    box: el.getBoundingClientRect().toJSON(),
+    parts: Object.fromEntries(["search", "categories", "body", "footer"].map(region => [region, el.querySelector(`[data-region="${region}"]`)!.getBoundingClientRect().toJSON()])) as Record<string, {x: number; y: number; width: number; height: number}>,
+  }));
+  expect(box.x, `${label}: left`).toBeGreaterThanOrEqual(-0.5); expect(box.y, `${label}: top`).toBeGreaterThanOrEqual(-0.5);
+  expect(box.x + box.width, `${label}: right`).toBeLessThanOrEqual(view.width + 0.5); expect(box.y + box.height, `${label}: bottom`).toBeLessThanOrEqual(view.height + 0.5);
   for (const [name, part] of Object.entries(parts)) {
     expect(part.y, `${label}: ${name} top`).toBeGreaterThanOrEqual(box.y - 0.5); expect(part.y + part.height, `${label}: ${name} bottom`).toBeLessThanOrEqual(box.y + box.height + 0.5);
     expect(part.y, `${label}: ${name} in viewport`).toBeGreaterThanOrEqual(0); expect(part.y + part.height, `${label}: ${name} in viewport`).toBeLessThanOrEqual(view.height + 0.5);

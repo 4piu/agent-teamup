@@ -1,4 +1,5 @@
 import {openPhoneSearch} from "./phone-controls";
+import {memberCard} from "./member-card-helpers";
 import {seedDemoRead} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -127,7 +128,7 @@ test("Markdown and code keep formatting while chips rename on every body project
   await expect(row.locator(".message-content strong")).toContainText("Hi");
   await expect(row.locator("code").getByRole("button", {name: "Member Owner"})).toBeVisible();
   await row.getByRole("button", {name: "Member Owner"}).first().click();
-  await expect(page.locator(".member-card, .member-sheet")).toContainText("Owner");
+  await expect(memberCard(page)).toContainText("Owner");
   await page.keyboard.press("Escape");
   await expect(page.locator('[data-message-id="msg_reply"] .reply-quote').getByRole("button", {name: "Member Owner"}).first()).toBeVisible();
 
@@ -168,7 +169,7 @@ test("dismissed chips use one serialized read, AT-46 card, fallback and Retry", 
   await chip.click();
   await expect(page.getByRole("status").filter({hasText: "Couldn’t load member."})).toBeVisible();
   await page.locator(".mention-card").filter({hasText: "Couldn’t load member."}).getByRole("button", {name: "Retry", exact: true}).click();
-  const card = page.locator(".member-card, .member-sheet");
+  const card = memberCard(page);
   await expect(card).toContainText("Former Teammate");
   expect(await (await request.get(`${mock}/test/former-member`)).json()).toMatchObject({reads: 2});
   await page.keyboard.press("Escape"); await chip.click();

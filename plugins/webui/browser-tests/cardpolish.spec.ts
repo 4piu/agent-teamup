@@ -95,7 +95,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
     writeFileSync(w.history, records.map(record => JSON.stringify(record)).join("\n") + "\n");
     await room.load(page);
     const trigger = personRow(page, w.name).getByRole("button", {name: `Actions for ${w.name}`, exact: true});
-    if (modality === "pointer") {await trigger.click(); await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();}
+    if (modality === "pointer") {await personRow(page, w.name).hover(); await trigger.click(); await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();}
     else {
       await trigger.focus(); await page.keyboard.press("Shift+F10");
       await expect(page.getByRole("menuitem", {name: "Open conversation", exact: true})).toBeFocused(); await page.keyboard.press("Enter");
@@ -249,11 +249,12 @@ test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows",
 async function watchOpening(page: Page, selector: string) {
   await page.evaluate(selector => {
     (window as any).__cpFirst = null;
-    const sample = () => {const root = [...document.querySelectorAll(selector)].find(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden"); if (!root) return;
-      requestAnimationFrame(() => {if ((window as any).__cpFirst) return; const all = [root];
+    const live = (el: Element) => !el.closest("[data-ui-exit]") && !el.hasAttribute("data-closed") && !el.hasAttribute("data-ending-style") && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
+    const sample = () => {const root = [...document.querySelectorAll(selector)].find(live); if (!root) return;
+      requestAnimationFrame(() => {if ((window as any).__cpFirst || !live(root)) return; const all = [root];
         const durations = all.flatMap(el => {const s = getComputedStyle(el); return [...s.animationDuration.split(","), ...s.transitionDuration.split(",")].map(v => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000));});
         const s = getComputedStyle(root); (window as any).__cpFirst = {text: root.textContent, duration: Math.max(...durations), fast: s.getPropertyValue("--duration-fast"), normal: s.getPropertyValue("--duration-normal")}; observer.disconnect();});
-    }; const observer = new MutationObserver(sample); observer.observe(document.body, {childList: true, subtree: true}); sample();
+    }; const observer = new MutationObserver(sample); observer.observe(document.body, {childList: true, attributes: true, attributeFilter: ["data-open", "data-closed", "data-starting-style", "data-ending-style"], subtree: true}); sample();
   }, selector);
 }
 const ms = (v: string) => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000);

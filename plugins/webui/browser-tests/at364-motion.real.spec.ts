@@ -19,7 +19,7 @@ test.beforeEach(async({page},info)=>{
   await room.setup(plugin);worker=await room.create("AT364 motion worker");room.seed(worker,1,60);
   await room.load(page);
 });
-test.afterEach(async()=>{await room?.cleanup();});
+test.afterEach(async()=>{const owned=room;room=undefined!;await owned?.cleanup();});
 async function closePhonePane(page:Page) {
   if(page.viewportSize()!.width<=640 && await page.getByRole("button",{name:"Close side panel",exact:true}).isVisible()){
     await page.getByRole("button",{name:"Close side panel",exact:true}).dispatchEvent("click");
