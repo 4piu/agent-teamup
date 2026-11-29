@@ -23,8 +23,9 @@
 
 /* Line 2: the presence, then the row's text (its end ellipsized), then its time, which is never cut. */
 .person-line { display: flex; min-width: 0; height: 1.25rem; align-items: center; line-height: normal; font-size: var(--text-sm); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; }
-.person-line .member-presence { flex: none; overflow-wrap: normal; white-space: nowrap; }
-.person-fact-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The row's text shrinks first (its flex-shrink dwarfs the presence's); only when it is gone does the presence shorten, with an ellipsis. */
+.person-line .member-presence { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; white-space: nowrap; }
+.person-fact-text { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-fact-dot, .person-fact-time { flex: none; white-space: pre; }
 .person-line[data-warn] { color: var(--notice-warning-ink); }
 .person-line[data-stale] .person-fact-time { font-style: italic; }
