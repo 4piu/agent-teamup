@@ -351,6 +351,7 @@ func TestSwitchModelTreatsServerFailureAsUncertain(t *testing.T) {
 	}
 }
 
+// AT-346 MC-1: the first non-empty read is not final, so one more read settles it.
 func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
 	workspace := filepath.Clean(t.TempDir())
 	reads, loadAfter := 0, 2
@@ -375,7 +376,7 @@ func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	models, err := controller.ListModels(ctx)
-	if err != nil || len(models) != 1 || models[0].Model != "opencode/big-pickle" || reads != 3 {
+	if err != nil || len(models) != 1 || models[0].Model != "opencode/big-pickle" || reads != 4 {
 		t.Fatalf("models=%#v reads=%d err=%v", models, reads, err)
 	}
 	// A catalog that stays empty answers empty at the deadline.
@@ -385,7 +386,7 @@ func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
 	if models, err := controller.ListModels(short); err != nil || len(models) != 0 || reads < 2 {
 		t.Fatalf("empty models=%#v reads=%d err=%v", models, reads, err)
 	}
-	// Without a deadline it is read once, as before.
+	// Without a deadline an empty catalog is read once, as before.
 	reads = 0
 	if models, err := controller.ListModels(context.Background()); err != nil || len(models) != 0 || reads != 1 {
 		t.Fatalf("unbounded models=%#v reads=%d err=%v", models, reads, err)

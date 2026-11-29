@@ -8,6 +8,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/opencode"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,7 +103,7 @@ func (a *Adapter) launch(ctx context.Context, folder, config string) (Native, er
 	if config != "" {
 		env = append(env, "OPENCODE_CONFIG_CONTENT="+config)
 	}
-	o := opencode.LaunchOptions{Executable: binary, Directory: folder, Environment: env}
+	o := opencode.LaunchOptions{Executable: binary, Directory: folder, Environment: env, Trace: func(s string) { log.Print("opencode: " + s) }}
 	if a.Launch != nil {
 		return a.Launch(ctx, o)
 	}

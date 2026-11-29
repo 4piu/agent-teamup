@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,8 @@ type LaunchOptions struct {
 	Directory   string
 	Environment []string
 	CloseGrace  time.Duration
+	// Trace, when set, receives a one-line note for the host log.
+	Trace func(string)
 }
 
 type Location struct {
@@ -118,6 +121,7 @@ type Controller struct {
 	wait       chan error
 	closeGrace time.Duration
 	stderr     *boundedBuffer
+	trace      func(string)
 	closeOnce  sync.Once
 	closeErr   error
 }
@@ -184,7 +188,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	controller := &Controller{
 		cmd: cmd, stdin: stdin, workspace: options.Directory, password: password,
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		done:   make(chan struct{}), wait: make(chan error, 1), closeGrace: closeGrace, stderr: &boundedBuffer{limit: maximumStderr},
+		done:   make(chan struct{}), wait: make(chan error, 1), closeGrace: closeGrace, stderr: &boundedBuffer{limit: maximumStderr}, trace: options.Trace,
 	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
@@ -298,9 +302,34 @@ func (controller *Controller) MoveSession(ctx context.Context, sessionID, direct
 // catalog is still empty.
 const catalogPollInterval = 250 * time.Millisecond
 
+// catalogSettleBound bounds the wait for a settled catalog when the caller has
+// no deadline (AT-346 MC-2). The catalog settles in under a second in practice.
+const catalogSettleBound = 5 * time.Second
+
+// enabledCatalogKey identifies the set of enabled model references in a
+// catalog read; it is empty when no model is enabled.
+func enabledCatalogKey(data []json.RawMessage) string {
+	var refs []string
+	for _, raw := range data {
+		var model struct {
+			ID         string `json:"id"`
+			ProviderID string `json:"providerID"`
+			Enabled    bool   `json:"enabled"`
+		}
+		if json.Unmarshal(raw, &model) == nil && model.Enabled {
+			refs = append(refs, model.ProviderID+"/"+model.ID)
+		}
+	}
+	sort.Strings(refs)
+	return strings.Join(refs, "\n")
+}
+
 // ListModels returns enabled models from the exact workspace catalog. The
 // server response is allowed to contain additive model metadata, but the
 // identity, display name, and native variants exposed to Teamup are bounded.
+//
+// AT-346 MC-1/MC-2: the answer is the set two reads in a row agree on; the
+// caller's deadline (or catalogSettleBound without one) ends the wait.
 //
 // Decision: an empty catalog is read again until the caller's deadline.
 // Serves: Add agent's model list and launches right after server start
@@ -314,8 +343,16 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 		Location Location          `json:"location"`
 		Data     []json.RawMessage `json:"data"`
 	}
-	var response catalogResponse
+	// AT-346 MC-1: OpenCode fills its catalog in stages (the first non-empty
+	// answer, about 0.45 s after start, lacks every opencode-go model), so the
+	// answer is the set two reads in a row agree on. MC-2: the caller's
+	// deadline bounds the wait; without one, catalogSettleBound does.
 	deadline, bounded := ctx.Deadline()
+	if !bounded {
+		deadline = time.Now().Add(catalogSettleBound)
+	}
+	var response, last catalogResponse
+	previous, settled := "", false
 	for {
 		// Each read decodes into a fresh value, so a reply cannot inherit an
 		// earlier reply's location (Codex review of fc895d01).
@@ -326,9 +363,23 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 		if response.Location.Directory != controller.workspace {
 			return nil, errors.New("OpenCode returned a mismatched model catalog location")
 		}
-		// An empty catalog read within one poll interval of the deadline is
-		// the observed answer; another read would not fit.
-		if len(response.Data) > 0 || !bounded || time.Until(deadline) <= catalogPollInterval {
+		key := enabledCatalogKey(response.Data)
+		if key != "" {
+			last = response
+			if key == previous {
+				settled = true
+				break
+			}
+		}
+		previous = key
+		// Without a deadline an empty catalog is read once, as before; the
+		// settle bound applies once a model has appeared.
+		if !bounded && last.Data == nil {
+			break
+		}
+		// A read within one poll interval of the deadline is the observed
+		// answer; another read would not fit.
+		if time.Until(deadline) <= catalogPollInterval {
 			break
 		}
 		timer := time.NewTimer(catalogPollInterval)
@@ -338,6 +389,12 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 			// Cancellation is not an observed empty catalog.
 			return nil, ctx.Err()
 		case <-timer.C:
+		}
+	}
+	if !settled && len(last.Data) > 0 {
+		response = last
+		if controller.trace != nil {
+			controller.trace("OpenCode's model catalog had not settled at the deadline; answering its last read.")
 		}
 	}
 	result := make([]ModelOption, 0, min(len(response.Data), maximumModels))
