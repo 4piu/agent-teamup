@@ -134,7 +134,7 @@ for(const width of [1440,390]) {
   // Interrupt a second close by reopening the same menu, before its endpoint.
   await actions(page);await page.keyboard.press("Escape");
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
-  const before=await page.locator('[role="menu"]').evaluate(el=>Number(getComputedStyle(el).opacity));
+  const before=await page.locator('[role="menu"]:visible').evaluate(el=>Number(getComputedStyle(el).opacity));
   await trigger.click();await expect(page.getByRole("menu")).toBeVisible();
   const after=await page.getByRole("menu").evaluate(el=>Number(getComputedStyle(el).opacity));
   expect(before,"interruption occurs during close").toBeGreaterThan(0);expect(before).toBeLessThan(1);
