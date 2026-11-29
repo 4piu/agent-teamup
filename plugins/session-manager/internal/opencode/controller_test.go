@@ -381,14 +381,15 @@ func TestListModelsWaitsForTheCatalogToLoad(t *testing.T) {
 	}
 	// A catalog that stays empty answers empty at the deadline.
 	reads, loadAfter = 0, 0
-	short, stop := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	short, stop := context.WithTimeout(context.Background(), 2600*time.Millisecond)
 	defer stop()
 	if models, err := controller.ListModels(short); err != nil || len(models) != 0 || reads < 2 {
 		t.Fatalf("empty models=%#v reads=%d err=%v", models, reads, err)
 	}
-	// Without a deadline an empty catalog is read once, as before.
+	// Without a deadline an empty catalog polls to the settle bound, then answers empty (MC-2).
+	defer shortenCatalogBounds(300*time.Millisecond, 2*time.Second)()
 	reads = 0
-	if models, err := controller.ListModels(context.Background()); err != nil || len(models) != 0 || reads != 1 {
+	if models, err := controller.ListModels(context.Background()); err != nil || len(models) != 0 || reads < 2 {
 		t.Fatalf("unbounded models=%#v reads=%d err=%v", models, reads, err)
 	}
 }

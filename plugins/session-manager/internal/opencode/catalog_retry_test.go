@@ -29,7 +29,7 @@ func TestCatalogRetryDoesNotInheritLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	models, err := controller.ListModels(ctx)
 	if err == nil {
@@ -53,7 +53,7 @@ func TestCatalogCancellationIsNotAnEmptyCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	controller := &Controller{workspace: workspace, baseURL: parsed, password: "secret", client: server.Client()}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	result := make(chan error, 1)
 	go func() { _, err := controller.ListModels(ctx); result <- err }()

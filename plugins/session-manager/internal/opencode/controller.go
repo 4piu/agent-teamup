@@ -302,9 +302,16 @@ func (controller *Controller) MoveSession(ctx context.Context, sessionID, direct
 // catalog is still empty.
 const catalogPollInterval = 250 * time.Millisecond
 
-// catalogSettleBound bounds the wait for a settled catalog when the caller has
-// no deadline (AT-346 MC-2). The catalog settles in under a second in practice.
-const catalogSettleBound = 5 * time.Second
+// catalogSettleBound and catalogDeadlineMargin bound the wait for a settled
+// catalog (AT-346 MC-2): it ends 5 s after the call starts, or 2 s before the
+// caller's deadline if that is earlier. The catalog settles in under a second
+// in practice.
+//
+// They are variables only so tests can shorten them.
+var (
+	catalogSettleBound    = 5 * time.Second
+	catalogDeadlineMargin = 2 * time.Second
+)
 
 // enabledCatalogKey identifies the set of enabled model references in a
 // catalog read; it is empty when no model is enabled.
@@ -345,11 +352,13 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 	}
 	// AT-346 MC-1: OpenCode fills its catalog in stages (the first non-empty
 	// answer, about 0.45 s after start, lacks every opencode-go model), so the
-	// answer is the set two reads in a row agree on. MC-2: the caller's
-	// deadline bounds the wait; without one, catalogSettleBound does.
-	deadline, bounded := ctx.Deadline()
-	if !bounded {
-		deadline = time.Now().Add(catalogSettleBound)
+	// answer is the set two reads in a row agree on. MC-2: one bound, the
+	// earlier of catalogSettleBound after the call starts and
+	// catalogDeadlineMargin before the caller's deadline, so the caller's later
+	// steps keep their time. One read is always made.
+	bound := time.Now().Add(catalogSettleBound)
+	if deadline, bounded := ctx.Deadline(); bounded && deadline.Add(-catalogDeadlineMargin).Before(bound) {
+		bound = deadline.Add(-catalogDeadlineMargin)
 	}
 	var response, last catalogResponse
 	previous, settled := "", false
@@ -358,6 +367,11 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 		// earlier reply's location (Codex review of fc895d01).
 		response = catalogResponse{}
 		if err := controller.requestBounded(ctx, http.MethodGet, "/api/model", controller.locationQuery(), nil, &response, maximumCatalog); err != nil {
+			// A read that ran into the caller's deadline after a model was
+			// seen is the bound; the last non-empty read answers.
+			if len(last.Data) > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				break
+			}
 			return nil, err
 		}
 		if response.Location.Directory != controller.workspace {
@@ -372,29 +386,28 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 			}
 		}
 		previous = key
-		// Without a deadline an empty catalog is read once, as before; the
-		// settle bound applies once a model has appeared.
-		if !bounded && last.Data == nil {
+		wait := min(catalogPollInterval, time.Until(bound))
+		if wait <= 0 {
 			break
 		}
-		// A read within one poll interval of the deadline is the observed
-		// answer; another read would not fit.
-		if time.Until(deadline) <= catalogPollInterval {
-			break
-		}
-		timer := time.NewTimer(catalogPollInterval)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if len(last.Data) > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				break
+			}
 			// Cancellation is not an observed empty catalog.
 			return nil, ctx.Err()
 		case <-timer.C:
+			continue
 		}
+		break
 	}
 	if !settled && len(last.Data) > 0 {
 		response = last
 		if controller.trace != nil {
-			controller.trace("OpenCode's model catalog had not settled at the deadline; answering its last read.")
+			controller.trace("OpenCode's model catalog had not settled at its bound; answering its last read.")
 		}
 	}
 	result := make([]ModelOption, 0, min(len(response.Data), maximumModels))
