@@ -91,6 +91,11 @@ describe("opening and closing the card", () => {
     timers.advance(1); expect(m.open).toBe(false);
     timers.advance(5000); expect(m.open).toBe(false);
   });
+  it("U-1 AT-351 a click's focus after keyboard focus inside the card no longer holds it", () => {
+    const {timers, m} = machine();
+    m.activate("mouse"); m.cardEnter(); m.cardFocusIn(true); m.cardFocusIn(false); m.cardLeave();
+    timers.advance(graceMs + 1); expect(m.open).toBe(false);
+  });
   it("opens after hovering about 300 ms, and not before", () => {
     const {timers, m} = machine();
     m.hoverEnter("mouse"); timers.advance(hoverDelayMs - 1); expect(m.open).toBe(false);
