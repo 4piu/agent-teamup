@@ -5,6 +5,16 @@ import {cn} from "cn";
 import {popoverPopupClass} from "@/components/ui/popover";
 import type {ReactElement, ReactNode, RefObject, PointerEventHandler, ComponentProps} from "react";
 
+// A native dropdown can consume the release that follows its opening press.
+// Base UI would then mistake the next outside release for a drag from inside
+// the popover and skip its click. Skip that tracker for native dropdowns only.
+const skipNativeSelectPress: NonNullable<ComponentProps<typeof BasePopover.Popup>["onMouseDownCapture"]> = (event) => {
+  const target = event.target;
+  if (target instanceof HTMLSelectElement && !target.multiple && target.size <= 1) {
+    event.preventBaseUIHandler();
+  }
+};
+
 /**
  * Content anchored to a trigger or to any element: it flips and shifts to stay on screen, Escape and an outside click
  * close it, and focus returns to the trigger (or to `finalFocus`). Give `open` and `onOpenChange` to control it (a choice
@@ -21,7 +31,8 @@ export function Popover({trigger, anchor, children, label, open, onOpenChange, s
     {trigger && <BasePopover.Trigger ref={setTriggerElement} render={trigger} />}
     {/* The popover stays 8 CSS pixels inside the viewport, or inside a supplied boundary (the page's popover inset). */}
     <BasePopover.Portal keepMounted><BasePopover.Positioner positionMethod="fixed" className="ui-positioner z-toast" anchor={movingAnchor} side={side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={fallbackAxisSide ? {fallbackAxisSide} : undefined} collisionPadding={8}>
-      <BasePopover.Popup className={cn("ui-popup ui-popover max-w-popover p-3", popoverPopupClass, className)} aria-label={label} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} initialFocus={initialFocus} finalFocus={finalFocus}>{children}</BasePopover.Popup>
+      <BasePopover.Popup className={cn("ui-popup ui-popover max-w-popover p-3", popoverPopupClass, className)} aria-label={label}
+        onPointerDownCapture={skipNativeSelectPress} onMouseDownCapture={skipNativeSelectPress} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} initialFocus={initialFocus} finalFocus={finalFocus}>{children}</BasePopover.Popup>
     </BasePopover.Positioner></BasePopover.Portal>
   </BasePopover.Root>;
 }
