@@ -37,28 +37,26 @@
   header.topbar .search-form input[type="search"]::-webkit-search-cancel-button { display: none; }
   header.topbar .banner-search .search-dropdown { position: fixed; top: 48px; left: 0; right: 0; width: auto; max-width: none; height: calc(var(--room-viewport-height, 100dvh) - 48px); max-height: none; transform: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
 
-  /* Channel banner: 40 px. */
+  /* Channel banner: every phone banner is 44 px. A control in it (Edit, For you's Mark all as read, Questions' switch) is drawn 32 px, centred; its tap area is the banner's full height, inside the banner (an invisible extension, PL-5). */
   .app-shell:has(.banner-search[data-phone-search="open"]) .composer { visibility: hidden; }
-  .conversation-heading { height: 40px; min-height: 40px; padding: 0 var(--space-1) 0 var(--space-3_5); gap: var(--space-1); flex-wrap: nowrap; }
+  .conversation-heading { height: 44px; min-height: 44px; padding: 0 var(--space-2) 0 var(--space-3_5); gap: var(--space-1); flex-wrap: nowrap; }
   .conversation-heading h2 { font-size: var(--text-base); font-weight: 600; line-height: 1.2; }
-  /* Every banner is 40 px. A control in it (For you's Mark all as read, Questions' switch) is drawn 32 px, centred, and reaches 44 px to tap with an invisible extension. */
   .conversation-heading-controls { align-items: center; }
-  .conversation-heading-controls button { position: relative; height: 32px !important; min-height: 32px !important; }
-  .conversation-heading-controls button::after { content: ""; position: absolute; inset: calc(var(--space-1_5) * -1) 0; }
+  .conversation-heading-controls button, .conversation-heading > .icon-button, .conversation-heading > button { position: relative; height: 32px !important; min-height: 32px !important; }
+  .conversation-heading-controls button::after, .conversation-heading > .icon-button::after, .conversation-heading > button::after { content: ""; position: absolute; inset: calc(var(--space-1_5) * -1) 0; }
+  /* A bordered control's extension is measured from its padding box, so it reaches one border width further to make 44 px. */
+  .conversation-heading-controls > button::after { inset: calc(var(--space-1_5) * -1 - 1px) -1px; }
+  .conversation-heading > .icon-button, .conversation-heading > button { width: 32px !important; min-width: 32px; padding: 0; border-width: 0 !important; }
+  .conversation-heading > .icon-button::after, .conversation-heading > button::after { inset: calc(var(--space-1_5) * -1) calc(var(--space-1_5) * -1); }
   /* The Questions banner has no room for its title beside the switch, so on the phone the title stays for assistive technology only (app.tsx). */
   .conversation-heading-controls:has(.segmented) { flex-basis: auto; }
-  /* The switch: one outer border around both halves; the selected half filled, the other plain. */
-  .conversation-heading-controls .segmented { height: 32px; overflow: visible; box-sizing: border-box; }
+  /* The switch: one outer border around both halves; the selected half filled, the other plain. The halves are one pixel apart, a divider between them: a browser's hit test reaches about a pixel past a box edge, so flush halves would capture each other's edge. Each half's tap area is its own drawn width. */
+  .conversation-heading-controls .segmented { height: 32px; gap: 1px; overflow: visible; box-sizing: border-box; }
+  .conversation-heading-controls .segmented button { margin: 0 !important; height: 30px !important; min-height: 30px !important; border-width: 0 !important; background-color: transparent !important; box-shadow: none !important; border-radius: 0 !important; }
   .conversation-heading-controls .segmented button::after { inset: calc(var(--space-1_5) * -1 - 1px) 0; }
-  .conversation-heading-controls .segmented button { height: 30px !important; min-height: 30px !important; border-width: 0 !important; background-color: transparent !important; box-shadow: none !important; border-radius: 0 !important; }
+  .conversation-heading-controls .segmented button:last-child::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: -1px; width: 1px; background: var(--border); pointer-events: none; }
   .conversation-heading-controls .segmented button:first-child { border-start-start-radius: var(--radius-sm) !important; border-end-start-radius: var(--radius-sm) !important; }
   .conversation-heading-controls .segmented button:last-child { border-start-end-radius: var(--radius-sm) !important; border-end-end-radius: var(--radius-sm) !important; }
-  .conversation-heading > .icon-button, .conversation-heading > button { position: relative; width: 40px !important; height: 40px !important; min-width: 40px; min-height: 40px; padding: 0; border-width: 0 !important; }
-  /* PL-5: drawn 40 px, 44 px to tap: an invisible 2 px extension all round (it reaches only the bar's own padding and the list below). */
-  .conversation-heading > .icon-button::after, .conversation-heading > button::after { content: ""; position: absolute; inset: -2px; }
-  /* The extension rises 2 px over the bar's lower edge, which the pane would otherwise clip, and sinks 2 px over the list. */
-  main.conversation { overflow-clip-margin: 2px; }
-  .conversation-heading > .icon-button, .conversation-heading > button { z-index: calc(var(--z-base) + 1); }
 
   /* Composer: two rows. */
   .composer { padding: var(--space-2) var(--space-2_5); gap: var(--space-1_5); }
