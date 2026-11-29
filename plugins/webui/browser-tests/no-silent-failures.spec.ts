@@ -13,7 +13,7 @@ AT-144 cases, in the owner's words:
 T-1 A failed read mark is visible and its one explicit retry saves the same mark.
 T-2 Each stale read (inbox count, reaction, sidebar order and question) shows one shared warning; Retry clears it.
 T-3 A refused agent check replaces the waiting state, and Check again makes one request.
-T-4 A failed exact-request retry reports the failure beside that retry.
+T-4 A failed exact-request retry keeps the one uncertain-send notice beside that retry.
 T-5 Browser-denied notifications are visibly off and unavailable in Settings.
 T-6 A turn whose room actions cannot be read shows an inline Retry which restores the list.
 T-7 Every visible room-action failure uses the reviewed plain sentence and exposes no raw code or browser text.
@@ -151,7 +151,7 @@ test("P6 R-34/R-35: a refused host read shows one stale notice and Retry retries
   await connected(page);const notice=staleNotice(page);await expect(notice).toHaveCount(1);await expect(notice).not.toContainText(raw);const before=reads;refuse=false;await notice.getByRole("button",{name:"Retry",exact:true}).click();await expect.poll(()=>reads).toBe(before+1);await expect(notice).toHaveCount(0);
 });
 
-test("T-4 a failed exact-request Retry reports its plain error beside the retry", async ({page, request}) => {
+test("T-4 a failed exact-request Retry keeps only the uncertain notice beside the retry", async ({page, request}) => {
   await connected(page);
   await request.post(`${origin()}/test/lose-next-message-response`);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("This exact request must stay visible");
@@ -166,9 +166,12 @@ test("T-4 a failed exact-request Retry reports its plain error beside the retry"
   });
   await retry.click();
   await expect.poll(() => retries).toBe(1);
-  const error = page.locator(".composer").getByRole("alert");
-  await expect(error).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
-  await expect(error).not.toContainText(raw);
+  const composer = page.locator(".composer");
+  const notice = composer.locator(".notice.warning");
+  await expect(notice).toHaveText("The message may have been sent. Retry sends the same message; it won't arrive twice.Retry");
+  await expect(notice).not.toContainText(raw);
+  await expect(composer.getByRole("alert")).toHaveCount(0);
+  await expect(composer.locator('.notice.warning, [role="alert"].validation-error')).toHaveCount(1);
   await expect(retry).toBeVisible();
 });
 
