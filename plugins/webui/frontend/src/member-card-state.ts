@@ -70,11 +70,11 @@ export function limitHue(usedPercent: number): number {
   return Math.round(120 * (1 - Math.min(100, Math.max(0, usedPercent)) / 100));
 }
 
-/** The short activity word: working rather than the protocol's busy. */
+/** The short activity word: Busy, the same word as the row's badge. */
 export function activityText(activity: MemberActivity | null | undefined): string {
   switch (activity?.status) {
     case "idle": return "Idle";
-    case "busy": return "Working";
+    case "busy": return "Busy";
     case "waiting": return "Waiting";
     case "unavailable": return "Unavailable";
     default: return "Unknown";
