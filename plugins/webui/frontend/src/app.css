@@ -23,3 +23,7 @@
   max-width: 100%;
 }
 .attachment-list-row .ui-truncated-text { gap: 0; }
+.banner-search .search-result :is(.ui-list-body, .ui-list-footer) { margin: 0; }
+.ui-truncated-text[data-fitted] { position: relative; }
+.ui-truncated-text[data-fitted] > :is(.ui-truncated-head, .ui-truncated-tail) { opacity: 0; }
+.ui-truncated-fitted { position: absolute; inset: 0; white-space: nowrap; overflow: hidden; }
