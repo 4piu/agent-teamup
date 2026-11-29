@@ -77,6 +77,33 @@ const textLines = (locator: Locator) => locator.evaluate(element => {
   return new Set([...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => Math.round(rect.y * 2) / 2)).size;
 });
 
+const touchActionGeometry = (button: Locator) => button.evaluate(element => {
+  const node = element as HTMLElement;
+  const box = node.getBoundingClientRect();
+  const pseudo = getComputedStyle(node, "::after");
+  const pseudoWidth = pseudo.content === "none" ? 0 : parseFloat(pseudo.width) || 0;
+  const pseudoHeight = pseudo.content === "none" ? 0 : parseFloat(pseudo.height) || 0;
+  const width = Math.max(box.width, pseudoWidth), height = Math.max(box.height, pseudoHeight);
+  const center = {x: box.left + box.width / 2, y: box.top + box.height / 2};
+  const dx = width / 2 - .5, dy = height / 2 - .5;
+  const points = [
+    {x: center.x - dx, y: center.y - dy}, {x: center.x, y: center.y - dy}, {x: center.x + dx, y: center.y - dy},
+    {x: center.x - dx, y: center.y}, {x: center.x + dx, y: center.y},
+    {x: center.x - dx, y: center.y + dy}, {x: center.x, y: center.y + dy}, {x: center.x + dx, y: center.y + dy}
+  ];
+  const target = {left: center.x - width / 2, right: center.x + width / 2, top: center.y - height / 2, bottom: center.y + height / 2};
+  const badge = node.closest(".person-head")?.querySelector<HTMLElement>(".person-badge")?.getBoundingClientRect();
+  const row = node.closest<HTMLElement>(".person")!.getBoundingClientRect();
+  return {
+    coarse: matchMedia("(pointer: coarse)").matches,
+    width,
+    height,
+    perimeterHitsButton: points.every(point => document.elementFromPoint(point.x, point.y)?.closest("button") === node),
+    overlapsBadge: badge ? target.left < badge.right - .5 && target.right > badge.left + .5 && target.top < badge.bottom - .5 && target.bottom > badge.top + .5 : false,
+    insideRow: target.left >= row.left - .5 && target.right <= row.right + .5 && target.top >= row.top - .5 && target.bottom <= row.bottom + .5
+  };
+});
+
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
 });
@@ -111,6 +138,23 @@ test("AT-335 B-1: every member state is one 56px two-line row at every width and
           check(partBox, `${colorScheme} ${width}: ${member.display_name} control visible`).not.toBeNull();
           check(partBox!.x + partBox!.width, `${colorScheme} ${width}: ${member.display_name} control inside row`).toBeLessThanOrEqual(edge);
         }
+        if (width === 390) {
+          const action = item.getByRole("button", {name: `Actions for ${member.display_name}`, exact: true});
+          const target = await touchActionGeometry(action);
+          check(target.coarse, `${colorScheme} ${width}: coarse pointer media is active`).toBe(true);
+          check(target.width, `${colorScheme} ${width}: ${member.display_name} action hit width`).toBeGreaterThanOrEqual(44);
+          check(target.height, `${colorScheme} ${width}: ${member.display_name} action hit height`).toBeGreaterThanOrEqual(44);
+          check(target.perimeterHitsButton, `${colorScheme} ${width}: ${member.display_name} complete 44px target activates the action`).toBe(true);
+          check(target.overlapsBadge, `${colorScheme} ${width}: ${member.display_name} action target does not overlap its badge`).toBe(false);
+          check(target.insideRow, `${colorScheme} ${width}: ${member.display_name} action target stays inside its row`).toBe(true);
+        }
+      }
+      if (width === 390) {
+        const title = await page.locator("#roster-heading").boundingBox();
+        const avatar = await rows(page).first().locator(".member-avatar").boundingBox();
+        check(title, `${colorScheme} ${width}: Members title is visible`).not.toBeNull();
+        check(avatar, `${colorScheme} ${width}: first member avatar is visible`).not.toBeNull();
+        check(Math.abs(avatar!.x - title!.x), `${colorScheme} ${width}: avatar left edge matches the Members title`).toBeLessThanOrEqual(.5);
       }
       check(row(page, names.busy).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: long activity is on line 2`).toContainText(longActivity);
       check(row(page, names.pending).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: pending command is on line 2`).toContainText("Waiting for the host");
