@@ -17,6 +17,7 @@ export async function armMotion(page:Page, selector:string) {
         const css=getComputedStyle(el),r=el.getBoundingClientRect(),m=new DOMMatrixReadOnly(css.transform),o=css.transformOrigin.split(" ").map(parseFloat);
         for(const a of el.getAnimations().filter(a=>(a.effect as KeyframeEffect)?.target===el)) {
           if(!seen.has(a)){seen.add(a);const effect=a.effect as KeyframeEffect;
+            if(Number(effect.getComputedTiming().duration)===0)continue;
             motions.push({at:now,duration:effect.getComputedTiming().duration,keys:effect.getKeyframes()});}
         }
         return {opacity:Number(css.opacity),pointer:css.pointerEvents,inert:!!el.closest("[inert]"),

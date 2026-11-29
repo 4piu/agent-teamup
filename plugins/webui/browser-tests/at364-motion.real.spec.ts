@@ -64,6 +64,24 @@ for(const width of [1440,390]) {
     expect(Math.max(...offsets)-Math.min(...offsets),"no scroll jump in closing copy").toBeLessThanOrEqual(.5);
    }
   }
+  if(width===390) {
+   for(const [name,selector] of [["Channels","#channel-panel"],["Members","#roster-panel"]]) {
+    await closePhonePane(page);
+    await armMotion(page,selector);await page.getByRole("button",{name,exact:true}).click();
+    checkMotion(await takeMotion(page,info,`${name}-pane-open`),180,false);
+    await armMotion(page,selector);await page.getByRole("button",{name:"Close side panel",exact:true}).dispatchEvent("click");
+    checkMotion(await takeMotion(page,info,`${name}-pane-close`),180,true);
+    await armMotion(page,".drawer-scrim");await page.getByRole("button",{name,exact:true}).click();
+    checkMotion(await takeMotion(page,info,`${name}-scrim-open`),180,false);
+    await armMotion(page,".drawer-scrim");await page.getByRole("button",{name:"Close side panel",exact:true}).dispatchEvent("click");
+    checkMotion(await takeMotion(page,info,`${name}-scrim-close`),180,true);
+   }
+  } else {
+   await page.mouse.move(0,0);await page.locator(":focus").evaluateAll(els=>els.forEach(el=>(el as HTMLElement).blur()));
+   await armMotion(page,".tooltip-layer");await page.getByRole("button",{name:"Settings",exact:true}).hover();
+   await expect(page.locator(".tooltip-layer")).toBeVisible();checkMotion(await takeMotion(page,info,"tooltip-open"),120,false);
+   await armMotion(page,".tooltip-layer");await page.mouse.move(0,0);checkMotion(await takeMotion(page,info,"tooltip-close"),120,true);
+  }
   expect(await boundsFindings(page,`AT364 B-1 ${width}`)).toEqual([]);
  });
  test(`AT364 B-2 closing releases input and focus immediately ${width}`,async({page},info)=>{
