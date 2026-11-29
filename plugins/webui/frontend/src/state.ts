@@ -61,7 +61,7 @@ function validWorker(value:LiveMember["worker"]):boolean {
   return value===null || typeof value==="object" && value!==null && typeof value.state==="string" && value.state.length>0 &&
     ["idle","busy",null].includes(value.sub_state) && nullable(value.reason) && nullable(value.model) && nullable(value.effort) &&
     (value.context === null || typeof value.context === "object" && value.context !== null && Number.isInteger(value.context.used_tokens) && value.context.used_tokens >= 0 && (value.context.window_tokens === null || Number.isInteger(value.context.window_tokens) && value.context.window_tokens >= 1)) &&
-    typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service"].includes(value.adapter) &&
+    typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service","antigravity-acp"].includes(value.adapter) &&
     (value.state==="limited" ? date(value.resumes_at) : value.resumes_at===null) &&
     (value.activity === null || typeof value.activity === "object" && value.activity !== null && typeof value.activity.text === "string" && Array.from(value.activity.text).length >= 1 && Array.from(value.activity.text).length <= 120 && date(value.activity.since)) &&
     date(value.reported_at) && Array.isArray(value.limits) && value.limits.every(entry=>typeof entry==="object"&&entry!==null&&typeof entry.slot==="string"&&["five_hour","weekly","other"].includes(entry.kind)&&typeof entry.used_percent==="number"&&(entry.resets_at===null||date(entry.resets_at))&&date(entry.observed_at));

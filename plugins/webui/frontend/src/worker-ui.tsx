@@ -25,7 +25,7 @@ export function AutocompactFields({app, range, value, onChange, placeholder}: {a
     <label>Limit (tokens)<Input className="ui-input" type="text" inputMode="numeric" disabled={!limited} value={limited ? value.text : ""} aria-invalid={Boolean(problem)} onChange={event => onChange({...value, text: event.target.value})}/></label>
     <p className="agent-choice-status" role="alert">{problem}</p></>;
 }
-export const adapterName = (adapter: string) => ({ "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode" }[adapter] ?? adapter);
+export const adapterName = (adapter: string) => ({ "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode", "antigravity-acp": "Antigravity" }[adapter] ?? adapter);
 const workerRefusalCodes = new Set(["forbidden", "no_host", "host_not_connected", "host_offline", "name_taken", "unknown_value", "input_invalid", "adapter_unavailable", "conversation_in_room", "byoc_worker", "not_found", "member_removed"]);
 export function workerFailure(error: unknown): string {
     const refusal = error instanceof HTTPError ? (error.document as {error?: {code?: string; message?: unknown}})?.error : undefined;

@@ -2388,3 +2388,12 @@ it("WORKERVIEW applies activity-only live.member updates without changing the wo
   expect(controller.current().connection).toBe("connected");
   source.emit("live.member",member);expect(controller.current().live?.members.find(item=>item.id==="mem_worker")?.worker?.activity).toBeNull();controller.stop();
 });
+
+it("AT-345 keeps a live member whose worker app is antigravity-acp", async () => {
+  const transport=new FakeTransport();transport.responses=[snapshot(2),page(1)];
+  const controller=new RoomController(transport);await controller.start();const source=transport.sources[0];source.emit("live.snapshot",live());
+  const worker={activity:null,adapter:"antigravity-acp" as const,state:"running" as const,sub_state:"idle" as const,reason:null,host_id:"svc_host",model:"gemini-3.8-flash-low",effort:null,autocompact:null,context:null,resumes_at:null,limits:[],reported_at:"2026-11-29T00:00:00Z"};
+  source.emit("live.member",{...snapshot(2).members[0],id:"mem_agy",kind:"agent",mail_paused:false,control_mode:"managed",worker});
+  expect(controller.current().live?.members.find(item=>item.id==="mem_agy")?.worker?.adapter).toBe("antigravity-acp");
+  expect(controller.current().connection).toBe("connected");controller.stop();
+});

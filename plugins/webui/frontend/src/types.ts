@@ -200,7 +200,7 @@ export interface HostAdapter {
   available: boolean; unavailable_reason?: string;
   capabilities: {compact: boolean; stop_task: boolean; change_model: boolean};
   autocompact?: {min: number; max: number};
-  adapter: "claude-stream-json" | "codex-app-server" | "copilot-acp" | "opencode-service";
+  adapter: "claude-stream-json" | "codex-app-server" | "copilot-acp" | "opencode-service" | "antigravity-acp";
   models: Array<{model: string; efforts: string[]}>;
   default_model: string | null; default_effort: string | null;
   remove_options: Array<"keep" | "archive" | "delete">;
