@@ -19,7 +19,7 @@ export default defineConfig({
     {name: "webkit-touch", use: {...devices["iPhone 13"], browserName: "webkit", viewport: {width: 390, height: 844}}}
   ],
   webServer: {
-    command: `TEAMUP_MOCK_PORT=${port} TEAMUP_MOCK_HOST=${host} node browser-tests/mock-server.mjs`,
+    command: `TEAMUP_MOCK_PORT=${port} TEAMUP_MOCK_HOST=${host} node mock-server.mjs`,
     url: `http://127.0.0.1:${port}/health`,
     reuseExistingServer: false,
     timeout: 10_000

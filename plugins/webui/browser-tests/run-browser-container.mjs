@@ -15,7 +15,7 @@ const settingError = 'TEAMUP_BROWSER_SHARDS must be a whole number from 1 to 16.
 const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '2';
 if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); process.exit(2);}
 const [suite = 'browser', ...extra] = process.argv.slice(2);
-if (!['browser', 'catalog', 'at367'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
+if (!['browser', 'catalog', 'at367', 'at367-touch'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
 if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
 process.umask(0o077);
 mkdirSync(output, {recursive: true});
@@ -28,8 +28,8 @@ function resources() {
   samples.push(value);
   return value;
 }
-const loadLimit = suite === 'at367' ? 8 : 12;
-const enough = value => value.disk >= 5_000_000_000 && value.load < loadLimit && value.memory >= 4_000_000_000;
+const loadLimit = suite.startsWith('at367') ? 8 : 12;
+const enough = (value, limit = loadLimit) => value.disk >= 5_000_000_000 && value.load < limit && value.memory >= 4_000_000_000;
 let stopped = false, child, scratch, container, floorFailure, timer, stoppingHosts;
 const owned = new Map();
 function processRecord(pid) {
@@ -108,7 +108,9 @@ try {
   // FONTFACE FF-2: TEAMUP_FONT_SOURCE is for the planted-checksum case on a scratch copy only.
   fonts = installFonts(join(scratch, 'data/fonts'), process.env.TEAMUP_FONT_SOURCE ?? fontSource);
   timer = setInterval(() => {
-    try {const value = resources(); if (!enough(value)) {floorFailure = value; stop();}}
+    // AT-367's <8 load rule is a start gate. Once admitted, retain the
+    // shared runner's ordinary <12 protection while this owned run is active.
+    try {const value = resources(); if (!enough(value, 12)) {floorFailure = value; stop();}}
     catch (error) {failure = `Resource recording failed: ${error.message}`; stop();}
   }, 5000);
   if (suite !== 'catalog') {

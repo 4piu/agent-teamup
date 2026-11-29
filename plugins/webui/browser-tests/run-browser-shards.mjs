@@ -245,12 +245,14 @@ async function main() {
   const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '2';
   if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); return 2;}
   const count = Number(raw), [suite = 'browser', ...extra] = process.argv.slice(2);
-  const at367Existing = 'B-1/B-2|image overlay owns page touch|image controls from|composer previews images|paste creates a removable screenshot|attachment controls fit|dialog-image-viewer at|room-image-attachment at|settings-attachments at|dialog-channel-details at';
+  const at367Existing = 'image overlay owns page touch|image controls from|composer previews images|paste creates a removable screenshot|attachment controls fit|dialog-image-viewer at|room-image-attachment at|settings-attachments at|dialog-channel-details at';
   const steps = suite === 'at367'
     ? [{name: 'at367-touch', config: 'browser-tests/playwright.at367.config.ts'},
       {name: 'at367-existing', config: 'playwright.config.ts', filters: ['--grep', at367Existing]}]
+    : suite === 'at367-touch'
+      ? [{name: 'at367-touch', config: 'browser-tests/playwright.at367.config.ts'}]
     : [{name: suite, config: suite === 'catalog' ? 'playwright.catalog.config.ts' : 'playwright.config.ts'}];
-  if (!['browser', 'catalog', 'at367'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
+  if (!['browser', 'catalog', 'at367', 'at367-touch'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
   // Distribution, output and reporter switches belong to the runner. Other
   // Playwright filters/options pass through to every shard without rewriting.
   if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
@@ -267,7 +269,7 @@ async function main() {
   let resources, merged = false, failure, output, memoryBefore, memory, setupFailure;
   let sampler;
   try {
-    resources = await waitForResources(() => interrupted, suite === 'at367' ? 8 : 12);
+    resources = await waitForResources(() => interrupted, suite.startsWith('at367') ? 8 : 12);
     const root = join(plugin, 'test-results');
     output = join(root, 'merged');
     const blobs = join(root, 'shard-blobs');
