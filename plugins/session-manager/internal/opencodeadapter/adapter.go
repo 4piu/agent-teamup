@@ -59,11 +59,15 @@ type Adapter struct {
 	// turn takes it (guarded by mu).
 	landings map[string]string
 	// The execution in progress (guarded by mu): whether one is open, the
-	// request whose landing started it, a landing delivered before the
-	// execution opened, and its frames.
+	// request whose landing it answers, the landings it answers that aren't
+	// yet reported taken, whether it has shown the model call accepted, the
+	// landings delivered before it opened or while another turn ran (each
+	// waits for its own turn), and its frames (AT-346 OQ-5).
 	executing       bool
 	executionAsk    string
-	deliveredAhead  string
+	pendingAsks     []string
+	accepted        bool
+	aheadAsks       []string
 	executionFrames turnTrace
 	activity        conversation.ActivityObserver
 }
@@ -463,7 +467,7 @@ func (a *Adapter) Stop(ctx context.Context, _ adapter.Subject) error {
 	a.mu.Lock()
 	a.busy = false
 	a.landings = nil
-	a.executing, a.executionAsk, a.deliveredAhead = false, "", ""
+	a.executing, a.executionAsk, a.accepted, a.pendingAsks, a.aheadAsks = false, "", false, nil, nil
 	a.executionFrames = turnTrace{}
 	a.mu.Unlock()
 	return err
@@ -545,6 +549,37 @@ func (a *Adapter) Classify(err error) adapter.Class {
 	return adapter.Recoverable
 }
 
+// modelAccepted reports whether an event-stream frame shows the model call
+// was accepted: a part carrying the model's output, or a step that ended.
+// session.inbox.delivered and session.step.started don't (AT-346 OQ-5).
+func modelAccepted(raw json.RawMessage) bool {
+	var frame struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &frame) != nil {
+		return false
+	}
+	return strings.HasPrefix(frame.Type, "session.text.") || strings.HasPrefix(frame.Type, "session.reasoning.") ||
+		strings.HasPrefix(frame.Type, "session.tool.") || frame.Type == "session.step.ended"
+}
+
+// takePending reports the landings the execution answers as taken. a.mu is held.
+func (a *Adapter) takePending(publish func(adapter.Event)) {
+	a.accepted = true
+	for _, id := range a.pendingAsks {
+		publish(adapter.Event{Kind: adapter.Taken, RequestID: id})
+	}
+	a.pendingAsks = nil
+}
+
+// dropPending ends the landings the failed execution never took. a.mu is held.
+func (a *Adapter) dropPending(publish func(adapter.Event)) {
+	for _, id := range a.pendingAsks {
+		publish(adapter.Event{Kind: adapter.Dropped, RequestID: id})
+	}
+	a.pendingAsks = nil
+}
+
 // usageReadTimeout bounds the usage read made when a turn is refused (O-2).
 const usageReadTimeout = 5 * time.Second
 
@@ -559,24 +594,40 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 		publish(adapter.Event{Kind: adapter.Context, Context: usage})
 	}
 	if e.Kind == opencode.EventStarted {
-		a.executing, a.executionAsk, a.executionFrames = true, a.deliveredAhead, turnTrace{}
-		a.deliveredAhead = ""
+		a.executing, a.executionFrames, a.accepted = true, turnTrace{}, false
+		a.pendingAsks, a.aheadAsks = a.aheadAsks, nil
+		a.executionAsk = ""
+		if len(a.pendingAsks) > 0 {
+			a.executionAsk = a.pendingAsks[0]
+		}
 	}
 	if a.executing && e.Raw != nil {
 		a.executionFrames.add(e.Raw)
+		if !a.accepted && modelAccepted(e.Raw) {
+			a.takePending(publish)
+		}
 	}
 	var kind adapter.EventKind
 	switch e.Kind {
 	case opencode.EventDelivered:
 		if id, ok := a.landings[e.InboxID]; ok {
 			delete(a.landings, e.InboxID)
+			// Delivery isn't acceptance: the mail is reported taken when the
+			// model call is (OQ-5), and waits for its own turn when another
+			// turn is running.
 			switch {
 			case !a.executing:
-				a.deliveredAhead = id
+				a.aheadAsks = append(a.aheadAsks, id)
 			case a.executionAsk == "":
 				a.executionAsk = id
+				if a.accepted {
+					publish(adapter.Event{Kind: adapter.Taken, RequestID: id})
+				} else {
+					a.pendingAsks = append(a.pendingAsks, id)
+				}
+			default:
+				a.aheadAsks = append(a.aheadAsks, id)
 			}
-			publish(adapter.Event{Kind: adapter.Taken, RequestID: id})
 		}
 		a.mu.Unlock()
 		return
@@ -595,7 +646,14 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 		return
 	}
 	request, frames := a.executionAsk, a.executionFrames.take()
-	a.executing, a.executionAsk = false, ""
+	if e.Kind == opencode.EventFailed {
+		// A turn that fails before the model call was accepted never took its mail.
+		a.dropPending(publish)
+	} else {
+		// A successful end, or a Stop, counts the mail as delivered.
+		a.takePending(publish)
+	}
+	a.executing, a.executionAsk, a.accepted, a.pendingAsks = false, "", false, nil
 	if e.Kind != opencode.EventFailed || !limitFailure(e.ErrorType) {
 		a.busy = false
 		ended := adapter.Event{Kind: kind}

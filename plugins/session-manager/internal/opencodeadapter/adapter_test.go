@@ -344,34 +344,3 @@ func TestOCOFFLINEStartClassification(t *testing.T) {
 		})
 	}
 }
-
-func TestDeliveredInboxMessageReportsItsLandingTaken(t *testing.T) {
-	f := newFake()
-	a := fakeAdapter(f)
-	ctx := context.Background()
-	es, err := a.Start(ctx, launch())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Stop(ctx, launch().Subject)
-	event(t, es, adapter.Idle)
-	if err = a.Land(ctx, "request-1", "text"); err != nil {
-		t.Fatal(err)
-	}
-	// Not the landed message, and another session's: nothing is reported.
-	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_other"}
-	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: "other", InboxID: "msg_fake"}
-	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_fake"}
-	f.events <- opencode.ExecutionEvent{Kind: opencode.EventDelivered, SessionID: sid, InboxID: "msg_fake"}
-	f.events <- opencode.ExecutionEvent{Kind: opencode.EventSucceeded, SessionID: sid}
-	select {
-	case e := <-es:
-		if e.Kind != adapter.Taken || e.RequestID != "request-1" {
-			t.Fatalf("%+v", e)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("no take-in event")
-	}
-	// The repeat was ignored: the next event is the run ending.
-	event(t, es, adapter.Idle)
-}

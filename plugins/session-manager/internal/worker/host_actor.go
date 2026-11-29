@@ -1063,15 +1063,19 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 		if e.Kind == adapter.Exited || e.Kind == adapter.Error {
 			return a.limitedProcessGone(ctx, e.Kind == adapter.Error || stopLiveProcess)
 		}
-		if e.Kind != adapter.Taken {
+		if e.Kind != adapter.Taken && e.Kind != adapter.Dropped {
 			return nil
 		}
 	}
-	if e.Kind == adapter.Taken {
+	if e.Kind == adapter.Taken || e.Kind == adapter.Dropped {
 		if a.queued[e.RequestID] {
 			delete(a.queued, e.RequestID)
 			if a.options.Landed != nil {
-				a.options.Landed(e.RequestID, true, "")
+				if e.Kind == adapter.Taken {
+					a.options.Landed(e.RequestID, true, "")
+				} else {
+					a.options.Landed(e.RequestID, false, a.options.AppName+" ended the turn before taking the message.")
+				}
 			}
 		}
 		return nil

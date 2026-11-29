@@ -135,3 +135,28 @@ func TestRefusedLandingIsNeverReported(t *testing.T) {
 		t.Fatalf("reported: %+v", got)
 	}
 }
+
+// AT-346 OQ-5: a turn that ended without taking a queued landing drops that
+// landing once, and the worker stays running.
+func TestDroppedReportsAQueuedLandingNotStartedOnce(t *testing.T) {
+	a, log := runningLandingActor(t, &landApp{actorApp: &actorApp{}})
+	mustEvent(t, a, landing("r1"))
+	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Dropped, RequestID: "unknown"}))
+	if got := log.all(); len(got) != 0 {
+		t.Fatalf("reported for an unknown landing: %+v", got)
+	}
+	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Dropped, RequestID: "r1"}))
+	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Dropped, RequestID: "r1"}))
+	want := []landed{{"r1", false, "Claude Code ended the turn before taking the message."}}
+	if got := log.all(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	// A dropped landing is never reported taken afterwards.
+	mustEvent(t, a, appEvent(adapter.Event{Kind: adapter.Taken, RequestID: "r1"}))
+	if got := log.all(); len(got) != 1 {
+		t.Fatalf("taken after dropped: %+v", got)
+	}
+	if v := mustEvent(t, a, ActorEvent{}).Worker; v.State != "running" {
+		t.Fatalf("state=%s", v.State)
+	}
+}

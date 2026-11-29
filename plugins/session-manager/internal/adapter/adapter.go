@@ -56,6 +56,9 @@ const (
 	// Context replaces the current context observation; nil clears it.
 	Context
 	Activity // replaces the current activity without changing lifecycle state
+	// Dropped reports that the turn ended without taking in the landing with
+	// RequestID, so the mail stays unread and goes in a later turn.
+	Dropped
 )
 
 type Event struct {
