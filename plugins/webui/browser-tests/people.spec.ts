@@ -29,7 +29,7 @@ test("an agent row shows the presence dot and an activity line; the details are 
   // The row keeps the avatar, name, one status badge and one fact line; everything else is in the card.
   for (const moved of ["claude-opus-5-5", "2 subagents", "context"]) await expect(claude).not.toContainText(moved);
   await expect(claude).toContainText("Online");
-  await expect(claude.locator(".person-fact")).toContainText("Web UI accessibility review");
+  await expect(claude.locator(".person-fact-text")).toContainText("Web UI accessibility review");
   const card = await openMemberCard(page, claude);
   await expect(card.locator("dd", {hasText: "claude-opus-5-5 · high"})).toHaveCount(1);
   await expect(card.locator("dt", {hasText: /^Subagents$/})).toHaveCount(1);
