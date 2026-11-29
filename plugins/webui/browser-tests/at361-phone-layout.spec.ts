@@ -108,7 +108,7 @@ test.describe("AT-361 compact phone", () => {
     await row(page,"Sound").tap(); await expect(row(page,"Sound").locator(".ui-menu-value")).toHaveText("Off");
     await row(page,"Sound").tap(); await expect(row(page,"Sound").locator(".ui-menu-value")).toHaveText("On");
     await page.touchscreen.tap(5,400); await expect(menu(page)).not.toBeVisible();
-    await button(page,"More").tap(); await page.keyboard.press("Escape"); await expect(menu(page)).not.toBeVisible(); await expect(button(page,"More")).toBeFocused();
+    await button(page,"More").tap(); await expect(menu(page)).toBeVisible(); await page.keyboard.press("Escape"); await expect(menu(page)).not.toBeVisible(); await expect(button(page,"More")).toBeFocused();
     await button(page,"More").tap(); await row(page,"Settings").tap();
     await expect(page.getByRole("dialog",{name:"Settings",exact:true})).toBeVisible();
     await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();
