@@ -28,7 +28,7 @@ import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {WebUISettings} from "./settings-webui";
 import {ConfigReload, ConfigSettings} from "./config-settings-ui";
-import {ProjectName, ProjectNameSettings} from "./project-name";
+import {ProjectName} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
@@ -89,7 +89,6 @@ export function App({controller, browserAccess}: AppProps) {
   const channelOpening = useRef<{id: string; promise: Promise<void>}>(undefined);
   const [unreadError, setUnreadError] = useState<{entry: UnreadEntry; message: string; retry: boolean; hidden: boolean}>();
   const [runtimeOpen, setRuntimeOpen] = useState(false);
-  const [configFocus, setConfigFocus] = useState(0);
   const [addAgentOpen, setAddAgentOpen] = useState<"create" | "add_existing">();
   const removal = useMemberRemoval(controller);
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
@@ -695,7 +694,7 @@ export function App({controller, browserAccess}: AppProps) {
 		{(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</span>
 		<IconButton buttonRef={rosterButtonRef} icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
-      <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => {setConfigFocus(0);setRuntimeOpen(true);}} />
+      <IconButton buttonRef={runtimeButtonRef} icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
       </div>
     </header>
 
@@ -939,14 +938,12 @@ export function App({controller, browserAccess}: AppProps) {
 	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} controller={controller} close={() => setRuntimeOpen(false)}
           headerActions={<ConfigReload store={controller.configSettings} />}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
-          roomFocusRequest={configFocus}
           generalInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />}
-          roomSettings={<ConfigSettings store={controller.configSettings} focusKey={configFocus ? "display_name" : undefined} focusRequest={configFocus}
+          roomSettings={<ConfigSettings store={controller.configSettings}
             restartControl={<AgentsAfterRestartControl store={controller.agentsAfterRestart} />}
             roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} />}
           webui={<WebUISettings notifications={notifications}
-            theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll}
-            projectAction={<ProjectNameSettings store={controller.project} onChange={permissions?.pluginAdministration ? () => setConfigFocus(value => value + 1) : undefined} />} />}
+            theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
   {removal.dialog}
   </div></AvatarContext.Provider>;

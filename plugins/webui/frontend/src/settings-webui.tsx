@@ -12,14 +12,12 @@ interface Props {
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   markReadOnScroll: {enabled: boolean; set: (enabled: boolean) => void};
-  projectAction?: React.ReactNode;
   notifications?: {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean};
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, markReadOnScroll, projectAction, notifications}: Props) {
+export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications}: Props) {
   return <div className="webui-settings">
-    {projectAction}
     <FormSection title="Appearance" className="appearance">
       <FormRow radios label="Theme"><div className="appearance-group">
         {(["system", "light", "dark"] as const).map((value) => <Radio key={value} name="theme" checked={theme.theme === value} onChange={() => theme.set(value)}

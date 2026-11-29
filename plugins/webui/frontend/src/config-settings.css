@@ -7,7 +7,6 @@
 .config-toolbar > button { flex: none; }
 .config-reload-result { min-width: 0; max-height: 2.25rem; overflow: auto; overflow-wrap: anywhere; font-size: var(--text-sm); }
 .config-reload-result p { margin: 0; }
-.project-name-setting { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .config-entry-form { display: flex; align-items: center; gap: var(--space-2); }
 .config-entry-form > input { min-width: 0; flex: 1; width: 100%; }
 .config-entry-form > button { flex: none; }

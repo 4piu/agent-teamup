@@ -24,13 +24,12 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
-export function SettingsPanel({controller, close, panelRef, webui, access, attachments, headerActions, roomSettings, generalInstructions, roomFocusRequest = 0}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode; roomFocusRequest?: number}) {
+export function SettingsPanel({controller, close, panelRef, webui, access, attachments, headerActions, roomSettings, generalInstructions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode}) {
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
   const tabs = settingsTabs(allowed, Boolean(access));
   const [tab, setTab] = useState<SettingsTab>("webui");
-  useEffect(()=>{if (roomFocusRequest && allowed) setTab("room");},[roomFocusRequest,allowed]);
   const id = useId();
   const shown = tabs.includes(tab) ? tab : "webui";
   const tabStrip = useRef<HTMLDivElement | null>(null);

@@ -55,7 +55,7 @@ describe("failure sentences (AT-144 D4)", () => {
     expect(bad("search text has no searchable words")).toBe("Type a word to search for.");
     expect(bad("search text is longer than 200 bytes")).toBe("That search is too long.");
     expect(bad("question \"q1\" needs a choice or text")).toBe("Answer every question first.");
-    expect(bad("The project name must contain 1–128 characters and no control characters, or null to clear it.")).toBe("The project name must be 1 to 128 characters with no control characters.");
+    expect(bad("The project name must contain 1–128 characters and no control characters, or null to clear it.")).toBe("The room name must be 1 to 128 characters with no control characters.");
     expect(bad("expire_after_days must be null or a positive whole number of days.")).toBe("Expiry must be a whole number of days.");
     expect(bad("The order is not valid: each list needs unique, well-formed IDs.")).toBe("The order changed somewhere else. Refresh and try again.");
     expect(bad("limit must be between 1 and 100")).toBe(rejectedText);

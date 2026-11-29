@@ -23,8 +23,8 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   </div>;
 }
 
-export function ConfigSettings({store, roomInstructions, restartControl, focusKey, focusRequest = 0}: {
-  store: ConfigSettingsStore; roomInstructions?: ReactNode; restartControl?: ReactNode; focusKey?: string; focusRequest?: number;
+export function ConfigSettings({store, roomInstructions, restartControl}: {
+  store: ConfigSettingsStore; roomInstructions?: ReactNode; restartControl?: ReactNode;
 }) {
   const view = useSyncExternalStore(store.subscribe, store.current, store.current);
   useEffect(() => { void store.load(); }, [store]);
@@ -32,22 +32,6 @@ export function ConfigSettings({store, roomInstructions, restartControl, focusKe
   const root = useRef<HTMLDivElement>(null);
   const advancedID = useId();
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const focused = useRef<{key: string; request: number}>(undefined);
-  useEffect(() => {
-    if (!focusKey) { focused.current = undefined; return; }
-    if (!document || (focused.current?.key === focusKey && focused.current.request === focusRequest)) return;
-    if (document.entries.some(entry => entry.key === focusKey && entry.group === "advanced") && !advancedOpen) {
-      setAdvancedOpen(true);
-      return;
-    }
-    const row = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-config-key]") ?? [])
-      .find(entry => entry.dataset.configKey === focusKey);
-    const control = row?.querySelector<HTMLElement>("input, .config-value");
-    if (control) {
-      focused.current = {key: focusKey, request: focusRequest};
-      control.focus();
-    }
-  }, [focusKey, focusRequest, document, advancedOpen]);
   const rows = (group: ConfigEntry["group"]) => document?.entries.filter(entry => entry.group === group)
     .map(entry => <ConfigEntryField key={entry.key} entry={entry} document={document} store={store} />);
   const advanced = rows("advanced");

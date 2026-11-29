@@ -49,7 +49,7 @@ const reviewedReasons: ReadonlyArray<readonly [RegExp, string]> = [
   [/^member display name is required/, "Give this member a name."],
   [/^search text is (empty|not valid)|^search text has no searchable words/, "Type a word to search for."],
   [/^question .* (has no answer|needs a choice or text|takes one choice)/, "Answer every question first."],
-  [/^The project name must contain/, "The project name must be 1 to 128 characters with no control characters."],
+  [/^The project name must contain/, "The room name must be 1 to 128 characters with no control characters."],
   [/^A browser name must contain/, "A browser name must be 1 to 128 characters with no control characters."],
   [/^expire_after_days must be|^default_expire_after_days must be/, "Expiry must be a whole number of days."],
   [/^The picture choice is not valid/, "That picture isn't available. Choose another."],

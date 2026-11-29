@@ -161,13 +161,11 @@ it("U-1 groups Room rows in layout order, including restart and instructions", a
   ]);
 });
 
-it("U-2 opens Advanced for a focus request and retains drafts when it is toggled", async () => {
+it("U-2 keeps Advanced collapsed until opened and retains drafts when it is toggled", async () => {
   const regularEntry = doc().entries[0];
   const entries = [regularEntry, {...regularEntry, group: "advanced", key: "advanced_delay"}];
   const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
-  const render = (focusKey?: string, focusRequest?: number) =>
-    act(async () => root.render(<ConfigSettings store={store} focusKey={focusKey} focusRequest={focusRequest} />));
-  await render();
+  await act(async () => root.render(<ConfigSettings store={store} />));
   const disclosure = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
   const advanced = document.getElementById(disclosure.getAttribute("aria-controls")!)!;
   expect(disclosure.getAttribute("aria-expanded")).toBe("false");
@@ -178,17 +176,11 @@ it("U-2 opens Advanced for a focus request and retains drafts when it is toggled
   await edit("advanced_delay", "2000");
   await act(async () => disclosure.click());
   expect(advanced.hidden).toBe(true);
-  await render("advanced_delay", 1);
+  await act(async () => disclosure.click());
   expect(advanced.hidden).toBe(false);
   const input = advanced.querySelector("input")!;
-  expect(document.activeElement).toBe(input);
   expect(input.value).toBe("2000");
   const advancedRow = advanced.querySelector('[data-config-key="advanced_delay"]')!;
   expect(advancedRow.querySelector(".ui-form-help")?.textContent).toBe("A delay.");
   expect(advancedRow.textContent).not.toContain("advanced_delay");
-  await act(async () => disclosure.click());
-  expect(advanced.hidden).toBe(true);
-  await render("advanced_delay", 2);
-  expect(advanced.hidden).toBe(false);
-  expect(document.activeElement).toBe(input);
 });

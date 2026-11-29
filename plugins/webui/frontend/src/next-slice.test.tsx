@@ -5,13 +5,11 @@ import {createRoot, type Root} from "react-dom/client";
 import {renderToStaticMarkup} from "react-dom/server";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {ProjectStore} from "./project";
-import {ProjectNameSettings} from "./project-name";
 import {adminBodies} from "./admin";
 import {MemberDetailsForm} from "./admin-ui";
 import {App} from "./app";
 import {RoomController, type RoomTransport} from "./state";
 import {HTTPError} from "./transport";
-import {serverText} from "./failure";
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 import type {ConfigDocument, Member, RoomSnapshot, RoomView} from "./types";
 
@@ -29,11 +27,6 @@ describe("R-8 canonical read-only project name", () => {
     expect(wire.fetchJSON).toHaveBeenCalledExactlyOnceWith("/api/v1/config");
     expect(store.current()).toEqual({displayName: "Apollo"});
     expect("save" in store).toBe(false);
-    const html = renderToStaticMarkup(<ProjectNameSettings store={store} />);
-    expect(html).toContain("Apollo");
-    expect(html).not.toContain("Change it with:");
-    expect(html).not.toContain("<input");
-    expect(html).not.toContain(">Save<");
   });
   it("keeps a newer completed read when an older read finishes later", async () => {
     let resolve!: (value: unknown) => void;
@@ -43,62 +36,17 @@ describe("R-8 canonical read-only project name", () => {
     await store.load(); resolve(config("Old name", "z-not-an-ordered-number")); await older;
     expect(store.current()).toEqual({displayName: "New name"});
   });
-  it("supports canonical null and surfaces a read failure without predecessor reads", async () => {
+  it("supports canonical null; a failed read keeps the last name, logs to the console and reads only config", async () => {
     const wire = transport(async () => config(null)); const store = new ProjectStore(wire);
     await store.load(); expect(store.current()).toEqual({displayName: null});
-    wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {})); await store.load();
-    expect(store.loadError()).toBe(serverText);
+    wire.fetchJSON.mockResolvedValueOnce(config("Apollo")); await store.load();
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {})); await store.load();
+      expect(store.current()).toEqual({displayName: "Apollo"});
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally { log.mockRestore(); }
     expect(wire.fetchJSON.mock.calls.every(([path]) => path === "/api/v1/config")).toBe(true);
-  });
-  it.each([null, "Earlier name"])("R-8 read-error ruling: shows only failure and Retry after prior name %s, then recovers", async previousName => {
-    const wire = transport(async () => config("Recovered name"));
-    const store = new ProjectStore(wire);
-    if (previousName !== null) {
-      wire.fetchJSON.mockResolvedValueOnce(config(previousName)); await store.load();
-    }
-    const old = (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
-    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-    try {
-      await act(async () => root.render(<ProjectNameSettings store={store} />));
-      if (previousName !== null) expect(host.querySelector(".project-name-value")?.textContent).toBe(previousName);
-      wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {error: {code: "internal", message: "Config read failed"}}));
-      await act(async () => store.load());
-      expect(host.querySelector('[role="alert"]')?.textContent).toBe(`${serverText}Retry`);
-      expect(host.querySelector(".project-name-value")).toBeNull();
-      expect(host.textContent).not.toContain("Teamup");
-      expect(host.textContent).not.toContain("Earlier name");
-      expect(host.textContent).not.toContain("Change it with:");
-      expect(host.textContent).not.toContain("Config read failed");
-      const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry")!;
-      await act(async () => retry.click());
-      expect(host.querySelector(".project-name-value")?.textContent).toBe("Recovered name");
-      expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(host.textContent).not.toContain("Change it with:");
-    } finally {
-      await act(async () => root.unmount()); host.remove();
-      if (old === undefined) delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;
-      else (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = old;
-    }
-  });
-  it("R-8 Retry refreshes only config, clears the error and shows the recovered name", async () => {
-    const wire = transport(async () => config("Recovered name")); wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {}));
-    const store = new ProjectStore(wire); await store.load();
-    const old = (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;
-    (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
-    const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-    try {
-      await act(async () => root.render(<ProjectNameSettings store={store} />));
-      const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "Retry")!;
-      expect(retry).toBeTruthy(); await act(async () => retry.click());
-      expect(host.textContent).toContain("Recovered name"); expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(wire.fetchJSON.mock.calls.map(([path]) => path)).toEqual(["/api/v1/config", "/api/v1/config"]);
-      expect(host.querySelector("input")).toBeNull();
-    } finally {
-      await act(async () => root.unmount()); host.remove();
-      if (old === undefined) delete (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT;
-      else (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = old;
-    }
   });
 });
 

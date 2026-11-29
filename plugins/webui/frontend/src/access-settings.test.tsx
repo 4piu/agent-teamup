@@ -12,7 +12,6 @@ import {WebUISettings} from "./settings-webui";
 import type {BrowserAccess} from "./browser-session";
 import {SettingsPanel, settingsTabs} from "./runtime-ui";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
-import {ProjectNameSettings} from "./project-name";
 import {RecipientPicker} from "./recipient-picker";
 import type {RoomController} from "./state";
 import type {RoomInstructionsStore} from "./room-instructions";
@@ -139,10 +138,8 @@ it("U-1 groups General rows in layout order", () => {
     theme={{theme: "system", set: noop}} accent={{accent: "blue", set: noop}}
     recipients={{choice: "everyone", set: noop}} receipts={{show: true, set: noop, hideOwn: false, setHideOwn: noop}}
     sendKey={{choice: "enter", set: noop}} historyScroll={setting} markReadOnScroll={setting}
-    projectAction={<ProjectNameSettings store={{current: () => ({displayName: "Apollo"}), loadError: noop} as unknown as ProjectStore} />}
     notifications={{enabled: true, support: "available", requestFailed: false, toggle: noop, sound: true, toggleSound: noop, soundBlocked: false}} />);
   expect(settingsGroups(markup)).toEqual([
-    [null, ["Project name"]],
     ["Appearance", ["Theme", "Accent colour"]],
     ["Notifications", ["Desktop notifications", "Message sound"]],
     ["Messages", ["New messages are addressed to", "Message display", "Send messages with"]],
@@ -210,19 +207,6 @@ describe("room instructions in Settings", () => {
     const markup = renderToStaticMarkup(<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={snapshot("agent")} />);
     expect(markup).not.toContain("<textarea");
     expect(markup).toContain("Work together clearly.");
-  });
-});
-
-describe("the project name in Settings", () => {
-  const store = (alias: string | null) => ({current: () => ({displayName: alias}), subscribe: () => () => undefined, loadError: () => undefined} as unknown as ProjectStore);
-  it("ST-4 presents the running name and Change with no CLI hint", () => {
-    const markup = renderToStaticMarkup(<ProjectNameSettings store={store("Apollo")} onChange={() => undefined} />);
-    expect(markup).toContain("Apollo");
-    expect(markup).toContain(">Change<");
-    expect(markup).not.toContain("Change it with:");
-    expect(markup).not.toContain("<input");
-    expect(markup).not.toContain(">Save<");
-    expect(markup).not.toContain("Rename project");
   });
 });
 
