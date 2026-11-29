@@ -31,6 +31,7 @@ func landed(t *testing.T) (*fakeNative, *Adapter, <-chan adapter.Event) {
 	}
 	t.Cleanup(func() { a.Stop(context.Background(), launch().Subject) })
 	event(t, es, adapter.Idle)
+	event(t, es, adapter.Limits)
 	if err = a.Land(context.Background(), "request-1", "mail"); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 
 // UsageMeter is one meter of the account's OpenCode Go allowance.
 type UsageMeter struct {
+	Percent  *float64
 	Limited  bool
 	ResetsAt time.Time
 }
@@ -28,27 +29,41 @@ func (controller *Controller) ReadUsage(ctx context.Context) (Usage, error) {
 		return Usage{}, err
 	}
 	var envelope struct {
-		Data *struct {
-			Go map[string]struct {
-				Limited  bool  `json:"limited"`
-				ResetsAt int64 `json:"resetsAt"`
-			} `json:"go"`
-		} `json:"data"`
+		Data json.RawMessage `json:"data"`
 	}
-	if json.Unmarshal(response, &envelope) != nil {
+	if json.Unmarshal(response, &envelope) != nil || len(envelope.Data) == 0 {
 		return Usage{}, errors.New("OpenCode API returned an invalid response")
 	}
 	var usage Usage
-	if envelope.Data == nil {
-		return usage, nil
+	var data struct {
+		Go map[string]json.RawMessage `json:"go"`
 	}
-	for name, meter := range envelope.Data.Go {
+	if json.Unmarshal(envelope.Data, &data) != nil {
+		return Usage{}, errors.New("OpenCode API returned invalid usage data")
+	}
+	for name, raw := range data.Go {
+		var meter struct {
+			Percent  json.RawMessage `json:"percent"`
+			Limited  bool            `json:"limited"`
+			ResetsAt int64           `json:"resetsAt"`
+		}
+		if string(raw) == "null" || json.Unmarshal(raw, &meter) != nil {
+			continue
+		}
+		var percent *float64
+		if json.Unmarshal(meter.Percent, &percent) != nil {
+			percent = nil
+		}
+
 		if usage.Go == nil {
 			usage.Go = map[string]UsageMeter{}
 		}
-		m := UsageMeter{Limited: meter.Limited}
+		m := UsageMeter{Percent: percent, Limited: meter.Limited}
 		if meter.ResetsAt > 0 {
-			m.ResetsAt = time.UnixMilli(meter.ResetsAt)
+			reset := time.UnixMilli(meter.ResetsAt).UTC()
+			if reset.Year() <= 9999 {
+				m.ResetsAt = reset
+			}
 		}
 		usage.Go[name] = m
 	}

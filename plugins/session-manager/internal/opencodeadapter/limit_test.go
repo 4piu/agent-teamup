@@ -39,6 +39,15 @@ func refusedStream(created int64, errorJSON string) string {
 
 // refuse lands one request, feeds the recorded stream and returns the events
 // that follow the landing's Busy.
+func waitUsageRead(t *testing.T, f *fakeNative) {
+	t.Helper()
+	select {
+	case <-f.usageReads:
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing usage read")
+	}
+}
+
 func refuse(t *testing.T, f *fakeNative, stream string) (adapter.Event, *Adapter) {
 	t.Helper()
 	a := fakeAdapter(f)
@@ -48,6 +57,7 @@ func refuse(t *testing.T, f *fakeNative, stream string) (adapter.Event, *Adapter
 	}
 	t.Cleanup(func() { a.Stop(context.Background(), launch().Subject) })
 	event(t, es, adapter.Idle)
+	waitUsageRead(t, f) // initial read
 	if err := a.Land(context.Background(), "request-1", "mail"); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +71,7 @@ func refuse(t *testing.T, f *fakeNative, stream string) (adapter.Event, *Adapter
 				if e.Kind == adapter.Idle {
 					t.Fatalf("%v then %+v", kinds, e)
 				}
+				waitUsageRead(t, f) // the turn ended
 				return e, a
 			}
 		case <-time.After(2 * time.Second):
@@ -80,22 +91,21 @@ func TestEveryLimitFailureIsLimitedWithItsResetRequestAndFrames(t *testing.T) {
 	cases := []struct {
 		name, errorJSON string
 		usage           opencode.Usage
-		reads           int
 		reset           time.Time
 	}{
-		{"free limit", freeError, opencode.Usage{Go: goMeters}, 1, time.UnixMilli(1794727721000)},
-		{"quota", quotaError, opencode.Usage{Go: goMeters}, 1, time.UnixMilli(1794727721000)},
-		{"rate limit", rateError, opencode.Usage{Go: goMeters}, 0, time.UnixMilli(failedAt + 2000)},
-		{"free limit, no meter limited", freeError, opencode.Usage{Go: map[string]opencode.UsageMeter{"weekly": {ResetsAt: time.UnixMilli(1794182400000)}}}, 1, time.Time{}},
-		{"free limit, data null", freeError, opencode.Usage{}, 1, time.Time{}},
+		{"free limit", freeError, opencode.Usage{Go: goMeters}, time.UnixMilli(1794727721000)},
+		{"quota", quotaError, opencode.Usage{Go: goMeters}, time.UnixMilli(1794727721000)},
+		{"rate limit", rateError, opencode.Usage{Go: goMeters}, time.UnixMilli(failedAt + 2000)},
+		{"free limit, no meter limited", freeError, opencode.Usage{Go: map[string]opencode.UsageMeter{"weekly": {ResetsAt: time.UnixMilli(1794182400000)}}}, time.Time{}},
+		{"free limit, data null", freeError, opencode.Usage{}, time.Time{}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFake()
 			f.usage = c.usage
 			e, _ := refuse(t, f, refusedStream(failedAt, c.errorJSON))
-			if !e.ResetAt.Equal(c.reset) || e.RequestID != "request-1" || e.TraceNote != "" || f.usageReads != c.reads {
-				t.Fatalf("%+v reads=%d", e, f.usageReads)
+			if !e.ResetAt.Equal(c.reset) || e.RequestID != "request-1" || e.TraceNote != "" || len(f.usageReads) != 0 {
+				t.Fatalf("%+v reads=%d", e, len(f.usageReads))
 			}
 			// Frames run from the execution's start to its failure, in order.
 			var types []string
@@ -126,7 +136,7 @@ func TestLimitedResetIsZeroWhenTheUsageReadFails(t *testing.T) {
 func TestRateLimitWithoutRetryAfterHasNoReset(t *testing.T) {
 	f := newFake()
 	e, _ := refuse(t, f, refusedStream(1793936224212, `{"type":"provider.rate-limit","message":"slow down","status":429}`))
-	if !e.ResetAt.IsZero() || f.usageReads != 0 {
+	if !e.ResetAt.IsZero() || len(f.usageReads) != 0 {
 		t.Fatalf("%+v", e)
 	}
 }
@@ -140,12 +150,11 @@ func TestOtherFailuresAreIdle(t *testing.T) {
 	}
 	defer a.Stop(context.Background(), launch().Subject)
 	event(t, es, adapter.Idle)
+	waitUsageRead(t, f) // initial read
 	feedExecutionStream(t, f, `data: {"type":"server.connected","data":{}}`+"\n\n"+startedFrame+failedFrame(1793936224212, `{"type":"provider.invalid-request","message":"fake harness error","status":400}`))
 	event(t, es, adapter.Busy)
 	event(t, es, adapter.Idle)
-	if f.usageReads != 0 {
-		t.Fatal("read the account")
-	}
+	waitUsageRead(t, f) // the ordinary failure triggered its periodic reading
 }
 
 const (
@@ -163,13 +172,13 @@ func assertRefused(t *testing.T, a *Adapter, e adapter.Event, message string) {
 	}
 }
 
-func TestQuota402IsAModelRefusalWithoutAUsageRead(t *testing.T) { // U-1
+func TestQuota402IsAModelRefusalRegardlessOfUsage(t *testing.T) { // U-1
 	f := newFake()
 	f.usage = opencode.Usage{Go: map[string]opencode.UsageMeter{"weekly": {Limited: true, ResetsAt: time.UnixMilli(1794182400000)}}}
 	e, a := refuse(t, f, refusedStream(1793936224212, quota402Error))
 	assertRefused(t, a, e, payAsYouGoMessage)
-	if f.usageReads != 0 {
-		t.Fatal(f.usageReads)
+	if len(f.usageReads) != 0 {
+		t.Fatal(len(f.usageReads))
 	}
 }
 

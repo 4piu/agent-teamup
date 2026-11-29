@@ -147,6 +147,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			}
 			return append(os.Environ(), "TEAMUP_MANAGED_LINK="+socket, "TEAMUP_MANAGED_MEMBER="+member, "TEAMUP_MANAGED_NONCE="+nonce)
 		}}
+		opts.UsageFailure = func(err error) { trace.usageFailure(w.MemberID, opts.AppName, err) }
 		opts.TraceNote = func(requestID, note string) { trace.turnNote(w.MemberID, requestID, note) }
 		opts.TurnEnded = func(requestID, outcome string) { trace.turnEnded(w.MemberID, requestID, outcome) }
 		opts.TraceLimited = func(requestID string, frames []json.RawMessage) { trace.limited(w.MemberID, requestID, frames) }

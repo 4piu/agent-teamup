@@ -330,7 +330,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}
 	usage := &usageWindows{}
 	activity := &conversation.ActivityObserver{App: "claude"}
-	contextFrame := contextFrames(publish)
+	contextFrame, startupContext := contextObservations(publish)
 	frame := func(raw json.RawMessage) {
 		contextFrame(raw)
 		if text, ok := activity.Observe(raw); ok {
@@ -339,7 +339,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}
 	n, err := a.launch(ctx, claude.LaunchOptions{Executable: a.Executable, Directory: l.Folder, Args: args, Environment: l.Env, ExpectedSessionID: l.Subject.Value, CloseGrace: 5 * time.Second, Managed: true, Observe: observe, Frame: frame, Limited: func(t claude.LimitedTurn) {
 		publish(adapter.Event{Kind: adapter.Limited, RequestID: t.RequestID, ResetAt: t.ResetAt, RawFrames: t.Frames, TraceNote: t.TraceNote})
-	}, Usage: func(ws []claude.UsageWindow) {
+	}, StartupContext: startupContext, UsageFailure: l.UsageFailure, Usage: func(ws []claude.UsageWindow) {
 		usage.publish(ws, publish)
 	}, Transcript: func(id string) string { return a.transcriptPath(id, l.Folder) }, Failed: func(err error, id, note string) {
 		publish(adapter.Event{Kind: adapter.Error, Err: err, RequestID: id, TraceNote: note})

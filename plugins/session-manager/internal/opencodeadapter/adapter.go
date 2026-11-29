@@ -317,6 +317,8 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	}
 	eventCtx, cancel := context.WithCancel(context.Background())
 	events, publish, relayDone := nativeEvents(eventCtx)
+	var usage *usageReader
+	usageReady := make(chan struct{})
 	watchDone := make(chan error, 1)
 	watchCtx, stopWatch := context.WithCancel(eventCtx)
 	ready := make(chan struct{})
@@ -330,7 +332,11 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			if e.SessionID != l.Subject.Value {
 				return
 			}
-			a.observe(n, publish, e)
+			select {
+			case <-usageReady:
+				a.observe(usage, publish, e)
+			case <-watchCtx.Done():
+			}
 		})
 	}()
 	timer := time.NewTimer(eventOpenTimeout)
@@ -384,18 +390,24 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 			publish(adapter.Event{Kind: adapter.Context, Context: usage})
 		}
 	}
+	usageCtx, stopUsage := context.WithCancel(eventCtx)
+	usage = startUsage(usageCtx.Done(), n.ReadUsage, publish, l.UsageFailure)
+	close(usageReady)
 	a.mu.Unlock()
 	a.native, a.subject, a.events, a.cancel, a.relayDone = n, l.Subject, events, cancel, relayDone
 	done := make(chan struct{})
 	a.observerDone = done
 	go func() {
 		defer close(done)
+		defer usage.Wait()
+		defer stopUsage()
 		defer stopWatch()
 		select {
 		case <-eventCtx.Done():
 			stopWatch()
 			<-watchDone
 		case <-n.Done():
+			stopUsage()
 			stopWatch()
 			<-watchDone
 			publish(adapter.Event{Kind: adapter.Exited})
@@ -580,11 +592,8 @@ func (a *Adapter) dropPending(publish func(adapter.Event)) {
 	a.pendingAsks = nil
 }
 
-// usageReadTimeout bounds the usage read made when a turn is refused (O-2).
-const usageReadTimeout = 5 * time.Second
-
 // observe turns one event of the session into the adapter's events.
-func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.ExecutionEvent) {
+func (a *Adapter) observe(usageReader *usageReader, publish func(adapter.Event), e opencode.ExecutionEvent) {
 	a.mu.Lock()
 	a.activity.App = "opencode"
 	if text, ok := a.activity.Observe(e.Raw); ok {
@@ -655,6 +664,7 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 	}
 	a.executing, a.executionAsk, a.accepted, a.pendingAsks = false, "", false, nil
 	if e.Kind != opencode.EventFailed || !limitFailure(e.ErrorType) {
+		usageReader.Trigger()
 		a.busy = false
 		ended := adapter.Event{Kind: kind}
 		if e.Kind == opencode.EventFailed {
@@ -674,18 +684,18 @@ func (a *Adapter) observe(n Native, publish func(adapter.Event), e opencode.Exec
 	event := adapter.Event{Kind: adapter.Limited, RequestID: request, RawFrames: frames}
 	// A 402 is a refused model, not a usage limit (AT-346 OQ-1): no read needed.
 	if e.ErrorType == "provider.quota" && e.ErrorStatus == 402 {
+		usageReader.Trigger()
 		a.refuseModel(publish, request, frames, e.ErrorMessage)
 		return
 	}
 	if e.ErrorType == "provider.rate-limit" {
+		usageReader.Trigger()
 		if e.RetryAfterMs > 0 {
 			event.ResetAt = e.At.Add(time.Duration(e.RetryAfterMs) * time.Millisecond)
 		}
 	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), usageReadTimeout)
-		usage, err := n.ReadUsage(ctx)
-		cancel()
-		if err != nil {
+		usage, err := usageReader.afterRefusal()
+		if err != nil && usageReader.failure == nil {
 			event.TraceNote = "the account usage read failed: " + err.Error()
 		}
 		limited := false

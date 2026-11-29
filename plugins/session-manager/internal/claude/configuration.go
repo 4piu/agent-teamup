@@ -240,7 +240,7 @@ func (c *Controller) readyLocked(operation string) error {
 		return &ControllerError{Kind: ErrorTransport, Operation: operation, Message: "the native process has exited", DefiniteNoEffect: true}
 	default:
 	}
-	if (!c.initialized || c.sessionID == "") && operation != "list_models" && operation != "get_settings" && operation != "get_usage" && !(c.managed && c.sessionID != "" && operation == "apply_flag_settings") {
+	if (!c.initialized || c.sessionID == "") && operation != "list_models" && operation != "get_settings" && operation != "get_usage" && operation != "get_context_usage" && !(c.managed && c.sessionID != "" && operation == "apply_flag_settings") {
 		return &ControllerError{Kind: ErrorProtocol, Operation: operation, Message: "the native session is not initialized", DefiniteNoEffect: true}
 	}
 	return nil

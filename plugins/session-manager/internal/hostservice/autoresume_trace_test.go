@@ -1,11 +1,14 @@
 package hostservice
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLimitedTurnTracePreservesFrameAndIdentifiesRequest(t *testing.T) {
@@ -70,5 +73,34 @@ func TestTurnNoteTracePreservesDiagnosticAndIdentity(t *testing.T) {
 				t.Fatal("diagnostic forged trace lines or empty note traced")
 			}
 		})
+	}
+}
+
+func TestUsageFailureTraceThrottlesPerWorkerAndError(t *testing.T) {
+	now := time.Date(2026, 11, 29, 14, 38, 0, 0, time.UTC)
+	old := clock
+	clock = func() time.Time { return now }
+	t.Cleanup(func() { clock = old })
+	root := t.TempDir()
+	tr := newDeliveryTrace(root)
+	failure := errors.New("HTTP 503")
+	tr.usageFailure("worker-a", "OpenCode", failure)
+	now = now.Add(59 * time.Minute)
+	tr.usageFailure("worker-a", "OpenCode", failure)
+	tr.usageFailure("worker-a", "OpenCode", context.DeadlineExceeded)
+	tr.usageFailure("worker-b", "Copilot", failure)
+	now = now.Add(time.Minute)
+	tr.usageFailure("worker-a", "OpenCode", failure)
+	tr.close()
+	raw, err := os.ReadFile(filepath.Join(root, ".teamup", "logs", "plugins", "teamup.session-manager.trace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	if strings.Count(got, " worker-a usage_read_failed OpenCode: \"HTTP 503\"") != 2 ||
+		strings.Count(got, " worker-a usage_read_failed OpenCode: \"context deadline exceeded\"") != 1 ||
+		strings.Count(got, " worker-b usage_read_failed Copilot: \"HTTP 503\"") != 1 ||
+		strings.Count(got, "\n") != 4 {
+		t.Fatal(got)
 	}
 }

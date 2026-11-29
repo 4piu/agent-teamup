@@ -32,11 +32,11 @@ type fakeNative struct {
 	watching                                    chan struct{}
 	usage                                       opencode.Usage
 	usageErr                                    error
-	usageReads                                  int
+	usageReads                                  chan struct{}
 }
 
 func newFake() *fakeNative {
-	return &fakeNative{done: make(chan struct{}), events: make(chan opencode.ExecutionEvent, 8), watchError: make(chan error, 1), watching: make(chan struct{}), ready: true, session: opencode.Session{ID: sid, Model: &opencode.ModelRef{ProviderID: "provider", ID: "model"}}, models: []opencode.ModelOption{{Model: "provider/model", Variants: []string{"low"}}}}
+	return &fakeNative{usageReads: make(chan struct{}, 100), done: make(chan struct{}), events: make(chan opencode.ExecutionEvent, 8), watchError: make(chan error, 1), watching: make(chan struct{}), ready: true, session: opencode.Session{ID: sid, Model: &opencode.ModelRef{ProviderID: "provider", ID: "model"}}, models: []opencode.ModelOption{{Model: "provider/model", Variants: []string{"low"}}}}
 }
 func (f *fakeNative) CreateSession(_ context.Context, o opencode.CreateOptions) (opencode.Session, error) {
 	f.created = o
@@ -100,7 +100,7 @@ func (f *fakeNative) WatchExecutions(ctx context.Context, ready func(), handle f
 	}
 }
 func (f *fakeNative) ReadUsage(context.Context) (opencode.Usage, error) {
-	f.usageReads++
+	f.usageReads <- struct{}{}
 	return f.usage, f.usageErr
 }
 func (f *fakeNative) Close(context.Context) error {
@@ -117,13 +117,21 @@ func launch() adapter.Launch {
 }
 func event(t *testing.T, events <-chan adapter.Event, kind adapter.EventKind) {
 	t.Helper()
-	select {
-	case e := <-events:
-		if e.Kind != kind {
-			t.Fatalf("event=%+v, want %v", e, kind)
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case e := <-events:
+			if e.Kind == adapter.Limits && kind != adapter.Limits {
+				continue
+			}
+			if e.Kind != kind {
+				t.Fatalf("event=%+v, want %v", e, kind)
+			}
+			return
+		case <-timer.C:
+			t.Fatal("missing event")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("missing event")
 	}
 }
 func TestLandAndEventLifecycle(t *testing.T) {
@@ -158,14 +166,10 @@ func TestLandAndEventLifecycle(t *testing.T) {
 		f.events <- opencode.ExecutionEvent{Kind: opencode.EventStarted, SessionID: sid}
 		event(t, es, adapter.Busy)
 		f.events <- opencode.ExecutionEvent{Kind: kind, SessionID: sid, ErrorType: "unknown", Error: "unknown: it broke"}
-		select {
-		case e := <-es:
-			// TURNFAIL TF-3: only a failed execution is marked, with the app's text.
-			if e.Kind != adapter.Idle || e.Failed != (kind == opencode.EventFailed) || e.Failed && (e.Err == nil || e.Err.Error() != "unknown: it broke") {
-				t.Fatalf("%s: %+v", kind, e)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("missing event")
+		_, e := next(t, es, adapter.Idle, adapter.Error)
+		// TURNFAIL TF-3: only a failed execution is marked, with the app's text.
+		if e.Kind != adapter.Idle || e.Failed != (kind == opencode.EventFailed) || e.Failed && (e.Err == nil || e.Err.Error() != "unknown: it broke") {
+			t.Fatalf("%s: %+v", kind, e)
 		}
 	}
 	same, err := a.Attach(ctx, launch())

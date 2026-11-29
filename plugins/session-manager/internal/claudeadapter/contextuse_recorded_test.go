@@ -17,3 +17,20 @@ func TestContextuseVerbatimClaude(t *testing.T) {
 		t.Fatalf("events=%+v", events)
 	}
 }
+
+func TestStartupContextIsReplacedByRootResult(t *testing.T) {
+	var events []adapter.Event
+	observe, startup := contextObservations(func(e adapter.Event) { events = append(events, e) })
+	startup(11025, 1000000)
+	observe(json.RawMessage(`{"type":"assistant","parent_tool_use_id":null,"message":{"model":"test","usage":{"input_tokens":20,"cache_creation_input_tokens":30,"cache_read_input_tokens":100}}}`))
+	observe(json.RawMessage(`{"type":"result","modelUsage":{"test":{"contextWindow":200000}}}`))
+	startup(11025, 1000000) // A late callback must not overwrite the turn.
+	if len(events) != 2 || events[0].Context == nil || events[1].Context == nil {
+		t.Fatalf("events=%+v", events)
+	}
+	first, last := events[0].Context, events[1].Context
+	if first.UsedTokens != 11025 || first.WindowTokens == nil || *first.WindowTokens != 1000000 ||
+		last.UsedTokens != 150 || last.WindowTokens == nil || *last.WindowTokens != 200000 {
+		t.Fatalf("startup=%+v result=%+v", first, last)
+	}
+}

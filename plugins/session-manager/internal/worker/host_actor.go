@@ -28,6 +28,7 @@ type ActorOptions struct {
 	LimitRetryInterval func() time.Duration
 	TraceLimited       func(string, []json.RawMessage)
 	TraceNote          func(requestID, note string)
+	UsageFailure       func(error)
 	// TurnEnded records how the turn that took a landing ended: completed, failed or limited (TF-5).
 	TurnEnded         func(requestID, outcome string)
 	AppName           string

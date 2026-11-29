@@ -37,6 +37,7 @@ type LaunchOptions struct {
 	Usage func([]RuntimeLimitWindow)
 	// UsageUnauthorized is called once when a usage read is refused for sign-in (TURNFAIL TF-6).
 	UsageUnauthorized func(error)
+	UsageFailure      func(error)
 	Executable        string
 	Args              []string
 	Directory         string
@@ -64,6 +65,7 @@ type pendingResponse struct {
 type Controller struct {
 	usage                func([]RuntimeLimitWindow)
 	usageUnauthorized    func(error)
+	usageFailure         func(error)
 	usagePoll            *usagepoll.Poller
 	cmd                  *exec.Cmd
 	transport            messageTransport
@@ -159,6 +161,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	controller.cmd = cmd
 	controller.usage = options.Usage
 	controller.usageUnauthorized = options.UsageUnauthorized
+	controller.usageFailure = options.UsageFailure
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}

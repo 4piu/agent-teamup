@@ -93,6 +93,9 @@ func (c *Controller) startUsageReadings() {
 	c.usagePoll = usagepoll.Start(c.done, func(ctx context.Context) bool {
 		read, err := c.ReadRateLimits(ctx)
 		if err != nil {
+			if c.usageFailure != nil && ctx.Err() != context.Canceled {
+				c.usageFailure(err)
+			}
 			if UsageReadUnauthorized(err) {
 				if !reported && c.usageUnauthorized != nil && ctx.Err() == nil {
 					reported = true
@@ -100,7 +103,7 @@ func (c *Controller) startUsageReadings() {
 				}
 				return true
 			}
-			if !logged {
+			if c.usageFailure == nil && !logged {
 				log.Printf("Codex usage read failed: %v", err)
 				logged = true
 			}

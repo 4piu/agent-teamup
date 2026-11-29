@@ -74,7 +74,7 @@ func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 			env = a.options.Environment(w.MemberID, nonce)
 		}
 		env = append(env, "TEAMUP_MANAGED_SUBJECT="+value(w.SubjectNamespace)+":"+value(w.SubjectValue))
-		a.appEvents, err = a.app.Start(start, adapter.Launch{Subject: adapter.Subject{Namespace: value(w.SubjectNamespace), Value: value(w.SubjectValue)}, Folder: w.Folder, Template: template, Model: value(w.Model), Effort: w.Effort, Autocompact: cloneInt64(w.Autocompact), Env: env})
+		a.appEvents, err = a.app.Start(start, adapter.Launch{Subject: adapter.Subject{Namespace: value(w.SubjectNamespace), Value: value(w.SubjectValue)}, Folder: w.Folder, Template: template, Model: value(w.Model), Effort: w.Effort, Autocompact: cloneInt64(w.Autocompact), Env: env, UsageFailure: a.options.UsageFailure})
 	}
 	if err == nil {
 		err = start.Err()

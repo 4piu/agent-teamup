@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"math"
+	"sync"
 )
 
 // Each launch owns this observer. The native reader invokes it in stream order.
@@ -51,4 +52,27 @@ func contextFrames(publish func(adapter.Event)) func(json.RawMessage) {
 			publish(adapter.Event{Kind: adapter.Context, Context: next})
 		}
 	}
+}
+
+// contextObservations gives a root result precedence over a delayed startup
+// answer. The stream still owns the estimates taken during a turn.
+func contextObservations(publish func(adapter.Event)) (func(json.RawMessage), func(int64, int64)) {
+	var mu sync.Mutex
+	var resultSeen bool
+	frame := contextFrames(func(event adapter.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		resultSeen = true
+		publish(event)
+	})
+	startup := func(used, window int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !resultSeen {
+			publish(adapter.Event{Kind: adapter.Context, Context: &adapter.ContextUsage{
+				UsedTokens: used, WindowTokens: &window,
+			}})
+		}
+	}
+	return frame, startup
 }

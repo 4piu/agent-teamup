@@ -62,7 +62,9 @@ type LaunchOptions struct {
 	Limited func(LimitedTurn)
 	// Usage receives usage windows from stream frames and model-free get_usage
 	// answers. Providing it enables process-lifetime usage polling.
-	Usage func([]UsageWindow)
+	Usage          func([]UsageWindow)
+	UsageFailure   func(error)
+	StartupContext func(used, window int64)
 	// Frame observes each accepted stream frame synchronously. It must not block.
 	Frame func(json.RawMessage)
 	// Transcript returns the path of the conversation's transcript file for

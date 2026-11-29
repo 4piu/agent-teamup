@@ -37,7 +37,7 @@ func TestReadUsageReportsTheGoMeters(t *testing.T) {
 		t.Fatal(usage, err)
 	}
 	weekly := usage.Go["weekly"]
-	if !weekly.Limited || !weekly.ResetsAt.Equal(time.UnixMilli(1794182400000)) || usage.Go["rolling"].Limited {
+	if weekly.Percent == nil || *weekly.Percent != 100 || !weekly.Limited || !weekly.ResetsAt.Equal(time.UnixMilli(1794182400000)) || usage.Go["rolling"].Limited {
 		t.Fatalf("%+v", usage)
 	}
 }
@@ -52,5 +52,17 @@ func TestReadUsageNullAndFailure(t *testing.T) {
 	}
 	if _, err = usageController(t, 200, `[]`).ReadUsage(context.Background()); err == nil {
 		t.Fatal("an invalid read must fail")
+	}
+}
+
+func TestReadUsageMalformedMeterDoesNotBecomeZero(t *testing.T) {
+	const answer = `{"data":{"go":{"rolling":{"percent":"bad","limited":false,"resetsAt":1793954140944},"weekly":{"limited":false,"resetsAt":1794182400000},"monthly":{"percent":0,"limited":false,"resetsAt":1794727721000}}}}`
+	usage, err := usageController(t, 200, answer).ReadUsage(context.Background())
+	if err != nil || usage.Go["rolling"].Percent != nil || usage.Go["weekly"].Percent != nil ||
+		usage.Go["monthly"].Percent == nil || *usage.Go["monthly"].Percent != 0 {
+		t.Fatal(usage, err)
+	}
+	if _, err := usageController(t, 200, `{}`).ReadUsage(context.Background()); err == nil {
+		t.Fatal("a missing envelope must not clear a previous reading")
 	}
 }

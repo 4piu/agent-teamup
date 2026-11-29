@@ -88,6 +88,7 @@ type Controller struct {
 	limited            func(LimitedTurn)
 	usage              func([]UsageWindow)
 	usagePoll          *usagepoll.Poller
+	usageFailure       func(error)
 	frame              func(json.RawMessage)
 	transcript         func(string) string
 	idle               func(request, note string)
@@ -202,7 +203,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		capabilities: make(map[string]bool), notify: make(chan struct{}),
 		wait: make(chan error, 1), done: make(chan struct{}), closeGrace: closeGrace,
 		stderr:  &boundedBuffer{limit: maximumStderr},
-		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, frame: options.Frame, transcript: options.Transcript, idle: options.Idle, failed: options.Failed, turn: newTurnRecord(),
+		managed: options.Managed, observe: options.Observe, taken: options.Taken, limited: options.Limited, usage: options.Usage, usageFailure: options.UsageFailure, frame: options.Frame, transcript: options.Transcript, idle: options.Idle, failed: options.Failed, turn: newTurnRecord(),
 	}
 	if err = c.baselineTranscript(); err != nil {
 		return nil, err
@@ -216,6 +217,9 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	go func() { _, _ = io.Copy(c.stderr, stderr); close(stderrComplete) }()
 	if options.Usage != nil {
 		c.startUsageReadings()
+	}
+	if options.StartupContext != nil {
+		go c.readStartupContext(options.StartupContext)
 	}
 	readComplete := make(chan struct{})
 	go func() {

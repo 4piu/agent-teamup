@@ -29,13 +29,14 @@ type ModelChoice struct {
 type Candidate struct{ Conversation, Title, Folder string }
 
 type Launch struct {
-	Subject     Subject
-	Folder      string
-	Template    map[string]json.RawMessage
-	Model       string
-	Effort      Effort
-	Env         []string
-	Autocompact *int64
+	Subject      Subject
+	Folder       string
+	Template     map[string]json.RawMessage
+	Model        string
+	Effort       Effort
+	Env          []string
+	Autocompact  *int64
+	UsageFailure func(error) // records a failed model-free usage read without changing worker state
 }
 
 type EventKind int

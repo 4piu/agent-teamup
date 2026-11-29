@@ -44,7 +44,7 @@ func TestContextuseWindowUsesConfirmedModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got *adapter.ContextUsage
-			a.observe(n, func(e adapter.Event) {
+			a.observe(nil, func(e adapter.Event) {
 				if e.Kind == adapter.Context {
 					got = e.Context
 				}

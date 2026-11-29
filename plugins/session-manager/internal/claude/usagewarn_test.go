@@ -162,3 +162,25 @@ func TestUsageWarnStreamBadResetAndMissingSibling(t *testing.T) {
 		t.Fatal(ws)
 	}
 }
+
+func TestContextUsageBeforeInit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newUnstartedClaude(t)
+		reading := make(chan [2]int64, 1)
+		startupContext := func(used, window int64) { reading <- [2]int64{used, window} }
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.readStartupContext(startupContext)
+		}()
+		id, request := s.next(t)
+		if request["subtype"] != "get_context_usage" {
+			t.Fatal(request)
+		}
+		s.answer(t, success(id, `{"totalTokens":11025,"maxTokens":1000000}`))
+		<-done
+		if len(reading) != 1 || <-reading != [2]int64{11025, 1000000} || s.Activity() != ActivityUnknown {
+			t.Fatal("missing startup context or session already initialized")
+		}
+	})
+}

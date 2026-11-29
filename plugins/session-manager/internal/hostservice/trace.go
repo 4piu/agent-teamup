@@ -23,10 +23,11 @@ const traceWarningEvery = time.Hour
 // `<project>/.teamup/logs/plugins/teamup.session-manager.trace`. Limited turns additionally record bounded native stream frames (L-11);
 // a failed write is dropped (T-5).
 type deliveryTrace struct {
-	writer *logrotate.Writer
-	log    func(string, ...any)
-	mu     sync.Mutex
-	warned time.Time
+	writer        *logrotate.Writer
+	log           func(string, ...any)
+	mu            sync.Mutex
+	warned        time.Time
+	usageFailures map[usageFailureKey]time.Time
 	// landings maps a land frame's request to its batch while it is in flight.
 	landMu   sync.Mutex
 	landings map[string]*landing      // member + "/" + request id
@@ -64,6 +65,32 @@ func (t *deliveryTrace) close() { _ = t.writer.Close() }
 func (t *deliveryTrace) line(member, format string, args ...any) {
 	text := fmt.Sprintf(format, args...)
 	t.writer.Write([]byte(clock().UTC().Format("2006-01-02T15:04:05.000Z") + " " + member + " " + text + "\n"))
+}
+
+type usageFailureKey struct {
+	member, app, detail string
+}
+
+func (t *deliveryTrace) usageFailure(member, app string, err error) {
+	key := usageFailureKey{member: member, app: app, detail: err.Error()}
+	now := clock()
+	t.mu.Lock()
+	if t.usageFailures == nil {
+		t.usageFailures = make(map[usageFailureKey]time.Time)
+	}
+	for k, at := range t.usageFailures {
+		if now.Sub(at) >= time.Hour {
+			delete(t.usageFailures, k)
+		}
+	}
+	_, seen := t.usageFailures[key]
+	if !seen {
+		t.usageFailures[key] = now
+	}
+	t.mu.Unlock()
+	if !seen {
+		t.line(member, "usage_read_failed %s: %q", app, key.detail)
+	}
 }
 
 type traceWarnings struct {

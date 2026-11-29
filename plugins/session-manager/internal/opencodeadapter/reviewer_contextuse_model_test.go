@@ -40,6 +40,7 @@ func TestReviewerContextuseWindowFollowsModelChange(t *testing.T) {
 			}
 			defer a.Stop(context.Background(), l.Subject)
 			event(t, events, adapter.Idle)
+			event(t, events, adapter.Limits)
 			if err := a.SetModel(context.Background(), l.Subject, "provider/next", nil); err != nil {
 				t.Fatal(err)
 			}

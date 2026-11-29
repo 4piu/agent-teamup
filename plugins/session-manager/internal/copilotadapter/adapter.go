@@ -11,6 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/acp"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/conversation"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/usagepoll"
 	"io"
 	"net"
 	"net/url"
@@ -51,6 +52,7 @@ type Adapter struct {
 	cancel                  context.CancelFunc
 	observerDone, relayDone <-chan struct{}
 	turns                   sync.WaitGroup
+	quota                   *usagepoll.Poller
 }
 
 var _ adapter.Adapter = (*Adapter)(nil)
@@ -269,14 +271,27 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	a.native, a.child, a.subject, a.busy = n, child, l.Subject, false
 	a.events, a.publish, a.cancel, a.observerDone, a.relayDone = events, publish, cancel, done, relayDone
 	publish(adapter.Event{Kind: adapter.Idle})
+	quotaCtx, stopQuota := context.WithCancel(eventCtx)
+	binary := a.Executable
+	if binary == "" {
+		binary = "copilot"
+	}
+	a.quota = startQuota(quotaCtx.Done(), func(ctx context.Context) ([]adapter.LimitWindow, error) {
+		return readQuota(ctx, binary, a.Project)
+	}, publish, l.UsageFailure)
+	quota := a.quota
 	go func() {
 		defer close(done)
+		defer quota.Wait()
+		defer stopQuota()
 		select {
 		case <-eventCtx.Done():
 			return
 		case <-n.Done():
+			stopQuota()
 			child.stop()
 		case <-child.done:
+			stopQuota()
 			_ = n.Close(context.Background())
 		}
 		if eventCtx.Err() == nil {
@@ -332,6 +347,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 	a.turns.Add(1)
 	publish := a.publish
 	n := a.native
+	quota := a.quota
 	go func() {
 		defer a.turns.Done()
 		go func() {
@@ -354,6 +370,7 @@ func (a *Adapter) Land(ctx context.Context, requestID, prompt string) error {
 		case <-task.Retired():
 		case <-n.Done():
 		}
+		quota.Trigger()
 		var ended adapter.Event
 		if err == nil {
 			time.Sleep(logSettle)

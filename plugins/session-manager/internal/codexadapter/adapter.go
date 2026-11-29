@@ -74,14 +74,15 @@ func (a *Adapter) AppVersion(ctx context.Context) string {
 }
 
 func (a *Adapter) launch(ctx context.Context, folder string, args []string, usage ...func([]codex.RuntimeLimitWindow)) (Native, error) {
-	return a.launchWith(ctx, folder, args, nil, usage...)
+	return a.launchWith(ctx, folder, args, nil, nil, usage...)
 }
-func (a *Adapter) launchWith(ctx context.Context, folder string, args []string, unauthorized func(error), usage ...func([]codex.RuntimeLimitWindow)) (Native, error) {
+func (a *Adapter) launchWith(ctx context.Context, folder string, args []string, unauthorized, failure func(error), usage ...func([]codex.RuntimeLimitWindow)) (Native, error) {
 	o := codex.LaunchOptions{Executable: a.Executable, Directory: folder, Args: args, Environment: os.Environ()}
 	if len(usage) > 0 {
 		o.Usage = usage[0]
 	}
 	o.UsageUnauthorized = unauthorized
+	o.UsageFailure = failure
 	if o.Executable == "" {
 		o.Executable = "codex"
 	}
@@ -252,7 +253,7 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	n, err := a.launchWith(ctx, l.Folder, args, func(err error) {
 		// The usage read says the sign-in is gone: the same failure as a turn's unauthorized (TF-6).
 		publish(adapter.Event{Kind: adapter.Error, Err: &authFailure{text: nativeMessage(err).Error()}})
-	}, func(ws []codex.RuntimeLimitWindow) { buckets.publish(ws, publish) })
+	}, l.UsageFailure, func(ws []codex.RuntimeLimitWindow) { buckets.publish(ws, publish) })
 	if err != nil {
 		cancel()
 		<-relayDone
@@ -312,11 +313,14 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	publish(adapter.Event{Kind: initial})
 	done := make(chan struct{})
 	a.observerDone = done
-	go func() { defer close(done); a.observe(eventCtx, n, l.Subject.Value, cursor, publish, buckets) }()
+	go func() {
+		defer close(done)
+		a.observe(eventCtx, n, l.Subject.Value, cursor, publish, buckets, l.UsageFailure)
+	}()
 	failed = false
 	return events, nil
 }
-func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor uint64, publish func(adapter.Event), buckets *limitBuckets) {
+func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor uint64, publish func(adapter.Event), buckets *limitBuckets, usageFailure func(error)) {
 	activity := &conversation.ActivityObserver{App: "codex"}
 	readCtx, cancel := context.WithCancel(ctx)
 	type observation struct {
@@ -454,7 +458,7 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 				message, name := value.Turn.FailureInfo()
 				switch name {
 				case codex.UsageLimitExceeded:
-					a.publishLimited(ctx, n, publish, buckets, request, trace.take())
+					a.publishLimited(ctx, n, publish, buckets, request, trace.take(), usageFailure)
 				case codex.Unauthorized:
 					publish(adapter.Event{Kind: adapter.Error, RequestID: request, Err: &authFailure{text: message}})
 				default:
@@ -476,13 +480,17 @@ const readTimeout = 5 * time.Second
 // publishLimited reports a turn refused for the usage limit (X-1): the account
 // is read once for the window that refused it (X-2) and its windows are
 // reported before the turn.
-func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(adapter.Event), buckets *limitBuckets, request string, frames []json.RawMessage) {
+func (a *Adapter) publishLimited(ctx context.Context, n Native, publish func(adapter.Event), buckets *limitBuckets, request string, frames []json.RawMessage, usageFailure func(error)) {
 	event := adapter.Event{Kind: adapter.Limited, RequestID: request, RawFrames: frames}
 	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	read, err := n.ReadRateLimits(readCtx)
 	cancel()
 	if err != nil {
-		event.TraceNote = "the account usage read failed: " + err.Error()
+		if usageFailure == nil {
+			event.TraceNote = "the account usage read failed: " + err.Error()
+		} else if ctx.Err() == nil {
+			usageFailure(err)
+		}
 	} else {
 		latest := func(full bool) {
 			for _, w := range read.Windows {

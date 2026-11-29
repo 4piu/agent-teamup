@@ -48,6 +48,7 @@ func TestContextuseOpenCodeLaunchAndStep(t *testing.T) {
 	}
 	event(t, events, adapter.Idle)
 	gotContext()
+	event(t, events, adapter.Limits)
 	f.events <- opencode.ExecutionEvent{SessionID: sid, Kind: opencode.EventFrame, Raw: json.RawMessage(`{"id":"evt_1b321e32400169kNcDtVjmyquK","created":1794006704931,"type":"session.step.ended","data":{"sessionID":"` + sid + `","assistantMessageID":"msg_1b321e315001cr3fK4OWcqHtAB","finish":"stop","rawFinish":"stop","tokens":{"input":1234,"output":7,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}`)}
 	gotContext()
 }
