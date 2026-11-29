@@ -6,7 +6,7 @@ import type {Reorder} from "./sidebar-order-ui";
 import {RoomController, type RoomTransport} from "./state";
 import type {Member} from "./types";
 
-it("P-5 keeps presence words in the detail line and preserves every other badge word", () => {
+it("MR-1..MR-3 presence is the dot; line 2 holds only what the dot cannot say; a busy agent reads Busy", () => {
   const at = "2026-10-29T12:00:00Z";
   const member: Member = {id: "mem_human", kind: "human", display_name: "Ada", avatar_seed: null, membership: "active", authority_epoch: 1,
     presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, revision: 1, created_at: at, updated_at: at,
@@ -14,19 +14,26 @@ it("P-5 keeps presence words in the detail line and preserves every other badge 
   const controller = new RoomController({} as RoomTransport);
   const reorder: Reorder = {sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}),
     menuOrder: () => ({up: () => {}, down: () => {}})};
+  const render = (m: Member) => { const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(<MemberRow member={m} controller={controller} room={controller.current()}
+      preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />); return host; };
+  const idle = {status: "idle" as const, reason: null, observed_at: at, historical: false};
   try {
-    for (const [kind, presence, badgeText, detailText] of [["human", "online", "Busy", "Online"], ["human", "offline", "Busy", "Offline"],
-      ["agent", "online", "Idle", "Online"], ["agent", "offline", "", "Offline"]] as const) {
-      const host = document.createElement("div");
-      host.innerHTML = renderToStaticMarkup(<MemberRow member={{...member, kind, presence, control_mode:kind === "agent" ? "byoc" : null, activity:{status:"idle",reason:null,observed_at:at,historical:false}}} controller={controller} room={controller.current()}
-        preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
+    for (const [kind, presence, badgeText, dot, line] of [["human", "online", "Busy", "Online", null], ["human", "offline", "Busy", "Offline", null],
+      ["agent", "online", "Idle", "Online", null], ["agent", "offline", null, "Offline", null]] as const) {
+      const host = render({...member, kind, presence, control_mode: kind === "agent" ? "byoc" : null, activity: idle});
       const head = host.querySelector(".person-head")!;
-      const badge = head.querySelector(".person-badge");
-      expect(badge?.textContent).toBe(badgeText);
-      if (!badgeText) expect(badge?.querySelector(".ui-badge-dot")).not.toBeNull();
-      expect(Array.from(head.children).map(child => child.className)).toEqual(["person-name", expect.stringContaining("person-badge"), "member-actions"]);
-      expect(head.nextElementSibling?.querySelector(".member-presence")?.textContent).toBe(detailText);
+      expect(head.querySelector(".person-badge")?.textContent ?? null).toBe(badgeText);
+      expect(head.querySelector(".person-dot")?.getAttribute("aria-label")).toBe(dot);
+      expect(head.querySelector(".person-dot")?.getAttribute("data-presence")).toBe(dot.toLowerCase());
+      expect(host.querySelector(".person-line")?.textContent ?? null).toBe(line);
+      expect(host.textContent).not.toMatch(/Online|Offline/);
     }
+    const seen = render({...member, presence: "offline", last_online_at: at});
+    expect(seen.querySelector(".person-line")?.textContent).toMatch(/^Last seen /);
+    const busy = render({...member, kind: "agent", control_mode: "byoc", activity: {...idle, status: "busy"}, runtime: {title: {text: "Fix the build"}} as never});
+    expect(busy.querySelector(".person-badge")?.textContent).toBe("Busy");
+    expect(busy.querySelector(".person-line")?.textContent).toBe("Fix the build");
   } finally { controller.stop(); }
 });
 
@@ -58,7 +65,7 @@ it("UIFIX shows an offline paused agent as a dot and Mail paused", () => {
  } finally { controller.stop(); }
 });
 
-it("AT-335 U-1 line 2 is the presence, then the pending command, else the fact, else nothing", () => {
+it("AT-335 U-1 line 2 holds no presence word: the pending command, else the fact, else nothing", () => {
   const at = "2026-10-29T12:00:00Z";
   const base = {id: "mem_a", kind: "agent", display_name: "Ada", membership: "active", control_mode: "managed", mail_paused: false, activity: null, runtime: null, last_online_at: null,
     presence: "online", worker: {state: "running", sub_state: "idle", host_id: "svc_a", activity: null}} as unknown as Member;
@@ -73,18 +80,18 @@ it("AT-335 U-1 line 2 is the presence, then the pending command, else the fact, 
     const host = document.createElement("div");
     host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
     const li = host.querySelector("li")!;
-    return {text: host.querySelector(".person-line")!.textContent, badges: host.querySelectorAll(".person-line .ui-badge").length, draggable: li.getAttribute("draggable"), handle: li.querySelector(".drag-handle")};
+    return {text: host.querySelector(".person-line")?.textContent ?? null, badges: host.querySelectorAll(".person-line .ui-badge").length, draggable: li.getAttribute("draggable"), handle: li.querySelector(".drag-handle")};
   };
   try {
-    expect(line(person)).toMatchObject({text: "Online", badges: 0});
-    expect(line(offline).text).toBe("Offline");
-    expect(line(base)).toMatchObject({text: "Online", draggable: "true", handle: null});
-    expect(line(busy).text).toBe("Online · Reading the spec");
+    expect(line(person)).toMatchObject({text: null, badges: 0});
+    expect(line(offline).text).toBeNull();
+    expect(line(base)).toMatchObject({text: null, draggable: "true", handle: null});
+    expect(line(busy).text).toBe("Reading the spec");
     const hostGone = vi.spyOn(controller.workers, "current").mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [], openCommands: []});
-    expect(line(busy)).toMatchObject({text: "Online", badges: 0});
+    expect(line(busy)).toMatchObject({text: null, badges: 0});
     hostGone.mockRestore();
     const spy = pendingView({kind: "change_model", args: {model: "m", effort: null}});
-    expect(line(base).text).toBe("Online · Changing model… · Waiting for the host · 0s");
+    expect(line(base).text).toBe("Changing model… · Waiting for the host · 0s");
     spy.mockRestore();
     pendingView({kind: "change_model", args: {model: "m", effort: "high"}});
     expect(line({...busy}).text).toContain("Model changes to m · high after this turn");

@@ -131,7 +131,7 @@ describe("room shell", () => {
     // The channel list carries unread counts; the top bar has no total.
     expect(markup).not.toContain('class="unread-total"');
     // The row keeps the activity line; delivery state lives in the profile card.
-    expect(markup).toContain("Working");
+    expect(markup).toContain("Busy");
     // Its menu is drawn only when opened (a Menu portal); the browser specs read its items.
     expect(markup).toContain("Actions for");
     // W5-7: the low unread message keeps its badge; the pre-landing wake copy is gone.

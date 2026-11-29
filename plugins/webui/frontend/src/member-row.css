@@ -1,11 +1,16 @@
 /* The Members list row (AT-335): a plain row of one height, two lines. Line 1 is the name, the status chip and the ⋯; line 2 is the
    presence, then the pending command or the fact, then its time, which is pinned. The ⋯ shows on hover or keyboard focus on a
    pointer device and is always there on touch; there is no drag handle, the row itself is dragged. */
-.person { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
-.person-body { min-width: 0; display: grid; grid-template-rows: 1.25rem 1.25rem; }
+.person { position: relative; display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
+.person-body { min-width: 0; display: grid; grid-auto-rows: 1.25rem; }
 .person-head { --head-gap: var(--space-1_5); display: flex; align-items: center; gap: var(--head-gap); min-width: 0; height: 1.25rem; }
 .person-name { flex: 1 1 0; min-width: 5ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
 .person-badge { flex: none; white-space: nowrap; }
+/* The presence dot (AT-369), drawn 10 px at the avatar's bottom-right corner. Online: filled; offline: a 2 px ring, hollow centre. */
+.person-dot { position: absolute; left: calc(var(--space-2) + 2.25rem - 10px + 2px); bottom: calc((3.5rem - 2.25rem) / 2 - 2px); box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; box-shadow: var(--shadow-halo); }
+.person-dot[data-presence="online"] { background: var(--success); }
+.person-dot[data-presence="offline"] { border: 2px solid var(--muted-foreground); background: transparent; }
+.person-part { display: contents; }
 .person-presence-dot.ui-badge { padding: 0; border: 0; background: transparent; }
 .person-head .member-actions { position: relative; flex: none; min-width: 1.75rem; display: flex; justify-content: flex-end; }
 .person-head .member-actions .ui-button { flex: none; }
@@ -21,10 +26,8 @@
 }
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
 
-/* Line 2: the presence, then the row's text (its end ellipsized), then its time, which is never cut. */
+/* Line 2, only when it has text: the row's text (its end ellipsized), "Last seen", then its time, which is never cut. */
 .person-line { display: flex; min-width: 0; height: 1.25rem; align-items: center; line-height: normal; font-size: var(--text-sm); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; }
-/* The row's text shrinks first (its flex-shrink dwarfs the presence's); only when it is gone does the presence shorten, with an ellipsis. */
-.person-line .member-presence { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; white-space: nowrap; }
 .person-fact-text { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-fact-dot, .person-fact-time { flex: none; white-space: pre; }
 .person-line[data-warn] { color: var(--notice-warning-ink); }

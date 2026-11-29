@@ -40,7 +40,7 @@ export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind"
     }
     if (isManaged(member)) {
         const worker = member.worker;
-        const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: "Creating…", tone: "neutral", busy: true } : { label: "Not reported yet", tone: "outline" }) : worker.state === "starting" ? { label: "Starting", tone: "neutral", busy: true } : worker.state === "recovering" ? { label: "Recovering", tone: "warning", busy: true } : worker.state === "limited" ? { label: "Limit reached", tone: "warning" } : worker.state === "stopped" ? { label: "Stopped", tone: "outline" } : worker.state === "needs_you" ? { label: "Needs you", tone: "warning" } : worker.state !== "running" ? { label: worker.state, tone: "outline" } : worker.sub_state === "busy" ? { label: "Working", tone: "accent" } : { label: "Idle", tone: "neutral" };
+        const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: "Creating…", tone: "neutral", busy: true } : { label: "Not reported yet", tone: "outline" }) : worker.state === "starting" ? { label: "Starting", tone: "neutral", busy: true } : worker.state === "recovering" ? { label: "Recovering", tone: "warning", busy: true } : worker.state === "limited" ? { label: "Limit reached", tone: "warning" } : worker.state === "stopped" ? { label: "Stopped", tone: "outline" } : worker.state === "needs_you" ? { label: "Needs you", tone: "warning" } : worker.state !== "running" ? { label: worker.state, tone: "outline" } : worker.sub_state === "busy" ? { label: "Busy", tone: "accent" } : { label: "Idle", tone: "neutral" };
         return { ...badge, label: badge.label + (member.mail_paused ? " · mail paused" : "") };
     }
     if (member.presence !== "online")
@@ -48,7 +48,7 @@ export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind"
     const activity = member.activity;
     if (!activity || activity.historical)
         return { label: member.mail_paused ? "Unknown · mail paused" : "Unknown", tone: "outline" };
-    const badge = ({ busy: { label: "Working", tone: "accent" }, waiting: { label: "Waiting", tone: "warning" }, idle: { label: "Idle", tone: "neutral" }, unavailable: { label: "Unavailable", tone: "warning" }, unknown: { label: "Unknown", tone: "outline" } } as const)[activity.status] ?? { label: "Unknown", tone: "outline" };
+    const badge = ({ busy: { label: "Busy", tone: "accent" }, waiting: { label: "Waiting", tone: "warning" }, idle: { label: "Idle", tone: "neutral" }, unavailable: { label: "Unavailable", tone: "warning" }, unknown: { label: "Unknown", tone: "outline" } } as const)[activity.status] ?? { label: "Unknown", tone: "outline" };
     return {...badge, label: badge.label + (member.mail_paused ? " · mail paused" : "")};
 }
 export interface RowFact {
@@ -63,7 +63,7 @@ export function rowStatus(member: Member, pending?: Pick<WorkerCommand, "kind" |
     fact: RowFact | undefined;
 } {
     const badge = memberBadge(member, pending);
-    const text = workerActivity(member) ?? (badge.label.startsWith("Working") ? member.runtime?.title?.text : undefined);
+    const text = workerActivity(member) ?? (badge.label.startsWith("Busy") ? member.runtime?.title?.text : undefined);
     return {badge, fact: text ? {kind: "task", text, warn: false} : undefined};
 }
 export const workerBusy = (member: Member): boolean => isManaged(member) && member.worker?.state === "running" && member.worker.sub_state === "busy";
