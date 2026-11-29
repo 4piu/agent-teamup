@@ -116,7 +116,9 @@ for(const width of [1440,390]) {
  });
  test(`AT364 B-2 closing releases input and focus immediately ${width}`,async({page},info)=>{
   await page.setViewportSize({width,height:900});await choice(page,"Normal");
-  await actions(page);const trigger=personRow(page,worker.name).getByRole("button",{name:`Actions for ${worker.name}`,exact:true});
+  await actions(page);
+  await page.getByRole("menu").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+  const trigger=personRow(page,worker.name).getByRole("button",{name:`Actions for ${worker.name}`,exact:true});
   const point=await page.getByRole("menu").evaluate(el=>{
    const r=el.getBoundingClientRect(),button=document.createElement("button");
    button.id="at364-underlay";button.textContent="Motion underlay";
@@ -132,10 +134,13 @@ for(const width of [1440,390]) {
   const closed=await takeMotion(page,info,"input-released-close");checkMotion(closed,120,true);
   await page.locator("#at364-underlay").evaluate(el=>el.remove());
   // Interrupt a second close by reopening the same menu, before its endpoint.
-  await actions(page);await page.keyboard.press("Escape");
+  await actions(page);
+  await page.getByRole("menu").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{}))));
+  await page.keyboard.press("Escape");
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   const before=await page.locator('[role="menu"]:visible').evaluate(el=>Number(getComputedStyle(el).opacity));
-  await trigger.click();await expect(page.getByRole("menu")).toBeVisible();
+  // Invoke the real trigger in-page: Playwright actionability waits can outlast the 120 ms close.
+  await trigger.evaluate(el=>(el as HTMLElement).click());await expect(page.getByRole("menu")).toBeVisible();
   const after=await page.getByRole("menu").evaluate(el=>Number(getComputedStyle(el).opacity));
   expect(before,"interruption occurs during close").toBeGreaterThan(0);expect(before).toBeLessThan(1);
   expect(Math.abs(after-before),"reopen continues from current opacity").toBeLessThan(.25);
