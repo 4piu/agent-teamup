@@ -500,6 +500,7 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 
 .ui-dialog .compact-form select { min-width: 0; text-overflow: ellipsis; }
 .ui-dialog .compact-form .ui-form-control :is(.ui-select, .ui-input) { width: 100%; max-width: none; }
+.ui-dialog .compact-form [data-slot="native-select-wrapper"] { width: 100%; min-width: 0; }
 .ui-dialog details { margin-top: var(--space-1); }
 .ui-dialog details > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); }
 
@@ -794,8 +795,9 @@ aside.shell-landmark .panel-resizer { grid-column: 3 / 4; left: -.75rem; }
 .attachment-name { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; justify-content: flex-start; }
 .attachment-item a, a.draft-file { color: var(--primary-ink); font-size: var(--text-sm); font-weight: 500; text-decoration: none; }
 button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; background: none; color: var(--primary-ink); padding: 0; cursor: pointer; }
-.attachment-list-row .ui-list-title-line { display: grid !important; }
+.attachment-list-row .ui-list-title-line { display: grid !important; grid-template-columns: minmax(0, 1fr); }
 .attachment-list-row .ui-list-title, .attachment-list-row .ui-list-primary, .attachment-list-row .ui-truncated { width: 100%; max-width: 100%; min-width: 0; }
+.attachment-list-row .ui-list-primary { text-overflow: clip; }
 .attachment-list-row .attachment-details { color: var(--muted-foreground); display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1_5); min-width: 0; font-size: var(--text-sm); }
 .attachment-list-head { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--card); padding-bottom: var(--space-1); }
 .attachment-search { position: relative; display: block; margin: var(--space-1_5) 0 0; }
