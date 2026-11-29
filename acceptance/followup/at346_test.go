@@ -64,9 +64,9 @@ func at346Count(t *testing.T, root, kind string) int {
 	return n
 }
 
-// A-1 (OQ-2, OQ-3): the real route, on a scratch room whose OpenCode runs on a
-// private copy of the owner's app database. Prompts reach the real app.
-func TestAT346A1ModelRefused(t *testing.T) {
+// at346Room starts a scratch room whose OpenCode runs on a private copy of the
+// owner's app database, and returns once the host reports a first OpenCode model list.
+func at346Room(t *testing.T) (*p6RealHost, *fixture, string, []string) {
 	f := newFixture(t)
 	nativeHome := filepath.Join(f.root, "native-home")
 	t.Cleanup(func() {
@@ -120,6 +120,12 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);s.close();d.close()
 		models = at346Models(h)
 		return len(models) > 0
 	}, "real OpenCode's catalog in the private home")
+	return h, f, nativeHome, models
+}
+
+// A-1 (OQ-2, OQ-3): the real route; prompts reach the real app.
+func TestAT346A1ModelRefused(t *testing.T) {
+	h, f, _, models := at346Room(t)
 	// Models come as "provider/model" or "provider/model:effort". The refused
 	// model is a pay-as-you-go one (the report's glm-5.3 by default); the repair
 	// target is an OpenCode Go model when listed, else a free listed model.
@@ -244,4 +250,53 @@ func at346Split(v string) (string, any) {
 		return m, e
 	}
 	return v, nil
+}
+
+// A-2 (MC-1): Add agent for OpenCode right after the session manager starts must
+// list every opencode-go/ model that `opencode models` lists on the same machine.
+// No model turn is sent. The list is read from the host's report, which is what
+// the Add agent dialog offers; the first non-empty report is the one that counts.
+func TestAT346A2CompleteModelList(t *testing.T) {
+	h, _, _, first := at346Room(t)
+	// Plain `opencode models` on the same machine and account (read-only list; a
+	// private home cannot run it because the owner's managed service holds its port).
+	cmd := exec.Command("/usr/bin/opencode", "models")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("fixture: opencode models: %v", err)
+	}
+	var want []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if m := strings.TrimSpace(line); strings.HasPrefix(m, "opencode-go/") {
+			want = append(want, m)
+		}
+	}
+	if len(want) == 0 {
+		t.Fatal("fixture: the owner's account lists no opencode-go/ models; A-2 cannot run")
+	}
+	listed := func(models []string) map[string]bool {
+		set := map[string]bool{}
+		for _, m := range models {
+			set[strings.SplitN(m, ":", 2)[0]] = true
+		}
+		return set
+	}
+	missing := func(models []string) (out []string) {
+		set := listed(models)
+		for _, m := range want {
+			if !set[m] {
+				out = append(out, m)
+			}
+		}
+		return out
+	}
+	if m := missing(first); len(m) > 0 {
+		t.Errorf("MC-1: first OpenCode model list lacks %d of %d opencode-go/ models, e.g. %v", len(m), len(want), m[:min(3, len(m))])
+	}
+	// A later read must not differ from the answer the dialog got.
+	time.Sleep(5 * time.Second)
+	if m := missing(at346Models(h)); len(m) > 0 {
+		t.Errorf("MC-1: the model list five seconds later still lacks %d opencode-go/ models", len(m))
+	}
+	t.Logf("opencode models lists %d opencode-go/ models; first report listed %d models", len(want), len(first))
 }

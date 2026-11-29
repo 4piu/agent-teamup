@@ -2,6 +2,7 @@
 
 ## Changelog
 
+- 2026-11-29: adds A-2 (complete OpenCode model list, MC-1).
 - 2026-11-29: first case list and A-1.
 
 Frozen spec: `dev-notes/implementation/2026-11-29-at346-opencode-model-refused-contract-claude.md`
@@ -17,7 +18,9 @@ Frozen spec: `dev-notes/implementation/2026-11-29-at346-opencode-model-refused-c
 | A-1d | OQ-3 | Start with the same model, unchanged. | It ends in `needs_you` with the same reason again; mail still unseen. |
 | A-1e | OQ-3 | Change model (shipping page route) to an OpenCode Go model, then Start. | `running · idle`; the mail lands (seen by the worker); the model on the row is the new one. |
 
-Minimum real model calls: one refused turn, one repeated refused turn (A-1d),
+| A-2 | MC-1 | On a scratch room, the session manager starts and the host reports OpenCode's models for the first time (what Add agent offers). | That first report, and the one five seconds later, include every `opencode-go/` model `opencode models` lists on the same machine (31 today). No model turn is sent. |
+
+Minimum real model calls (A-1 only; A-2 sends none): one refused turn, one repeated refused turn (A-1d),
 one answered turn on the Go model (A-1e). Mail text asks for one word.
 
 U-1..U-3 are developer unit cases and not repeated here. The conformance run at
@@ -33,5 +36,5 @@ refused model (default: the first listed `opencode/` model, preferring
 `opencode/glm-5.3`, the model in the recorded report).
 
 ```sh
-go test -tags 'acceptance p6one' -count=1 -timeout 6m -v -run '^TestAT346' ./acceptance/followup
+go test -tags 'acceptance p6one' -count=1 -timeout 8m -v -run '^TestAT346' ./acceptance/followup
 ```
