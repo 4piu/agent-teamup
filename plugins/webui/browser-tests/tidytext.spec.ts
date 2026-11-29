@@ -53,13 +53,16 @@ for (const presence of ["online", "offline"] as const) test(`TIDYTEXT B-2 TT-3 b
     human_status: {state: "busy", automatic: false, updated_at: seen}});
   await members(page);
   const row = personRow(page, "Tidy busy person");
-  if (presence === "online") await expect(row.locator(".person-badge")).toHaveText("Busy");
+  await expect(row.getByRole("img", {name: presence === "online" ? "Online" : "Offline", exact: true})).toBeVisible();
+  await expect(row.locator(".person-badge")).toHaveText("Busy");
+  await expect.soft(row.locator(".person-line")).toHaveText(presence === "online" ? "Busy" : /^Busy · Last seen .+$/);
+  await expect.soft(row.locator(".person-line")).not.toContainText(/Online|Offline|Available|Away/);
+  await expect.soft(row.locator(`.person-line time[datetime="${seen}"]`)).toHaveCount(presence === "offline" ? 1 : 0);
   const card = await openMemberCard(page, row);
-  for (const line of [row.locator(".person-body > small > .member-presence"), card.locator(".member-presence")]) {
-    await expect.soft(line).toHaveText(presence === "online" ? "Online" : /^Offline · last seen .+$/);
-    await expect.soft(line).not.toContainText(/Available|Busy|Away/);
-    await expect.soft(line.locator(`time[datetime="${seen}"]`)).toHaveCount(presence === "offline" ? 1 : 0);
-  }
+  const cardPresence = card.locator(".member-presence");
+  await expect.soft(cardPresence).toHaveText(presence === "online" ? "Online" : /^Offline · last seen .+$/);
+  await expect.soft(cardPresence).not.toContainText(/Available|Busy|Away/);
+  await expect.soft(cardPresence.locator(`time[datetime="${seen}"]`)).toHaveCount(presence === "offline" ? 1 : 0);
 });
 
 for (const lastSeen of [seen, null]) test(`TIDYTEXT B-2 TT-4 offline managed worker ${lastSeen ? "with last seen" : "without timestamp"}: one session note`, async ({page}) => {

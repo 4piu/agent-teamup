@@ -298,7 +298,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   expect(posts).toEqual([{kind:"pause",args:{},idempotency_key:expect.any(String)}]);
   const after=await(await request.get(`${mock}/test/snapshot`)).json();
   expect(after.members.find((member:{id:string})=>member.id===worker.id).worker).toEqual(worker.worker);
-  await expect(person.locator(".person-badge")).toHaveText("Working · mail paused");
+  await expect(person.locator(".person-badge")).toHaveText("Busy · mail paused");
   await opener.click();await page.getByRole("menuitem",{name:"Stop current task",exact:true}).click();
   const stop=page.getByRole("dialog",{name:"Stop current task for Worker?",exact:true});
   await expect(stop).toContainText("Codex stops what it's doing now. The conversation is kept.");
@@ -361,13 +361,13 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   // The row is a glance: the avatar with its dot, the name and the activity line;
   // the model, context, limit, subagents and compaction are in the card.
   // ca46296 M-093 / P7 R-19: mail pause also qualifies the row badge.
-  await expect(busy.locator(".person-badge")).toHaveText("Working · mail paused");
+  await expect(busy.locator(".person-badge")).toHaveText("Busy · mail paused");
   await expect(busy).not.toContainText("gpt-x");
   await expect(busy.locator(".session-title")).toHaveCount(0);
   const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});
   let card=await openMemberCard(page,busy);
   await expect(fact(card,"Delivery")).toContainText("Paused");
-  await expect(card.locator(".member-card-chips")).toContainText("Working");
+  await expect(card.locator(".member-card-chips")).toContainText("Busy");
   await expect(fact(card,"Activity")).toContainText("Observed");
   await expect(fact(card,"Model")).toContainText("gpt-x · high");
   await expect(fact(card,"Context")).toContainText("40%");
@@ -383,10 +383,9 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   // An offline member shows a hollow dot and no activity line; the card has its retained last state and when it was last observed online.
   const offline=roster.locator(".person").filter({hasText:"Offline worker"});
   // 68ab605 / P7 P-5: presence is a dot in the roster badge and text in the body.
-  await expect(offline.locator(".person-badge")).toHaveClass(/\bperson-presence-dot\b/);
-  await expect(offline.locator(".person-badge")).toHaveAttribute("aria-hidden", "true");
-  await expect(offline.locator(".person-badge")).toHaveText("");
-  await expect(offline.locator(".person-body > small")).toHaveText(/^Offline/);
+  await expect(offline.locator(".person-badge")).toHaveCount(0);
+  await expect(offline.getByRole("img", {name: "Offline", exact: true})).toHaveAttribute("data-presence", "offline");
+  await expect(offline.locator(".person-body > small")).toHaveText(/^Last seen /);
   await expect(offline.locator('.presence-dot[data-online="false"]')).toBeVisible();
   card=await openMemberCard(page,offline);
   await expect(fact(card,"Activity")).toHaveAttribute("data-historical","true");

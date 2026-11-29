@@ -29,7 +29,7 @@ test("LF-A4 a reconnecting tab shows another member's status change within 1 s",
     await pairFromTerminal(page, fault.launchURL, fault.output);
     await expect(page.locator(".connection"), "setup: the tab's stream is open").toHaveAttribute("data-state", "connected");
     const row = page.locator("#roster-panel .person").filter({has: page.getByText(identity.display_name, {exact: true})});
-    await expect(row.locator(".member-presence"), "setup: the agent is online").toHaveText("Online");
+    await expect(row.getByRole("img", {name: "Online", exact: true}), "setup: the agent is online").toBeVisible();
     fault.dropEvents();
     await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible({timeout: 5000});
     const published = await room.coreCall("PUT", "/v1/session/agent-status", {status: "busy", reason: null, observed_at: new Date().toISOString(),
@@ -41,7 +41,7 @@ test("LF-A4 a reconnecting tab shows another member's status change within 1 s",
     fault.restoreEvents();
     await reopened;
     const openedAt = Date.now();
-    await expect(row.locator(".person-badge"), "the changed status shows").toHaveText("Working", {timeout: Math.max(1, openedAt + 1000 - Date.now())});
+    await expect(row.locator(".person-badge"), "the changed status shows").toHaveText("Busy", {timeout: Math.max(1, openedAt + 1000 - Date.now())});
     await page.waitForTimeout(1500);
     expect(snapshots, "no room reload beyond the one reconnect refresh").toBeLessThanOrEqual(1);
   } finally {

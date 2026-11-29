@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {boundsFindings} from "./bounds";
-import {memberCard} from "./member-card-helpers";
+import {closeMemberCard, memberCard, openMemberCard} from "./member-card-helpers";
 import {mock, p6Command, p6Fixture, p6Worker} from "./p6-fixture";
 
 // AT-335 B-1..B-5. This uses the shared browser room and its model-free host
@@ -47,7 +47,7 @@ async function loadFixture(page: Page, options: {busyActivity?: boolean; fillers
   const managedTemplate = snapshot.members.find((member: any) => member.id === "mem_worker1");
   const now = fixtureNow;
   const roster = [
-    {...structuredClone(personTemplate), id: "mem_at335_person", display_name: names.person, presence: "online", last_online_at: now, revision: 1},
+    {...structuredClone(personTemplate), id: "mem_at335_person", display_name: names.person, presence: "online", human_status: null, last_online_at: now, revision: 1},
     managed(managedTemplate, "mem_at335_idle", names.idle, "running", "idle", null),
     managed(managedTemplate, "mem_at335_busy", names.busy, "running", "busy", options.busyActivity === false ? null : longActivity),
     managed(managedTemplate, pendingMemberID, names.pending, "stopped", null, null),
@@ -77,6 +77,8 @@ const textLines = (locator: Locator) => locator.evaluate(element => {
   return new Set([...range.getClientRects()].filter(rect => rect.width > 0 && rect.height > 0).map(rect => Math.round(rect.y * 2) / 2)).size;
 });
 
+const staysOnOneLine = (locator: Locator) => locator.evaluate(element => element.scrollHeight <= element.clientHeight + 1);
+
 const touchActionGeometry = (button: Locator) => button.evaluate(element => {
   const node = element as HTMLElement;
   const box = node.getBoundingClientRect();
@@ -92,7 +94,7 @@ const touchActionGeometry = (button: Locator) => button.evaluate(element => {
     {x: center.x - dx, y: center.y + dy}, {x: center.x, y: center.y + dy}, {x: center.x + dx, y: center.y + dy}
   ];
   const target = {left: center.x - width / 2, right: center.x + width / 2, top: center.y - height / 2, bottom: center.y + height / 2};
-  const badge = node.closest(".person-head")?.querySelector<HTMLElement>(".person-badge")?.getBoundingClientRect();
+  const badge = node.closest(".person")?.querySelector<HTMLElement>(".person-badge")?.getBoundingClientRect();
   return {
     coarse: matchMedia("(pointer: coarse)").matches,
     width,
@@ -109,16 +111,36 @@ const lineGeometry = (item: Locator) => item.evaluate(element => {
     const box = node.getBoundingClientRect();
     return {right: box.right, clipped: node.scrollWidth > node.clientWidth + 1, overflow: getComputedStyle(node).textOverflow};
   };
-  return {lineRight: line.getBoundingClientRect().right, presence: metric(".member-presence"),
+  return {lineRight: line.getBoundingClientRect().right,
+    badge: line.querySelector(".person-badge") ? metric(".person-badge") : null,
+    seen: line.querySelector(".person-fact-time") ? metric(".person-fact-time") : null,
     fact: line.querySelector(".person-fact-text") ? metric(".person-fact-text") : null};
 });
+
+type Box = {x: number; y: number; width: number; height: number};
+const rowBoxes = (item: Locator) => item.evaluate(element => {
+  const selectors = [".member-avatar-button", ".person-body", ".person-head", ".person-name", ".person-dot", ".person-line", ".person-badge", ".person-fact-text", ".member-actions"];
+  return Object.fromEntries(selectors.flatMap(selector => {
+    const node = element.querySelector<HTMLElement>(selector);
+    if (!node) return [];
+    const {x, y, width, height} = node.getBoundingClientRect();
+    return [[selector, {x, y, width, height}]];
+  })) as Record<string, Box>;
+});
+
+function expectSameBoxes(before: Record<string, Box>, after: Record<string, Box>, label: string) {
+  expect(Object.keys(after), `${label}: the same boxes exist`).toEqual(Object.keys(before));
+  for (const [selector, first] of Object.entries(before)) for (const edge of ["x", "y", "width", "height"] as const) {
+    expect(Math.abs(after[selector][edge] - first[edge]), `${label}: ${selector} ${edge}`).toBeLessThanOrEqual(.5);
+  }
+}
 
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("AT-335 B-1: every member state is one 56px two-line row at every width and theme", async ({page}, testInfo) => {
+test("AT-335 B-1 / AT-369 MR-2: every member state is one 56px row with only the applicable second line", async ({page}, testInfo) => {
   const check = expect.configure({soft: true});
   const {roster} = await loadFixture(page);
   check(longName).toHaveLength(60);
@@ -135,9 +157,10 @@ test("AT-335 B-1: every member state is one 56px two-line row at every width and
         check(box, `${colorScheme} ${width}: ${member.display_name} is visible`).not.toBeNull();
         check(box!.height, `${colorScheme} ${width}: ${member.display_name} height`).toBeGreaterThanOrEqual(55.5);
         check(box!.height, `${colorScheme} ${width}: ${member.display_name} height`).toBeLessThanOrEqual(56.5);
-        const name = item.locator(".person-name"), line2 = item.locator(".member-presence").locator("xpath=..");
+        const name = item.locator(".person-name"), line2 = item.locator(".person-line");
         check(await textLines(name), `${colorScheme} ${width}: ${member.display_name} name line`).toBe(1);
-        check(await textLines(line2), `${colorScheme} ${width}: ${member.display_name} detail line`).toBe(1);
+        check(await line2.count(), `${colorScheme} ${width}: ${member.display_name} line-2 presence`).toBe(member.kind === "agent" ? 1 : 0);
+        if (member.kind === "agent") check(await staysOnOneLine(line2), `${colorScheme} ${width}: ${member.display_name} detail line`).toBe(true);
         check(await item.getByRole("button", {name: `Drag ${member.display_name} to reorder`, exact: true}).count(), `${colorScheme} ${width}: no drag handle`).toBe(0);
         if (!phone(page)) await name.hover();
         const edge = box!.x + box!.width + .5;
@@ -164,20 +187,19 @@ test("AT-335 B-1: every member state is one 56px two-line row at every width and
         check(avatar, `${colorScheme} ${width}: first member avatar is visible`).not.toBeNull();
         check(Math.abs(avatar!.x - title!.x), `${colorScheme} ${width}: avatar left edge matches the Members title`).toBeLessThanOrEqual(1);
       }
-      check(row(page, names.busy).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: long activity is on line 2`).toContainText(longActivity);
-      check(row(page, names.pending).locator(".member-presence").locator("xpath=.."), `${colorScheme} ${width}: pending command is on line 2`).toContainText("Waiting for the host");
+      check(row(page, names.busy).locator(".person-line"), `${colorScheme} ${width}: long activity is on line 2`).toContainText(longActivity);
+      check(row(page, names.pending).locator(".person-line"), `${colorScheme} ${width}: pending command is on line 2`).toContainText("Waiting for the host");
       if (width === 900 || width === 390) {
         const offline = await lineGeometry(row(page, names.offline));
-        check(offline.presence.right, `${colorScheme} ${width}: Offline agent presence stays inside line 2`).toBeLessThanOrEqual(offline.lineRight + .5);
-        check(offline.presence.overflow, `${colorScheme} ${width}: shortened Offline agent presence is ellipsized`).toBe("ellipsis");
+        check(offline.seen?.right, `${colorScheme} ${width}: Last seen stays inside line 2`).toBeLessThanOrEqual(offline.lineRight + .5);
         if (width === 900) {
           const panel = await page.locator("#roster-panel").boundingBox();
           check(panel!.width, `${colorScheme} ${width}: roster keeps the AT-352 288px floor`).toBeGreaterThanOrEqual(287.5);
         }
-        check(offline.presence.clipped, `${colorScheme} ${width}: Offline agent presence stays whole`).toBe(false);
+        check(offline.seen?.clipped, `${colorScheme} ${width}: Last seen stays whole`).toBe(false);
 
         const busy = await lineGeometry(row(page, names.busy));
-        check(busy.presence.clipped, `${colorScheme} ${width}: presence stays whole while row text can shrink`).toBe(false);
+        check(busy.badge?.clipped, `${colorScheme} ${width}: badge stays whole while row text can shrink`).toBe(false);
         check(busy.fact?.clipped, `${colorScheme} ${width}: row text shrinks before presence`).toBe(true);
         check(busy.fact?.overflow, `${colorScheme} ${width}: shortened row text is ellipsized`).toBe("ellipsis");
       }
@@ -186,6 +208,67 @@ test("AT-335 B-1: every member state is one 56px two-line row at every width and
       check(findings, `${colorScheme} ${width}: layout bounds`).toEqual([]);
       const axe = await new AxeBuilder({page}).include("#roster-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       check(axe.violations, `${colorScheme} ${width}: accessibility`).toEqual([]);
+    }
+  }
+});
+
+test("AT-369 B-1: dots, badge-first line 2, fixed Busy/Idle width and hover-stable boxes", async ({page}, testInfo) => {
+  const {roster} = await loadFixture(page);
+  const widths = testInfo.project.name === "phone" ? [390] : [1440];
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({colorScheme});
+    for (const width of widths) {
+      await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+      await showMembers(page);
+      const person = row(page, names.person), offline = row(page, names.offline), busy = row(page, names.busy), idle = row(page, names.idle);
+      const onlineName = person.getByRole("img", {name: "Online", exact: true});
+      const offlineName = offline.getByRole("img", {name: "Offline", exact: true});
+      await expect(onlineName).toHaveAttribute("data-presence", "online");
+      await expect(offlineName).toHaveAttribute("data-presence", "offline");
+      const onlineDot = person.locator(".member-avatar-button .presence-dot");
+      const offlineDot = offline.locator(".member-avatar-button .presence-dot");
+      for (const dot of [onlineDot, offlineDot]) {
+        await expect(dot).toHaveCSS("width", "10px");
+        await expect(dot).toHaveCSS("height", "10px");
+      }
+      expect(await onlineDot.evaluate(node => ({background: getComputedStyle(node).backgroundColor, border: getComputedStyle(node).borderWidth}))).toEqual(expect.objectContaining({border: "0px"}));
+      expect(await onlineDot.evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+      const offlineStyle = await offlineDot.evaluate(node => ({background: getComputedStyle(node).backgroundColor, panel: getComputedStyle(node.closest("#roster-panel")!).backgroundColor, border: getComputedStyle(node).borderWidth}));
+      expect(offlineStyle.border).toBe("2px");
+      expect(offlineStyle.background).toBe(offlineStyle.panel);
+
+      await expect(person.locator(".person-line")).toHaveCount(0);
+      await expect(busy.locator(".person-line")).toHaveText(`Busy · ${longActivity}`);
+      await expect(busy.locator(".person-line")).not.toContainText(/Online|Offline/);
+      await expect(offline.locator(".person-line")).toHaveText(/^Last seen /);
+      await expect(offline.locator(".person-line")).not.toContainText("Offline");
+      for (const badge of [busy.locator(".person-badge"), idle.locator(".person-badge")]) {
+        await expect(badge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
+      }
+      const badgeWidths = await Promise.all([busy, idle].map(async item => (await item.locator(".person-badge").boundingBox())!.width));
+      expect(Math.abs(badgeWidths[0] - badgeWidths[1]), `${colorScheme} ${width}: Busy and Idle widths ${badgeWidths.join("/")}`).toBeLessThanOrEqual(.5);
+
+      if (testInfo.project.name === "desktop") {
+        await page.mouse.move(0, 0);
+        const before = await rowBoxes(busy);
+        await busy.locator(".person-name").hover();
+        const hovered = await rowBoxes(busy);
+        await page.mouse.move(0, 0);
+        const after = await rowBoxes(busy);
+        expectSameBoxes(before, hovered, `${colorScheme} ${width}: hover`);
+        expectSameBoxes(before, after, `${colorScheme} ${width}: no hover`);
+      }
+
+      const card = await (async () => {
+        const target = roster.find(member => member.display_name === names.busy)!;
+        expect(target.worker.sub_state).toBe("busy");
+        return openMemberCard(page, busy);
+      })();
+      const cardBadge = card.locator(".member-card-chips .ui-badge").filter({hasText: /^Busy$/}).first();
+      await expect(cardBadge).toHaveText("Busy");
+      await expect(cardBadge).toHaveAttribute("data-fixed", "true");
+      await expect(cardBadge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
+      await closeMemberCard(page);
     }
   }
 });
@@ -236,6 +319,7 @@ test("AT-335 B-4: desktop menu Move down and Alt+Up each move once and retain ro
   test.skip(testInfo.project.name !== "desktop", "desktop keyboard flow");
   await loadFixture(page);
   const before = await shownNames(page), moving = before[0], movingID = await row(page, moving).getAttribute("data-order-id");
+  await row(page, moving).locator(".person-name").hover();
   await row(page, moving).getByRole("button", {name: `Actions for ${moving}`, exact: true}).click();
   await page.getByRole("menuitem", {name: "Move down", exact: true}).click();
   await expect.poll(() => shownNames(page)).toEqual([before[1], moving, ...before.slice(2)]);
@@ -248,14 +332,18 @@ test("AT-335 B-4: desktop menu Move down and Alt+Up each move once and retain ro
   await expect.poll(focusedRow).toBe(movingID);
 });
 
-test("AT-352: pointer-returned focus does not keep the member action or its badge inset", async ({page}, testInfo) => {
+test("AT-352 / AT-369: pointer-returned focus hides the action without moving the row", async ({page}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop pointer flow");
   await loadFixture(page);
   await page.route(url => url.pathname.endsWith("/api/v1/workers/mem_at335_idle/conversation"), route => route.fulfill({json: {
     conversation: "at352", older: null, newer: "at352:end", replaced: false, items: []
   }}));
   const item = row(page, names.idle);
+  const actions = item.locator(".member-actions");
   const action = item.getByRole("button", {name: `Actions for ${names.idle}`, exact: true});
+  await page.mouse.move(page.viewportSize()!.width - 10, 10);
+  const before = await rowBoxes(item);
+  await item.locator(".person-name").hover();
   await action.click();
   await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();
   const panel = page.getByRole("dialog", {name: names.idle, exact: true});
@@ -263,12 +351,8 @@ test("AT-352: pointer-returned focus does not keep the member action or its badg
   await expect(panel).toHaveCount(0);
   await page.mouse.move(page.viewportSize()!.width - 10, 10);
 
-  await expect.poll(() => action.evaluate(element => getComputedStyle(element).opacity)).toBe("0");
-  const edges = await item.evaluate(element => ({
-    head: element.querySelector<HTMLElement>(".person-head")!.getBoundingClientRect().right,
-    badge: element.querySelector<HTMLElement>(".person-badge")!.getBoundingClientRect().right
-  }));
-  expect(Math.abs(edges.badge - edges.head), JSON.stringify(edges)).toBeLessThanOrEqual(1);
+  await expect.poll(() => actions.evaluate(element => getComputedStyle(element).opacity)).toBe("0");
+  expectSameBoxes(before, await rowBoxes(item), "pointer-returned focus");
 });
 
 test("AT-335 B-5: a touch swipe from a member row scrolls without changing order", async ({page, request, context}, testInfo) => {

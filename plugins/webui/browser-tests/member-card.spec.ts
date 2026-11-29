@@ -53,7 +53,7 @@ test("keyboard focus opens the card, which the avatar's description reads, and E
   await expect(memberCard(page)).toBeVisible();
   const id = (await memberCard(page).locator(".member-card-content").getAttribute("id"))!;
   await expect(trigger).toHaveAttribute("aria-describedby", id);
-  await expect(trigger).toHaveAccessibleDescription(/Claude 98d7fe32.*Working.*Model.*claude-opus-5-5/s);
+  await expect(trigger).toHaveAccessibleDescription(/Claude 98d7fe32.*Busy.*Model.*claude-opus-5-5/s);
   await page.keyboard.press("Escape");
   await expect(memberCard(page)).toHaveCount(0);
   await expect(trigger).not.toHaveAttribute("aria-describedby", /.+/);

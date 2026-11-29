@@ -104,28 +104,26 @@ test("P-5 R-15 presence words occur only in detail while other badge words stay"
  await open(page);const snap=await room.coreCall<{members:Array<{id:string;kind:string;display_name:string;presence:string}>}>("GET","/v1/members",undefined,operator);expect(snap.status).toBe(200);
  const human=snap.body.members.find(m=>m.kind==="human")!;expect(human,"setup: real room human").toBeTruthy();expect(human.presence).toBe("online");
  if(page.viewportSize()!.width<600)await page.getByRole("button",{name:"Members",exact:true}).click();
- const row=page.locator("#roster-panel .person").filter({has:page.getByText(human.display_name,{exact:true})});await expect(row).toHaveCount(1);await expect(row.locator(".member-presence")).toContainText("Online");
+ const row=page.locator("#roster-panel .person").filter({has:page.getByText(human.display_name,{exact:true})});await expect(row).toHaveCount(1);await expect(row.getByRole("img",{name:"Online",exact:true})).toBeVisible();
  // Clarified P-5 at dev-notes 2a348ad: non-presence words must remain.
  for(const [state,label] of [["available","Available"],["busy","Busy"],["away","Away"]] as const){
   expect((await room.coreCall("PUT","/v1/session/human-status",{state,automatic:false},humanLease)).status,"setup: real declared human status").toBe(200);
   await expect(row.locator(".person-badge"),`P-5: retain ${label}`).toHaveText(label);
-  await expect(row.locator(".person-body > small > .member-presence")).toHaveText("Online");
-  expect((await row.innerText()).match(/\bOnline\b/g),"P-5: Online occurs once").toHaveLength(1);
+  await expect(row.locator(".person-line")).not.toContainText(/Online|Offline/);
  }
  // Delivery follow-up: preserve real online agent activity badge words as well.
  const agent=page.locator("#roster-panel .person").filter({has:page.getByText(identity.display_name,{exact:true})});
  const active=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/agent",identity);expect(active.status,"setup: real self-run agent reconnects").toBe(201);
  try {
-  for(const [status,label] of [["idle","Idle"],["busy","Working"],["waiting","Waiting"]] as const){
+  for(const [status,label] of [["idle","Idle"],["busy","Busy"],["waiting","Waiting"]] as const){
    const result=await room.coreCall("PUT","/v1/session/agent-status",{status,reason:status==="waiting"?{code:"human_answer",summary:"Waiting for a human answer."}:null,observed_at:new Date().toISOString(),native_support:{start:true,queue:false,steer:false,interrupt:false}},active.body.session_handle);
    expect(result.status,"setup: real agent status publication").toBe(200);await expect(agent.locator(".person-badge"),`P-5: retain ${label}`).toHaveText(label);
-   await expect(agent.locator(".member-presence")).toHaveText("Online");
+   await expect(agent.getByRole("img",{name:"Online",exact:true})).toBeVisible();
   }
  } finally {expect((await room.coreCall("DELETE","/v1/session",undefined,active.body.session_handle)).status,"setup: real self-run agent closes").toBe(204);}
  const members=await room.coreCall<{members:Array<{id:string;presence:string;last_online_at:string|null}>}>("GET","/v1/members",undefined,operator);expect(members.status).toBe(200);
  const offline=members.body.members.find(m=>m.id===joined.body.member.id)!;expect(offline.presence,"setup: room confirms offline agent").toBe("offline");expect(offline.last_online_at,"setup: real last-seen timestamp").toBeTruthy();
- await expect(agent.locator(".member-presence")).toContainText("Offline · last seen");await capture(page,"P-5-offline-agent-and-preserved-person-status");
- expect.soft((await agent.innerText()).match(/\bOffline\b/g),"P-5: Offline occurs once").toHaveLength(1);
- await expect(agent.locator(".person-badge"),"P-5: presence-only badge contains no word").toHaveText("");
- await expect(agent.locator(".person-badge .ui-badge-dot"),"P-5: presence-only badge retains dot").toHaveCount(1);
+ await expect(agent.getByRole("img",{name:"Offline",exact:true})).toBeVisible();await expect(agent.locator(".person-line")).toContainText("Last seen");await capture(page,"P-5-offline-agent-and-preserved-person-status");
+ await expect(agent.locator(".person-line")).not.toContainText("Offline");
+ await expect(agent.locator(".person-badge"),"P-5: presence-only badge is absent").toHaveCount(0);
 });

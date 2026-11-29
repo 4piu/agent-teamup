@@ -386,7 +386,7 @@ test("real core preserves exact browser admission and shows live read state", as
     await expect(page.getByRole("dialog",{name:"Add recipient",exact:true}).getByRole("button",{name:"Protocol Worker",exact:true})).toHaveCount(1);await page.keyboard.press("Escape");
     if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Members", exact: true}).click();
     const person = page.locator("#roster-panel .person").filter({hasText: "Protocol Worker"});
-    await expect(person.getByText("Working", {exact: true})).toBeVisible();
+    await expect(person.getByText("Busy", {exact: true})).toBeVisible();
     const memberResponse = await page.request.get(await browserAPI(page, `/members/${memberID}`));
     expect(memberResponse.status()).toBe(200);
     const member = await memberResponse.json() as Member;
@@ -431,8 +431,8 @@ test("real core preserves exact browser admission and shows live read state", as
     closed = true;
     if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Members", exact: true}).click();
     const offline = page.locator(".person").filter({hasText: "Protocol Worker"});
-    await expect(offline.locator(".person-presence-dot")).toHaveCount(1);
-    await expect(offline.locator(".member-presence")).toHaveText(/^Offline · last seen .+/);
+    await expect(offline.getByRole("img", {name: "Offline", exact: true})).toBeVisible();
+    await expect(offline.locator(".person-line")).toHaveText(/^Last seen .+/);
     const historicalResponse = await page.request.get(await browserAPI(page, `/members/${memberID}`));
     expect(historicalResponse.status()).toBe(200);
     expect((await historicalResponse.json()).activity).toMatchObject({status: "busy", reason: null, historical: true});

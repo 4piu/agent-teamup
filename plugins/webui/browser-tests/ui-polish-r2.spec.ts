@@ -54,58 +54,63 @@ test("C-2: every recipient picker row's content starts at the row's left padding
   expect(offsets.some((row) => row.id === "*")).toBe(true);
 });
 
-test("C-3: pointer rows keep no slot for the hidden ⋯; on hover or focus it shows after the badge, which stays; touch keeps it visible at 44 px", async ({page}, info) => {
+test("C-3 / AT-369: hover and focus reveal ⋯ without moving row content; touch keeps it visible at 44 px", async ({page}, info) => {
   await load(page);
   const rows = page.locator("#roster-panel .person");
   expect(await rows.count()).toBeGreaterThan(3);
   const geometry = () => rows.evaluateAll((items) => items.map((row) => {
-    const head = row.querySelector(".person-head")!.getBoundingClientRect();
-    const name = row.querySelector(".person-name")!.getBoundingClientRect();
-    const badge = row.querySelector(".person-badge")!.getBoundingClientRect();
+    const box = (selector: string) => {
+      const element = row.querySelector<HTMLElement>(selector);
+      if (!element) return null;
+      const {x, y, width, height} = element.getBoundingClientRect();
+      return {x, y, width, height};
+    };
+    const actions = row.querySelector<HTMLElement>(".member-actions");
     const more = row.querySelector(".member-actions .ui-button") as HTMLElement | null;
     const moreBox = more?.getBoundingClientRect();
-    return {row: {height: row.getBoundingClientRect().height}, head: {right: head.right}, name: {right: name.right},
-      badge: {left: badge.left, right: badge.right, top: badge.top, width: badge.width},
-      more: more && moreBox ? {opacity: getComputedStyle(more).opacity, left: moreBox.left, right: moreBox.right, width: moreBox.width, height: moreBox.height, centre: moreBox.left + moreBox.width / 2} : null};
+    const {x, y, width, height} = row.getBoundingClientRect();
+    return {row: {x, y, width, height}, head: box(".person-head"), name: box(".person-name"), line: box(".person-line"), badge: box(".person-badge"),
+      more: more && moreBox ? {opacity: getComputedStyle(actions!).opacity, x: moreBox.x, y: moreBox.y, width: moreBox.width, height: moreBox.height} : null};
   }));
   if (info.project.name === "phone") {
-    // Touch: ⋯ always visible in its own 44 px column; the badge and the ⋯ do not overlap.
+    // Touch: ⋯ is always visible and retains the standing 44 px target.
     for (const row of (await geometry()).filter((item) => item.more)) {
       expect(row.more!.opacity).toBe("1");
       expect(Math.round(row.more!.width)).toBeGreaterThanOrEqual(44);
       expect(Math.round(row.more!.height)).toBeGreaterThanOrEqual(44);
-      expect(row.more!.centre - row.more!.width / 2).toBeGreaterThanOrEqual(row.badge.right - 1);
+      expect(row.more!.x + row.more!.width).toBeLessThanOrEqual(row.row!.x + row.row!.width + .5);
     }
     return;
   }
   await page.mouse.move(2, 2);
   const idle = await geometry();
-  // No empty slot: every badge ends at its row's right edge, so the badges line up (the roster's rows share one right edge).
-  for (const row of idle) expect(Math.abs(row.badge.right - row.head.right)).toBeLessThanOrEqual(1);
-  expect(new Set(idle.map((row) => Math.round(row.badge.right))).size).toBe(1);
   for (const row of idle.filter((item) => item.more)) expect(row.more!.opacity).toBe("0");
-  // AT-335 replaced the old over-badge hover rule: shown, the compact ⋯ follows the visible badge and takes its width from the name.
   const target = rows.nth(idle.findIndex((row) => row.more));
   await target.hover();
   const hovered = (await geometry())[idle.findIndex((row) => row.more)];
   const before = idle[idle.findIndex((row) => row.more)];
-  const gap = parseFloat(await target.locator(".person-head").evaluate((head) => getComputedStyle(head).columnGap));
   expect(hovered.more!.opacity).toBe("1");
-  expect(Math.abs(hovered.more!.right - hovered.head.right)).toBeLessThanOrEqual(1);
-  expect(Math.abs(hovered.badge.right + gap - hovered.more!.left)).toBeLessThanOrEqual(1);
-  expect(hovered.name.right).toBeLessThanOrEqual(hovered.badge.left + 1);
-  expect(Math.abs(hovered.badge.top - before.badge.top)).toBeLessThanOrEqual(.5);
-  expect(Math.abs(hovered.row.height - 56)).toBeLessThanOrEqual(.5);
+  for (const part of ["row", "head", "name", "line", "badge"] as const) {
+    expect(Boolean(hovered[part]), `${part} still exists`).toBe(Boolean(before[part]));
+    if (!before[part] || !hovered[part]) continue;
+    for (const edge of ["x", "y", "width", "height"] as const) expect(Math.abs(hovered[part]![edge] - before[part]![edge]), `${part} ${edge}`).toBeLessThanOrEqual(.5);
+  }
+  expect(Math.abs(hovered.more!.x - before.more!.x)).toBeLessThanOrEqual(.5);
+  expect(Math.abs(hovered.more!.y - before.more!.y)).toBeLessThanOrEqual(.5);
+  expect(Math.abs(hovered.row!.height - 56)).toBeLessThanOrEqual(.5);
   const compact = parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)) * 1.75;
   expect(Math.abs(hovered.more!.width - compact)).toBeLessThanOrEqual(.5);
   expect(Math.abs(hovered.more!.height - compact)).toBeLessThanOrEqual(.5);
-  expect(await target.locator(".person-badge").evaluate((badge) => getComputedStyle(badge).visibility)).toBe("visible");
   // Keyboard focus on ⋯ shows it too; pointer-returned focus alone stays hidden (AT-352).
   await page.mouse.move(2, 2);
   await page.keyboard.press("Tab");
   await target.locator(".member-actions .ui-button").focus();
-  await expect(target.locator(".member-actions .ui-button")).toHaveCSS("opacity", "1");
-  await expect(target.locator(".person-badge")).toHaveCSS("visibility", "visible");
+  await expect(target.locator(".member-actions")).toHaveCSS("opacity", "1");
+  const focused = (await geometry())[idle.findIndex((row) => row.more)];
+  for (const part of ["row", "head", "name", "line", "badge"] as const) {
+    if (!before[part] || !focused[part]) continue;
+    for (const edge of ["x", "y", "width", "height"] as const) expect(Math.abs(focused[part]![edge] - before[part]![edge]), `focus ${part} ${edge}`).toBeLessThanOrEqual(.5);
+  }
 });
 
 // C-4: the decided Settings texts (contract B.4). General and Access show exactly the listed help texts and labels.
@@ -207,30 +212,30 @@ test("C-6: replying to your own message (Reply and Reply all) addresses its orig
   }
 });
 
-// P6 R-36 replaces manager pause states with reported app state. Preserve
-// the badge/spinner and reduced-motion presentation assertions on those states.
+// P6 R-36 replaces manager pause states with reported app state. AT-369 keeps
+// every agent badge text-only, including transitional states.
 const pausing = "opencode-worker a1b2c3";
-for (const [state, sub_state, word, busy] of [["starting", null, "Starting", true], ["recovering", null, "Recovering", true], ["running", "busy", "Working", false], ["stopped", null, "Stopped", false], ["needs_you", null, "Needs you", false]] as const) {
-  test(`P6 R-36 / C-7: report ${state}/${sub_state} shows "${word}"${busy ? " with a spinner" : " and no spinner"}`, async ({page, request}) => {
+for (const [state, sub_state, word] of [["starting", null, "Starting"], ["recovering", null, "Recovering"], ["running", "busy", "Busy"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const) {
+  test(`P6 R-36 / C-7: report ${state}/${sub_state} shows text-only "${word}"`, async ({page, request}) => {
     const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
     const worker = snapshot.members.find((member: {id:string}) => member.id === "mem_worker1").worker;
     expect((await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", worker:{...worker, state, sub_state}}})).ok()).toBe(true);
     await load(page);
     const badge = personRow(page, pausing).locator(".person-badge");
     await expect(badge).toHaveText(word);
-    await expect(badge.locator(".ui-badge-spinner")).toHaveCount(busy ? 1 : 0);
+    await expect(badge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
   });
 }
 
-test("C-7: the badge spinner stands still under reduced motion", async ({page, request}) => {
+test("C-7 / AT-369: a transitional badge stays text-only under either motion preference", async ({page, request}) => {
   await page.emulateMedia({reducedMotion: "reduce"});
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const worker = snapshot.members.find((member: {id:string}) => member.id === "mem_worker1").worker;
   expect((await request.post(`${mock}/test/worker`, {data:{member_id:"mem_worker1", worker:{...worker, state:"starting", sub_state:null}}})).ok()).toBe(true);
   await load(page);
-  const spinner = personRow(page, pausing).locator(".ui-badge-spinner");
-  await expect(spinner).toHaveCount(1);
-  expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+  const badge = personRow(page, pausing).locator(".person-badge");
+  await expect(badge).toHaveText("Starting");
+  await expect(badge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
   await page.emulateMedia({reducedMotion: "no-preference"});
-  expect(await spinner.evaluate((element) => getComputedStyle(element).animationName)).toBe("spin");
+  await expect(badge.locator(".ui-badge-dot, .ui-badge-spinner")).toHaveCount(0);
 });

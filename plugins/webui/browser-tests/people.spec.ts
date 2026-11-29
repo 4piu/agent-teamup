@@ -23,19 +23,20 @@ test("an agent row shows the presence dot and an activity line; the details are 
   await loadDemo(page);
   const claude = person(page, "Claude 98d7fe32");
   const badge = claude.locator(".person-badge");
-  await expect(badge).toHaveText("Working");
+  await expect(badge).toHaveText("Busy");
   await expect(claude.getByRole("button", {name: "Claude 98d7fe32, online"})).toBeVisible();
   await expect(claude.locator('.presence-dot[data-online="true"]')).toBeVisible();
   // The row keeps the avatar, name, one status badge and one fact line; everything else is in the card.
   for (const moved of ["claude-opus-5-5", "2 subagents", "context"]) await expect(claude).not.toContainText(moved);
-  await expect(claude).toContainText("Online");
+  await expect(claude.getByRole("img", {name: "Online", exact: true})).toBeVisible();
+  await expect(claude.locator(".person-line")).not.toContainText("Online");
   await expect(claude.locator(".person-fact-text")).toContainText("Web UI accessibility review");
   const card = await openMemberCard(page, claude);
   await expect(card.locator("dd", {hasText: "claude-opus-5-5 · high"})).toHaveCount(1);
   await expect(card.locator("dt", {hasText: /^Subagents$/})).toHaveCount(1);
   await expect(card.getByText("Web UI accessibility review", {exact: true})).toBeVisible();
   await expect(card.locator("dt", {hasText: /^Conversation$/})).toHaveCount(1);
-  await expect(card.locator(".member-card-chips")).toContainText("Working");
+  await expect(card.locator(".member-card-chips")).toContainText("Busy");
 });
 
 test("the card lists the rest in plain words, with bars that also state their numbers", async ({page}) => {

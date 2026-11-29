@@ -163,7 +163,7 @@ for (const edge of ["Home", "End"] as const) test(`member rows stay 56px high wi
     expect(await strong.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
     expect(await strong.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
     await expect(strong).toHaveAttribute("title", name);
-    const detail = row.locator(".member-presence").locator("xpath=..");
+    const detail = row.locator(".person-line");
     expect(await detail.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
     for (const part of [detail, row.locator(".member-avatar-button"), row.getByRole("button", {name: /^Actions for/})]) {
       const box = (await part.boundingBox())!;

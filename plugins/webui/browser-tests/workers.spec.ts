@@ -40,7 +40,7 @@ test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 test("P6 R-35/R-36: each agent card shows report chips without removed binding internals", async ({page}) => {
   await people(page);
   const working = await openProfile(page, personRow(page, name));
-  await expect(working.locator(".member-card-chips")).toContainText("Working");
+  await expect(working.locator(".member-card-chips")).toContainText("Busy");
   await expect(working.getByRole("textbox", {name:"Binding ID"})).toHaveCount(0);
   await expect(working.getByText("Controller", {exact:true})).toHaveCount(0);
   await expect(working.getByRole("button", {name:"Inspect binding"})).toHaveCount(0);

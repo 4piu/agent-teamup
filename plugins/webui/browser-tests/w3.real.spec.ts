@@ -60,7 +60,7 @@ test("W3-2 R-18/D-R21: Not reported yet has no worker actions",async({page})=>{
 for(const [id,state,sub,badge,actions] of [
  [3,"starting",null,"Starting",["Stop"]],
  [4,"running","idle","Idle",["Stop","Clear conversation","Change model"]],
- [5,"running","busy","Working",["Stop","Change model"]],
+ [5,"running","busy","Busy",["Stop","Change model"]],
  [7,"stopped",null,"Stopped",["Start"]],
 ] as const)test(`W3-${id} R-18/D-R21: ${badge} row, card and exact actions`,async({page})=>{
  // R-42/R-52: the fixture explicitly offers model changes, including while busy.

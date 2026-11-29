@@ -33,7 +33,7 @@ try {
   await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected');
   if (viewport === 'phone') await page.getByRole('button', {name:'Members',exact:true}).click();
   const row = page.locator('#roster-panel .person').filter({has:page.locator('.person-name', {hasText:name})});
-  await expect(row.locator('.person-badge')).toHaveText('Working');
+  await expect(row.locator('.person-badge')).toHaveText('Busy');
   signal('ready');
   await row.getByRole('button', {name:`Actions for ${name}`,exact:true}).click();
   await expect(page.getByRole('menuitem', {name:'Change model',exact:true})).toBeVisible();

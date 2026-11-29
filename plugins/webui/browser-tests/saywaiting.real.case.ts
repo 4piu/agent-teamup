@@ -35,7 +35,7 @@ for(const which of ['A-1','A-2'])test(`SAYWAITING ${which}: real hooks and deskt
  }
  try{
   await room.start(plugin);await auth();await connect();await pairFromTerminal(page,room.launchURL,()=>room.browserOutput);
-  if(which==='A-1')for(const [name,status,label]of [['user_prompt_submit','busy','Working'],['permission_request','waiting','Waiting'],['post_tool_use','busy','Working'],['permission_request','waiting','Waiting'],['permission_denied','busy','Working'],['stop','idle','Idle']])await event(name,status,label);
+  if(which==='A-1')for(const [name,status,label]of [['user_prompt_submit','busy','Busy'],['permission_request','waiting','Waiting'],['post_tool_use','busy','Busy'],['permission_request','waiting','Waiting'],['permission_denied','busy','Busy'],['stop','idle','Idle']])await event(name,status,label);
   else{
    await hook!.call('session_event',{native_subject:subject,event:'stop'});const before=await member();expect(before).toBeDefined();
    await hook!.close();hook=undefined;room.stopRoom();room.teamup('install',process.env.SAYWAITING_CANDIDATE_CORE!);room.startRoom();await auth();await connect();await page.reload();

@@ -20,8 +20,8 @@ test("C-A3.1: at 1440 px every name of 18 characters or fewer shows in full besi
   expect(width).toBe(380);
   const rows = await page.locator("#roster-panel .person").evaluateAll((items) => items.map((item) => {
     const name = item.querySelector<HTMLElement>(".person-name")!;
-    const badge = item.querySelector<HTMLElement>(".person-badge")!;
-    return {text: name.textContent ?? "", cut: name.scrollWidth > name.clientWidth, badge: badge.textContent ?? "", badgeWidth: badge.getBoundingClientRect().width, shrunk: badge.scrollWidth > badge.clientWidth};
+    const badge = item.querySelector<HTMLElement>(".person-badge");
+    return {text: name.textContent ?? "", cut: name.scrollWidth > name.clientWidth, badge: badge?.textContent ?? null, badgeWidth: badge?.getBoundingClientRect().width ?? null, shrunk: badge ? badge.scrollWidth > badge.clientWidth : false};
   }));
   expect(rows.length).toBeGreaterThan(8);
   const short = rows.filter((row) => row.text.length <= 18);
@@ -29,7 +29,7 @@ test("C-A3.1: at 1440 px every name of 18 characters or fewer shows in full besi
   for (const row of short) expect(row.cut, `${row.text} is cut`).toBe(false);
   // The widest badge, "Unavailable", is among the rows, and no badge was squeezed.
   expect(rows.some((row) => row.badge === "Unavailable")).toBe(true);
-  for (const row of rows) expect(row.shrunk, `${row.badge} is squeezed`).toBe(false);
+  for (const row of rows.filter((item) => item.badge !== null)) expect(row.shrunk, `${row.badge} is squeezed`).toBe(false);
   // A long name is the one that gives way, and keeps its full text as the tooltip.
   const long = page.locator("#roster-panel .person-name").filter({hasText: "Alexander-Montgomery"});
   await expect(long).toHaveAttribute("title", /Alexander-Montgomery-Featherstonehaugh-Cholmondeley/);

@@ -38,7 +38,7 @@ export const layerExceptions: Array<{selector: string; reason: string}> = [
   {selector: ".search-dropdown", reason: "the search results drop over the page"},
   {selector: "[role=tooltip], .tooltip-layer", reason: "tooltips are drawn over the page"},
   {selector: ".toast, [role=status][data-toast]", reason: "toasts are drawn over the page"},
-  {selector: ".presence-dot, .person-presence-dot, .declared-status-dot, .worker-conversation-status-dot, .ui-list-dot, .ui-badge-dot, .person-fact-dot", reason: "a presence or status dot sits on its avatar or label, a badge on its icon"},
+  {selector: ".presence-dot, .person-dot, .person-presence-dot, .declared-status-dot, .worker-conversation-status-dot, .ui-list-dot, .ui-badge-dot, .person-fact-dot", reason: "a presence or status dot sits on its avatar or label, a badge on its icon"},
   {selector: "[data-layer]", reason: "marked as an intended layer in the page"}
 ];
 /** Deliberate clips: the container cuts its content on purpose and offers the rest another way. One-line reason each; reviewed like an oracle change. */
