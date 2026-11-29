@@ -7,7 +7,7 @@ import {personRow,openMemberCard} from "./member-card-helpers";
 import {openSettings as openSettingsControl} from "./phone-controls";
 import {boundsFindings} from "./bounds";
 import {setChoiceByHit} from "./choice-hit";
-import {armMotion,takeMotion,checkMotion} from "./at364-motion-sampler";
+import {armMotion,takeMotion,checkMotion,checkMirrored} from "./at364-motion-sampler";
 test.setTimeout(120000);
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 let room:WorkerviewRoom,worker:WVWorker;
@@ -56,7 +56,7 @@ for(const width of [1440,390]) {
     await list.evaluate(el=>{el.scrollTop=Math.min(120,el.scrollHeight-el.clientHeight);el.dispatchEvent(new Event("scroll",{bubbles:true}));});
     await expect.poll(()=>list.evaluate(el=>el.scrollTop),{message:"scrolled conversation precondition"}).toBeGreaterThan(0);
    }
-   await armMotion(page,s.selector);await s.close();const closed=await takeMotion(page,info,`${s.name}-close`);checkMotion(closed,s.end,true);
+   await armMotion(page,s.selector);await s.close();const closed=await takeMotion(page,info,`${s.name}-close`);checkMotion(closed,s.end,true);checkMirrored(opened,closed);
    if(s.name==="conversation") {
     const offsets=closed.frames.flatMap(f=>f.parts.flatMap((p:any)=>p.scrolls)).filter((v:any)=>v!==null);
     expect(offsets.length,"closing copy records reading position").toBeGreaterThan(1);

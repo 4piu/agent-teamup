@@ -68,3 +68,17 @@ export function checkMotion(record:Awaited<ReturnType<typeof takeMotion>>, ms:nu
   }
   if(closing)expect(record.frames.at(-1).parts,"surface leaves after closing").toHaveLength(0);
 }
+
+export function checkMirrored(opened:Awaited<ReturnType<typeof takeMotion>>, closed:Awaited<ReturnType<typeof takeMotion>>) {
+  const endpoints=(record:typeof opened)=>{
+    const values:Record<string,[unknown,unknown]>={};
+    for(const motion of record.motions)for(const property of ["opacity","transform"]) {
+      const keys=motion.keys.filter(k=>k[property]!==undefined);
+      if(keys.length)values[property]=[keys[0][property],keys.at(-1)![property]];
+    }
+    return values;
+  };
+  const start=endpoints(opened),end=endpoints(closed);
+  expect(Object.keys(end).sort(),"close reverses the same animated properties").toEqual(Object.keys(start).sort());
+  for(const property of Object.keys(start))expect(end[property],`reverse ${property} endpoints`).toEqual([...start[property]].reverse());
+}
