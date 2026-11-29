@@ -13,9 +13,9 @@
 .person-dot[data-presence="offline"] { border: 2px solid var(--muted-foreground); background: transparent; }
 .person-part { display: contents; }
 /* Busy and Idle share one width (the wider, Busy) with the word centred: an invisible "Busy" sizes the pill. */
-.person-line .ui-badge[data-fixed] { display: inline-grid; justify-items: center; }
-.person-line .ui-badge[data-fixed]::before { content: "Busy"; grid-area: 1 / 1; visibility: hidden; }
-.person-line .ui-badge[data-fixed] > span { grid-area: 1 / 1; }
+.ui-badge[data-fixed] { display: inline-grid; justify-items: center; }
+.ui-badge[data-fixed]::before { content: "Busy"; grid-area: 1 / 1; visibility: hidden; }
+.ui-badge[data-fixed] > span { grid-area: 1 / 1; }
 .person-line .ui-badge { flex: none; height: 1.125rem; padding-block: 0; font-size: var(--text-xs); line-height: 1.125rem; }
 .person-presence-dot.ui-badge { padding: 0; border: 0; background: transparent; }
 .person-head .member-actions { position: relative; flex: none; min-width: 1.75rem; display: flex; justify-content: flex-end; }

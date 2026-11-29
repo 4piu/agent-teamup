@@ -133,7 +133,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
     <div className="member-card-identity">
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
-        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly || badge.label.startsWith("Busy")} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : ""}</>}</Badge>}
+        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.label === "Busy" || badge.label === "Idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : ""}</span>}</Badge>}
         {hosts && hostOffline(member, hosts) && <Badge tone="neutral">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
         {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
