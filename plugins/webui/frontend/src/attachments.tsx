@@ -287,7 +287,7 @@ export function AttachmentList({room, controller, channelID, showMessage}: {
     <ul className="ui-list">{page?.attachments.map((item) => <AttachmentListRow key={item.id} item={item} room={room} controller={controller}
       showMessage={async (entry) => { const shown = await showMessage(entry); if (shown === false) setShownError("This message isn't available."); return shown; }} removed={() => pager.removeRow(item.id)} />)}</ul>
     {failure && <Alert tone="error" title="Couldn’t load files." detail={failure} action={{label: "Retry", onClick: () => { setShownError(undefined); void (page ? pager.refresh() : pager.open()); }}} />}
-    {page && <nav className="attachment-pages" aria-label="Attachment pages">
+    {page && range && <nav className="attachment-pages" aria-label="Attachment pages">
       {range && <span className="attachment-range">{range}</span>}
       <Select className="attachment-page-size" aria-label="Files per page" value={size} onChange={(event) => {
         const nextSize = parseAttachmentPageSize(event.target.value);
