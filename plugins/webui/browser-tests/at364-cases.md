@@ -1,0 +1,27 @@
+# AT-364 acceptance cases
+
+Base main dde18e26a69128f4b0e3b74075402db654f6cc2d. Frozen contract: dev-notes/implementation/2026-11-29-at364-motion-claude.md (MO-1..MO-6). Browser tests own method; Alice owns durations and geometry. Product implementation is Ivan's.
+
+## B-1: mirrored motion, final placement and stable neighbours
+
+At 1440 and 390, choose Normal through Settings Appearance. Open and close a worker conversation, member popover/sheet, menu, select list, tooltip and dialog, plus both phone side panes and their scrim at 390. Start sampling before opening/mounting. Record every browser-painted frame, computed animation/transition timing, transforms, opacity, side/alignment, and the bounds of adjacent conversation content/composer. The part stays mounted for its closing motion and leaves after it ends. Normal anchored open/close is 120ms; dialog/sheet open 180ms and close 120ms; conversation and phone panes close 180ms. Timing tolerance is one measured frame. Closing reverses its opening transform/fade, with the side fixed from the first visible frame; a declared scale/slide is allowed, a placement flip is not. Only opacity/transform change; neighbours do not shift.
+
+Use the page's running animations and painted-phase frame samples, not a screenshot pixel comparison. Begin observation before the user action so a one-frame disappearance or initial side flip is captured. Preserve frame traces, keyframes and timing for every failure; do not turn an eventual settled-box check into an animation pass.
+
+## B-2: immediate input release and interruption
+
+Close a popover/menu while its closing animation remains active. Immediately click a known underlying control at an overlapping coordinate and verify that control receives the click. Check focus immediately after Escape/close, before waiting for unmount: it is already at the established opener/return target. A closing surface and its descendants cannot receive keyboard or pointer input. Reopen the same part mid-close: motion reverses from the current opacity/transform rather than restarting from its open endpoint or disappearing. Repeat keyboard and pointer/touch dismissal at desktop/phone.
+
+## B-3: settings, system preference, timing and spin
+
+Appearance places Animations after Accent colour, with System (default), Normal, Fast and Off. Change the actual radio choice without reloading. Normal follows the table; Fast halves the same durations and the existing switch/choice-mark/chevron transitions (one measured frame tolerance). Off makes open/close instantaneous within one frame and stops the running worker icon spin. Under System, emulate reduced motion on/off without reload and verify Off/Normal resolution; explicit Normal/Fast/Off override the system preference. Reload and verify the selected choice persists in this browser. Keep loading spinners/usage bars under their existing rules. Use a fresh context to verify System is the default.
+
+## B-4: effect-based regression selection
+
+Shared UI primitives affect the full room view and Settings, not only a single popup. Select existing member-card/popover/sheet, context/menu/select/tooltip/dialog, worker-conversation, phone channels/Members, Settings Appearance, keyboard dismissal/focus-return and menu accessibility cases. Include desktop and phone room surfaces with layout bounds and axe. Existing assertions of eventual removal retain their strict oracle and wait for close completion; a test that requires immediate geometry can choose Off explicitly. List exact files/keys in the run manifest after inspecting Ivan's final diff. This is the focused batch run; any install full suite is separately scheduled by Dave.
+
+## Fail-before plan and evidence
+
+Main lacks the Animations setting and the mirrored close lifecycle. Commit executable cases first; record the exact tester/control heads and command, preserve first failures and distinguish absent controls/product behavior from setup or sampler errors. Candidate acceptance waits for Ivan's merge-ready reviewed head, source/assets identity and rebuilt committed assets. Resource start guard: load below 8, at least 4GB available; isolated scratch/ports/output; preserve all original evidence. AT-345 native acceptance remains ahead of this card.
+
+Cleanup: test-at364 branch/worktree retained for executable cases; no browser run, fixture room or other process created for this case-list checkpoint.
