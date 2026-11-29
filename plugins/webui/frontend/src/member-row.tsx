@@ -30,7 +30,10 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const lineTime = !pending && fact && !offline ? fact.at : undefined;
   const online = member.presence === "online";
   const lastSeen = !online ? member.last_online_at ?? undefined : undefined;
-  const hasLine = Boolean(line || lastSeen || lineTime);
+  const badges = offline ? <span className="person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="neutral">{member.kind === "agent" && member.mail_paused ? "Host offline · mail paused" : "Host offline"}</Badge></span>
+    : presenceOnly ? null
+    : <Badge tone={badge.tone} dot={badge.label === "Mail paused" || badge.label.startsWith("Busy")} busy={badge.busy} className="person-badge">{badge.label}</Badge>;
+  const hasLine = Boolean(badges || line || lastSeen || lineTime);
   const parts: React.ReactNode[] = [];
   if (line) parts.push(<span key="fact" className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span>);
   if (lastSeen) parts.push(<span key="seen" className="person-fact-time">Last seen <Time value={lastSeen} /></span>);
@@ -41,15 +44,11 @@ export function MemberRow({member, controller, room, channelName, preload, reord
       <div className="person-head">
         <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
         <span className="person-dot" data-presence={online ? "online" : "offline"} role="img" aria-label={online ? "Online" : "Offline"} />
-        {offline ? <span className="person-badge person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="neutral">{member.kind === "agent" && member.mail_paused ? "Host offline · mail paused" : "Host offline"}</Badge></span>
-          : presenceOnly ? null : <Badge tone={badge.tone} dot={badge.label === "Mail paused" || badge.label.startsWith("Busy")} busy={badge.busy}
-              className="person-badge">
-              {badge.label}
-            </Badge>}
         <MemberMenu rowRef={rowRef} member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id, () => rowRef.current?.querySelector<HTMLElement>(".member-actions button"))} onMessage={onMessage} onRemove={onRemove} />
       </div>
       {hasLine && <small className="person-line" data-kind={line && !pending ? fact?.kind : undefined} data-warn={!pending && fact?.warn || undefined} data-stale={!pending && fact?.stale || undefined}>
-        {parts.map((part, index) => <span key={index} className="person-part">{index > 0 && <span className="person-fact-dot" aria-hidden="true"> · </span>}{part}</span>)}
+        {badges}
+        {parts.map((part, index) => <span key={index} className="person-part">{(index > 0 || badges) && <span className="person-fact-dot" aria-hidden="true"> · </span>}{part}</span>)}
       </small>}
     </div>
   </li>;

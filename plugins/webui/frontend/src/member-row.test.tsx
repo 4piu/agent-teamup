@@ -19,21 +19,23 @@ it("MR-1..MR-3 presence is the dot; line 2 holds only what the dot cannot say; a
       preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />); return host; };
   const idle = {status: "idle" as const, reason: null, observed_at: at, historical: false};
   try {
-    for (const [kind, presence, badgeText, dot, line] of [["human", "online", "Busy", "Online", null], ["human", "offline", "Busy", "Offline", null],
-      ["agent", "online", "Idle", "Online", null], ["agent", "offline", null, "Offline", null]] as const) {
+    for (const [kind, presence, badgeText, dot] of [["human", "online", "Busy", "Online"], ["human", "offline", "Busy", "Offline"],
+      ["agent", "online", "Idle", "Online"], ["agent", "offline", null, "Offline"]] as const) {
       const host = render({...member, kind, presence, control_mode: kind === "agent" ? "byoc" : null, activity: idle});
       const head = host.querySelector(".person-head")!;
-      expect(head.querySelector(".person-badge")?.textContent ?? null).toBe(badgeText);
+      expect(Array.from(head.children).map(child => child.className)).toEqual(["person-name", "person-dot", "member-actions"]);
+      expect(head.querySelector(".ui-badge")).toBeNull();
+      expect(host.querySelector(".person-line .person-badge")?.textContent ?? null).toBe(badgeText);
       expect(head.querySelector(".person-dot")?.getAttribute("aria-label")).toBe(dot);
       expect(head.querySelector(".person-dot")?.getAttribute("data-presence")).toBe(dot.toLowerCase());
-      expect(host.querySelector(".person-line")?.textContent ?? null).toBe(line);
+      expect(host.querySelector(".person-line")?.textContent ?? null).toBe(badgeText);
       expect(host.textContent).not.toMatch(/Online|Offline/);
     }
     const seen = render({...member, presence: "offline", last_online_at: at});
-    expect(seen.querySelector(".person-line")?.textContent).toMatch(/^Last seen /);
+    expect(seen.querySelector(".person-line")?.textContent).toBe("Busy · Last seen Oct 29");
     const busy = render({...member, kind: "agent", control_mode: "byoc", activity: {...idle, status: "busy"}, runtime: {title: {text: "Fix the build"}} as never});
     expect(busy.querySelector(".person-badge")?.textContent).toBe("Busy");
-    expect(busy.querySelector(".person-line")?.textContent).toBe("Fix the build");
+    expect(busy.querySelector(".person-line")?.textContent).toBe("Busy · Fix the build");
   } finally { controller.stop(); }
 });
 
@@ -85,13 +87,13 @@ it("AT-335 U-1 line 2 holds no presence word: the pending command, else the fact
   try {
     expect(line(person)).toMatchObject({text: null, badges: 0});
     expect(line(offline).text).toBeNull();
-    expect(line(base)).toMatchObject({text: null, draggable: "true", handle: null});
-    expect(line(busy).text).toBe("Reading the spec");
+    expect(line(base)).toMatchObject({text: "Idle", draggable: "true", handle: null});
+    expect(line(busy).text).toBe("Busy · Reading the spec");
     const hostGone = vi.spyOn(controller.workers, "current").mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [], openCommands: []});
-    expect(line(busy)).toMatchObject({text: null, badges: 0});
+    expect(line(busy)).toMatchObject({text: "BusyHost offline", badges: 2});
     hostGone.mockRestore();
     const spy = pendingView({kind: "change_model", args: {model: "m", effort: null}});
-    expect(line(base).text).toBe("Changing model… · Waiting for the host · 0s");
+    expect(line(base).text).toBe("Idle · Changing model… · Waiting for the host · 0s");
     spy.mockRestore();
     pendingView({kind: "change_model", args: {model: "m", effort: "high"}});
     expect(line({...busy}).text).toContain("Model changes to m · high after this turn");

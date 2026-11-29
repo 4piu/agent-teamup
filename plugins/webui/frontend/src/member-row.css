@@ -3,26 +3,27 @@
    pointer device and is always there on touch; there is no drag handle, the row itself is dragged. */
 .person { position: relative; display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
 .person-body { min-width: 0; display: grid; grid-auto-rows: 1.25rem; }
-.person-head { --head-gap: var(--space-1_5); display: flex; align-items: center; gap: var(--head-gap); min-width: 0; height: 1.25rem; }
+.person-head { position: relative; --head-gap: var(--space-1_5); display: flex; align-items: center; gap: var(--head-gap); min-width: 0; height: 1.25rem; }
 .person-name { flex: 1 1 0; min-width: 5ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
 .person-badge { flex: none; white-space: nowrap; }
 /* The presence dot (AT-369), drawn 10 px at the avatar's bottom-right corner. Online: filled; offline: a 2 px ring, hollow centre. */
-.person-dot { position: absolute; left: calc(var(--space-2) + 2.25rem - 10px + 2px); bottom: calc((3.5rem - 2.25rem) / 2 - 2px); box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; box-shadow: var(--shadow-halo); }
+.person-dot { position: absolute; left: calc(-1 * var(--space-3) - 8px); top: calc(0.625rem + 1.125rem - 8px); box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; pointer-events: none; box-shadow: var(--shadow-halo); }
+.person-body:has(.person-line) .person-dot { top: calc(1.25rem + 1.125rem - 8px); }
 .person-dot[data-presence="online"] { background: var(--success); }
 .person-dot[data-presence="offline"] { border: 2px solid var(--muted-foreground); background: transparent; }
 .person-part { display: contents; }
+.person-line .ui-badge { flex: none; height: 1.125rem; padding-block: 0; font-size: var(--text-xs); line-height: 1.125rem; }
 .person-presence-dot.ui-badge { padding: 0; border: 0; background: transparent; }
 .person-head .member-actions { position: relative; flex: none; min-width: 1.75rem; display: flex; justify-content: flex-end; }
 .person-head .member-actions .ui-button { flex: none; }
 @media (hover: hover) {
   .person:hover { background: var(--accent); }
   .person[draggable="true"] { cursor: grab; }
-  /* Pointer: the ⋯ takes its width from the name only while the row is hovered, its menu is open, or it holds keyboard focus (focus a pointer action returns to the ⋯ does not count); hidden, it is out of the flow and leaves no gap (its margin cancels the flex gap)
-     but still reachable by keyboard (keyboard focus shows it). */
-  .person-head .member-actions { min-width: 0; width: 0; margin-left: calc(-1 * var(--head-gap)); }
-  .person-head .member-actions .ui-button { position: absolute; right: 0; top: 50%; transform: translateY(-50%); opacity: 0; min-width: 1.75rem; min-height: 1.75rem; }
-  .person:hover .member-actions, :root[data-input="keyboard"] .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { width: 1.75rem; margin-left: 0; }
-  .person:hover .member-actions .ui-button, :root[data-input="keyboard"] .person:focus-within .member-actions .ui-button, .member-actions .ui-button[aria-expanded="true"] { position: static; transform: none; opacity: 1; }
+  /* Pointer: the ⋯ is laid over the end of line 1 and takes no room, so nothing on either line moves between hover and no hover.
+     Hidden, it is still reachable by keyboard (keyboard focus shows it). */
+  .person-head .member-actions { position: absolute; right: 0; top: 0; height: 1.25rem; min-width: 0; width: 1.75rem; pointer-events: none; background: var(--accent); border-radius: var(--radius-md); opacity: 0; }
+  .person-head .member-actions .ui-button { min-width: 1.75rem; min-height: 1.75rem; position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+  .person:hover .member-actions, :root[data-input="keyboard"] .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
 }
 .person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
 
