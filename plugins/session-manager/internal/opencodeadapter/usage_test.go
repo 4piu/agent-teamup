@@ -33,12 +33,17 @@ func TestUsageReadings(t *testing.T) {
 					"invalid": {ResetsAt: reset},
 				}}, nil
 			case 2:
+				time.Sleep(3 * time.Second)
 				return opencode.Usage{}, nil
 			default:
 				return opencode.Usage{}, errors.New("HTTP 503")
 			}
 		}
 		p := startUsage(done, read, func(e adapter.Event) { events <- e }, func(e error) { failures <- e })
+		defer func() {
+			close(done)
+			p.Wait()
+		}()
 		start := <-calls
 		event := <-events
 		if event.Kind != adapter.Limits || len(event.Windows) != 3 {
@@ -60,15 +65,14 @@ func TestUsageReadings(t *testing.T) {
 		if e := <-events; e.Kind != adapter.Limits || len(e.Windows) != 0 {
 			t.Fatal(e)
 		}
-		time.Sleep(5 * time.Minute)
-		if at := <-calls; at.Sub(start) != 6*time.Minute {
-			t.Fatal(at)
+		answeredAt := time.Now()
+		if elapsed := (<-calls).Sub(answeredAt); elapsed != 5*time.Minute {
+			t.Fatalf("periodic read started %v after the previous answer, want 5m", elapsed)
 		}
 		if err := <-failures; err.Error() != "HTTP 503" {
 			t.Fatal(err)
 		}
-		close(done)
-		p.Wait()
+		synctest.Wait()
 		if len(events) != 0 {
 			t.Fatal("failure published an observation")
 		}

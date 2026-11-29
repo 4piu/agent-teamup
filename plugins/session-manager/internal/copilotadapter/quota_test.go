@@ -32,6 +32,10 @@ func TestQuotaWindows(t *testing.T) {
 	if windows, err := quotaWindows([]byte(unlimited), at); err != nil || len(windows) != 0 {
 		t.Fatal(windows, err)
 	}
+	const noEntitlement = `{"quotaSnapshots":{"premium_interactions":{"entitlementRequests":0,"isUnlimitedEntitlement":false,"remainingPercentage":100,"resetDate":"2026-11-29T14:12:25.544Z"}}}`
+	if windows, err := quotaWindows([]byte(noEntitlement), at); err != nil || len(windows) != 0 {
+		t.Fatalf("zero entitlement: windows=%+v, error=%v", windows, err)
+	}
 	const missingPercent = `{"quotaSnapshots":{"chat":{"entitlementRequests":200,"isUnlimitedEntitlement":false}}}`
 	if _, err := quotaWindows([]byte(missingPercent), at); err == nil {
 		t.Fatal("accepted a missing remaining percentage")
