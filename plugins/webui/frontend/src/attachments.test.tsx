@@ -1,9 +1,24 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {attachmentBytes, attachmentErrors, attachmentKind, AttachmentItem, AttachmentPicker, DraftAttachments} from "./attachments";
+import {attachmentBytes, attachmentErrors, attachmentGridSize, attachmentKind, AttachmentItem, AttachmentPicker, DraftAttachments} from "./attachments";
 import {BrowserResources} from "./browser-resources";
 import {RoomController, TransportResponseLostError, type RoomTransport} from "./state";
 import type {RoomRequestInit} from "./transport";
+
+describe("attachment grid sizing", () => {
+  it.each([
+    ["one short name", 800, 100, 1, 1, 192],
+    ["one long name with room", 800, 500, 1, 1, 500],
+    ["one long name without room", 400, 500, 1, 1, 400],
+    ["several names with room", 800, 220, 3, 3, 220],
+    ["several names sharing one row", 800, 500, 3, 3, (800 - 16) / 3],
+    ["two columns at the exact wrap threshold", 392, 500, 3, 2, 192],
+    ["one column just below the wrap threshold", 391.75, 500, 3, 1, 391.75],
+    ["a row narrower than the minimum", 160, 500, 3, 1, 160],
+  ])("%s", (_label, rowWidth, naturalWidth, count, columns, width) => {
+    expect(attachmentGridSize(rowWidth, 8, 192, naturalWidth, count)).toEqual({columns, width});
+  });
+});
 
 describe("attachments", () => {
   it("shows the configured file-size and count hint without changing its accessible label", () => {

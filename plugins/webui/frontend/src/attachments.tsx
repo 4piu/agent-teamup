@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState, type RefObject} from "react";
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject} from "react";
 import {Icon, IconButton} from "./icons";
 import {useOpenFailure} from "./open-failure";
 import {useBrowserResource} from "./browser-resources";
@@ -17,6 +17,49 @@ function chipKey(file: File): number {
   let key = chipKeys.get(file);
   if (key === undefined) { key = ++chipKeyCount; chipKeys.set(file, key); }
   return key;
+}
+
+export function attachmentGridSize(rowWidth: number, gap: number, minimum: number, naturalWidth: number, count: number) {
+  const columns = Math.max(1, Math.min(count, Math.floor((rowWidth + gap) / (minimum + gap))));
+  const width = Math.min(Math.max(minimum, naturalWidth), (rowWidth - (columns - 1) * gap) / columns);
+  return {columns, width};
+}
+
+function useAttachmentGrid(chipIdentity: string) {
+  const ref = useRef<HTMLUListElement>(null);
+
+  useLayoutEffect(() => {
+    const grid = ref.current;
+    const firstChip = grid?.firstElementChild;
+    if (!grid || !firstChip) return;
+
+    let active = true;
+    let measuredRowWidth: number;
+    const layout = () => {
+      if (!active) return;
+      // Measure the real chips in one intrinsic-width column, including their controls.
+      grid.setAttribute("data-measuring", "");
+      const naturalWidth = firstChip.getBoundingClientRect().width;
+      grid.removeAttribute("data-measuring");
+
+      const gap = parseFloat(getComputedStyle(grid).columnGap);
+      const minimum = 12 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      measuredRowWidth = grid.getBoundingClientRect().width;
+      const {columns, width} = attachmentGridSize(measuredRowWidth, gap, minimum, naturalWidth, grid.childElementCount);
+      grid.style.setProperty("--chip-columns", String(columns));
+      grid.style.setProperty("--chip-width", `${width}px`);
+    };
+
+    layout();
+    const observer = new ResizeObserver(() => {
+      if (grid.getBoundingClientRect().width !== measuredRowWidth) layout();
+    });
+    observer.observe(grid);
+    void document.fonts?.ready.then(layout);
+    return () => { active = false; observer.disconnect(); };
+  }, [chipIdentity]);
+
+  return ref;
 }
 
 export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name">): "image" | "text" | "download" {
@@ -89,6 +132,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
   files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits; error?: string; loading: boolean; retry: () => void;
 }) {
   const [previews, setPreviews] = useState<Map<File, string>>(new Map());
+  const grid = useAttachmentGrid(files.map(file => `${chipKey(file)}:${previews.has(file)}`).join(","));
   const urls = useRef(new Map<File, string>());
   const [image, setImage] = useState<File>();
   useEffect(() => {
@@ -107,14 +151,14 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
   return <div className="draft-attachments">
     {!limits && loading && <p className="muted">Checking file limits…</p>}
     {!limits && error && <p className="validation-error" role="alert">Couldn't check file limits. <Button variant="outline" size="sm" type="button" onClick={retry}>Retry</Button></p>}
-    {files.length > 0 && <ul className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
+    {files.length > 0 && <div className="attachment-chips-scroll"><ul ref={grid} className="attachment-chips" aria-label="Selected attachments" tabIndex={0}>{files.map((file, index) => {
       const kind = attachmentKind({media_type: file.type, file_name: file.name});
       const label = <>{kind === "image" && previews.has(file) && <img src={previews.get(file)} alt="" />}<span className="draft-file-label"><TruncatedText text={file.name} filename /><small>{attachmentBytes(file.size)}</small></span></>;
       return <li key={chipKey(file)} data-error={limits && file.size > limits.max_attachment_bytes}>
       {kind === "image" ? <Button variant="link" type="button" className="draft-file" title={file.name} aria-label={`Preview ${file.name}`} disabled={!previews.has(file)} onClick={() => setImage(file)}>{label}</Button>
         : <a className="draft-file" title={file.name} aria-label={`${kind === "text" ? "Preview" : "Download"} ${file.name}`} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
-    </li>; })}</ul>}
+    </li>; })}</ul></div>}
     {image && files.includes(image) && previews.has(image) && <ImageViewer url={previews.get(image)!} name={image.name} close={() => setImage(undefined)} />}
     {errors.map((message) => {
       const file = files.find((item) => message.startsWith(`${item.name} `) || message.startsWith(`${item.name}:`));
@@ -156,8 +200,11 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
 }
 
 export function AttachmentItems({items, controller, owner}: {items: Attachment[]; controller: RoomController; owner: boolean}) {
+  const grid = useAttachmentGrid(JSON.stringify([owner, items.map(item =>
+    [item.id, item.file_name, item.media_type, item.size_bytes, item.removed]
+  )]));
   if (items.length === 0) return null;
-  return <ul className="message-attachments" aria-label="Attachments">{items.map((item) => <li key={item.id}><AttachmentItem item={item} controller={controller} owner={owner} /></li>)}</ul>;
+  return <ul ref={grid} className="message-attachments" aria-label="Attachments">{items.map((item) => <li key={item.id}><AttachmentItem item={item} controller={controller} owner={owner} /></li>)}</ul>;
 }
 
 function AttachmentListRow({item,room,controller,showMessage,removed}:{item:AttachmentEntry;room:RoomView;controller:RoomController;showMessage:(item:AttachmentEntry)=>Promise<boolean|undefined>;removed:()=>void}) {

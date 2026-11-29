@@ -7,7 +7,6 @@
   --icon-button-size: 2rem;
   --field-gap: var(--space-4);
   --section-gap: var(--space-6);
-  --attachment-width: 15rem;
 }
 :where(.composer, .ui-menu, .region-heading, .conversation-heading, .topbar, .channels, .roster, .message-row, .ui-list-row, .list-page-header, [data-density=compact]) {
   --control-height: 1.75rem;
@@ -17,7 +16,6 @@
   --icon-button-size: 1.75rem;
   --field-gap: var(--space-3);
   --section-gap: var(--space-5);
-  --attachment-width: 12rem;
 }
 :where(.ui-dialog > .ui-dialog-header, .ui-tabs, .settings-tabs) {
   --control-height: 1.75rem;
