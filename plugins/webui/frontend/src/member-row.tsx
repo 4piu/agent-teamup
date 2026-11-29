@@ -39,7 +39,7 @@ export function MemberRow({member, controller, room, channelName, preload, reord
               className={`person-badge${presenceOnly ? " person-presence-dot" : ""}`} aria-hidden={presenceOnly || undefined}>
               {presenceOnly ? null : badge.label}
             </Badge>}
-        <MemberMenu rowRef={rowRef} member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id)} onMessage={onMessage} onRemove={onRemove} />
+        <MemberMenu rowRef={rowRef} member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id, () => rowRef.current?.querySelector<HTMLElement>(".member-actions button"))} onMessage={onMessage} onRemove={onRemove} />
       </div>
       <small className="person-line" data-kind={line && !pending ? fact?.kind : undefined} data-warn={!pending && fact?.warn || undefined} data-stale={!pending && fact?.stale || undefined}>
         <MemberPresence member={member} plain/>

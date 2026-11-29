@@ -1,5 +1,6 @@
-/* The Members list row (artboard 1): avatar, name, one status chip, at most one fact line with its time pinned. The ⋯ menu and
-   the drag handle show on hover or keyboard focus on a pointer device; on touch the ⋯ is always shown and there is no handle. */
+/* The Members list row (AT-335): a plain row of one height, two lines. Line 1 is the name, the status chip and the ⋯; line 2 is the
+   presence, then the pending command or the fact, then its time, which is pinned. The ⋯ shows on hover or keyboard focus on a
+   pointer device and is always there on touch; there is no drag handle, the row itself is dragged. */
 .person { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
 .person-body { min-width: 0; display: grid; grid-template-rows: 1.25rem 1.25rem; }
 .person-head { display: flex; align-items: center; gap: var(--space-1_5); min-width: 0; height: 1.25rem; }

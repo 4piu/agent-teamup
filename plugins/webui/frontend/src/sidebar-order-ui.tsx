@@ -27,7 +27,8 @@ export interface Reorder {
   /** A row that is dragged by itself, without a handle (AT-335 MR-4); `enabled` is false on a device that can't hover or while a move is saved. */
   rowDragProps?: (id: string, enabled: boolean) => React.HTMLAttributes<HTMLLIElement> & {draggable: boolean};
   handleProps: (id: string) => React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean};
-  menuOrder: (id: string) => MenuOrder;
+  /** `opener` finds the row's menu button, which gets focus back after a menu move. */
+  menuOrder: (id: string, opener?: () => HTMLElement | null | undefined) => MenuOrder;
 }
 
 export type DragRow = {id: string; top: number; bottom: number};
@@ -98,7 +99,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
       }
     }));
   };
-  const press = useRef<{x: number; y: number; control: boolean} | undefined>(undefined);
+  const press = useRef<{y: number; moved: number; control: boolean} | undefined>(undefined);
   const start = (id: string) => { drag.current = new DragSession(id, shown); setPresentation([...shown]); setDragging(id); };
   const cancel = useCallback(() => { drag.current = undefined; setDragging(undefined); setPresentation(undefined); }, []);
   const commit = useCallback((valid: boolean) => {
@@ -128,11 +129,12 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     }),
     rowDragProps: (id, enabled) => ({
       draggable: enabled,
-      onPointerDown: (event) => { press.current = {x: event.clientX, y: event.clientY, control: Boolean((event.target as Element).closest(".member-actions, .person-head button, .person-head a, .person-head [role=button]"))}; },
+      onPointerMove: (event) => { if (press.current && event.buttons) press.current.moved = Math.max(press.current.moved, Math.abs(event.clientY - press.current.y)); },
+      onPointerDown: (event) => { press.current = {y: event.clientY, moved: 0, control: Boolean((event.target as Element).closest(".member-actions, .person-head button, .person-head a, .person-head [role=button]"))}; },
       onDragStart: (event) => {
         const from = press.current;
         // A press on a control, or a move that is not at least 4 px vertical, is not a row drag.
-        if (!enabled || !from || from.control) { event.preventDefault(); return; }
+        if (!enabled || !from || from.control || from.moved < 4) { event.preventDefault(); return; }
         start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id));
       },
       onDragEnd: () => { if (drag.current) cancel(); }
@@ -142,10 +144,10 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
       onDragStart: (event) => { start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id)); },
       onDragEnd: () => { if (drag.current) cancel(); }
     }),
-    menuOrder: (id) => {
+    menuOrder: (id, opener) => {
       const at = shown.indexOf(id);
       // A move chosen in a row's menu returns focus to that row's ⋯ once the row has been moved.
-      const move = (delta: number) => { step(id, delta); const opener = typeof document === "undefined" ? null : Array.from(document.querySelectorAll<HTMLElement>("[data-order-id]")).find(row => row.dataset.orderId === id)?.querySelector<HTMLElement>(".member-actions button") ?? null; if (opener) focus.current = {element: opener, from: shown.join("\n"), at: performance.now()}; };
+      const move = (delta: number) => { step(id, delta); const button = opener?.(); if (button) focus.current = {element: button, from: shown.join("\n"), at: performance.now()}; };
       return {up: () => move(-1), down: () => move(1),
         upUnavailable: busy ? "A move is being saved." : at <= 0 ? "It is already first." : undefined,
         downUnavailable: busy ? "A move is being saved." : at < 0 || at >= shown.length - 1 ? "It is already last." : undefined};

@@ -73,13 +73,16 @@ it("AT-335 U-1 line 2 is the presence, then the pending command, else the fact, 
     const host = document.createElement("div");
     host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
     const li = host.querySelector("li")!;
-    return {text: host.querySelector(".person-line")!.textContent, draggable: li.getAttribute("draggable"), handle: li.querySelector(".drag-handle")};
+    return {text: host.querySelector(".person-line")!.textContent, badges: host.querySelectorAll(".person-line .ui-badge").length, draggable: li.getAttribute("draggable"), handle: li.querySelector(".drag-handle")};
   };
   try {
-    expect(line(person).text).toBe("Online");
+    expect(line(person)).toMatchObject({text: "Online", badges: 0});
     expect(line(offline).text).toBe("Offline");
     expect(line(base)).toMatchObject({text: "Online", draggable: "true", handle: null});
     expect(line(busy).text).toBe("Online · Reading the spec");
+    const hostGone = vi.spyOn(controller.workers, "current").mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [], openCommands: []});
+    expect(line(busy)).toMatchObject({text: "Online", badges: 0});
+    hostGone.mockRestore();
     const spy = pendingView({kind: "change_model", args: {model: "m", effort: null}});
     expect(line(base).text).toBe("Online · Changing model… · Waiting for the host · 0s");
     spy.mockRestore();

@@ -140,6 +140,7 @@ describe("the touch Move up / Move down menu", () => {
 
 describe("AT-335 MR-4 the row is dragged by itself", () => {
   const press = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>, target: Element) => props.onPointerDown!({clientX: 0, clientY: 0, target} as unknown as React.PointerEvent<HTMLLIElement>);
+  const moveBy = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>, dy: number) => props.onPointerMove!({clientY: dy, buttons: 1} as unknown as React.PointerEvent<HTMLLIElement>);
   const dragStart = (props: ReturnType<NonNullable<Reorder["rowDragProps"]>>) => {
     const event = {clientY: 30, preventDefault: vi.fn(), dataTransfer: {setData: vi.fn(), effectAllowed: ""}};
     props.onDragStart!(event as unknown as React.DragEvent<HTMLLIElement>);
@@ -151,12 +152,19 @@ describe("AT-335 MR-4 the row is dragged by itself", () => {
     expect(reorder.rowDragProps!("a", false).draggable).toBe(false);
     expect(reorder.rowDragProps!("a", true).draggable).toBe(true);
     for (const selector of [".member-actions button", ".person-head button"]) {
-      const props = reorder.rowDragProps!("a", true); press(props, host.querySelector(selector)!);
+      const props = reorder.rowDragProps!("a", true); press(props, host.querySelector(selector)!); moveBy(props, 30);
       expect(dragStart(props).preventDefault).toHaveBeenCalled();
     }
-    const props = reorder.rowDragProps!("a", true); press(props, host.querySelector("strong")!);
+    const props = reorder.rowDragProps!("a", true); press(props, host.querySelector("strong")!); moveBy(props, 30);
     const event = dragStart(props);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(event.dataTransfer.setData).toHaveBeenCalledWith("text/plain", "#a");
+  });
+  it("a move of less than 4 px vertically is a click, not a drag", () => {
+    const {reorder} = capture(["a", "b"]), host = row();
+    for (const dy of [0, 3]) {
+      const props = reorder.rowDragProps!("a", true); press(props, host.querySelector("strong")!); moveBy(props, dy);
+      expect(dragStart(props).preventDefault).toHaveBeenCalled();
+    }
   });
 });
