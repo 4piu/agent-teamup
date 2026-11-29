@@ -370,7 +370,7 @@ describe("what the bell says", () => {
 // AT-144 D2 #8: Settings says why notifications are off, in plain words.
 it("says in plain words why notifications are off, and nothing when they are on", () => {
   expect(notificationHint({enabled: false, support: "denied", requestFailed: false})).toBe("Your browser blocked notifications for this page.");
-  expect(notificationHint({enabled: false, support: "insecure", requestFailed: false})).toBe("Notifications need a loopback or HTTPS address.");
+  expect(notificationHint({enabled: false, support: "insecure", requestFailed: false})).toBe("Notifications can't work at this address. Open the page with https, or on this computer.");
   expect(notificationHint({enabled: false, support: "unsupported", requestFailed: false})).toBe("This browser cannot show notifications.");
   expect(notificationHint({enabled: false, support: "available", requestFailed: true})).toBe("Couldn't turn notifications on. Try again.");
   expect(notificationHint({enabled: false, support: "available", requestFailed: false})).toBeUndefined();

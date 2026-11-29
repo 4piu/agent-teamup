@@ -41,7 +41,7 @@ function supportOf(env: Pick<PermissionEnv, "secure" | "api">): NotificationSupp
 export function notificationHint(state: NotificationState): string | undefined {
   if (state.enabled) return undefined;
   if (state.support === "denied") return "Your browser blocked notifications for this page.";
-  if (state.support === "insecure") return "Notifications need a loopback or HTTPS address.";
+  if (state.support === "insecure") return "Notifications can't work at this address. Open the page with https, or on this computer.";
   if (state.support === "unsupported") return "This browser cannot show notifications.";
   if (state.requestFailed) return "Couldn't turn notifications on. Try again.";
   return undefined;
