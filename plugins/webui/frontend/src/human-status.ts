@@ -3,7 +3,7 @@ import type {HumanStatus, HumanStatusState} from "./types";
 import type {RoomController} from "./state";
 import {preferenceKey, useBrowserStorage, usePreference} from "./browser-storage";
 
-export const awayChoices = [0, 5, 10, 15, 30, 60] as const;
+export const awayChoices = [5, 10, 15, 30, 60, 0] as const;
 export interface AwayClock {now(): number; later(callback: () => void, ms: number): number; cancel(handle: number): void; readActivity(): number; writeActivity(time: number): void}
 
 // Decision: one inactivity timer per tab, sharing activity via storage.

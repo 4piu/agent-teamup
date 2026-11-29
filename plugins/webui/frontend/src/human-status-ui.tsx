@@ -6,10 +6,11 @@ import type {ConnectionState, HumanStatusState, Member} from "./types";
 
 export interface StatusChoices {minutes: number; set: (minutes: number) => void; choose: (state: HumanStatusState) => Promise<void>; changing: boolean; error?: string}
 const labels = {available: "Available", busy: "Busy", away: "Away"};
+export const awayLabel = (value: number) => value === 0 ? "Never" : value === 60 ? "1 hour" : `${value} min`;
 export function AwaySetting({minutes, set}: Pick<StatusChoices, "minutes" | "set">) {
-  return <label title="Without keyboard, pointer or focus activity"><span>Set me away after</span> <Select aria-label="Set me away after" value={minutes} onChange={(event) => set(Number(event.target.value))}>
-    {awayChoices.map((value) => <option key={value} value={value}>{value === 0 ? "Never" : `${value} minutes`}</option>)}
-  </Select> <span>idle</span></label>;
+  return <label title="Without keyboard, pointer or focus activity"><span>Away after idle</span><Select aria-label="Away after idle" value={minutes} onChange={(event) => set(Number(event.target.value))}>
+    {awayChoices.map((value) => <option key={value} value={value}>{awayLabel(value)}</option>)}
+  </Select></label>;
 }
 
 // Decision: a two-line Discord-style profile opens status choices above it.
