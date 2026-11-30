@@ -271,17 +271,27 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   const current = await room.coreCall<{revision: number}>("GET", `/v1/members/${person}`, undefined, operator);
   expect(current.status).toBe(200);
   expect((await room.coreCall("PATCH", `/v1/members/${person}`, {expected_revision: current.body.revision, display_name: personName}, operator)).status).toBe(200);
-  const created = await room.coreCall<{id?: string; channel?: {id: string}}>("POST", "/v1/channels", {name: channelName}, operator, {"Idempotency-Key": marker});
+  const created = await room.coreCall<{id: string; revision: number}>("POST", "/v1/channels", {name: channelName}, operator, {"Idempotency-Key": marker});
   expect(created.status, JSON.stringify(created.body)).toBe(201);
-  const channelID = created.body.channel?.id ?? created.body.id;
+  const channelID = created.body.id;
   expect(channelID).toBeTruthy();
+  const peer = await room.coreCall<{member: {id: string}}>("POST", "/v1/sessions/agent:join", {
+    connector_protocol: 1, adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture",
+    subject_value: "at400-canary-peer", display_name: "AT400 scratch recipient", idempotency_key: "at400-canary-peer",
+  });
+  expect(peer.status).toBe(200);
+  const cohort = await room.coreCall("PUT", `/v1/channels/${channelID}/cohort`, {
+    expected_revision: created.body.revision, member_ids: [peer.body.member.id],
+  }, operator);
+  expect(cohort.status, JSON.stringify(cohort.body)).toBe(200);
   await page.getByRole("button", {name: `# ${channelName}`, exact: true}).click();
+  await expect(page.getByRole("button", {name: "Remove AT400 scratch recipient", exact: true})).toBeVisible();
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   await draft.fill(text);
   await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: fileName, mimeType: "text/plain", buffer: Buffer.from(marker)});
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   const row = page.locator("[data-message-id]").filter({hasText: text});
-  await expect(row.getByText(fileName, {exact: true})).toBeVisible();
+  await expect(row.getByRole("link", {name: fileName, exact: true})).toBeVisible();
   const messageID = await row.getAttribute("data-message-id");
   expect(messageID).toBeTruthy();
   const quoted = `"${marker}" and "${marker.repeat(4)}"`;
