@@ -721,6 +721,9 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 /* Message search: a form, a status line, and results newest first. */
 .search-form { display: grid; gap: var(--space-2); margin: var(--space-2) 0; }
 .search-form input[type="search"] { width: 100%; }
+.search-input-wrap { position: relative; display: block; flex: 1 1 0; min-width: 0; }
+.search-input-wrap > .icon { position: absolute; inset-inline-start: var(--space-2_5); top: 50%; width: 1rem; height: 1rem; transform: translateY(-50%); color: var(--muted-foreground); pointer-events: none; }
+.search-input-wrap > input[type="search"] { padding-inline-start: var(--space-8) !important; }
 .search-scope { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); }
 .search-results { list-style: none; padding: 0; margin: var(--space-2) 0; display: grid; gap: var(--space-1); }
 .search-result { width: 100%; text-align: left; color: inherit; font: inherit; }
@@ -807,7 +810,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
   grid-template-columns: max-content;
 }
 .attachment-chips[data-measuring] > li { max-width: none; }
-.attachment-chips-scroll { width: 100%; max-height: 8rem; overflow-y: auto; margin-block: var(--space-1_5); }
+/* AT-384: the strip wraps its chips onto more rows and scrolls only past its height limit. Its padding keeps each chip's outline and the list's focus ring inside the scrolling box, so nothing is clipped; there is never a sideways scrollbar. */
+.attachment-chips-scroll { box-sizing: border-box; width: 100%; max-height: 10rem; overflow-x: hidden; overflow-y: auto; padding: var(--space-0_5); margin-block: calc(var(--space-1_5) - var(--space-0_5)); scrollbar-width: thin; }
 .attachment-chips { margin: 0; }
 .message-attachments .attachment-item { height: 100%; margin: 0; }
 .message-attachments .attachment-name .ui-truncated { width: 100%; }
@@ -919,7 +923,6 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 
 
 .pairing-form button[type=submit] {background:var(--primary);color:var(--primary-foreground);border-color:var(--primary);min-height:2.3rem;font-weight:600;}
-.pairing-form button:disabled,.trusted-settings button:disabled {opacity:.6;}
 
 /* Decision: recipient-local top layer and bounded choice scrolling. Serves:
    compact searchable addressing without moving the composer. Evidence: native
@@ -1024,7 +1027,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 }
 
 /* RINGFIT FR-5: the recipients start at the left and Priority sits at the row's right end, on the first line. */
-.composer-meta { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; margin-bottom: calc(var(--space-3) - var(--space-1)); }
+.composer-meta { flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; margin-bottom: calc(var(--space-1_5) - var(--space-1)); /* AT-384: the space below the row (to the message box) equals the space above it (to the divider): the composer's 6 px padding */ }
 .composer-meta > .recipients-field { flex: 1 1 auto; }
 .composer-meta > .priority-field { flex: none; margin-left: auto; min-height: max(var(--control-height), var(--hit-height)); }
 /* RINGFIT FR-9: the key hint shares the toolbar line, between the attach and send buttons. */

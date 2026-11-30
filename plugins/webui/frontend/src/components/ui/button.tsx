@@ -12,7 +12,8 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        // A disabled solid button is the same button dimmed, its label still at 3:1 or more against its own fill (P-12a); the shared 50% would leave under 3:1.
+        default: "bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-80",
         outline:
           "border-border bg-background shadow-xs hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
@@ -20,7 +21,7 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground data-[current=true]:bg-primary-soft data-[current=true]:text-primary-ink data-[current=true]:hover:bg-primary-soft data-[current=true]:hover:text-primary-ink",
         destructive:
-          "bg-error-solid text-on-solid hover:bg-error-solid/90",
+          "bg-error-solid text-on-solid hover:bg-error-solid/90 disabled:opacity-80",
         link: "text-primary-ink underline underline-offset-4 hover:no-underline",
       },
       size: {

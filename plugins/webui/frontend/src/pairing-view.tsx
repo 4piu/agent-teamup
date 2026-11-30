@@ -106,7 +106,7 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />
       <p id="pairing-code-help" className="pairing-help">Enter the eight-character code shown by Teamup, for example XXXX-XXXX.</p>
       {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{codeError}</p>}
-      <Button variant="outline" type="submit" disabled={pending || (lockedUntil !== undefined && lockedUntil > Date.now())}>{pending ? "Pairing…" : "Pair browser"}</Button>
+      <Button type="submit" disabled={pending || (lockedUntil !== undefined && lockedUntil > Date.now())}>{pending ? "Pairing…" : "Pair browser"}</Button>
     </>}
     {receipt && <Button variant="outline" type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? "Connecting…" : "Try again"}</Button>}
     {error === uncertainPairing && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>Return to project</Button>}
@@ -167,7 +167,7 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
       <label htmlFor="device-name">Browser name</label>
       <Input className="ui-input" ref={nameInput} id="device-name" aria-label="Browser name" autoFocus autoComplete="off" value={name} onChange={event => {setName(event.target.value);setConfirmed(false);}}
         aria-describedby={error ? "device-name-error" : undefined} disabled={pending || blocked} />
-      <Button variant="outline" type="submit" disabled={pending || blocked || !!uncertain || !!store.errors.list || !store.value}>{pending ? "Saving…" : "Save and continue"}</Button>
+      <Button type="submit" disabled={pending || blocked || !!uncertain || !!store.errors.list || !store.value}>{pending ? "Saving…" : "Save and continue"}</Button>
     </form>
     <Button variant="outline" type="button" disabled={pending || blocked} onClick={finish}>{confirmed || uncertain ? "Continue" : "Continue with default"}</Button>
     {uncertain && <Button variant="outline" disabled={pending || blocked} onClick={() => void checkSaved()}>Check saved name</Button>}

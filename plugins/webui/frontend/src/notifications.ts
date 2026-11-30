@@ -41,7 +41,7 @@ function supportOf(env: Pick<PermissionEnv, "secure" | "api">): NotificationSupp
 export function notificationHint(state: NotificationState): string | undefined {
   if (state.enabled) return undefined;
   if (state.support === "denied") return "Your browser blocked notifications for this page.";
-  if (state.support === "insecure") return "Notifications can't work at this address. Open the page with https, or on this computer.";
+  if (state.support === "insecure") return "Notifications require HTTPS or localhost.";
   if (state.support === "unsupported") return "This browser cannot show notifications.";
   if (state.requestFailed) return "Couldn't turn notifications on. Try again.";
   return undefined;
@@ -50,7 +50,7 @@ export function notificationHint(state: NotificationState): string | undefined {
 /** What the bell shows and says for a state, in one place so markup and tests agree. */
 export function bellView(state: NotificationState): {tooltip: string; status: string} {
   if (state.enabled) return {tooltip: "Notifications on", status: "On."};
-  if (state.support === "insecure") return {tooltip: "Notifications can't work at this address", status: "Notifications can't work at this address. Open the page with https, or on this computer."};
+  if (state.support === "insecure") return {tooltip: "Notifications require HTTPS or localhost.", status: "Notifications require HTTPS or localhost."};
   if (state.support === "unsupported") return {tooltip: "This browser cannot show notifications", status: "Unavailable here: this browser cannot show notifications."};
   if (state.support === "denied") return {tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings."};
   if (state.requestFailed) return {tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again."};

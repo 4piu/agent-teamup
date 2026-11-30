@@ -317,7 +317,7 @@ describe("reading the browser before a click means off", () => {
 
 describe("pressing the bell", () => {
   it.each([
-    {secure: false, present: false, permission: "default", note: "Notifications can't work at this address. Open the page with https, or on this computer."},
+    {secure: false, present: false, permission: "default", note: "Notifications require HTTPS or localhost."},
     {secure: true, present: false, permission: "default", note: "Unavailable here: this browser cannot show notifications."},
     {secure: true, present: true, permission: "denied", note: "Blocked in browser site settings."},
   ] as const)("returns the status note for $note", ({secure, present, permission, note}) => {
@@ -356,7 +356,7 @@ describe("what the bell says", () => {
   });
 
   it("gives the insecure bell a plain-language tooltip", () => {
-    expect(view({support: "insecure"}).tooltip).toBe("Notifications can't work at this address");
+    expect(view({support: "insecure"}).tooltip).toBe("Notifications require HTTPS or localhost.");
   });
 
   it("every state has a distinct accessible status and the on and off texts are unchanged", () => {
@@ -370,7 +370,7 @@ describe("what the bell says", () => {
 // AT-144 D2 #8: Settings says why notifications are off, in plain words.
 it("says in plain words why notifications are off, and nothing when they are on", () => {
   expect(notificationHint({enabled: false, support: "denied", requestFailed: false})).toBe("Your browser blocked notifications for this page.");
-  expect(notificationHint({enabled: false, support: "insecure", requestFailed: false})).toBe("Notifications can't work at this address. Open the page with https, or on this computer.");
+  expect(notificationHint({enabled: false, support: "insecure", requestFailed: false})).toBe("Notifications require HTTPS or localhost.");
   expect(notificationHint({enabled: false, support: "unsupported", requestFailed: false})).toBe("This browser cannot show notifications.");
   expect(notificationHint({enabled: false, support: "available", requestFailed: true})).toBe("Couldn't turn notifications on. Try again.");
   expect(notificationHint({enabled: false, support: "available", requestFailed: false})).toBeUndefined();

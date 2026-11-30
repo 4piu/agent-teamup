@@ -60,6 +60,8 @@
 
   /* Attachments list: one ⋯ button drawn 32 px inside a 44 px tap area. */
   .attachment-list .attachment-item .attachment-row-actions { opacity: 1; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; border: 6px solid transparent !important; background-clip: padding-box; margin-block: calc(var(--space-1_5) * -1); }
+  /* CO-20: Retarget is a compact button in the notice, drawn 32 px inside a 44 px tap area. */
+  .composer .draft-retarget .ui-button { box-sizing: border-box; height: 44px !important; min-height: 44px; margin-block: calc(var(--space-1_5) * -1); padding-block: 0; border: 6px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); font-size: var(--text-phonesm); }
   /* Composer: two rows. */
   .composer { padding: var(--space-2) var(--space-2_5); gap: var(--space-1_5); }
   .composer .composer-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); min-height: 32px; margin: 0; }

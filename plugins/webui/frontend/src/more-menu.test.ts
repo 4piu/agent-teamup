@@ -26,6 +26,6 @@ describe("the phone's More menu rows (AT-361 U-1)", () => {
     });
   }
   it("says the insecure address sentence", () => {
-    expect(moreMenuItems(state({support: "insecure"}), true)[0].detail).toBe("Notifications can't work at this address. Open the page with https, or on this computer.");
+    expect(moreMenuItems(state({support: "insecure"}), true)[0].detail).toBe("Notifications require HTTPS or localhost.");
   });
 });

@@ -141,14 +141,14 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       void run(false);
     }}>
       {phone && expanded && <IconButton className="search-back-button" type="button" icon="back" label="Close search" onClick={() => { focusSearchButton.current = true; close(); }} />}
-      <Input className="ui-input" ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search all messages"
+      <span className="search-input-wrap"><Icon name="search" /><Input className="ui-input" ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search"
         aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? `${statusID}-popup` : undefined}
         onFocus={() => { if (!expanded) expand(); }} onClick={expand}
         onKeyDown={(event) => { if (event.key === "ArrowDown" && expanded) {
           const first = panelRef?.current?.querySelector<HTMLButtonElement>(".ui-list-primary");
           if (first) { event.preventDefault(); first.focus(); }
         } }}
-        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else if (!phone) close(); setQuery(event.target.value); }} />
+        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else if (!phone) close(); setQuery(event.target.value); }} /></span>
       {phone && expanded && <IconButton className="search-clear-button" type="button" icon="close" label="Clear search" onClick={() => { setQuery(""); inputRef.current?.focus(); }} />}
     </form>
     {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
