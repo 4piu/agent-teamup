@@ -12,11 +12,6 @@ button:not(.ui-button) { font: inherit; }
 :where(:root:not([data-input="keyboard"])) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea, select):focus { border-color: var(--ring); }
 /* A fixed-height app shell: the document never scrolls; each region does. */
 /* --roster-min: the narrowest roster keeps 5ch of a member name (4 characters and the ellipsis) beside the widest badge ("Not reported yet") and the hovered ⋯ (measured 17.9rem); resizer.tsx bounds.roster[0] is the same width in px. */
-/* The panel widths are not inherited: a divider drag changes them on the shell alone, so the page's ~5,000 elements are not restyled on every move (SE-4). */
-@property --channels-w { syntax: "<length-percentage>"; inherits: false; initial-value: 16rem; }
-@property --roster-w { syntax: "<length-percentage>"; inherits: false; initial-value: 23.75rem; }
-@property --channels-track { syntax: "<length-percentage>"; inherits: false; initial-value: 16rem; }
-@property --roster-track { syntax: "<length-percentage>"; inherits: false; initial-value: 23.75rem; }
 .app-shell { --roster-min: 18rem; --resizer-hit-top: 2.7rem; --channels-track: var(--channels-w, 16rem); --roster-track: var(--roster-w, 23.75rem); position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(10rem, var(--channels-track)) minmax(20rem, 1fr) minmax(var(--roster-min), var(--roster-track)); height: var(--room-viewport-height, 100dvh); min-height: 0; }
 @media (max-width: 75rem) {
   .app-shell { --channels-track: min(var(--channels-w, 16rem), 24vw); --roster-track: min(var(--roster-w, 23.75rem), 30vw); }
