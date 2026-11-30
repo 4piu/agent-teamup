@@ -1,0 +1,80 @@
+import {useEffect, useId, useRef, useState} from "react";
+import {avatarFamilies, avatarFamilyIDs, AvatarImage, defaultAvatarFamily, knownAvatarFamily, memberPicture, randomSeed, type AvatarFamily, type AvatarMember} from "./avatar";
+import {Button, Input, Tab, Tabs} from "./ui";
+
+export type PictureChoice = {family: string | null; seed: string | null};
+export function samePicture(a: PictureChoice, b: PictureChoice): boolean {
+  return a.family === b.family && a.seed === b.seed;
+}
+
+export function AvatarPicker({member, choice, onChoose, disabled}: {
+  member: AvatarMember; choice: PictureChoice; onChoose: (choice: PictureChoice) => void; disabled: boolean;
+}) {
+  const id = useId();
+  const current = {family: member.avatar_family ?? null, seed: member.avatar_seed};
+  const initialTab = current.family ?? defaultAvatarFamily(member);
+  const [pickedTab, setPickedTab] = useState<AvatarFamily>();
+  const tab = pickedTab ?? (knownAvatarFamily(initialTab) ? initialTab : undefined);
+  const [seeds, setSeeds] = useState(() => Array.from({length: 6}, randomSeed));
+  const strip = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({left: false, right: false});
+  const measureTabs = () => {
+    const node = strip.current;
+    if (!node) return;
+    const left = node.scrollLeft > 1, right = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
+    setEdges(previous => previous.left === left && previous.right === right ? previous : {left, right});
+  };
+  useEffect(() => {
+    const node = strip.current;
+    if (!node) return;
+    measureTabs();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measureTabs);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (tab) document.getElementById(`${id}-${tab}`)?.scrollIntoView?.({block: "nearest", inline: "nearest"});
+  }, [id, tab]);
+  const scrollTabs = (direction: -1 | 1) => {
+    const node = strip.current;
+    node?.scrollBy?.({left: direction * node.clientWidth * 0.6, behavior: "smooth"});
+  };
+
+  const standard = {family: null, seed: null};
+  const options: PictureChoice[] = [standard];
+  const add = (option: PictureChoice) => {
+    if (options.length < 7 && !options.some(existing => samePicture(existing, option))) options.push(option);
+  };
+  if (tab) {
+    if ((current.family ?? defaultAvatarFamily(member)) === tab) add(current);
+    if ((choice.family ?? defaultAvatarFamily(member)) === tab) add(choice);
+    seeds.forEach(seed => add({family: tab, seed}));
+  }
+  return <fieldset className="picture-field" disabled={disabled}><legend>Picture</legend>
+    {current.family && !knownAvatarFamily(current.family) && <p className="field-note">This picture style is no longer offered. Choose another.</p>}
+    <div className="settings-tabs-wrap picture-tabs-wrap">
+      <Tabs ref={strip} onScroll={measureTabs} className="settings-tabs picture-tabs" data-scroll="" aria-label="Picture families">
+        {avatarFamilyIDs.map(family => <Tab key={family} id={`${id}-${family}`}
+          className="rounded-none border-0 border-b-2 border-transparent text-base font-medium after:hidden aria-selected:border-primary"
+          aria-selected={family === tab} aria-controls={`${id}-choices`}
+          tabIndex={family === (tab ?? avatarFamilyIDs[0]) ? 0 : -1} onClick={() => setPickedTab(family)}>
+          {avatarFamilies[family].label}
+        </Tab>)}
+      </Tabs>
+      {edges.left && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><span className="text-2xl leading-none">‹</span></Button>}
+      {edges.right && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><span className="text-2xl leading-none">›</span></Button>}
+    </div>
+    <div className="picture-choices" id={`${id}-choices`} role={tab ? "tabpanel" : undefined} aria-labelledby={tab ? `${id}-${tab}` : undefined}>
+      <div className="picture-options">
+        {options.map((option, index) => <label key={`${option.family ?? ""}:${option.seed ?? ""}`} className="picture-option">
+          <Input type="radio" name={id} checked={samePicture(choice, option)} onChange={() => onChoose(option)} />
+          <AvatarImage {...memberPicture({...member, avatar_family: option.family, avatar_seed: option.seed})}
+            name={member.display_name} size={40} />
+          <span className="visually-hidden">{index === 0 ? "Default picture" : samePicture(option, current) ? "Current picture" : `Picture ${index + 1}`}</span>
+        </label>)}
+      </div>
+      {tab && <Button variant="outline" type="button" onClick={() => setSeeds(Array.from({length: 6}, randomSeed))}>More pictures</Button>}
+    </div>
+  </fieldset>;
+}

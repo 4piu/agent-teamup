@@ -18,7 +18,7 @@ function transport(answer: () => Promise<unknown> = async () => config("Apollo")
   const fetchJSON = vi.fn(async (_path: string, _init?: RequestInit) => answer());
   return {fetchJSON, eventSource: vi.fn(), now: () => 0, setTimer: vi.fn(), clearTimer: vi.fn()} as unknown as RoomTransport & {fetchJSON: typeof fetchJSON};
 }
-const member = (extra: Partial<Member> = {}): Member => ({id: "member", kind: "human", display_name: "Ada", description: "Original", avatar_seed: "kept-seed", revision: 3, membership: "active", presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, authority_epoch: 1, created_at: "2026-10-29T00:00:00Z", updated_at: "2026-10-29T00:00:00Z", last_online_at: null, ...extra});
+const member = (extra: Partial<Member> = {}): Member => ({id: "member", kind: "human", display_name: "Ada", description: "Original", avatar_seed: "kept-seed", avatar_family: "thumbs", revision: 3, membership: "active", presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, authority_epoch: 1, created_at: "2026-10-29T00:00:00Z", updated_at: "2026-10-29T00:00:00Z", last_online_at: null, ...extra});
 
 describe("R-8 canonical read-only project name", () => {
   it("reads only running display_name through GET config and exposes no save", async () => {
@@ -89,31 +89,42 @@ describe("R-10 member details transaction", () => {
   };
   const submit = async () => { await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true}))); };
   it("includes the avatar in the same revision body as metadata", () => {
-    expect(adminBodies.member(member(), "Renamed", "Description", "new-seed")).toEqual({expected_revision: 3, display_name: "Renamed", description: "Description", avatar_seed: "new-seed"});
+    expect(adminBodies.member(member(), "Renamed", "Description", "new-seed", "pixel")).toEqual({expected_revision: 3, display_name: "Renamed", description: "Description", avatar_seed: "new-seed", avatar_family: "pixel"});
   });
   it("uses one member PATCH for a chosen picture and closes only on success", async () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); const done = await mount(member(), update);
+    const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === "Pixel art")!;
+    await act(async () => tab.click());
+    expect(update).not.toHaveBeenCalled();
     await choose(); await submit();
     expect(update).toHaveBeenCalledTimes(1);
-    expect(update.mock.calls[0]).toEqual(["member", {expected_revision: 3, avatar_seed: expect.any(String)}]);
+    expect(update.mock.calls[0]).toEqual(["member", {expected_revision: 3, avatar_seed: expect.any(String), avatar_family: "pixel"}]);
     expect(done).toHaveBeenCalledTimes(1);
   });
   it("commits all three edited fields together with one expected revision", async () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member(), update);
     await fill(0, "New name"); await fill(1, "New description"); await choose(); await submit();
-    expect(update.mock.calls).toEqual([["member", {expected_revision: 3, display_name: "New name", description: "New description", avatar_seed: expect.any(String)}]]);
+    expect(update.mock.calls).toEqual([["member", {expected_revision: 3, display_name: "New name", description: "New description", avatar_seed: expect.any(String), avatar_family: "thumbs"}]]);
   });
   it("clears the canonical avatar using an empty string", async () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member(), update);
     await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"]')!.click()); await submit();
-    expect(update.mock.calls[0]?.[1]).toMatchObject({expected_revision: 3, avatar_seed: ""});
+    expect(update.mock.calls[0]?.[1]).toMatchObject({expected_revision: 3, avatar_seed: "", avatar_family: ""});
+  });
+  it("shows no active tab for an unknown stored family", async () => {
+    const update = vi.fn();
+    await mount(member({avatar_family: "retired"}), update);
+    expect(host.textContent).toContain("This picture style is no longer offered. Choose another.");
+    expect(host.querySelectorAll('[role="tab"][aria-selected="true"]')).toHaveLength(0);
+    await submit();
+    expect(update).not.toHaveBeenCalled();
   });
   it("distinguishes a chosen member-ID seed from the null default", async () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member({avatar_seed: "member"}), update);
     const defaultChoice = host.querySelector<HTMLInputElement>('input[type="radio"]')!;
     expect(defaultChoice.checked).toBe(false);
     await act(async () => defaultChoice.click()); await submit();
-    expect(update.mock.calls[0]?.[1]).toMatchObject({avatar_seed: ""});
+    expect(update.mock.calls[0]?.[1]).toMatchObject({avatar_seed: "", avatar_family: ""});
   });
   it("closes an untouched dialog without undoing a newer canonical avatar", async () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); const done = await mount(member(), update);

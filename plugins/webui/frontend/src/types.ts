@@ -8,6 +8,7 @@ export interface Member {
   display_name: string;
   /** R-10: null selects the member-ID artwork. */
   avatar_seed: string | null;
+  avatar_family?: string | null;
   description?: string;
   membership: "active" | "dismissed";
   /** Whether the member is connected; the server decides it. */

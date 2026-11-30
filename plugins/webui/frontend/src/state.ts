@@ -741,7 +741,7 @@ export class RoomController {
     if (held && value && typeof value === "object" && held.revision > value.revision) return;
     if (snapshot && value && typeof value === "object") this.patch({snapshot: {...snapshot, instructions: [...snapshot.instructions.filter(item => item.channel_id !== channelID), value]}});
   }
-  async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body)); }
+  async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string; avatar_family?: string}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body)); }
   async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
   workerConversation(memberID: string, query: {before?: string; after?: string}, signal?: AbortSignal): Promise<import("./types").ConversationPage> {
     const params = new URLSearchParams(query);

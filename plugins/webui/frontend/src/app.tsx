@@ -49,7 +49,7 @@ import {useAccent} from "./accent";
 import {useTheme} from "./theme";
 import {useMotion} from "./motion";
 import {Presence} from "./presence";
-import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
+import {Avatar, AvatarContext} from "./avatar";
 import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./app.css";
@@ -210,7 +210,6 @@ export function App({controller, browserAccess}: AppProps) {
     return members;
   }, [snapshot, liveByMember, retained, retainedIDs, retainedRevision]);
   // R-10: derive pictures from the current canonical member projection.
-  const avatars = useMemo<AvatarChoices>(() => Object.fromEntries([...memberByID].map(([id, member]) => [id, member.avatar_seed])), [memberByID]);
   const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
   // Today's order is the fallback; the owner's saved order puts its channels first, new ones last (AT-29).
   const channels = effectiveOrder((snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
@@ -694,7 +693,7 @@ export function App({controller, browserAccess}: AppProps) {
   // KEEPFOCUS K-1: Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
   const [latestFocused,setLatestFocused]=useState(false);
   const latestWanted=!scroll.atBottom||Boolean(room.hasNewer);
-  return <AvatarContext.Provider value={avatars}><div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={memberByID}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>

@@ -632,14 +632,16 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .member-avatar { display: block; border-radius: var(--radius-md); background: var(--primary-soft); flex: none; }
 
 /* Edit details: a member's picture choices. */
-.picture-field { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-2); justify-items: start; }
+.picture-field { min-inline-size: 0; border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-2); justify-items: start; }
 .picture-field legend { font-weight: 650; padding: 0; margin-bottom: var(--space-1_5); }
-.picture-options { display: flex; flex-wrap: wrap; gap: var(--space-1_5); }
+.picture-tabs-wrap { inline-size: 100%; }
+.picture-choices { min-inline-size: 0; max-inline-size: 100%; }
+.picture-options { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-1_5); margin-block-end: var(--space-2); }
 .compact-form .picture-option { position: relative; display: block; font-weight: 400; cursor: pointer; border-radius: var(--radius-lg); padding: var(--space-0_5); border: 2px solid transparent; }
 .compact-form .picture-option input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .picture-option:has(input:checked) { border-color: var(--primary); }
 :root[data-input="keyboard"] .picture-option:has(input:focus-visible) { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-width) * -1); }
-.picture-option .member-avatar { display: block; }
+.picture-option .member-avatar { max-inline-size: 100%; height: auto; aspect-ratio: 1; }
 
 /* Settings: tabs for this browser's choices, plugins and diagnostics. */
 .settings-tabs-wrap {

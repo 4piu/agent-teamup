@@ -1,7 +1,7 @@
 import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject} from "react";
 import {newRequestKey} from "./request-key";
 import {adminBodies, channelDraftChanges, channelNameProblem, dismissalRequest, roomPermissions, profileChangeExplanation} from "./admin";
-import {AvatarImage, randomSeed} from "./avatar";
+import {AvatarPicker, samePicture, type PictureChoice} from "./avatar-picker";
 import {IconButton} from "./icons";
 import {AttachmentList} from "./attachments";
 import type {AttachmentEntry} from "./types";
@@ -299,19 +299,17 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   const stale = member.revision !== base.current.revision && member.revision !== ownSave.current;
   // R-10: an untouched picture follows the canonical member; a changed
   // choice stays in the draft and uses the single member revision review.
-  const currentChoice = member.avatar_seed;
+  const currentChoice = {family: member.avatar_family ?? null, seed: member.avatar_seed};
   const pictureBase = useRef(currentChoice);
-  const [choice, setChoice] = useState(currentChoice);
-  const [options, setOptions] = useState(() => pictureOptions(currentChoice));
-  const pictureName = useId();
+  const [choice, setChoice] = useState<PictureChoice>(currentChoice);
   useEffect(() => {
-    if (currentChoice === pictureBase.current || choice !== pictureBase.current) return;
-    pictureBase.current = currentChoice;
-    setChoice(currentChoice);
-    setOptions((list) => list.includes(currentChoice) ? list : [...new Set([null, currentChoice, ...list])].slice(0, 7));
-  }, [currentChoice]);
+    const current = {family: member.avatar_family ?? null, seed: member.avatar_seed};
+    if (samePicture(current, pictureBase.current) || !samePicture(choice, pictureBase.current)) return;
+    pictureBase.current = current;
+    setChoice(current);
+  }, [member.avatar_family, member.avatar_seed, choice]);
   const metadataChanged = name !== base.current.name || description !== base.current.description;
-  const pictureChanged = choice !== pictureBase.current;
+  const pictureChanged = !samePicture(choice, pictureBase.current);
   const changed = metadataChanged || pictureChanged;
   const needsReview = stale && changed;
   return <><form className="compact-form" onSubmit={async (event) => {
@@ -323,7 +321,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
     if (changed) {
       ownSave.current = base.current.revision + 1;
       const body = adminBodies.member({...member, revision: base.current.revision}, metadataChanged ? name : undefined, metadataChanged ? description : undefined,
-        pictureChanged ? choice ?? "" : undefined);
+        pictureChanged ? choice.seed ?? "" : undefined, pictureChanged ? choice.family ?? "" : undefined);
       if (!await perform(() => controller.updateMember(member.id, body), cause => {
         if (!(cause instanceof HTTPError) || cause.status !== 400) return failureText(cause);
         const message = (cause.document as {error?:{message?:string}})?.error?.message;
@@ -338,17 +336,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
     {nameError && <p id={`${nameID}-error`} role="alert" className="validation-error">{nameError}</p>}
     <label htmlFor={descriptionID}>Description</label><Input className="ui-input" id={descriptionID} readOnly={busy} value={description} aria-describedby={`${descriptionID}-count`} onChange={event => setDescription(event.target.value)} />
     <p id={`${descriptionID}-count`} className="field-note">{bytes(description)}/4096</p>
-    {/* R-10: the member document owns the shared picture choice. */}
-    <fieldset className="picture-field" disabled={busy}><legend>Picture</legend>
-      <div className="picture-options">
-        {options.map((option, index) => <label key={option === null ? "default" : `seed:${option}`} className="picture-option">
-          <Input type="radio" name={pictureName} checked={choice === option} onChange={() => setChoice(option)} />
-          <AvatarImage seed={option ?? member.id} size={40} />
-          <span className="visually-hidden">{option === null ? "Default picture" : option === pictureBase.current ? "Current picture" : `Picture ${index + 1}`}</span>
-        </label>)}
-      </div>
-      <Button variant="outline" type="button" onClick={() => setOptions(pictureOptions(choice))}>More pictures</Button>
-    </fieldset>
+    <AvatarPicker member={{...member, display_name: name}} choice={choice} onChoose={setChoice} disabled={busy} />
     {needsReview && <div className="notice warning"><p>Someone changed this member while you were editing. Current name: {member.display_name}; current description: {member.description || "none"}. Your draft is kept.</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>Keep my draft over the current values</Button></div>}
     {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}
@@ -371,13 +359,6 @@ export function MemberProfileDialog({member, controller, returnTo, onClose}: {me
     } catch (cause) { setError(failureText(cause)); }
     finally { setBusy(false); }
   }}><p>{profileChangeExplanation(coordinator)}</p>{error && <Alert tone="error" title={error}/>}</Dialog>;
-}
-
-/** The default and kept pictures first, then fresh random ones: one row of seven. */
-function pictureOptions(keep: string | null): Array<string | null> {
-  const options = [...new Set([null, keep])];
-  while (options.length < 7) options.push(randomSeed());
-  return options;
 }
 
 /**
