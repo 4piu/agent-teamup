@@ -123,7 +123,25 @@ for (const success of [true, false]) {
 
 test("styled plus supports real keyboard selection, dismissal and stable composer geometry", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "desktop keyboard sequence; touch checked separately");
+  await page.setViewportSize({width: 1440, height: 900});
   await load(page); await clearDefaultRecipients(page);
+  const rowGaps: Array<{width: number; above: number; below: number}> = [];
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({width, height: 900});
+    rowGaps.push({width, ...await page.locator(".composer").evaluate((composer) => {
+      // Measure the visible outlines: the divider's inner edge to the Priority
+      // select, then the Priority select to the textarea's border.
+      const priority = composer.querySelector<HTMLElement>(".priority-field select")!.getBoundingClientRect();
+      const box = composer.querySelector<HTMLElement>(".composer-box textarea")!.getBoundingClientRect();
+      const outer = composer.getBoundingClientRect();
+      const borderTop = parseFloat(getComputedStyle(composer).borderTopWidth);
+      return {above: priority.top - outer.top - borderTop, below: box.top - priority.bottom};
+    })});
+  }
+  for (const gaps of rowGaps) expect(
+    Math.abs(gaps.above - gaps.below),
+    `${gaps.width}px equal visible space above and below the To / Priority row (${gaps.above}px / ${gaps.below}px)`,
+  ).toBeLessThanOrEqual(1);
   const picker = page.getByRole("button", {name: "Add recipient", exact: true});
   await expect(picker).toHaveAttribute("aria-haspopup", "dialog");
   const before = await page.locator(".composer").boundingBox();

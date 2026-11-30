@@ -19,6 +19,11 @@ async function open(page: Page) {
   await openPhoneSearch(page);
   await field(page).click();
   await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveAttribute("placeholder", "Search");
+  const icon = page.locator(".search-input-wrap > .icon");
+  await expect(icon).toBeVisible();
+  const [iconBox, fieldBox] = await Promise.all([icon.boundingBox(), field(page).boundingBox()]);
+  expect(iconBox!.x + iconBox!.width).toBeLessThan(fieldBox!.x + fieldBox!.width / 2);
 }
 async function search(page: Page, text = query) {
   await field(page).fill(text);

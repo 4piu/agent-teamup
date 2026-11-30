@@ -67,7 +67,7 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     await page.setViewportSize({width,height:900}); await page.emulateMedia({colorScheme:theme}); await seed(request,names); await load(page,names);
     for (const selector of [".attachment-chips",message]) {
       const g = await geometry(page.locator(selector)); await info.attach(selector.startsWith(".attachment-chips") ? "composer-geometry" : "message-geometry", {body:JSON.stringify(g),contentType:"application/json"}); check(g,names,selector);
-      if (selector === ".attachment-chips") {expect.soft(g.maxHeight,"composer retains 8rem scroll cap").toBe(g.minimum * 2 / 3); expect.soft(g.scrollportHeight!,"composer scrollport stays within 8rem").toBeLessThanOrEqual(g.minimum * 2 / 3 + .5);}
+      if (selector === ".attachment-chips") {expect.soft(g.maxHeight,"composer uses the 10rem scroll cap").toBe(g.minimum * 5 / 6); expect.soft(g.scrollportHeight!,"composer scrollport stays within 10rem").toBeLessThanOrEqual(g.minimum * 5 / 6 + .5);}
     }
   });
 }

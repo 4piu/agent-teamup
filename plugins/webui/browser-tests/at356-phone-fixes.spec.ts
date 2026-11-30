@@ -1,6 +1,6 @@
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 const port=process.env.TEAMUP_MOCK_PORT??"4179",control=`http://127.0.0.1:${port}`,origin=`http://${process.env.TEAMUP_MOCK_HOST??"at356.test"}:${port}`;
-const note="Notifications can't work at this address. Open the page with https, or on this computer.";
+const note="Notifications require HTTPS or localhost.";
 async function load(page:Page,request:APIRequestContext){
  await request.post(`${control}/test/reset`);await request.post(`${control}/test/seed-demo`);
  const auth=await(await request.get(`${control}/test/auth`)).json();await page.goto(`${origin}${auth.public_prefix}`);

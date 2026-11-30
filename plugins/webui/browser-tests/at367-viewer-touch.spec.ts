@@ -142,3 +142,37 @@ test("B-1/B-2 real two-touch owns pinch, pan, hand-over, double tap and page zoo
     await touch.close();
   }
 });
+
+test("AT-387 CO-19: backdrop double tap zooms without closing, then a still backdrop tap closes", async ({page, browserName}) => {
+  const {viewer, viewport} = await openViewer(page);
+  const viewportBox = (await viewport.boundingBox())!;
+  const imageBox = (await viewport.locator("img").boundingBox())!;
+  const candidates = [
+    {x: viewportBox.x + 12, y: viewportBox.y + viewportBox.height / 2},
+    {x: viewportBox.x + viewportBox.width - 12, y: viewportBox.y + viewportBox.height / 2},
+    {x: viewportBox.x + viewportBox.width / 2, y: viewportBox.y + 12},
+    {x: viewportBox.x + viewportBox.width / 2, y: viewportBox.y + viewportBox.height - 12},
+  ];
+  const outside = candidates.find(point => point.x < imageBox.x || point.x > imageBox.x + imageBox.width || point.y < imageBox.y || point.y > imageBox.y + imageBox.height);
+  expect(outside, "the fitted image leaves a backdrop point").toBeTruthy();
+  const tap = {id: 20, ...outside!};
+  const local = {x: tap.x - viewportBox.x - viewportBox.width / 2, y: tap.y - viewportBox.y - viewportBox.height / 2};
+  const touch = await rawTouch(page, browserName);
+  try {
+    for (let count = 0; count < 2; count++) {
+      await touch.send("touchStart", [tap]);
+      await touch.send("touchEnd", [tap]);
+    }
+    await expectView(page, {scale: 2, x: -local.x, y: -local.y});
+    await page.waitForTimeout(350);
+    await expect(viewer).toBeVisible();
+
+    await viewer.getByRole("button", {name: "Fit to screen", exact: true}).click();
+    const single = {...tap, id: 21};
+    await touch.send("touchStart", [single]);
+    await touch.send("touchEnd", [single]);
+    await expect(viewer).toHaveCount(0);
+  } finally {
+    await touch.close();
+  }
+});
