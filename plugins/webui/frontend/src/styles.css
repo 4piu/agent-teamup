@@ -573,7 +573,17 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 }
 .field-note { color: var(--muted-foreground); font-size: var(--text-sm); margin: 0; display: block; }
 .compact-form input, .compact-form textarea, .compact-form select { font-weight: 400; }
-.danger-zone { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+/* The channel dialog's sections (SR-13): the section gap alone sets them apart; the Danger zone is one bordered group with a row per action. */
+.details-panel .dialog-section { margin-block: 0; }
+.details-panel .dialog-section + .dialog-section { margin-top: var(--space-6); }
+.dialog-section-title { margin: 0 0 var(--space-2); font-size: var(--text-sm); font-weight: 600; color: var(--foreground); }
+.dialog-section > .attachment-list, .dialog-section > .compact-form { margin-block: 0; }
+.danger-zone { border: 1px solid var(--error-border); border-radius: var(--radius-lg); }
+.danger-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+.danger-row + .danger-row { border-top: 1px solid var(--error-border); }
+.danger-row p { margin: 0; min-width: 0; }
+.danger-row .ui-button, .danger-row button { flex: none; }
+@media (max-width: 480px) { .danger-row { flex-direction: column; align-items: stretch; } }
 /* The composer text grows automatically up to 40% of the viewport. */
 .composer { padding-block: var(--space-1_5); gap: var(--space-1); max-height: none; }
 .composer > .hint { margin-top: var(--space-1); }

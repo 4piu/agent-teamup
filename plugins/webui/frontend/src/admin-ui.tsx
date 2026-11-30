@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject} from "react";
+import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject} from "react";
 import {newRequestKey} from "./request-key";
 import {adminBodies, channelDraftChanges, channelNameProblem, dismissalRequest, roomPermissions, profileChangeExplanation} from "./admin";
 import {AvatarImage, randomSeed} from "./avatar";
@@ -64,6 +64,12 @@ export function NewChannelPanel({room, controller, close, opened, panelRef}: {ro
   </Dialog>;
 }
 
+/** One headed section of the channel dialog (SR-13): the heading uses the Settings section style, and the sections are set apart by the section gap alone. */
+function DialogSection({title, className, children}: {title: string; className?: string; children: ReactNode}) {
+  const id = useId();
+  return <section aria-labelledby={id} className={`dialog-section${className ? ` ${className}` : ""}`}><h3 id={id} className="dialog-section-title">{title}</h3>{children}</section>;
+}
+
 /**
  * A channel's details from the pencil in the conversation header or the
  * channel list (owner, 2026-10-13). A room administrator edits everything in
@@ -78,18 +84,18 @@ export function ChannelPanel({room, controller, channelID, close, panelRef, show
   const instruction = snapshot?.instructions.find((value) => value.channel_id === channelID);
   const cohort = snapshot?.cohorts.find((value) => value.channel_id === channelID)?.member_ids ?? [];
   const archived = Boolean(channel && (channel.status === "archived" || channel.archived_at));
+  const files = channel && snapshot?.caller.role === "operator" ? <DialogSection title="Files"><AttachmentList room={room} controller={controller} channelID={channel.id} showMessage={showAttachmentMessage} /></DialogSection> : null;
   return <Dialog open dialogRef={panelRef} className="details-panel" title={channel ? `# ${channel.name}` : "Channel"} onClose={close}>
     {!channel ? <p role="status">This channel no longer exists.</p>
       : permissions?.roomAdministration && !archived
-        ? <ChannelSettings key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} controller={controller} />
-        : <dl className="detail-grid">
+        ? <ChannelSettings key={channel.id} channel={channel} room={room} owner={permissions.coordinatorAssignment} controller={controller} files={files} />
+        : <><DialogSection title="Details"><dl className="detail-grid">
             <dt>Description</dt><dd>{channel.description || "None"}</dd>
             {archived && <><dt>Status</dt><dd>Archived: read-only, history kept</dd></>}
             {!channel.global && <><dt>Agents in this channel</dt><dd>{cohort.map(name).join(", ") || "None"}</dd></>}
             <dt>Instruction</dt><dd className="instruction-text">{instruction?.text || "None"}
               {instruction && <small className="field-note">Last updated by {instruction.author_member_id ? name(instruction.author_member_id) : instruction.author_role}, <Time value={instruction.updated_at} /></small>}</dd>
-          </dl>}
-    {channel && snapshot?.caller.role === "operator" && <AttachmentList room={room} controller={controller} channelID={channel.id} showMessage={showAttachmentMessage} />}
+          </dl></DialogSection>{files}</>}
   </Dialog>;
 }
 
@@ -110,7 +116,7 @@ function CreateChannel({disabled, pending, submit, onCancel}: {disabled: boolean
   </form>;
 }
 
-interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean; controller: RoomController}
+interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean; controller: RoomController; /** The Files section, shown between Details and the Danger zone. */ files?: ReactNode}
 
 /**
  * One form for a channel's name, description, instruction and agents, with
@@ -121,7 +127,7 @@ interface ChannelSettingsProps {channel: Channel; room: RoomView; owner: boolean
  * agents are saved against the next revision only when no one else changed
  * the channel in between.
  */
-export function ChannelSettings({channel, room, owner, controller}: ChannelSettingsProps) {
+export function ChannelSettings({channel, room, owner, controller, files}: ChannelSettingsProps) {
   const {busy, error, perform, clearError, fail} = useAdministration();
   useEffect(() => {void perform(async () => {await controller.channelInstruction(channel.id);});},[controller,channel.id]);
   const snapshot = room.snapshot!;
@@ -221,7 +227,7 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
   // The control that opened a confirmation is gone once its channel is archived or deleted; focus does not fall to the page (A5).
   const settleFocus = (done: boolean) => { if (done) requestAnimationFrame(() => requestAnimationFrame(() => { if (focusLost()) focusFallback(); })); };
   const authorName = (id: string) => snapshot.members.find((member) => member.id === id)?.display_name ?? id;
-  return <form ref={formRef} className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+  return <><DialogSection title="Details"><form ref={formRef} className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <label>Name<Input className="ui-input" disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
     <label>Description<Input className="ui-input" disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
     {metadataStale && <Alert tone="warning" title="Changed elsewhere" detail={`Current name: ${channel.name}; description: ${channel.description || "none"}.`}
@@ -257,17 +263,21 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
     {/* Save and Cancel appear only once something differs from what is saved. */}
     {changed && <div className="dialog-actions"><Button variant="outline" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
       <Button variant="default" className="primary" type="submit" disabled={busy || metadataStale || instructionStale || cohortStale || Boolean(instructionRetry)}>{busy ? "Saving…" : "Save"}</Button></div>}
-    {!channel.global && <div className="danger-zone">
-      <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button>
-      {owner && <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}
-    </div>}
+  </form></DialogSection>
+    {files}
+    {!channel.global && <DialogSection title="Danger zone"><div className="danger-zone">
+      <div className="danger-row"><p>Read-only, history kept. Can't be undone.</p>
+        <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button></div>
+      {owner && <div className="danger-row"><p>Removes the channel and its history for everyone.</p>
+        <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button></div>}
+    </div></DialogSection>}
     <Presence>{confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))).then(settleFocus); }}>
       <p>It becomes read-only and can't be restored. Its history stays readable.</p></Dialog>}</Presence>
     <Presence>{confirm === "delete" && <Dialog open actions="footer" title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))).then(settleFocus); }}>
       <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></Dialog>}</Presence>
-  </form>;
+  </>;
 }
 
 /**
