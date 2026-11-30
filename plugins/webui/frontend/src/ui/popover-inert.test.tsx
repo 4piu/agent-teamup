@@ -7,7 +7,7 @@ import {Popover} from "./popover";
 afterEach(() => { document.body.replaceChildren(); });
 
 describe("CP-7 a closing popover is inert", () => {
-  it("takes no Tab stop from the moment it starts to close, and is live again when it opens", async () => {
+  async function mount() {
     (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
     let set: (value: boolean) => void = () => undefined;
     function Harness() {
@@ -16,13 +16,23 @@ describe("CP-7 a closing popover is inert", () => {
     }
     const host = document.createElement("div"); document.body.append(host);
     await act(async () => createRoot(host).render(<Harness />));
-    const popup = () => document.querySelector<HTMLElement>("[aria-label='Card']")!;
+    return {set: (value: boolean) => act(async () => set(value)), popup: () => document.querySelector<HTMLElement>("[aria-label='Card']")!};
+  }
+  it("takes no Tab stop from the moment it starts to close", async () => {
+    const {set, popup} = await mount();
     expect(popup().hasAttribute("inert")).toBe(false);
-    await act(async () => set(false));
+    await set(false);
     expect(popup()).not.toBeNull();
     expect(popup().hasAttribute("inert")).toBe(true);
     expect(popup().closest("[inert]")).toBe(popup());
-    await act(async () => set(true));
-    expect(popup().hasAttribute("inert")).toBe(false);
+  });
+  it("is live again when it is reopened during the close, on the same element", async () => {
+    const {set, popup} = await mount();
+    const element = popup();
+    await set(false);
+    expect(element.hasAttribute("inert")).toBe(true);
+    await set(true);
+    expect(popup()).toBe(element);
+    expect(element.hasAttribute("inert")).toBe(false);
   });
 });
