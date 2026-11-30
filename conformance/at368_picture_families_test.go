@@ -4,6 +4,7 @@ package conformance
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -161,7 +162,19 @@ func TestAT368MemberFamilyDocumentAndPatch(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("PATCH: %d %#v", status, doc)
 		}
-		if doc["revision"] != before["revision"].(float64)+1 {
+		revision := func(value any) int64 {
+			t.Helper()
+			number, ok := value.(json.Number)
+			if !ok {
+				t.Fatalf("revision has type %T, want JSON number", value)
+			}
+			parsed, err := number.Int64()
+			if err != nil {
+				t.Fatalf("revision is not an integer: %v", err)
+			}
+			return parsed
+		}
+		if revision(doc["revision"]) != revision(before["revision"])+1 {
 			t.Fatalf("revision: before=%v after=%v", before["revision"], doc["revision"])
 		}
 		return doc
