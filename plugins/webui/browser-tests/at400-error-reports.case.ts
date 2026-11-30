@@ -162,6 +162,33 @@ function exception(message: string) {
   return payloads().find(event => event.exception?.values?.some(value => value.value === message));
 }
 
+function forcedLongFrameCount() {
+  const spans = payloads().flatMap(event => {
+    const entry = event as EventPayload & {spans?: unknown[]; description?: string; op?: string};
+    return [...(entry.spans ?? []), entry];
+  });
+  return spans.filter(value => {
+    const span = value as {description?: string; op?: string; start_timestamp?: number; timestamp?: number;
+      startTimestamp?: number; endTimestamp?: number};
+    return /long.animation.frame|long.animation|longtask/i.test(`${span.op} ${span.description}`) &&
+      (span.timestamp ?? span.endTimestamp ?? 0) - (span.start_timestamp ?? span.startTimestamp ?? 0) >= 0.25;
+  }).length;
+}
+
+async function reportOnce(page: Page, requests: string[], phase: string) {
+  const value = `AT400 ${phase} exactly once`;
+  const frameCount = forcedLongFrameCount();
+  await throwError(page, value);
+  await longFrame(page);
+  const errorCount = () => payloads().flatMap(event => event.exception?.values ?? [])
+    .filter(exception => exception.value === value).length;
+  await expect.poll(errorCount).toBe(1);
+  await expect.poll(() => forcedLongFrameCount() - frameCount).toBe(1);
+  await quiet(page, requests);
+  expect(errorCount()).toBe(1);
+  expect(forcedLongFrameCount() - frameCount).toBe(1);
+}
+
 for (const arm of ["address absent with saved opt-in", "address present with default off"] as const) {
   test(`AT400 A-1 ${arm}`, async ({page}) => {
     const requests = posts(page);
@@ -215,16 +242,7 @@ test("AT400 A-2 enabled reports arrive through the real launcher", async ({page}
     expect(event.release).toBeTruthy();
     expect(event.environment).toBe("owner");
   }
-  const spans = () => payloads().flatMap(event => {
-    const entry = event as EventPayload & {spans?: unknown[]; description?: string; op?: string};
-    return [...(entry.spans ?? []), entry];
-  });
-  await expect.poll(() => spans().some(value => {
-    const span = value as {description?: string; op?: string; start_timestamp?: number; timestamp?: number;
-      startTimestamp?: number; endTimestamp?: number};
-    return /long.animation.frame|long.animation|longtask/i.test(`${span.op} ${span.description}`) &&
-      (span.timestamp ?? span.endTimestamp ?? 0) - (span.start_timestamp ?? span.startTimestamp ?? 0) >= 0.25;
-  })).toBe(true);
+  await expect.poll(forcedLongFrameCount).toBeGreaterThan(0);
   expect(reports.length).toBeGreaterThanOrEqual(3);
   for (const report of reports) {
     expect(report.path).toBe("/api/400/envelope/");
@@ -282,8 +300,8 @@ test("AT400 A-5 switching and live address removal stop reports, ingest refusal 
   const requests = posts(page);
   await launch(page);
   await enable(page);
-  await throwError(page, "AT400 initial positive control");
-  await expect.poll(() => !!exception("AT400 initial positive control")).toBe(true);
+  const pageStart = await page.evaluate(() => performance.timeOrigin);
+  await reportOnce(page, requests, "first enabled state");
 
   const control = toggle(await settings(page, "General"));
   await control.evaluate(element => {
@@ -294,12 +312,19 @@ test("AT400 A-5 switching and live address removal stop reports, ingest refusal 
   await expect(control).not.toBeChecked();
   await quiet(page, requests);
   await closeSettings(page);
+  const offCount = requests.length;
   await throwError(page, "AT400 after switch off");
+  await longFrame(page);
   await quiet(page, requests);
+  expect(requests).toHaveLength(offCount);
   expect(requests.join("\n")).not.toContain("AT400 after switch off");
 
-  await toggle(await settings(page, "General")).click();
+  const reenabled = toggle(await settings(page, "General"));
+  await reenabled.click();
+  await expect(reenabled).toBeChecked();
   await closeSettings(page);
+  await reportOnce(page, requests, "re-enabled state");
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(pageStart);
   ingestStatus = 503;
   const refusal = page.waitForResponse(r => new URL(r.url()).pathname === "/error-reports");
   const input = page.getByRole("textbox", {name: "Message", exact: true});

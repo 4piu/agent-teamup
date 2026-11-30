@@ -13,15 +13,19 @@ control is aa8d75c2d837b4135b1f0b58b2f179c2d321e9f8.
   The thrown error puts the canary in a short and a long quoted part. Both
   are replaced with an ellipsis, and every forwarded body must omit the
   canary and actual fixture IDs (spec amendment 0a26c20).
-- A-5 switches off during a burst, verifies that new work stops, then checks
-  silent drop without retry on an upstream refusal. Clearing the address in
-  Room settings stops the still-open page from sending.
+- A-5 turns reporting on, off during a burst, and on again in the same
+  document. An identical sequence of one marked error and one forced long
+  frame yields one report of each while on and zero while off. The case
+  also checks silent drop without retry on an upstream refusal and verifies
+  that clearing the address stops the open page (spec amendment 2651bbb).
 - GET /v1/config conformance checks the blank default, label/group and live
   write/clear round trips over the real room API.
 - A-6 compares the page response CSP header byte for byte with the saved
   control header. Run the candidate with `--csp-baseline` pointing at one of
   the control run's `cases/at400-*/csp.txt` files. Timing follows Wanda's
   AT-399 reference input-to-next-paint method (100 keys, 100 moves per divider).
+  Repeat the same measurement after switching off in the same loaded page,
+  apply AT-399's bounds in both states, and retain both sample sets.
 - The Settings case exercises General and Room at 1440 and 390 and runs the
   shared bounds and axe checks. A-4 is Gary's unit coverage. A-7 is owner smoke.
 
