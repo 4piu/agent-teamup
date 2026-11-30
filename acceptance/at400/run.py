@@ -36,9 +36,19 @@ try:
   sock.bind(('127.0.0.1',0))
   port=sock.getsockname()[1]
  ce={'TEAMUP_MOCK_PORT':str(port),'HOME':'/s/home','XDG_CONFIG_HOME':'/s/config','XDG_CACHE_HOME':'/s/cache','XDG_DATA_HOME':'/s/data','XDG_STATE_HOME':'/s/state','XDG_RUNTIME_DIR':'/s/runtime','TMPDIR':'/s/tmp','PLAYWRIGHT_BROWSERS_PATH':'/ms-playwright','TEAMUP_W6_MANAGER_BIN':'/s/inputs/teamup','TEAMUP_W6_CORE_BIN':'/s/inputs/teamup-core','TEAMUP_W6_WEBUI_BIN':'/s/inputs/teamup-webui','TEAMUP_W6_SCRATCH_ROOT':'/s/rooms','TEAMUP_W6_EVIDENCE_ROOT':'/evidence/cases','TEAMUP_W6_PRODUCT_PLUGIN_ROOT':'/w/plugins/webui','TEAMUP_W6_PRODUCT_HEAD':head,'AT400_OUTPUT':'/evidence/results','AT400_REPORT':'/evidence/results.json','SSL_CERT_FILE':'/s/tls/cert.pem','NO_PROXY':'*','HTTP_PROXY':'','HTTPS_PROXY':'','ALL_PROXY':'','AT400_CSP_BASELINE':'/s/inputs/csp-baseline' if a.csp_baseline else ''}
- cmd=['docker','run','--rm','--init','--name',name,'--network','none','--add-host','at400-ingest.test:127.0.0.1','--sysctl','net.ipv4.ip_unprivileged_port_start=0','--user',f'{os.getuid()}:{os.getgid()}','--cpus','2','--memory','8g','--shm-size','1g','-v',f'{source}:/w:ro','-v',f'{a.node_modules}:/w/plugins/webui/node_modules:ro','-v',f'{a.scratch}:/s','-v',f'{a.evidence}:/evidence','-w','/w/plugins/webui']
+ cmd=['docker','run','--rm','--init','--name',name,'--network','none','--add-host','at400-ingest.test:127.0.0.1','--sysctl','net.ipv4.ip_unprivileged_port_start=0','--user',f'{os.getuid()}:{os.getgid()}','--cpus','2','--memory','6g','--shm-size','1g','-v',f'{source}:/w:ro','-v',f'{a.node_modules}:/w/plugins/webui/node_modules:ro','-v',f'{a.scratch}:/s','-v',f'{a.evidence}:/evidence','-w','/w/plugins/webui']
  for k,v in ce.items():cmd += ['-e',k+'='+v]
- cmd += ['mcr.microsoft.com/playwright:v1.63.0-noble','node','node_modules/@playwright/test/cli.js','test','--config','browser-tests/playwright.at400.config.ts']
+ # Read the cgroup counters before Docker removes the container. The wrapper
+ # preserves the browser's exit status, including a child killed by OOM.
+ measure = """node "$@"
+status=$?
+cat /sys/fs/cgroup/memory.peak > /s/browser-memory.peak
+cat /sys/fs/cgroup/memory.events > /s/browser-memory.events
+exit "$status"
+"""
+ cmd += ['mcr.microsoft.com/playwright:v1.63.0-noble','sh','-c',measure,'at400-browser',
+         'node_modules/@playwright/test/cli.js','test','--config','browser-tests/playwright.at400.config.ts']
+ manifest['browser_memory_cap_bytes']=6*1024**3
  browser_start=resources();manifest['browser_start_resources']=browser_start
  assert browser_start['load']<8 and browser_start['ram']>=4e9 and browser_start['disk']>=5e9,browser_start
  (a.evidence/'browser-command.json').write_text(json.dumps(cmd,indent=2));manifest['container']=name
@@ -53,5 +63,14 @@ try:
  raise SystemExit(manifest['browser_exit'])
 finally:
  if container and subprocess.run(['docker','inspect',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:subprocess.run(['docker','stop','--time','5',name],check=True)
+ if container:
+  peak=a.scratch/'browser-memory.peak'
+  events=a.scratch/'browser-memory.events'
+  peak_value=peak.read_text().strip() if peak.exists() else ''
+  manifest['browser_peak_memory_bytes']=int(peak_value) if peak_value.isdecimal() else None
+  manifest['browser_peak_memory_source']='/sys/fs/cgroup/memory.peak'
+  if events.exists():
+   manifest['browser_memory_events']={key:int(value) for key,value in
+                                      (line.split() for line in events.read_text().splitlines())}
  shutil.rmtree(a.scratch);manifest['finished']=time.time();manifest['Cleanup']='Owned container ended; source archive, binaries and disposable homes removed. Tests-first worktree and evidence retained until landing/smoke.'
  (a.evidence/'manifest.json').write_text(json.dumps(manifest,indent=2))

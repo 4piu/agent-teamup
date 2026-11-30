@@ -35,6 +35,9 @@ cases, and builds the launcher with committed shipping assets. The browser,
 room and ingest share a disposable container with loopback-only networking.
 The DSN key is synthetic. TLS trust comes from a short-lived local fixture.
 
-Before starting a browser run, check that no timing run holds the heavy lock.
+Before starting a browser run, check that no timing run holds the heavy lock
+and that starting this run keeps the machine at two browser runs or fewer.
 This scratch runner checks load, available memory and disk before the build
 and again before launch. The A-6 timing run requires its own lock.
+The browser cap is 6 GiB. The manifest logs machine memory available at
+launch and the container cgroup's peak in bytes and memory event counters.
