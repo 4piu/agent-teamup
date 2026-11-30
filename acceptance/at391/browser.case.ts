@@ -6,6 +6,9 @@ import {fileURLToPath} from 'node:url';
 import {WorkerviewRoom,type WVWorker} from './workerview-fixture';
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 class AntigravityRoom extends WorkerviewRoom {
+ teamup(...args:string[]):string {
+  try{return super.teamup(...args);}catch(error){const e=error as any;throw new Error(`scratch CLI ${args.join(' ')} failed: stdout=${e.stdout?.toString()} stderr=${e.stderr?.toString()}`);}
+ }
  async setup(plugin:string){
   await this.start(plugin);
   const op=await this.coreCall<any>('POST','/v1/sessions/operator',{connector_protocol:1,attach_human:true});expect(op.status).toBe(201);this.operator=op.body.session_handle;
