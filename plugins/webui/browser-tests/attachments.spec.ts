@@ -5,6 +5,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page, type APIRequestContext} from "./csp-test";
 import {openChannelDetails} from "./message-actions";
+import {attachmentRowAction} from "./attachment-row-actions";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j4R8AAAAASUVORK5CYII=", "base64");
@@ -201,7 +202,8 @@ test("room file management pages, sorts, shows tracked totals, and jumps across 
   await expectRange(list, 1, 50, 55);
   await expect(list.locator(".attachment-item").first()).toContainText("log-54.log");
   await expect(list.locator(".attachment-item")).toHaveCount(50);
-  const showMessage = list.locator('[data-attachment-id="att_list_054"]').getByRole("button", {name: "Show message", exact: true});
+  const messageRow = list.locator('[data-attachment-id="att_list_054"]');
+  const showMessage = await attachmentRowAction(messageRow, "log-54.log", "Go to message");
   // ST-7's sticky header covers a row aligned at the scrollport's top.
   await showMessage.evaluate(element => element.scrollIntoView({block: "center"}));
   await showMessage.click();
@@ -220,7 +222,7 @@ test("channel management scopes rows and totals, and removal is confirmed withou
   await expect(list.locator(".attachment-item")).toHaveCount(1);
   await expect(list).toContainText("1 file");
   await expect(list.locator('[title="1001 bytes"]')).toBeVisible();
-  await list.getByRole("button", {name: "Remove attachment log-54.log", exact: true}).click();
+  await (await attachmentRowAction(list.locator('[data-attachment-id="att_list_054"]'), "log-54.log", "Delete")).click();
   const confirmation = page.getByRole("dialog", {name: "Remove log-54.log?", exact: true});
   await expect(confirmation).toContainText("cannot be recalled");
   await confirmation.getByRole("button", {name: "Remove permanently", exact: true}).click();
@@ -316,7 +318,7 @@ test("removing a file keeps paging coherent: the other rows stay and a page that
   await next(list).click();
   await expectRange(list, 101, 101, 101);
   // Removing the only row of the last page: the page comes back empty and the list steps back to the last page with rows.
-  await list.getByRole("button", {name: "Remove attachment log-100.log", exact: true}).click();
+  await (await attachmentRowAction(list.locator('[data-attachment-id="att_list_100"]'), "log-100.log", "Delete")).click();
   await page.getByRole("dialog", {name: "Remove log-100.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list).toContainText("100 files");
   await expectRange(list, 51, 100, 100);
@@ -326,7 +328,7 @@ test("removing a file keeps paging coherent: the other rows stay and a page that
   await expectRange(list, 1, 50, 100);
   expect(await rowIDs(list)).toEqual(ids(0, 49));
   // Removing a row on page 1: the others stay, and the next page continues without a gap or a duplicate.
-  await list.getByRole("button", {name: "Remove attachment log-0.log", exact: true}).click();
+  await (await attachmentRowAction(list.locator('[data-attachment-id="att_list_000"]'), "log-0.log", "Delete")).click();
   await page.getByRole("dialog", {name: "Remove log-0.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list).toContainText("99 files");
   await expectRange(list, 1, 50, 99);

@@ -12,6 +12,7 @@ import {tmpdir} from "node:os";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import type {SeenResponse, Member, MessageAdmissionResponse, RoomSnapshot} from "../frontend/src/types";
+import {attachmentRowAction} from "./attachment-row-actions";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(pluginRoot, "../..");
@@ -310,7 +311,8 @@ test("real core admits browser files once, serves exact bytes, and removes only 
   expect(other.status()).toBe(201);
   await expect(list).toContainText("4 files");
   await expect(list).toContainText("arrived while open.log");
-  await list.getByRole("button", {name: "Remove attachment real server.log", exact: true}).click();
+  const serverLog = list.locator(".attachment-item").filter({hasText: "real server.log"});
+  await (await attachmentRowAction(serverLog, "real server.log", "Delete")).click();
   await page.getByRole("dialog", {name: "Remove real server.log?", exact: true}).getByRole("button", {name: "Remove permanently", exact: true}).click();
   await expect(list).toContainText("3 files");
   expect(existsSync(join(project, ".teamup", "data", "attachments", message.attachments![1].id))).toBe(false);

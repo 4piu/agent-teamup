@@ -5,6 +5,7 @@ import {openSettings} from "./phone-controls";
 import {openChannelDetails} from "./message-actions";
 import {newestAttachments} from "./attachment-sort";
 import {boundsFindings} from "./bounds";
+import {attachmentRowAction} from "./attachment-row-actions";
 
 // Real room, real upload/file/list routes and committed shipping assets.
 // Each worker owns its room; every case gets a fresh browser storage context.
@@ -100,7 +101,7 @@ for(const input of ["pointer","Enter"] as const) {
       }
       expect(downloads.length,"row activation must never download").toBe(before);
       const download=page.waitForEvent("download");
-      await row.getByRole("link",{name:`Download ${data.name}`,exact:true}).or(row.getByRole("button",{name:`Download ${data.name}`,exact:true})).click();
+      await (await attachmentRowAction(row,data.name,"Download")).click();
       expect((await download).suggestedFilename()).toBe(data.name);
       expect(downloads.length).toBe(before+1);
     }
@@ -193,10 +194,11 @@ test("AT366 B-2 changes underneath: a jumped page refreshes and a removed last p
     await expect(list.getByText("at366-late.txt",{exact:true})).toHaveCount(0);
     const removing=await rows(list).locator(".ui-list-primary").evaluateAll(nodes=>nodes.map(node=>node.getAttribute("aria-label")!));expect(removing).toHaveLength(6);
     for(const name of removing) {
-      const remove=list.getByRole("button",{name:`Remove attachment ${name.trim()}`,exact:true});
+      const row=rows(list).filter({hasText:name.trim()});
+      const remove=await attachmentRowAction(row,name.trim(),"Delete");
       await remove.evaluate(el=>el.scrollIntoView({block:"center"}));await remove.click();
       await page.getByRole("dialog",{name:`Remove ${name.trim()}?`,exact:true}).getByRole("button",{name:"Remove permanently",exact:true}).click();
-      await expect(list.getByRole("button",{name:`Remove attachment ${name.trim()}`,exact:true})).toHaveCount(0);
+      await expect(row).toHaveCount(0);
     }
     await range(list,"101–125 of 125");await expect(number).toHaveValue("5");await expect(rows(list)).toHaveCount(25);
     await expect(list.getByRole("button",{name:"Next page",exact:true})).toBeDisabled();
