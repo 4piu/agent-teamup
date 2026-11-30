@@ -8,7 +8,7 @@
 .person-badge { flex: none; white-space: nowrap; }
 /* The presence dot (AT-369) is the avatar's own dot, drawn 10 px at its bottom-right corner with an even 2 px halo. Online: filled --success; offline: a 2 px --muted-foreground ring, hollow centre.
    The span after the name carries the presence for assistive technology only. */
-.person .presence-dot { right: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; box-shadow: var(--shadow-halo); }
+.person .presence-dot { right: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; }
 .person .presence-dot[data-online="true"] { background: var(--success); }
 .person .presence-dot[data-online="false"] { border: 2px solid var(--muted-foreground); }
 .person-dot { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -22,7 +22,11 @@
 .person-head .member-actions { position: relative; flex: none; min-width: 1.75rem; display: flex; justify-content: flex-end; }
 .person-head .member-actions .ui-button { flex: none; }
 @media (hover: hover) {
-  .person:hover { background: var(--accent); }
+  .person:hover {
+    --presence-surface: var(--accent);
+    --shadow-halo: 0 0 0 2px var(--presence-surface);
+    background: var(--presence-surface);
+  }
   .person[draggable="true"] { cursor: grab; }
   /* Pointer: the ⋯ is laid over the end of line 1 and takes no room, so nothing on either line moves between hover and no hover.
      Hidden, it is still reachable by keyboard (keyboard focus shows it). */

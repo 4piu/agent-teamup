@@ -794,7 +794,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .profile-status-button { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-0_5); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .profile-status-button:hover { background: var(--accent); }
 .profile-picture { position: relative; flex: none; }
-.profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--card); }
+.profile-picture .declared-status-dot { position: absolute; bottom: -2px; right: -2px; width: .8rem; height: .8rem; border: 2px solid var(--surface-panel); }
 .profile-label { min-width: 0; overflow: hidden; }
 .profile-label small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .profile-label .member-presence, .profile-label .ui-badge { display: block; max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1177,8 +1177,8 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 /* K: Add agent's scrolling content shows a fade at the edge that has more, above the pinned footer. */
 .add-agent-content {
   background:
-    linear-gradient(var(--card) 30%, transparent) center top / 100% var(--space-6) no-repeat local,
-    linear-gradient(transparent, var(--card) 70%) center bottom / 100% var(--space-6) no-repeat local,
+    linear-gradient(var(--surface-raised) 30%, transparent) center top / 100% var(--space-6) no-repeat local,
+    linear-gradient(transparent, var(--surface-raised) 70%) center bottom / 100% var(--space-6) no-repeat local,
     linear-gradient(to bottom, var(--border), transparent) center top / 100% var(--space-2) no-repeat scroll,
     linear-gradient(to top, var(--border), transparent) center bottom / 100% var(--space-2) no-repeat scroll;
 }

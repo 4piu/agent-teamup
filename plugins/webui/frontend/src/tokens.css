@@ -31,7 +31,7 @@
   --shadow-lg: 0 10px 24px -3px oklch(0 0 0 / 26%), 0 4px 6px -4px oklch(0 0 0 / 20%);
   --shadow-inset-input: inset 0 0 0 1px var(--input); --shadow-inset-border: inset 0 0 0 1px var(--border); --shadow-inset-primary: inset 0 0 0 1px var(--primary);
   --text-phonesm: 0.8125rem; --text-phonemd: 0.9375rem; --text-none: 0rem;
-  --shadow-halo: 0 0 0 2px var(--card);
+  --shadow-halo: 0 0 0 2px var(--surface-panel);
   --shadow-error-ring: 0 0 0 1px var(--destructive);
   --shadow-fade-start: -0.4rem 0 0.4rem var(--card);
   --shadow-fade-end: 0.4rem 0 0.4rem var(--card);
