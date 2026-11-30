@@ -321,7 +321,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
     await panel.getByRole("button", {name: "Close", exact: true}).click();
     // AT-364: reopen after the previous Settings instance finishes its close.
-    await expect(panel).toHaveCount(0);
+    await expect(panel).toHaveCount(0, {timeout: 420});
     await rename(page);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
   });

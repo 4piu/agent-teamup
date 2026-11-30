@@ -115,9 +115,9 @@ test('READSCROLL A-6: all-read cancel, exact dialog counts, confirm, second-tab 
     await page.getByRole('button', {name: 'Mark all as read', exact: true}).click();
     const dialog = page.getByRole('dialog', {name: 'Mark all as read?', exact: true});
     await expect(dialog).toContainText('118 unread messages in 3 channels will be marked as read. Messages that arrive later stay unread.');
-    await dialog.getByRole('button', {name: 'Cancel', exact: true}).click(); await expect(dialog).toHaveCount(0); expect(bodies).toHaveLength(0); expect((await f.summary()).total).toBe(118);
+    await dialog.getByRole('button', {name: 'Cancel', exact: true}).click(); await expect(dialog).toHaveCount(0, {timeout: 420}); expect(bodies).toHaveLength(0); expect((await f.summary()).total).toBe(118);
     await page.getByRole('button', {name: 'Mark all as read', exact: true}).click(); await dialog.getByRole('button', {name: 'Mark all as read', exact: true}).click();
-    await expect(dialog).toHaveCount(0); expect(bodies).toHaveLength(1); expect(bodies[0]).not.toHaveProperty('channel_id');
+    await expect(dialog).toHaveCount(0, {timeout: 420}); expect(bodies).toHaveLength(1); expect(bodies[0]).not.toHaveProperty('channel_id');
     await expect.poll(() => f.count(short.id)).toBe(0);
     await Promise.all([page, second].map(tab => expect(tab.locator('.channel-unread-action')).toHaveCount(0, {timeout: 2000})));
   } finally {await second.close();}
