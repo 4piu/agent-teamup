@@ -175,10 +175,9 @@ for(const width of [1440,390]) {
   await box.fill("@AT364");const suggestions=page.locator(".mention-picker");
   await expect(suggestions).toBeVisible();
   await suggestions.evaluate(el=>{(window as any).__at364Suggestion=el;return Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
-  const continuity=await box.evaluate(el=>new Promise<{before:number;after:number}>((resolve,reject)=>{
+  await box.evaluate(el=>{(window as any).__at364MentionContinuity=new Promise<{before:number;after:number}>((resolve,reject)=>{
    const old=(window as any).__at364Suggestion as HTMLElement;
    const timer=setTimeout(()=>reject(new Error("no painted mention mid-close frame")),1000);
-   el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true}));
    const sample=()=>{
     const opacity=Number(getComputedStyle(old).opacity);
     if(old.isConnected&&opacity>0&&opacity<1){
@@ -190,7 +189,9 @@ for(const width of [1440,390]) {
      queueMicrotask(()=>resolve({before:opacity,after:Number(getComputedStyle(old).opacity)}));
     }else requestAnimationFrame(sample);
    };requestAnimationFrame(sample);
-  }));
+  });});
+  await box.press("Escape");
+  const continuity=await page.evaluate(()=> (window as any).__at364MentionContinuity as Promise<{before:number;after:number}>);
   await expect(suggestions).toBeVisible();await expect(suggestions).not.toHaveAttribute("data-closing","");
   expect(await suggestions.evaluate(el=>el===(window as any).__at364Suggestion)).toBe(true);
   await expect(suggestions).toHaveCount(1);

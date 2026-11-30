@@ -208,7 +208,7 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
     await page.waitForTimeout(650);
     await expect(tip).toHaveText(/ reacted with 👍$/);
     await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
-    await page.touchscreen.tap(5, 5); // the next tap anywhere dismisses the tooltip (an archived channel has no composer)
+    await page.locator("#messages-heading").tap(); // dismiss on the channel heading; (5,5) is the phone navigation trigger
   } else {
     await page.mouse.move(1, 1); await chip(page).hover();
     await expect(tip, "archived: hover says who reacted").toHaveText(/ reacted with 👍$/);

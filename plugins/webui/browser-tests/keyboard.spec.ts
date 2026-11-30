@@ -258,7 +258,7 @@ test("remote removal of focused channel content restores the captured unread act
   const quote = page.locator('#message-scroller li[data-message-id="ops_reply"] .reply-quote button');
   await quote.focus(); await expect(quote).toBeFocused();
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
-  snapshot.channels = snapshot.channels.filter(channel => channel.id !== "chn_ops");
+  snapshot.channels = snapshot.channels.filter((channel: {id: string}) => channel.id !== "chn_ops");
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox}});
   await request.post(`${mock}/test/snapshot?notify=0`, {data: snapshot});
   await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.deleted",resource_type:"channel",resource_id:"chn_ops"}});
@@ -441,9 +441,20 @@ for (const size of sizes) {
     await page.setViewportSize(size);
     await loadDemo(page);
     for (const [opener, dialog] of [["Edit channel", /^# /], ["Settings", "Settings"]] as const) {
-      const button = page.getByRole("button", {name: opener});
+      const phoneSettings = opener === "Settings" && size.width <= 640;
+      const button = page.getByRole("button", {name: phoneSettings ? "More" : opener, exact: true});
       await tabTo(page, button);
       await page.keyboard.press("Enter");
+      if (phoneSettings) {
+        const menu = page.getByRole("menu");
+        await expect(menu).toBeVisible();
+        const settings = menu.getByRole("menuitem", {name: "Settings", exact: true});
+        const count = await menu.getByRole("menuitem").count();
+        for (let index = 0; index <= count && !await settings.evaluate(el => el === document.activeElement); index++)
+          await page.keyboard.press("ArrowDown");
+        await expect(settings).toBeFocused();
+        await page.keyboard.press("Enter");
+      }
       const panel = page.getByRole("dialog", {name: dialog});
       await expect(panel.getByRole("button", {name: "Close"})).toBeFocused();
       for (let index = 0; index < 60; index++) {

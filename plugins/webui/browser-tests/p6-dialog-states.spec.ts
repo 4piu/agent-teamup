@@ -257,7 +257,7 @@ test("AT364 B-2 a Create dialog reopened mid-close starts fresh with open motion
                     if (option) {observer.disconnect(); option.click();}
                 });
                 observer.observe(document.body, {childList:true, subtree:true});
-                const add = [...document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.textContent?.trim() === "Add agent");
+                const add = [...document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.getAttribute("aria-label") === "Add agent" || el.textContent?.trim() === "Add agent");
                 if (!add) {observer.disconnect(); reject(new Error("Add agent trigger missing")); return;}
                 const motion = {frames: [] as number[], durations: [] as number[], done: false};
                 (window as any).__at364FreshMotion = motion;

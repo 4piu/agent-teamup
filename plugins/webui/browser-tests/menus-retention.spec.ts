@@ -21,7 +21,7 @@ test("the member menu and status popover retain no nodes or listeners after 50 c
     const ids = new WeakMap<object, number>(); let next = 0;
     const id = (value: object) => { let n = ids.get(value); if (!n) { n = ++next; ids.set(value, n); } return n; };
     const native = EventTarget.prototype.addEventListener;
-    EventTarget.prototype.addEventListener = function(type: string, callback: any, options?: any) {
+    EventTarget.prototype.addEventListener = function(this: EventTarget, type: string, callback: any, options?: any) {
       const result = native.call(this, type, callback, options);
       if (callback && (typeof callback === "function" || typeof callback === "object")) records.push({target: new WeakRef(this), callback: new WeakRef(callback), type, capture: typeof options === "boolean" ? options : !!options?.capture, targetID: id(this), callbackID: id(callback), stack: new Error().stack});
       return result;
@@ -57,7 +57,7 @@ test("the member menu and status popover retain no nodes or listeners after 50 c
   };
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
   const cases = [
-    {open: () => person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click(), role: "menu"},
+    {open: async () => { await person.hover(); await person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click(); }, role: "menu"},
     {open: () => page.getByRole("button", {name: "Your status", exact: true}).click(), role: "dialog"}
   ] as const;
   const cycle = async (item: typeof cases[number]) => {
@@ -114,6 +114,7 @@ test("opening the member menu, channel details and status popover raises no CSP 
   const phone = page.viewportSize()!.width < 600;
   if (phone) await page.getByRole("button", {name: "Members", exact: true}).click();
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
+  await person.hover();
   await person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click();
   await expect(page.getByRole("menu")).toBeVisible();
   await page.keyboard.press("Escape");
