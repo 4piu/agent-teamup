@@ -34,6 +34,8 @@ type memberUpdateRequest struct {
 	Description      *string `json:"description,omitempty"`
 	// AvatarSeed is a string to set it, or the empty string to clear it.
 	AvatarSeed *string `json:"avatar_seed,omitempty"`
+	// AvatarFamily is a string to set it, or the empty string to clear it.
+	AvatarFamily *string `json:"avatar_family,omitempty"`
 }
 
 type profileUpdateRequest struct {
@@ -69,7 +71,7 @@ func (server *Server) updateMember(writer http.ResponseWriter, request *http.Req
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	if body.ExpectedRevision < 1 || body.DisplayName == nil && body.Description == nil && body.AvatarSeed == nil {
+	if body.ExpectedRevision < 1 || body.DisplayName == nil && body.Description == nil && body.AvatarSeed == nil && body.AvatarFamily == nil {
 		writeError(writer, invalidRequest(errors.New("expected_revision and at least one mutable field are required")))
 		return
 	}
@@ -93,7 +95,11 @@ func (server *Server) updateMember(writer http.ResponseWriter, request *http.Req
 		writeError(writer, invalidRequest(errors.New("avatar_seed must be 1 to 64 letters, digits, - or _")))
 		return
 	}
-	value, err := server.repository.UpdateMemberDetails(request.Context(), actor, current.ID, body.ExpectedRevision, name, description, body.AvatarSeed)
+	if body.AvatarFamily != nil && *body.AvatarFamily != "" && !chat.ValidAvatarFamily(*body.AvatarFamily) {
+		writeError(writer, invalidRequest(errors.New("avatar_family must be 1 to 32 lowercase letters, digits or -")))
+		return
+	}
+	value, err := server.repository.UpdateMemberDetails(request.Context(), actor, current.ID, body.ExpectedRevision, name, description, body.AvatarSeed, body.AvatarFamily)
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

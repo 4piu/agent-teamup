@@ -563,6 +563,37 @@ func TestPhaseARouteConformanceMatrix(t *testing.T) {
 	if stale.Code != http.StatusConflict {
 		t.Fatalf("stale member patch status=%d body=%s", stale.Code, stale.Body.String())
 	}
+	// AT-368: the picture family is saved in the member's revision.
+	family := fixture.request(http.MethodPatch, "/v1/members/"+agent.Member.ID,
+		fmt.Sprintf(`{"expected_revision":%d,"avatar_family":"robots","avatar_seed":"fox"}`, patched.Revision), operator, nil)
+	var familied memberDocument
+	decodeResponse(t, family, &familied)
+	if family.Code != http.StatusOK || familied.AvatarFamily == nil || *familied.AvatarFamily != "robots" || familied.Revision != patched.Revision+1 {
+		t.Fatalf("family patch status=%d body=%s", family.Code, family.Body.String())
+	}
+	assertContractSchema(t, "/components/schemas/Member", family.Body.Bytes())
+	for _, bad := range []string{"Robots", "a b", strings.Repeat("a", 33)} {
+		refused := fixture.request(http.MethodPatch, "/v1/members/"+agent.Member.ID,
+			fmt.Sprintf(`{"expected_revision":%d,"avatar_family":%q}`, familied.Revision, bad), operator, nil)
+		if refused.Code != http.StatusBadRequest || !strings.Contains(refused.Body.String(), "invalid_request") || !strings.Contains(refused.Body.String(), "avatar_family must be 1 to 32 lowercase letters, digits or -") {
+			t.Fatalf("family %q status=%d body=%s", bad, refused.Code, refused.Body.String())
+		}
+	}
+	absent := fixture.request(http.MethodPatch, "/v1/members/"+agent.Member.ID,
+		fmt.Sprintf(`{"expected_revision":%d,"description":"again"}`, familied.Revision), operator, nil)
+	var kept memberDocument
+	decodeResponse(t, absent, &kept)
+	if absent.Code != http.StatusOK || kept.AvatarFamily == nil || *kept.AvatarFamily != "robots" {
+		t.Fatalf("absent family status=%d body=%s", absent.Code, absent.Body.String())
+	}
+	cleared := fixture.request(http.MethodPatch, "/v1/members/"+agent.Member.ID,
+		fmt.Sprintf(`{"expected_revision":%d,"avatar_family":""}`, kept.Revision), operator, nil)
+	var none memberDocument
+	decodeResponse(t, cleared, &none)
+	if cleared.Code != http.StatusOK || none.AvatarFamily != nil || !strings.Contains(cleared.Body.String(), `"avatar_family":null`) {
+		t.Fatalf("clear family status=%d body=%s", cleared.Code, cleared.Body.String())
+	}
+	patched = none
 	profile := fixture.request(http.MethodPut, "/v1/members/"+agent.Member.ID+"/profile",
 		fmt.Sprintf(`{"expected_revision":%d,"profile":"coordinator"}`, patched.Revision), operator, nil)
 	var profiled memberDocument

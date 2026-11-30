@@ -227,30 +227,39 @@ func (r *Repository) UpdateMemberMetadata(
 	expectedRevision int64,
 	displayName, description string,
 ) (Member, error) {
-	return r.UpdateMemberDetails(ctx, actor, memberID, expectedRevision, displayName, description, nil)
+	return r.UpdateMemberDetails(ctx, actor, memberID, expectedRevision, displayName, description, nil, nil)
 }
 
 var avatarSeedPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+var avatarFamilyPattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
+
+// ValidAvatarFamily reports whether text may be a member's picture family.
+func ValidAvatarFamily(text string) bool { return avatarFamilyPattern.MatchString(text) }
 
 // ValidAvatarSeed reports whether text may be a member's avatar seed.
 func ValidAvatarSeed(text string) bool { return avatarSeedPattern.MatchString(text) }
 
 // UpdateMemberDetails changes a member's display name, description and
-// avatar seed in one revision step. A nil avatarSeed leaves it unchanged; an
-// empty one clears it, so the member ID is the seed again.
+// avatar seed and family in one revision step. A nil avatarSeed leaves it
+// unchanged; an empty one clears it, so the member ID is the seed again. A
+// nil avatarFamily leaves the family unchanged; an empty one clears it.
 func (r *Repository) UpdateMemberDetails(
 	ctx context.Context,
 	actor Actor,
 	memberID string,
 	expectedRevision int64,
 	displayName, description string,
-	avatarSeed *string,
+	avatarSeed, avatarFamily *string,
 ) (Member, error) {
 	if strings.TrimSpace(displayName) == "" {
 		return Member{}, fmt.Errorf("%w: member display name is required", ErrInvalidRequest)
 	}
 	if avatarSeed != nil && *avatarSeed != "" && !ValidAvatarSeed(*avatarSeed) {
 		return Member{}, fmt.Errorf("%w: avatar seed must be 1 to 64 letters, digits, - or _", ErrInvalidRequest)
+	}
+	if avatarFamily != nil && *avatarFamily != "" && !ValidAvatarFamily(*avatarFamily) {
+		return Member{}, fmt.Errorf("%w: avatar_family must be 1 to 32 lowercase letters, digits or -", ErrInvalidRequest)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -270,9 +279,11 @@ func (r *Repository) UpdateMemberDetails(
 		updated, err := tx.ExecContext(ctx, `UPDATE members SET
 display_name = ?, description = ?,
 avatar_seed = CASE WHEN ? THEN ? ELSE avatar_seed END,
+avatar_family = CASE WHEN ? THEN ? ELSE avatar_family END,
 revision = revision + 1, updated_at_us = max(?, updated_at_us)
 WHERE member_id = ? AND revision = ?`, displayName, nullableText(description),
-			avatarSeed != nil, nullableText(derefString(avatarSeed)), now, memberID, expectedRevision)
+			avatarSeed != nil, nullableText(derefString(avatarSeed)),
+			avatarFamily != nil, nullableText(derefString(avatarFamily)), now, memberID, expectedRevision)
 		if err != nil {
 			return fmt.Errorf("update member metadata: %w", err)
 		}
@@ -360,7 +371,7 @@ func validateAgentInput(subject AgentSubject, displayName string) error {
 const memberSelect = `SELECT
 m.member_id, m.kind, m.display_name, m.description, m.status, m.revision, m.authority_epoch,
 m.created_at_us, m.updated_at_us, m.dismissed_at_us, m.last_online_at_us,
-m.human_status, m.human_status_automatic, m.human_status_updated_at_us, m.avatar_seed,
+m.human_status, m.human_status_automatic, m.human_status_updated_at_us, m.avatar_seed, m.avatar_family,
 a.profile, a.connector_namespace, a.connector_subject_value, coalesce(a.mail_paused,0)
 FROM members m LEFT JOIN agent_members a ON a.member_id = m.member_id`
 
@@ -370,20 +381,21 @@ type rowScanner interface {
 
 func scanMember(row rowScanner) (Member, error) {
 	var member Member
-	var description, profile, namespace, subject, avatarSeed sql.NullString
+	var description, profile, namespace, subject, avatarSeed, avatarFamily sql.NullString
 	var dismissedAt, lastOnline, statusUpdated sql.NullInt64
 	var createdAt, updatedAt int64
 	var status HumanStatus
 	if err := row.Scan(
 		&member.ID, &member.Kind, &member.DisplayName, &description, &member.Membership,
 		&member.Revision, &member.AuthorityEpoch, &createdAt, &updatedAt, &dismissedAt, &lastOnline,
-		&status.State, &status.Automatic, &statusUpdated, &avatarSeed,
+		&status.State, &status.Automatic, &statusUpdated, &avatarSeed, &avatarFamily,
 		&profile, &namespace, &subject, &member.MailPaused,
 	); err != nil {
 		return Member{}, fmt.Errorf("scan member: %w", err)
 	}
 	member.Description = description.String
 	member.AvatarSeed = avatarSeed.String
+	member.AvatarFamily = avatarFamily.String
 	member.Profile = AgentProfile(profile.String)
 	member.ConnectorNamespace = namespace.String
 	member.ConnectorSubjectValue = subject.String

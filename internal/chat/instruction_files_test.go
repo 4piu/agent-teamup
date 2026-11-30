@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -175,7 +176,7 @@ func TestAvatarSeedIsAMemberDetailEditedWithTheRevision(t *testing.T) {
 		t.Fatalf("new member has a seed: %q", member.AvatarSeed)
 	}
 	seed := "fox_7-A"
-	updated, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, member.Revision, member.DisplayName, member.Description, &seed)
+	updated, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, member.Revision, member.DisplayName, member.Description, &seed, nil)
 	if err != nil || updated.AvatarSeed != seed || updated.Revision != member.Revision+1 {
 		t.Fatalf("set = %+v, %v", updated, err)
 	}
@@ -186,16 +187,16 @@ func TestAvatarSeedIsAMemberDetailEditedWithTheRevision(t *testing.T) {
 	}
 	for _, bad := range []string{"has space", strings.Repeat("a", 65), "slash/", "é"} {
 		bad := bad
-		if _, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &bad); !errors.Is(err, ErrInvalidRequest) {
+		if _, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &bad, nil); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("seed %q accepted: %v", bad, err)
 		}
 	}
 	empty := ""
-	cleared, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &empty)
+	cleared, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &empty, nil)
 	if err != nil || cleared.AvatarSeed != "" {
 		t.Fatalf("clear = %+v, %v", cleared, err)
 	}
-	if _, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &seed); !errors.Is(err, ErrStaleRevision) {
+	if _, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", &seed, nil); !errors.Is(err, ErrStaleRevision) {
 		t.Fatalf("stale revision = %v", err)
 	}
 }
@@ -235,4 +236,48 @@ func TestConfigChangedIsAddressedToEachAffectedService(t *testing.T) {
 	}
 	assertCount(t, room.store.DB(), "SELECT count(*) FROM message_receipts", 0)
 	assertCountArgs(t, room.store.DB(), "SELECT count(*) FROM messages WHERE sender_member_id=?", 0, teamupMemberID)
+}
+
+// AT-368: the picture family is saved in the same revision as the other
+// details; absent keeps it, "" clears it, and bad values are refused.
+func TestAvatarFamilyIsSavedWithTheRevisionAndValidated(t *testing.T) {
+	room := newRoomFixture(t)
+	member := mustAttachAgent(t, room, "family-worker").Member
+	if member.AvatarFamily != "" {
+		t.Fatalf("new member has a family: %q", member.AvatarFamily)
+	}
+	family, seed := "robots", "fox"
+	set, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, member.Revision, member.DisplayName, member.Description, &seed, &family)
+	if err != nil || set.AvatarFamily != family || set.AvatarSeed != seed || set.Revision != member.Revision+1 {
+		t.Fatalf("set = %+v, %v", set, err)
+	}
+	kept, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, set.Revision, "Renamed", "", nil, nil)
+	if err != nil || kept.AvatarFamily != family {
+		t.Fatalf("family lost when absent: %+v, %v", kept, err)
+	}
+	for _, bad := range []string{"Robots", "a b", strings.Repeat("a", 33), "é", "a_b"} {
+		bad := bad
+		_, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", nil, &bad)
+		if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "avatar_family must be 1 to 32 lowercase letters, digits or -") {
+			t.Fatalf("family %q accepted or wrong text: %v", bad, err)
+		}
+	}
+	long := strings.Repeat("a", 32)
+	maxed, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, kept.Revision, "Renamed", "", nil, &long)
+	if err != nil || maxed.AvatarFamily != long {
+		t.Fatalf("32 characters refused: %+v, %v", maxed, err)
+	}
+	empty := ""
+	cleared, err := room.repo.UpdateMemberDetails(room.ctx, room.actor, member.ID, maxed.Revision, "Renamed", "", nil, &empty)
+	if err != nil || cleared.AvatarFamily != "" || cleared.AvatarSeed != seed {
+		t.Fatalf("clear = %+v, %v", cleared, err)
+	}
+	raw, err := json.Marshal(cleared)
+	if err != nil || !strings.Contains(string(raw), `"avatar_family":null`) {
+		t.Fatalf("document = %s, %v", raw, err)
+	}
+	raw, _ = json.Marshal(set)
+	if !strings.Contains(string(raw), `"avatar_family":"robots"`) {
+		t.Fatalf("document = %s", raw)
+	}
 }

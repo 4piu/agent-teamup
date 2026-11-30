@@ -151,9 +151,10 @@ paths:
                 display_name: {type: string, description: "trimmed non-empty, at most 128 bytes UTF-8"}
                 description: {type: string, description: "at most 4096 bytes UTF-8"}
                 avatar_seed: {type: string, description: "'' clears; otherwise ^[A-Za-z0-9_-]{1,64}$"}
+                avatar_family: {type: string, description: "'' clears; otherwise ^[a-z0-9-]{1,32}$; saved in the same revision as the other fields"}
       responses:
         "200": {description: The member document.}
-        "400": {description: "invalid_request · `invalid member display metadata` or `avatar_seed must be 1 to 64 letters, digits, - or _` (page shows R-9's texts)"}
+        "400": {description: "invalid_request · `invalid member display metadata` or `avatar_seed must be 1 to 64 letters, digits, - or _` or `avatar_family must be 1 to 32 lowercase letters, digits or -` (page shows R-9's texts)"}
         "409": {description: revision_conflict}
   /v1/session/human-status:
     put:

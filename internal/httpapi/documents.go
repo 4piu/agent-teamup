@@ -14,6 +14,7 @@ type memberDocument struct {
 	DisplayName    string               `json:"display_name"`
 	Description    string               `json:"description,omitempty"`
 	AvatarSeed     *string              `json:"avatar_seed"`
+	AvatarFamily   *string              `json:"avatar_family"`
 	Membership     string               `json:"membership"`
 	Presence       string               `json:"presence"`
 	Activity       *chat.MemberActivity `json:"activity"`
@@ -62,7 +63,7 @@ func memberToDocumentFor(value chat.Member, role session.Role) memberDocument {
 	}
 	return memberDocument{
 		ID: value.ID, Kind: string(value.Kind), DisplayName: value.DisplayName,
-		Description: value.Description, AvatarSeed: optionalString(value.AvatarSeed), Membership: string(value.Membership), Presence: value.Presence, Activity: value.Activity, Revision: value.Revision, AuthorityEpoch: value.AuthorityEpoch,
+		Description: value.Description, AvatarSeed: optionalString(value.AvatarSeed), AvatarFamily: optionalString(value.AvatarFamily), Membership: string(value.Membership), Presence: value.Presence, Activity: value.Activity, Revision: value.Revision, AuthorityEpoch: value.AuthorityEpoch,
 		MailPaused: paused, Worker: value.Worker, ControlMode: optionalString(value.ControlMode),
 		CreatedAt: formatTime(value.CreatedAt), UpdatedAt: formatTime(value.UpdatedAt),
 		DismissedAt: formatOptionalTime(value.DismissedAt), LastOnlineAt: optionalString(formatOptionalTime(value.LastOnlineAt)),
