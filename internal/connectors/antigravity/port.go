@@ -1,0 +1,420 @@
+package antigravity
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
+)
+
+// Capacities (AB-17, internal, documented): the transcript kept 191 985 bytes
+// of a 256 KiB paste, and a Stop `reason` was recorded intact up to 48 961.
+const (
+	tmuxCapacity  = 191984
+	hooksCapacity = 48960
+	// acceptanceWait is how long a hand-over may wait for the hook that shows
+	// Antigravity took it (AB-8, AB-13; internal, documented).
+	acceptanceWait = 60 * time.Second
+)
+
+type routeKind string
+
+const (
+	routeTmux  routeKind = "tmux"
+	routeHooks routeKind = "hooks"
+)
+
+// timerFunc makes a one-shot timer; tests substitute a fake clock.
+type timerFunc func(time.Duration) (<-chan time.Time, func() bool)
+
+func realTimer(d time.Duration) (<-chan time.Time, func() bool) {
+	timer := time.NewTimer(d)
+	return timer.C, timer.Stop
+}
+
+type offerState int
+
+const (
+	offerOffered offerState = iota
+	offerTakenByPre
+	offerTakenByStop
+)
+
+// offer is the hooks route's one prompt (AB-9).
+type offer struct {
+	text    string
+	batchID string
+	urgent  bool
+	state   offerState
+	gen     int
+	stop    func() bool
+	result  chan localroom.DeliveryResult
+}
+
+type submission struct {
+	accepted chan struct{}
+}
+
+// port is the delivery port of both routes (AB-16). The room's actor owns the
+// durable batch and its retries; the port owns one native hand-over.
+type port struct {
+	route    routeKind
+	routeID  string
+	handOver func(context.Context, connectorchat.Prompt) error
+	wait     time.Duration
+	newTimer timerFunc
+	// notice runs at the first hooks hand-over of the process (AB-14).
+	notice func()
+	// publish sends an observed activity to the room.
+	publish func(localroom.AgentStatus)
+	trace   func(string)
+
+	mu       sync.Mutex
+	busy     bool
+	status   string
+	observed time.Time
+	hasObs   bool
+	tracing  bool
+	changed  chan struct{}
+	lineage  []string
+	landed   bool
+	lookedUp bool
+	pending  *submission
+	offer    *offer
+}
+
+func newPort(route routeKind, handOver func(context.Context, connectorchat.Prompt) error) *port {
+	return &port{
+		route: route, routeID: localroom.NewRouteID("antigravity-" + string(route)), handOver: handOver,
+		wait: acceptanceWait, newTimer: realTimer, busy: true, changed: make(chan struct{}),
+	}
+}
+
+func (p *port) RouteID() string                           { return p.routeID }
+func (*port) Name() string                                { return "Antigravity" }
+func (*port) ReplayMode() localroom.ReplayMode            { return localroom.ReplayNewID }
+func (*port) EncodedSize(prompt connectorchat.Prompt) int { return len(prompt.Text) }
+func (*port) State() localroom.DeliveryAppState           { return localroom.DeliveryAppState{} }
+func (p *port) Capacity() int64 {
+	if p.route == routeHooks {
+		return hooksCapacity
+	}
+	return tmuxCapacity
+}
+
+func promptBatchID(prompt connectorchat.Prompt) string {
+	if prompt.BatchID != "" {
+		return prompt.BatchID
+	}
+	header, _, _ := strings.Cut(prompt.Text, "\n")
+	if match := batchHeaderPattern.FindStringSubmatch(header); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+// beginLocked starts or continues the batch's lineage of hand-over IDs.
+func (p *port) beginLocked(id string) {
+	if !p.lookedUp {
+		p.lineage, p.landed = nil, false
+	}
+	p.lookedUp = false
+	p.lineage = append(p.lineage, id)
+}
+
+func (p *port) inLineageLocked(ids []string) bool {
+	for _, id := range ids {
+		for _, known := range p.lineage {
+			if id == known {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *port) Submit(parent context.Context, prompt connectorchat.Prompt, urgent bool) localroom.DeliveryResult {
+	if err := parent.Err(); err != nil {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
+	}
+	id := promptBatchID(prompt)
+	if id == "" || prompt.Text == "" || strings.IndexByte(prompt.Text, 0) >= 0 {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: errors.New("invalid Teamup batch prompt")}
+	}
+	if p.route == routeHooks {
+		return p.submitOffer(parent, prompt, id, urgent)
+	}
+	return p.submitTmux(parent, prompt, id)
+}
+
+func (p *port) submitTmux(parent context.Context, prompt connectorchat.Prompt, id string) localroom.DeliveryResult {
+	pending := &submission{accepted: make(chan struct{}, 1)}
+	p.mu.Lock()
+	p.beginLocked(id)
+	p.pending = pending
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		if p.pending == pending {
+			p.pending = nil
+		}
+		p.mu.Unlock()
+	}()
+	handCtx, cancel := context.WithTimeout(parent, p.wait)
+	err := p.handOver(handCtx, prompt)
+	cancel()
+	if err != nil {
+		outcome := localroom.DeliveryUncertain
+		var failure *tmuxError
+		if errors.As(err, &failure) && failure.definite {
+			outcome = localroom.DeliveryRefused
+		}
+		return localroom.DeliveryResult{Outcome: outcome, Err: err}
+	}
+	return p.awaitReceipt(parent, pending)
+}
+
+// awaitReceipt waits for the hook that shows Antigravity took the prompt. Only
+// time while the conversation is idle counts (AB-8); a busy one holds a
+// pasted prompt in its own queue.
+func (p *port) awaitReceipt(ctx context.Context, pending *submission) localroom.DeliveryResult {
+	remaining := p.wait
+	for {
+		p.mu.Lock()
+		counting, changed := p.status == "idle", p.changed
+		p.mu.Unlock()
+		var expired <-chan time.Time
+		var stop func() bool
+		started := time.Now()
+		if counting {
+			expired, stop = p.newTimer(remaining)
+		}
+		release := func() {
+			if stop != nil {
+				stop()
+			}
+		}
+		select {
+		case <-pending.accepted:
+			release()
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+		case <-ctx.Done():
+			release()
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+		case <-expired:
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+		case <-changed:
+			release()
+			if counting {
+				remaining -= time.Since(started)
+				if remaining < 0 {
+					remaining = 0
+				}
+			}
+		}
+	}
+}
+
+func (p *port) submitOffer(parent context.Context, prompt connectorchat.Prompt, id string, urgent bool) localroom.DeliveryResult {
+	current := &offer{text: prompt.Text, batchID: id, urgent: urgent, result: make(chan localroom.DeliveryResult, 1)}
+	p.mu.Lock()
+	p.beginLocked(id)
+	p.offer = current
+	notice := p.notice
+	p.mu.Unlock()
+	if notice != nil {
+		notice()
+	}
+	select {
+	case result := <-current.result:
+		return result
+	case <-parent.Done():
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	select {
+	case result := <-current.result:
+		return result
+	default:
+	}
+	taken := current.state != offerOffered
+	p.clearOfferLocked(current)
+	if taken {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+	}
+	return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: parent.Err()}
+}
+
+func (p *port) clearOfferLocked(o *offer) {
+	if o.stop != nil {
+		o.stop()
+		o.stop = nil
+	}
+	o.gen++
+	if p.offer == o {
+		p.offer = nil
+	}
+}
+
+func (p *port) finishLocked(o *offer, outcome localroom.DeliveryOutcome) {
+	if outcome == localroom.DeliveryAccepted {
+		p.landed = true
+	}
+	p.clearOfferLocked(o)
+	select {
+	case o.result <- localroom.DeliveryResult{Outcome: outcome}:
+	default:
+	}
+}
+
+// takeLocked marks the offer taken and starts its 60 s acceptance timer (AB-13).
+func (p *port) takeLocked(o *offer, state offerState) {
+	if o.stop != nil {
+		o.stop()
+	}
+	o.state = state
+	o.gen++
+	generation := o.gen
+	channel, stop := p.newTimer(p.wait)
+	o.stop = stop
+	go func() {
+		<-channel
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.offer == o && o.gen == generation && o.state != offerOffered {
+			p.finishLocked(o, localroom.DeliveryUncertain)
+		}
+	}()
+}
+
+// Lookup answers accepted when an accepting request for any hand-over of the
+// batch arrived in this process (AB-16).
+func (p *port) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.landed {
+		p.lineage, p.landed, p.lookedUp = nil, false, false
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+	}
+	p.lookedUp = true
+	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
+}
+
+// HandleHook takes one hook request of the active conversation and returns
+// the answer's `print` value (AB-7, AB-10 to AB-12, AB-15).
+func (p *port) HandleHook(request HookRequest) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	answer := emptyHookAnswer
+	continued := false
+	switch p.route {
+	case routeTmux:
+		if (request.Event == "SessionStart" || request.Event == "PreInvocation") && p.inLineageLocked(request.BatchIDs) {
+			p.landed = true
+			if p.pending != nil {
+				select {
+				case p.pending.accepted <- struct{}{}:
+				default:
+				}
+			}
+		}
+	case routeHooks:
+		answer, continued = p.hooksStepLocked(request)
+		if p.inLineageLocked(request.BatchIDs) {
+			p.landed = true
+		}
+	}
+	p.observeLocked(request, continued)
+	return answer
+}
+
+func (p *port) hooksStepLocked(request HookRequest) (string, bool) {
+	o := p.offer
+	if o == nil {
+		return emptyHookAnswer, false
+	}
+	idle := request.FullyIdle != nil && *request.FullyIdle
+	hasID := false
+	for _, id := range request.BatchIDs {
+		hasID = hasID || id == o.batchID
+	}
+	switch o.state {
+	case offerTakenByPre:
+		if hasID {
+			p.finishLocked(o, localroom.DeliveryAccepted)
+		}
+		return emptyHookAnswer, false
+	case offerTakenByStop:
+		if request.Event == "PreInvocation" {
+			p.finishLocked(o, localroom.DeliveryAccepted)
+			return emptyHookAnswer, false
+		}
+		if !(request.Event == "Stop" && idle) {
+			return emptyHookAnswer, false
+		}
+	}
+	switch {
+	case request.Event == "PreInvocation" && o.urgent && o.state == offerOffered:
+		p.takeLocked(o, offerTakenByPre)
+		return encodeAnswer(map[string]any{"injectSteps": []any{map[string]any{"userMessage": o.text}}}), false
+	case request.Event == "Stop" && idle:
+		p.takeLocked(o, offerTakenByStop)
+		return encodeAnswer(map[string]any{"decision": "continue", "reason": o.text}), true
+	}
+	return emptyHookAnswer, false
+}
+
+func encodeAnswer(value any) string {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return emptyHookAnswer
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
+// observeLocked applies AB-15: the newest observation wins.
+func (p *port) observeLocked(request HookRequest, continued bool) {
+	observed, err := time.Parse(time.RFC3339Nano, request.ObservedAt)
+	if err != nil || (p.hasObs && observed.Before(p.observed)) {
+		return
+	}
+	status := "busy"
+	if request.Event == "Stop" && !continued && request.FullyIdle != nil && *request.FullyIdle {
+		status = "idle"
+	}
+	previous := p.status
+	p.observed, p.hasObs = observed, true
+	p.status, p.busy = status, status != "idle"
+	if p.publish != nil {
+		at := observed.UTC()
+		p.publish(localroom.AgentStatus{Status: status, ObservedAt: &at})
+	}
+	if p.tracing && status != previous && p.trace != nil {
+		p.trace("activity " + status + " from live " + request.Event + " at " + observed.UTC().Format(time.RFC3339Nano))
+	}
+	close(p.changed)
+	p.changed = make(chan struct{})
+}
+
+// startTracing writes the activity line a delivery start shows.
+func (p *port) startTracing() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.tracing {
+		return
+	}
+	p.tracing = true
+	if p.trace != nil && p.status == "" {
+		p.trace("activity unknown at start")
+	}
+}
+
+var _ localroom.DeliveryPort = (*port)(nil)
