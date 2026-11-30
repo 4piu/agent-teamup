@@ -43,6 +43,23 @@ def a2():
   if p['older'] is None:break
   assert p['older'] not in cursors;cursors.add(p['older']);p=read(Before=p['older'])
  assert collected==expected and len(set(collected))==120,(len(collected),collected)
+def a2_gap():
+ # Each result line fits individually; the complete group exceeds 8 MiB.
+ write([row('PLANNER_RESPONSE',50,tool_calls=[{'name':'read_file','args':{'path':str(n)}} for n in range(3)])]+[row('GENERIC',51+n,content='x'*(3*1024*1024)) for n in range(3)])
+ p=read();assert ids(p)==['s50'];assert p['items'][0]['kind']=='gap';assert p['items'][0]['text']=='Part of the conversation was too large to show (9.0 MB).',p
+ assert p['older'] is None
+
+def a2_continuation():
+ write([row('PLANNER_RESPONSE',60,tool_calls=[{'name':'read_file','args':{'path':str(n)}} for n in range(120)])]+[row('GENERIC',61+n,content=('output '+str(n)+' ')*400) for n in range(120)])
+ p=read();collected=[];cursors=set()
+ while True:
+  assert 0<len(p['items'])<=100;assert len(json.dumps(p['items'],separators=(',',':')).encode())<=192*1024
+  for item in p['items']:assert item['tool']['status']=='done' and item['tool']['name']=='read_file'
+  collected=ids(p)+collected
+  if p['older'] is None:break
+  assert p['older'] not in cursors;cursors.add(p['older']);p=read(Before=p['older'])
+ assert collected==[f's60:{n}' for n in range(120)],collected
+
 def a3():
  write([row('USER_INPUT',1,content='before'),tool(2)]);p=read();assert [(i['id'],i['tool']['status']) for i in p['items'] if i['kind']=='tool']==[('s2:0','running'),('s2:1','running')]
  with path.open('a') as f:f.write(json.dumps(row('GENERIC',3,content='first result'))+'\n')
@@ -58,7 +75,7 @@ def a4():
    write([row('USER_INPUT',98,content='new'),row('USER_INPUT',99,content='x'*5000)])
   q=read(After=p['newer']);assert q['replaced'] is True,(mode,q);assert ids(q)[-1]=='s99'
 try:
- for name,case in [('A-1',a1),('A-2',a2),('A-3',a3),('A-4',a4)]:
+ for name,case in [('A-1',a1),('A-2/paging',a2),('A-2/large-group-gap',a2_gap),('A-2/item-continuation',a2_continuation),('A-3',a3),('A-4',a4)]:
   try:case();result={'case':name,'status':'PASS'}
   except Exception as e:result={'case':name,'status':'FAIL','error':str(e)}
   results.append(result);print(json.dumps(result),flush=True)

@@ -12,7 +12,10 @@ Only `acceptance/at391/` is tester-owned. No conformance or other page suites.
 - **A-2, paging:** Seed 120 expected items in prompt/two-call groups. Walk newest,
   then before to the start. Compare every ID in order exactly once, enforce
   the 100-item/192-KiB bounds, and require both calls with their paired outputs
-  on the same page. Never accept a result-only item.
+  on the same page. Never accept a result-only item. Also walk a single 120-call
+  group over the item/JSON budget using item-index continuation. Per Alice's
+  a01a78e amendment, a three-result group over 8 MiB must yield exactly one
+  gap, ID s50, with the exact size text (9.0 MB).
 - **A-3, live tail:** Read a two-call open group. Append one result and read
   after Newer; the same IDs return done/running. Append the second result;
   the same IDs return done/done with their outputs.
