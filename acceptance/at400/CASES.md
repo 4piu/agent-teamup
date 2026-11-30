@@ -34,3 +34,7 @@ The runner archives that product hash, stages only the dedicated browser
 cases, and builds the launcher with committed shipping assets. The browser,
 room and ingest share a disposable container with loopback-only networking.
 The DSN key is synthetic. TLS trust comes from a short-lived local fixture.
+
+Before starting a browser run, check that no timing run holds the heavy lock.
+This scratch runner checks load, available memory and disk before the build
+and again before launch. The A-6 timing run requires its own lock.
