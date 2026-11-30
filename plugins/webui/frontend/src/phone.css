@@ -62,6 +62,8 @@
   .composer { padding: var(--space-2) var(--space-2_5); gap: var(--space-1_5); }
   .composer .composer-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); min-height: 32px; margin: 0; }
   .composer .recipients-field { --recipient-height: 28px; flex: 1 1 0; min-width: 0; align-items: center; gap: var(--space-1_5); }
+  /* The 44 px Add recipient tap area reaches 8 px below this 28 px field; the message sits below it. */
+  .composer .error-balloon { top: calc(100% + var(--space-2_5)); }
   .composer .recipients-field .to-label { min-height: 28px; font-size: var(--text-phonesm); font-weight: 400; }
   .composer .recipient-chips { flex: 1 1 0; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); height: 44px; margin-block: calc(var(--space-2) * -1); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .composer .recipient-chips::-webkit-scrollbar { display: none; }
