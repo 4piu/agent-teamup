@@ -125,7 +125,7 @@ async function settingsTab(page: Page, tab: string) {
 test("C-4: General has no help text, and its options explain themselves", async ({page}) => {
   await load(page, false);
   const panel = await settingsTab(page, "General");
-  await expect(panel.getByRole("radio", {name: "System", exact: true})).toBeVisible();
+  await expect(panel.getByRole("radiogroup", {name: "Theme", exact: true}).getByRole("radio", {name: "System", exact: true})).toBeVisible();
   // P7 R-1/R-9: Room entry meanings and display-name help remain.
   for (const name of ["Appearance", "Notifications", "Messages"]) {
     const section=panel.locator(".ui-form-section").filter({has:page.locator("legend",{hasText:new RegExp(`^${name}$`)})});

@@ -255,6 +255,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
     await page.getByRole("button", {name: "New channel"}).click();
     await expect(page.getByRole("dialog", {name: "New channel"})).toBeVisible();
+    // Scan the resting screen after the old Close tooltip finishes its exit.
+    await page.mouse.move(0, 0);
+    await expect(page.locator(".tooltip-layer")).toHaveCount(0);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
   });
 }

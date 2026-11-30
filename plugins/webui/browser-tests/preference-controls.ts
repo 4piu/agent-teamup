@@ -25,10 +25,11 @@ export async function openProjectRename(page: Page) {
 export async function cycleTheme(page: Page) {
   await openRoomSettings(page);
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  const theme = panel.getByRole("radiogroup", {name: "Theme", exact: true});
   const labels = ["System", "Light", "Dark"];
   for (let index = 0; index < labels.length; index++) {
-    if (await panel.getByRole("radio", {name: labels[index], exact: true}).isChecked()) {
-      await setChoiceByHit(panel.getByRole("radio", {name: labels[(index + 1) % labels.length], exact: true})); break;
+    if (await theme.getByRole("radio", {name: labels[index], exact: true}).isChecked()) {
+      await setChoiceByHit(theme.getByRole("radio", {name: labels[(index + 1) % labels.length], exact: true})); break;
     }
   }
   await panel.getByRole("button", {name: "Close", exact: true}).click();
