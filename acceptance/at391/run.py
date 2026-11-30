@@ -18,7 +18,7 @@ if a.only!='reader':
  try:lock.mkdir()
  except FileExistsError:raise SystemExit('Heavy lock busy: '+(lock/'owner').read_text())
  (lock/'owner').write_text(owner)
-a.evidence.mkdir(parents=True,exist_ok=True);a.scratch.mkdir(mode=0o700)
+a.evidence.mkdir(parents=True,exist_ok=True);(a.evidence/'cases').mkdir(exist_ok=True);a.scratch.mkdir(mode=0o700)
 manifest=dict(product_head=head,tester_head=tester,command=list(__import__('sys').argv),started=time.time(),start_resources=r,gates=[])
 name='tess-at391-'+hashlib.sha256(str(a.scratch).encode()).hexdigest()[:10];container=False
 try:
