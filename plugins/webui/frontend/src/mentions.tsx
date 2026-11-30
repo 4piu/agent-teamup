@@ -16,6 +16,13 @@ export function mentionTrigger(text:string, caretUTF16:number): {start:number;ki
   if(!match)return; const trigger=before.length-(match[2]+match[3]).length;
   return {start:utf16ToPoint(text,trigger),kind:match[2]==="@"?"member":"channel",query:match[3]};
 }
+/**
+ * Escape closes the mention list and it stays closed until typing, or a caret move: the select event that follows Escape
+ * keeps the same caret, so it must not reopen the list. Returns whether the list may open, and the caret it stays closed at.
+ */
+export function mentionSelect(closedAt:number|null, caret:number): {reopen:boolean; closedAt:number|null} {
+  return closedAt===caret?{reopen:false,closedAt}:{reopen:true,closedAt:null};
+}
 const fold=(value:string)=>value.normalize("NFD").replace(/\p{M}/gu,"").toLocaleLowerCase();
 export function filterMentions<T extends {name:string}>(items:T[], query:string):T[]{const q=fold(query);return items.filter(x=>fold(x.name).includes(q));}
 export function insertMention(text:string, trigger:{start:number;kind:"member"|"channel";query:string}, item:{id:string;name:string}):{text:string;caret:number;mention:DraftMention}{

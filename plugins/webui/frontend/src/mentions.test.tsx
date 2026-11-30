@@ -1,6 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {renderToStaticMarkup} from "react-dom/server";
-import {filterMentions,insertMention,MentionMemberLoader,MentionText,mentionMarkdownPlan,mentionSearchProjection,mentionTrigger,mentionsAfterEdit,pointToUTF16,reconcileMentions,sortedMentions,utf16ToPoint} from "./mentions";
+import {filterMentions,insertMention,MentionMemberLoader,MentionText,mentionMarkdownPlan,mentionSearchProjection,mentionSelect,mentionTrigger,mentionsAfterEdit,pointToUTF16,reconcileMentions,sortedMentions,utf16ToPoint} from "./mentions";
 import {mergeMessages} from "./state";
 import type {Message} from "./types";
 describe("mention draft logic",()=>{
@@ -21,4 +21,19 @@ describe("mention draft logic",()=>{
  it("keeps Markdown search highlighting aligned around a projected mention",()=>{const message={content:{format:"text/markdown",text:"**@Owner** needle"},search_excerpt:{text:"**@Owner** needle",text_start:0,ranges:[[11,17]],cut_before:false,cut_after:false},mentions:[{start:2,length:6,kind:"member",id:"owner",name:"Owner",state:"active",source:"explicit"}]} as Message;expect(mentionSearchProjection(message,true)).toMatchObject({text:"@Owner needle",ranges:[[7,13]],mentions:[{start:0,length:6,id:"owner"}]});});
  it("does zero reads for a projected member and serializes one dismissed read while loading",async()=>{let reads=0,resolve!:(member:never)=>void;const states:unknown[]=[];const member={id:"active",display_name:"Active",membership:"active"} as never;const active=new MentionMemberLoader(async()=>{reads++;return member;});await active.open(member);expect(reads).toBe(0);const loader=new MentionMemberLoader(()=>{reads++;return new Promise(done=>{resolve=done;});},state=>states.push(state));const first=loader.open(),second=loader.open();expect(first).toBe(second);expect(reads).toBe(1);expect(loader.state).toBe("loading");expect(states.at(-1)).toBe("loading");resolve({id:"former",display_name:"Former",membership:"dismissed"} as never);await first;expect(reads).toBe(1);expect(loader.state).toMatchObject({id:"former"});});
  it("publishes failure fallback and visible loading again before Retry",async()=>{let reads=0;const states:unknown[]=[];const member={id:"former",display_name:"Former",membership:"dismissed"} as never;const loader=new MentionMemberLoader(async()=>{reads++;if(reads===1)throw new Error("offline");return member;},state=>states.push(state));await loader.open();expect(states).toEqual(["loading","failed"]);await loader.retry();expect(states).toEqual(["loading","failed","loading",member]);expect(reads).toBe(2);});
+});
+
+describe("Escape closes the mention list (AT-373)", () => {
+  it("the select event after Escape keeps the caret and must not reopen the list; a caret move or typing allows it again", () => {
+    let closedAt: number | null = 7; // Escape at caret 7 after pasting @name
+    let step = mentionSelect(closedAt, 7);
+    expect(step.reopen).toBe(false);
+    closedAt = step.closedAt;
+    expect(closedAt).toBe(7);
+    step = mentionSelect(closedAt, 7);
+    expect(step.reopen).toBe(false);
+    step = mentionSelect(closedAt, 5);
+    expect(step).toEqual({reopen: true, closedAt: null});
+    expect(mentionSelect(null, 7).reopen).toBe(true);
+  });
 });

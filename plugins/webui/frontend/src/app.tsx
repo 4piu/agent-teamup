@@ -33,7 +33,7 @@ import {ProjectName} from "./project-name";
 import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
-import {filterMentions, insertMention, mentionTrigger, reconcileMentions, sortedMentions, type DraftMention} from "./mentions";
+import {filterMentions, insertMention, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions, type DraftMention} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
@@ -107,6 +107,8 @@ export function App({controller, browserAccess}: AppProps) {
   const [mentionOpen,setMentionOpen]=useState(false),[mentionIndex,setMentionIndex]=useState(0);
   const [mentionToken,setMentionToken]=useState<ReturnType<typeof mentionTrigger>>();
   const mentionListID=useId();
+  const mentionClosedAt=useRef<number|null>(null);
+  const [composerForm,setComposerForm]=useState<HTMLFormElement|null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const draftVersion = useRef(0);
   const draftEditVersion = useRef(0);
@@ -854,7 +856,7 @@ export function App({controller, browserAccess}: AppProps) {
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
       {snapshot && selected?.kind === "private_mail" && <p className="composer-closed" role="note">{teamupRefusal}</p>}
-      {snapshot && selected && selected.kind !== "private_mail" && <form className="composer" aria-labelledby="composer-heading" onSubmit={submit}
+      {snapshot && selected && selected.kind !== "private_mail" && <form className="composer" ref={setComposerForm} aria-labelledby="composer-heading" onSubmit={submit}
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
         onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); changeFiles([...files, ...Array.from(event.dataTransfer.files)]); } }}>
         <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">Compose in # {selected.name}</h2>
@@ -894,12 +896,12 @@ export function App({controller, browserAccess}: AppProps) {
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { markDraft(); setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
-        <Presence reuse closing={{"data-closing": "", inert: true}}>{!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}</Presence>
+        <Presence reuse>{!composeLocked&&mentionOpen&&mentionToken&&<Popover open anchor={composerForm} label="Mention suggestions" side="top" align="start" className="mention-popover" initialFocus={false} finalFocus={false} onOpenChange={(next,details)=>{if(details.reason==="outside-press"||details.reason==="focus-out"){details.cancel();return;}if(!next)setMentionOpen(false);}}><div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div></Popover>}</Presence>
         <div className="composer-box">
         <Textarea className="ui-input ui-textarea" id="composer-text" rows={1} ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
-          aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
-          onSelect={event=>{if (composeLocked) return; const token=mentionTrigger(content,event.currentTarget.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
-          onBlur={()=>setMentionOpen(false)} onChange={(event) => { if (composeLocked) return; const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
+          aria-haspopup={mentionOpen?"listbox":undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
+          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(content,caret);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
+          onBlur={()=>{mentionClosedAt.current=null;setMentionOpen(false);}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
           onPaste={(event) => {
             if (composeLocked) { event.preventDefault(); return; }
             const pasted = Array.from(event.clipboardData.files);
@@ -911,7 +913,7 @@ export function App({controller, browserAccess}: AppProps) {
           }}
           onKeyDown={(event) => {
             if (composeLocked) { if (event.key === "Enter") event.preventDefault(); return; }
-            if(mentionOpen&&mentionToken){if(event.key==="Escape"){event.preventDefault();setMentionOpen(false);return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();setMentionIndex(index=>(index+(event.key==="ArrowDown"?1:-1)+mentionCandidates.length)%mentionCandidates.length);return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
+            if(mentionOpen&&mentionToken){if(event.key==="Escape"){event.preventDefault();mentionClosedAt.current=event.currentTarget.selectionStart;setMentionOpen(false);return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();setMentionIndex(index=>(index+(event.key==="ArrowDown"?1:-1)+mentionCandidates.length)%mentionCandidates.length);return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
             const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
               isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229}, sendKey.choice);
             if (action === "send") {

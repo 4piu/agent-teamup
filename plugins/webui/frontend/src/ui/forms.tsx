@@ -61,5 +61,5 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
  * assistive technology that reaches it says what it chooses.
  */
 export const FileInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {label: string}>(function FileInput({label, className = "", ...props}, ref) {
-  return <input ref={ref} type="file" aria-label={label} className={`visually-hidden ${className}`.trim()} {...props} />;
+  return <input ref={ref} type="file" tabIndex={-1} aria-label={label} className={`visually-hidden ${className}`.trim()} {...props} />;
 });
