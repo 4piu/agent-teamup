@@ -64,8 +64,8 @@ const filesLine = (r: ReturnType<typeof row>) => r.locator('[title*="."]').filte
 
 test("a file-name word finds the messages and each row shows its marked names (AS-1, AS-3, AS-5)", async ({page}) => {
   await search(page, "report");
-  await expect(results(page)).toHaveCount(7); // 1,3,4,5,6 and 8 by name (6 removed), 7 by text
-  await expect(results(page).first()).toContainText("no files at all report"); // newest first
+  await expect(results(page)).toHaveCount(7); // 1,3,4,5,6 and 8 by name; 7 by text
+  await expect(results(page).first()).toContainText("long name"); // message 8 is the newest matching message
   const one = row(page, "quarterly numbers");
   await expect(one).toContainText("Q3 report.pdf");
   await expect(one.locator("mark")).toHaveText(["report"]); // excerpt has no marks: text did not match
@@ -127,7 +127,8 @@ test("a long file name brings a late match into view with an unclipped mark", as
   await expect(results(page)).toHaveCount(2); // message 2 matches "final" too
   const mark=line.locator("mark");await expect(mark).toHaveText(["final"]);
   const shown=(await line.textContent())!,lead=Array.from(shown.slice(1,shown.indexOf("final"))).length;
-  expect(shown.startsWith("…")).toBe(true);expect(lead).toBe(16);expect(shown.endsWith("…")).toBe(true);expect(shown).not.toContain("file-name-start-");
+  expect(shown.startsWith("…")).toBe(true);expect(lead).toBe(16);expect(shown).not.toContain("file-name-start-");
+  expect(await line.evaluate(element => {const style=getComputedStyle(element);return {overflow:style.overflow,textOverflow:style.textOverflow,whiteSpace:style.whiteSpace,clipped:element.scrollWidth>element.clientWidth};})).toEqual({overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",clipped:true});
   const [lineBox,markBox]=await Promise.all([line.boundingBox(),mark.boundingBox()]);expect(markBox!.x).toBeGreaterThan(lineBox!.x);expect(markBox!.x+markBox!.width).toBeLessThanOrEqual(lineBox!.x+lineBox!.width);
 });
 
