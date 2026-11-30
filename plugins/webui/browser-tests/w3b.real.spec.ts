@@ -64,11 +64,11 @@ async function submit(page:Page,dialog:Locator,button:string,member?:string) {
 }
 async function defaultChoice(dialog:Locator) {
  await expect(select(dialog,"Auto-compact").locator("option:checked")).toHaveText("At Codex's default");
- await expect(field(dialog,"Limit (tokens)")).toBeVisible();await expect(field(dialog,"Limit (tokens)")).toBeDisabled();await expect(field(dialog,"Limit (tokens)")).toHaveValue("");
+ await expect(field(dialog,"Compact at (tokens)")).toBeVisible();await expect(field(dialog,"Compact at (tokens)")).toBeDisabled();await expect(field(dialog,"Compact at (tokens)")).toHaveValue("");
 }
 async function setLimit(dialog:Locator,value:string) {
  await select(dialog,"Auto-compact").selectOption({label:"At a set limit"});
- const input=field(dialog,"Limit (tokens)");await expect(input).toHaveAttribute("type","text");await expect(input).toHaveAttribute("inputmode","numeric");await input.fill(value);
+ const input=field(dialog,"Compact at (tokens)");await expect(input).toHaveAttribute("type","text");await expect(input).toHaveAttribute("inputmode","numeric");await input.fill(value);
 }
 
 test("W3b-1 R-42/D-R21: Codex idle actions in exact order",async({page})=>{
@@ -137,14 +137,14 @@ test(`W3b-6 R-44: ${mode} rejects each invalid limit without a command`,async({p
  page.on("request",r=>{if(r.method()==="POST"&&new URL(r.url()).pathname.endsWith("/workers"))posts.push(r.postDataJSON());});
  for(const value of ["99999","1000001","abc",""]) {
   await setLimit(dialog,value);await expect(dialog.getByRole("button",{name:mode==="create"?"Create":"Add",exact:true})).toBeDisabled();
-  await expect(dialog.getByRole("alert").filter({hasText:"The auto-compact limit for Codex must be between 100000 and 1000000 tokens."})).toHaveText("The auto-compact limit for Codex must be between 100000 and 1000000 tokens.");
+  await expect(dialog.getByRole("alert").filter({hasText:"Enter 100,000 to 1,000,000 tokens."})).toHaveText("Enter 100,000 to 1,000,000 tokens.");
  }
  expect(posts).toEqual([]);
 });
 for(const mode of ["create","add_existing"] as const)
 test(`W3b-6 R-44: ${mode} without a range has no field and sends auto`,async({page})=>{
  await room.setOffers(room.offers.map(offer=>{const copy={...offer};if(copy.adapter===codex)delete copy.autocompact;return copy;}));
- const dialog=await add(page,mode);await expect(select(dialog,"Auto-compact")).toBeDisabled();await expect(select(dialog,"Auto-compact").locator("option:checked")).toHaveText("Not offered by Codex");await expect(field(dialog,"Limit (tokens)")).toBeVisible();await expect(field(dialog,"Limit (tokens)")).toBeDisabled();await expect(field(dialog,"Limit (tokens)")).toHaveValue("");
+ const dialog=await add(page,mode);await expect(select(dialog,"Auto-compact")).toBeDisabled();await expect(select(dialog,"Auto-compact").locator("option:checked")).toHaveText("Not offered by Codex");await expect(field(dialog,"Compact at (tokens)")).toBeVisible();await expect(field(dialog,"Compact at (tokens)")).toBeDisabled();await expect(field(dialog,"Compact at (tokens)")).toHaveValue("");
  const sent=await submit(page,dialog,mode==="create"?"Create":"Add");expect(sent.input.args.autocompact).toBe("auto");
  await room.finish(sent.body.command.command_id);await expect(dialog).toHaveCount(0);
  // Release the fixed offered conversation before the next case reuses it.
@@ -171,7 +171,7 @@ test(`W3b-8 R-46: prefill ${value}, ${outcome}, stopped also offers limit`,async
  const choice=select(dialog,"Auto-compact"),button=dialog.getByRole("button",{name:"Change limit",exact:true});
  if(value===null){await expect(choice.locator("option:checked")).toHaveText("Choose");await expect(choice.locator("option:checked")).toHaveJSProperty("disabled",true);await expect(button).toBeDisabled();}
  else if(value==="auto"){await defaultChoice(dialog);await expect(button).toBeEnabled();}
- else {await expect(choice.locator("option:checked")).toHaveText("At a set limit");await expect(field(dialog,"Limit (tokens)")).toHaveValue("300000");}
+ else {await expect(choice.locator("option:checked")).toHaveText("At a set limit");await expect(field(dialog,"Compact at (tokens)")).toHaveValue("300000");}
  await setLimit(dialog,"200000");const sent=await submit(page,dialog,"Change limit",member_id);
  expect(sent.input).toEqual({kind:"change_autocompact",args:{autocompact:200000},idempotency_key:expect.any(String)});
  const refusal="The auto-compact limit for Codex must be between 300000 and 1000000 tokens.";
