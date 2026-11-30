@@ -1,4 +1,4 @@
-import {openSettings as openRoomSettings} from "./phone-controls";
+import {openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
@@ -90,7 +90,8 @@ test("default on loads one bounded page from actual scrolling and preserves anch
 test("persisted off keeps keyboard/manual paging and can be changed back on", async ({page}) => {
   const choice = await settings(page);
   await expect(choice).toBeChecked();
-  await choice.uncheck();
+  await toggleChoiceAtPaintedCenter(page, choice);
+  await expect(choice).not.toBeChecked();
   await page.reload();
   await expect(rows(page)).toHaveCount(100);
   await up(page); await paint(page);
@@ -100,7 +101,9 @@ test("persisted off keeps keyboard/manual paging and can be changed back on", as
   await expect(rows(page)).toHaveCount(200);
   await expect(scroller(page)).toBeFocused();
   await expect(await settings(page)).not.toBeChecked();
-  await page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true}).check();
+  const reopened = page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
+  await toggleChoiceAtPaintedCenter(page, reopened);
+  await expect(reopened).toBeChecked();
   await page.reload();
   await expect(await settings(page)).toBeChecked();
 });
@@ -169,7 +172,7 @@ test("storage unavailable keeps the choice working within this tab", async ({pag
   await openPaired(page);
   await expect(rows(page)).toHaveCount(100);
   const choice = await settings(page);
-  await expect(choice).toBeChecked(); await choice.uncheck(); await expect(choice).not.toBeChecked();
+  await expect(choice).toBeChecked(); await toggleChoiceAtPaintedCenter(page, choice); await expect(choice).not.toBeChecked();
   await page.getByRole("button", {name: "Close", exact: true}).click();
   await up(page); await paint(page);
   await expect(rows(page)).toHaveCount(100);

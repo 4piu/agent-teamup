@@ -1,4 +1,4 @@
-import {openSettings as openRoomSettings} from "./phone-controls";
+import {openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 import {chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {pairW1W2FromTerminal} from './w1w2-helpers';
@@ -234,7 +234,7 @@ test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists
   const setting = settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true});
   await expect(setting).toBeChecked();
   await expect(settings.getByRole('checkbox', {name: 'Load more messages on scroll', exact: true})).toBeVisible();
-  await setting.uncheck(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
+  await toggleChoiceAtPaintedCenter(page, setting); await expect(setting).not.toBeChecked(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
   await page.reload(); await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected');
   await openRoomSettings(page); await expect(setting).not.toBeChecked(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
   await channel(page, c.name); await pane(page).evaluate(node => {node.scrollTop = node.scrollHeight;}); await paint(page);

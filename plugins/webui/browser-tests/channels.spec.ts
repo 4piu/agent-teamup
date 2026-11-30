@@ -237,6 +237,9 @@ for (const size of [{width: 1440, height: 900}, {width: 320, height: 568}]) {
     await inView(page.getByRole("button", {name: "Edit channel", exact: true}));
     if (size.width >= 600) await noOverflow(page.locator("#channel-panel"));
     const dialog = await openDetails(page);
+    await expect(dialog).not.toHaveAttribute("data-starting-style", "");
+    await dialog.evaluate(async element => { await Promise.all(element.getAnimations().map(animation => animation.finished)); });
+    await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.pending || animation.playState === "running").length)).toBe(0);
     await noOverflow(dialog);
     await inView(dialog.getByRole("button", {name: "Close"}));
     await expect(dialog.getByRole("heading", {level: 2})).toHaveText(`# ${longName}`);

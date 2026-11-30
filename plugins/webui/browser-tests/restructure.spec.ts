@@ -32,6 +32,11 @@ const commands = async (request: import("@playwright/test").APIRequestContext) =
 const select=(dialog:Locator,name:string)=>dialog.getByRole("combobox",{name,exact:true});
 const field=(dialog:Locator,name:string)=>dialog.getByRole("textbox",{name,exact:true});
 async function add(page:Page, mode: "create"|"add_existing" = "create"){await loadDemo(page);await page.getByRole("button",{name:"Add agent",exact:true}).click();await page.getByRole("menuitem", {name:mode === "create" ? "Create agent" : "Add existing conversation", exact:true}).click();const dialog=page.getByRole("dialog",{name:mode === "create" ? "Create agent" : "Add existing conversation",exact:true});return dialog;}
+async function waitForDialogEntrance(dialog: Locator) {
+  await expect(dialog).not.toHaveAttribute("data-starting-style", "");
+  await dialog.evaluate(async element => { await Promise.all(element.getAnimations().map(animation => animation.finished)); });
+  await expect.poll(() => dialog.evaluate(element => element.getAnimations().filter(animation => animation.pending || animation.playState === "running").length)).toBe(0);
+}
 async function create(dialog:Locator){await dialog.getByRole("button",{name:"Create",exact:true}).click();}
 
 test.beforeEach(async ({request}) => {
@@ -67,7 +72,7 @@ const essay="the native default model is not observable; select a model from the
 
 
 test("P6 R-46: Create admits details atomically and closing loses nothing",async({page,request})=>{
-const dialog=await add(page),empty=(await dialog.boundingBox())!.width;await select(dialog,"Template").selectOption("claude");expect(Math.abs((await dialog.boundingBox())!.width-empty)).toBeLessThanOrEqual(1);
+const dialog=await add(page);await waitForDialogEntrance(dialog);const empty=(await dialog.boundingBox())!.width;await select(dialog,"Template").selectOption("claude");expect(Math.abs((await dialog.boundingBox())!.width-empty)).toBeLessThanOrEqual(1);
  await field(dialog,"Name").fill("UI checker");await field(dialog,"Description").fill("Reviews landed UI commits");await create(dialog);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await expect(dialog).toHaveCount(0);
  expect((await commands(request))[0].args).toEqual({autocompact:"auto",host:"svc_00000000000000000000000001",template:"claude",model:"claude-opus-5-5",effort:"high",folder:"/home/foo/Documents/Project/agent-teamup",display_name:"UI checker",description:"Reviews landed UI commits"});expect(await(await request.get(`${mock}/test/last-member-mutation`)).json()).toBeNull();
 });
@@ -97,7 +102,7 @@ test("P6 R-46a: Conversation remains accessible while loading, empty and failed"
 let release!:()=>void;const held=new Promise<void>(resolve=>{release=resolve;});let fail=false;
  const {hosts}=await(await request.get(`${mock}/test/room/api/v1/hosts`)).json();hosts[0].report.adapters[0].candidates=[];await request.post(`${mock}/test/hosts`,{data:{hosts}});
  await page.route(url=>url.pathname.endsWith("/api/v1/hosts"),async route=>{await held;if(fail)return route.abort("failed");await route.continue();});
- try{let dialog=await add(page, "add_existing");await expect(select(dialog,"Conversation").locator("option")).toHaveText(["Loading…"]);const before=(await field(dialog,"Name").boundingBox())!.y;release();await expect(select(dialog,"Conversation").locator("option")).toHaveText(["No conversations to add"]);expect(Math.abs((await field(dialog,"Name").boundingBox())!.y-before)).toBeLessThanOrEqual(1);expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include('dialog[open]').analyze()).violations).toEqual([]);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();fail=true;dialog=await add(page, "add_existing");await expect(dialog.getByRole("status")).toHaveText("Couldn't load the agent choices. Trying again…");expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include('dialog[open]').analyze()).violations).toEqual([]);}finally{release();}
+ try{let dialog=await add(page, "add_existing");await expect(select(dialog,"Conversation").locator("option")).toHaveText(["Loading…"]);await waitForDialogEntrance(dialog);const before=(await field(dialog,"Name").boundingBox())!.y;release();await expect(select(dialog,"Conversation").locator("option")).toHaveText(["No conversations to add"]);expect(Math.abs((await field(dialog,"Name").boundingBox())!.y-before)).toBeLessThanOrEqual(1);expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include('dialog[open]').analyze()).violations).toEqual([]);await dialog.getByRole("button",{name:"Cancel",exact:true}).click();fail=true;dialog=await add(page, "add_existing");await expect(dialog.getByRole("status")).toHaveText("Couldn't load the agent choices. Trying again…");expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include('dialog[open]').analyze()).violations).toEqual([]);}finally{release();}
 });
 
 ;
