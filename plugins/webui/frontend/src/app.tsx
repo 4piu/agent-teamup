@@ -430,8 +430,8 @@ export function App({controller, browserAccess}: AppProps) {
   const bell = bellView(notifications);
   const phone = usePhone();
   const recipientStripRef = useCallback((strip: HTMLUListElement | null) => {
-    if (phone && strip) return observeRecipientStrip(strip);
-  }, [phone]);
+    if (strip) return observeRecipientStrip(strip);
+  }, []);
   const bellAnchor = useRef<HTMLSpanElement>(null);
   const [bellNote, setBellNote] = useState<{text: string}>();
   useEffect(() => {

@@ -69,20 +69,9 @@
   /* The 44 px Add recipient tap area reaches 8 px below this 28 px field; the message sits below it. */
   .composer .error-balloon { top: calc(100% + var(--space-2_5)); pointer-events: none; }
   .composer .recipients-field .to-label { min-height: 28px; font-size: var(--text-phonesm); font-weight: 400; }
-  .composer .recipient-chips { flex: 1 1 0; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); height: 44px; margin-block: calc(var(--space-2) * -1); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .composer .recipient-chips { gap: var(--space-1_5); height: 44px; margin-block: calc(var(--space-2) * -1); scrollbar-width: none; }
   .composer .recipient-chips::-webkit-scrollbar { display: none; }
-  /* Keep Add recipient between To and the scrolling pills. */
-  .composer .recipient-chips { order: 1; }
-  .composer .recipient-chips[data-more-before] { --recipient-fade-start: transparent; }
-  .composer .recipient-chips[data-more-after] { --recipient-fade-end: transparent; }
-  .composer .recipient-chips:is([data-more-before], [data-more-after]) {
-    mask-image: linear-gradient(to right,
-      var(--recipient-fade-start, var(--mask-opaque)),
-      var(--mask-opaque) var(--space-6),
-      var(--mask-opaque) calc(100% - var(--space-6)),
-      var(--recipient-fade-end, var(--mask-opaque)));
-  }
-  .composer .recipient-chips li { flex: none; max-width: none; height: 28px; min-height: 28px; padding: 0 0 0 var(--space-2_5); font-size: var(--text-phonesm); white-space: nowrap; }
+  .composer .recipient-chips li { max-width: none; height: 28px; min-height: 28px; padding: 0 0 0 var(--space-2_5); font-size: var(--text-phonesm); white-space: nowrap; }
   .composer .recipient-chips li > .icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-3) * -1); border: 12px solid transparent !important; background-clip: padding-box; border-radius: 50% !important; }
   .composer .recipient-chips .icon { width: 14px; height: 14px; }
   .composer .add-recipient.icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-2) * -1) 0 calc(var(--space-2) * -1) calc(var(--space-1) * -1); border: 8px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); border-radius: 50% !important; }

@@ -442,7 +442,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .message-row[data-continued="true"] .recipients:not(:has(.reply-deadline)) { display: none; }
 
 
-.composer { font-weight: 400; }
+.composer { font-weight: 400; container: composer / inline-size; }
 .recipients-field .to-label { flex: none; display: flex; align-items: center; min-height: var(--recipient-height); color: var(--muted-foreground); font-size: var(--text-sm); font-weight: 600; }
 .recipient-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .recipient-chips li { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-0_5); padding: 0 var(--space-0_5) 0 var(--space-2); outline: 1px solid var(--border); outline-offset: -1px; border-radius: 999px; font-size: var(--text-sm); }
@@ -451,6 +451,27 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .recipient-chips .icon { width: .8rem; height: .8rem; }
 .recipient-chips li { min-height: var(--recipient-height); }
 .add-recipient.icon-button { flex: none; width: var(--recipient-height); height: var(--recipient-height); padding: 0; border: 1px solid var(--border); border-radius: 50%; }
+@container composer (width < 480px) {
+  .composer .recipient-chips {
+    /* Use the space after Add recipient, leaving both controls outside the strip. */
+    order: 1;
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .composer .recipient-chips li { flex: none; }
+  .composer .recipient-chips[data-more-before] { --recipient-fade-start: transparent; }
+  .composer .recipient-chips[data-more-after] { --recipient-fade-end: transparent; }
+  .composer .recipient-chips:is([data-more-before], [data-more-after]) {
+    mask-image: linear-gradient(to right,
+      var(--recipient-fade-start, var(--mask-opaque)),
+      var(--mask-opaque) var(--space-6),
+      var(--mask-opaque) calc(100% - var(--space-6)),
+      var(--recipient-fade-end, var(--mask-opaque)));
+  }
+}
 .composer .priority-field input { width: auto; margin: 0; }
 
 
