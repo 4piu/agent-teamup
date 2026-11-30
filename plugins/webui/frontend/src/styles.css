@@ -744,7 +744,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .search-result-head strong { color: var(--foreground); }
 .search-excerpt { overflow-wrap: anywhere; white-space: normal; }
 /* MB-5a: semibold text on --primary-soft with a 1 px inset --primary ring, so a match stays bounded on the row and on its hover fill in both themes. */
-.search-excerpt mark, .search-file-name mark { background: var(--primary-soft); color: var(--foreground); font-weight: 600; padding: 0; margin: 0; box-shadow: var(--shadow-inset-primary); border-radius: var(--radius-sm); }
+.search-excerpt mark, .search-file-name mark { background: var(--primary-soft); color: var(--foreground); font-weight: 600; padding-inline: var(--space-0_5); padding-block: 0; margin: 0; box-shadow: var(--shadow-inset-primary); border-radius: var(--radius-sm); }
 .search-results:empty { display: none; }
 .search-results[data-stale="true"] { opacity: .55; }
 .banner-search { position: relative; flex: 1 1 24rem; width: 100%; max-width: 36rem; min-width: 8rem; margin-inline: auto; z-index: var(--z-sticky); }
