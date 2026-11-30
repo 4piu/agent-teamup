@@ -1,6 +1,8 @@
 import {panelBounds as bounds, usePreference} from "./browser-storage";
 
 type Panel = keyof typeof bounds;
+const widthVariable = {channels: "--channels-w", roster: "--roster-w"} as const;
+const clampWidth = (panel: Panel, width: number) => Math.round(Math.min(bounds[panel][1], Math.max(bounds[panel][0], width)));
 
 /** The side panels' widths, as CSS variables for the app grid, remembered per browser. */
 export function usePanelWidths(): {style: React.CSSProperties; widths: Record<Panel, number>; set: (panel: Panel, width: number) => void} {
@@ -8,8 +10,7 @@ export function usePanelWidths(): {style: React.CSSProperties; widths: Record<Pa
   const [roster, setRoster] = usePreference("width.roster");
   const widths = {channels, roster};
   const set = (panel: Panel, width: number) => {
-    const [min, max] = bounds[panel];
-    (panel === "channels" ? setChannels : setRoster)(Math.round(Math.min(max, Math.max(min, width))));
+    (panel === "channels" ? setChannels : setRoster)(clampWidth(panel, width));
   };
   return {widths, set, style: {"--channels-w": `${widths.channels}px`, "--roster-w": `${widths.roster}px`} as React.CSSProperties};
 }
@@ -31,9 +32,19 @@ export function PanelResizer({panel, label, width, onResize}: {panel: Panel; lab
       const startX = event.clientX;
       const startWidth = width;
       const handle = event.currentTarget;
-      handle.setPointerCapture(event.pointerId);
-      const move = (moveEvent: PointerEvent) => onResize(startWidth + direction * (moveEvent.clientX - startX));
-      const end = () => { handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end); };
+      const shell = handle.closest<HTMLElement>(".app-shell");
+      handle.setPointerCapture?.(event.pointerId);
+      let latest = startWidth;
+      // While the handle is held, the column and the handle's value follow the pointer directly; the page's state and the remembered width take the new width once, at release or cancel (SE-4).
+      const move = (moveEvent: PointerEvent) => {
+        latest = clampWidth(panel, startWidth + direction * (moveEvent.clientX - startX));
+        shell?.style.setProperty(widthVariable[panel], `${latest}px`);
+        handle.setAttribute("aria-valuenow", String(latest));
+      };
+      const end = () => {
+        handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end);
+        if (latest !== startWidth) onResize(latest);
+      };
       handle.addEventListener("pointermove", move);
       handle.addEventListener("pointerup", end);
       handle.addEventListener("pointercancel", end);
