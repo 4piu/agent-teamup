@@ -20,6 +20,8 @@ function mount(open: boolean, onChange?: () => void) {
   return (value: boolean) => act(() => root!.render(<Part open={value} />));
 }
 const flush = () => act(async () => { await Promise.resolve(); });
+/** Runs after every animation-frame callback already requested: the hook's own "next frame" has happened by then, however loaded the machine is (a fixed timeout can end before jsdom's frame timer fires). */
+const nextFrame = () => act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
 
 describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
   it("moves focus from inside the popup to the target at once, not after the exit motion", async () => {
@@ -37,12 +39,13 @@ describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
   it("puts focus back once more a frame later when an outside press leaves it on the body (F-3)", async () => {
     const render = mount(true); render(true);
     document.getElementById("inside")!.focus();
-    render(false); await flush();
+    // Only microtasks pass between the close and the press's mousedown, as in a browser (an act() flush can yield to a frame that the loaded machine has already due, which would spend the hook's frame before the blur).
+    render(false); await Promise.resolve(); await Promise.resolve();
     expect(document.activeElement?.id).toBe("target");
     // The press's own mousedown now takes focus to the body, after the popup's pointerdown handler closed it.
     (document.activeElement as HTMLElement).blur();
     expect(document.activeElement).toBe(document.body);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    await nextFrame();
     expect(document.activeElement?.id).toBe("target");
   });
   it("AT-376: Escape returns a focus that is on the body (a popup opened by touch never took it)", async () => {
@@ -57,13 +60,15 @@ describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
     const render = mount(true); render(true);
     (document.activeElement as HTMLElement | null)?.blur();
     render(false); await flush();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    await nextFrame();
     expect(document.activeElement).toBe(document.body);
   });
   it("AT-376: an Escape in an earlier opening does not count for the next one", async () => {
     const render = mount(true); render(true);
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
     render(false); await flush();
+    // The first close's own next-frame check is done before the popup opens again, as it is in a browser.
+    await nextFrame();
     render(true);
     (document.activeElement as HTMLElement | null)?.blur();
     render(false); await flush();
