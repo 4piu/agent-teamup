@@ -45,4 +45,28 @@ describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(document.activeElement?.id).toBe("target");
   });
+  it("AT-376: Escape returns a focus that is on the body (a popup opened by touch never took it)", async () => {
+    const render = mount(true); render(true);
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+    render(false); await flush();
+    expect(document.activeElement?.id).toBe("target");
+  });
+  it("AT-376: a close that is not Escape leaves a body focus alone", async () => {
+    const render = mount(true); render(true);
+    (document.activeElement as HTMLElement | null)?.blur();
+    render(false); await flush();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(document.activeElement).toBe(document.body);
+  });
+  it("AT-376: an Escape in an earlier opening does not count for the next one", async () => {
+    const render = mount(true); render(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+    render(false); await flush();
+    render(true);
+    (document.activeElement as HTMLElement | null)?.blur();
+    render(false); await flush();
+    expect(document.activeElement).toBe(document.body);
+  });
 });
