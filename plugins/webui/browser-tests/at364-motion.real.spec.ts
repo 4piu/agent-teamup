@@ -172,7 +172,9 @@ for(const width of [1440,390]) {
   // F-1 / MO-2: page-drawn suggestions reverse on their original element too.
   await closePhonePane(page);
   const box=page.getByRole("textbox",{name:"Message",exact:true});
-  await box.fill("@AT364");const suggestions=page.locator(".mention-picker");
+  // Alice / Ivan: exercise typed input; paste-to-Escape is the separate AT-373 defect.
+  await expect(box).toHaveValue("");
+  await box.pressSequentially("@AT364");const suggestions=page.locator(".mention-picker");
   await expect(suggestions).toBeVisible();
   await suggestions.evaluate(el=>{(window as any).__at364Suggestion=el;return Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
   await box.evaluate(el=>{(window as any).__at364MentionContinuity=new Promise<{before:number;after:number}>((resolve,reject)=>{
@@ -196,6 +198,8 @@ for(const width of [1440,390]) {
   expect(await suggestions.evaluate(el=>el===(window as any).__at364Suggestion)).toBe(true);
   await expect(suggestions).toHaveCount(1);
   expect(Math.abs(continuity.after-continuity.before)).toBeLessThan(.25);
+  // Record the setter-driven selection through a real typed key before the final single Escape.
+  await box.pressSequentially("4");await expect(box).toHaveValue("@AT364");
   await box.press("Escape");await expect(suggestions).toHaveCount(0);await box.fill("");
  });
  test(`AT364 B-3 live settings Fast Off System and persistence ${width}`,async({page},info)=>{
