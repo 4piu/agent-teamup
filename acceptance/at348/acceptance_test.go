@@ -82,6 +82,7 @@ func newRoom(t *testing.T) *room {
 	if out, e := install.CombinedOutput(); e != nil {
 		t.Fatalf("scratch product install: %v %s", e, out)
 	}
+	r.core = filepath.Join(r.project, ".teamup/programs/core/teamup-core")
 	r.must("server", "up", "-d")
 	t.Logf("owned scratch room %s", root)
 	return r
