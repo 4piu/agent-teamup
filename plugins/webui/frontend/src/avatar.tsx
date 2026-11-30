@@ -1,4 +1,4 @@
-import {createAvatar, type Style} from "@dicebear/core";
+import {createAvatar, escape, type Style} from "@dicebear/core";
 import * as robots from "@dicebear/bottts-neutral";
 import * as faces from "@dicebear/lorelei-neutral";
 import * as icons from "@dicebear/icons";
@@ -22,7 +22,7 @@ export const avatarFamilies = {
   icons: familyStyle("Icons", icons),
   identicon: familyStyle("Identicon", identicon),
   shapes: familyStyle("Shapes", shapes),
-  initials: familyStyle("Initials", initials),
+  initials: {label: "Initials", draw: drawInitials},
 };
 
 export type AvatarFamily = keyof typeof avatarFamilies;
@@ -45,9 +45,34 @@ export function memberPicture(member: AvatarMember): {family: AvatarFamily; seed
   return {family, seed: member.avatar_seed ?? member.id};
 }
 
-function initialsSeed(name: string): string {
-  const words = name.trim().split(/\s+/u, 2);
-  return words.length === 1 ? Array.from(words[0]).slice(0, 2).join("") : words.map(word => Array.from(word)[0]).join(" ");
+function initialsText(name: string): string {
+  const words = name.trim().split(/ +/u, 2);
+  const text = words.length === 1 ? Array.from(words[0]).slice(0, 2).join("") : words.map(word => Array.from(word)[0]).join("");
+  return text.toUpperCase();
+}
+
+const initialsColors = ["1565c0", "6a1b9a", "00796b", "283593", "c62828", "ad1457", "6d4c41", "37474f", "33691e", "4527a0", "b84300", "006978"];
+
+function drawInitials(seed: string, text = ""): string {
+  let index = 0;
+  for (const character of seed) index = (index * 31 + character.codePointAt(0)!) % initialsColors.length;
+  return createAvatar({
+    ...initials,
+    create(props) {
+      const picture = initials.create(props);
+      // The DiceBear formatter discards digit words. Its SVG supplies the style;
+      // the room's display name supplies the exact text under rule 1.
+      return {...picture, body: picture.body.replace(/(<text\b[^>]*>)[^<]*(<\/text>)/u,
+        (_, opening, closing) => opening + escape.xml(text) + closing)};
+    },
+  }, {seed, radius: 20, backgroundColor: [initialsColors[index]]}).toDataUri();
+}
+
+/** Try every initials colour before the remaining random seeds. */
+export function randomPictureSeeds(): string[] {
+  const base = randomSeed();
+  return [...Array.from({length: initialsColors.length}, (_, index) => base + String.fromCharCode(97 + index)),
+    ...Array.from({length: 12}, randomSeed)];
 }
 
 const pictures = new Map<AvatarFamily, Map<string, string>>();
@@ -59,19 +84,24 @@ export function Avatar({memberID, size = 32}: {memberID: string; size?: number})
   return <AvatarImage {...picture} name={member?.display_name ?? ""} size={size} />;
 }
 
-export function AvatarImage({family, seed, name, size = 32}: {family: AvatarFamily; seed: string; name: string; size?: number}) {
+export function avatarURI(family: AvatarFamily, seed: string, name: string): string {
   let cache = pictures.get(family);
   if (!cache) {
     cache = new Map();
     pictures.set(family, cache);
   }
-  const pictureSeed = family === "initials" ? initialsSeed(name) : seed;
-  let uri = cache.get(pictureSeed);
+  const initials = family === "initials" ? initialsText(name) : "";
+  const key = JSON.stringify([seed, initials]);
+  let uri = cache.get(key);
   if (!uri) {
-    uri = avatarFamilies[family].draw(pictureSeed);
-    cache.set(pictureSeed, uri);
+    uri = family === "initials" ? drawInitials(seed, initials) : avatarFamilies[family].draw(seed);
+    cache.set(key, uri);
   }
-  return <img className="member-avatar" src={uri} width={size} height={size} alt="" aria-hidden="true" />;
+  return uri;
+}
+
+export function AvatarImage({family, seed, name, size = 32}: {family: AvatarFamily; seed: string; name: string; size?: number}) {
+  return <img className="member-avatar" src={avatarURI(family, seed, name)} width={size} height={size} alt="" aria-hidden="true" />;
 }
 
 /** A fresh random seed for a picture option. */

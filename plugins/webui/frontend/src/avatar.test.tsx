@@ -21,12 +21,19 @@ describe("member pictures", () => {
       .toContain(createAvatar(thumbs, {seed: "chosen", radius: 20}).toDataUri());
   });
 
-  it("uses the first two words of the current name and ignores an Initials seed", () => {
+  it("uses the first two words of the current name and uses the seed only for colour", () => {
     const person = {kind: "human" as const};
     const svg = (html: string) => decodeURIComponent(html.match(/src="data:image\/svg\+xml;utf8,([^"]+)"/)![1]);
     expect(svg(picture(person))).toContain(">AB</text>");
     expect(svg(picture({...person, display_name: "Grace"}))).toContain(">GR</text>");
-    expect(picture({...person, avatar_family: "initials", avatar_seed: "chosen"})).toBe(picture(person));
+    expect(svg(picture({...person, display_name: "Codex 01a0b89d"}))).toContain(">C0</text>");
+    const first = svg(picture({...person, avatar_family: "initials", avatar_seed: "a"}));
+    const second = svg(picture({...person, avatar_family: "initials", avatar_seed: "b"}));
+    expect(first).toContain(">AB</text>");
+    expect(second).toContain(">AB</text>");
+    const colour = (drawing: string) => drawing.match(/<rect[^>]*fill="(#[0-9a-f]{6})"/i)?.[1];
+    expect(colour(first)).toBeDefined();
+    expect(colour(first)).not.toBe(colour(second));
   });
 
   it("uses the member default for a retired family regardless of its seed", () => {

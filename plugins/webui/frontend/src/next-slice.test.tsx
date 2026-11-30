@@ -101,6 +101,24 @@ describe("R-10 member details transaction", () => {
     expect(update.mock.calls[0]).toEqual(["member", {expected_revision: 3, avatar_seed: expect.any(String), avatar_family: "pixel"}]);
     expect(done).toHaveBeenCalledTimes(1);
   });
+  it("switches tabs without changing the draft or saving a picture", async () => {
+    const update = vi.fn();
+    await mount(member(), update);
+    const tab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === "Pixel art")!;
+    await act(async () => tab.click());
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    await submit();
+    expect(update).not.toHaveBeenCalled();
+  });
+  it("shows the default robot once when the stored picture draws the default", async () => {
+    await mount(member({kind: "agent", avatar_family: "robots", avatar_seed: null}), vi.fn());
+    const row = host.querySelector(".picture-options")!;
+    expect(row.querySelectorAll('input[type="radio"]')).toHaveLength(7);
+    expect(row.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(true);
+    expect(row.textContent).not.toContain("Current picture");
+    const urls = [...row.querySelectorAll<HTMLImageElement>("img")].map(image => image.src);
+    expect(new Set(urls).size).toBe(7);
+  });
   it("commits all three edited fields together with one expected revision", async () => {
     const update = vi.fn(async (_id: string, _body: unknown) => {}); await mount(member(), update);
     await fill(0, "New name"); await fill(1, "New description"); await choose(); await submit();
@@ -116,6 +134,8 @@ describe("R-10 member details transaction", () => {
     await mount(member({avatar_family: "retired"}), update);
     expect(host.textContent).toContain("This picture style is no longer offered. Choose another.");
     expect(host.querySelectorAll('[role="tab"][aria-selected="true"]')).toHaveLength(0);
+    expect(host.querySelector(".picture-options")?.textContent).toBe("Default picture");
+    expect(host.textContent).not.toContain("More pictures");
     await submit();
     expect(update).not.toHaveBeenCalled();
   });

@@ -1,5 +1,5 @@
 import {useEffect, useId, useRef, useState} from "react";
-import {avatarFamilies, avatarFamilyIDs, AvatarImage, defaultAvatarFamily, knownAvatarFamily, memberPicture, randomSeed, type AvatarFamily, type AvatarMember} from "./avatar";
+import {avatarFamilies, avatarFamilyIDs, avatarURI, defaultAvatarFamily, knownAvatarFamily, memberPicture, randomPictureSeeds, type AvatarFamily, type AvatarMember} from "./avatar";
 import {Button, Input, Tab, Tabs} from "./ui";
 
 export type PictureChoice = {family: string | null; seed: string | null};
@@ -15,7 +15,7 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
   const initialTab = current.family ?? defaultAvatarFamily(member);
   const [pickedTab, setPickedTab] = useState<AvatarFamily>();
   const tab = pickedTab ?? (knownAvatarFamily(initialTab) ? initialTab : undefined);
-  const [seeds, setSeeds] = useState(() => Array.from({length: 6}, randomSeed));
+  const [seeds, setSeeds] = useState(randomPictureSeeds);
   const strip = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({left: false, right: false});
   const measureTabs = () => {
@@ -41,16 +41,23 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
     node?.scrollBy?.({left: direction * node.clientWidth * 0.6, behavior: "smooth"});
   };
 
-  const standard = {family: null, seed: null};
-  const options: PictureChoice[] = [standard];
-  const add = (option: PictureChoice) => {
-    if (options.length < 7 && !options.some(existing => samePicture(existing, option))) options.push(option);
+  const urlFor = (option: PictureChoice) => {
+    const picture = memberPicture({...member, avatar_family: option.family, avatar_seed: option.seed});
+    return avatarURI(picture.family, picture.seed, member.display_name);
   };
+  const options = new Map<string, PictureChoice>();
+  const add = (option: PictureChoice) => {
+    if (options.size >= 7) return;
+    const url = urlFor(option);
+    if (!options.has(url)) options.set(url, option);
+  };
+  add({family: null, seed: null});
   if (tab) {
     if ((current.family ?? defaultAvatarFamily(member)) === tab) add(current);
     if ((choice.family ?? defaultAvatarFamily(member)) === tab) add(choice);
-    seeds.forEach(seed => add({family: tab, seed}));
+    for (const seed of seeds) add({family: tab, seed});
   }
+  const selectedURL = choice.family && !knownAvatarFamily(choice.family) ? undefined : urlFor(choice);
   return <fieldset className="picture-field" disabled={disabled}><legend>Picture</legend>
     {current.family && !knownAvatarFamily(current.family) && <p className="field-note">This picture style is no longer offered. Choose another.</p>}
     <div className="settings-tabs-wrap picture-tabs-wrap">
@@ -67,14 +74,13 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
     </div>
     <div className="picture-choices" id={`${id}-choices`} role={tab ? "tabpanel" : undefined} aria-labelledby={tab ? `${id}-${tab}` : undefined}>
       <div className="picture-options">
-        {options.map((option, index) => <label key={`${option.family ?? ""}:${option.seed ?? ""}`} className="picture-option">
-          <Input type="radio" name={id} checked={samePicture(choice, option)} onChange={() => onChoose(option)} />
-          <AvatarImage {...memberPicture({...member, avatar_family: option.family, avatar_seed: option.seed})}
-            name={member.display_name} size={40} />
+        {[...options].map(([url, option], index) => <label key={url} className="picture-option">
+          <Input type="radio" name={id} checked={selectedURL === url} readOnly onClick={() => onChoose(option)} />
+          <img className="member-avatar" src={url} width={40} height={40} alt="" aria-hidden="true" />
           <span className="visually-hidden">{index === 0 ? "Default picture" : samePicture(option, current) ? "Current picture" : `Picture ${index + 1}`}</span>
         </label>)}
       </div>
-      {tab && <Button variant="outline" type="button" onClick={() => setSeeds(Array.from({length: 6}, randomSeed))}>More pictures</Button>}
+      {tab && <Button variant="outline" type="button" onClick={() => setSeeds(randomPictureSeeds())}>More pictures</Button>}
     </div>
   </fieldset>;
 }
