@@ -17,8 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/testenv"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+func TestMain(m *testing.M) {
+	testenv.ScrubHostHarness()
+	os.Exit(m.Run())
+}
 
 const conversation = "34800000-1234-4234-8234-123456789abc"
 const idleNote = "Antigravity reads new Teamup messages while it works. While Antigravity is idle, they wait until you send it a message."
@@ -399,6 +405,15 @@ func TestTmuxPeer(t *testing.T) {
 		t.Skip("private tmux child only")
 	}
 	root := os.Getenv("AT348_PEER")
+	// TestMain scrubs inherited harness endpoints, including in this re-exec.
+	// Restore only the endpoints explicitly supplied by our private tmux pane.
+	for _, name := range []string{"TMUX", "TMUX_PANE"} {
+		value := os.Getenv("AT348_PEER_" + name)
+		if value == "" {
+			t.Fatalf("private pane did not supply %s", name)
+		}
+		t.Setenv(name, value)
+	}
 	r := &room{t: t, root: root, project: filepath.Join(root, "project"), core: os.Getenv("AT348_CORE"), env: os.Environ()}
 	s := connect(t, r)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -448,7 +463,7 @@ func TestA3TmuxInjection(t *testing.T) {
 		}
 		exec.Command("tmux", "-S", socket, "kill-server").Run()
 	})
-	tmux("new-session", "-d", "-s", "at348", peer+" -test.run=^TestTmuxPeer$ -test.v; sleep 30")
+	tmux("new-session", "-d", "-s", "at348", `AT348_PEER_TMUX="$TMUX" AT348_PEER_TMUX_PANE="$TMUX_PANE" `+peer+" -test.run=^TestTmuxPeer$ -test.v; sleep 30")
 	wait(t, "tmux peer ready", func() bool { _, e := os.Stat(filepath.Join(r.root, "peer-ready")); return e == nil })
 	member := r.member()
 	id := r.send(member, "urgent")
