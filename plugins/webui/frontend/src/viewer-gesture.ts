@@ -40,3 +40,13 @@ export function doubleTap(view: View, at: Point): View {
 export function isDoubleTap(prior: {t: number; at: Point} | undefined, t: number, at: Point) {
   return !!prior && t - prior.t <= DOUBLE_TAP_MS && distance(prior.at, at) <= DOUBLE_TAP_PX;
 }
+
+export type Box = {left: number; top: number; right: number; bottom: number};
+const within = (box: Box, p: Point) => p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom;
+/**
+ * CO-19: a click or tap on the backdrop closes the viewer. That is a single touch that did not move, began and ended outside the
+ * image's drawn box, and is not the second tap of a double tap. A pan, a pinch or a double tap never closes it.
+ */
+export function isBackdropTap(tap: {moved: boolean; down: Point} | undefined, up: Point, image: Box | undefined, secondTap: boolean) {
+  return Boolean(tap) && !tap!.moved && !secondTap && !(image && (within(image, tap!.down) || within(image, up)));
+}

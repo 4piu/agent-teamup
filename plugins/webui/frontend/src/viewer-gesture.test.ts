@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {FIT, anchorAt, doubleTap, drag, isDoubleTap, pinch, type Point, type View} from "./viewer-gesture";
+import {FIT, anchorAt, doubleTap, drag, isBackdropTap, isDoubleTap, pinch, type Point, type View} from "./viewer-gesture";
 
 // Where an image point (from the image centre, unscaled) is drawn.
 const draw = (view: View, p: Point): Point => ({x: view.x + view.scale * p.x, y: view.y + view.scale * p.y});
@@ -71,5 +71,22 @@ describe("image viewer gestures", () => {
     const p = {x: 33, y: -12};
     const next = anchorAt(view, 4, p, p);
     near(draw(next, under(view, p)), p);
+  });
+});
+
+describe("backdrop tap closes the viewer (CO-19)", () => {
+  const image = {left: 100, top: 100, right: 300, bottom: 300};
+  const tap = {moved: false, down: {x: 20, y: 20}};
+  it("closes on a still tap on the backdrop", () => expect(isBackdropTap(tap, {x: 20, y: 20}, image, false)).toBe(true));
+  it("closes when there is no image to hit (file unavailable)", () => expect(isBackdropTap(tap, {x: 20, y: 20}, undefined, false)).toBe(true));
+  it("does not close on the image, whether the tap began or ended there", () => {
+    expect(isBackdropTap({moved: false, down: {x: 150, y: 150}}, {x: 150, y: 150}, image, false)).toBe(false);
+    expect(isBackdropTap(tap, {x: 150, y: 150}, image, false)).toBe(false);
+    expect(isBackdropTap({moved: false, down: {x: 150, y: 150}}, {x: 20, y: 20}, image, false)).toBe(false);
+  });
+  it("does not close after a drag, a pinch or a double tap that ends over the backdrop", () => {
+    expect(isBackdropTap({moved: true, down: {x: 20, y: 20}}, {x: 20, y: 20}, image, false)).toBe(false);
+    expect(isBackdropTap(undefined, {x: 20, y: 20}, image, false)).toBe(false);
+    expect(isBackdropTap(tap, {x: 20, y: 20}, image, true)).toBe(false);
   });
 });

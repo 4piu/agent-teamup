@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Icon, IconButton} from "./icons";
 import {Button, Dialog} from "./ui";
-import {FIT, clampScale, doubleTap, drag as dragView, isDoubleTap, pinch, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
+import {FIT, clampScale, doubleTap, drag as dragView, isBackdropTap, isDoubleTap, pinch, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
 
 export function FileDownload({url, name}: {url: string; name: string}) {
   return <a className="icon-button" href={url} download={name} aria-label={`Download ${name}`} data-tooltip={`Download ${name}`}><Icon name="download" /></a>;
@@ -19,7 +19,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   // gesture they started: one pointer pans, two pinch (IV-1 to IV-3).
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<{view: View; a: Point; b: Point}>(undefined);
-  const tap = useRef<{id: number; t: number; at: Point; moved: boolean}>(undefined);
+  const tap = useRef<{id: number; t: number; at: Point; moved: boolean; down: Point}>(undefined);
   const lastTap = useRef<{t: number; at: Point}>(undefined);
   const current = useRef<View>({scale: 1, x: 0, y: 0});
   const [view, setView] = useState({scale: 1, x: 0, y: 0});
@@ -76,19 +76,23 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       onPointerDown={(event) => { if (event.button !== 0 || unavailable) return; event.preventDefault(); event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         pointers.current.set(event.pointerId, local(event)); rebase();
-        tap.current = pointers.current.size === 1 ? {id: event.pointerId, t: event.timeStamp, at: local(event), moved: false} : undefined; }}
+        tap.current = pointers.current.size === 1 ? {id: event.pointerId, t: event.timeStamp, at: local(event), moved: false, down: {x: event.clientX, y: event.clientY}} : undefined; }}
       onPointerMove={(event) => { const prior = pointers.current.get(event.pointerId); if (!prior) return;
         const at = local(event); pointers.current.set(event.pointerId, at);
         if (tap.current && distance(tap.current.at, at) > DOUBLE_TAP_PX) tap.current.moved = true;
         const points = [...pointers.current.values()];
         if (points.length >= 2 && gesture.current) apply(pinch(gesture.current, points[0], points[1]));
         else if (points.length === 1) apply(dragView(current.current, prior, at)); }}
-      onPointerUp={(event) => { const t = tap.current;
-        if (t && t.id === event.pointerId && !t.moved && event.timeStamp - t.t <= DOUBLE_TAP_MS) {
-          if (isDoubleTap(lastTap.current, event.timeStamp, t.at)) { lastTap.current = undefined; apply(doubleTap(current.current, t.at)); }
+      onPointerUp={(event) => { const t = tap.current?.id === event.pointerId ? tap.current : undefined; let second = false;
+        if (t && !t.moved && event.timeStamp - t.t <= DOUBLE_TAP_MS) {
+          if (isDoubleTap(lastTap.current, event.timeStamp, t.at)) { second = true; lastTap.current = undefined; apply(doubleTap(current.current, t.at)); }
           else lastTap.current = {t: event.timeStamp, at: t.at};
         }
-        tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}
+        // CO-19: a still tap or click on the backdrop closes the viewer, as Close does.
+        const box = viewport.current?.querySelector("img")?.getBoundingClientRect();
+        const closing = isBackdropTap(t, {x: event.clientX, y: event.clientY}, box, second);
+        tap.current = undefined; pointers.current.delete(event.pointerId); rebase();
+        if (closing) close(); }}
       onPointerCancel={(event) => { tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}
       onLostPointerCapture={(event) => { if (pointers.current.delete(event.pointerId)) { if (tap.current?.id === event.pointerId) tap.current = undefined; rebase(); } }}>
       {unavailable ? <p role="alert">File unavailable.</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}
