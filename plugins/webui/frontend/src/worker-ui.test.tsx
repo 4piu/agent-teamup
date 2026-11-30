@@ -15,6 +15,7 @@ it("W3b auto-compact accepts default and inclusive bounds, rejecting non-integer
     for (const value of [range.min, range.max]) expect(autocompactChoice("limit", String(value), range)).toEqual({value});
     for (const text of ["99999", "1000001", "", "1e5", "100000.5", "-1", "abc"]) expect(autocompactChoice("limit", text, range)).toHaveProperty("problem");
     expect(autocompactChoice("", "", range)).toHaveProperty("problem");
+    expect(autocompactChoice("limit", "5", {min: 1000, max: 400000})).toEqual({problem: "Enter 1,000 to 400,000 tokens."});
 });
 afterEach(() => cleanup());
 const command: WorkerCommand = { command_id: "wcmd_r", member_id: "mem_a", kind: "remove", args: { conversation: "keep" }, sender: { kind: "operator", member_id: null }, state: "failed", result_text: "Could not stop the process.", created_at: "2026-10-29T14:00:00Z", finished_at: "2026-10-29T14:00:01Z" };

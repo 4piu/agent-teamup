@@ -11,12 +11,12 @@ export function autocompactChoice(selection: string, text: string, range: Autoco
     if (selection === "auto") return {value: "auto"};
     const value = Number(text);
     return selection === "limit" && /^[0-9]+$/.test(text) && value >= range.min && value <= range.max
-        ? {value} : {problem: `must be between ${range.min} and ${range.max} tokens.`};
+        ? {value} : {problem: `Enter ${range.min.toLocaleString("en-US")} to ${range.max.toLocaleString("en-US")} tokens.`};
 }
 export function AutocompactFields({app, range, value, onChange, placeholder}: {app: string; range?: AutocompactRange; value: AutocompactValue; onChange: (value: AutocompactValue) => void; placeholder?: string}) {
     const limited = Boolean(range && !placeholder && value.selection === "limit");
     const choice = range ? autocompactChoice(value.selection, value.text, range) : undefined;
-    const problem = limited && choice && "problem" in choice ? `The auto-compact limit for ${app} ${choice.problem}` : undefined;
+    const problem = limited && choice && "problem" in choice ? choice.problem : undefined;
     return <><label>Auto-compact<Select disabled={!range || Boolean(placeholder)} value={range && !placeholder ? value.selection : ""} onChange={event => onChange({...value, selection: event.target.value as AutocompactValue["selection"]})}>
         {placeholder || !range ? <option value="">{placeholder ?? `Not offered by ${app}`}</option> : <>
         {value.selection === "" && <option value="" disabled>Choose</option>}
