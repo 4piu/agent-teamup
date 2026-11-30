@@ -259,7 +259,7 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   await expect(row.getByText(fileName, {exact: true})).toBeVisible();
   const messageID = await row.getAttribute("data-message-id");
   expect(messageID).toBeTruthy();
-  const quoted = `"${marker.repeat(4)}"`;
+  const quoted = `"${marker}" and "${marker.repeat(4)}"`;
   const count = reports.length;
   await throwError(page, "AT400 private error " + quoted);
   await page.evaluate(value => {
@@ -270,6 +270,9 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   await expect.poll(() => payloads().flatMap(e => e.exception?.values ?? [])
     .filter(v => /^AT400 private (error|console|rejection)/.test(v.value ?? "")).length).toBe(3);
   await expect.poll(() => reports.length).toBeGreaterThanOrEqual(count + 4);
+  const errorValue = payloads().flatMap(event => event.exception?.values ?? [])
+    .find(value => value.value?.startsWith("AT400 private error "))?.value;
+  expect(errorValue?.match(/…/g), "both quoted parts are replaced in the forwarded error").toHaveLength(2);
   for (const report of reports) for (const secret of [marker, channelName, personName, text, fileName, person, channelID!, messageID!]) {
     expect(report.body).not.toContain(secret);
   }

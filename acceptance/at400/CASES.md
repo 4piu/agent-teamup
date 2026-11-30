@@ -10,7 +10,9 @@ control is aa8d75c2d837b4135b1f0b58b2f179c2d321e9f8.
   unchanged envelope.
 - A-3 puts a synthetic name on a person and channel, sends a message with a
   synthetic file, and delivers error, console, rejection and slow-frame data.
-  Every original forwarded body must omit the canary and actual fixture IDs.
+  The thrown error puts the canary in a short and a long quoted part. Both
+  are replaced with an ellipsis, and every forwarded body must omit the
+  canary and actual fixture IDs (spec amendment 0a26c20).
 - A-5 switches off during a burst, verifies that new work stops, then checks
   silent drop without retry on an upstream refusal. Clearing the address in
   Room settings stops the still-open page from sending.
