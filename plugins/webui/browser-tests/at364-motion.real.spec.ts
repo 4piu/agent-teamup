@@ -91,13 +91,13 @@ for(const width of [1440,390]) {
   await clearDefaultRecipients(page);
   const box=page.getByRole("textbox",{name:"Message",exact:true});
   const lists=[
-   {name:"recipient picker",selector:".recipient-picker",open:()=>page.getByRole("button",{name:"Add recipient",exact:true}).click(),close:()=>page.keyboard.press("Escape")},
-   {name:"member suggestions",selector:".mention-picker",open:async()=>{await box.fill("");await box.pressSequentially("@AT364");},close:()=>box.press("Escape")},
-   {name:"channel suggestions",selector:".mention-picker",open:async()=>{await box.fill("");await box.pressSequentially("#glo");},close:()=>box.press("Escape")}
+   {name:"recipient picker",selector:".recipient-picker",geometry:"fixed" as const,open:()=>page.getByRole("button",{name:"Add recipient",exact:true}).click(),close:()=>page.keyboard.press("Escape")},
+   {name:"member suggestions",selector:".mention-popover",geometry:"bottom-anchored" as const,open:async()=>{await box.fill("");await box.pressSequentially("@AT364");},close:()=>box.press("Escape")},
+   {name:"channel suggestions",selector:".mention-popover",geometry:"bottom-anchored" as const,open:async()=>{await box.fill("");await box.pressSequentially("#glo");},close:()=>box.press("Escape")}
   ];
   for(const list of lists){
    await armMotion(page,list.selector);await list.open();
-   const opened=await takeMotion(page,info,`${list.name}-open`);checkMotion(opened,120,false);
+   const opened=await takeMotion(page,info,`${list.name}-open`);checkMotion(opened,120,false,list.geometry);
    if(list.name==="recipient picker"){
     const placed=await page.locator(list.selector).evaluate(el=>{
      const r=el.getBoundingClientRect(),v=window.visualViewport;
@@ -107,7 +107,7 @@ for(const width of [1440,390]) {
     expect(placed.right).toBeLessThanOrEqual(placed.x+placed.width);expect(placed.bottom).toBeLessThanOrEqual(placed.y+placed.height);
    }
    await armMotion(page,list.selector);await list.close();
-   const closed=await takeMotion(page,info,`${list.name}-close`);checkMotion(closed,120,true);checkMirrored(opened,closed);
+   const closed=await takeMotion(page,info,`${list.name}-close`);checkMotion(closed,120,true,list.geometry);checkMirrored(opened,closed);
    await box.fill("");
   }
   // A real room message supplies the existing Reactions popup; the worker is fake and both gates are released.

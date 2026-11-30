@@ -23,6 +23,7 @@ export async function armMotion(page:Page, selector:string) {
         }
         return {original:originals.has(el),copy:!!el.closest("[data-ui-exit],[data-ui-exit-copy]"),opacity:Number(css.opacity),pointer:css.pointerEvents,inert:!!el.closest("[inert]"),
           x:r.x-m.e-(o[0]||0)*(1-m.a),y:r.y-m.f-(o[1]||0)*(1-m.d),width:el.offsetWidth,height:el.offsetHeight,
+          rows:el.querySelectorAll('[role="option"]').length,
           side:el.getAttribute("data-side")??el.parentElement?.getAttribute("data-side"),
           align:el.getAttribute("data-align")??el.parentElement?.getAttribute("data-align"),transform:css.transform,
           scrolls:[...el.querySelectorAll<HTMLElement>(".worker-conversation-scroller")].map(e=>e.scrollTop),
@@ -45,7 +46,7 @@ export async function takeMotion(page:Page, info:TestInfo, label:string) {
   await info.attach(label,{body:Buffer.from(JSON.stringify(result,null,2)),contentType:"application/json"});
   return result as {frames:any[];motions:{duration:number;keys:Record<string,unknown>[]}[]};
 }
-export function checkMotion(record:Awaited<ReturnType<typeof takeMotion>>, ms:number, closing:boolean) {
+export function checkMotion(record:Awaited<ReturnType<typeof takeMotion>>, ms:number, closing:boolean, geometry:"fixed"|"bottom-anchored"="fixed") {
   const times=record.frames.filter(f=>f.phase==="frame").map(f=>f.at as number);
   const intervals=times.slice(1).map((t,i)=>t-times[i]).filter(x=>x>0).sort((a,b)=>a-b);
   const frame=intervals[Math.floor(intervals.length/2)]??16.7;
@@ -58,9 +59,20 @@ export function checkMotion(record:Awaited<ReturnType<typeof takeMotion>>, ms:nu
   expect(painted.filter(f=>f.parts.some((p:any)=>p.active)).length,"motion survives more than one frame").toBeGreaterThan(1);
   const parts=painted.map(f=>f.parts[0]);
   const placed=parts.filter(p=>p.opacity>0);
-  for(const key of ["x","y","width","height"] as const) {
-    const values=placed.map(p=>p[key]);
-    expect(Math.max(...values)-Math.min(...values),`stable untransformed ${key}`).toBeLessThanOrEqual(.5);
+  if(geometry==="bottom-anchored") {
+    for(const [edge,value] of [["left",(p:any)=>p.x],["right",(p:any)=>p.x+p.width],["bottom",(p:any)=>p.y+p.height]] as const) {
+      const values=placed.map(value);
+      expect(Math.max(...values)-Math.min(...values),`stable ${edge} edge nearest/parallel to the message box`).toBeLessThanOrEqual(1);
+    }
+    for(const rows of new Set(placed.map(p=>p.rows))) {
+      const tops=placed.filter(p=>p.rows===rows).map(p=>p.y);
+      expect(Math.max(...tops)-Math.min(...tops),`top changes only when the ${rows}-row list changes height`).toBeLessThanOrEqual(1);
+    }
+  } else {
+    for(const key of ["x","y","width","height"] as const) {
+      const values=placed.map(p=>p[key]);
+      expect(Math.max(...values)-Math.min(...values),`stable untransformed ${key}`).toBeLessThanOrEqual(.5);
+    }
   }
   for(const key of ["side","align"]) expect(new Set(placed.map(p=>p[key]).filter(Boolean)).size,`placement ${key} never flips`).toBeLessThanOrEqual(1);
   for(let i=0;i<2;i++)for(const key of ["x","y","width","height"]) {
