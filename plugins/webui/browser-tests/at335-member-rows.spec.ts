@@ -358,10 +358,10 @@ test("AT-352 / AT-369: pointer-returned focus hides the action without moving th
 test("AT-335 B-5: a touch swipe from a member row scrolls without changing order", async ({page, request, context}, testInfo) => {
   test.skip(testInfo.project.name !== "phone", "touch flow");
   await loadFixture(page, {fillers: 14});
-  const before = await shownNames(page), panel = page.locator("#roster-panel");
+  const before = await shownNames(page), panel = page.locator("#roster-panel > ul");
   expect(await panel.evaluate(element => element.scrollHeight)).toBeGreaterThan(await panel.evaluate(element => element.clientHeight));
   const point = await rows(page).evaluateAll(items => {
-    const frame = document.querySelector("#roster-panel")!.getBoundingClientRect();
+    const frame = document.querySelector("#roster-panel > ul")!.getBoundingClientRect();
     const boxes = items.map(item => item.getBoundingClientRect()).filter(box => box.top > frame.top + 100 && box.bottom < frame.bottom - 20);
     const box = boxes.at(-1)!;
     return {x: box.left + box.width / 2, y: box.top + box.height / 2};
