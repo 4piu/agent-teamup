@@ -37,9 +37,12 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .connection[data-state="lost"] .status-dot, .connection[data-state="terminal"] .status-dot { background: var(--status-disconnected); }
 .mobile-actions { display: none; gap: var(--space-2); }
 .mobile-actions button, .drawer-close { border: 1px solid currentColor; color: inherit; background: transparent; border-radius: var(--radius-md); padding: var(--space-1_5) var(--space-2_5); }
-.channels, .roster { background: var(--card); padding: var(--space-5); overflow: auto; min-height: 0; }
-.channels { border-right: 1px solid var(--border); padding: var(--space-2_5) var(--space-2); display: flex; flex-direction: column; overflow: hidden; }
-.channel-scroller { flex: 1; min-height: 0; overflow: auto; }
+.channels, .roster { background: var(--card); padding: var(--space-5); overflow: clip; min-height: 0; display: flex; flex-direction: column; }
+.channels { border-right: 1px solid var(--border); padding: var(--space-2_5) var(--space-2); }
+.channel-scroller, .channels-section { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.channels > :not(.channel-scroller), .channel-scroller > .personal-views,
+.channels-section > :not(ul), .roster > :not(ul) { flex: none; }
+.channels-section > ul, .roster > ul { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; }
 .self-profile { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2_5) var(--space-1_5) var(--space-0_5); border-top: 1px solid var(--border); margin-top: var(--space-2); }
 .self-profile > div { flex: 1; min-width: 0; }
 .self-profile strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
