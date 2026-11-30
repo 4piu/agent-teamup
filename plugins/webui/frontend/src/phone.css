@@ -75,7 +75,7 @@
   /* The addressing row's tap areas reach 6 px below it and the text box's own reaches 2 px above it: 10 px between leaves clear space. The text box keeps 2 px clear of Send as well. */
   .composer-box { margin-top: var(--space-1); display: grid; grid-template-columns: 4px 32px minmax(0, 1fr) 32px 4px; align-items: end; row-gap: 0; position: relative; }
   .composer-box::before { content: ""; align-self: stretch; grid-area: 2 / 1 / 3 / -1; border: 1px solid var(--input); border-radius: var(--radius-xl); pointer-events: none; }
-  .composer-box::after { content: ""; align-self: stretch; grid-area: 1 / 1 / 2 / -1; }
+  .composer-box::after { content: ""; align-self: stretch; grid-area: 1 / 1 / 2 / -1; pointer-events: none; }
   .composer-box:has(textarea:focus-visible)::before { border-color: var(--ring); outline: var(--ring-width) solid var(--ring); outline-offset: -1px; }
   .composer-box > :not(textarea, .composer-actions, .draft-attachments) { grid-column: 1 / -1; margin-top: var(--space-1_5); }
   .composer-box > .draft-attachments { grid-column: 1 / -1; grid-row: 1; margin-bottom: var(--space-1_5); }
