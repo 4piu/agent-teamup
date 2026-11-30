@@ -50,6 +50,10 @@
 
   color-scheme: light;
   /* shadcn/ui "new-york", neutral base (MIT): the colour roles. The accent is --primary (accent-presets.css). */
+  --surface-base: var(--background);
+  --surface-panel: oklch(0.975 0 0);
+  --surface-raised: var(--popover);
+  --border-strong: oklch(0.87 0 0);
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -87,10 +91,12 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --background: oklch(0.145 0 0);
+    --surface-panel: oklch(0.185 0 0);
+    --popover: oklch(0.225 0 0);
+    --border-strong: oklch(1 0 0 / 18%);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
     --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
     --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
@@ -119,10 +125,12 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --background: oklch(0.145 0 0);
+  --surface-panel: oklch(0.185 0 0);
+  --popover: oklch(0.225 0 0);
+  --border-strong: oklch(1 0 0 / 18%);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
