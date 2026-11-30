@@ -8,8 +8,9 @@
 .person-badge { flex: none; white-space: nowrap; }
 /* The presence dot (AT-369) is the avatar's own dot, drawn 10 px at its bottom-right corner with an even 2 px halo. Online: filled --success; offline: a 2 px --muted-foreground ring, hollow centre.
    The span after the name carries the presence for assistive technology only. */
-.person .presence-dot { right: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; background: var(--success); box-shadow: var(--shadow-halo); }
-.person .presence-dot[data-online="false"] { border: 2px solid var(--muted-foreground); background: var(--card); }
+.person .presence-dot { right: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; box-shadow: var(--shadow-halo); }
+.person .presence-dot[data-online="true"] { background: var(--success); }
+.person .presence-dot[data-online="false"] { border: 2px solid var(--muted-foreground); }
 .person-dot { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .person-part { display: contents; }
 /* Busy and Idle share one width (the wider, Busy) with the word centred: an invisible "Busy" sizes the pill. */
