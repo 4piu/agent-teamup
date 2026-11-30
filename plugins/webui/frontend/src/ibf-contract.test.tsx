@@ -51,7 +51,7 @@ it.each(["create","add_existing"] as const)("IBF X-1 %s lays out Auto-compact an
  const label=[...node.querySelectorAll("label")].find(label=>label.textContent?.startsWith("Auto-compact"));
  expect(label?.querySelector("select")?.disabled).toBe(true);
  expect(label?.textContent).toContain("Loading…");
- expect([...node.querySelectorAll("label")].find(label=>label.textContent?.startsWith("Limit (tokens)"))?.querySelector("input")?.disabled).toBe(true);
+ expect([...node.querySelectorAll("label")].find(label=>label.textContent?.startsWith("Compact at (tokens)"))?.querySelector("input")?.disabled).toBe(true);
  controller.stop();
 });
 

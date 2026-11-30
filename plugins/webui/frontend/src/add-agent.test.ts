@@ -221,7 +221,7 @@ it.each(["create","add_existing"] as const)("seam %s Description counts code poi
 });
 it.each(["create","add_existing"] as const)("seam %s has its fixed fields without a switch",async mode=>{
  const {element}=await mount([host],{},mode);
- expect(Array.from(element.querySelectorAll("label")).map(item=>item.firstChild?.textContent)).toEqual(mode==="create"?["Template","Model","Effort","Auto-compact","Limit (tokens)","Folder","Name","Description"]:["Template","Conversation","Auto-compact","Limit (tokens)","Name","Description"]);
+ expect(Array.from(element.querySelectorAll("label")).map(item=>item.firstChild?.textContent)).toEqual(mode==="create"?["Template","Model","Effort","Auto-compact","Compact at (tokens)","Folder","Name","Description"]:["Template","Conversation","Auto-compact","Compact at (tokens)","Name","Description"]);
 });
 
 it("seam add_existing pending dialog uses Creating name",async()=>{
