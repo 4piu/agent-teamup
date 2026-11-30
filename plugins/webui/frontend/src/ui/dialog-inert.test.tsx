@@ -21,3 +21,19 @@ it("keeps the page inert until the last overlapping dialog closes", async () => 
   await act(async () => show(false, false));
   expect(main.inert).toBe(false);
 });
+
+it("gives the page back as it was: a drawer's inert stays, Base UI's transient mark does not", async () => {
+  (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.body.appendChild(document.createElement("div"));
+  const main = document.body.appendChild(document.createElement("main"));
+  root = createRoot(host);
+  const show = (on: boolean) => root!.render(<>{on && <Dialog title="A" onClose={() => undefined}>a</Dialog>}</>);
+  main.inert = true;
+  await act(async () => show(true));
+  await act(async () => show(false));
+  expect(main.inert).toBe(true);
+  main.inert = true; main.setAttribute("data-base-ui-inert", "");
+  await act(async () => show(true));
+  await act(async () => show(false));
+  expect(main.inert).toBe(false);
+});

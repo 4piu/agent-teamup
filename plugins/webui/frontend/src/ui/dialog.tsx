@@ -13,6 +13,8 @@ const drawerClass = /\b(details-panel|worker-conversation-panel|conversation-pan
 
 /** How many dialogs hold the page behind them inert. */
 let modalCount = 0;
+/** What the page's main landmark held before the first dialog took it. Base UI's own transient mark (a modal still closing) is its to remove, not ours to restore. */
+let mainBefore = false;
 
 /**
  * A modal dialog on the shadcn dialog (Base UI), which keeps focus inside it, makes the page behind it inert and asks to close it on
@@ -26,7 +28,8 @@ let modalCount = 0;
  */
 export function Dialog({open: wanted = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions, headerFooter}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
   onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; confirmBusy?: boolean; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode; headerFooter?: ReactNode}) {
-  const open = wanted && !useClosing();
+  const closing = useClosing();
+  const open = wanted && !closing;
   const release = useReleaseClosed();
   const popup = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -40,7 +43,7 @@ export function Dialog({open: wanted = true, title, context, children, onClose, 
     const frame = document.querySelector<HTMLElement>(".authenticated-content");
     // The page behind a modal dialog is inert, which the main landmark also says in the DOM (as it did for the panels this replaced).
     const main = document.querySelector<HTMLElement>("main");
-    if (main) {modalCount++;main.inert = true;}
+    if (main) {if (modalCount++ === 0) mainBefore = Boolean(main.inert) && !main.hasAttribute("data-base-ui-inert");main.inert = true;}
     const repairFocus = () => {
       if (!frame?.hasAttribute("inert")) return;
       const target = frame.parentElement?.querySelector<HTMLElement>(".auth-overlay button, .auth-overlay a");
@@ -60,8 +63,8 @@ export function Dialog({open: wanted = true, title, context, children, onClose, 
       const shouldReturn = Boolean(popup.current?.contains(document.activeElement)) || focusLost();
       document.removeEventListener("focusin", guardFocus, true);
       observer?.disconnect();
-      // Only the last open dialog gives the page back; the inert state another part held meanwhile (a sheet still closing) is not this dialog's to restore.
-      if (main && --modalCount === 0) main.inert = false;
+      // Only the last open dialog gives the page back, as it was before the first took it (a drawer may have held it inert).
+      if (main && --modalCount === 0) main.inert = mainBefore;
       const target = returnTo?.current ?? returnTarget;
       // Restore before a generic keeper frame can act; unavailable targets use
       // their captured place, rather than the now-removed dialog's contents.

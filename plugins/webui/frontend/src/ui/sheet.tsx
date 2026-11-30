@@ -16,7 +16,8 @@ export function Sheet({open: wanted = true, title, header, children, onClose, re
   /** A custom header in place of the plain title (an avatar beside the name, badges, a close button); it labels the sheet through the id it is given. */
   header?: (titleID: string) => ReactNode; children: ReactNode; onClose: () => void;
   returnTo?: RefObject<HTMLElement | null>; className?: string}) {
-  const open = wanted && !useClosing();
+  const closing = useClosing();
+  const open = wanted && !closing;
   const release = useReleaseClosed();
   const popup = useRef<HTMLDivElement>(null);
   const titleID = useId();

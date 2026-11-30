@@ -3,6 +3,7 @@ import {afterEach, expect, it, vi} from "vitest";
 import {act, useEffect, type ReactElement} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {Presence, useClosing, useReleaseClosed} from "./presence";
+import {Popover} from "./ui/popover";
 
 // AT-364: a part its owner stops rendering stays on the page, the same element, until its close motion has run.
 let root: Root | undefined, host: HTMLElement | undefined;
@@ -98,4 +99,38 @@ it("is taken away as soon as the part says its close ended, not at the fallback"
   expect(document.getElementById("part")).not.toBeNull();
   await act(async () => { release(); });
   expect(document.getElementById("part")).toBeNull();
+});
+
+it("a plain element wanted again during its close, with reuse, is the same node and no longer closing", async () => {
+  const render = await mount((wanted) => <Presence reuse closing={{"data-closing": "", inert: true}}>{wanted && <div id="list">x</div>}</Presence>);
+  const list = document.getElementById("list")!;
+  await render(false);
+  expect(list.hasAttribute("data-closing")).toBe(true);
+  await render(true);
+  expect(document.getElementById("list")).toBe(list);
+  expect(list.hasAttribute("data-closing")).toBe(false);
+  expect(list.hasAttribute("inert")).toBe(false);
+});
+
+it("a release while the part is wanted again does not take it away", async () => {
+  vi.useFakeTimers();
+  let release: () => void = () => undefined;
+  function Releasing() { release = useReleaseClosed(); return <p id="part">part</p>; }
+  const render = await mount((wanted) => <Presence reuse>{wanted && <Releasing />}</Presence>);
+  await render(false);
+  await render(true);
+  await act(async () => { release(); });
+  expect(document.getElementById("part")).not.toBeNull();
+});
+
+it("a kit popover under Presence is taken away when its own close ends, before the fallback timer", async () => {
+  vi.useFakeTimers();
+  const anchor = document.body.appendChild(document.createElement("button"));
+  const render = await mount((wanted) => <Presence reuse>{wanted && <Popover anchor={anchor} open label="p"><p id="pop">content</p></Popover>}</Presence>);
+  expect(document.getElementById("pop")).not.toBeNull();
+  await render(false);
+  // Well inside the hold (the longest duration plus a margin, 260 ms at the default tokens): only the popover's own completion can have removed it.
+  await act(async () => { vi.advanceTimersByTime(60); });
+  await act(async () => { await Promise.resolve(); });
+  expect(document.getElementById("pop")).toBeNull();
 });
