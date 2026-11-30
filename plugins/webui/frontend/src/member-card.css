@@ -66,6 +66,7 @@
 .member-usage { display: grid; gap: var(--space-2); min-width: 0; font-size: var(--text-xs); }
 .member-usage-block { display: block; min-width: 0; }
 .member-usage-block .limit-text { overflow-wrap: break-word; }
+.member-usage-block .limit-reset { white-space: nowrap; }
 .member-usage-block[data-historical] .limit-fill { background: var(--muted-foreground); }
 .member-facts .fact[data-historical] .member-usage{color:var(--foreground)}
 .member-menu-separator{height:1px;background:var(--border);margin:var(--space-1) 0}

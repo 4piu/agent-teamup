@@ -197,7 +197,7 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
     const caption = `${label} · ${Math.round(window.used_percent)}%`;
     return <span className="member-usage-block" key={`${window.bucket_id}:${window.slot}`} data-historical={window.historical || undefined}>
       <Bar label={`${label} limit`} percent={window.used_percent} hue={limitHue(window.used_percent)} valueText={limitText(window.used_percent, window.resets_at)}
-        text={window.resets_at ? <>{caption} · resets <span title={fullTime(window.resets_at)}>{formatTime(window.resets_at)}</span></> : caption}/>
+        text={window.resets_at ? <>{caption} · <span className="limit-reset" title={fullTime(window.resets_at)}>resets {formatTime(window.resets_at)}</span></> : caption}/>
     </span>;
   })}</span>});
   if (runtime?.plan) facts.push({label: "Plan", value: runtime.plan.name, historical: runtime.plan.historical});
