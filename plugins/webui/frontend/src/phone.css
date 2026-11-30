@@ -35,7 +35,7 @@
   header.topbar .banner-search[data-phone-search="open"] .search-form input[type="search"] { box-sizing: border-box; flex: 1 1 0; min-width: 0; width: auto; height: 44px; margin-block: calc(var(--space-1) * -1); border: 4px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-input) !important; }
   header.topbar .banner-search[data-phone-search="open"] { z-index: var(--z-dropdown); }
   header.topbar .search-form input[type="search"]::-webkit-search-cancel-button { display: none; }
-  header.topbar .banner-search .search-dropdown { position: fixed; top: 48px; left: 0; right: 0; width: auto; max-width: none; height: calc(var(--room-viewport-height, 100dvh) - 48px); max-height: none; transform: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
+  header.topbar .banner-search .search-dropdown { position: fixed; top: calc(var(--room-viewport-top, 0px) + 48px); left: 0; right: 0; width: auto; max-width: none; height: calc(var(--room-viewport-height, 100dvh) - 48px); max-height: none; transform: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
 
   /* Channel banner: every phone banner is 44 px. A control in it (Edit, For you's Mark all as read, Questions' switch) is drawn 32 px, centred; its tap area is the banner's full height, inside the banner (an invisible extension, PL-5). */
   .app-shell:has(.banner-search[data-phone-search="open"]) .composer { visibility: hidden; }

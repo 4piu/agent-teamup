@@ -62,6 +62,7 @@ import {RetainedMembers} from "./retained-members";
 import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
 import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
+import {roomViewportBox} from "./room-viewport";
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -1066,27 +1067,36 @@ function useFocusTrap(active: boolean, panel: React.RefObject<HTMLElement | null
 	}, [active, panel]);
 }
 
-// Some browsers shrink just the visual viewport for the keyboard. Ignore
-// pinch zoom, which should magnify the existing layout without reflowing it.
+// Some browsers shrink just the visual viewport for the keyboard, and may move it down to keep the caret in view (room-viewport.ts).
+// Pinch zoom magnifies the existing layout without reflowing it, so it is ignored.
 function useRoomViewport(): void {
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const style = document.documentElement.style;
+    const root = document.documentElement, style = root.style;
     const resize = () => {
-      if (viewport.scale === 1 && viewport.height < window.innerHeight) {
-        style.setProperty("--room-viewport-height", `${viewport.height}px`);
+      const box = roomViewportBox(viewport, window.innerHeight);
+      if (box) {
+        style.setProperty("--room-viewport-height", `${box.height}px`);
+        style.setProperty("--room-viewport-top", `${box.top}px`);
+        root.dataset.roomViewport = "visual";
       } else {
         style.removeProperty("--room-viewport-height");
+        style.removeProperty("--room-viewport-top");
+        delete root.dataset.roomViewport;
       }
     };
     resize();
     viewport.addEventListener("resize", resize);
+    viewport.addEventListener("scroll", resize);
     window.addEventListener("resize", resize);
     return () => {
       viewport.removeEventListener("resize", resize);
+      viewport.removeEventListener("scroll", resize);
       window.removeEventListener("resize", resize);
       style.removeProperty("--room-viewport-height");
+      style.removeProperty("--room-viewport-top");
+      delete root.dataset.roomViewport;
     };
   }, []);
 }
