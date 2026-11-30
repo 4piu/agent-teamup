@@ -37,12 +37,41 @@ test("Channel details shows a non-administrator the channel and returns focus on
   await expect(dialog.getByRole("heading", {name: "# global"})).toBeVisible();
   await expect(dialog).toContainText("Room-wide coordination");
   await expect(dialog).toContainText("Coordinate clearly. Reply with reply_to.");
+  await expect(dialog.getByRole("heading", {level: 3})).toHaveText(["Details"]);
+  await expect(dialog.getByRole("heading", {name: "Files", exact: true})).toHaveCount(0);
+  await expect(dialog.getByRole("heading", {name: "Danger zone", exact: true})).toHaveCount(0);
   await expect(dialog.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
   await expect(dialog.getByRole("textbox")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Channel details"})).toBeFocused();
 });
+
+for (const width of [1440, 390]) for (const colorScheme of ["light", "dark"] as const) for (const role of ["operator", "viewer"] as const) {
+  test(`AT-390 SR-13 ${role} channel sections at ${width} ${colorScheme}`, async ({page, request}) => {
+    await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+    await page.emulateMedia({colorScheme});
+    if (role === "viewer") {
+      const room = await (await request.get(`${mock}/test/snapshot`)).json();
+      await request.post(`${mock}/test/snapshot`, {data: {...room, caller: {role: "agent", member_id: "mem_codex"}}});
+    }
+    await loadDemo(page);
+    await openChannel(page, "webui");
+    const dialog = await openDetails(page);
+    const headings = dialog.getByRole("heading", {level: 3});
+    await expect(headings).toHaveText(role === "operator" ? ["Details", "Files", "Danger zone"] : ["Details"]);
+    await expect(dialog.getByRole("heading", {name: "Details", exact: true})).toBeVisible();
+    if (role === "operator") {
+      await expect(dialog.getByRole("heading", {name: "Files", exact: true})).toBeVisible();
+      await expect(dialog.getByRole("heading", {name: "Danger zone", exact: true})).toBeVisible();
+      await expect(dialog.getByRole("button", {name: "Archive channel", exact: true})).toBeVisible();
+      await expect(dialog.getByRole("button", {name: "Delete channel", exact: true})).toBeVisible();
+    } else {
+      await expect(dialog.getByRole("button", {name: /^(Archive|Delete) channel$/})).toHaveCount(0);
+      await expect(dialog.getByRole("heading", {name: /^(Files|Danger zone)$/})).toHaveCount(0);
+    }
+  });
+}
 
 test("Cancel in Channel details restores every saved value without a write", async ({page, request}) => {
   await loadDemo(page);
