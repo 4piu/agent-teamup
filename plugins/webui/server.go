@@ -166,6 +166,8 @@ type launcher struct {
 	stopped    context.Context
 	stopCancel context.CancelFunc
 	tabLeases  map[string]*tabLease
+	// errorReportsDSN is read once, when the launcher starts (AT-402).
+	errorReportsDSN string
 
 	// authMu guards browser trust: the cached trust document, this run's
 	// activations and their CSRF tokens, use times, the request registry and
@@ -207,7 +209,7 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1), stopped: stopped, stopCancel: stopCancel,
 		tabLeases: map[string]*tabLease{},
 		activated: map[string]string{}, lastUsed: map[string]time.Time{}, registry: map[string]map[*registration]bool{},
-		realClock: realClock, output: output,
+		realClock: realClock, output: output, errorReportsDSN: errorReportsDSNFromEnvironment(),
 	}, nil
 }
 

@@ -65,8 +65,6 @@ type coreFixture struct {
 	intents                 []string     // "METHOD path intent", in arrival order
 	searches                []string     // q values of GET /v1/messages, guarded by intentMu
 	reactions               []string     // "METHOD path?query key body" of reaction routes, guarded by intentMu
-	errorReportsAddress     atomic.Value // string: the room's error_reports_address for GET /v1/config
-	configStatus            atomic.Int32 // when set, GET /v1/config answers this status
 }
 
 func (fixture *coreFixture) recordedIntents() []string {
@@ -162,21 +160,6 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		fixture.intentMu.Unlock()
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(writer, `{"reacted":true}`)
-	case request.Method == http.MethodGet && request.URL.Path == "/v1/config":
-		if !fixture.authorized(request) {
-			http.Error(writer, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if status := int(fixture.configStatus.Load()); status != 0 {
-			http.Error(writer, "config unavailable", status)
-			return
-		}
-		address, _ := fixture.errorReportsAddress.Load().(string)
-		writer.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(writer).Encode(map[string]any{"entries": []map[string]any{
-			{"key": "display_name", "saved": nil, "running": nil},
-			{"key": "error_reports_address", "saved": address, "running": address},
-		}})
 	case request.Method == http.MethodGet && request.URL.Path == "/v1/snapshot":
 		if !fixture.authorized(request) {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)

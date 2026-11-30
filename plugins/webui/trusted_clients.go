@@ -418,7 +418,7 @@ func (launcher *launcher) browserSession(writer http.ResponseWriter, request *ht
 		return
 	}
 	defer grant.done()
-	writeBrowserJSON(writer, map[string]any{"project_id": launcher.bootstrap.ProjectID, "client_id": grant.clientID, "activation_required": true})
+	writeBrowserJSON(writer, map[string]any{"project_id": launcher.bootstrap.ProjectID, "client_id": grant.clientID, "activation_required": true, "error_reports_dsn": launcher.errorReportsDSN})
 }
 
 // activateBrowser is the page's start or return to visible. It checks

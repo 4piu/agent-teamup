@@ -10,68 +10,38 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
 
-// AT-400: the page's opt-in error reports. POST /error-reports takes one
-// Sentry envelope from a trusted browser and forwards it, unchanged, to the
-// project whose address the room holds in error_reports_address. The launcher
+// AT-400, AT-402: the page's opt-in error reports. POST /error-reports takes
+// one Sentry envelope from a trusted browser and forwards it, unchanged, to the
+// launcher's DSN: the Teamup developers' teamup-webui project. The launcher
 // keeps nothing and never retries; the page drops anything but a 202.
 const (
 	maximumErrorReportBytes = 1 << 20
-	errorReportsSetting     = "error_reports_address"
 	errorReportsClientName  = "teamup-webui"
+	// builtinErrorReportsDSN is a public client key by Sentry's design.
+	builtinErrorReportsDSN = "https://775199e165fb30931102962d19882b73@o331217.ingest.us.sentry.io/4512522669129728"
+	// errorReportsDSNVariable replaces the built-in DSN when the launcher
+	// starts. It is a test seam, never shown on a screen.
+	errorReportsDSNVariable = "TEAMUP_ERROR_REPORTS_DSN"
 )
+
+// errorReportsDSNFromEnvironment is the DSN a launcher started now reports to.
+func errorReportsDSNFromEnvironment() string {
+	if value := os.Getenv(errorReportsDSNVariable); value != "" {
+		return value
+	}
+	return builtinErrorReportsDSN
+}
 
 // errorReportsTimeout bounds one forward to the project's ingest; a variable
 // only so a test can shorten it.
 var errorReportsTimeout = 10 * time.Second
 
-// errorReportsAddress reads the room's current address for this browser's
-// client through one of its live tabs' room connection, as a passive read.
-func (launcher *launcher) errorReportsAddress(ctx context.Context, clientID string) (string, error) {
-	launcher.mu.Lock()
-	var lease *tabLease
-	for _, candidate := range launcher.tabLeases {
-		if candidate.clientID == clientID {
-			lease = candidate
-			break
-		}
-	}
-	launcher.mu.Unlock()
-	if lease == nil {
-		return "", errors.New("this browser has no open page")
-	}
-	ctx = withBrowserConnection(ctx, clientID, lease.identity.Tab, lease.identity.Load)
-	response, err := launcher.core.authorizedRequest(ctx, http.MethodGet, "/v1/config", nil, nil, intentPassive)
-	if err != nil {
-		return "", fmt.Errorf("the room did not answer: %w", err)
-	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, maximumCoreResponseBytes+1))
-	if err != nil || response.StatusCode != http.StatusOK || len(data) > maximumCoreResponseBytes {
-		return "", fmt.Errorf("the room answered %s", response.Status)
-	}
-	var document struct {
-		Entries []struct {
-			Key     string `json:"key"`
-			Running any    `json:"running"`
-		} `json:"entries"`
-	}
-	if json.Unmarshal(data, &document) != nil {
-		return "", errors.New("the room's configuration was unreadable")
-	}
-	for _, entry := range document.Entries {
-		if entry.Key == errorReportsSetting {
-			address, _ := entry.Running.(string)
-			return address, nil
-		}
-	}
-	return "", nil
-}
-
-// sentryTarget turns the room's validated DSN into the envelope URL and the
+// sentryTarget turns the launcher's DSN into the envelope URL and the
 // key for Sentry's auth header.
 func sentryTarget(dsn string) (endpoint, key string, ok bool) {
 	parsed, err := url.Parse(dsn)
@@ -125,15 +95,6 @@ func (launcher *launcher) serveErrorReports(writer http.ResponseWriter, request 
 		return
 	}
 	defer grant.done()
-	address, err := launcher.errorReportsAddress(grant.ctx, grant.clientID)
-	if err != nil {
-		refuseErrorReport(writer, http.StatusBadGateway, "the room's address for reports could not be read: "+err.Error())
-		return
-	}
-	if address == "" {
-		refuseErrorReport(writer, http.StatusNotFound, "the room has no address for error reports")
-		return
-	}
 	if !errorReportsMediaTypeAllowed(request.Header.Get("Content-Type")) {
 		refuseErrorReport(writer, http.StatusBadRequest, "the content type is not an envelope's")
 		return
@@ -153,13 +114,13 @@ func (launcher *launcher) serveErrorReports(writer http.ResponseWriter, request 
 		refuseErrorReport(writer, http.StatusBadRequest, "the body is not an envelope")
 		return
 	}
-	if dsn != address {
-		refuseErrorReport(writer, http.StatusForbidden, "the report names another address than the room's")
+	if dsn != launcher.errorReportsDSN {
+		refuseErrorReport(writer, http.StatusForbidden, "the report names another address than the launcher's")
 		return
 	}
-	endpoint, key, valid := sentryTarget(address)
+	endpoint, key, valid := sentryTarget(launcher.errorReportsDSN)
 	if !valid {
-		refuseErrorReport(writer, http.StatusBadGateway, "the room's address for reports is not usable")
+		refuseErrorReport(writer, http.StatusBadGateway, "the launcher's address for reports is not usable")
 		return
 	}
 	ctx, cancel := context.WithTimeout(grant.ctx, errorReportsTimeout)

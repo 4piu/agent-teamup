@@ -2,7 +2,7 @@ package webui
 
 import (
 	"bytes"
-	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -116,17 +116,13 @@ type reportRunner struct {
 	cookie  *http.Cookie
 }
 
-func newReportRunner(t *testing.T, transport http.RoundTripper, address string) *reportRunner {
+func newReportRunner(t *testing.T, transport http.RoundTripper, dsn string) *reportRunner {
 	t.Helper()
+	t.Setenv(errorReportsDSNVariable, dsn)
 	fixture := newCoreFixture(t)
-	fixture.errorReportsAddress.Store(address)
 	running := startTestLauncher(t, fixture, Options{ErrorReportsTransport: transport})
 	cookie := pairTestBrowser(t, running, "Report browser")
 	activateTestBrowser(t, running, cookie)
-	clientID, _, _ := strings.Cut(cookie.Value, ".")
-	running.instance.mu.Lock()
-	running.instance.leaseLocked(clientID, testTabID, testLoadID)
-	running.instance.mu.Unlock()
 	return &reportRunner{t: t, fixture: fixture, running: running, cookie: cookie}
 }
 
@@ -186,7 +182,6 @@ func TestErrorReportsGuardsAnswerEveryStatusAndLogOneLineWithoutTheBody(t *testi
 	}{
 		{"wrong dsn", testSentryDSN, strings.Replace(testSentryEnvelope, "/42", "/43", 1), "text/plain;charset=UTF-8", http.StatusForbidden},
 		{"no dsn in the header", testSentryDSN, "{\"event_id\":\"1\"}\nCANARY-BODY-TEXT\n", "text/plain;charset=UTF-8", http.StatusForbidden},
-		{"no address", "", testSentryEnvelope, "text/plain;charset=UTF-8", http.StatusNotFound},
 		{"over 1 MiB", testSentryDSN, big, "text/plain;charset=UTF-8", http.StatusRequestEntityTooLarge},
 		{"not an envelope", testSentryDSN, "CANARY-BODY-TEXT not json\n{}", "text/plain;charset=UTF-8", http.StatusBadRequest},
 		{"first line is an array", testSentryDSN, "[\"CANARY-BODY-TEXT\"]\n", "text/plain;charset=UTF-8", http.StatusBadRequest},
@@ -279,38 +274,57 @@ func TestErrorReportsFailedForwardsAnswer502WithOneLogLine(t *testing.T) {
 			t.Fatalf("log = %q", lines)
 		}
 	})
-	t.Run("the room does not answer", func(t *testing.T) {
-		logs := captureLauncherLog(t)
+}
+
+func TestErrorReportsGoToTheBuiltInProjectUnlessTheVariableReplacesIt(t *testing.T) {
+	builtin := `{"event_id":"1","dsn":"` + builtinErrorReportsDSN + `"}` + "\n{}\n"
+	t.Run("built in", func(t *testing.T) {
+		ingest := newFakeIngest(t)
+		runner := newReportRunner(t, ingest, "")
+		if status, _ := runner.post(builtin, "text/plain;charset=UTF-8"); status != http.StatusAccepted {
+			t.Fatalf("built-in DSN: %d", status)
+		}
+		seen := ingest.seen()
+		if len(seen) != 1 || seen[0].path != "/api/4512522669129728/envelope/" || !strings.Contains(seen[0].auth, "sentry_key=775199e165fb30931102962d19882b73") || string(seen[0].body) != builtin {
+			t.Fatalf("forwarded %+v", seen)
+		}
+		if status, _ := runner.post(testSentryEnvelope, "text/plain;charset=UTF-8"); status != http.StatusForbidden {
+			t.Fatalf("another DSN: %d", status)
+		}
+		if got := len(ingest.seen()); got != 1 {
+			t.Fatalf("%d forwards", got)
+		}
+	})
+	t.Run("variable", func(t *testing.T) {
 		ingest := newFakeIngest(t)
 		runner := newReportRunner(t, ingest, testSentryDSN)
-		runner.fixture.configStatus.Store(http.StatusInternalServerError)
-		status, body := runner.post(testSentryEnvelope, "text/plain;charset=UTF-8")
-		if status != http.StatusBadGateway || body != "" || len(ingest.seen()) != 0 {
-			t.Fatalf("status %d body %q forwarded %d", status, body, len(ingest.seen()))
+		if status, _ := runner.post(builtin, "text/plain;charset=UTF-8"); status != http.StatusForbidden {
+			t.Fatalf("built-in DSN while replaced: %d", status)
 		}
-		if lines := logs.lines(); len(lines) != 1 || !strings.Contains(lines[0], "502") {
-			t.Fatalf("log = %q", lines)
+		if status, _ := runner.post(testSentryEnvelope, "text/plain;charset=UTF-8"); status != http.StatusAccepted {
+			t.Fatalf("replacing DSN: %d", status)
+		}
+		if seen := ingest.seen(); len(seen) != 1 || seen[0].path != "/api/42/envelope/" {
+			t.Fatalf("forwarded %+v", seen)
 		}
 	})
 }
 
-func TestErrorReportsFollowTheRoomsAddressLive(t *testing.T) {
-	ingest := newFakeIngest(t)
-	runner := newReportRunner(t, ingest, testSentryDSN)
-	if status, _ := runner.post(testSentryEnvelope, "text/plain;charset=UTF-8"); status != http.StatusAccepted {
-		t.Fatalf("status %d", status)
-	}
-	const other = "https://zzz@o2.ingest.example.test/7"
-	runner.fixture.errorReportsAddress.Store(other)
-	if status, _ := runner.post(testSentryEnvelope, "text/plain;charset=UTF-8"); status != http.StatusForbidden {
-		t.Fatalf("after the address changed: %d", status)
-	}
-	runner.fixture.errorReportsAddress.Store("")
-	if status, _ := runner.post(testSentryEnvelope, "text/plain;charset=UTF-8"); status != http.StatusNotFound {
-		t.Fatalf("after the address was cleared: %d", status)
-	}
-	if got := len(ingest.seen()); got != 1 {
-		t.Fatalf("%d forwards", got)
+func TestBrowserSessionCarriesTheLaunchersErrorReportsDSN(t *testing.T) {
+	for _, tc := range []struct{ name, variable, want string }{{"built in", "", builtinErrorReportsDSN}, {"variable", testSentryDSN, testSentryDSN}} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := newReportRunner(t, newFakeIngest(t), tc.variable)
+			request := browserRequest(t, http.MethodGet, runner.running.baseURL+"/browser-session", runner.cookie, nil)
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			var document map[string]any
+			if err := json.NewDecoder(response.Body).Decode(&document); err != nil || response.StatusCode != http.StatusOK || document["error_reports_dsn"] != tc.want {
+				t.Fatalf("status %d document %v err %v", response.StatusCode, document, err)
+			}
+		})
 	}
 }
 
@@ -347,26 +361,6 @@ func TestErrorReportsNeedATrustedSameOriginBrowser(t *testing.T) {
 		t.Fatal("an unauthenticated report reached the ingest")
 	}
 	_ = logs
-}
-
-func TestErrorReportsNeedAnOpenPage(t *testing.T) {
-	logs := captureLauncherLog(t)
-	ingest := newFakeIngest(t)
-	fixture := newCoreFixture(t)
-	fixture.errorReportsAddress.Store(testSentryDSN)
-	running := startTestLauncher(t, fixture, Options{ErrorReportsTransport: ingest})
-	cookie, _ := signInBrowser(t, running)
-	request := browserRequest(t, http.MethodPost, running.baseURL+"/error-reports", cookie, strings.NewReader(testSentryEnvelope))
-	request.Header.Set("Origin", running.origin)
-	request.Header.Set("Content-Type", "text/plain;charset=UTF-8")
-	response, err := http.DefaultClient.Do(request.WithContext(context.Background()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != http.StatusBadGateway || len(ingest.seen()) != 0 || len(logs.lines()) != 1 {
-		t.Fatalf("status %d forwarded %d log %q", response.StatusCode, len(ingest.seen()), logs.lines())
-	}
 }
 
 func TestSentryTarget(t *testing.T) {
