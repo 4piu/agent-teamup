@@ -59,7 +59,7 @@ export function MentionChip({mention,stored,members,channels,selfID,controller,o
   if(mention.kind==="channel"&&mention.state==="deleted")return <>{stored}</>;
   const label=mention.kind==="member"?`@${member?.display_name??mention.name??stored.replace(/^@/,"")}`:`#${channel?.name??mention.name??stored.replace(/^#/,"")}`;
   const state=mention.kind==="member"?(member?.membership??mention.state):(channel?.status??mention.state);const inactive=state!=="active";
-  const activate=()=>{if(mention.kind==="channel"){onChannel?.(mention.id);return;}if(member){void loader.current?.open(member);setOpen(true);return;}if(typeof card==="object"){setOpen(true);return;}if(mention.state==="dismissed"&&loader.current){setOpen(true);void loader.current.open();}};
+  const activate=()=>{if(mention.kind==="channel"){onChannel?.(mention.id);return;}const latest=members.get(mention.id);if(latest){void loader.current?.open(latest);setOpen(true);return;}if(typeof card==="object"){setOpen(true);return;}if(mention.state==="dismissed"&&loader.current){setOpen(true);void loader.current.open();}};
   const retry=()=>{setOpen(true);void loader.current?.retry();};
   const closeCard=useCallback(()=>setOpen(false),[]);
   const accessible=mention.kind==="member"?`Member ${label.slice(1)}`:`Channel ${label}`;

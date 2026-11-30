@@ -1,4 +1,4 @@
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
 import {formatResumeTime, formatTime, fullTime} from "./time-format";
 
 const utc = {timeZone: "UTC", locale: "en-GB"};
@@ -83,5 +83,21 @@ describe("formatResumeTime (AUTORESUME L-15)", () => {
   });
   it("is given a time within the next minute as that time, never as now", () => {
     expect(formatResumeTime("2026-10-20T14:30:20Z", {...utc, now})).toBe("14:30");
+  });
+});
+
+describe("AT-399 formatter reuse", () => {
+  it("builds each Intl.DateTimeFormat once however many times are shown", () => {
+    const real = Intl.DateTimeFormat;
+    let built = 0;
+    vi.stubGlobal("Intl", {...Intl, DateTimeFormat: function (this: unknown, ...args: ConstructorParameters<typeof Intl.DateTimeFormat>) { built++; return new real(...args); }});
+    try {
+      const options = {now: Date.parse("2026-11-30T12:00:00Z"), timeZone: "Asia/Tokyo", locale: "en-US"};
+      const first = [formatTime("2026-11-30T08:00:00Z", options), fullTime("2026-11-30T08:00:00Z", options)];
+      const afterFirst = built;
+      expect(afterFirst, "the first use builds them").toBeGreaterThan(0);
+      for (let index = 0; index < 50; index++) expect([formatTime("2026-11-30T08:00:00Z", options), fullTime("2026-11-30T08:00:00Z", options)]).toEqual(first);
+      expect(built, "no formatter is built for repeated times").toBe(afterFirst);
+    } finally { vi.unstubAllGlobals(); }
   });
 });

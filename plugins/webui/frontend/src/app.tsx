@@ -59,6 +59,7 @@ import {formatDay, formatTime, fullTime} from "./time-format";
 import {UsageMeter, useUsageSummary} from "./usage-ui";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
+import {stableMembers, type StableMembers} from "./stable-members";
 import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
 import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
@@ -210,13 +211,23 @@ export function App({controller, browserAccess}: AppProps) {
     for (const member of snapshot?.members ?? []) members.set(member.id, liveByMember.get(member.id) ?? member);
     return members;
   }, [snapshot, liveByMember, retained, retainedIDs, retainedRevision]);
+  // The messages and avatars read this projection, which keeps its identity through live updates that change nothing they show
+  // (AT-399 rule 3a). Its entries are refreshed in place after each commit, so a click handler reads the member as it is now.
+  const shownMembers = useRef<StableMembers | undefined>(undefined);
+  const rowMembers = stableMembers(shownMembers.current, memberByID);
+  useLayoutEffect(() => {
+    shownMembers.current = rowMembers;
+    if (rowMembers.map !== memberByID) for (const [id, member] of memberByID) (rowMembers.map as Map<string, Member>).set(id, member);
+  });
   // R-10: derive pictures from the current canonical member projection.
   const sidebar = useSidebarOrder(controller.sidebarOrder, Boolean(snapshot?.caller.member_id));
   // Today's order is the fallback; the owner's saved order puts its channels first, new ones last (AT-29).
   const channels = effectiveOrder((snapshot?.channels ?? []).filter((channel) => channel.status !== "archived" && !channel.archived_at)
     .sort((left, right) => Number(right.global) - Number(left.global) || left.name.localeCompare(right.name)), sidebar.order.channels);
-  const members = [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at);
-  const rosterMembers = effectiveOrder(members.filter((member) => member.id !== snapshot?.caller.member_id), sidebar.order.members);
+  // Stable between renders that change neither the members nor their order, so a keystroke in the composer rebuilds neither the
+  // roster list nor the usage summary built from it (AT-399 rule 1).
+  const members = useMemo(() => [...memberByID.values()].filter((member) => member.membership !== "dismissed" && !member.dismissed_at), [memberByID]);
+  const rosterMembers = useMemo(() => effectiveOrder(members.filter((member) => member.id !== snapshot?.caller.member_id), sidebar.order.members), [members, snapshot?.caller.member_id, sidebar.order.members]);
   const channelLabel = (id: string) => { const channel = channels.find((item) => item.id === id); return channel ? (channel.global ? "# global" : `# ${channel.name}`) : id; };
   const channelOrder = useReorder("channels", controller.sidebarOrder, sidebar.order.channels, channels.map((channel) => channel.id), sidebar.busy, channelLabel);
   const memberOrder = useReorder("members", controller.sidebarOrder, sidebar.order.members, rosterMembers.map((member) => member.id), sidebar.busy, (id) => memberByID.get(id)?.display_name ?? id);
@@ -682,19 +693,23 @@ export function App({controller, browserAccess}: AppProps) {
   };
 
   const messageMember = (target: Member) => { markAddressing(); setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
+  // The roster rows compare their actions by identity, so this one is stable and calls the current handler (AT-399 rule 1).
+  const messageMemberNow = useRef(messageMember);
+  messageMemberNow.current = messageMember;
+  const messageMemberStable = useCallback((target: Member) => messageMemberNow.current(target), []);
   const rowActionRef=useRef({prepareReply,showReplyOriginal,openRegarding,openSearchResult,onChannel:(id:string)=>{setView("channel");void openChannel(id);}});
   rowActionRef.current={prepareReply,showReplyOriginal,openRegarding,openSearchResult,onChannel:(id:string)=>{setView("channel");void openChannel(id);}};
   const rowActions=useMemo<RowActions>(()=>({reply:(m,all)=>rowActionRef.current.prepareReply(m,all),
     original:id=>rowActionRef.current.showReplyOriginal(id),regarding:id=>rowActionRef.current.openRegarding(id),
     open:(id,channel)=>rowActionRef.current.openSearchResult({id,channel_id:channel}),channel:id=>rowActionRef.current.onChannel(id)}),[]);
-  const rowSettings=useMemo<RowSettings>(()=>({members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,
+  const rowSettings=useMemo<RowSettings>(()=>({members:rowMembers.map as Map<string,Member>,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,
     owner:snapshot?.caller.role==="operator",showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
-    [memberByID,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked]);
+    [rowMembers.map,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked]);
   const newMessageCount=room.hasNewer?(room.newerCount??0):scroll.unseen;
   // KEEPFOCUS K-1: Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
   const [latestFocused,setLatestFocused]=useState(false);
   const latestWanted=!scroll.atBottom||Boolean(room.hasNewer);
-  return <AvatarContext.Provider value={memberByID}><div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={rowMembers.map}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
       <a href="#message-scroller">Skip to messages</a>
@@ -962,7 +977,7 @@ export function App({controller, browserAccess}: AppProps) {
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) =>
         <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
-          reorder={memberOrder} busy={sidebar.busy} onMessage={messageMember} onRemove={removal.open} />)}</ul>
+          reorder={memberOrder} busy={sidebar.busy} onMessage={messageMemberStable} onRemove={removal.open} />)}</ul>
       {members.length === 0 && <p className="empty">No active members.</p>}
       <WorkerRemovalArea controller={controller} members={members}/>
     </div>

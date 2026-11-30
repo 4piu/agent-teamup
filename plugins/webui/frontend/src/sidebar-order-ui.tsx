@@ -21,6 +21,8 @@ export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: b
 }
 
 export interface Reorder {
+  /** Changes exactly when what the functions below read changes (the order shown, a drag in progress, a move being saved): a row that compares it can skip a render. */
+  key: string;
   /** Rows in the order shown. */
   sorted: <T extends {id: string}>(items: T[]) => T[];
   rowProps: (id: string) => React.HTMLAttributes<HTMLLIElement> & {"data-order-id": string; "data-dragging"?: boolean};
@@ -113,6 +115,7 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     window.addEventListener("keydown", escape, true); return () => window.removeEventListener("keydown", escape, true);
   }, [dragging, cancel]);
   return {
+    key: [kind, dragging ?? "", (presentation ?? saved).join("\n"), shown.join("\n"), busy].join("|"),
     sorted: (items) => effectiveOrder(items, presentation ?? saved),
     rowProps: (id) => ({
       "data-order-id": id,

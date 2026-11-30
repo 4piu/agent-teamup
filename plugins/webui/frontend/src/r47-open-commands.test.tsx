@@ -57,7 +57,7 @@ it("R-47 projects newest pending status onto row and profile, and removes finish
  const newer=entry("wcmd_new"),older=entry("wcmd_old","create"),removing={...entry("wcmd_remove","remove","failed"),command:{...command("wcmd_remove","remove","failed"),member_id:"mem_gone"},member_name:"Removed name"};
  const fetchJSON=vi.fn().mockResolvedValue({items:[newer,older,removing],has_more:false});
  const controller=new RoomController({fetchJSON} as unknown as RoomTransport),element=document.createElement("div"),root=createRoot(element);
- const reorder:Reorder={sorted:items=>items,rowProps:id=>({"data-order-id":id}),handleProps:()=>({draggable:true}),menuOrder:()=>({up:()=>{},down:()=>{}})};
+ const reorder:Reorder={key:"",sorted:items=>items,rowProps:id=>({"data-order-id":id}),handleProps:()=>({draggable:true}),menuOrder:()=>({up:()=>{},down:()=>{}})};
  cleanup=()=>{act(()=>root.unmount());controller.stop();};
  await controller.workers.refreshOpen();
  await act(async()=>root.render(<><MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={()=>{}} onRemove={()=>{}}/><BoundMemberCard member={member} controller={controller}/><WorkerRemovalArea controller={controller} members={[member]}/></>));

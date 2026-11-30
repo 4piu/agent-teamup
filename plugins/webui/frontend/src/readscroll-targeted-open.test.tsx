@@ -89,7 +89,8 @@ it("an ordinary channel entry with a late capture still opens at the first unrea
   expect(controller.current().selectedChannelID).toBe(channelB);
   await release();
   expect(firstUnreadReads(room, mark).length).toBeGreaterThan(0);
-  expect(controller.current().unreadEntry).toMatchObject({channelID: channelB, id: "msg_chn_b_300", reached: true});
+  // The jump scrolls to the message on the next animation frame, so the entry is reached a frame after the reads, not within the same microtasks.
+  await vi.waitFor(() => expect(controller.current().unreadEntry).toMatchObject({channelID: channelB, id: "msg_chn_b_300", reached: true}));
 });
 
 it("a restoration after the open channel was removed keeps the bar and does not open at the first unread", async () => {

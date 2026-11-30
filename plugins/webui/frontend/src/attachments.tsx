@@ -26,6 +26,12 @@ export function attachmentGridSize(rowWidth: number, gap: number, minimum: numbe
   return {columns, width};
 }
 
+/**
+ * Sizes a chip grid to its row. A chip's natural width, the gap and the minimum depend on the chips, the fonts and the viewport, not on
+ * the grid's width, so they are measured once (and again when the fonts load or the window is resized); a change of the grid's width,
+ * as while a divider is dragged (SE-4), only recomputes the columns from the width the observer reports. It reads no layout and
+ * writes two properties, so a drag costs one layout per frame however many grids are on the page (AT-399 rule 2).
+ */
 function useAttachmentGrid(chipIdentity: string) {
   const ref = useRef<HTMLUListElement>(null);
 
@@ -35,29 +41,38 @@ function useAttachmentGrid(chipIdentity: string) {
     if (!grid || !firstChip) return;
 
     let active = true;
-    let measuredRowWidth: number;
-    const layout = () => {
-      if (!active) return;
+    let naturalWidth = 0, gap = 0, minimum = 0, placedWidth = -1;
+    const measure = () => {
       // Measure the real chips in one intrinsic-width column, including their controls.
       grid.setAttribute("data-measuring", "");
-      const naturalWidth = firstChip.getBoundingClientRect().width;
+      naturalWidth = firstChip.getBoundingClientRect().width;
       grid.removeAttribute("data-measuring");
-
-      const gap = parseFloat(getComputedStyle(grid).columnGap);
-      const minimum = 12 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-      measuredRowWidth = grid.getBoundingClientRect().width;
-      const {columns, width} = attachmentGridSize(measuredRowWidth, gap, minimum, naturalWidth, grid.childElementCount);
+      gap = parseFloat(getComputedStyle(grid).columnGap);
+      minimum = 12 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    };
+    const place = (rowWidth: number) => {
+      const {columns, width} = attachmentGridSize(rowWidth, gap, minimum, naturalWidth, grid.childElementCount);
       grid.style.setProperty("--chip-columns", String(columns));
       grid.style.setProperty("--chip-width", `${width}px`);
+      placedWidth = rowWidth;
+    };
+    const layout = () => {
+      if (!active) return;
+      measure();
+      place(grid.getBoundingClientRect().width);
     };
 
     layout();
-    const observer = new ResizeObserver(() => {
-      if (grid.getBoundingClientRect().width !== measuredRowWidth) layout();
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[entries.length - 1]?.contentRect.width;
+      if (active && width !== undefined && width !== placedWidth) place(width);
     });
     observer.observe(grid);
+    let frame = 0;
+    const remeasure = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(layout); };
+    window.addEventListener("resize", remeasure);
     void document.fonts?.ready.then(layout);
-    return () => { active = false; observer.disconnect(); };
+    return () => { active = false; observer.disconnect(); cancelAnimationFrame(frame); window.removeEventListener("resize", remeasure); };
   }, [chipIdentity]);
 
   return ref;

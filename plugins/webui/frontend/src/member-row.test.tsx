@@ -12,7 +12,7 @@ it("MR-1..MR-3 presence is the dot; line 2 holds only what the dot cannot say; a
     presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, revision: 1, created_at: at, updated_at: at,
     last_online_at: null, human_status: {state: "busy", automatic: false, updated_at: at}};
   const controller = new RoomController({} as RoomTransport);
-  const reorder: Reorder = {sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}),
+  const reorder: Reorder = {key: "", sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}),
     menuOrder: () => ({up: () => {}, down: () => {}})};
   const render = (m: Member) => { const host = document.createElement("div");
     host.innerHTML = renderToStaticMarkup(<MemberRow member={m} controller={controller} room={controller.current()}
@@ -50,7 +50,7 @@ it("seam pending row age ticks even when preload is false",async()=>{
  const member={id:"mem_a",kind:"agent",control_mode:"managed",display_name:"Ada",presence:"offline",membership:"active",worker:null,mail_paused:false,runtime:null,activity:null} as Member;
  const controller=new RoomController({} as RoomTransport),view=controller.workers.current();
  vi.spyOn(controller.workers,"current").mockReturnValue({...view,openCommands:[{member_name:"Ada",command:{command_id:"wcmd_a",member_id:"mem_a",kind:"add_existing",state:"pending",created_at:new Date().toISOString()}} as never]});
- const reorder:Reorder={sorted:items=>items,rowProps:id=>({"data-order-id":id}),handleProps:()=>({draggable:true}),menuOrder:()=>({up:()=>{},down:()=>{}})};
+ const reorder:Reorder={key:"",sorted:items=>items,rowProps:id=>({"data-order-id":id}),handleProps:()=>({draggable:true}),menuOrder:()=>({up:()=>{},down:()=>{}})};
  const element=document.createElement("div"),root=createRoot(element);document.body.append(element);
  try{await act(async()=>root.render(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={()=>{}} onRemove={()=>{}}/>));
  expect(element.textContent).toContain("Creating…");expect(element.textContent).toContain("Waiting for the host · 0s");
@@ -61,7 +61,7 @@ it("seam pending row age ticks even when preload is false",async()=>{
 it("UIFIX shows an offline paused agent as Mail paused, text only", () => {
  const member = {id:"mem_agent",kind:"agent",display_name:"Agent",presence:"offline",membership:"active",control_mode:"byoc",mail_paused:true,worker:null,activity:null,runtime:null,last_online_at:null} as Member;
  const controller = new RoomController({} as RoomTransport);
- const reorder: Reorder = {sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}), menuOrder: () => ({up: () => {}, down: () => {}})};
+ const reorder: Reorder = {key: "", sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}), menuOrder: () => ({up: () => {}, down: () => {}})};
  const host = document.createElement("div");
  try {
   host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
@@ -78,7 +78,7 @@ it("AT-335 U-1 line 2 holds no presence word: the pending command, else the fact
   const busy = {...base, worker: {...base.worker!, sub_state: "busy", activity: {text: "Reading the spec", since: at}}} as Member;
   const person = {...base, kind: "human", control_mode: null, worker: null} as Member;
   const offline = {...base, presence: "offline", worker: null, control_mode: "byoc"} as Member;
-  const reorder: Reorder = {sorted: items => items, rowProps: id => ({"data-order-id": id}), rowDragProps: (_id, enabled) => ({draggable: enabled}), handleProps: () => ({draggable: true}), menuOrder: () => ({up: () => {}, down: () => {}})};
+  const reorder: Reorder = {key: "", sorted: items => items, rowProps: id => ({"data-order-id": id}), rowDragProps: (_id, enabled) => ({draggable: enabled}), handleProps: () => ({draggable: true}), menuOrder: () => ({up: () => {}, down: () => {}})};
   const controller = new RoomController({} as RoomTransport);
   const pendingView = (command: Record<string, unknown>) => vi.spyOn(controller.workers, "current").mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [{host_id: "svc_a"} as never],
     openCommands: [{member_name: "Ada", command: {command_id: "wcmd_a", member_id: "mem_a", state: "pending", created_at: new Date().toISOString(), ...command}} as never]});
