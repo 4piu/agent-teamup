@@ -193,6 +193,41 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await expect(sidePanel(page).getByRole("button", {name: "Try again", exact: true})).toBeVisible();
   });
 
+  for (const width of [1440, 900, 390]) for (const theme of ["light", "dark"] as const) {
+    test(`AT-398 the panel alert has the header's side margins at ${width} px in ${theme}`, async ({page}, testInfo) => {
+      test.skip(testInfo.project.name === "phone", "sets the exact AT-398 viewport");
+      await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+      await load(page);
+      await page.route(url => url.pathname.endsWith(`/api/v1/workers/${member}/conversation`), route => route.fulfill({status: 502, json: {error: {code: "host_no_answer", message: "The host did not answer."}}}));
+      const card = await openMemberCard(page, row(page));
+      await card.getByRole("button", {name: "Conversation", exact: true}).click();
+      const panel = sidePanel(page), alert = panel.getByRole("alert");
+      await expect(alert).toContainText("The host did not answer.");
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      await expect(async () => {
+        expect(await panel.evaluate(element => element.getAnimations({subtree: true}).every(animation => animation.playState === "finished" || animation.playState === "idle"))).toBe(true);
+      }).toPass({timeout: 5_000});
+
+      const geometry = await panel.evaluate(element => {
+        const header = element.querySelector<HTMLElement>(".ui-dialog-header")!;
+        const alert = element.querySelector<HTMLElement>(".worker-panel-tab > .ui-alert")!;
+        const panelBox = element.getBoundingClientRect(), headerBox = header.getBoundingClientRect(), alertBox = alert.getBoundingClientRect();
+        const headerStyle = getComputedStyle(header);
+        return {
+          panelLeft: panelBox.left, panelRight: panelBox.right,
+          alertLeft: alertBox.left, alertRight: alertBox.right,
+          headerInnerLeft: headerBox.left + parseFloat(headerStyle.paddingLeft),
+          headerInnerRight: headerBox.right - parseFloat(headerStyle.paddingRight),
+        };
+      });
+      testInfo.annotations.push({type: "AT-398 geometry", description: JSON.stringify(geometry)});
+      expect.soft(geometry.alertLeft, "alert stays inside the panel's left edge").toBeGreaterThanOrEqual(geometry.panelLeft);
+      expect.soft(geometry.alertRight, "alert stays inside the panel's right edge").toBeLessThanOrEqual(geometry.panelRight);
+      expect.soft(Math.abs(geometry.alertLeft - geometry.headerInnerLeft), "alert and header left margins match").toBeLessThanOrEqual(1);
+      expect.soft(Math.abs(geometry.alertRight - geometry.headerInnerRight), "alert and header right margins match").toBeLessThanOrEqual(1);
+    });
+  }
+
   test("full screen at 390 px; desktop side sheet is 560 px wide", async ({page}) => {
     await load(page);
     await serveConversation(page, () => threeTurns());
