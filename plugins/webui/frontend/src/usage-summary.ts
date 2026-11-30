@@ -1,6 +1,7 @@
 import type {Member, RuntimeLimitWindow} from "./types";
 import {isManaged} from "./member-row-state";
 import {formatTime} from "./time-format";
+import {usageModelGroup, usageWindowName} from "./usage-window-label";
 
 /** The warning percentage used while the room's setting can't be read (USAGEWARN U-10). */
 export const defaultUsageWarnPercent = 80;
@@ -29,8 +30,6 @@ const appNames: Record<string, string> = {claude: "Claude", codex: "Codex", open
 const kindOrder: Record<RuntimeLimitWindow["kind"], number> = {five_hour: 0, weekly: 1, other: 2};
 
 const appName = (window: RuntimeLimitWindow): string => window.bucket_label || appNames[window.bucket_id] || window.bucket_id;
-const windowName = (window: RuntimeLimitWindow): string =>
-  window.kind === "five_hour" ? "5-hour" : window.kind === "weekly" ? "weekly" : window.window_minutes === 43200 ? "monthly" : `${window.window_minutes}-minute`;
 
 /** U-8: a reading is fresh when it is current, recent and its window hasn't reset. */
 export function isFreshReading(window: RuntimeLimitWindow, now: number): boolean {
@@ -60,19 +59,22 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
     }
   }
   const latest = (windows: RuntimeLimitWindow[]) => windows.reduce((best, window) => Date.parse(window.observed_at) > Date.parse(best.observed_at) ? window : best);
-  const lines: Array<{window: RuntimeLimitWindow; line: UsageLine}> = [];
+  const lines: Array<{window: RuntimeLimitWindow; line: UsageLine; modelGroup?: string}> = [];
   for (const [key, group] of groups) {
     const fresh = group.filter((window) => isFreshReading(window, now));
     const shown = latest(fresh.length > 0 ? fresh : group), isFresh = fresh.length > 0;
-    const app = appName(shown), name = windowName(shown), percent = Math.round(shown.used_percent);
+    const modelGroup = usageModelGroup(shown);
+    const app = modelGroup ? "Antigravity" : appName(shown);
+    const name = usageWindowName(shown, modelGroup), percent = Math.round(shown.used_percent);
     const head = `${app} · ${name} ${percent}%`;
     const text = isFresh ? `${head}${shown.resets_at ? `, resets ${formatTime(shown.resets_at, {now})}` : ""}` : `${head} as of ${formatTime(shown.observed_at, {now})}`;
     const warn = isFresh && percent >= warnPercent;
-    lines.push({window: shown, line: {key, text, app, window: name, observedAt: shown.observed_at, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
+    lines.push({window: shown, modelGroup, line: {key, text, app, window: name, observedAt: shown.observed_at, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
       noticeTitle: `${app}'s ${name} limit is ${percent}% used.`,
       noticeDetail: shown.resets_at ? `It resets at ${formatTime(shown.resets_at, {now})}.` : undefined}});
   }
-  lines.sort((a, b) => appName(a.window).localeCompare(appName(b.window)) || kindOrder[a.window.kind] - kindOrder[b.window.kind]
+  lines.sort((a, b) => a.line.app.localeCompare(b.line.app) || kindOrder[a.window.kind] - kindOrder[b.window.kind]
+    || (a.modelGroup ?? "").localeCompare(b.modelGroup ?? "")
     || a.window.window_minutes - b.window.window_minutes || a.line.key.localeCompare(b.line.key));
   return lines.map(({line}) => line);
 }

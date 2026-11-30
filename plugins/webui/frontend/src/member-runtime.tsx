@@ -9,6 +9,7 @@ import {connectorBuildDiffers, connectorBuildNote} from "./composition";
 import {limitHue} from "./member-card-state";
 import {adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, workerActivity} from "./member-row-state";
 import type {RoomController} from "./state";
+import {capitalizeWindowName, usageModelGroup, usageWindowName} from "./usage-window-label";
 import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText, useNarrow} from "./ui";
@@ -252,9 +253,10 @@ export function limitText(used: number, resetsAt: string | null, render: (value:
 
 /** "Weekly limit"; several windows of one kind are told apart by bucket and slot. */
 function limitLabel(window: RuntimeLimitWindow, all: RuntimeLimitWindow[]): string {
-  const kind = window.kind === "five_hour" ? "5-hour" : window.kind === "weekly" ? "Weekly" : window.window_minutes === 43200 ? "Monthly" : `${window.window_minutes}-minute`;
-  const shared = all.filter((other) => other.kind === window.kind && other.window_minutes === window.window_minutes).length > 1;
-  return shared ? `${kind} (${window.bucket_label ?? window.bucket_id} ${window.slot})` : kind;
+  const group = usageModelGroup(window);
+  const shared = !group && all.filter((other) => other.kind === window.kind && other.window_minutes === window.window_minutes).length > 1;
+  const suffix = group ?? (shared ? `${window.bucket_label ?? window.bucket_id} ${window.slot}` : undefined);
+  return capitalizeWindowName(usageWindowName(window, suffix));
 }
 
 function tokens(count: number): string {

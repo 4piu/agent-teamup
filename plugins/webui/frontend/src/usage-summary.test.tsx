@@ -52,6 +52,23 @@ describe("the usage summary", () => {
     expect(text("opencode", null)).toBe("OpenCode · 5-hour 42%");
     expect(text("weird", null)).toBe("weird · 5-hour 42%");
   });
+  it("groups Antigravity windows by app and sorts by kind and shortened group (UW-6)", () => {
+    const lines = usageLines([member("a", [
+      win({bucket_id: "antigravity.a", bucket_label: " Gemini Models ", slot: "weekly", kind: "weekly", window_minutes: 10080, used_percent: 85}),
+      win({bucket_id: "antigravity.z", bucket_label: "Claude and GPT models", slot: "weekly", kind: "weekly", window_minutes: 10080}),
+      win({bucket_id: "antigravity.z", bucket_label: "Claude and GPT models"}),
+      win({bucket_id: "antigravity.long", bucket_label: "Atlas and Nova and Orion MODELS", slot: "other", kind: "other", window_minutes: 43200}),
+      win({bucket_id: "antigravity.short", bucket_label: "Gemini Models", slot: "other", kind: "other", window_minutes: 1440}),
+    ])], NOW, 80);
+    expect(lines.map(({app, window}) => [app, window])).toEqual([
+      ["Antigravity", "5-hour (Claude/GPT)"],
+      ["Antigravity", "weekly (Claude/GPT)"],
+      ["Antigravity", "weekly (Gemini)"],
+      ["Antigravity", "monthly (Atlas/Nova/Orion)"],
+      ["Antigravity", "1440-minute (Gemini)"],
+    ]);
+    expect(lines[2]).toMatchObject({warn: true, noticeTitle: "Antigravity's weekly (Gemini) limit is 85% used."});
+  });
   it("warns at the setting and not below it", () => {
     expect(usageLines([member("a", [win({used_percent: 79})])], NOW, 80)[0].warn).toBe(false);
     const [line] = usageLines([member("a", [win({used_percent: 80})])], NOW, 80);

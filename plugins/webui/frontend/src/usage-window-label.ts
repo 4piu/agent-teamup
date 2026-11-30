@@ -1,0 +1,23 @@
+import type {RuntimeLimitWindow} from "./types";
+
+const modelGroupPrefix = "antigravity.";
+
+/** UW-6: Antigravity names its buckets after model groups. */
+export function usageModelGroup(window: RuntimeLimitWindow): string | undefined {
+  if (!window.bucket_id.startsWith(modelGroupPrefix)) return undefined;
+  const id = window.bucket_id.slice(modelGroupPrefix.length);
+  if (!id) return undefined;
+  return window.bucket_label?.trim().replace(/(?:^|\s+)models$/i, "").replaceAll(" and ", "/").trim() || id;
+}
+
+export function usageWindowName(window: RuntimeLimitWindow, suffix?: string): string {
+  const name = window.kind === "five_hour" ? "5-hour"
+    : window.kind === "weekly" ? "weekly"
+    : window.window_minutes === 43200 ? "monthly"
+    : `${window.window_minutes}-minute`;
+  return suffix ? `${name} (${suffix})` : name;
+}
+
+export function capitalizeWindowName(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}

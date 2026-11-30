@@ -7,6 +7,7 @@ import type {Member} from "./types";
 import type {Notice} from "./ui";
 import type {ConfigSettingsStore} from "./config-settings";
 import {UsageDismissals, usageLines, usageRefreshMilliseconds, usageWarnPercent, type UsageLine} from "./usage-summary";
+import {capitalizeWindowName} from "./usage-window-label";
 import {Presence} from "./presence";
 
 export interface UsageSummary {
@@ -86,7 +87,7 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
           return <section className="usage-app" key={app} aria-label={app}>
             <h4>{app}</h4>
             <ul aria-label={app}>{windows.map(line => <li className="ui-meter-row" key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
-              <span>{line.window === "weekly" ? "Weekly" : line.window}</span>
+              <span>{capitalizeWindowName(line.window)}</span>
               <span role="meter" className="limit-track" aria-label={`${line.app} ${line.window} limit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
                 <span className="limit-fill" data-gradient style={{width: `${Math.min(100, Math.max(0, line.percent))}%`, "--limit-hue": limitHue(line.percent)} as React.CSSProperties}/>
               </span>
