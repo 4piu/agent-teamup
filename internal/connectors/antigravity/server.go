@@ -100,9 +100,13 @@ func (r *router) Run(ctx context.Context, input io.Reader, output io.Writer) err
 
 // RunBYOCMCP is `teamup connector antigravity mcp`.
 func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
+	// The installed room ID is optional (install.md §9, AB-18): when present it
+	// must be valid and match the project the connector runs in.
 	roomID := os.Getenv(setupRoomEnv)
-	if err := identity.Validate(roomID, "prj"); err != nil {
-		return fmt.Errorf("Antigravity connector requires a valid installed Teamup room ID: %w", err)
+	if roomID != "" {
+		if err := identity.Validate(roomID, "prj"); err != nil {
+			return fmt.Errorf("Antigravity connector has an invalid installed Teamup room ID: %w", err)
+		}
 	}
 	workingDirectory, err := os.Getwd()
 	if err != nil {
@@ -114,6 +118,9 @@ func RunBYOCMCP(ctx context.Context, input io.Reader, output io.Writer) error {
 	selected, err := project.Discover(ctx, workingDirectory)
 	if err != nil {
 		return err
+	}
+	if roomID == "" {
+		roomID = selected.Binding.ProjectID
 	}
 	if selected.Binding.ProjectID != roomID {
 		return fmt.Errorf("Antigravity connector is installed for Teamup room %s, but this directory belongs to room %s; reinstall the connector for this room", roomID, selected.Binding.ProjectID)
