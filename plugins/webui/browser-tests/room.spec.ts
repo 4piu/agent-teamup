@@ -32,6 +32,7 @@ test("P6 R-31: BYOC dismissal retains the native conversation and offers no dele
   // Removal lives in the person's menu and is confirmed in a dialog.
   const person = page.locator("#roster-panel .person").filter({hasText: "Dismiss worker"});
   const opener = person.getByRole("button", {name: "Actions for Dismiss worker"});
+  await person.hover();
   await opener.click();
   await page.getByRole("menuitem", {name: "Remove from room"}).click();
   const confirmation = page.getByRole("dialog", {name: "Remove Dismiss worker from the room?", exact: true});
@@ -287,6 +288,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   const person=page.locator("#roster-panel .person").filter({hasText:"Worker"});
   const opener=person.getByRole("button",{name:"Actions for Worker",exact:true});
+  await person.hover();
   await opener.click();await page.getByRole("menuitem",{name:"Pause room delivery",exact:true}).click();
   const dialog=page.getByRole("dialog",{name:"Pause room delivery for Worker?",exact:true});
   await expect(dialog.getByRole("button",{name:"Cancel",exact:true})).toBeFocused();
@@ -301,6 +303,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   const after=await(await request.get(`${mock}/test/snapshot`)).json();
   expect(after.members.find((member:{id:string})=>member.id===worker.id).worker).toEqual(worker.worker);
   await expect(person.locator(".person-badge")).toHaveText("Busy · mail paused");
+  await person.hover();
   await opener.click();await page.getByRole("menuitem",{name:"Stop current task",exact:true}).click();
   const stop=page.getByRole("dialog",{name:"Stop current task for Worker?",exact:true});
   await expect(stop).toContainText("Codex stops what it's doing now. The conversation is kept.");
@@ -458,6 +461,7 @@ test("P6 R-30/R-35: BYOC Pause/Resume uses worker commands and leaves native Sto
   const members=[...original.members,agent];await request.post(`${mock}/test/snapshot`,{data:{...original,members,live:{...original.live,members}}});
   await loadRoom(page);
   const person=page.locator(".person").filter({hasText:"BYOC worker"});
+  await person.hover();
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
   await page.getByRole("menuitem",{name:"Pause room delivery"}).click();
   const confirm=page.getByRole("dialog",{name:"Pause room delivery for BYOC worker?"});
@@ -467,6 +471,7 @@ test("P6 R-30/R-35: BYOC Pause/Resume uses worker commands and leaves native Sto
   let card=await openMemberCard(page,person);
   await expect(card.locator(".fact").filter({has:page.locator("dt",{hasText:/^Delivery$/})})).toContainText("Paused");
   await closeMemberCard(page);
+  await person.hover();
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
   await page.getByRole("menuitem",{name:"Resume room delivery"}).click();
   const resume=page.getByRole("dialog",{name:"Resume room delivery for BYOC worker?"});

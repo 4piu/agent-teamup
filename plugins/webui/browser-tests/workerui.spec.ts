@@ -21,6 +21,7 @@ async function load(page: Page, patch: Record<string, unknown> = {}, worker = p6
 }
 const fact = (card: Locator, label: string) => card.locator(".fact").filter({has: card.page().locator("dt", {hasText: new RegExp(`^${label}$`)})});
 const menuTrigger = (page: Page) => row(page).getByRole("button", {name: `Actions for ${name}`, exact: true});
+const openMenu = async (page: Page) => { await row(page).hover(); await menuTrigger(page).click(); };
 const tabs = (page: Page) => page.getByRole("tablist", {name: `${name} views`, exact: true});
 const sidePanel = (page: Page) => page.getByRole("dialog", {name, exact: true});
 const itemsOf = (menu: Locator) => menu.getByRole("menuitem").allTextContents();
@@ -166,7 +167,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
     await card.getByRole("button", {name: "Conversation", exact: true}).click();
     await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
-    await menuTrigger(page).click();
+    await openMenu(page);
     await page.getByRole("menuitem", {name: "Open conversation", exact: true}).click();
     await expect(tabs(page).getByRole("tab", {name: "Conversation"})).toHaveAttribute("aria-selected", "true");
     await sidePanel(page).getByRole("button", {name: "Close", exact: true}).click();
@@ -220,7 +221,7 @@ test.describe("B-2 the panel and its tabs (WU-6 to WU-8, WU-L2)", () => {
 test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
   test("groups, order and removed items, operator", async ({page}) => {
     await load(page);
-    await menuTrigger(page).click();
+    await openMenu(page);
     const menu = page.getByRole("menu");
     const labels = (await itemsOf(menu)).map(label => label.replace(/^(Message [^#]*?)( in # .*)?$/, "$1").trim());
     // Busy worker, adapter offers no stop_task or compact: Open | Run: Stop | Room | Remove.
@@ -284,7 +285,7 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
     await page.reload();
     await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
     if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click();
-    await menuTrigger(page).click();
+    await openMenu(page);
     const labels = await itemsOf(page.getByRole("menu"));
     for (const hidden of ["Stop", "Start", "Clear conversation", "Compact", "Remove from room", "Open conversation"]) expect(labels).not.toContain(hidden);
   });
@@ -293,7 +294,7 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
 test.describe("B-4 ✎ and the role (WU-4, WU-12)", () => {
   test("role confirmation opens alone from the menu and preserves failure/cancel focus", async ({page}) => {
     await load(page, {}, p6Worker("running", "idle"));
-    await menuTrigger(page).click();
+    await openMenu(page);
     await page.getByRole("menuitem", {name: "Make a coordinator", exact: true}).click();
     const confirm = page.getByRole("dialog", {name: /coordinator/i});
     // The phone Members drawer is also role=dialog; count action modals only.

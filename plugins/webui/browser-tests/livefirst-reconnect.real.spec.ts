@@ -28,8 +28,9 @@ test("LF-A4 a reconnecting tab shows another member's status change within 1 s",
   try {
     await pairFromTerminal(page, fault.launchURL, fault.output);
     await expect(page.locator(".connection"), "setup: the tab's stream is open").toHaveAttribute("data-state", "connected");
+    if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Members", exact: true}).click();
     const row = page.locator("#roster-panel .person").filter({has: page.getByText(identity.display_name, {exact: true})});
-    await expect(row.getByRole("img", {name: "Online", exact: true}), "setup: the agent is online").toBeVisible();
+    await expect(row.getByLabel("Online", {exact: true}), "setup: the agent's dot is online").toHaveCount(1);
     fault.dropEvents();
     await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible({timeout: 5000});
     const published = await room.coreCall("PUT", "/v1/session/agent-status", {status: "busy", reason: null, observed_at: new Date().toISOString(),

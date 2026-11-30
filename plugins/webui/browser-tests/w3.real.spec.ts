@@ -13,7 +13,7 @@ const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:card.p
 const chips=(card:Locator)=>card.locator(".member-card-chips");
 const workerLabels=["Start","Stop","Clear conversation","Compact","Stop current task"]; // WU-10: Change model is the card's ✎ now
 async function menu(page:Page,name:string,expected:string[]) {
-  await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+  const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   // Menu mounting is asynchronous; assert readiness before the exact action set,
   // including the empty-worker-actions case. Preserve order and every action.
   const opened=page.getByRole("menu");await expect(opened).toBeVisible();
@@ -175,7 +175,7 @@ test("W3-16 R-22: partial undo appears in alert and History, internal detail sta
 test("W3-17 R-24: clear confirmation exact text, Cancel sends nothing, Clear sends clear",async({page})=>{
  const name="W3 Clear",created=await reported(page,name);const commands:string[]=[];
  page.on("request",r=>{if(r.method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`))commands.push(r.postDataJSON().kind);});
- async function open(){await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});}
+ async function open(){const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});}
  let dialog=await open();await expect(dialog.getByText(`${name} starts a new conversation. The old conversation is kept by Claude Code.`,{exact:true})).toBeVisible();
  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();await expect(dialog).toHaveCount(0);expect(commands).toEqual([]);
  dialog=await open();const response=page.waitForResponse(r=>r.request().method()==="POST"&&new URL(r.url()).pathname.endsWith(`/workers/${created.member_id}/commands`));
@@ -189,6 +189,7 @@ test("W3-9 R-19/D-R21: host offline shows last reported time and keeps only room
  const offline=chips(card).locator(".ui-badge").filter({hasText:"Host offline · last reported"});await expect(offline).toHaveCount(1);
  await expect(offline.locator("time")).toHaveAttribute("datetime",new Date(doc.worker.reported_at).toISOString());
  await expect(chips(card).locator("[data-historical]")).toContainText("Idle");await closeMemberCard(page);await menu(page,name,[]);
+ await row.hover();
  await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
  await expect(page.getByRole("menuitem",{name:"Pause room delivery",exact:true})).toBeVisible();await expect(page.getByRole("menuitem",{name:"Remove from room",exact:true})).toBeVisible();
 });

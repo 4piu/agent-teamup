@@ -145,6 +145,7 @@ test("an agent's actions: Message prefills the composer; Pause explains and conf
   await openPeople(page);
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
   const more = person.getByRole("button", {name: "Actions for Claude 98d7fe32"});
+  await person.hover();
   await more.click();
   await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
   const dialog = page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"});
@@ -169,6 +170,7 @@ test("a refused member action names core's reason and can be dismissed", async (
   await loadDemo(page);
   await openPeople(page);
   const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
+  await person.hover();
   await person.getByRole("button", {name: "Actions for Claude 98d7fe32"}).click();
   await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
   // A4/R-51: one shared Alert remains dismissible through Cancel.
@@ -187,6 +189,7 @@ test("P6 R-30: a managed worker's mail Pause is available for every app", async 
   await loadDemo(page);
   await openPeople(page);
   const person = page.locator("#roster-panel .person").filter({hasText:"opencode-worker a1b2c3"});
+  await person.hover();
   await person.getByRole("button",{name:"Actions for opencode-worker a1b2c3"}).click();
   const pause=page.getByRole("menuitem",{name:"Pause room delivery",exact:true});
   await expect(pause).not.toHaveAttribute("aria-disabled","true");
@@ -260,7 +263,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     const message = row(page, "msg_079");
     await (await actionControl(page, message, "Copy text")).focus();
     await openPeople(page);
-    await page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"}).getByRole("button", {name: /^Actions for/}).click();
+    const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
+    await person.hover();
+    await person.getByRole("button", {name: /^Actions for/}).click();
     const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });

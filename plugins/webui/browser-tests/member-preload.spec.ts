@@ -7,7 +7,7 @@ const worker = "claude-live 6b4ffc41", member="mem_worker2";
 const row=(page:Page)=>page.locator("#roster-panel .person").filter({hasText:worker});
 const posts=async(request:APIRequestContext)=>(await(await request.get(`${mock}/test/worker-posts`)).json()).posts;
 async function load(page:Page,show=true){await openPaired(page);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");if(show&&page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();}
-async function menu(page:Page){await row(page).getByRole("button",{name:`Actions for ${worker}`}).click();}
+async function menu(page:Page){await row(page).hover();await row(page).getByRole("button",{name:`Actions for ${worker}`}).click();}
 async function external(request:APIRequestContext,csrf:string,kind:"resume"|"remove") {
  const response=await request.post(`${mock}/test/room/api/v1/workers/${member}/commands`,{headers:{Origin:mock,"x-teamup-csrf":csrf},data:{kind,args:kind==="remove"?{conversation:"keep"}:{},idempotency_key:crypto.randomUUID()}});expect(response.status()).toBe(201);return response.json();
 }

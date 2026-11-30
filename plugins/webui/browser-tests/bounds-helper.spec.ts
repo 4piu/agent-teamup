@@ -110,7 +110,9 @@ test("A-3: on the real page no layer or dot is itself reported", async ({page}, 
   };
   // The presence dots are in the roster, a menu opens over the sidebar and the roster, a dialog over the page.
   expect(await layerFindings("A-3 dots")).toEqual([]);
-  await page.getByRole("button", {name: /^Actions for /}).first().click();
+  const firstMember = page.locator("#roster-panel .person").first();
+  await firstMember.hover();
+  await firstMember.getByRole("button", {name: /^Actions for /}).click();
   await expect(page.getByRole("menu")).toBeVisible();
   expect(await layerFindings("A-3 menu")).toEqual([]);
   await page.keyboard.press("Escape");

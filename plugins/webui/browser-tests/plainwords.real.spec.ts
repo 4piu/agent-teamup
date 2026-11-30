@@ -130,7 +130,7 @@ test("A-3 self-revoke successful receipt overrides an earlier stream denial",asy
 test("A-4 host offline real refusal and invalid_request fault are worded safely",async({page})=>{
   const w=room as W3Room,name="PLAINWORDS refusal worker",worker=await w.create(name);await w.report(worker.member_id);
   await paired(page);if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
-  const open=async()=>{await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});};
+  const open=async()=>{const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();return page.getByRole("dialog",{name:`Clear ${name}?`,exact:true});};
   const dialog=await open();await page.route(url=>url.pathname.endsWith(`/workers/${worker.member_id}/commands`),route=>route.request().method()==="POST"?route.fulfill({status:400,json:{error:{code:"invalid_request",message:"fixture internal value is invalid"}}}):route.continue());
   await dialog.getByRole("button",{name:"Clear",exact:true}).click();await expect(dialog.getByRole("alert")).toContainText("The room didn't accept this. Check what you entered and try again.");await expect(page.locator("body")).not.toContainText("is invalid");
   await page.unrouteAll({behavior:"wait"});await w.teamup("plugin","disable","fu.host","--json");

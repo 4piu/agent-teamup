@@ -139,7 +139,9 @@ test(`P6 sweep R-35: ${kind} unknown is verbatim result_text`, async ({page, req
   await people(page);
   if (kind === "change_model") await cardEdit(page, "opencode-worker a1b2c3", "Change model"); // WU-4: the ✎ on the card
   else {
-    await personRow(page, "opencode-worker a1b2c3").getByRole("button", {name:"Actions for opencode-worker a1b2c3", exact:true}).click();
+    const row = personRow(page, "opencode-worker a1b2c3");
+    await row.hover();
+    await row.getByRole("button", {name:"Actions for opencode-worker a1b2c3", exact:true}).click();
     await page.getByRole("menuitem", {name:action, exact:true}).click();
   }
   const dialog = page.locator("dialog[open]");

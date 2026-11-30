@@ -137,7 +137,9 @@ test("W2-3 R-15/R-16: two tabs, reload and offline projection", async ({page, co
   expect(peer).toBeTruthy(); for (const list of [snapshot.members, snapshot.live.members]) Object.assign(list.find((m: any) => m.id === peer.id), {presence: "offline", last_online_at: new Date().toISOString()});
   await request.post(`${origin}/test/snapshot`, {data: snapshot});
   const toggle = page.getByRole("button", {name: "Members", exact: true}); if (page.viewportSize()!.width < 600) await toggle.click();
-  const row = page.locator("#roster-panel .person").filter({hasText: peer.display_name}); await expect(row).toContainText(/Offline · last seen/);
+  const row = page.locator("#roster-panel .person").filter({hasText: peer.display_name});
+  await expect(row.locator(".person-line")).toHaveText(/^Available · Last seen /);
+  await expect(row.getByRole("img", {name: "Offline", exact: true})).toHaveCount(1);
 });
 // R-17 / dev-notes 94103d8: every refusal preserves an editable, selected code.
 async function expectRefusedCode(page: Page, value: string) {

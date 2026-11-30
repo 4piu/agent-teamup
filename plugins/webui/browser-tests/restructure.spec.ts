@@ -21,7 +21,9 @@ async function loadDemo(page: Page) {
 }
 const person = (page: Page, name: string) => page.locator("#roster-panel .person").filter({hasText: name});
 async function openMenu(page: Page, name: string) {
-  await person(page, name).getByRole("button", {name: `Actions for ${name}`}).click();
+  const row = person(page, name);
+  await row.hover();
+  await row.getByRole("button", {name: `Actions for ${name}`}).click();
   return page.getByRole("menu");
 }
 const commands = async (request: import("@playwright/test").APIRequestContext) =>

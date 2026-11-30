@@ -24,7 +24,7 @@ async function worker(page:Page,adapter=codex,patch:Record<string,unknown>={}) {
 let lastMenuFor="";
 async function openMenu(page:Page,name:string) {
  lastMenuFor=name;
- await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+ const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
  const menu=page.getByRole("menu");await expect(menu).toBeVisible();return menu;
 }
 // WU-10/WU-4: the menu holds the Run actions; Change model and Change auto-compact limit are the card's ✎ now.
@@ -37,7 +37,7 @@ async function exactActions(menu:Locator,expected:string[]) {
  const card=await openMemberCard(page,personRow(page,lastMenuFor));
  await expect.poll(async()=>(await card.getByRole("button").allTextContents()).length>=0&&(await Promise.all(edits.map(async label=>await card.getByRole("button",{name:label==="Change model"?/^Model: /:/^Auto-compact: /}).count()>0?label:""))).filter(Boolean)).toEqual(expected.filter(x=>edits.includes(x)));
  await page.keyboard.press("Escape");await expect(card).toHaveCount(0);
- await personRow(page,lastMenuFor).getByRole("button",{name:`Actions for ${lastMenuFor}`,exact:true}).click();await expect(page.getByRole("menu")).toBeVisible();
+ const row=personRow(page,lastMenuFor);await row.hover();await row.getByRole("button",{name:`Actions for ${lastMenuFor}`,exact:true}).click();await expect(page.getByRole("menu")).toBeVisible();
 }
 async function choose(page:Page,name:string,label:string) {
  if(label.startsWith("Change ")){await cardEdit(page,name,label as "Change model"|"Change auto-compact limit");return page.locator("dialog[open][data-open]");}

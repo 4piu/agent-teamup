@@ -54,7 +54,7 @@ for(const [adapter,app,archives] of [["claude-stream-json","Claude Code",false],
   await page.request.post(`${mock}/test/snapshot`,{data:s});await openPaired(page);
   if(page.viewportSize()!.width<640)await page.getByRole("button",{name:"Members",exact:true}).click();
   const name=s.members.find((m:any)=>m.id==="mem_worker1").display_name;
-  await personRow(page,name).getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
+  const row=personRow(page,name);await row.hover();await row.getByRole("button",{name:`Actions for ${name}`,exact:true}).click();
   await page.getByRole("menuitem",{name:"Clear conversation",exact:true}).click();
   await expect(page.getByRole("dialog",{name:`Clear ${name}?`,exact:true}).getByText(`${name} starts a new conversation. The old conversation is ${archives?"archived in":"kept by"} ${app}.`,{exact:true})).toBeVisible();
 });

@@ -67,6 +67,7 @@ for (const kind of ["clear", "compact"] as const)
         let card = await openMemberCard(page, row);
         await expect(fact(page, card, "Context")).toContainText("40%");
         await closeMemberCard(page);
+        await row.hover();
         await row.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
         const label = kind === "clear" ? "Clear conversation" : "Compact";
         await page.getByRole("menuitem", { name: label, exact: true }).click();
@@ -93,6 +94,7 @@ for (const option of ["keep", "archive", "delete"] as const)
         await request.post(`${mock}/test/hosts`, { data: { hosts } });
         await load(page);
         const row = personRow(page, name);
+        await row.hover();
         await row.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
         await page.getByRole("menuitem", { name: "Remove from room", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: `Remove ${name} from the room?`, exact: true });

@@ -47,6 +47,7 @@ test("P6 R-35/R-36: each agent card shows report chips without removed binding i
   await expect(working.getByRole("button", {name:"Inspect binding"})).toHaveCount(0);
   await closeMemberCard(page);
   const byoc = personRow(page, "Claude 98d7fe32");
+  await byoc.hover();
   await byoc.getByRole("button", {name:"Actions for Claude 98d7fe32"}).click();
   await expect(page.getByRole("menuitem", {name:"Pause room delivery", exact:true})).toBeVisible();
   await expect(page.getByRole("menuitem", {name:"Start", exact:true})).toHaveCount(0);

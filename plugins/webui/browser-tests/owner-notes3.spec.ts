@@ -164,7 +164,9 @@ for (const edge of ["Home", "End"] as const) test(`member rows stay 56px high wi
     expect(await strong.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
     await expect(strong).toHaveAttribute("title", name);
     const detail = row.locator(".person-line");
-    expect(await detail.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
+    expect(await detail.locator(":scope > .person-badge, :scope > .person-part").evaluateAll(parts => parts.map(part => part.classList.contains("person-badge") ? "badge" : "part")))
+      .toEqual(["badge", "part"]);
+    expect(await detail.evaluate(element => element.scrollHeight <= element.clientHeight + 1)).toBe(true);
     for (const part of [detail, row.locator(".member-avatar-button"), row.getByRole("button", {name: /^Actions for/})]) {
       const box = (await part.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width);
@@ -176,6 +178,7 @@ test("Message from the menu names the channel it goes to", async ({page}) => {
   await loadDemo(page);
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Members", exact: true}).click();
   const row = page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"});
+  await row.hover();
   await row.getByRole("button", {name: "Actions for Codex 01a0b89d"}).click();
   await expect(page.getByRole("menuitem", {name: "Message Codex 01a0b89d in # global"})).toBeVisible();
 });
