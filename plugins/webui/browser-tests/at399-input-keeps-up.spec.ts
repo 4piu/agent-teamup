@@ -185,7 +185,10 @@ async function resetRecorder(page: Page) {
 
 async function trace(page: Page): Promise<Trace> {
   await paint(page);
-  return page.evaluate(() => structuredClone((window as unknown as {__at399: Trace}).__at399));
+  return page.evaluate(() => {
+    const {samples, longTasks, writes} = (window as unknown as {__at399: Trace}).__at399;
+    return structuredClone({samples, longTasks, writes});
+  });
 }
 
 async function openReferenceRoom(page: Page, request: APIRequestContext) {
