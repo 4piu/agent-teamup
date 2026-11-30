@@ -3,6 +3,7 @@ import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
+import {attachmentRowAction} from "./attachment-row-actions";
 
 // JUMPTO B-3 / A-4c, dev-notes 110f386. One shared mock per isolated shard.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -67,7 +68,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
       overlay = page.getByRole("dialog", {name: "Settings", exact: true});
       await overlay.getByRole("tab", {name: "Attachments", exact: true}).click();
       notice = overlay.locator('[data-attachment-id="att_a4c"]');
-      control = notice.getByRole("button", {name: "Show message", exact: true});
+      control = await attachmentRowAction(notice, "a4c.log", "Go to message");
     } else if (origin === "Teamup mail") {
       await openChannels(page);
       await page.locator(".channel-button").filter({hasText: /^Teamup$/}).click();

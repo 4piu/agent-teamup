@@ -85,7 +85,7 @@ test("SH-4 S1-4: desktop panels meet at one divider and fill the viewport", asyn
     const main = required("main#main-content");
     const members = required("#roster-panel");
     const probe = document.createElement("span");
-    probe.style.borderTop = "1px solid var(--border)";
+    probe.style.borderTop = "1px solid var(--border-strong)";
     document.body.append(probe);
     const borderColor = getComputedStyle(probe).borderTopColor;
     probe.style.borderTopColor = "var(--primary)";
@@ -129,7 +129,7 @@ test("SH-4 S1-4: desktop panels meet at one divider and fill the viewport", asyn
     const lines = [seam.left, seam.right].filter(item => Math.abs(item.width - 1) <= 0.01);
     expect.soft(lines, `${name} has exactly one 1 px panel border`).toHaveLength(1);
     expect.soft(lines[0]?.style, `${name} divider is a solid line`).toBe("solid");
-    expect.soft(lines[0]?.color, `${name} divider uses --border`).toBe(actual.borderColor);
+    expect.soft(lines[0]?.color, `${name} divider uses --border-strong`).toBe(actual.borderColor);
     expect.soft([seam.left, seam.right].filter(item => item.width > 0.01), `${name} has no second panel border`).toHaveLength(1);
   }
 

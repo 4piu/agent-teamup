@@ -1,4 +1,5 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
+import {attachmentRowAction} from "./attachment-row-actions";
 import {expect, type APIRequestContext, type Locator, type Page} from '@playwright/test';
 import {openPaired} from './auth-helpers';
 import {mock, paint, rows, expectConnected} from './pagescale-helpers';
@@ -22,7 +23,7 @@ export async function attachments(page:Page){
   const list=panel.getByRole('region',{name:'Room attachments'});
   await expect(list).not.toHaveAttribute('aria-busy','true');await expect(list.locator('[data-attachment-id]').first()).toBeVisible();return list;
 }
-export const attachmentAction=(page:Page,n:number)=>page.locator(`[data-attachment-id="att_path_${n}"]`).getByRole('button',{name:'Show message',exact:true});
+export const attachmentAction=(page:Page,n:number)=>attachmentRowAction(page.locator(`[data-attachment-id="att_path_${n}"]`),`path-${n}.log`,'Go to message');
 export const shownIDs=(page:Page)=>rows(page).evaluateAll(items=>items.map(el=>el.getAttribute('data-message-id')!));
 export const anchorOffset=(page:Page,id:string)=>page.evaluate(id=>{const row=document.querySelector(`li[data-message-id="${id}"]`),box=document.querySelector('#message-scroller');return row&&box?row.getBoundingClientRect().top-box.getBoundingClientRect().top:null;},id);
 

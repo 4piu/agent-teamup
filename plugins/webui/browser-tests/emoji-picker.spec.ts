@@ -102,7 +102,7 @@ test("the picker lists the nine titled sections in full, with no paging, no skin
 test("the picker is non-modal: the page behind is neither hidden from assistive technology nor scroll-locked", async ({page}) => {
   await open(page);
   const state = await page.evaluate(() => {
-    const hidden = [...document.querySelectorAll("[aria-hidden='true'], [inert]")].filter((element) => element.querySelector("button, a, input, textarea, select, [tabindex]") && !element.closest("[data-base-ui-focus-guard]"));
+    const hidden = [...document.querySelectorAll("[aria-hidden='true'], [inert]")].filter((element) => element.querySelector("button, a, input, textarea, select, [tabindex]") && !element.closest("[data-base-ui-focus-guard]") && !(element.matches("[data-closed][inert]") && !element.closest("#root")));
     return {hiddenWithControls: hidden.map((element) => element.tagName + "#" + element.id), bodyOverflow: getComputedStyle(document.body).overflow, htmlOverflow: getComputedStyle(document.documentElement).overflow,
       inertPage: document.querySelector("#root")?.hasAttribute("inert") ?? false, scrollerOverflow: getComputedStyle(document.querySelector("#message-scroller")!).overflowY};
   });

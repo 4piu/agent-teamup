@@ -19,7 +19,7 @@ for(const [label,n]of [['oldest',1],['20 pages',4500],['2 pages',6250]]as const)
    await route.continue();
   });
   const mark=await marker(request);
-  await revealWithin(page,attachmentAction(page,n),`msg_path_0_${n}`);
+  await revealWithin(page,await attachmentAction(page,n),`msg_path_0_${n}`);
   const reads=since(await trace(request),mark).filter(r=>r.method==='GET'&&(r.path==='/api/v1/messages'||r.path.startsWith('/api/v1/messages/')));
   expect(reads).toHaveLength(3);expect(messageReads(reads).map(r=>r.path)).toEqual([`/api/v1/messages/msg_path_0_${n}`]);
   const pages=historyReads(reads);expect(pages).toHaveLength(2);expect(starts,'both bounded pages started before either was released').toBe(2);
@@ -30,7 +30,7 @@ for(const [label,n]of [['oldest',1],['20 pages',4500],['2 pages',6250]]as const)
  });
 }
 test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gaps or duplicates',async({page,request})=>{
- test.setTimeout(60000);await seed(request,true);const next=6601;await observeArrivalFrames(page,[`msg_live_path_${next}`]);await start(page);await attachments(page);await revealWithin(page,attachmentAction(page,1),'msg_path_0_1');
+ test.setTimeout(60000);await seed(request,true);const next=6601;await observeArrivalFrames(page,[`msg_live_path_${next}`]);await start(page);await attachments(page);await revealWithin(page,await attachmentAction(page,1),'msg_path_0_1');
  for(let i=0;i<3;i++){
   const old=await shownIDs(page);const button=page.getByRole('button',{name:'Load newer messages',exact:true});await button.scrollIntoViewIfNeeded();await button.click();
   const nextLast=Number(old.at(-1)!.split('_').at(-1))+100;
@@ -56,12 +56,12 @@ test('JUMPTO A-3 first unread 2000 messages back is top-aligned and focused with
 test('JUMPTO A-4 target 404 and page 500 leave the original window intact with visible refusal',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);await start(page);const before=await shownIDs(page);await attachments(page);
  await page.route('**/api/v1/messages/msg_path_0_1?**',r=>r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:{code:'not_found',message:'No such message.'}})}));
- await attachmentAction(page,1).click();await expect(page.getByRole('alert').filter({hasText:"This message isn't available."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
+ await (await attachmentAction(page,1)).click();await expect(page.getByRole('alert').filter({hasText:"This message isn't available."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
  await page.unroute('**/api/v1/messages/msg_path_0_1?**');
  await page.route('**/api/v1/messages?**',r=>new URL(r.request().url()).searchParams.has('at_or_before_sequence')?r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:{code:'internal',message:'Injected history failure.'}})}):r.continue());
- await attachmentAction(page,1).click();const failedRow=page.locator('[data-attachment-id="att_path_1"]');await expect(failedRow.getByRole('alert')).toHaveText("Couldn't open the message.");await expect(failedRow.getByRole('button',{name:'Retry',exact:true})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
+ await (await attachmentAction(page,1)).click();const failedRow=page.locator('[data-attachment-id="att_path_1"]');await expect(failedRow.getByRole('alert')).toHaveText("Couldn't open the message.");await expect(failedRow.getByRole('button',{name:'Retry',exact:true})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
 });
 test('JUMPTO A-5 a target already shown reveals with zero room reads',async({page,request})=>{
- await seed(request,true);await start(page);await attachments(page);const mark=await marker(request);await revealWithin(page,attachmentAction(page,6500),'msg_path_0_6500');await paint(page);
+ await seed(request,true);await start(page);await attachments(page);const mark=await marker(request);await revealWithin(page,await attachmentAction(page,6500),'msg_path_0_6500');await paint(page);
  expect(since(await trace(request),mark).filter(r=>r.method==='GET'&&r.path.startsWith('/api/')&&r.path!=='/api/v1/events')).toEqual([]);
 });

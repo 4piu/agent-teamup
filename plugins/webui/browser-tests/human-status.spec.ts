@@ -10,7 +10,12 @@ async function settings(page: Page) {
   return panel;
 }
 async function profile(page: Page) {
-  if (test.info().project.name === "phone" && await page.getByRole("button", {name: "Channels", exact: true}).getAttribute("aria-expanded") !== "true") await page.getByRole("button", {name: "Channels", exact: true}).click();
+  if (test.info().project.name === "phone" && await page.getByRole("button", {name: "Channels", exact: true}).getAttribute("aria-expanded") !== "true") {
+    await page.getByRole("button", {name: "Channels", exact: true}).click();
+    const drawer = page.locator("#channel-panel");
+    await expect(drawer).toBeVisible();
+    await drawer.evaluate(async element => { await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined))); });
+  }
   return page.getByRole("button", {name: "Your status", exact: true});
 }
 test.beforeEach(async ({page, request}) => {

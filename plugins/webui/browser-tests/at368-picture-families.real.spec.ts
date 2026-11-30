@@ -118,6 +118,7 @@ test("AT368 A-3: fresh agents use Robots and a person's default Initials follow 
 
   const seeded = await room.coreCall("PATCH", `/v1/members/${target.id}`, {expected_revision:target.revision, avatar_family:"thumbs", avatar_seed:"kept-at368"}, operator);
   expect(seeded.status, "setup: chosen picture stored before rename").toBe(200);
+  await expect(personRow(page, target.display_name).locator("img.member-avatar"), "the page observed the seeded member revision before Edit").not.toHaveAttribute("src", agentDefaultSource);
   const chosenDialog = await editAgent(page);
   await expectFamily(chosenDialog, "Thumbs");
   await expect(chosenDialog.getByRole("radio", {name:"Current picture", exact:true})).toBeChecked();
