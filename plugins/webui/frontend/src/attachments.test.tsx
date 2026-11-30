@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {attachmentRowMenuItems, attachmentBytes, attachmentErrors, attachmentGridSize, attachmentKind, AttachmentItem, AttachmentPicker, DraftAttachments} from "./attachments";
+import {runAttachmentRowAction, attachmentRowMenuItems, attachmentBytes, attachmentErrors, attachmentGridSize, attachmentKind, AttachmentItem, AttachmentPicker, DraftAttachments} from "./attachments";
 import {BrowserResources} from "./browser-resources";
 import {RoomController, TransportResponseLostError, type RoomTransport} from "./state";
 import type {RoomRequestInit} from "./transport";
@@ -99,5 +99,14 @@ describe("attachment row phone menu", () => {
     expect(items.map((item) => item.label)).toEqual(["Download", "Go to message", "Delete"]);
     expect(items.map((item) => item.separatorBefore ?? false)).toEqual([false, false, true]);
     expect(items.map((item) => item.destructive ?? false)).toEqual([false, false, true]);
+  });
+  it("disables Delete while a removal is in progress, like the desktop trash button", () => {
+    expect(attachmentRowMenuItems(true).map((item) => item.disabled ?? false)).toEqual([false, false, true]);
+    expect(attachmentRowMenuItems(false).some((item) => item.disabled)).toBe(false);
+  });
+  it.each(["download", "message", "remove"])("choosing %s runs only that action", (id) => {
+    const calls: string[] = [];
+    runAttachmentRowAction(id, {download: () => calls.push("download"), message: () => calls.push("message"), remove: () => calls.push("remove")});
+    expect(calls).toEqual([id]);
   });
 });
