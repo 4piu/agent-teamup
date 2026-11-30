@@ -17,6 +17,7 @@ export interface PreferenceValues {
   "send-key": "modifier-enter" | "enter";
   "history-on-scroll": boolean;
   "mark-read-on-scroll": boolean;
+  "error-reports": boolean;
   notifications: boolean;
   "notification-sound": boolean;
   "auto-away-minutes": number;
@@ -31,12 +32,12 @@ const labels: Record<PreferenceName, string> = {
   theme: "Theme", accent: "Accent colour", animations: "Animations", "width.channels": "Channel panel width", "width.roster": "Roster panel width",
   "recipient-default": "Default recipients", "last-recipients": "Recent recipients",
   "show-read-receipts": "Read receipts", "hide-own-receipts": "Own read receipts", "send-key": "Send shortcut",
-  "history-on-scroll": "Scroll history", "mark-read-on-scroll": "Mark as read on scroll", notifications: "Notifications", "notification-sound": "Notification sound",
+  "history-on-scroll": "Scroll history", "mark-read-on-scroll": "Mark as read on scroll", "error-reports": "Error reports", notifications: "Notifications", "notification-sound": "Notification sound",
   "auto-away-minutes": "Automatic away", "last-human-activity": "Recent activity", "last-channel": "Last channel",
 };
 const defaults: PreferenceValues = {
   theme: "system", accent: defaultAccent, animations: "system", "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
-  "show-read-receipts": true, "hide-own-receipts": false, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true,
+  "show-read-receipts": true, "hide-own-receipts": false, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true, "error-reports": false,
   notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, "last-channel": "",
 };
 function valid<K extends PreferenceName>(name: K, value: unknown): value is PreferenceValues[K] {

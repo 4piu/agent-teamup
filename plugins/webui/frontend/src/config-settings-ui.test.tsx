@@ -28,7 +28,7 @@ async function setup() {
   return {store,fetchJSON,set:(value:ConfigDocument)=>{current=value;}};
 }
 it("S-1 shows the room's settings only: no plugin sections and no worker templates", async()=>{
-  const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Messages and delivery","Attachments and usage","Logs and backups"]);
+  const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Messages and delivery","Attachments and usage","Logs and backups","Error reports"]);
   expect(field().textContent).not.toContain("Default:");expect(field().textContent).toContain("Applies at next start · running: 1000");
   expect(host.textContent).not.toContain("Edit plugins/");expect(host.textContent).not.toContain("Worker templates");
   expect(fetchJSON.mock.calls.map(([path])=>path)).not.toContain("/api/v1/plugins");
@@ -141,7 +141,7 @@ it("U-1 groups Room rows in layout order, including restart and instructions", a
     makeEntry("room", "idle timeout"), makeEntry("room", "rejoin"),
     makeEntry("delivery", "delivery"), makeEntry("messages", "messages"),
     makeEntry("usage", "usage"), makeEntry("attachments", "attachments"),
-    makeEntry("logs_and_backups", "logs"), makeEntry("advanced", "advanced"),
+    makeEntry("logs_and_backups", "logs"), makeEntry("error_reports", "error reports"), makeEntry("advanced", "advanced"),
   ];
   const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
   await act(async () => root.render(<ConfigSettings store={store}
@@ -157,6 +157,7 @@ it("U-1 groups Room rows in layout order, including restart and instructions", a
     ["Messages and delivery", ["messages", "delivery"]],
     ["Attachments and usage", ["attachments", "usage"]],
     ["Logs and backups", ["logs"]],
+    ["Error reports", ["error reports"]],
     [null, ["Advanced"]],
   ]);
 });

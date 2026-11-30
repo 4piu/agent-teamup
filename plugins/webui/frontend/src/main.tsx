@@ -1,4 +1,5 @@
 import {StrictMode, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {setErrorReportSender} from "./error-reports-runtime";
 import {FocusKeeper} from "./focus-keeper";
 import {type Root} from "react-dom/client";
 import {App} from "./app";
@@ -115,6 +116,7 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
   };
   document.addEventListener("keydown", repairKeys, true);
   const controller = new RoomController(createBrowserTransport(access, access.path));
+  setErrorReportSender(access, access.path);
   controller.startChannel = memberID => readLastChannel(access.entry, memberID);
   let remembered: string | undefined;
   controller.subscribe(view => {

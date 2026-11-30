@@ -1,4 +1,5 @@
 import {composerKeyText, useComposerKeyboard} from "./composer-keys";
+import {useErrorReports} from "./error-reports-runtime";
 import {useComposerSendFocus} from "./compose-focus";
 import {keepCaretInView} from "./caret-view";
 import {cancelReply, rememberAddressing, type ReplyRestore} from "./reply-cancel";
@@ -259,6 +260,7 @@ export function App({controller, browserAccess}: AppProps) {
   // Seen (R-1 to R-5): a message is Seen once it is scrolled past, or at the bottom of the channel, while the tab is attended.
   const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
   const markReadOnScroll = useMarkReadOnScroll();
+  const errorReports = useErrorReports(controller, snapshot?.caller.role === "operator");
   // R-6: until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
   const scrolledSinceEntry = useRef(false);
   const lateJump = useRef<string>(undefined);
@@ -999,7 +1001,7 @@ export function App({controller, browserAccess}: AppProps) {
             restartControl={<AgentsAfterRestartControl store={controller.agentsAfterRestart} />}
             roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} />}
           webui={<WebUISettings notifications={notifications}
-            theme={theme} accent={accent} motion={motion} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll} />}
+            theme={theme} accent={accent} motion={motion} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll} errorReports={errorReports} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}</Presence>
   {removal.dialog}
   </div></AvatarContext.Provider>;

@@ -14,11 +14,12 @@ interface Props {
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   markReadOnScroll: {enabled: boolean; set: (enabled: boolean) => void};
+  errorReports?: {enabled: boolean; available: boolean; set: (enabled: boolean) => void};
   notifications?: {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean};
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, motion, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications}: Props) {
+export function WebUISettings({theme, accent, motion, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications, errorReports}: Props) {
   return <div className="webui-settings">
     <FormSection title="Appearance" className="appearance">
       <FormRow radios label="Theme"><div className="appearance-group">
@@ -58,5 +59,11 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
       <Radio name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} label="Ctrl+Enter / ⌘+Enter" />
       <Radio name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} label="Enter" />
     </FormRow></FormSection>
+    {errorReports && <FormSection title="Error reports">
+      <FormRow label="Send error reports from this browser" htmlFor="settings-error-reports">
+        <Switch id="settings-error-reports" checked={errorReports.enabled} disabled={!errorReports.available} onChange={() => errorReports.set(!errorReports.enabled)} label={null} />
+        <p className="settings-note" role="status">{errorReports.available ? "Sends this page's errors and slow moments to the room's Sentry project. Never your messages or names." : "The room has no place to send reports yet."}</p>
+      </FormRow>
+    </FormSection>}
   </div>;
 }
