@@ -3,6 +3,7 @@ import {useComposerSendFocus} from "./compose-focus";
 import {keepCaretInView} from "./caret-view";
 import {cancelReply, rememberAddressing, type ReplyRestore} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
+import {observeRecipientStrip} from "./recipient-strip";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
@@ -428,6 +429,9 @@ export function App({controller, browserAccess}: AppProps) {
   const notifications = useNotifications(room, memberByID);
   const bell = bellView(notifications);
   const phone = usePhone();
+  const recipientStripRef = useCallback((strip: HTMLUListElement | null) => {
+    if (phone && strip) return observeRecipientStrip(strip);
+  }, [phone]);
   const bellAnchor = useRef<HTMLSpanElement>(null);
   const [bellNote, setBellNote] = useState<{text: string}>();
   useEffect(() => {
@@ -873,7 +877,7 @@ export function App({controller, browserAccess}: AppProps) {
           {/* A legend cannot share a line in every browser (Safari), so the
               visible "To" is a span on the chips' row (owner, 2026-10-13). */}
           <span className="to-label" aria-hidden="true">To</span>
-          {visibleRecipients.length > 0 && <ul className="recipient-chips" data-scroll="">{visibleRecipients.map((id) => {
+          {visibleRecipients.length > 0 && <ul ref={recipientStripRef} className="recipient-chips" data-scroll="">{visibleRecipients.map((id) => {
             const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
             return <li key={id}><TruncatedText text={label} />
               <IconButton icon="close" label={`Remove ${label}`} disabled={composeLocked} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
