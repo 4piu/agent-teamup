@@ -135,7 +135,7 @@ describe("AT-400 volume (ER-4)", () => {
 function fake() {
   const listeners = new Map<string, Set<(event: Event) => void>>();
   const calls = {init: [] as SdkOptions[], capture: [] as unknown[], close: 0};
-  const sdk: SdkPort = {init: (options) => { calls.init.push(options); }, capture: (error) => { calls.capture.push(error); }, close: async () => { calls.close += 1; }};
+  const sdk: SdkPort = {start: (options) => { calls.init.push(options); }, capture: (error) => { calls.capture.push(error); }, stop: () => { calls.close += 1; }};
   const win = {addEventListener: (type: string, fn: (event: Event) => void) => { (listeners.get(type) ?? listeners.set(type, new Set()).get(type)!).add(fn); }, removeEventListener: (type: string, fn: (event: Event) => void) => { listeners.get(type)?.delete(fn); }};
   const original = vi.fn(); const consoleLike = {error: original as (...args: unknown[]) => void};
   const post = vi.fn(async (_body: string) => 202);
@@ -169,7 +169,7 @@ describe("AT-400 switch and stop (ER-1)", () => {
     for (const fn of f.listeners.get("unhandledrejection")!) fn({reason: new Error("q")} as unknown as Event);
     expect(f.calls.capture).toHaveLength(2);
   });
-  it.each([["switch off", "", false], ["address cleared", "", true]])("%s stops at once: close, no listener, console restored", (_name, _a, _e) => {
+  it.each([["switch off", "", false], ["address cleared", "", true]])("%s stops at once: sdk stopped, no listener, console restored", (_name, _a, _e) => {
     const f = fake(); f.reports.apply(dsn, true);
     if (_name === "switch off") f.reports.apply(dsn, false); else f.reports.apply("", true);
     expect(f.calls.close).toBe(1); expect(f.count()).toBe(0); expect(f.consoleLike.error).toBe(f.original); expect(f.reports.active).toBe(false);
@@ -179,6 +179,13 @@ describe("AT-400 switch and stop (ER-1)", () => {
   it("a changed address restarts against the new one", () => {
     const f = fake(); f.reports.apply(dsn, true); f.reports.apply("https://k@h.io/7", true);
     expect(f.calls.close).toBe(1); expect(f.calls.init.map((o) => o.dsn)).toEqual([dsn, "https://k@h.io/7"]);
+  });
+  it("sends a thrown string or a rejected value as a fixed Error, never as itself", () => {
+    const f = fake(); f.reports.apply(dsn, true);
+    for (const fn of f.listeners.get("error")!) fn({error: canary} as unknown as Event);
+    for (const fn of f.listeners.get("unhandledrejection")!) fn({reason: {note: canary}} as unknown as Event);
+    expect(f.calls.capture).toHaveLength(2);
+    for (const captured of f.calls.capture) { expect(captured).toBeInstanceOf(Error); expect(JSON.stringify((captured as Error).message)).not.toContain(canary); }
   });
   it("limits events to 30 a minute", () => {
     const f = fake(); f.reports.apply(dsn, true);
@@ -193,6 +200,11 @@ describe("AT-400 sending (ER-5)", () => {
     const f = fake(); f.post.mockResolvedValueOnce(403); f.reports.apply(dsn, true);
     expect(await f.calls.init[0].post(body)).toBe(403);
     expect(f.post).toHaveBeenCalledTimes(1);
+  });
+  it("puts the room's current address in the envelope header, whatever the SDK started with", async () => {
+    const f = fake(); f.reports.apply("https://k@h.io/7", true);
+    await f.calls.init[0].post(body);
+    expect(JSON.parse(f.post.mock.calls[0][0].split("\n")[0]).dsn).toBe("https://k@h.io/7");
   });
   it("sends nothing for an envelope with nothing allowed", async () => {
     const f = fake(); f.reports.apply(dsn, true);

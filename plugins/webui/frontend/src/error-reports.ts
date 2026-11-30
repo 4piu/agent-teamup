@@ -18,7 +18,7 @@ export function cutValue(value: string): string {
 /** The last part of a script's path: a stack frame names its file, never a directory or a query. */
 const scriptName = (filename: unknown): string | undefined => {
   const name = typeof filename === "string" ? filename.split(/[?#]/)[0].split("/").pop() : undefined;
-  return name && /^[\w.-]+\.m?js$/.test(name) ? name : undefined;
+  return name && /^[\w.-]+\.js$/.test(name) ? name : undefined;
 };
 
 export interface PageFacts {
@@ -90,7 +90,7 @@ export function redactTransaction(event: Record<string, unknown>, page: PageFact
     const span = raw as Record<string, unknown>;
     const name = text(span.op);
     if (!name || !interactionOp.test(name)) return false;
-    return name.startsWith("ui.long-animation-frame") ? duration(span) >= slowest : true;
+    return name.startsWith("ui.long-animation-frame") ? duration(span) > slowest : true;
   });
   const interaction = op !== undefined && interactionOp.test(op);
   if (!interaction && spans.length === 0) return null;
@@ -125,7 +125,7 @@ export function redactSpan(span: Record<string, unknown>, page: PageFacts): Reco
   if (typeof op !== "string" || !interactionOp.test(op)) return null;
   const start = number(span.start_timestamp), end = number(span.end_timestamp);
   if (start === undefined || end === undefined) return null;
-  if (op.startsWith("ui.long-animation-frame") && (end - start) * 1000 < slowest) return null;
+  if (op.startsWith("ui.long-animation-frame") && (end - start) * 1000 <= slowest) return null;
   const kept: Record<string, Attribute> = {};
   for (const key of spanAttributes) {
     const value = attributeOf(attributes, key);
@@ -146,7 +146,7 @@ export function redactSpan(span: Record<string, unknown>, page: PageFacts): Reco
  * The last gate before a byte leaves the page: the serialized envelope is parsed and rebuilt from allowed items only (ER-3), so what the SDK
  * puts in a header or an item kind this page doesn't name is dropped too. Returns null when nothing is left to send.
  */
-export function redactEnvelope(body: string, page: PageFacts, limit?: VolumeLimit): string | null {
+export function redactEnvelope(body: string, page: PageFacts, limit?: VolumeLimit, dsn?: string): string | null {
   const lines = body.split("\n");
   let header: Record<string, unknown>;
   try { header = JSON.parse(lines[0]) as Record<string, unknown>; } catch { return null; }
@@ -168,7 +168,7 @@ export function redactEnvelope(body: string, page: PageFacts, limit?: VolumeLimi
     items.push(JSON.stringify({type}), JSON.stringify(kept));
   }
   if (items.length === 0) return null;
-  return [JSON.stringify(present({event_id: text(header.event_id), sent_at: text(header.sent_at), dsn: text(header.dsn)})), ...items].join("\n") + "\n";
+  return [JSON.stringify(present({event_id: text(header.event_id), sent_at: text(header.sent_at), dsn: dsn ?? text(header.dsn)})), ...items].join("\n") + "\n";
 }
 
 const duration = (span: Record<string, unknown>): number => ((number(span.timestamp) ?? 0) - (number(span.start_timestamp) ?? 0)) * 1000;
@@ -196,9 +196,11 @@ export interface SdkOptions {
   post: (body: string) => Promise<number>;
 }
 export interface SdkPort {
-  init(options: SdkOptions): void;
+  /** Starts sending with these options. The SDK itself is started at most once per page load (it can't be torn down); a later start re-enables it. */
+  start(options: SdkOptions): void;
   capture(error: unknown): void;
-  close(): Promise<void>;
+  /** Nothing is sent from this call on; anything queued is dropped. */
+  stop(): void;
 }
 export interface ReportsEnv {
   sdk: SdkPort;
@@ -240,11 +242,11 @@ export class ErrorReports {
       } catch { /* reporting never changes what the page does (ER-5) */ }
       return original.apply(env.console, args);
     };
-    env.sdk.init({
+    env.sdk.start({
       dsn: address,
       beforeSend: (event) => redactEvent(event, env.facts()),
       beforeSendTransaction: (event) => redactTransaction(event, env.facts()),
-      post: async (body) => { const kept = redactEnvelope(body, env.facts(), limit); return kept === null ? 202 : env.post(kept); }
+      post: async (body) => { const kept = redactEnvelope(body, env.facts(), limit, address); return kept === null ? 202 : env.post(kept); }
     });
     this.running = {address, limit, restore: () => {
       env.window.removeEventListener("error", onError);
@@ -257,8 +259,7 @@ export class ErrorReports {
     const running = this.running;
     this.running = undefined;
     running?.restore();
-    // Anything queued is dropped with the client (Sentry.close() sends nothing more).
-    void this.env.sdk.close().catch(() => undefined);
+    this.env.sdk.stop();
   }
 }
 

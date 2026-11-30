@@ -1,7 +1,7 @@
 // AT-400: connects error-reports.ts to the page: the room's address, this browser's switch and the real SDK. App uses one hook and one prop.
 import {useEffect, useRef, useSyncExternalStore} from "react";
 import {usePreference} from "./browser-storage";
-import {ErrorReports, readPageFacts} from "./error-reports";
+import {ErrorReports, readPageFacts, validAddress} from "./error-reports";
 import {release, sentryPort} from "./sentry-port";
 import {browserURL, type BrowserSession} from "./transport";
 import type {RoomController} from "./state";
@@ -46,5 +46,5 @@ export function useErrorReports(controller: RoomController, operator: boolean) {
   }, [address, enabled]);
   useEffect(() => () => reports.current?.apply("", false), []);
   // Only the operator can read the address, so for anyone else the group is absent rather than saying the room has no place (spec 2026-11-30).
-  return operator ? {enabled, available: address !== "", set: setEnabled} : undefined;
+  return operator ? {enabled, available: validAddress(address), set: setEnabled} : undefined;
 }

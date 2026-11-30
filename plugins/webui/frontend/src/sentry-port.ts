@@ -13,7 +13,7 @@ let frames: PerformanceObserver | undefined;
  * long-frame spans only attach to such a trace, and this page starts none (ER-4).
  */
 function watchLongFrames() {
-  if (!PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) return;
+  if (frames || !PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) return;
   frames = new PerformanceObserver((list) => {
     for (const entry of list.getEntries()) {
       if (entry.duration <= 50) continue;
@@ -24,8 +24,17 @@ function watchLongFrames() {
   frames.observe({type: "long-animation-frame", buffered: false});
 }
 
+// ER-1 (2.0 SDK limit): Sentry.close() leaves the SDK's own listeners and observers on the page and a second init adds a second set, so the SDK is
+// started at most once per page load. Off only detaches `current`: events, spans and queued envelopes are dropped until the next start.
+let current: SdkOptions | undefined;
+let started = false;
+
 export const sentryPort: SdkPort = {
-  init(options: SdkOptions) {
+  start(options: SdkOptions) {
+    current = options;
+    watchLongFrames();
+    if (started) return;
+    started = true;
     Sentry.init({
       dsn: options.dsn,
       release,
@@ -41,15 +50,15 @@ export const sentryPort: SdkPort = {
       })],
       tracesSampleRate: 1,
       maxBreadcrumbs: 0,
-      beforeSend: (event) => options.beforeSend(event as unknown as Record<string, unknown>) as typeof event | null,
-      beforeSendTransaction: (event) => options.beforeSendTransaction(event as unknown as Record<string, unknown>) as typeof event | null,
+      beforeSend: (event) => (current ? current.beforeSend(event as unknown as Record<string, unknown>) : null) as typeof event | null,
+      beforeSendTransaction: (event) => (current ? current.beforeSendTransaction(event as unknown as Record<string, unknown>) : null) as typeof event | null,
       transport: (transportOptions) => Sentry.createTransport(transportOptions, async (request) => {
         const body = typeof request.body === "string" ? request.body : decoder.decode(request.body);
-        return {statusCode: await options.post(body).catch(() => 0)};
+        const options = current;
+        return {statusCode: options ? await options.post(body).catch(() => 0) : 202};
       })
     });
-    watchLongFrames();
   },
-  capture(error) { Sentry.captureException(error); },
-  async close() { frames?.disconnect(); frames = undefined; await Sentry.close(0); }
+  capture(error) { if (current) Sentry.captureException(error); },
+  stop() { current = undefined; frames?.disconnect(); frames = undefined; }
 };
