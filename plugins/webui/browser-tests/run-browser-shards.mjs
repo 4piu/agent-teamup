@@ -231,6 +231,14 @@ function selectsDesktop(extra) {
   return !projects.length || projects.some(pattern => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test('desktop'));
 }
 
+export function scalediskPlan(suite, extra) {
+  if (suite !== 'browser') return {required: false, project: 'desktop', args: [], status: 'not-applicable', reason: `the ${suite} suite does not own the scaled-disk check`};
+  if (!selectsDesktop(extra)) return {required: false, project: 'desktop', args: [], status: 'skipped', reason: 'the run selects no desktop tests'};
+  // The check owns its three cases and desktop-only config. Focused file,
+  // grep and project filters belong to the selected browser cases, not here.
+  return {required: true, project: 'desktop', args: ['--project=desktop'], status: 'pending'};
+}
+
 async function mergeReports(blobs, output, stopping, running) {
   if (!readdirSync(blobs).some(name => name.endsWith('.zip'))) throw new Error('No shard reports were produced.');
   if (stopping()) return false;
@@ -254,9 +262,10 @@ async function main() {
     : [{name: suite, config: suite === 'catalog' ? 'playwright.catalog.config.ts' : 'playwright.config.ts'}];
   if (!['browser', 'catalog', 'at367', 'at367-touch'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
   // Distribution, output and reporter switches belong to the runner. Other
-  // Playwright filters/options pass through to every shard without rewriting.
+  // Playwright filters/options pass through to the selected-test shards.
   if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
   let interrupted = false;
+  const scaledisk = scalediskPlan(suite, extra);
   process.umask(0o077);
   const shards = [], sidecars = [], merging = {owned: new Map()};
   const allShards = () => [...shards, ...sidecars];
@@ -291,11 +300,16 @@ async function main() {
     await Promise.all(shards.map(shard => launch(shard, count, steps, extra, blobs, () => interrupted)));
     // SCALEDISK shares a real-room fixture: run its three desktop cases once,
     // after the default shard barrier, preserving its separate config/oracle.
-    if (suite === 'browser' && selectsDesktop(extra) && !interrupted && shards[0].fontProof?.ok) {
+    if (scaledisk.required && !interrupted && shards[0].fontProof?.ok) {
       const sidecar = {index: 1, phase: 'scaledisk', port: shards[0].port, output: join(root, 'scaledisk'), owned: new Map()};
       sidecars.push(sidecar);
       rmSync(sidecar.output, {recursive: true, force: true}); mkdirSync(sidecar.output, {recursive: true});
-      await launch(sidecar, 1, [{name: 'scaledisk', config: 'browser-tests/playwright.scaledisk.config.ts'}], extra, blobs, () => interrupted);
+      await launch(sidecar, 1, [{name: 'scaledisk', config: 'browser-tests/playwright.scaledisk.config.ts'}], scaledisk.args, blobs, () => interrupted);
+      scaledisk.status = sidecar.code === 0 && !sidecar.stopped ? 'passed' : 'failed';
+      if (sidecar.stopped) scaledisk.reason = sidecar.stopped;
+    } else if (scaledisk.required) {
+      scaledisk.status = 'not-run';
+      scaledisk.reason = interrupted ? 'the runner was interrupted before the check' : 'the font proof did not pass';
     }
     merged = await mergeReports(blobs, output, () => interrupted, merging);
   } catch (error) {failure = error.message; console.error(failure);}
@@ -316,11 +330,12 @@ async function main() {
     const failed = cases.filter(test => test.outcome === 'unexpected');
     const passed = !interrupted && !failure && merged && shards.length === count && allShards().every(s => s.code === 0 && !s.stopped) && !failed.length;
     const status = setupFailure ? 'setup-failure' : passed ? 'passed' : 'failed';
-    const summary = {status, verdict: setupFailure ? null : status, setupFailure, fontProof: shards[0]?.fontProof ?? null, memory, suite, shards: count, startedAt: new Date(started).toISOString(), wallMilliseconds: Date.now() - started, resources, interrupted, merged, failure,
+    const summary = {status, verdict: setupFailure ? null : status, setupFailure, fontProof: shards[0]?.fontProof ?? null, scaledisk, memory, suite, shards: count, startedAt: new Date(started).toISOString(), wallMilliseconds: Date.now() - started, resources, interrupted, merged, failure,
       shardResults: allShards().map(s => ({shard: s.index, phase: s.phase ?? suite, port: s.port, pid: s.child?.pid, code: s.code, signal: s.signal, stopped: s.stopped, configs: s.configResults, trackedPIDs: [...s.owned.values()]})), cases, cleanup: {remainingPIDs: leftovers.map(p => p.pid)}};
     if (output) {mkdirSync(output, {recursive: true}); writeFileSync(join(output, 'manifest.json'), JSON.stringify(summary, null, 2));}
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
     console.log(`Browser suite status: ${status}${setupFailure ? ` (no verdict: ${setupFailure})` : ''}.`);
+    console.log(`Scaled-disk check: ${scaledisk.status} on ${scaledisk.project}${scaledisk.reason ? ` (${scaledisk.reason})` : ''}.`);
     if (memory) console.log(`Browser-container memory: peak=${memory.peakBytes} bytes; cap=${memory.capBytes} bytes; oom_kill delta=${memory.oomKillDelta}; margin=${(memory.marginFraction * 100).toFixed(2)}%.`);
     console.log(`Browser suite wall time: ${(summary.wallMilliseconds / 1000).toFixed(2)}s.`);
     for (const test of failed) console.error(`Failed: ${test.title.filter(Boolean).join(' › ')} [shard ${test.shard}].`);
