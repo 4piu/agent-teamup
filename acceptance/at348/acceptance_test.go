@@ -45,7 +45,7 @@ func newRoom(t *testing.T) *room {
 	if !filepath.IsAbs(core) {
 		t.Fatal("AT348_CORE must name the exact absolute core build")
 	}
-	root, err := os.MkdirTemp("/var/tmp", "a348-")
+	root, err := os.MkdirTemp(os.Getenv("AT348_ROOMS"), "a348-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,6 +336,9 @@ func TestA9InstallUninstall(t *testing.T) {
 		t.Fatal(e)
 	}
 	decode(t, string(b), &user)
+	if user["personal"] != true || !strings.Contains(string(b), "shell(echo)") {
+		t.Fatal("install changed unrelated user settings")
+	}
 	if !strings.Contains(string(b), `mcp(teamup/*)`) {
 		t.Fatal("shared permission rule missing")
 	}
@@ -430,7 +433,14 @@ func TestA3TmuxInjection(t *testing.T) {
 		}
 		return string(b)
 	}
-	t.Cleanup(func() { exec.Command("tmux", "-S", socket, "kill-server").Run() })
+	t.Cleanup(func() {
+		if t.Failed() {
+			c := exec.Command("tmux", "-S", socket, "capture-pane", "-p", "-S", "-200", "-t", "at348")
+			b, _ := c.CombinedOutput()
+			t.Logf("owned tmux pane failure trace: %s", b)
+		}
+		exec.Command("tmux", "-S", socket, "kill-server").Run()
+	})
 	tmux("new-session", "-d", "-s", "at348", peer+" -test.run=^TestTmuxPeer$ -test.v")
 	wait(t, "tmux peer ready", func() bool { _, e := os.Stat(filepath.Join(r.root, "peer-ready")); return e == nil })
 	member := r.member()
