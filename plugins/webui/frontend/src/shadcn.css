@@ -122,7 +122,10 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) transparent;
 }
-*:hover { scrollbar-color: var(--scrollbar-thumb-hover) transparent; }
+/* Touch release can synthesize hover and retarget the click that opened a menu. */
+@media (hover: hover) {
+  *:hover { scrollbar-color: var(--scrollbar-thumb-hover) transparent; }
+}
 
 /* DS-2/DS-9: the part of Tailwind's preflight the shadcn parts rely on, scoped to the parts themselves (every shadcn part carries data-slot),
    so the page's own elements keep their current look. Tailwind's full preflight changed all 198 elements of the primitives gallery. */
