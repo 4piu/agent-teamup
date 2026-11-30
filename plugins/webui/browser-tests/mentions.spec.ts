@@ -67,6 +67,30 @@ test("keyboard and touch mention picks send exact spans without changing address
   await expect(page.locator(".unread-badge")).toHaveCount(beforeUnread);
 });
 
+test("one Escape closes a pasted mention list until typing or a caret move reopens it", async ({page, context}) => {
+  await ready(page);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("@Owner"));
+  const box = page.getByRole("textbox", {name: "Message", exact: true});
+  const list = page.getByRole("listbox", {name: "Members to mention", exact: true});
+  await box.focus();
+  await box.press("Control+V");
+  await expect(box).toHaveValue("@Owner");
+  await expect(list).toBeVisible();
+
+  await box.press("Escape");
+  await expect(list, "one Escape closes the pasted mention suggestions").toHaveCount(0);
+  await page.waitForTimeout(250);
+  await expect(list, "the dismissed list does not reopen on its own").toHaveCount(0);
+
+  await box.type("x");
+  await expect(list, "typing is allowed to reopen mention suggestions").toBeVisible();
+  await box.press("Escape");
+  await expect(list).toHaveCount(0);
+  await box.press("ArrowLeft");
+  await expect(list, "moving the caret inside the mention is allowed to reopen suggestions").toBeVisible();
+});
+
 test("picker keeps every candidate and follows saved member order", async ({page, request}) => {
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const extra = Array.from({length: 10}, (_, index) => ({...snapshot.members[0], id: `mem_extra_${index}`, display_name: `Person ${index}`}));
