@@ -477,7 +477,11 @@ type published struct {
 }
 
 func (pub *published) attach(p *port) {
-	p.publish = func(s localroom.AgentStatus) { pub.mu.Lock(); pub.status = append(pub.status, s.Status); pub.mu.Unlock() }
+	p.publish = func(s localroom.AgentStatus) {
+		pub.mu.Lock()
+		pub.status = append(pub.status, s.Status)
+		pub.mu.Unlock()
+	}
 	p.trace = func(line string) { pub.mu.Lock(); pub.traces = append(pub.traces, line); pub.mu.Unlock() }
 }
 
