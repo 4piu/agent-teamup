@@ -15,6 +15,8 @@ const MAX_TASK_MS = 50;
 type Sample = {duration: number; value?: number; inlineWidth?: number};
 type Trace = {samples: Sample[]; longTasks: number[]; writes: Record<string, number>};
 type Summary = {count: number; median_ms: number; p95_ms: number; longest_task_ms: number};
+type LiveEventSample = {kind: "live.member" | "live.runtime"; index: number; duration: number; longestTask: number; messageRows: string[]};
+type LiveReplayTrace = {events: LiveEventSample[]; typing: boolean};
 
 const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -68,11 +70,67 @@ async function seedReferenceRoom(request: APIRequestContext) {
   expect(attachments.ok(), "reference fixture: 25 attachment messages").toBe(true);
 }
 
+async function seedLiveUpdateRoom(request: APIRequestContext) {
+  await seedReferenceRoom(request);
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  const humans = snapshot.members.filter((member: {kind: string}) => member.kind === "human");
+  const prototype = snapshot.members.find((member: {kind: string}) => member.kind === "agent");
+  // The caller is not a roster row. One peer plus 162 agents gives the frozen
+  // A-2b reference size of exactly 163 rows in the open Members panel.
+  const agents = Array.from({length: 162}, (_, index) => ({
+    ...prototype,
+    id: `mem_at399_live_${index}`,
+    display_name: `AT399 live member ${String(index + 1).padStart(3, "0")}`,
+    presence: index % 2 ? "online" : "offline",
+    revision: 1
+  }));
+  const members = [...humans, ...agents];
+  const value = {...snapshot, through_sequence: snapshot.through_sequence + 1, members,
+    live: {...snapshot.live, members: structuredClone(members)}};
+  const seeded = await request.post(`${mock}/test/snapshot?notify=0`, {data: value});
+  expect(seeded.ok(), "A-2b reference fixture: 163 roster rows").toBe(true);
+  return {member: value.live.members.find((item: {id: string}) => item.id === agents[0].id), runtime: value.live.runtime};
+}
+
 async function installRecorder(page: Page) {
   await page.addInitScript(() => {
-    type State = {activeDivider?: HTMLElement; variable?: string; startedAt: number; samples: Sample[]; longTasks: number[]; writes: Record<string, number>};
-    const state: State = {startedAt: performance.now(), samples: [], longTasks: [], writes: {}};
+    type ActiveReplay = {kind: "live.member" | "live.runtime"; index: number; startedAt: number; messageRows: Set<string>};
+    type State = {activeDivider?: HTMLElement; variable?: string; startedAt: number; samples: Sample[]; longTasks: number[];
+      longTaskTimeline: Array<{start: number; duration: number}>; writes: Record<string, number>; roomSource?: EventSource;
+      activeReplay?: ActiveReplay; replayEvents: LiveEventSample[]};
+    const state: State = {startedAt: performance.now(), samples: [], longTasks: [], longTaskTimeline: [], writes: {}, replayEvents: []};
     (window as unknown as {__at399: State}).__at399 = state;
+    const NativeEventSource = window.EventSource;
+    window.EventSource = class extends NativeEventSource {
+      addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+        if (type === "live.member") state.roomSource = this;
+        super.addEventListener(type, listener, options);
+      }
+    };
+    // Production React exposes commit metadata through the same read-only hook
+    // used by DevTools. For each message <li>, the first function/memo owner is
+    // ConversationItem. PerformedWork on that owner means the unchanged row
+    // rendered in this commit; DOM mutation alone would miss such a render.
+    (window as unknown as {__REACT_DEVTOOLS_GLOBAL_HOOK__: unknown}).__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject: () => 1,
+      onCommitFiberUnmount: () => undefined,
+      onCommitFiberRoot: (_id: unknown, root: {current?: unknown}) => {
+        if (!state.activeReplay) return;
+        const visit = (value: unknown) => {
+          const fiber = value as {tag?: number; flags?: number; stateNode?: unknown; return?: unknown; child?: unknown; sibling?: unknown} | undefined;
+          if (!fiber) return;
+          if (fiber.tag === 5 && fiber.stateNode instanceof HTMLLIElement && fiber.stateNode.dataset.messageId) {
+            let owner = fiber.return as typeof fiber;
+            while (owner && ![0, 11, 14, 15].includes(owner.tag ?? -1)) owner = owner.return as typeof fiber;
+            if (owner && ((owner.flags ?? 0) & 1) !== 0) state.activeReplay?.messageRows.add(fiber.stateNode.dataset.messageId);
+          }
+          visit(fiber.child);
+          visit(fiber.sibling);
+        };
+        visit(root.current);
+      }
+    };
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key: string, value: string) {
       if (key.includes("width.channels")) state.writes.channels = (state.writes.channels ?? 0) + 1;
@@ -110,15 +168,18 @@ async function installRecorder(page: Page) {
     }, true);
     document.addEventListener("pointerup", () => { state.activeDivider = undefined; }, true);
     try {
-      new PerformanceObserver(list => { for (const entry of list.getEntries()) if (entry.startTime >= state.startedAt) state.longTasks.push(entry.duration); }).observe({type: "longtask"});
+      new PerformanceObserver(list => { for (const entry of list.getEntries()) {
+        state.longTaskTimeline.push({start: entry.startTime, duration: entry.duration});
+        if (entry.startTime >= state.startedAt) state.longTasks.push(entry.duration);
+      }}).observe({type: "longtask"});
     } catch { /* Chromium in the reference container supports long tasks. */ }
   });
 }
 
 async function resetRecorder(page: Page) {
   await page.evaluate(() => {
-    const state = (window as unknown as {__at399: Trace}).__at399;
-    Object.assign(state, {startedAt: performance.now(), samples: [], longTasks: [], writes: {}});
+    const state = (window as unknown as {__at399: Trace & {longTaskTimeline: unknown[]; replayEvents: unknown[]}}).__at399;
+    Object.assign(state, {startedAt: performance.now(), samples: [], longTasks: [], longTaskTimeline: [], writes: {}, replayEvents: []});
   });
 }
 
@@ -148,6 +209,91 @@ async function openReferenceRoom(page: Page, request: APIRequestContext) {
   await paint(page);
   await paint(page);
   await resetRecorder(page);
+}
+
+async function openLiveUpdateRoom(page: Page, request: APIRequestContext) {
+  await page.setViewportSize({width: 1440, height: 900});
+  await installRecorder(page);
+  const eventData = await seedLiveUpdateRoom(request);
+  await openPaired(page);
+  await expectPageConnected(page);
+  await expect(rows(page)).toHaveCount(100);
+  await expect(page.locator(".message-attachments")).toHaveCount(25);
+  await expect(page.locator("#roster-panel .person")).toHaveCount(163);
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as {__at399: {roomSource?: EventSource}}).__at399.roomSource)), {message: "room event source is ready"}).toBe(true);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+  });
+  await paint(page);
+  await paint(page);
+  await resetRecorder(page);
+  return eventData;
+}
+
+async function beginLiveEvent(page: Page, kind: "live.member" | "live.runtime", index: number, payload: unknown) {
+  await page.evaluate(({kind, index, payload}) => {
+    const state = (window as unknown as {__at399: {roomSource?: EventSource; activeReplay?: {kind: "live.member" | "live.runtime"; index: number; startedAt: number; messageRows: Set<string>}}}).__at399;
+    if (!state.roomSource) throw new Error("room event source is not ready");
+    state.activeReplay = {kind, index, startedAt: performance.now(), messageRows: new Set()};
+    state.roomSource.dispatchEvent(new MessageEvent(kind, {data: JSON.stringify(payload)}));
+  }, {kind, index, payload});
+}
+
+async function finishLiveEvent(page: Page) {
+  await page.evaluate(async () => {
+    type ReplayState = {activeReplay?: {kind: "live.member" | "live.runtime"; index: number; startedAt: number; messageRows: Set<string>};
+      replayEvents: LiveEventSample[]; longTaskTimeline: Array<{start: number; duration: number}>};
+    const state = (window as unknown as {__at399: ReplayState}).__at399;
+    await new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 0)));
+    await new Promise<void>(done => setTimeout(done, 0));
+    const active = state.activeReplay;
+    if (!active) throw new Error("live event measurement is not active");
+    const endedAt = performance.now();
+    const overlapping = state.longTaskTimeline.filter(task => task.start <= endedAt && task.start + task.duration >= active.startedAt);
+    state.replayEvents.push({kind: active.kind, index: active.index, duration: endedAt - active.startedAt,
+      longestTask: Math.max(0, ...overlapping.map(task => task.duration)), messageRows: [...active.messageRows]});
+    state.activeReplay = undefined;
+  });
+}
+
+async function replayLiveEvents(page: Page, typing: boolean, member: Record<string, unknown>, runtime: Record<string, unknown>): Promise<LiveReplayTrace> {
+  const input = page.getByRole("textbox", {name: "Message", exact: true});
+  if (typing) await input.focus();
+  for (const kind of ["live.member", "live.runtime"] as const) {
+    for (let index = 0; index < 50; index++) {
+      const payload = kind === "live.member"
+        ? {...member, revision: Number(member.revision) + index + 1, presence: index % 2 ? "online" : "offline"}
+        : {...runtime, state: index % 2 ? "ready" : "busy"};
+      await beginLiveEvent(page, kind, index, payload);
+      if (typing) await page.keyboard.insertText(index % 2 ? "a" : "b");
+      await finishLiveEvent(page);
+    }
+  }
+  if (typing) await expect(input).toHaveValue("ba".repeat(50));
+  return page.evaluate(typingValue => ({typing: typingValue,
+    events: structuredClone((window as unknown as {__at399: {replayEvents: LiveEventSample[]}}).__at399.replayEvents)}), typing);
+}
+
+async function attachLiveReplay(info: TestInfo, name: string, traceValue: LiveReplayTrace) {
+  const byKind = Object.fromEntries((["live.member", "live.runtime"] as const).map(kind => {
+    const events = traceValue.events.filter(event => event.kind === kind);
+    return [kind, {count: events.length, longest_task_ms: +Math.max(0, ...events.map(event => event.longestTask)).toFixed(2),
+      longest_event_ms: +Math.max(0, ...events.map(event => event.duration)).toFixed(2), message_row_renders: events.reduce((sum, event) => sum + event.messageRows.length, 0)}];
+  }));
+  await info.attach(`${name}.json`, {body: JSON.stringify({case: name, viewport: "1440x900", roster_rows: 163, messages: 100,
+    attachment_messages: 25, typing: traceValue.typing, by_kind: byKind, events: traceValue.events}, null, 2), contentType: "application/json"});
+  info.annotations.push({type: `${name} timing`, description: JSON.stringify(byKind)});
+  return byKind;
+}
+
+function assertLiveReplay(name: string, traceValue: LiveReplayTrace) {
+  for (const kind of ["live.member", "live.runtime"] as const) {
+    const events = traceValue.events.filter(event => event.kind === kind);
+    expect(events, `${name}: 50 ${kind} events`).toHaveLength(50);
+    expect.soft(Math.max(0, ...events.map(event => event.longestTask)), `${name}: ${kind} causes no task over 50 ms`).toBeLessThanOrEqual(MAX_TASK_MS);
+    expect.soft(events.flatMap(event => event.messageRows), `${name}: ${kind} does not re-render unchanged message rows`).toEqual([]);
+  }
 }
 
 test.beforeEach(async ({}, info) => test.skip(info.project.name !== "desktop", "AT-399 has one fixed desktop Chromium reference set-up."));
@@ -198,5 +344,15 @@ for (const divider of [{name: "Resize channels", key: "channels", direction: 1},
     expect(measured.writes[divider.key], `${divider.key} width is saved exactly once`).toBe(1);
     const result = await attachTrace(info, `A-2-${divider.key}`, measured, {viewport: "1440x900", members: 18, messages: 100, attachment_messages: 25, moves: MOVE_COUNT});
     assertTiming(`A-2 ${divider.key}`, result);
+  });
+}
+
+for (const typing of [false, true]) {
+  test(`AT399 A-2b 50 member and runtime updates ${typing ? "while typing" : "while idle"} stay below a long task without message renders`, async ({page, request}, info) => {
+    test.setTimeout(180_000);
+    const eventData = await openLiveUpdateRoom(page, request);
+    const measured = await replayLiveEvents(page, typing, eventData.member, eventData.runtime);
+    await attachLiveReplay(info, `A-2b-${typing ? "typing" : "idle"}`, measured);
+    assertLiveReplay(`A-2b ${typing ? "typing" : "idle"}`, measured);
   });
 }
