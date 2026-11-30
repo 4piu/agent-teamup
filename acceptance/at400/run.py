@@ -4,6 +4,7 @@ import argparse, hashlib, json, os, pathlib, shutil, socket, subprocess, time
 p=argparse.ArgumentParser()
 for name in ['head','scratch','evidence','node-modules']:p.add_argument('--'+name,required=True)
 p.add_argument('--csp-baseline')
+p.add_argument('--grep', help='Select only the named browser cases for a scoped follow-up.')
 a=p.parse_args();repo=pathlib.Path(__file__).resolve().parents[2]
 for key in ['scratch','evidence','node_modules']:setattr(a,key,pathlib.Path(getattr(a,key)).resolve())
 head=subprocess.check_output(['git','rev-parse',a.head],cwd=repo,text=True).strip();tester=subprocess.check_output(['git','rev-parse','HEAD'],cwd=repo,text=True).strip()
@@ -36,7 +37,7 @@ try:
   sock.bind(('127.0.0.1',0))
   port=sock.getsockname()[1]
  ce={'TEAMUP_MOCK_PORT':str(port),'HOME':'/s/home','XDG_CONFIG_HOME':'/s/config','XDG_CACHE_HOME':'/s/cache','XDG_DATA_HOME':'/s/data','XDG_STATE_HOME':'/s/state','XDG_RUNTIME_DIR':'/s/runtime','TMPDIR':'/s/tmp','PLAYWRIGHT_BROWSERS_PATH':'/ms-playwright','TEAMUP_W6_MANAGER_BIN':'/s/inputs/teamup','TEAMUP_W6_CORE_BIN':'/s/inputs/teamup-core','TEAMUP_W6_WEBUI_BIN':'/s/inputs/teamup-webui','TEAMUP_W6_SCRATCH_ROOT':'/s/rooms','TEAMUP_W6_EVIDENCE_ROOT':'/evidence/cases','TEAMUP_W6_PRODUCT_PLUGIN_ROOT':'/w/plugins/webui','TEAMUP_W6_PRODUCT_HEAD':head,'AT400_OUTPUT':'/evidence/results','AT400_REPORT':'/evidence/results.json','SSL_CERT_FILE':'/s/tls/cert.pem','NO_PROXY':'*','HTTP_PROXY':'','HTTPS_PROXY':'','ALL_PROXY':'','AT400_CSP_BASELINE':'/s/inputs/csp-baseline' if a.csp_baseline else ''}
- cmd=['docker','run','--rm','--init','--name',name,'--network','none','--add-host','at400-ingest.test:127.0.0.1','--sysctl','net.ipv4.ip_unprivileged_port_start=0','--user',f'{os.getuid()}:{os.getgid()}','--cpus','2','--memory','6g','--shm-size','1g','-v',f'{source}:/w:ro','-v',f'{a.node_modules}:/w/plugins/webui/node_modules:ro','-v',f'{a.scratch}:/s','-v',f'{a.evidence}:/evidence','-w','/w/plugins/webui']
+ cmd=['docker','run','--rm','--init','--name',name,'--network','none','--add-host','at400-ingest.test:127.0.0.1','--sysctl','net.ipv4.ip_unprivileged_port_start=0','--user',f'{os.getuid()}:{os.getgid()}','--cpus','2','--memory','6g','--shm-size','1g','-v',f'{source}:/w:ro','-v',f'{a.scratch / "tls/cert.pem"}:/etc/ssl/certs/at400-fixture.pem:ro','-v',f'{a.node_modules}:/w/plugins/webui/node_modules:ro','-v',f'{a.scratch}:/s','-v',f'{a.evidence}:/evidence','-w','/w/plugins/webui']
  for k,v in ce.items():cmd += ['-e',k+'='+v]
  # Read the cgroup counters before Docker removes the container. The wrapper
  # preserves the browser's exit status, including a child killed by OOM.
@@ -48,6 +49,7 @@ exit "$status"
 """
  cmd += ['mcr.microsoft.com/playwright:v1.63.0-noble','sh','-c',measure,'at400-browser',
          'node_modules/@playwright/test/cli.js','test','--config','browser-tests/playwright.at400.config.ts']
+ if a.grep: cmd.extend(['--grep', a.grep])
  manifest['browser_memory_cap_bytes']=6*1024**3
  browser_start=resources();manifest['browser_start_resources']=browser_start
  assert browser_start['load']<8 and browser_start['ram']>=4e9 and browser_start['disk']>=5e9,browser_start

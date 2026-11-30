@@ -271,8 +271,8 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   const current = await room.coreCall<{revision: number}>("GET", `/v1/members/${person}`, undefined, operator);
   expect(current.status).toBe(200);
   expect((await room.coreCall("PATCH", `/v1/members/${person}`, {expected_revision: current.body.revision, display_name: personName}, operator)).status).toBe(200);
-  const created = await room.coreCall<{id?: string; channel?: {id: string}}>("POST", "/v1/channels", {name: channelName}, operator);
-  expect(created.status).toBe(201);
+  const created = await room.coreCall<{id?: string; channel?: {id: string}}>("POST", "/v1/channels", {name: channelName}, operator, {"Idempotency-Key": marker});
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
   const channelID = created.body.channel?.id ?? created.body.id;
   expect(channelID).toBeTruthy();
   await page.getByText(channelName, {exact: true}).click();
