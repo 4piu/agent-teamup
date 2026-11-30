@@ -136,7 +136,7 @@ export class W6RealRoom {
   startRoom(): void { this.teamup("server", "up", "-d"); }
   status(): Status { return JSON.parse(this.teamup("server", "status", "--json")) as Status; }
 
-  async protocolMismatchLauncher(mutateProtocol = true, fault?: (request: import("node:http").IncomingMessage, response: ServerResponse, body: string) => Promise<boolean>): Promise<ProtocolMismatchLaunch> {
+  async protocolMismatchLauncher(mutateProtocol = true, fault?: (request: import("node:http").IncomingMessage, response: ServerResponse, body: string) => Promise<boolean>, launcherEnv: NodeJS.ProcessEnv = {}): Promise<ProtocolMismatchLaunch> {
     // Preserve the real ID's validated terminal base32 character while using
     // a distinct namespace for this test-owned proxy endpoint.
     const fakeID = `prj_${this.roomID[4] === "0" ? "1" : "0"}${this.roomID.slice(5)}`;
@@ -212,7 +212,7 @@ export class W6RealRoom {
     const bootstrap = JSON.stringify({protocol_version: 2, project_id: fakeID, project_root: fakeRoot, socket_path: proxyEndpoint,
       plugin_id: "teamup.webui", config_path: fakeData, data_path: fakeData});
     let output = "";
-    const child = spawn(this.webui, [], {cwd: fakeRoot, env: this.environment({PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`, TEAMUP_CLIENT_BOOTSTRAP_FD: "3"}),
+    const child = spawn(this.webui, [], {cwd: fakeRoot, env: this.environment({PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`, ...launcherEnv, TEAMUP_CLIENT_BOOTSTRAP_FD: "3"}),
       stdio: ["ignore", "pipe", "pipe", "pipe"]});
     child.stdout?.on("data", (data: Buffer) => { output += data.toString("utf8"); });
     child.stderr?.on("data", (data: Buffer) => { output += data.toString("utf8"); });

@@ -5,17 +5,22 @@ import {join, resolve} from "node:path";
 import {boundsFindings} from "./bounds";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openSettings} from "./phone-controls";
-import {W6RealRoom} from "./w6-real-fixture";
+import {W6RealRoom, type ProtocolMismatchLaunch} from "./w6-real-fixture";
 
 const plugin = resolve(".");
 const host = "at400-ingest.test";
 const dsn = `https://at400fakepublickey@${host}/400`;
-const key = "error_reports_address";
+const reportsInitiallyEnabled = false;
+const disclosure = "Sends this page's errors and slow moments to the Teamup developers. Never your messages or names.";
 const switchName = "Send error reports from this browser";
 type Report = {path: string; auth: string; body: string};
+let launcher: ProtocolMismatchLaunch | undefined;
+let nonOperatorID: string | undefined;
 let room: W6RealRoom, ingest: Server, operator: string, reports: Report[], ingestStatus: number;
 
 test.beforeEach(async ({}, info) => {
+  launcher = undefined;
+  nonOperatorID = undefined;
   reports = [];
   ingestStatus = 200;
   // Only the disposable container maps this hostname to its own loopback.
@@ -40,25 +45,37 @@ test.afterEach(async () => {
   try {
     if (room) {
       writeFileSync(join(room.evidence, "ingest.json"), JSON.stringify(reports, null, 2));
-      await room.cleanup();
+      try { await launcher?.close(); } finally { await room.cleanup(); }
     }
   } finally {
     if (ingest) await new Promise<void>(done => { ingest.closeAllConnections(); ingest.close(() => done()); });
   }
 });
 
-async function config() {
-  const result = await room.coreCall<{revision: string; entries: {key: string; running: string}[]}>("GET", "/v1/config", undefined, operator);
-  expect(result.status).toBe(200);
-  return result.body;
-}
-
-async function launch(page: Page) {
-  const response = await page.goto(room.launchURL);
+async function launch(page: Page, asNonOperator = false) {
+  let identity: Record<string, unknown> | undefined;
+  if (asNonOperator) {
+    identity = {adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture",
+      subject_value: "at402-browser-reader", display_name: "AT402 scratch reader", connector_protocol: 1};
+    const enrolled = await room.coreCall<{member: {id: string}}>("POST", "/v1/sessions/agent:join",
+      {...identity, idempotency_key: "at402-browser-reader"});
+    expect(enrolled.status).toBe(200);
+    nonOperatorID = enrolled.body.member.id;
+  }
+  // The manager scrubs TEAMUP_* from client environments. Start the real
+  // launcher directly with the test DSN. For the reader, redirect only its
+  // bootstrap to a real room agent session; subsequent calls use that handle.
+  launcher = await room.protocolMismatchLauncher(false, async (request, response) => {
+    if (!identity || request.method !== "POST" || request.url !== "/v1/sessions/operator") return false;
+    const attached = await room.coreCall("POST", "/v1/sessions/agent", identity);
+    response.writeHead(attached.status, {"Content-Type": "application/json"}).end(JSON.stringify(attached.body));
+    return true;
+  }, {TEAMUP_ERROR_REPORTS_DSN: dsn});
+  const response = await page.goto(launcher.launchURL);
   const code = page.getByRole("textbox", {name: "Enter code", exact: true});
   await expect(code.or(page.locator(".connection"))).toBeVisible();
   if (await code.isVisible()) {
-    const pairing = await room.until(() => [...room.browserOutput.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)].at(-1)?.[1]);
+    const pairing = await room.until(() => [...launcher!.output().matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)].at(-1)?.[1]);
     await code.fill(pairing);
     await page.getByRole("button", {name: "Pair browser", exact: true}).click();
     await page.getByRole("textbox", {name: "Browser name", exact: true}).fill("AT400 scratch browser");
@@ -84,27 +101,19 @@ function toggle(dialog: Locator) {
   return dialog.getByRole("switch", {name: switchName, exact: true});
 }
 
-async function setAddress(page: Page, value: string) {
-  const panel = await settings(page, "Room");
-  const row = panel.locator(`[data-config-key="${key}"]`);
-  await expect(row.getByText("Send error reports to", {exact: true})).toBeVisible();
-  await row.getByRole("textbox").fill(value);
-  const saved = page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/v1/config/settings"));
-  await row.getByRole("button", {name: "Save", exact: true}).click();
-  expect((await saved).status()).toBe(200);
-  await expect.poll(async () => (await config()).entries.find(entry => entry.key === key)?.running).toBe(value);
-}
-
 async function closeSettings(page: Page) {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", {name: "Settings", exact: true})).toBeHidden();
 }
 
-async function enable(page: Page) {
-  await setAddress(page, dsn);
-  const control = toggle(await settings(page, "General"));
-  await expect(control).not.toBeChecked();
-  await control.click();
+async function enable(page: Page, asNonOperator = false) {
+  const panel = await settings(page, "General");
+  if (asNonOperator) await expect(panel.getByRole("tab", {name: "Room", exact: true})).toHaveCount(0);
+  const control = toggle(panel);
+  await expect(control).toBeEnabled();
+  await expect(control).toBeChecked({checked: reportsInitiallyEnabled});
+  await expect(panel.getByText(disclosure, {exact: true})).toBeVisible();
+  if (!reportsInitiallyEnabled) await control.click();
   await expect(control).toBeChecked();
   await closeSettings(page);
 }
@@ -196,46 +205,35 @@ async function reportOnce(page: Page, requests: string[], phase: string) {
   expect(forcedLongFrameCount() - frameCount).toBe(1);
 }
 
-for (const arm of ["address absent with saved opt-in", "address present with default off"] as const) {
-  test(`AT400 A-1 ${arm}`, async ({page}) => {
-    const requests = posts(page);
-    await launch(page);
-    if (arm === "address present with default off") await setAddress(page, dsn);
-    else {
-      // Seed the standard room browser preference without inventing a server setting.
-      await page.evaluate(projectID => {
-        const prefix = location.pathname.replace(/c\/[A-Za-z0-9_-]{43}\/$/, "");
-        localStorage.setItem(`teamup.webui.v1:${JSON.stringify([projectID, prefix, "error-reports"])}`, "true");
-      }, room.roomID);
-      await page.reload();
-    }
-    const panel = await settings(page, "General");
-    const control = toggle(panel);
-    await expect(control).toBeVisible();
-    if (arm === "address absent with saved opt-in") {
-      await expect(control).toBeDisabled();
-      await expect(panel.getByText("The room has no place to send reports yet.", {exact: true})).toBeVisible();
-    } else {
-      await expect(control).toBeEnabled();
-      await expect(control).not.toBeChecked();
-    }
-    await closeSettings(page);
-    await throwError(page, "AT400 off");
-    const draft = page.getByRole("textbox", {name: "Message", exact: true});
-    const keys = "abcdefghij".repeat(10);
-    await draft.pressSequentially(keys);
-    await expect(draft).toHaveValue(keys);
-    await quiet(page, requests);
-    expect(requests).toEqual([]);
-    expect(reports).toEqual([]);
-    expect(await sdkActive(page)).toBe(false);
-  });
-}
-
-test("AT400 A-2 enabled reports arrive through the real launcher", async ({page}) => {
+test("AT402 A-1 Off sends nothing and never starts the SDK", async ({page}) => {
+  if (reportsInitiallyEnabled) {
+    await page.addInitScript(projectID => {
+      if (!/^https?:$/.test(location.protocol)) return;
+      const prefix = location.pathname.replace(/c\/[A-Za-z0-9_-]{43}\/$/, "");
+      localStorage.setItem(`teamup.webui.v1:${JSON.stringify([projectID, prefix, "error-reports"])}`, "false");
+    }, room.roomID);
+  }
   const requests = posts(page);
   await launch(page);
-  await enable(page);
+  const control = toggle(await settings(page, "General"));
+  await expect(control).toBeEnabled();
+  await expect(control).not.toBeChecked();
+  await closeSettings(page);
+  await throwError(page, "AT402 off");
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  const keys = "abcdefghij".repeat(10);
+  await draft.pressSequentially(keys);
+  await expect(draft).toHaveValue(keys);
+  await quiet(page, requests);
+  expect(requests).toEqual([]);
+  expect(reports).toEqual([]);
+  expect(await sdkActive(page)).toBe(false);
+});
+
+test("AT402 A-2 a non-operator sends reports through the real launcher", async ({page}) => {
+  const requests = posts(page);
+  await launch(page, true);
+  await enable(page, true);
   const messages = ["AT400 uncaught marker", "AT400 console marker"];
   await throwError(page, messages[0]);
   await page.evaluate(value => console.error(new Error(value)), messages[1]);
@@ -258,16 +256,16 @@ test("AT400 A-2 enabled reports arrive through the real launcher", async ({page}
   }
 });
 
-test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({page}) => {
-  await launch(page);
-  await enable(page);
+test("AT402 A-3 a non-operator cannot forward private text, names or IDs", async ({page}) => {
+  await launch(page, true);
+  await enable(page, true);
   const marker = "at400-private-canary-41d07ed9";
   const channelName = marker + "-channel";
   const personName = marker + "-person";
   const fileName = marker + ".txt";
   const text = marker + "-message";
-  const snapshot = await room.coreCall<{caller: {member_id: string}}>("GET", "/v1/snapshot", undefined, operator);
-  const person = snapshot.body.caller.member_id;
+  const person = nonOperatorID;
+  if (!person) throw new Error("AT402 canary case needs a real non-operator member");
   const current = await room.coreCall<{revision: number}>("GET", `/v1/members/${person}`, undefined, operator);
   expect(current.status).toBe(200);
   expect((await room.coreCall("PATCH", `/v1/members/${person}`, {expected_revision: current.body.revision, display_name: personName}, operator)).status).toBe(200);
@@ -281,7 +279,7 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   });
   expect(peer.status).toBe(200);
   const cohort = await room.coreCall("PUT", `/v1/channels/${channelID}/cohort`, {
-    expected_revision: created.body.revision, member_ids: [peer.body.member.id],
+    expected_revision: created.body.revision, member_ids: [person, peer.body.member.id],
   }, operator);
   expect(cohort.status, JSON.stringify(cohort.body)).toBe(200);
   await page.getByRole("button", {name: `# ${channelName}`, exact: true}).click();
@@ -313,7 +311,7 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   }
 });
 
-test("AT400 A-5 switching stops and resumes once, ingest refusal stays silent", async ({page}) => {
+test("AT402 switching regression stops and resumes once, ingest refusal stays silent", async ({page}) => {
   const requests = posts(page);
   await launch(page);
   await enable(page);
@@ -357,31 +355,21 @@ test("AT400 A-5 switching stops and resumes once, ingest refusal stays silent", 
   await expect(page.getByRole("alert").filter({hasText: /error report|sentry/i})).toHaveCount(0);
 });
 
-test("AT400 A-5 clearing the address stops reports without reloading", async ({page}) => {
-  const requests = posts(page);
-  await launch(page);
-  await enable(page);
-  const pageStart = await page.evaluate(() => performance.timeOrigin);
-  await reportOnce(page, requests, "before address clear");
-  await setAddress(page, "");
-  await expect(toggle(await settings(page, "General"))).toBeDisabled();
-  await closeSettings(page);
-  const count = requests.length;
-  await throwError(page, "AT400 after address clear");
-  await quiet(page, requests);
-  expect(requests).toHaveLength(count);
-  expect(await page.evaluate(() => performance.timeOrigin)).toBe(pageStart);
-});
-
-test("AT400 Settings General and Room, bounds and accessibility", async ({page}) => {
+test("AT402 A-4 Settings General and Room, bounds and accessibility", async ({page}) => {
   await launch(page);
   for (const width of [1440, 390]) {
     await page.setViewportSize({width, height: 900});
     for (const tab of ["General", "Room"] as const) {
       const dialog = await settings(page, tab);
-      await expect(dialog.getByText("Error reports", {exact: true})).toBeVisible();
-      if (tab === "General") await expect(toggle(dialog)).toBeDisabled();
-      else await expect(dialog.locator(`[data-config-key="${key}"]`).getByRole("textbox")).toBeVisible();
+      if (tab === "General") {
+        await expect(dialog.getByText("Error reports", {exact: true})).toBeVisible();
+        await expect(toggle(dialog)).toBeEnabled();
+        await expect(toggle(dialog)).toBeChecked({checked: reportsInitiallyEnabled});
+        await expect(dialog.getByText(disclosure, {exact: true})).toBeVisible();
+      } else {
+        await expect(dialog.getByText("Error reports", {exact: true})).toHaveCount(0);
+        await expect(dialog.locator('[data-config-key="error_reports_address"]')).toHaveCount(0);
+      }
       await dialog.evaluate(async () => {
         await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined)));
       });

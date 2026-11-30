@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run AT-400 against a real scratch room and isolated loopback HTTPS ingest."""
+"""Run the error-report cases against a real scratch room and isolated loopback HTTPS ingest."""
 import argparse, hashlib, json, os, pathlib, shutil, socket, subprocess, time
 p=argparse.ArgumentParser()
 for name in ['head','scratch','evidence','node-modules']:p.add_argument('--'+name,required=True)
@@ -18,7 +18,7 @@ try:
  source=a.scratch/'source';source.mkdir();archive=subprocess.Popen(['git','archive',head],cwd=repo,stdout=subprocess.PIPE)
  subprocess.run(['tar','-x','-C',str(source)],stdin=archive.stdout,check=True);archive.stdout.close();assert archive.wait()==0
  browser=source/'plugins/webui/browser-tests'
- for filename in ['at400-error-reports.case.ts','playwright.at400.config.ts']:
+ for filename in ['at400-error-reports.case.ts','playwright.at400.config.ts','w6-real-fixture.ts']:
   shutil.copyfile(repo/'plugins/webui/browser-tests'/filename,browser/filename)
  for directory in ['home','config','cache','data','state','runtime','tmp','rooms','inputs','tls']:(a.scratch/directory).mkdir()
  subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','2','-subj','/CN=at400-ingest.test',
