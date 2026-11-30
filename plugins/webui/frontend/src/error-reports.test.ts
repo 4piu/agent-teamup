@@ -14,9 +14,9 @@ describe("AT-400 address (ER-1)", () => {
 
 describe("AT-400 exception value (ER-3)", () => {
   it.each([
-    ["short stays", "Cannot read 'x' of undefined", "Cannot read 'x' of undefined"],
+    ["short quoted part is replaced too", "Cannot read 'x' of undefined", "Cannot read … of undefined"],
     ["long quoted part is replaced", `Failed "${canary}" now`, "Failed … now"],
-    ["quoted at the limit stays", `a "${"x".repeat(40)}" b`, `a "${"x".repeat(40)}" b`],
+    ["empty and short quotes", `a "" b "y" c`, "a … b … c"],
     ["single and back quotes too", `'${"y".repeat(41)}' \`${"z".repeat(41)}\``, "… …"],
     ["cut to 200", "w".repeat(500), "w".repeat(200)]
   ])("%s", (_name, input, output) => { expect(cutValue(input)).toBe(output); });

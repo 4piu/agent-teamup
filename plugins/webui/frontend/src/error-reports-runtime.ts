@@ -45,5 +45,6 @@ export function useErrorReports(controller: RoomController, operator: boolean) {
     reports.current.apply(address, enabled);
   }, [address, enabled]);
   useEffect(() => () => reports.current?.apply("", false), []);
-  return {enabled, available: address !== "", set: setEnabled};
+  // Only the operator can read the address, so for anyone else the group is absent rather than saying the room has no place (spec 2026-11-30).
+  return operator ? {enabled, available: address !== "", set: setEnabled} : undefined;
 }

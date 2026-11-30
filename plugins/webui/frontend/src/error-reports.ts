@@ -9,9 +9,9 @@ export function validAddress(address: string): boolean {
   return /^https:\/\/[A-Za-z0-9]+@[A-Za-z0-9.-]+\/[0-9]+$/.test(address) && !address.includes("?") && !address.includes("#");
 }
 
-/** ER-3: an exception value is cut to 200 characters, every quoted part longer than 40 characters having been replaced by `…`. */
+/** ER-3: an exception value is cut to 200 characters, every quoted part, whatever its length, having been replaced by `…`. */
 export function cutValue(value: string): string {
-  const replaced = value.replace(/"[^"]*"|'[^']*'|`[^`]*`/g, (quoted) => quoted.length - 2 > 40 ? "…" : quoted);
+  const replaced = value.replace(/"[^"]*"|'[^']*'|`[^`]*`/g, () => "…");
   return [...replaced].slice(0, 200).join("");
 }
 

@@ -34,3 +34,9 @@ it("AT-400 General: without a valid address the switch is disabled and says why"
   await act(async () => sw().click());
   expect(set).not.toHaveBeenCalled();
 });
+
+it("AT-400 General: a browser that is not the operator's has no Error reports group", async () => {
+  await act(async () => root.render(<WebUISettings {...props} />));
+  expect([...host.querySelectorAll("legend")].map((el) => el.textContent)).not.toContain("Error reports");
+  expect(host.textContent).not.toContain("The room has no place to send reports yet.");
+});
