@@ -124,8 +124,9 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 		case teamupopencode.AdapterID:
 			connector.InstallState = string(opencodebootstrap.InspectBootstrap(selected.Root))
 		case teamupantigravity.ByocAdapterID:
-			if home, err := os.UserHomeDir(); err == nil {
-				inspection := teamupantigravity.InspectSetup(selected.Root, home)
+			launcher, launcherErr := connectorManagerExecutable(selected.Root)
+			if home, err := os.UserHomeDir(); err == nil && launcherErr == nil {
+				inspection := teamupantigravity.InspectSetup(selected.Root, home, launcher, selected.Binding.ProjectID)
 				connector.InstallState = string(inspection.State)
 				connector.PermissionRule = &diagnosticsRule{File: inspection.RuleFile, Present: inspection.RulePresent}
 			} else {

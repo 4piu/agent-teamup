@@ -54,7 +54,10 @@ type offer struct {
 	state   offerState
 	gen     int
 	stop    func() bool
-	result  chan localroom.DeliveryResult
+	// takeDone ends the acceptance timer's goroutine when the offer is
+	// accepted, cleared or taken again.
+	takeDone chan struct{}
+	result   chan localroom.DeliveryResult
 }
 
 type submission struct {
@@ -71,9 +74,14 @@ type port struct {
 	newTimer timerFunc
 	// notice runs at the first hooks hand-over of the process (AB-14).
 	notice func()
-	// publish sends an observed activity to the room.
+	// publish sends an observed activity to the room; it runs outside mu, in
+	// order, on its own goroutine, so a slow room never delays a hook answer.
 	publish func(localroom.AgentStatus)
 	trace   func(string)
+
+	outMu      sync.Mutex
+	outQueue   []outbound
+	outRunning bool
 
 	mu       sync.Mutex
 	busy     bool
@@ -256,6 +264,10 @@ func (p *port) clearOfferLocked(o *offer) {
 		o.stop()
 		o.stop = nil
 	}
+	if o.takeDone != nil {
+		close(o.takeDone)
+		o.takeDone = nil
+	}
 	o.gen++
 	if p.offer == o {
 		p.offer = nil
@@ -278,13 +290,22 @@ func (p *port) takeLocked(o *offer, state offerState) {
 	if o.stop != nil {
 		o.stop()
 	}
+	if o.takeDone != nil {
+		close(o.takeDone)
+	}
 	o.state = state
 	o.gen++
 	generation := o.gen
 	channel, stop := p.newTimer(p.wait)
 	o.stop = stop
+	done := make(chan struct{})
+	o.takeDone = done
 	go func() {
-		<-channel
+		select {
+		case <-channel:
+		case <-done:
+			return
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if p.offer == o && o.gen == generation && o.state != offerOffered {
@@ -306,12 +327,62 @@ func (p *port) Lookup(context.Context, connectorchat.LandingBatch) localroom.Del
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 }
 
+type outbound struct {
+	status localroom.AgentStatus
+	trace  string
+}
+
+// maxOutbound bounds the queue behind a stuck room; the oldest entries go
+// first, since only the newest observation matters.
+const maxOutbound = 32
+
+func (p *port) enqueue(item outbound, publish func(localroom.AgentStatus), trace func(string)) {
+	p.outMu.Lock()
+	p.outQueue = append(p.outQueue, item)
+	if len(p.outQueue) > maxOutbound {
+		p.outQueue = p.outQueue[len(p.outQueue)-maxOutbound:]
+	}
+	if p.outRunning {
+		p.outMu.Unlock()
+		return
+	}
+	p.outRunning = true
+	p.outMu.Unlock()
+	go func() {
+		for {
+			p.outMu.Lock()
+			if len(p.outQueue) == 0 {
+				p.outRunning = false
+				p.outMu.Unlock()
+				return
+			}
+			next := p.outQueue[0]
+			p.outQueue = p.outQueue[1:]
+			p.outMu.Unlock()
+			if trace != nil && next.trace != "" {
+				trace(next.trace)
+			}
+			if publish != nil {
+				publish(next.status)
+			}
+		}
+	}()
+}
+
 // HandleHook takes one hook request of the active conversation and returns
 // the answer's `print` value (AB-7, AB-10 to AB-12, AB-15).
 func (p *port) HandleHook(request HookRequest) string {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	answer := emptyHookAnswer
+	answer, item, publish, trace, ok := p.handleLocked(request)
+	p.mu.Unlock()
+	if ok {
+		p.enqueue(item, publish, trace)
+	}
+	return answer
+}
+
+func (p *port) handleLocked(request HookRequest) (answer string, item outbound, publish func(localroom.AgentStatus), trace func(string), ok bool) {
+	answer = emptyHookAnswer
 	continued := false
 	switch p.route {
 	case routeTmux:
@@ -330,8 +401,8 @@ func (p *port) HandleHook(request HookRequest) string {
 			p.landed = true
 		}
 	}
-	p.observeLocked(request, continued)
-	return answer
+	item, ok = p.observeLocked(request, continued)
+	return answer, item, p.publish, p.trace, ok
 }
 
 func (p *port) hooksStepLocked(request HookRequest) (string, bool) {
@@ -381,10 +452,10 @@ func encodeAnswer(value any) string {
 }
 
 // observeLocked applies AB-15: the newest observation wins.
-func (p *port) observeLocked(request HookRequest, continued bool) {
+func (p *port) observeLocked(request HookRequest, continued bool) (outbound, bool) {
 	observed, err := time.Parse(time.RFC3339Nano, request.ObservedAt)
 	if err != nil || (p.hasObs && observed.Before(p.observed)) {
-		return
+		return outbound{}, false
 	}
 	status := "busy"
 	if request.Event == "Stop" && !continued && request.FullyIdle != nil && *request.FullyIdle {
@@ -393,15 +464,14 @@ func (p *port) observeLocked(request HookRequest, continued bool) {
 	previous := p.status
 	p.observed, p.hasObs = observed, true
 	p.status, p.busy = status, status != "idle"
-	if p.publish != nil {
-		at := observed.UTC()
-		p.publish(localroom.AgentStatus{Status: status, ObservedAt: &at})
-	}
-	if p.tracing && status != previous && p.trace != nil {
-		p.trace("activity " + status + " from live " + request.Event + " at " + observed.UTC().Format(time.RFC3339Nano))
+	at := observed.UTC()
+	item := outbound{status: localroom.AgentStatus{Status: status, ObservedAt: &at}}
+	if p.tracing && status != previous {
+		item.trace = "activity " + status + " from live " + request.Event + " at " + at.Format(time.RFC3339Nano)
 	}
 	close(p.changed)
 	p.changed = make(chan struct{})
+	return item, true
 }
 
 // startTracing writes the activity line a delivery start shows.

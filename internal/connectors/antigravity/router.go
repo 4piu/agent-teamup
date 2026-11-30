@@ -322,14 +322,16 @@ func (r *router) join(ctx context.Context, request *mcp.CallToolRequest, input j
 		if result.RoomInstructions != nil && result.RoomInstructions.Revision > 0 {
 			output.Guidance = roomMemoryGuidance
 		}
-		r.finishJoin(enrollCtx, conversation, result, &output)
+		if err := r.finishJoin(enrollCtx, conversation, result, &output); err != nil {
+			return nil, nil, err
+		}
 	}
 	return r.joinReceipt(ctx, request, output, conversation)
 }
 
 // finishJoin pins the member, makes the conversation the active attachment and
 // starts delivery; a failure after the enrollment reports joined_offline.
-func (r *router) finishJoin(ctx context.Context, conversation string, result localroom.JoinResult, output *joinOutput) {
+func (r *router) finishJoin(ctx context.Context, conversation string, result localroom.JoinResult, output *joinOutput) error {
 	r.switchMu.Lock()
 	defer r.switchMu.Unlock()
 	r.mu.Lock()
@@ -341,8 +343,8 @@ func (r *router) finishJoin(ctx context.Context, conversation string, result loc
 	changed, pinErr := owner.ApplyJoin(connectorchat.PinnedMember{MemberID: result.MemberID, AuthorityEpoch: result.AuthorityEpoch}, result.Replayed)
 	if pinErr != nil {
 		r.mu.Unlock()
-		output.Outcome, output.Reason = "joined_offline", pinErr.Error()
-		return
+		// As the Claude connector: a pin conflict is the join's error.
+		return pinErr
 	}
 	var retired *retirement
 	if changed && r.active != nil && r.active.conversation == conversation {
@@ -353,7 +355,7 @@ func (r *router) finishJoin(ctx context.Context, conversation string, result loc
 	if retired != nil {
 		if err := retired.wait(ctx); err != nil {
 			output.Outcome, output.Reason = "joined_offline", err.Error()
-			return
+			return nil
 		}
 	}
 	r.mu.Lock()
@@ -364,7 +366,7 @@ func (r *router) finishJoin(ctx context.Context, conversation string, result loc
 		if r.closed {
 			r.mu.Unlock()
 			output.Outcome, output.Reason = "joined_offline", errRouterClosed.Error()
-			return
+			return nil
 		}
 		candidate := r.newAttachmentLocked(conversation)
 		r.mu.Unlock()
@@ -376,7 +378,7 @@ func (r *router) finishJoin(ctx context.Context, conversation string, result loc
 		}
 		if err != nil {
 			output.Outcome, output.Reason = "joined_offline", err.Error()
-			return
+			return nil
 		}
 		current = candidate
 	}
@@ -386,10 +388,11 @@ func (r *router) finishJoin(ctx context.Context, conversation string, result loc
 	_, ready, err := current.ready(ctx, true)
 	if err != nil {
 		output.Outcome, output.Reason = "joined_offline", err.Error()
-		return
+		return nil
 	}
 	output.presentation = &ready
 	output.Outcome = "joined_ready"
+	return nil
 }
 
 func (r *router) joinReceipt(ctx context.Context, request *mcp.CallToolRequest, output joinOutput, conversation string) (*mcp.CallToolResult, any, error) {

@@ -64,6 +64,9 @@ type fixture struct {
 	rooms    map[string][]*hostRoom
 	builds   map[string]int
 	members  map[string]string
+	// enrollAs, when set, is the member every join answers with.
+	enrollAs       string
+	enrollReplayed bool
 }
 
 func newFixture(t *testing.T, enrolled ...string) *fixture {
@@ -114,6 +117,9 @@ func (f *fixture) enroll(_ context.Context, subject, _ string) (localroom.JoinRe
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.enrolled[subject] = true
+	if f.enrollAs != "" {
+		return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: f.enrollAs, Replayed: f.enrollReplayed, EnrollmentRevision: 1}, nil
+	}
 	return localroom.JoinResult{AuthorityEpoch: 1, Outcome: localroom.JoinEnrolled, MemberID: f.member(subject), EnrollmentRevision: 1}, nil
 }
 
@@ -434,5 +440,22 @@ func TestIdleLimitTextOnceAtTheFirstHooksHandOver(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("idle limit logged %d times", n)
+	}
+}
+
+// Review finding 6: a pin conflict is the join's error, as in the Claude connector.
+func TestJoinPinConflictIsTheJoinsError(t *testing.T) {
+	f := newFixture(t)
+	session := f.connect()
+	if r := call(t, session, convA, "join", map[string]any{"idempotency_key": "k1"}); r.IsError {
+		t.Fatalf("first join: %q", text(r))
+	}
+	other, _ := identity.Generate("mem")
+	f.mu.Lock()
+	f.enrollAs, f.enrollReplayed = other, true
+	f.mu.Unlock()
+	r := call(t, session, convA, "join", map[string]any{"idempotency_key": "k2"})
+	if !r.IsError || strings.Contains(text(r), "joined_offline") {
+		t.Fatalf("conflict: error=%v %q", r.IsError, text(r))
 	}
 }

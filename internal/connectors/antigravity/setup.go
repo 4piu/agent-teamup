@@ -590,7 +590,10 @@ type SetupInspection struct {
 	RulePresent bool
 }
 
-func InspectSetup(projectRoot, home string) SetupInspection {
+// InspectSetup compares the entries with the install rendering for this
+// launcher and room (AB-20): a stale launcher path or another project's room
+// ID reads invalid.
+func InspectSetup(projectRoot, home, executable, roomID string) SetupInspection {
 	inspection := SetupInspection{State: InstallInvalid, RuleFile: UserSettingsPath(home)}
 	if !filepath.IsAbs(projectRoot) || !filepath.IsAbs(home) {
 		return inspection
@@ -600,7 +603,7 @@ func InspectSetup(projectRoot, home string) SetupInspection {
 			inspection.RulePresent = present
 		}
 	}
-	mcp, hooks := inspectMCP(projectRoot), inspectHooks(projectRoot)
+	mcp, hooks := inspectMCP(projectRoot, executable, roomID), inspectHooks(projectRoot, executable)
 	switch {
 	case mcp == InstallInstalled && hooks == InstallInstalled && inspection.RulePresent:
 		inspection.State = InstallInstalled
@@ -610,7 +613,7 @@ func InspectSetup(projectRoot, home string) SetupInspection {
 	return inspection
 }
 
-func inspectMCP(projectRoot string) InstallState {
+func inspectMCP(projectRoot, executable, roomID string) InstallState {
 	file, err := readSetupFile(projectRoot, workspaceMCPPath(projectRoot))
 	if err != nil {
 		return InstallInvalid
@@ -636,13 +639,22 @@ func inspectMCP(projectRoot string) InstallState {
 	if !ownedMCPEntry(entry) {
 		return InstallInvalid
 	}
-	if _, pinned := entry.(*object).values["env"].(*object).values[setupRoomEnv]; !pinned {
+	want := managedMCPEntry(executable, roomID)
+	got := newObject()
+	for _, key := range entry.(*object).keys {
+		if key != "disabled" { // the person's own value stays
+			got.set(key, entry.(*object).values[key])
+		}
+	}
+	wantJSON, _ := marshalPlain(want)
+	gotJSON, _ := marshalPlain(got)
+	if !bytes.Equal(wantJSON, gotJSON) {
 		return InstallInvalid
 	}
 	return InstallInstalled
 }
 
-func inspectHooks(projectRoot string) InstallState {
+func inspectHooks(projectRoot, executable string) InstallState {
 	file, err := readSetupFile(projectRoot, workspaceHooksPath(projectRoot))
 	if err != nil {
 		return InstallInvalid
@@ -662,11 +674,10 @@ func inspectHooks(projectRoot string) InstallState {
 	if !ok {
 		return InstallInvalid
 	}
-	commands, owned := teamupHandlers(set)
-	if !owned || len(commands) == 0 {
+	if _, owned := teamupHandlers(set); !owned {
 		return InstallInvalid
 	}
-	want, _ := marshalPlain(renderHookSet(commands[0]))
+	want, _ := marshalPlain(renderHookSet(HookCommand(executable)))
 	got, _ := marshalPlain(set)
 	if !bytes.Equal(want, got) {
 		return InstallInvalid

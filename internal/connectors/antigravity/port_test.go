@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -476,6 +477,18 @@ type published struct {
 	traces []string
 }
 
+func (pub *published) statuses() []string {
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	return append([]string(nil), pub.status...)
+}
+
+func (pub *published) traceLines() []string {
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	return append([]string(nil), pub.traces...)
+}
+
 func (pub *published) attach(p *port) {
 	p.publish = func(s localroom.AgentStatus) {
 		pub.mu.Lock()
@@ -490,8 +503,8 @@ func TestActivityFromEveryEventAndStopArm(t *testing.T) {
 	pub := &published{}
 	pub.attach(p)
 	p.startTracing()
-	if !reflect.DeepEqual(pub.traces, []string{"activity unknown at start"}) {
-		t.Fatalf("traces = %v", pub.traces)
+	if got := pub.traceLines(); !reflect.DeepEqual(got, []string{"activity unknown at start"}) {
+		t.Fatalf("traces = %v", got)
 	}
 	step := func(n int, event string, opts ...func(*HookRequest)) {
 		p.HandleHook(req(event, append([]func(*HookRequest){at("2026-11-30T10:00:0" + string(rune('0'+n)) + ".000Z")}, opts...)...))
@@ -504,8 +517,9 @@ func TestActivityFromEveryEventAndStopArm(t *testing.T) {
 	step(6, "Stop", stop(true))  // idle again
 	step(7, "PostInvocation")
 	want := []string{"busy", "busy", "idle", "busy", "busy", "idle", "busy"}
-	if !reflect.DeepEqual(pub.status, want) {
-		t.Fatalf("status = %v", pub.status)
+	waitFor(t, "published statuses", func() bool { return len(pub.statuses()) == len(want) && len(pub.traceLines()) == 6 })
+	if got := pub.statuses(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("status = %v", got)
 	}
 	wantTraces := []string{
 		"activity unknown at start",
@@ -515,8 +529,8 @@ func TestActivityFromEveryEventAndStopArm(t *testing.T) {
 		"activity idle from live Stop at 2026-11-30T10:00:06Z",
 		"activity busy from live PostInvocation at 2026-11-30T10:00:07Z",
 	}
-	if !reflect.DeepEqual(pub.traces, wantTraces) {
-		t.Fatalf("traces = %v", pub.traces)
+	if got := pub.traceLines(); !reflect.DeepEqual(got, wantTraces) {
+		t.Fatalf("traces = %v", got)
 	}
 }
 
@@ -528,8 +542,10 @@ func TestActivityStopAnsweredContinueIsBusyAndOlderObservationsAreIgnored(t *tes
 	submitAsync(t, p, context.Background(), prompt(batchA), false)
 	p.HandleHook(req("Stop", stop(true), at("2026-11-30T10:00:05.000Z")))
 	p.HandleHook(req("PreInvocation", at("2026-11-30T10:00:01.000Z"))) // older: ignored
-	if !reflect.DeepEqual(pub.status, []string{"busy"}) {
-		t.Fatalf("status = %v", pub.status)
+	waitFor(t, "status", func() bool { return len(pub.statuses()) == 1 })
+	time.Sleep(20 * time.Millisecond)
+	if got := pub.statuses(); !reflect.DeepEqual(got, []string{"busy"}) {
+		t.Fatalf("status = %v", got)
 	}
 }
 
@@ -554,5 +570,100 @@ func TestCapacityAndEncodedSizePerRoute(t *testing.T) {
 	if int64(hk.EncodedSize(connectorchat.Prompt{Text: over})) <= hk.Capacity() ||
 		int64(tm.EncodedSize(connectorchat.Prompt{Text: over})) > tm.Capacity() {
 		t.Fatal("boundary")
+	}
+}
+
+// Review finding 1: a slow room never delays a hook answer or the delivery side.
+func TestSlowStatusPublishNeitherDelaysHookAnswersNorBlocksSubmit(t *testing.T) {
+	clock := &fakeClock{}
+	p := hooksPort(clock)
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var got []string
+	p.publish = func(s localroom.AgentStatus) {
+		<-release
+		mu.Lock()
+		got = append(got, s.Status)
+		mu.Unlock()
+	}
+	p.HandleHook(req("SessionStart")) // the publisher is now stuck in publish
+	s := submitAsync(t, p, context.Background(), prompt(batchA), true)
+	start := time.Now()
+	answer := p.HandleHook(req("PreInvocation", at("2026-11-30T10:00:01.000Z"), inv(0)))
+	if !strings.HasPrefix(answer, `{"injectSteps"`) || time.Since(start) > 500*time.Millisecond {
+		t.Fatalf("answer %q after %v", answer, time.Since(start))
+	}
+	p.HandleHook(req("PostInvocation", at("2026-11-30T10:00:02.000Z"), ids(batchA)))
+	if r := s.wait(t); r.Outcome != localroom.DeliveryAccepted {
+		t.Fatalf("outcome = %+v", r)
+	}
+	if r := p.Lookup(context.Background(), connectorchat.LandingBatch{}); r.Outcome != localroom.DeliveryAccepted {
+		t.Fatalf("lookup = %+v", r)
+	}
+	close(release)
+	waitFor(t, "ordered publication", func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == 3 })
+}
+
+// Review finding 2: no goroutine outlives its offer.
+func TestOffersLeaveNoGoroutineBehind(t *testing.T) {
+	clock := &fakeClock{}
+	p := hooksPort(clock)
+	before := runtime.NumGoroutine()
+	for i := 0; i < 40; i++ {
+		id := "bat_" + strings.Repeat(string(rune('a'+i%26)), 25) + string(rune('a'+i/26))
+		s := submitAsync(t, p, context.Background(), prompt(id), false)
+		p.HandleHook(req("Stop", stop(true)))
+		p.HandleHook(req("Stop", stop(true))) // a retake
+		p.HandleHook(req("PreInvocation", inv(0)))
+		if r := s.wait(t); r.Outcome != localroom.DeliveryAccepted {
+			t.Fatalf("%d: %+v", i, r)
+		}
+	}
+	waitFor(t, "goroutines to end", func() bool { return runtime.NumGoroutine() <= before+3 })
+}
+
+// Review finding 3 (Method "taken by PreInvocation"): only the hand-over's ID accepts.
+func TestTakenByPreInvocationIsNotAcceptedWithoutTheHandOversID(t *testing.T) {
+	for _, event := range []string{"PostInvocation", "PostToolUse", "PreInvocation", "SessionStart"} {
+		p := hooksPort(&fakeClock{})
+		s := submitAsync(t, p, context.Background(), prompt(batchA), true)
+		p.HandleHook(req("PreInvocation", inv(0)))
+		p.HandleHook(req(event, at("2026-11-30T10:00:01.000Z"), ids(batchB)))
+		p.HandleHook(req(event, at("2026-11-30T10:00:02.000Z")))
+		p.HandleHook(req("Stop", at("2026-11-30T10:00:03.000Z"), stop(true)))
+		select {
+		case <-s.done:
+			t.Fatalf("%s without the ID accepted", event)
+		case <-time.After(20 * time.Millisecond):
+		}
+		p.HandleHook(req("PostToolUse", at("2026-11-30T10:00:04.000Z"), ids(batchA)))
+		if r := s.wait(t); r.Outcome != localroom.DeliveryAccepted {
+			t.Fatalf("outcome = %+v", r)
+		}
+	}
+}
+
+// Review finding 4 (Method "taken by Stop"): only the next PreInvocation accepts.
+func TestTakenByStopIsNotAcceptedByOtherEvents(t *testing.T) {
+	p := hooksPort(&fakeClock{})
+	s := submitAsync(t, p, context.Background(), prompt(batchA), false)
+	if got := p.HandleHook(req("Stop", stop(true))); !strings.HasPrefix(got, `{"decision":"continue"`) {
+		t.Fatal(got)
+	}
+	for i, event := range []string{"PostInvocation", "PostToolUse", "SessionStart", "Stop"} {
+		opts := []func(*HookRequest){at("2026-11-30T10:00:0" + string(rune('1'+i)) + ".000Z")}
+		if event == "Stop" {
+			opts = append(opts, stop(false))
+		}
+		p.HandleHook(req(event, opts...))
+	}
+	select {
+	case <-s.done:
+		t.Fatal("accepted by an event other than PreInvocation")
+	case <-time.After(20 * time.Millisecond):
+	}
+	p.HandleHook(req("PreInvocation", at("2026-11-30T10:00:09.000Z"), inv(1)))
+	if r := s.wait(t); r.Outcome != localroom.DeliveryAccepted {
+		t.Fatalf("outcome = %+v", r)
 	}
 }

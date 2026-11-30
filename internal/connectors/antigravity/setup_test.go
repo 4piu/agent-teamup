@@ -247,42 +247,56 @@ func TestUninstallRefusesForeignEntries(t *testing.T) {
 
 func TestInspectSetupStates(t *testing.T) {
 	project, home := setupDirs(t)
-	got := InspectSetup(project, home)
+	got := InspectSetup(project, home, "/opt/teamup", testRoom)
 	if got.State != InstallNotInstalled || got.RulePresent ||
 		got.RuleLocationLine() != "  Permission rule: missing from "+UserSettingsPath(home) {
 		t.Fatalf("empty = %+v", got)
 	}
 	installSetup(t, project, home, "/opt/teamup")
-	got = InspectSetup(project, home)
+	got = InspectSetup(project, home, "/opt/teamup", testRoom)
 	if got.State != InstallInstalled || got.RuleLocationLine() != "  Permission rule: mcp(teamup/*) in "+UserSettingsPath(home) {
 		t.Fatalf("installed = %+v", got)
 	}
 	// Rule removed: the workspace entries remain, so the setup is invalid.
 	mustWrite(t, UserSettingsPath(home), `{}`)
-	if got = InspectSetup(project, home); got.State != InstallInvalid || got.RulePresent {
+	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid || got.RulePresent {
 		t.Fatalf("no rule = %+v", got)
 	}
 	installSetup(t, project, home, "/opt/teamup")
 	// One entry only.
 	mustWrite(t, workspaceHooksPath(project), `{}`)
-	if got = InspectSetup(project, home); got.State != InstallInvalid {
+	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid {
 		t.Fatalf("half = %+v", got)
 	}
 	// A hook set that was edited is invalid.
 	installSetup(t, project, home, "/opt/teamup")
 	mustWrite(t, workspaceHooksPath(project), strings.Replace(readText(t, workspaceHooksPath(project)), `"timeout": 10`, `"timeout": 99`, 1))
-	if got = InspectSetup(project, home); got.State != InstallInvalid {
+	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid {
 		t.Fatalf("edited = %+v", got)
+	}
+	// Another launcher or another project's room reads invalid (review finding 5).
+	installSetup(t, project, home, "/opt/teamup")
+	if got = InspectSetup(project, home, "/usr/bin/teamup", testRoom); got.State != InstallInvalid {
+		t.Fatalf("stale launcher = %+v", got)
+	}
+	if got = InspectSetup(project, home, "/opt/teamup", "prj_11111111111111111111111111"); got.State != InstallInvalid {
+		t.Fatalf("other room = %+v", got)
+	}
+	// A `disabled` value the person set does not make it invalid.
+	mustWrite(t, workspaceMCPPath(project), strings.Replace(readText(t, workspaceMCPPath(project)), `"command"`, `"disabled": false,
+      "command"`, 1))
+	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInstalled {
+		t.Fatalf("disabled kept = %+v", got)
 	}
 	// Plain uninstall: not installed, rule line follows the file.
 	mustWrite(t, workspaceHooksPath(project), `{}`)
 	mustWrite(t, workspaceMCPPath(project), `{}`)
-	if got = InspectSetup(project, home); got.State != InstallNotInstalled || !got.RulePresent {
+	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallNotInstalled || !got.RulePresent {
 		t.Fatalf("uninstalled = %+v", got)
 	}
 	// Foreign entry.
 	mustWrite(t, workspaceMCPPath(project), `{"mcpServers":{"teamup":{"command":"other"}}}`)
-	if got = InspectSetup(project, home); got.State != InstallInvalid {
+	if got = InspectSetup(project, home, "/opt/teamup", testRoom); got.State != InstallInvalid {
 		t.Fatalf("foreign = %+v", got)
 	}
 }
@@ -294,5 +308,17 @@ func mustWrite(t *testing.T, path, text string) {
 	}
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Review finding 7: an entry with the marker but other args is not Teamup's.
+func TestEntryWithOtherArgsIsForeign(t *testing.T) {
+	project, home := setupDirs(t)
+	mustWrite(t, workspaceMCPPath(project), `{"mcpServers":{"teamup":{"command":"teamup","args":["serve"],"env":{"TEAMUP_ANTIGRAVITY_CONNECTOR":"byoc-v1"}}}}`)
+	if _, err := PlanInstall(project, home, "teamup", testRoom); err == nil || !strings.Contains(err.Error(), "conflicting Teamup Antigravity server already exists in ") {
+		t.Fatalf("error = %v", err)
+	}
+	if got := InspectSetup(project, home, "teamup", testRoom); got.State != InstallInvalid {
+		t.Fatalf("state = %+v", got)
 	}
 }

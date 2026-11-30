@@ -66,7 +66,12 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	antigravityPlan, err := teamupantigravity.PlanInstall(root, home, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	launcher := filepath.Join(t.TempDir(), "teamup")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", launcher)
+	antigravityPlan, err := teamupantigravity.PlanInstall(root, home, launcher, initialized.Binding.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +321,8 @@ func TestDiagnosticsAntigravityStatesAndRuleLine(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", "")
+	t.Setenv("PATH", t.TempDir()) // no launcher on PATH: the setup points to `teamup`
 	t.Chdir(root)
 	ruleLine := func() (string, string) {
 		_, human, _ := invoke(t, []string{"diagnostics"}, nil)
