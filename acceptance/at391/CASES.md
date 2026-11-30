@@ -43,9 +43,11 @@ Run from this tester checkout (or its exact committed successor):
 python3 acceptance/at391/run.py --head a253054c5cec354c81185849fc9528f6490b5291 --scratch /var/tmp/at391-control --evidence /home/foo/Documents/Project/teamup-work/logs/at391/tess/control --node-modules /home/foo/Documents/Project/agent-teamup/plugins/webui/node_modules
 ```
 
-The runner records product/tester heads, commands and file hashes. It acquires
+The runner records product/tester heads, commands and file hashes. Browser runs acquire
 heavy.lock once, checks load <8/RAM >=4 GB/disk >=5 GB, and removes only its own
 lock. A busy lock exits immediately. It archives the product head and stages
 only this acceptance directory and two temporary browser files. No source
 build modifies shipping assets. A-5 is one Chromium case, retries disabled.
 Original failures and setup failures remain in separate evidence directories.
+`--only reader` is a scoped, model-free helper check and does not take the heavy
+lock; `--only browser` runs A-5 alone after the reader proof.

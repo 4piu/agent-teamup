@@ -21,7 +21,7 @@ class AntigravityRoom extends WorkerviewRoom {
   await expect.poll(async()=>{const r=await this.coreCall<any>('GET','/v1/hosts',undefined,this.operator);this.hostID=r.body.hosts?.find((h:any)=>h.report?.adapters?.some((a:any)=>a.adapter==='antigravity-acp'&&a.available))?.host_id??'';return this.hostID;},{timeout:60000}).not.toBe('');
  }
  async create(name:string):Promise<WVWorker>{
-  const r=await this.coreCall<any>('POST','/v1/workers',{kind:'create',args:{host:this.hostID,template:'at391',folder:this.project,model:'gemini-3.8-flash-low',autocompact:'auto',display_name:name,description:'AT391 no-model scratch worker'},idempotency_key:'at391-create'},this.operator);
+  const r=await this.coreCall<any>('POST','/v1/workers',{kind:'create',args:{host:this.hostID,template:'at391',folder:this.project,model:'gemini-3.8-flash-low',effort:null,autocompact:'auto',display_name:name,description:'AT391 no-model scratch worker'},idempotency_key:'at391-create'},this.operator);
   expect(r.status,JSON.stringify(r.body)).toBe(201);await this.waitState(r.body.member_id,'running','idle');
   const conversation='7feb2913-9f4c-49f3-a328-1a8f1dc67fbd';return {member:r.body.member_id,name,conversation,history:join(this.profile,'home/.gemini/antigravity-cli/brain',conversation,'.system_generated/logs/transcript_full.jsonl')};
  }
@@ -41,6 +41,11 @@ test('A-5 Antigravity saved transcript and missing file through real host room p
   await expect.soft(view.getByText("[person's prompt]",{exact:true})).toBeVisible();
   await expect.soft(view.getByText('[landed Teamup mail]',{exact:true})).toBeVisible();
   await expect.soft(view.getByText('[assistant reply]',{exact:true})).toBeVisible();
+  const groups=view.locator('.worker-conversation-group-button');
+  for(let i=0;i<await groups.count();i++)if(await groups.nth(i).getAttribute('aria-expanded')==='false')await groups.nth(i).click();
+  await expect.soft(view.getByText("printf '[redacted]'",{exact:true})).toBeVisible();
+  const details=view.getByRole('button',{name:'Details',exact:true});await expect.soft(details).toHaveCount(3);
+  if(await details.count()){await details.first().click();await expect.soft(view.getByText('[command output]',{exact:true})).toBeVisible();}
   // Also inspect the unmodified route answer, proving items passed the room long poll.
   await expect.soft.poll(()=>replies.some(r=>r.status===200&&r.body.items?.some((i:any)=>i.id==='s4:0'&&i.tool?.status==='done'&&i.tool?.output==='[command output]'))).toBe(true);
   await expect.soft(view.getByText('[system message]',{exact:true})).toHaveCount(0);
