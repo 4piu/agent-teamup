@@ -275,7 +275,7 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   expect(created.status, JSON.stringify(created.body)).toBe(201);
   const channelID = created.body.channel?.id ?? created.body.id;
   expect(channelID).toBeTruthy();
-  await page.getByText(channelName, {exact: true}).click();
+  await page.getByRole("button", {name: `# ${channelName}`, exact: true}).click();
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   await draft.fill(text);
   await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: fileName, mimeType: "text/plain", buffer: Buffer.from(marker)});
