@@ -91,6 +91,26 @@ test("one Escape closes a pasted mention list until typing or a caret move reope
   await expect(list, "moving the caret inside the mention is allowed to reopen suggestions").toBeVisible();
 });
 
+test("one Escape closes a programmatically filled mention list until a new input event", async ({page}) => {
+  await ready(page);
+  const box = page.getByRole("textbox", {name: "Message", exact: true});
+  const list = page.getByRole("listbox", {name: "Members to mention", exact: true});
+  await box.fill("@Owner");
+  await expect(list).toBeVisible();
+
+  await box.press("Escape");
+  await expect(list, "one Escape closes suggestions after a programmatic value change").toHaveCount(0);
+  await page.waitForTimeout(250);
+  await expect(list, "the dismissed list stays closed without a new input event").toHaveCount(0);
+
+  await box.type("x");
+  await expect(list, "typing is allowed to reopen mention suggestions").toBeVisible();
+  await box.press("Escape");
+  await expect(list).toHaveCount(0);
+  await box.press("ArrowLeft");
+  await expect(list, "moving the caret into a mention is allowed to reopen suggestions").toBeVisible();
+});
+
 test("picker keeps every candidate and follows saved member order", async ({page, request}) => {
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   const extra = Array.from({length: 10}, (_, index) => ({...snapshot.members[0], id: `mem_extra_${index}`, display_name: `Person ${index}`}));
