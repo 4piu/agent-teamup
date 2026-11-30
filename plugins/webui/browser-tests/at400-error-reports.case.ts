@@ -9,7 +9,7 @@ import {W6RealRoom} from "./w6-real-fixture";
 
 const plugin = resolve(".");
 const host = "at400-ingest.test";
-const dsn = `https://at400-fake-public-key@${host}/400`;
+const dsn = `https://at400fakepublickey@${host}/400`;
 const key = "error_reports_address";
 const switchName = "Send error reports from this browser";
 type Report = {path: string; auth: string; body: string};
@@ -112,7 +112,7 @@ async function enable(page: Page) {
 function posts(page: Page) {
   const seen: string[] = [];
   page.on("request", r => {
-    if (new URL(r.url()).pathname === "/error-reports") seen.push(r.postData() ?? "");
+    if (r.method() === "POST" && new URL(r.url()).pathname.endsWith("/error-reports")) seen.push(r.postData() ?? "");
   });
   return seen;
 }
@@ -162,16 +162,23 @@ function exception(message: string) {
   return payloads().find(event => event.exception?.values?.some(value => value.value === message));
 }
 
+type ReportSpan = {
+  op?: string;
+  description?: string;
+  start_timestamp?: number;
+  timestamp?: number;
+  end_timestamp?: number;
+  attributes?: {"sentry.op"?: {value?: string}};
+};
+
 function forcedLongFrameCount() {
-  const spans = payloads().flatMap(event => {
-    const entry = event as EventPayload & {spans?: unknown[]; description?: string; op?: string};
-    return [...(entry.spans ?? []), entry];
-  });
-  return spans.filter(value => {
-    const span = value as {description?: string; op?: string; start_timestamp?: number; timestamp?: number;
-      startTimestamp?: number; endTimestamp?: number};
-    return /long.animation.frame|long.animation|longtask/i.test(`${span.op} ${span.description}`) &&
-      (span.timestamp ?? span.endTimestamp ?? 0) - (span.start_timestamp ?? span.startTimestamp ?? 0) >= 0.25;
+  return payloads().flatMap(event => {
+    const entry = event as EventPayload & ReportSpan & {spans?: ReportSpan[]; items?: ReportSpan[]};
+    return [...(entry.spans ?? []), ...(entry.items ?? []), entry];
+  }).filter(span => {
+    const op = span.attributes?.["sentry.op"]?.value ?? span.op;
+    const duration = (span.timestamp ?? span.end_timestamp ?? 0) - (span.start_timestamp ?? 0);
+    return /long.animation.frame|long.animation|longtask/i.test(`${op} ${span.description}`) && duration >= 0.25;
   }).length;
 }
 
@@ -246,7 +253,7 @@ test("AT400 A-2 enabled reports arrive through the real launcher", async ({page}
   expect(reports.length).toBeGreaterThanOrEqual(3);
   for (const report of reports) {
     expect(report.path).toBe("/api/400/envelope/");
-    expect(report.auth).toContain("sentry_key=at400-fake-public-key");
+    expect(report.auth).toContain("sentry_key=at400fakepublickey");
     expect(requests).toContain(report.body);
   }
 });
@@ -326,7 +333,7 @@ test("AT400 A-5 switching and live address removal stop reports, ingest refusal 
   await reportOnce(page, requests, "re-enabled state");
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(pageStart);
   ingestStatus = 503;
-  const refusal = page.waitForResponse(r => new URL(r.url()).pathname === "/error-reports");
+  const refusal = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/error-reports"));
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("keep this scratch draft");
   const count = requests.length;
