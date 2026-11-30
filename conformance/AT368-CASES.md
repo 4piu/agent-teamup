@@ -19,8 +19,41 @@ Base: `13cd04d70053e7b826465202ac1829e3aba3cb81`. Spec:
   characters, underscore and non-ASCII with the exact 400 code/text, without
   changing any field or revision.
 
-Wanda: A-3 defaults/rename and A-4 family tabs/choice/save/default/reload,
-focused browser on Edit details, roster, conversation and member card,
-including the page-change bounds and accessibility checks. A-5 is Vera's
-page-unit case. A-6 is install smoke. A-1's live-room-copy migration rehearsal
-and visual verification are separate from this synthetic-copy test.
+## A-3 — defaults and rename-driven initials
+
+- Enrol a fresh agent and attach a person with neither picture field set. The
+  agent's Edit details dialog selects **Robots**, the person's Edit profile
+  dialog selects **Initials**, and each default choice is the picture shown for
+  that member.
+- Rename the person without choosing a picture. The save sends the name only,
+  keeps both picture fields unset, and the person's displayed default initials
+  change to match the new name.
+- An already chosen family and seed are not replaced by either kind-based
+  default when the member is renamed.
+
+## A-4 — family choice, persistence and default
+
+- Edit a fresh agent. The Picture field exposes exactly the eight family tabs
+  in the specified order; changing tabs changes the seven shown choices without
+  saving anything.
+- Choose a non-default **Pixel art** picture and Save. Exactly one member PATCH
+  carries the current revision plus `avatar_family: "pixel"` and the chosen
+  non-empty `avatar_seed` together.
+- The chosen picture appears for that member in the roster, their conversation
+  message and their member card. Reloading keeps the same picture and reopens
+  Edit details with **Pixel art** and the current choice selected.
+- Choose **Default picture** and Save. Exactly one PATCH clears both picture
+  fields with empty strings; the stored member has both values unset and the
+  agent returns to its Robots default.
+
+## Touched-screen acceptance
+
+- At desktop and phone widths, in light and dark themes, scan Edit details, the
+  roster, a conversation containing the member and the open member card for
+  layout-bounds and WCAG accessibility findings. The family strip follows the
+  existing SR-2a overflow behavior, all choices remain operable, and no screen
+  gains an overflow, overlap, clipping or accessibility finding.
+
+A-5 is Vera's page-unit case. A-6 is install smoke. A-1's live-room-copy
+migration rehearsal and visual verification are separate from this
+synthetic-copy test.

@@ -22,7 +22,7 @@ async function open(page:Page,entry=room.launchURL,output=()=>room.browserOutput
  await pairFromTerminal(page,entry,output);await expect(page.locator(".connection"),"setup: real paired page connected").toHaveAttribute("data-state","connected");
 }
 async function target(){
- const joined=await room.coreCall<{outcome:string;member:{id:string;revision:number;display_name:string;avatar_seed:string|null}}>("POST","/v1/sessions/agent:join",{
+ const joined=await room.coreCall<{outcome:string;member:{id:string;revision:number;display_name:string;avatar_family:string|null;avatar_seed:string|null}}>("POST","/v1/sessions/agent:join",{
   adapter_id:"next-slice-scripted",adapter_version:"1",subject_namespace:"next-slice",subject_value:"avatar-target",display_name:"Avatar target",idempotency_key:"next-slice-avatar-target",connector_protocol:1});
  expect(joined.status,"setup: model-free enrollment").toBe(200);expect(joined.body.outcome).toBe("enrolled");return joined.body.member;
 }
@@ -99,7 +99,7 @@ test("AT220-01 slice: running room name appears in the header and not in General
 test("AT220-02 slice: avatar uses one revision PATCH, persists and reloads on a second tab",async({page,context})=>{
  const m=await target();await open(page);const dialog=await edit(page);const src=await choose(dialog);const sent=writes(page,m.id);
  await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);
- expect(sent).toHaveLength(1);expect(sent[0]).toMatchObject({expected_revision:m.revision,avatar_seed:expect.any(String)});const saved=await member(m.id);expect(saved.avatar_seed).toEqual((sent[0] as any).avatar_seed);
+ expect(sent).toHaveLength(1);expect(sent[0]).toMatchObject({expected_revision:m.revision,avatar_family:"robots",avatar_seed:expect.any(String)});const saved=await member(m.id);expect(saved).toMatchObject({avatar_family:"robots",avatar_seed:(sent[0] as any).avatar_seed});
  const peer=await context.newPage();await peer.goto(page.url());await expect(peer.locator(".connection")).toHaveAttribute("data-state","connected");await peer.reload();
  const toggle=peer.getByRole("button",{name:"Members",exact:true});if(peer.viewportSize()!.width<600)await toggle.click();
  await expect(peer.locator("#roster-panel .person").filter({hasText:"Avatar target"}).locator("img.member-avatar")).toHaveAttribute("src",src);
@@ -107,8 +107,8 @@ test("AT220-02 slice: avatar uses one revision PATCH, persists and reloads on a 
 test("AT220-02 slice A25: name, description and picture commit together in one PATCH",async({page})=>{
  const m=await target();await open(page);const dialog=await edit(page);await choose(dialog);await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Combined draft");await dialog.getByRole("textbox",{name:"Description",exact:true}).fill("Combined description");const sent=writes(page,m.id);
  await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);
- expect(sent).toEqual([{expected_revision:m.revision,display_name:"Combined draft",description:"Combined description",avatar_seed:expect.any(String)}]);
- const saved=await member(m.id);expect(saved).toMatchObject({display_name:"Combined draft",description:"Combined description",avatar_seed:(sent[0] as any).avatar_seed,revision:m.revision+1});
+ expect(sent).toEqual([{expected_revision:m.revision,display_name:"Combined draft",description:"Combined description",avatar_family:"robots",avatar_seed:expect.any(String)}]);
+ const saved=await member(m.id);expect(saved).toMatchObject({display_name:"Combined draft",description:"Combined description",avatar_family:"robots",avatar_seed:(sent[0] as any).avatar_seed,revision:m.revision+1});
 });
 test("AT220-02 slice A25: a 409 keeps every draft with the member review action",async({page})=>{
  const m=await target();await open(page);const dialog=await edit(page);const src=await choose(dialog);await dialog.getByRole("textbox",{name:"Name",exact:true}).fill("Kept name");await dialog.getByRole("textbox",{name:"Description",exact:true}).fill("Kept description");
@@ -117,7 +117,7 @@ test("AT220-02 slice A25: a 409 keeps every draft with the member review action"
  });
  const refused=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/api/v1/members/${m.id}`)&&r.request().method()==="PATCH"&&r.status()===409);
  await dialog.getByRole("button",{name:"Save",exact:true}).click();await refused;
- expect(sent[0]).toEqual({expected_revision:m.revision,display_name:"Kept name",description:"Kept description",avatar_seed:expect.any(String)});
+ expect(sent[0]).toEqual({expected_revision:m.revision,display_name:"Kept name",description:"Kept description",avatar_family:"robots",avatar_seed:expect.any(String)});
  await expect(dialog.getByRole("textbox",{name:"Name",exact:true})).toHaveValue("Kept name");await expect(dialog.getByRole("textbox",{name:"Description",exact:true})).toHaveValue("Kept description");
  await expect.poll(()=>dialog.locator('.picture-field input:checked').evaluate(n=>n.closest("label")!.querySelector("img")!.src)).toBe(src);
  await expect(dialog).toContainText("Someone changed this member while you were editing. Current name: Other name; current description: Other description. Your draft is kept.");
@@ -125,10 +125,10 @@ test("AT220-02 slice A25: a 409 keeps every draft with the member review action"
  await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);
  expect(sent).toHaveLength(2);expect((sent[1] as any).expected_revision).toBe(m.revision+1);expect(await member(m.id)).toMatchObject({display_name:"Kept name",description:"Kept description",avatar_seed:(sent[1] as any).avatar_seed});
 });
-test("AT220-02 slice: default picture clears with an empty string and restores member-ID artwork",async({page})=>{
+test("AT220-02 slice: default picture clears both fields and restores Robots artwork",async({page})=>{
  const m=await target();const seed=await room.coreCall("PATCH",`/v1/members/${m.id}`,{expected_revision:m.revision,avatar_seed:"chosen-seed"},operator);expect(seed.status).toBe(200);
  await open(page);const dialog=await edit(page);const defaultPicture=dialog.getByRole("radio",{name:"Default picture",exact:true});await defaultPicture.check();const sent=writes(page,m.id);
- await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);expect(sent).toHaveLength(1);expect(sent[0]).toMatchObject({expected_revision:m.revision+1,avatar_seed:""});expect((await member(m.id)).avatar_seed).toBeNull();
+ await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);expect(sent).toEqual([{expected_revision:m.revision+1,avatar_family:"",avatar_seed:""}]);expect(await member(m.id)).toMatchObject({avatar_family:null,avatar_seed:null});
 });
 
 test("AT220-02 slice A25: an avatar-only draft requires review of a newer member revision",async({page})=>{

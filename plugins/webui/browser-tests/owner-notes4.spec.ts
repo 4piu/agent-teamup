@@ -37,7 +37,7 @@ async function editCodex(page: Page) {
   return page.getByRole("dialog").filter({has:page.getByRole("group",{name:"Picture",exact:true})});
 }
 function pictureWrites(page: Page) {
- const writes: Array<{expected_revision:number;avatar_seed?:string;display_name?:string;description?:string}>=[];
+ const writes: Array<{expected_revision:number;avatar_family?:string;avatar_seed?:string;display_name?:string;description?:string}>=[];
  page.on("request",(request:Request)=>{if(new URL(request.url()).pathname.endsWith("/api/v1/members/mem_codex")&&request.method()==="PATCH")writes.push(request.postDataJSON());});return writes;
 }
 async function canonicalMember(page:Page){return (await page.request.get(`${mock}/test/snapshot`)).json().then(s=>s.members.find((m:{id:string})=>m.id==="mem_codex"));}
@@ -327,7 +327,7 @@ test("read and seen receipts show the reader's picture", async ({page, request})
 
 test("A24: Picture 3 PATCHes the member and updates members and messages across reload",async({page})=>{
  await loadDemo(page);const before=await canonicalMember(page);const dialog=await editCodex(page);const writes=pictureWrites(page);const picture=dialog.getByRole("radio",{name:"Picture 3",exact:true});const src=await picture.evaluate(n=>n.closest("label")!.querySelector("img")!.src);await picture.check();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);
- expect(writes).toEqual([{expected_revision:before.revision,avatar_seed:expect.any(String)}]);expect((await canonicalMember(page)).avatar_seed).toBe(writes[0].avatar_seed);
+ expect(writes).toEqual([{expected_revision:before.revision,avatar_family:"robots",avatar_seed:expect.any(String)}]);expect(await canonicalMember(page)).toMatchObject({avatar_family:"robots",avatar_seed:writes[0].avatar_seed});
  await expect(page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar')).toHaveAttribute("src",src);await page.reload();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");const avatar=page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');await expect(avatar).toHaveAttribute("src",src);await expect.poll(()=>avatar.evaluate(n=>(n as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 });
 
@@ -343,8 +343,8 @@ test("A25: a stale combined member PATCH keeps every draft and uses the member c
  await expect(dialog.getByRole("textbox",{name:"Name",exact:true})).toHaveValue("Kept name");await expect(dialog.getByRole("textbox",{name:"Description",exact:true})).toHaveValue("Kept description");await expect.poll(()=>dialog.locator('.picture-field input:checked').evaluate(n=>n.closest("label")!.querySelector("img")!.src)).toBe(chosen);await expect(dialog).toContainText("Someone changed this member while you were editing.");await expect(dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true})).toBeVisible();expect(writes).toHaveLength(1);expect(writes[0]).toMatchObject({avatar_seed:expect.any(String),display_name:"Kept name",description:"Kept description"});
 });
 
-test("A24: Default picture sends empty string and restores the member-ID avatar",async({page})=>{
- await loadDemo(page);const avatar=page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');const src=await avatar.getAttribute("src");await seedPicture(page,"chosen-picture");await expect(avatar).not.toHaveAttribute("src",src!);const before=await canonicalMember(page);const dialog=await editCodex(page);const writes=pictureWrites(page);await dialog.getByRole("radio",{name:"Default picture",exact:true}).check();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);expect(writes).toEqual([{expected_revision:before.revision,avatar_seed:""}]);await expect(avatar).toHaveAttribute("src",src!);expect((await canonicalMember(page)).avatar_seed).toBeNull();
+test("A24: Default picture clears both fields and restores the Robots avatar",async({page})=>{
+ await loadDemo(page);const avatar=page.locator('[data-message-id="msg_077"] .message-avatar img.member-avatar');const src=await avatar.getAttribute("src");await seedPicture(page,"chosen-picture");await expect(avatar).not.toHaveAttribute("src",src!);const before=await canonicalMember(page);const dialog=await editCodex(page);const writes=pictureWrites(page);await dialog.getByRole("radio",{name:"Default picture",exact:true}).check();await dialog.getByRole("button",{name:"Save",exact:true}).click();await expect(dialog).toHaveCount(0);expect(writes).toEqual([{expected_revision:before.revision,avatar_family:"",avatar_seed:""}]);await expect(avatar).toHaveAttribute("src",src!);expect(await canonicalMember(page)).toMatchObject({avatar_family:null,avatar_seed:null});
 });
 
 test("A24: unchanged Edit details does not undo another tab's member avatar",async({page})=>{
@@ -352,7 +352,7 @@ test("A24: unchanged Edit details does not undo another tab's member avatar",asy
 });
 
 test("A25: avatar-only draft requires member-level review before overwriting newer revision",async({page})=>{
- await loadDemo(page);const dialog=await editCodex(page);await dialog.getByRole("radio",{name:"Picture 3",exact:true}).check();const writes=pictureWrites(page);await seedPicture(page,"another-tab");const current=await canonicalMember(page);const save=dialog.getByRole("button",{name:"Save",exact:true});await expect(dialog).toContainText("Someone changed this member while you were editing.");await expect(save).toBeDisabled();expect(writes).toEqual([]);await expect(dialog.getByText(/Someone changed this picture/)).toHaveCount(0);await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await expect(save).toBeEnabled();await save.click();await expect(dialog).toHaveCount(0);expect(writes).toEqual([{expected_revision:current.revision,avatar_seed:expect.any(String)}]);expect((await canonicalMember(page)).avatar_seed).toBe(writes[0].avatar_seed);
+ await loadDemo(page);const dialog=await editCodex(page);await dialog.getByRole("radio",{name:"Picture 3",exact:true}).check();const writes=pictureWrites(page);await seedPicture(page,"another-tab");const current=await canonicalMember(page);const save=dialog.getByRole("button",{name:"Save",exact:true});await expect(dialog).toContainText("Someone changed this member while you were editing.");await expect(save).toBeDisabled();expect(writes).toEqual([]);await expect(dialog.getByText(/Someone changed this picture/)).toHaveCount(0);await dialog.getByRole("button",{name:"Keep my draft over the current values",exact:true}).click();await expect(save).toBeEnabled();await save.click();await expect(dialog).toHaveCount(0);expect(writes).toEqual([{expected_revision:current.revision,avatar_family:"robots",avatar_seed:expect.any(String)}]);expect(await canonicalMember(page)).toMatchObject({avatar_family:"robots",avatar_seed:writes[0].avatar_seed});
 });
 
 test("A24: an old snapshot cannot roll back a successful newer avatar save",async({page})=>{
