@@ -72,6 +72,16 @@ func newRoom(t *testing.T) *room {
 	if err := os.WriteFile(filepath.Join(r.project, ".teamup/config/settings.json"), []byte(`{"format_version":2,"normal_delay_ms":0,"low_delay_ms":-1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	entry := os.Getenv("AT348_ENTRY")
+	if !filepath.IsAbs(entry) {
+		t.Fatal("AT348_ENTRY must name the exact manager build")
+	}
+	install := exec.Command(entry, "install", r.core)
+	install.Dir = r.project
+	install.Env = r.env
+	if out, e := install.CombinedOutput(); e != nil {
+		t.Fatalf("scratch product install: %v %s", e, out)
+	}
 	r.must("server", "up", "-d")
 	t.Logf("owned scratch room %s", root)
 	return r

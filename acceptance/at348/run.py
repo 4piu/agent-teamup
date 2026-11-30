@@ -21,10 +21,10 @@ def good(r): return r['load']<8 and r['memory']>=4_000_000_000 and r['disk']>=5_
 initial=resources();assert good(initial),initial
 manifest={'head':head,'product_base':base,'model_turns':0,'retries':0,'preflight':initial,'resources':[],'commands':[],'verdict':'not-run'}
 env={k:v for k,v in os.environ.items() if not k.startswith(('TEAMUP_','CLAUDE_','CODEX_'))}
-env.update(GOMAXPROCS='2',GOWORK='off',GOTOOLCHAIN='local',GOPROXY='off',GOSUMDB='off',CGO_ENABLED='0',GOTMPDIR=str(scratch/'tmp'),AT348_CORE=str(scratch/'teamup-core'))
+env.update(GOMAXPROCS='2',GOWORK='off',GOTOOLCHAIN='local',GOPROXY='off',GOSUMDB='off',CGO_ENABLED='0',GOTMPDIR=str(scratch/'tmp'),AT348_CORE=str(scratch/'teamup-core'),AT348_ENTRY=str(scratch/'teamup'))
 status=2
 try:
- for label,cmd in [('build',['go','build','-p=2','-o',env['AT348_CORE'],'./cmd/teamup-core']),('cases',['go','test','-p=2','-tags','acceptance','-count=1','-timeout=4m','-run','^Test(A1HooksRealConnector|A3TmuxInjection|A9InstallUninstall)$','-v','./acceptance/at348'])]:
+ for label,cmd in [('entry',['go','build','-p=2','-o',env['AT348_ENTRY'],'./cmd/teamup']),('build',['go','build','-p=2','-o',env['AT348_CORE'],'./cmd/teamup-core']),('cases',['go','test','-p=2','-tags','acceptance','-count=1','-timeout=4m','-run','^Test(A1HooksRealConnector|A3TmuxInjection|A9InstallUninstall)$','-v','./acceptance/at348'])]:
   if label=='cases':manifest['binary_sha256']=hashlib.sha256(Path(env['AT348_CORE']).read_bytes()).hexdigest()
   with (evidence/(label+'.log')).open('w') as log:
    log.write('head: '+head+'\nproduct_base: '+base+'\ncommand: '+repr(cmd)+'\n');log.flush()
@@ -39,7 +39,7 @@ try:
     time.sleep(1)
    status=proc.wait()
   manifest['commands'].append({'argv':cmd,'exit':status})
-  if status:manifest['verdict']='setup-failure' if label=='build' or manifest.get('setup_failure') else 'fail';break
+  if status:manifest['verdict']='setup-failure' if label in ('entry','build') or manifest.get('setup_failure') else 'fail';break
  else:manifest['verdict']='pass'
 finally:
  shutil.rmtree(scratch)
