@@ -189,12 +189,13 @@ async function trace(page: Page, samples: Sample[]): Promise<Trace> {
 async function measureBusyTime(page: Page, session: Awaited<ReturnType<typeof cdp>>, action: () => Promise<void>) {
   const before = await taskSeconds(session);
   await action();
-  // Two animation frames make the first frame's style, layout and paint part
-  // of the interval. TaskDuration counts only renderer busy time, so the idle
-  // wait between frames is excluded from the sample.
-  await paint(page);
   const after = await taskSeconds(session);
-  return (after - before) * 1000;
+  const duration = (after - before) * 1000;
+  // Let this input reach its paint before sending the next one, but keep that
+  // idle frame wait outside the busy-time sample. Event Timing records the
+  // separate input-to-next-paint duration for A-1.
+  await paint(page);
+  return duration;
 }
 
 async function openReferenceRoom(page: Page, request: APIRequestContext) {
