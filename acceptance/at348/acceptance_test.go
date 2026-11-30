@@ -150,11 +150,12 @@ func (r *room) send(member, priority string) string {
 	return sent.Message.ID
 }
 func (r *room) seen(id, member string) bool {
+	r.t.Helper()
 	var p struct {
 		ReadState []struct {
 			MemberID string  `json:"member_id"`
 			SeenAt   *string `json:"seen_at"`
-		}
+		} `json:"read_state"`
 	}
 	decode(r.t, r.must("chat", "show", id, "--json"), &p)
 	for _, s := range p.ReadState {
@@ -162,6 +163,7 @@ func (r *room) seen(id, member string) bool {
 			return s.SeenAt != nil
 		}
 	}
+	r.t.Fatalf("message %s has no read_state entry for recipient %s", id, member)
 	return false
 }
 func wait(t *testing.T, why string, p func() bool) {
@@ -231,7 +233,7 @@ func (r *room) hook(event, input string, idle bool) map[string]any {
 func (r *room) traces() string {
 	var all strings.Builder
 	filepath.WalkDir(filepath.Join(r.project, ".teamup"), func(p string, d os.DirEntry, e error) error {
-		if e == nil && !d.IsDir() && strings.HasSuffix(p, ".trace") {
+		if e == nil && !d.IsDir() && (strings.HasSuffix(p, ".trace") || strings.HasSuffix(p, ".log")) {
 			b, _ := os.ReadFile(p)
 			all.Write(b)
 		}
