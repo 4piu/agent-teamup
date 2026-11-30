@@ -13,9 +13,11 @@ assert not a.scratch.exists(),'scratch must be new';assert a.node_modules.is_dir
 def resources():return dict(load=os.getloadavg()[0],ram=int(next(l.split()[1] for l in pathlib.Path('/proc/meminfo').read_text().splitlines() if l.startswith('MemAvailable:')))*1024,disk=shutil.disk_usage(a.scratch.parent).free)
 r=resources();assert r['load']<8 and r['ram']>=4e9 and r['disk']>=5e9,r
 lock=pathlib.Path('/home/foo/Documents/Project/teamup-work/logs/delivery/heavy.lock')
-try:lock.mkdir()
-except FileExistsError:raise SystemExit('Heavy lock busy: '+(lock/'owner').read_text())
-owner=f'Tess AT-391 PID {os.getpid()}\n';(lock/'owner').write_text(owner)
+owner=f'Tess AT-391 PID {os.getpid()}\n'
+if a.only!='reader':
+ try:lock.mkdir()
+ except FileExistsError:raise SystemExit('Heavy lock busy: '+(lock/'owner').read_text())
+ (lock/'owner').write_text(owner)
 a.evidence.mkdir(parents=True,exist_ok=True);a.scratch.mkdir(mode=0o700)
 manifest=dict(product_head=head,tester_head=tester,command=list(__import__('sys').argv),started=time.time(),start_resources=r,gates=[])
 name='tess-at391-'+hashlib.sha256(str(a.scratch).encode()).hexdigest()[:10];container=False
@@ -62,4 +64,5 @@ finally:
  if container and subprocess.run(['docker','inspect',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:subprocess.run(['docker','stop','--time','5',name],check=True)
  shutil.rmtree(a.scratch);manifest['finished']=time.time();manifest['Cleanup']='Owned container ended; source archive, binaries and disposable homes removed. Tests-first worktree and evidence retained until landing/smoke.'
  (a.evidence/'manifest.json').write_text(json.dumps(manifest,indent=2))
- assert (lock/'owner').read_text()==owner,'Lock ownership changed; refusing removal';shutil.rmtree(lock)
+ if a.only!='reader':
+  assert (lock/'owner').read_text()==owner,'Lock ownership changed; refusing removal';shutil.rmtree(lock)
