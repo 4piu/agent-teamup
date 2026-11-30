@@ -28,7 +28,7 @@ async function setup() {
   return {store,fetchJSON,set:(value:ConfigDocument)=>{current=value;}};
 }
 it("S-1 shows the room's settings only: no plugin sections and no worker templates", async()=>{
-  const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Messages and delivery","Attachments and usage","Logs and backups","Error reports"]);
+  const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Messages and delivery","Attachments and usage","Logs and backups"]);
   expect(field().textContent).not.toContain("Default:");expect(field().textContent).toContain("Applies at next start · running: 1000");
   expect(host.textContent).not.toContain("Edit plugins/");expect(host.textContent).not.toContain("Worker templates");
   expect(fetchJSON.mock.calls.map(([path])=>path)).not.toContain("/api/v1/plugins");
@@ -141,7 +141,7 @@ it("U-1 groups Room rows in layout order, including restart and instructions", a
     makeEntry("room", "idle timeout"), makeEntry("room", "rejoin"),
     makeEntry("delivery", "delivery"), makeEntry("messages", "messages"),
     makeEntry("usage", "usage"), makeEntry("attachments", "attachments"),
-    makeEntry("logs_and_backups", "logs"), makeEntry("error_reports", "error reports"), makeEntry("advanced", "advanced"),
+    makeEntry("logs_and_backups", "logs"), makeEntry("advanced", "advanced"),
   ];
   const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
   await act(async () => root.render(<ConfigSettings store={store}
@@ -157,7 +157,6 @@ it("U-1 groups Room rows in layout order, including restart and instructions", a
     ["Messages and delivery", ["messages", "delivery"]],
     ["Attachments and usage", ["attachments", "usage"]],
     ["Logs and backups", ["logs"]],
-    ["Error reports", ["error reports"]],
     [null, ["Advanced"]],
   ]);
 });
@@ -189,14 +188,14 @@ it("U-2 keeps Advanced collapsed until opened and retains drafts when it is togg
 it("AT-400 clearing a text setting whose empty value is the empty string saves \"\", and one whose empty value is none saves null", async () => {
   const base = doc().entries[0];
   const text = (key: string, def: unknown, saved: unknown) => ({...base, key, label: key, unit: "text" as const, minimum: null, maximum: null, default: def, saved, running: saved});
-  const entries = [text("error_reports_address", "", "https://k@h.io/1"), text("display_name", null, "Demo")];
+  const entries = [text("text_with_empty_default", "", "https://k@h.io/1"), text("display_name", null, "Demo")];
   const fetchJSON = vi.fn(async (_path: string, init?: RequestInit): Promise<unknown> => init?.method === "PUT" ? {revision: "r2", lines: []} : {...doc(), entries});
   const store = new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
   await act(async () => root.render(<ConfigSettings store={store} />));
-  for (const key of ["error_reports_address", "display_name"]) { await edit(key, ""); await save(key); }
+  for (const key of ["text_with_empty_default", "display_name"]) { await edit(key, ""); await save(key); }
   const values = fetchJSON.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init?.body)).values);
-  expect(values).toEqual([{error_reports_address: ""}, {display_name: null}]);
+  expect(values).toEqual([{text_with_empty_default: ""}, {display_name: null}]);
   // An untouched empty string-default field is not an edit.
-  await act(async () => root.render(<ConfigSettings store={new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries: [text("error_reports_address", "", "")]})} as unknown as RoomTransport)} />));
-  expect(field("error_reports_address").querySelector("button[type=submit]")).toBeNull();
+  await act(async () => root.render(<ConfigSettings store={new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries: [text("text_with_empty_default", "", "")]})} as unknown as RoomTransport)} />));
+  expect(field("text_with_empty_default").querySelector("button[type=submit]")).toBeNull();
 });

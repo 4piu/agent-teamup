@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from "vitest";
 import {cutValue, ErrorReports, interactionName, readPageFacts, redactEnvelope, redactEvent, redactSpan, redactTransaction, validAddress, VolumeLimit, type PageFacts, type SdkOptions, type SdkPort} from "./error-reports";
-import {reportAddress} from "./error-reports-runtime";
+import {readReportDsn} from "./error-reports-runtime";
 
 const page: PageFacts = {release: "teamup-webui@1", browser: {name: "Chrome", version: "130.0"}, os: {name: "Linux", version: ""}, width: 1440, height: 900, theme: "dark"};
 const dsn = "https://abc123@o1.ingest.sentry.io/42";
@@ -226,9 +226,13 @@ describe("AT-400 page facts and room address", () => {
     const facts = readPageFacts("r", {innerWidth: 390, innerHeight: 800, navigator: {userAgent: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"}} as Window, "light");
     expect(facts).toMatchObject({browser: {name: "Chrome", version: "131.0.0.0"}, os: {name: "Android", version: "14"}, width: 390, height: 800, theme: "light"});
   });
-  it("takes the live address from the settings document", () => {
-    expect(reportAddress(undefined)).toBe("");
-    expect(reportAddress({entries: [{key: "other", running: "x"}, {key: "error_reports_address", running: dsn}]})).toBe(dsn);
-    expect(reportAddress({entries: [{key: "error_reports_address", running: null}]})).toBe("");
+  it("reads the launcher's DSN from its bootstrap answer, and nothing when it is missing, invalid or unreadable", async () => {
+    const answer = (body: unknown, ok = true) => vi.fn(async () => ({ok, json: async () => body}) as Response);
+    const session = {wait: async () => () => undefined};
+    expect(await readReportDsn(session, "/p/c/n/", answer({project_id: "p", error_reports_dsn: dsn}))).toBe(dsn);
+    expect(await readReportDsn(session, "/p/c/n/", answer({project_id: "p"}))).toBe("");
+    expect(await readReportDsn(session, "/p/c/n/", answer({error_reports_dsn: "http://k@h.io/1"}))).toBe("");
+    expect(await readReportDsn(session, "/p/c/n/", answer({error_reports_dsn: dsn}, false))).toBe("");
+    expect(await readReportDsn(session, "/p/c/n/", vi.fn(async () => { throw new Error("offline"); }))).toBe("");
   });
 });

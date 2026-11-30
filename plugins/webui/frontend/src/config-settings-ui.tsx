@@ -45,7 +45,6 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
       <FormSection title="Messages and delivery">{rows("messages")}{rows("delivery")}</FormSection>
       <FormSection title="Attachments and usage">{rows("attachments")}{rows("usage")}</FormSection>
       <FormSection title="Logs and backups">{rows("logs_and_backups")}</FormSection>
-      <FormSection title="Error reports">{rows("error_reports")}</FormSection>
       <FormSection>
         <FormDisclosure label="Advanced" expanded={advancedOpen} controls={advancedID} onToggle={() => setAdvancedOpen(open => !open)}
           help={`${advanced?.length ?? 0} settings for connections, the change log and plugins. Change them only when asked to.`} />

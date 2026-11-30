@@ -260,7 +260,7 @@ export function App({controller, browserAccess}: AppProps) {
   // Seen (R-1 to R-5): a message is Seen once it is scrolled past, or at the bottom of the channel, while the tab is attended.
   const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
   const markReadOnScroll = useMarkReadOnScroll();
-  const errorReports = useErrorReports(controller, snapshot?.caller.role === "operator");
+  const errorReports = useErrorReports(browserAccess);
   // R-6: until the entry is captured, and while an unread entry waits to be opened at, nothing is Seen. A person's scroll ends the wait.
   const scrolledSinceEntry = useRef(false);
   const lateJump = useRef<string>(undefined);

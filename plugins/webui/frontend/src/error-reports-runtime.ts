@@ -1,12 +1,10 @@
-// AT-400: connects error-reports.ts to the page: the room's address, this browser's switch and the real SDK. App uses one hook and one prop.
-import {useEffect, useRef, useSyncExternalStore} from "react";
+// AT-400: connects error-reports.ts to the page: the launcher's DSN, this browser's switch and the real SDK. App uses one hook and one prop.
+import {useEffect, useRef, useState} from "react";
 import {usePreference} from "./browser-storage";
 import {ErrorReports, readPageFacts, validAddress} from "./error-reports";
 import {release, sentryPort} from "./sentry-port";
 import {browserURL, type BrowserSession} from "./transport";
-import type {RoomController} from "./state";
-
-export const addressKey = "error_reports_address";
+import type {BrowserAccess} from "./browser-session";
 
 type Sender = (body: string) => Promise<number>;
 let sender: Sender = async () => 0;
@@ -23,28 +21,38 @@ export function setErrorReportSender(session: BrowserSession, base: string): voi
   };
 }
 
-/** The room's live address; empty when the room has none, it is invalid, or this browser may not read the settings. */
-export function reportAddress(document: {entries: {key: string; running: unknown}[]} | undefined): string {
-  const value = document?.entries.find((entry) => entry.key === addressKey)?.running;
-  return typeof value === "string" ? value : "";
+/**
+ * The DSN reports go to: the launcher's own, read from its bootstrap answer (AT-402), never from the room. Empty when the answer lacks a valid one or
+ * the read fails, so nothing starts and nothing is shown for it (ER-5).
+ */
+export async function readReportDsn(session: Pick<BrowserSession, "wait">, base: string, fetcher: typeof fetch = fetch): Promise<string> {
+  try {
+    await session.wait();
+    const response = await fetcher(browserURL("browser-session", base), {credentials: "same-origin"});
+    if (!response.ok) return "";
+    const value = ((await response.json()) as {error_reports_dsn?: unknown})?.error_reports_dsn;
+    return typeof value === "string" && validAddress(value) ? value : "";
+  } catch { return ""; }
 }
 
-export function useErrorReports(controller: RoomController, operator: boolean) {
-  const store = controller.configSettings;
-  const view = useSyncExternalStore(store.subscribe, store.current, store.current);
+export function useErrorReports(access: BrowserAccess | undefined) {
+  const [dsn, setDsn] = useState("");
   const [enabled, setEnabled] = usePreference("error-reports");
-  const address = reportAddress(view.document);
   const reports = useRef<ErrorReports | undefined>(undefined);
-  // Only the operator can read the settings; a browser that cannot never learns the address, so its switch stays off and nothing starts.
-  useEffect(() => { if (operator && !store.current().document) void store.load(); }, [operator, store]);
+  // Read once the browser may use the room, and only when the switch is on: with it off nothing about reporting is asked or started (ER-1).
+  useEffect(() => {
+    if (!access || !enabled || dsn) return;
+    let live = true;
+    void readReportDsn(access, access.path).then((value) => { if (live) setDsn(value); });
+    return () => { live = false; };
+  }, [access, enabled, dsn]);
   useEffect(() => {
     reports.current ??= new ErrorReports({
       sdk: sentryPort, post: (body) => sender(body), window, console,
       facts: () => readPageFacts(release, window, document.documentElement.dataset.theme === "dark" || (document.documentElement.dataset.theme !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) ? "dark" : "light")
     });
-    reports.current.apply(address, enabled);
-  }, [address, enabled]);
+    reports.current.apply(dsn, enabled);
+  }, [dsn, enabled]);
   useEffect(() => () => reports.current?.apply("", false), []);
-  // Only the operator can read the address, so for anyone else the group is absent rather than saying the room has no place (spec 2026-11-30).
-  return operator ? {enabled, available: validAddress(address), set: setEnabled} : undefined;
+  return {enabled, set: setEnabled};
 }

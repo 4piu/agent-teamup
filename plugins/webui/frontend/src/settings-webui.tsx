@@ -14,7 +14,7 @@ interface Props {
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
   historyScroll: {enabled: boolean; set: (enabled: boolean) => void};
   markReadOnScroll: {enabled: boolean; set: (enabled: boolean) => void};
-  errorReports?: {enabled: boolean; available: boolean; set: (enabled: boolean) => void};
+  errorReports?: {enabled: boolean; set: (enabled: boolean) => void};
   notifications?: {enabled: boolean; support: NotificationSupport; requestFailed: boolean; toggle: () => void; sound: boolean; toggleSound: () => void; soundBlocked: boolean};
 }
 
@@ -61,8 +61,8 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
     </FormRow></FormSection>
     {errorReports && <FormSection title="Error reports">
       <FormRow label="Send error reports from this browser" htmlFor="settings-error-reports">
-        <Switch id="settings-error-reports" checked={errorReports.enabled} disabled={!errorReports.available} onChange={() => errorReports.set(!errorReports.enabled)} label={null} />
-        <p className="settings-note" role="status">{errorReports.available ? "Sends this page's errors and slow moments to the room's Sentry project. Never your messages or names." : "The room has no place to send reports yet."}</p>
+        <Switch id="settings-error-reports" checked={errorReports.enabled} onChange={() => errorReports.set(!errorReports.enabled)} label={null} />
+        <p className="settings-note" role="status">Sends this page's errors and slow moments to the Teamup developers. Never your messages or names.</p>
       </FormRow>
     </FormSection>}
   </div>;

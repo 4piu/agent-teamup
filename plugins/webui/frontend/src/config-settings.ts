@@ -4,7 +4,7 @@ import {HTTPError, type RoomTransport} from "./transport";
 import {failureText, OwnWording} from "./failure";
 
 export interface ConfigEntry {
-  label: string; group: "room" | "messages" | "delivery" | "attachments" | "usage" | "logs_and_backups" | "error_reports" | "advanced";
+  label: string; group: "room" | "messages" | "delivery" | "attachments" | "usage" | "logs_and_backups" | "advanced";
   unit: ConfigUnit; minimum: number | null; maximum: number | null; never_value: number | null;
   key: string; saved: unknown; running: unknown; default: unknown;
   start_only: boolean; applies_at_next_start: boolean; meaning: string;

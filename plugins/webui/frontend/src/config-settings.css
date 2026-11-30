@@ -27,8 +27,6 @@
   justify-self: start;
 }
 .config-entry .config-entry-form > input { flex: 0 1 12rem; max-width: 12rem; width: 100%; }
-.config-entry[data-config-key="error_reports_address"] .config-entry-form { width: min(100%, 24rem); }
-.config-entry[data-config-key="error_reports_address"] .config-entry-form > input { flex: 1 1 auto; max-width: none; }
 .config-entry-form .ui-select { width: auto; }
 .config-entry-form .config-save-status:empty { display: none; }
 
