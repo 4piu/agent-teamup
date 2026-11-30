@@ -1,0 +1,36 @@
+AT-400 tester cases from the spec frozen in dev-notes c37cf21. Product
+control is aa8d75c2d837b4135b1f0b58b2f179c2d321e9f8.
+
+- A-1 exercises both halves of opt-in separately, using a pre-existing browser
+  preference for the missing-address arm. Each arm throws once and types
+  100 keys. Both must leave the SDK inactive and send zero requests.
+- A-2 traces uncaught, console, and long-frame reports from the browser POST
+  through the launcher to an isolated HTTPS ingest. It checks the exception
+  metadata, the long frame, the destination, the synthetic auth key, and the
+  unchanged envelope.
+- A-3 puts a synthetic name on a person and channel, sends a message with a
+  synthetic file, and delivers error, console, rejection and slow-frame data.
+  Every original forwarded body must omit the canary and actual fixture IDs.
+- A-5 switches off during a burst, verifies that new work stops, then checks
+  silent drop without retry on an upstream refusal. Clearing the address in
+  Room settings stops the still-open page from sending.
+- GET /v1/config conformance checks the blank default, label/group and live
+  write/clear round trips over the real room API.
+- A-6 compares the page response CSP header byte for byte with the saved
+  control header. Run the candidate with `--csp-baseline` pointing at one of
+  the control run's `cases/at400-*/csp.txt` files. Timing follows Wanda's
+  AT-399 reference input-to-next-paint method (100 keys, 100 moves per divider).
+- The Settings case exercises General and Room at 1440 and 390 and runs the
+  shared bounds and axe checks. A-4 is Gary's unit coverage. A-7 is owner smoke.
+
+Run from this tester checkout with the control or composed product hash:
+
+```sh
+go test -count=1 -p=2 ./conformance -run '^TestAT400ErrorReportsConfig$' -v
+python3 acceptance/at400/run.py --head aa8d75c2d837b4135b1f0b58b2f179c2d321e9f8 --scratch /var/tmp/at400-ctrl --evidence /home/foo/Documents/Project/teamup-work/logs/at400/tess/control --node-modules /home/foo/Documents/Project/agent-teamup/plugins/webui/node_modules
+```
+
+The runner archives that product hash, stages only the dedicated browser
+cases, and builds the launcher with committed shipping assets. The browser,
+room and ingest share a disposable container with loopback-only networking.
+The DSN key is synthetic. TLS trust comes from a short-lived local fixture.

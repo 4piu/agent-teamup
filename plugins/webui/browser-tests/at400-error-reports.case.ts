@@ -1,0 +1,341 @@
+import AxeBuilder from "@axe-core/playwright";
+import {createServer, type Server} from "node:https";
+import {readFileSync, writeFileSync} from "node:fs";
+import {join, resolve} from "node:path";
+import {boundsFindings} from "./bounds";
+import {expect, test, type Page, type Locator} from "./csp-test";
+import {openSettings} from "./phone-controls";
+import {W6RealRoom} from "./w6-real-fixture";
+
+const plugin = resolve(".");
+const host = "at400-ingest.test";
+const dsn = `https://at400-fake-public-key@${host}/400`;
+const key = "error_reports_address";
+const switchName = "Send error reports from this browser";
+type Report = {path: string; auth: string; body: string};
+let room: W6RealRoom, ingest: Server, operator: string, reports: Report[], ingestStatus: number;
+
+test.beforeEach(async ({}, info) => {
+  reports = [];
+  ingestStatus = 200;
+  // Only the disposable container maps this hostname to its own loopback.
+  ingest = createServer({key: readFileSync("/s/tls/key.pem"), cert: readFileSync("/s/tls/cert.pem")}, (req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", chunk => chunks.push(chunk));
+    req.on("end", () => {
+      reports.push({path: req.url ?? "", auth: String(req.headers["x-sentry-auth"] ?? ""), body: Buffer.concat(chunks).toString()});
+      res.writeHead(ingestStatus).end();
+    });
+  });
+  await new Promise<void>((ok, fail) => { ingest.once("error", fail); ingest.listen(443, "127.0.0.1", ok); });
+  room = new W6RealRoom(`at400-${info.testId.slice(-12)}`, plugin);
+  await room.start(plugin);
+  const op = await room.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator", {attach_human: true, connector_protocol: 1});
+  expect(op.status).toBe(201);
+  operator = op.body.session_handle;
+  expect(operator).toBeTruthy();
+});
+
+test.afterEach(async () => {
+  try {
+    if (room) {
+      writeFileSync(join(room.evidence, "ingest.json"), JSON.stringify(reports, null, 2));
+      await room.cleanup();
+    }
+  } finally {
+    if (ingest) await new Promise<void>(done => { ingest.closeAllConnections(); ingest.close(() => done()); });
+  }
+});
+
+async function config() {
+  const result = await room.coreCall<{revision: string; entries: {key: string; running: string}[]}>("GET", "/v1/config", undefined, operator);
+  expect(result.status).toBe(200);
+  return result.body;
+}
+
+async function launch(page: Page) {
+  const response = await page.goto(room.launchURL);
+  const code = page.getByRole("textbox", {name: "Enter code", exact: true});
+  await expect(code.or(page.locator(".connection"))).toBeVisible();
+  if (await code.isVisible()) {
+    const pairing = await room.until(() => [...room.browserOutput.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)].at(-1)?.[1]);
+    await code.fill(pairing);
+    await page.getByRole("button", {name: "Pair browser", exact: true}).click();
+    await page.getByRole("textbox", {name: "Browser name", exact: true}).fill("AT400 scratch browser");
+    await page.getByRole("button", {name: "Save and continue", exact: true}).click();
+  }
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const csp = response?.headers()["content-security-policy"];
+  expect(csp, "real launcher supplied the page CSP header").toBeTruthy();
+  writeFileSync(join(room.evidence, "csp.txt"), csp!);
+  if (process.env.AT400_CSP_BASELINE) {
+    expect(csp, "A-6: page CSP is unchanged").toBe(readFileSync(process.env.AT400_CSP_BASELINE, "utf8"));
+  }
+}
+
+async function settings(page: Page, tab: "General" | "Room") {
+  const dialog = page.getByRole("dialog", {name: "Settings", exact: true});
+  if (!await dialog.isVisible()) await openSettings(page);
+  await dialog.getByRole("tab", {name: tab, exact: true}).click();
+  return dialog;
+}
+
+function toggle(dialog: Locator) {
+  return dialog.getByRole("switch", {name: switchName, exact: true});
+}
+
+async function setAddress(page: Page, value: string) {
+  const panel = await settings(page, "Room");
+  const row = panel.locator(`[data-config-key="${key}"]`);
+  await expect(row.getByText("Send error reports to", {exact: true})).toBeVisible();
+  await row.getByRole("textbox").fill(value);
+  const saved = page.waitForResponse(r => r.request().method() === "PUT" && new URL(r.url()).pathname.endsWith("/v1/config/settings"));
+  await row.getByRole("button", {name: "Save", exact: true}).click();
+  expect((await saved).status()).toBe(200);
+  await expect.poll(async () => (await config()).entries.find(entry => entry.key === key)?.running).toBe(value);
+}
+
+async function closeSettings(page: Page) {
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", {name: "Settings", exact: true})).toBeHidden();
+}
+
+async function enable(page: Page) {
+  await setAddress(page, dsn);
+  const control = toggle(await settings(page, "General"));
+  await expect(control).not.toBeChecked();
+  await control.click();
+  await expect(control).toBeChecked();
+  await closeSettings(page);
+}
+
+function posts(page: Page) {
+  const seen: string[] = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/error-reports") seen.push(r.postData() ?? "");
+  });
+  return seen;
+}
+
+async function throwError(page: Page, message: string) {
+  const error = page.waitForEvent("pageerror", {predicate: e => e.message === message});
+  await page.evaluate(value => { setTimeout(() => { throw new TypeError(value); }, 0); }, message);
+  await error;
+}
+
+async function longFrame(page: Page) {
+  await page.evaluate(() => new Promise<void>(done => {
+    requestAnimationFrame(() => {
+      const until = performance.now() + 300;
+      while (performance.now() < until) { /* deliberate slow frame */ }
+      requestAnimationFrame(() => done());
+    });
+  }));
+}
+
+async function quiet(page: Page, requests: string[]) {
+  const count = requests.length;
+  const delivered = reports.length;
+  await page.waitForTimeout(1500);
+  expect(requests).toHaveLength(count);
+  expect(reports).toHaveLength(delivered);
+}
+
+async function sdkActive(page: Page) {
+  return page.evaluate(() => {
+    const carrier = (window as Window & {__SENTRY__?: Record<string, {defaultCurrentScope?: {getClient?: () => unknown}}>}).__SENTRY__;
+    return Object.values(carrier ?? {}).some(version => !!version?.defaultCurrentScope?.getClient?.());
+  });
+}
+
+type EventPayload = {release?: string; environment?: string; exception?: {values?: {type?: string; value?: string; stacktrace?: {frames?: unknown[]}}[]}};
+function payloads(): EventPayload[] {
+  return reports.flatMap(report => report.body.split("\n").flatMap(line => {
+    try {
+      const value = JSON.parse(line);
+      return value && typeof value === "object" ? [value] : [];
+    } catch { return []; }
+  }));
+}
+
+function exception(message: string) {
+  return payloads().find(event => event.exception?.values?.some(value => value.value === message));
+}
+
+for (const arm of ["address absent with saved opt-in", "address present with default off"] as const) {
+  test(`AT400 A-1 ${arm}`, async ({page}) => {
+    const requests = posts(page);
+    await launch(page);
+    if (arm === "address present with default off") await setAddress(page, dsn);
+    else {
+      // Seed the standard room browser preference without inventing a server setting.
+      await page.evaluate(projectID => {
+        const prefix = location.pathname.replace(/c\/[A-Za-z0-9_-]{43}\/$/, "");
+        localStorage.setItem(`teamup.webui.v1:${JSON.stringify([projectID, prefix, "error-reports"])}`, "true");
+      }, room.roomID);
+      await page.reload();
+    }
+    const panel = await settings(page, "General");
+    const control = toggle(panel);
+    await expect(control).toBeVisible();
+    if (arm === "address absent with saved opt-in") {
+      await expect(control).toBeDisabled();
+      await expect(panel.getByText("The room has no place to send reports yet.", {exact: true})).toBeVisible();
+    } else {
+      await expect(control).toBeEnabled();
+      await expect(control).not.toBeChecked();
+    }
+    await closeSettings(page);
+    await throwError(page, "AT400 off");
+    const draft = page.getByRole("textbox", {name: "Message", exact: true});
+    const keys = "abcdefghij".repeat(10);
+    await draft.pressSequentially(keys);
+    await expect(draft).toHaveValue(keys);
+    await quiet(page, requests);
+    expect(requests).toEqual([]);
+    expect(reports).toEqual([]);
+    expect(await sdkActive(page)).toBe(false);
+  });
+}
+
+test("AT400 A-2 enabled reports arrive through the real launcher", async ({page}) => {
+  const requests = posts(page);
+  await launch(page);
+  await enable(page);
+  const messages = ["AT400 uncaught marker", "AT400 console marker"];
+  await throwError(page, messages[0]);
+  await page.evaluate(value => console.error(new Error(value)), messages[1]);
+  await longFrame(page);
+  for (const [index, message] of messages.entries()) {
+    await expect.poll(() => exception(message)).toBeTruthy();
+    const event = exception(message)!;
+    const value = event.exception!.values!.find(v => v.value === message)!;
+    expect(value.type).toBe(index === 0 ? "TypeError" : "Error");
+    expect(value.stacktrace?.frames?.length).toBeGreaterThan(0);
+    expect(event.release).toBeTruthy();
+    expect(event.environment).toBe("owner");
+  }
+  const spans = () => payloads().flatMap(event => {
+    const entry = event as EventPayload & {spans?: unknown[]; description?: string; op?: string};
+    return [...(entry.spans ?? []), entry];
+  });
+  await expect.poll(() => spans().some(value => {
+    const span = value as {description?: string; op?: string; start_timestamp?: number; timestamp?: number;
+      startTimestamp?: number; endTimestamp?: number};
+    return /long.animation.frame|long.animation|longtask/i.test(`${span.op} ${span.description}`) &&
+      (span.timestamp ?? span.endTimestamp ?? 0) - (span.start_timestamp ?? span.startTimestamp ?? 0) >= 0.25;
+  })).toBe(true);
+  expect(reports.length).toBeGreaterThanOrEqual(3);
+  for (const report of reports) {
+    expect(report.path).toBe("/api/400/envelope/");
+    expect(report.auth).toContain("sentry_key=at400-fake-public-key");
+    expect(requests).toContain(report.body);
+  }
+});
+
+test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({page}) => {
+  await launch(page);
+  await enable(page);
+  const marker = "at400-private-canary-41d07ed9";
+  const channelName = marker + "-channel";
+  const personName = marker + "-person";
+  const fileName = marker + ".txt";
+  const text = marker + "-message";
+  const snapshot = await room.coreCall<{caller: {member_id: string}}>("GET", "/v1/snapshot", undefined, operator);
+  const person = snapshot.body.caller.member_id;
+  const current = await room.coreCall<{revision: number}>("GET", `/v1/members/${person}`, undefined, operator);
+  expect(current.status).toBe(200);
+  expect((await room.coreCall("PATCH", `/v1/members/${person}`, {expected_revision: current.body.revision, display_name: personName}, operator)).status).toBe(200);
+  const created = await room.coreCall<{id?: string; channel?: {id: string}}>("POST", "/v1/channels", {name: channelName}, operator);
+  expect(created.status).toBe(201);
+  const channelID = created.body.channel?.id ?? created.body.id;
+  expect(channelID).toBeTruthy();
+  await page.getByText(channelName, {exact: true}).click();
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  await draft.fill(text);
+  await page.getByLabel("Choose attachments", {exact: true}).setInputFiles({name: fileName, mimeType: "text/plain", buffer: Buffer.from(marker)});
+  await page.getByRole("button", {name: "Send message", exact: true}).click();
+  const row = page.locator("[data-message-id]").filter({hasText: text});
+  await expect(row.getByText(fileName, {exact: true})).toBeVisible();
+  const messageID = await row.getAttribute("data-message-id");
+  expect(messageID).toBeTruthy();
+  const quoted = `"${marker.repeat(4)}"`;
+  const count = reports.length;
+  await throwError(page, "AT400 private error " + quoted);
+  await page.evaluate(value => {
+    console.error(new Error("AT400 private console " + value));
+    void Promise.reject(new Error("AT400 private rejection " + value));
+  }, quoted);
+  await longFrame(page);
+  await expect.poll(() => payloads().flatMap(e => e.exception?.values ?? [])
+    .filter(v => /^AT400 private (error|console|rejection)/.test(v.value ?? "")).length).toBe(3);
+  await expect.poll(() => reports.length).toBeGreaterThanOrEqual(count + 4);
+  for (const report of reports) for (const secret of [marker, channelName, personName, text, fileName, person, channelID!, messageID!]) {
+    expect(report.body).not.toContain(secret);
+  }
+});
+
+test("AT400 A-5 switching and live address removal stop reports, ingest refusal stays silent", async ({page}) => {
+  const requests = posts(page);
+  await launch(page);
+  await enable(page);
+  await throwError(page, "AT400 initial positive control");
+  await expect.poll(() => !!exception("AT400 initial positive control")).toBe(true);
+
+  const control = toggle(await settings(page, "General"));
+  await control.evaluate(element => {
+    // Put work on the error path just before switching off in the same browser task.
+    for (let i = 0; i < 5; i++) console.error(new Error(`AT400 queued before Off ${i}`));
+    (element as HTMLElement).click();
+  });
+  await expect(control).not.toBeChecked();
+  await quiet(page, requests);
+  await closeSettings(page);
+  await throwError(page, "AT400 after switch off");
+  await quiet(page, requests);
+  expect(requests.join("\n")).not.toContain("AT400 after switch off");
+
+  await toggle(await settings(page, "General")).click();
+  await closeSettings(page);
+  ingestStatus = 503;
+  const refusal = page.waitForResponse(r => new URL(r.url()).pathname === "/error-reports");
+  const input = page.getByRole("textbox", {name: "Message", exact: true});
+  await input.fill("keep this scratch draft");
+  const count = requests.length;
+  const pages = page.context().pages().length;
+  await throwError(page, "AT400 refusing ingest");
+  expect((await refusal).status()).toBe(502);
+  await quiet(page, requests);
+  expect(requests).toHaveLength(count + 1);
+  expect(page.context().pages()).toHaveLength(pages);
+  await expect(input).toHaveValue("keep this scratch draft");
+  await expect(page.getByRole("alert").filter({hasText: /error report|sentry/i})).toHaveCount(0);
+
+  const navigationCount = await page.evaluate(() => performance.timeOrigin);
+  await setAddress(page, "");
+  await expect(toggle(await settings(page, "General"))).toBeDisabled();
+  await closeSettings(page);
+  await throwError(page, "AT400 after address clear");
+  await quiet(page, requests);
+  expect(requests).toHaveLength(count + 1);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(navigationCount);
+});
+
+test("AT400 Settings General and Room, bounds and accessibility", async ({page}) => {
+  await launch(page);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({width, height: 900});
+    for (const tab of ["General", "Room"] as const) {
+      const dialog = await settings(page, tab);
+      await expect(dialog.getByText("Error reports", {exact: true})).toBeVisible();
+      if (tab === "General") await expect(toggle(dialog)).toBeDisabled();
+      else await expect(dialog.locator(`[data-config-key="${key}"]`).getByRole("textbox")).toBeVisible();
+      await dialog.evaluate(async () => {
+        await Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+      });
+      expect(await boundsFindings(page, `AT400 ${tab} ${width}`)).toEqual([]);
+      expect((await new AxeBuilder({page}).include('[role="dialog"]').analyze()).violations).toEqual([]);
+      await closeSettings(page);
+    }
+  }
+});
