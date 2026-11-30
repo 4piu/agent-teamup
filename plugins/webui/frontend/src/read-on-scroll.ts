@@ -159,7 +159,7 @@ export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement 
     let attended = documentAttending();
     const transition = () => { const now = documentAttending(); if (now && !attended) next.attend(); attended = now; };
     const attendance = new MutationObserver(transition);
-    attendance.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["open", "aria-modal", "inert"]});
+    attendance.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-open", "aria-modal", "inert"]});
     document.addEventListener("focusin", transition);
     next.check();
     return () => {
