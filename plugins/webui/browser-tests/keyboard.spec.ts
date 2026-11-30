@@ -33,7 +33,16 @@ async function focusedStop(page: Page): Promise<Stop | null> {
     const hit = document.elementFromPoint(x, y);
     const covered = !(hit && (element.contains(hit) || hit.contains(element) || (element instanceof HTMLInputElement && element.labels?.[0]?.contains(hit))));
     const style = getComputedStyle(element);
-    const indicator = (style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none";
+    let indicator = (style.outlineStyle !== "none" && Number.parseFloat(style.outlineWidth) > 0) || style.boxShadow !== "none";
+    // AT-361 / Alice's ruling: the phone textarea's visible ring is drawn
+    // on its composer wrapper, rather than on the textarea itself.
+    if (!indicator && innerWidth <= 640 && element.matches("textarea#composer-text:focus-visible") && element.parentElement?.matches(".composer-box")) {
+      const ring = getComputedStyle(element.parentElement, "::before");
+      indicator = ring.content !== "none" && ring.visibility === "visible" && Number(ring.opacity) > 0
+        && ring.outlineStyle !== "none" && Number.parseFloat(ring.outlineWidth) > 0
+        && ring.outlineColor !== "transparent" && ring.outlineColor !== "rgba(0, 0, 0, 0)"
+        && ring.borderColor === ring.outlineColor;
+    }
     const name = element.getAttribute("aria-label") ?? (element instanceof HTMLInputElement ? `${element.type} ${element.labels?.[0]?.textContent?.trim().slice(0, 30) ?? ""} @${Math.round(box.top)}` : element.textContent?.trim().slice(0, 40)) ?? "";
     return {label: `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : ""} "${name}"`, visible, covered, indicator};
   });
