@@ -2,6 +2,8 @@
 export const EXCERPT_LEAD = 40;
 /** At phone width (640 px or less) a row has fewer characters per line, so the lead is shorter. */
 export const EXCERPT_LEAD_PHONE = 16;
+/** The lead a row uses: shorter at phone width, where a line holds fewer characters. */
+export const excerptLead = (phone: boolean) => phone ? EXCERPT_LEAD_PHONE : EXCERPT_LEAD;
 export type Span = [number, number];
 const isSpace = (point: string | undefined) => point !== undefined && /\s/u.test(point);
 

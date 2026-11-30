@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {EXCERPT_LEAD, EXCERPT_LEAD_PHONE, excerptStart, flattenLines, shownExcerpt} from "./search-excerpt";
+import {EXCERPT_LEAD, EXCERPT_LEAD_PHONE, excerptLead, excerptStart, flattenLines, shownExcerpt} from "./search-excerpt";
 
 const words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon";
 const at = (text: string, word: string): [number, number] => { const from = Array.from(text.slice(0, text.indexOf(word))).length; return [from, from + Array.from(word).length]; };
@@ -53,11 +53,23 @@ describe("search excerpt window (MB-5a)", () => {
     expect(flattenLines(Array.from("a\nb")).join("")).toBe("a b");
   });
   it("moves a start that falls inside a mention back to the mention's start", () => {
-    const text = "a ".repeat(20) + "@Claude 98d7fe32 and a long line to match here";
+    // "@Ann Lee Park" spans 38 to 51; the first word start at or after 40 is "Lee" at 43, inside it.
+    const text = "x".repeat(38) + "@Ann Lee Park" + " " + "y".repeat(28) + "match";
     const first = text.indexOf("match");
-    const mention: [number, number] = [40, 56];
-    const start = excerptStart(Array.from(text), first, [mention]);
-    expect(start <= mention[0] || start >= mention[1]).toBe(true);
+    expect(first).toBe(80);
+    expect(excerptStart(Array.from(text), first)).toBe(43);
+    expect(excerptStart(Array.from(text), first, [[38, 51]])).toBe(38);
+    expect(shownExcerpt({text, ranges: [[first, first + 5]]}, [[38, 51]]).start).toBe(38);
+  });
+  it("takes the first word start inside the window, which gives the most leading context", () => {
+    // "sigma" is at 88, so the window opens at 48 and the first word start is "kappa" at 51.
+    expect(excerptStart(Array.from(words), 88)).toBe(51);
+  });
+  it("a file name is not a window: only a windowed excerpt is trimmed (see Excerpt)", () => {
+    const name = "quarterly-planning-notes-for-the-whole-team-2026-final.pdf";
+    expect(excerptLead(false)).toBe(EXCERPT_LEAD);
+    expect(excerptLead(true)).toBe(EXCERPT_LEAD_PHONE);
+    expect(shownExcerpt({text: name, ranges: [[49, 54]]}).start).toBeGreaterThan(0); // the window would cut it, so Excerpt must not apply it to a name
   });
   it("has no window without a match", () => {
     expect(shownExcerpt({text: "no ranges here", ranges: []}).start).toBe(0);
