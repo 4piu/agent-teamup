@@ -212,14 +212,19 @@ test("a failed file page read stops, keeps the rows and retries explicitly", asy
   await page.getByRole("tab", {name: "Attachments", exact: true}).click();
   const list = page.getByRole("region", {name: "Room attachments", exact: true});
   await expect(list.locator(".attachment-item")).toHaveCount(50);
-  await expect(list.getByText("1–50 of 55", {exact: true})).toBeVisible();
+  const firstRange = list.getByText("1–50 of 55", {exact: true});
+  await expect(firstRange).toHaveText("1–50 of 55");
+  if (info.project.name.includes("phone")) await expect(firstRange).toBeHidden();
+  else await expect(firstRange).toBeVisible();
   const before = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
   await page.waitForTimeout(350); expect(continuations, "no scrolling load: nothing reads the next page until Next is pressed").toBe(0);
   await list.getByRole("button", {name: "Next page", exact: true}).click();
   await expect.poll(() => continuations).toBe(1);
   await expect(list.getByRole("alert")).toContainText("Couldn’t load files.");
   await expect(list.getByRole("button", {name: "Retry", exact: true})).toBeInViewport();
-  await expect(list.getByText("1–50 of 55", {exact: true}), "the shown rows stay").toBeVisible();
+  await expect(firstRange, "the shown rows stay").toHaveText("1–50 of 55");
+  if (info.project.name.includes("phone")) await expect(firstRange, "the phone keeps the range off-screen").toBeHidden();
+  else await expect(firstRange, "the desktop keeps the range visible").toBeVisible();
   expect(await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")))).toEqual(before);
   await page.waitForTimeout(350); expect(continuations, "a failure is not retried on its own").toBe(1);
 
@@ -228,7 +233,10 @@ test("a failed file page read stops, keeps the rows and retries explicitly", asy
   await expect(list.getByRole("alert")).toHaveCount(0);
   expect(await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")))).toEqual(before);
   await list.getByRole("button", {name: "Next page", exact: true}).click();
-  await expect(list.getByText("51–55 of 55", {exact: true})).toBeVisible();
+  const secondRange = list.getByText("51–55 of 55", {exact: true});
+  await expect(secondRange).toHaveText("51–55 of 55");
+  if (info.project.name.includes("phone")) await expect(secondRange).toBeHidden();
+  else await expect(secondRange).toBeVisible();
   const second = await list.locator(".attachment-item").evaluateAll((items) => items.map((item) => item.getAttribute("data-attachment-id")));
   expect(second).toHaveLength(5);
   expect(new Set([...before, ...second]).size).toBe(55);
