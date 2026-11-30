@@ -201,13 +201,13 @@ export function Excerpt({excerpt, format, className = "search-excerpt", lead}: {
   return <span className={className}>{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
 }
 
-/** Search names remain literal text; ranges use the same code-point marking as excerpts. */
+/** Search names remain literal text; ranges use the same code-point marking as excerpts. Only the first matched name is trimmed to start near its match (MB-5b); the others are shown whole with their ranges marked. */
 export function SearchResultBody({message, excerpt}: {message: Message; excerpt?: React.ReactNode}) {
   const files = (message.search_files ?? []).flatMap(match => {
     const file = message.attachments?.find(file => file.id === match.attachment_id);
     return file ? [{name: file.file_name, ranges: match.ranges, id: file.id}] : [];
   });
   return <>{message.content.text && excerpt}{files.length > 0 && <span className="search-files" title={files.map(file => file.name).join(", ")}>
-    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt className="search-file-name" lead={EXCERPT_LEAD_PHONE} excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` and ${files.length - 3} more`}
+    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt className="search-file-name" lead={index === 0 ? EXCERPT_LEAD_PHONE : undefined} excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` and ${files.length - 3} more`}
   </span>}</>;
 }

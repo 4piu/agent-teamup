@@ -1,6 +1,7 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {Excerpt} from "./search";
+import {Excerpt, SearchResultBody} from "./search";
+import type {Message} from "./types";
 import {EXCERPT_LEAD, EXCERPT_LEAD_PHONE} from "./search-excerpt";
 
 const name = "quarterly-planning-notes-for-the-whole-team-2026-final.pdf";
@@ -32,5 +33,24 @@ describe("Excerpt: which text is windowed (MB-5a, MB-5b)", () => {
     expect(html).toContain("…");
     expect(html).not.toContain("quarterly planning");
     expect(html).toContain("<mark>final</mark>");
+  });
+});
+
+describe("SearchResultBody: the files line (MB-5b)", () => {
+  const late = "quarterly-planning-notes-for-the-whole-team-2026-final.pdf";
+  const message = {
+    content: {format: "text/plain", text: ""},
+    attachments: [{id: "a1", file_name: late}, {id: "a2", file_name: late.replace("quarterly", "annual")}],
+    search_files: [{attachment_id: "a1", ranges: [range]}, {attachment_id: "a2", ranges: [[range[0] - 3, range[1] - 3]]}],
+  } as unknown as Message;
+  it("trims only the first matched name; the second is shown whole from its start with its match marked", () => {
+    const html = renderToStaticMarkup(<SearchResultBody message={message} />);
+    const names = [...html.matchAll(/<span class="search-file-name">(.*?)<\/span>/g)].map((match) => match[1]);
+    expect(names).toHaveLength(2);
+    expect(names[0]).toContain("…");
+    expect(names[0]).not.toContain("quarterly");
+    expect(names[1]).not.toContain("…");
+    expect(names[1]).toContain("annual-planning-notes");
+    expect(names[1]).toContain("<mark>final</mark>");
   });
 });
