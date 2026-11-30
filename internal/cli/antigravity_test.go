@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -69,5 +71,56 @@ func TestManagedConnectorProjectAcceptsAntigravity(t *testing.T) {
 	}
 	if _, managed, _ = ManagedConnectorProject([]string{"connector", "antigravity", "mcp", "--project", "/p"}); managed {
 		t.Fatal("a route without --managed was managed")
+	}
+}
+
+// cli.md §8 / AB-18 / AB-19: output lines, notes and the kept rule.
+func TestAntigravityInstallAndUninstallOutput(t *testing.T) {
+	root, _ := inProject(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, "teamup")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEAMUP_MANAGER_EXECUTABLE", launcher)
+	run := func(args ...string) (string, int, string) {
+		var out, diagnostic bytes.Buffer
+		code := Run(append([]string{"connector", "antigravity"}, args...), os.Getenv, &out, &diagnostic)
+		return out.String(), code, diagnostic.String()
+	}
+	mcp, hooks, rule := filepath.Join(root, ".agents", "mcp_config.json"), filepath.Join(root, ".agents", "hooks.json"), filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	out, code, errs := run("install", "--dry-run")
+	want := "change: " + mcp + "\nchange: " + hooks + "\nchange: " + rule + "\nDry run only; no files were changed.\n"
+	if code != ExitOK || out != want {
+		t.Fatalf("dry run: code=%d out=%q err=%q", code, out, errs)
+	}
+	if _, err := os.Stat(mcp); !os.IsNotExist(err) {
+		t.Fatal("a dry run wrote a file")
+	}
+	out, code, errs = run("install")
+	if code != ExitOK || !strings.Contains(out, "Antigravity connector installed for project ") || !strings.Contains(out, "(3 project file changes).\n") ||
+		!strings.Contains(out, "Antigravity loads Teamup's server and hooks from this project's .agents folder; restart any Antigravity session already running here.\n") ||
+		!strings.Contains(out, "At its next start here Antigravity asks \"Do you trust the contents of this project?\"; choose \"Yes, I trust this folder\", or Teamup's server and hooks don't load.\n") ||
+		!strings.HasSuffix(out, "Setup files point to "+launcher+".\n") {
+		t.Fatalf("install: code=%d out=%q err=%q", code, out, errs)
+	}
+	out, code, _ = run("install")
+	if code != ExitOK || strings.Contains(out, "change: ") || !strings.Contains(out, "(0 project file changes)") {
+		t.Fatalf("second install: out=%q", out)
+	}
+	out, code, errs = run("uninstall")
+	if code != ExitOK || !strings.Contains(out, "Kept mcp(teamup/*) in "+rule+"; it covers every project's Teamup server.\n") ||
+		!strings.Contains(out, "Antigravity connector uninstalled for project ") || !strings.Contains(out, "(2 project file changes).\n") {
+		t.Fatalf("uninstall: code=%d out=%q err=%q", code, out, errs)
+	}
+	// A foreign entry is refused with its text and exit 1, nothing written.
+	if err := os.WriteFile(mcp, []byte(`{"mcpServers":{"teamup":{"command":"other"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code, errs = run("install")
+	if code != ExitFailure || out != "" || !strings.HasPrefix(errs, "teamup: prepare Antigravity connector: conflicting Teamup Antigravity server already exists in "+mcp) {
+		t.Fatalf("foreign entry: code=%d out=%q err=%q", code, out, errs)
 	}
 }
