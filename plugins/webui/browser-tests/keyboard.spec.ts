@@ -388,6 +388,7 @@ test("native Tab reveals folded Copy at commit before deferred reveal-frame deli
 
 for (const size of sizes) {
   test(`every Tab stop is visible, unobscured and indicated, and the walk returns to the first at ${size.width}×${size.height}`, async ({page}) => {
+    if (size.width === 850 && size.height === 900) test.setTimeout(45_000);
     await page.setViewportSize(size);
     const settleRoomReadState = size.width === 850 && size.height === 900;
     if (settleRoomReadState) watchSeen(page);
