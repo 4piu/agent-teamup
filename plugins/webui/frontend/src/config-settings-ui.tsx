@@ -64,7 +64,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const [never,setNever] = useState(entry.never_value !== null && entry.saved === entry.never_value);
   const resetDraft = (entry: ConfigEntry) => {const value=initial(entry);setDraft(value.number);setFactor(value.factor);setNever(entry.never_value !== null && entry.saved===entry.never_value);};
   const numeric = typeof entry.default === "number";
-  const draftWire = numeric ? configNumber({number:draft,factor},never,entry.never_value) : typeof entry.default === "boolean" ? draft === "true" : draft === "" ? null : draft;
+  const draftWire = numeric ? configNumber({number:draft,factor},never,entry.never_value) : typeof entry.default === "boolean" ? draft === "true" : draft === "" ? (entry.default === null ? null : "") : draft;
   const [failure,setFailure] = useState<ConfigFailure>();
   const [saved,setSaved] = useState(false);
   const lastEdit = useRef<ConfigEdit>(undefined);

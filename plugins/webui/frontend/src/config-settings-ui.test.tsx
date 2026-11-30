@@ -185,3 +185,18 @@ it("U-2 keeps Advanced collapsed until opened and retains drafts when it is togg
   expect(advancedRow.querySelector(".ui-form-help")?.textContent).toBe("A delay.");
   expect(advancedRow.textContent).not.toContain("advanced_delay");
 });
+
+it("AT-400 clearing a text setting whose empty value is the empty string saves \"\", and one whose empty value is none saves null", async () => {
+  const base = doc().entries[0];
+  const text = (key: string, def: unknown, saved: unknown) => ({...base, key, label: key, unit: "text" as const, minimum: null, maximum: null, default: def, saved, running: saved});
+  const entries = [text("error_reports_address", "", "https://k@h.io/1"), text("display_name", null, "Demo")];
+  const fetchJSON = vi.fn(async (_path: string, init?: RequestInit): Promise<unknown> => init?.method === "PUT" ? {revision: "r2", lines: []} : {...doc(), entries});
+  const store = new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async () => root.render(<ConfigSettings store={store} />));
+  for (const key of ["error_reports_address", "display_name"]) { await edit(key, ""); await save(key); }
+  const values = fetchJSON.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init?.body)).values);
+  expect(values).toEqual([{error_reports_address: ""}, {display_name: null}]);
+  // An untouched empty string-default field is not an edit.
+  await act(async () => root.render(<ConfigSettings store={new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries: [text("error_reports_address", "", "")]})} as unknown as RoomTransport)} />));
+  expect(field("error_reports_address").querySelector("button[type=submit]")).toBeNull();
+});
