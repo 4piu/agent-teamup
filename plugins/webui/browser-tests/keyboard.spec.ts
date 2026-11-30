@@ -389,7 +389,14 @@ test("native Tab reveals folded Copy at commit before deferred reveal-frame deli
 for (const size of sizes) {
   test(`every Tab stop is visible, unobscured and indicated, and the walk returns to the first at ${size.width}×${size.height}`, async ({page}) => {
     await page.setViewportSize(size);
+    const settleRoomReadState = size.width === 850 && size.height === 900;
+    if (settleRoomReadState) watchSeen(page);
     await loadDemo(page);
+    if (settleRoomReadState) {
+      await settleSeen(page);
+      await expect(page.locator(".channel-unread-action")).toHaveCount(0);
+      await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);
+    }
     const problems: string[] = [];
     const seen: string[] = [];
     await page.keyboard.press("Tab");
