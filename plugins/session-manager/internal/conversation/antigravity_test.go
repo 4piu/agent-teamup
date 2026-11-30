@@ -283,11 +283,15 @@ func TestAntigravityOversizedRawGroupIsOneGap(t *testing.T) {
 
 func TestAntigravityRawGroupContinuesBoundaryScan(t *testing.T) {
 	const results = 17
-	path := agFile(t, agCall(21, results))
+	before := agPrompt(20)
+	path := agFile(t, before+agCall(21, results))
 	result := `{"type":"GENERIC","content":"` + strings.Repeat("x", 4<<20) + "\"}\n"
 	for range results {
 		agAppend(t, path, result)
 	}
+
+	groupEnd := int64(len(before) + len(agCall(21, results)) + results*len(result))
+	agAppend(t, path, agPrompt(40)+agPrompt(41))
 
 	for _, forward := range []bool{false, true} {
 		read := func(q adapter.HistoryQuery) adapter.HistoryPage {
@@ -302,9 +306,9 @@ func TestAntigravityRawGroupContinuesBoundaryScan(t *testing.T) {
 			}
 			return p
 		}
-		q := adapter.HistoryQuery{}
+		q := adapter.HistoryQuery{Before: cursor(agSubject, groupEnd)}
 		if forward {
-			q.After = cursor(agSubject, 0)
+			q = adapter.HistoryQuery{After: cursor(agSubject, int64(len(before)))}
 		}
 		first := read(q)
 		if len(first.Items) != 0 {
@@ -319,6 +323,21 @@ func TestAntigravityRawGroupContinuesBoundaryScan(t *testing.T) {
 			resumed.Items[0].Text != "Part of the conversation was too large to show (68.0 MB)." {
 			t.Fatalf("resumed group: %+v", resumed)
 		}
+
+		position, _, err := readPosition(agSubject, q, true)
+		if err != nil || !position.scanningGroup() {
+			t.Fatalf("expected a group scan cursor: %+v, %v", position, err)
+		}
+		// Erase the newline at the origin only. The scan offset stays at a
+		// line start and both positions are still within the file.
+		agOverwriteByte(t, path, position.Origin-1, ' ')
+		replaced := read(q)
+		newest := read(adapter.HistoryQuery{})
+		agOverwriteByte(t, path, position.Origin-1, '\n')
+		if !replaced.Replaced || !slices.Equal(agIDs(replaced), agIDs(newest)) ||
+			replaced.Newer != newest.Newer || replaced.Older != newest.Older {
+			t.Fatalf("group scan after rewrite: %+v, want newest page %+v", replaced, newest)
+		}
 	}
 }
 
@@ -332,5 +351,86 @@ func TestAntigravityConcurrentReads(t *testing.T) {
 				t.Fatalf("got IDs %v", got)
 			}
 		})
+	}
+}
+
+func agPrompt(step int) string {
+	return fmt.Sprintf("{\"type\":\"USER_INPUT\",\"step_index\":%d,\"content\":\"prompt\"}\n", step)
+}
+
+func agOverwriteByte(t *testing.T, path string, offset int64, value byte) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := f.WriteAt([]byte{value}, offset)
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+}
+
+func TestAntigravityLongLineContinuesBoundaryScan(t *testing.T) {
+	before := agPrompt(1)
+	path := agFile(t, before+`{"type":"GENERIC","content":"`)
+	const lineMiB = 70
+	chunk := strings.Repeat("x", 1<<20)
+	for range lineMiB {
+		agAppend(t, path, chunk)
+	}
+	agAppend(t, path, "\"}\n"+agPrompt(3))
+
+	for _, direction := range []string{"after", "before"} {
+		t.Run(direction, func(t *testing.T) {
+			var q adapter.HistoryQuery
+			switch direction {
+			case "after":
+				start := agRead(t, path, adapter.HistoryQuery{After: cursor(agSubject, int64(len(before)))})
+				q.After = start.Newer
+			case "before":
+				start := agRead(t, path, adapter.HistoryQuery{})
+				q.Before = start.Older
+			}
+			pos, _, err := readPosition(agSubject, q, true)
+			if err != nil || (pos.Scan != "a" && pos.Scan != "b") || pos.Offset == pos.Origin {
+				t.Fatalf("expected an in-line continuation: %+v, %v", pos, err)
+			}
+			continued := agRead(t, path, q)
+			if continued.Replaced || len(continued.Items) != 1 || continued.Items[0].Kind != "gap" ||
+				continued.Items[0].Text != "Part of the conversation was too large to show (70.0 MB)." {
+				t.Fatalf("long-line continuation: %+v", continued)
+			}
+
+			q = adapter.HistoryQuery{After: continued.Newer}
+			want := "s3"
+			if direction == "before" {
+				q = adapter.HistoryQuery{Before: continued.Older}
+				want = "s1"
+			}
+			next := agRead(t, path, q)
+			if next.Replaced || !slices.Equal(agIDs(next), []string{want}) {
+				t.Fatalf("expected to continue past the gap to %s: %+v", want, next)
+			}
+		})
+	}
+}
+
+func TestAntigravityToolInputCut(t *testing.T) {
+	input := strings.Repeat("é", 1200)
+	raw := fmt.Sprintf(`{"type":"PLANNER_RESPONSE","step_index":7,"tool_calls":[{"name":"test_tool","args":{ "text": %q }}]}`, input)
+	path := agFile(t, raw+"\n")
+	page := agRead(t, path, adapter.HistoryQuery{})
+	if len(page.Items) != 1 || page.Items[0].Tool == nil {
+		t.Fatalf("expected one tool call: %+v", page)
+	}
+	tool := page.Items[0].Tool
+	want := `{"text":"` + strings.Repeat("é", 1019)
+	fullSize := len(`{"text":""}`) + len(input)
+	if tool.Input != want || tool.InputBytes != fullSize {
+		t.Fatalf("input displayed %d bytes (want %d), full size %d (want %d)",
+			len(tool.Input), len(want), tool.InputBytes, fullSize)
 	}
 }
