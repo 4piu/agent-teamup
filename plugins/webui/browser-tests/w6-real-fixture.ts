@@ -6,7 +6,7 @@ import {join, resolve} from "node:path";
 
 type CoreResult<T> = {status: number; body: T};
 type Status = {state?: string; reachable?: boolean};
-export type ProtocolMismatchLaunch = {launchURL: string; output: () => string; refusedAt: () => number;
+export type ProtocolMismatchLaunch = {launchURL: string; projectID: string; output: () => string; refusedAt: () => number;
   dropEvents: () => void; restoreEvents: () => void; refuseProtocol: () => void; refuseRoomProtocol: () => void; close: () => Promise<void>};
 
 const required = (name: string): string => {
@@ -239,7 +239,7 @@ export class W6RealRoom {
       await close();
       throw new Error(`Secondary proxy launcher did not initialize: ${output.slice(-2000)}`, {cause: error});
     }
-    return {launchURL, output: () => output, refusedAt: () => firstRefusalAt,
+    return {launchURL, projectID: fakeID, output: () => output, refusedAt: () => firstRefusalAt,
       dropEvents: () => { blockEvents = true; for (const request of eventRequests) request.destroy(); for (const response of eventResponses) response.destroy(); },
       restoreEvents: () => { blockEvents = false; }, refuseProtocol: () => { mutateProtocol = true; }, refuseRoomProtocol: () => { reportOldRoom = true; }, close};
   }

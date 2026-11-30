@@ -3,6 +3,7 @@ import {createServer, type Server} from "node:https";
 import {readFileSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";
 import {boundsFindings} from "./bounds";
+import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openSettings} from "./phone-controls";
 import {W6RealRoom, type ProtocolMismatchLaunch} from "./w6-real-fixture";
@@ -52,7 +53,7 @@ test.afterEach(async () => {
   }
 });
 
-async function launch(page: Page, asNonOperator = false) {
+async function launch(page: Page, {asNonOperator = false, startOff = false} = {}) {
   let identity: Record<string, unknown> | undefined;
   if (asNonOperator) {
     identity = {adapter_id: "fixture.local", adapter_version: "1", subject_namespace: "fixture",
@@ -71,6 +72,13 @@ async function launch(page: Page, asNonOperator = false) {
     response.writeHead(attached.status, {"Content-Type": "application/json"}).end(JSON.stringify(attached.body));
     return true;
   }, {TEAMUP_ERROR_REPORTS_DSN: dsn});
+  if (startOff && reportsInitiallyEnabled) {
+    await page.addInitScript(projectID => {
+      if (!/^https?:$/.test(location.protocol)) return;
+      const prefix = location.pathname.replace(/c\/[A-Za-z0-9_-]{43}\/$/, "");
+      localStorage.setItem(`teamup.webui.v1:${JSON.stringify([projectID, prefix, "error-reports"])}`, "false");
+    }, launcher.projectID);
+  }
   const response = await page.goto(launcher.launchURL);
   const code = page.getByRole("textbox", {name: "Enter code", exact: true});
   await expect(code.or(page.locator(".connection"))).toBeVisible();
@@ -206,15 +214,8 @@ async function reportOnce(page: Page, requests: string[], phase: string) {
 }
 
 test("AT402 A-1 Off sends nothing and never starts the SDK", async ({page}) => {
-  if (reportsInitiallyEnabled) {
-    await page.addInitScript(projectID => {
-      if (!/^https?:$/.test(location.protocol)) return;
-      const prefix = location.pathname.replace(/c\/[A-Za-z0-9_-]{43}\/$/, "");
-      localStorage.setItem(`teamup.webui.v1:${JSON.stringify([projectID, prefix, "error-reports"])}`, "false");
-    }, room.roomID);
-  }
   const requests = posts(page);
-  await launch(page);
+  await launch(page, {startOff: true});
   const control = toggle(await settings(page, "General"));
   await expect(control).toBeEnabled();
   await expect(control).not.toBeChecked();
@@ -232,7 +233,7 @@ test("AT402 A-1 Off sends nothing and never starts the SDK", async ({page}) => {
 
 test("AT402 A-2 a non-operator sends reports through the real launcher", async ({page}) => {
   const requests = posts(page);
-  await launch(page, true);
+  await launch(page, {asNonOperator: true});
   await enable(page, true);
   const messages = ["AT400 uncaught marker", "AT400 console marker"];
   await throwError(page, messages[0]);
@@ -257,7 +258,7 @@ test("AT402 A-2 a non-operator sends reports through the real launcher", async (
 });
 
 test("AT402 A-3 a non-operator cannot forward private text, names or IDs", async ({page}) => {
-  await launch(page, true);
+  await launch(page, {asNonOperator: true});
   await enable(page, true);
   const marker = "at400-private-canary-41d07ed9";
   const channelName = marker + "-channel";
@@ -283,6 +284,8 @@ test("AT402 A-3 a non-operator cannot forward private text, names or IDs", async
   }, operator);
   expect(cohort.status, JSON.stringify(cohort.body)).toBe(200);
   await page.getByRole("button", {name: `# ${channelName}`, exact: true}).click();
+  await clearDefaultRecipients(page);
+  await chooseRecipient(page, {label: "AT400 scratch recipient"});
   await expect(page.getByRole("button", {name: "Remove AT400 scratch recipient", exact: true})).toBeVisible();
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   await draft.fill(text);
