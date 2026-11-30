@@ -36,8 +36,9 @@ test("AT-394 Antigravity windows share one heading and use short capitalized lab
 
   await page.getByRole("button", {name: /^Usage: /}).click();
   const popover = page.getByRole("heading", {name: "Usage", level: 3, exact: true}).locator("xpath=ancestor::*[contains(@class,'usage-popover')][1]");
-  const antigravity = popover.locator("section.usage-app", {has: popover.getByRole("heading", {name: "Antigravity", level: 4, exact: true})});
-  await expect(popover.getByRole("heading", {name: "Antigravity", level: 4, exact: true})).toHaveCount(1);
+  const antigravityHeading = popover.getByRole("heading", {name: "Antigravity", level: 4, exact: true});
+  const antigravity = antigravityHeading.locator("xpath=..");
+  await expect(antigravityHeading).toHaveCount(1);
   await expect(antigravity.locator(".ui-meter-row > span:first-child")).toHaveText([
     "5-hour (Claude/GPT)", "Weekly (Claude/GPT)", "Monthly (Atlas/Nova/Orion)",
   ]);
