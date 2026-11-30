@@ -52,6 +52,9 @@ export interface ReactionNames { selfID?: string; nameOf: (memberID: string) => 
 export function useMessageReactions(message: Message, controller: RoomController | undefined, archived: boolean, names?: ReactionNames) {
   // The picker is anchored to the button that opened it (Add reaction, or the touch menu's) and mounted only while open.
   const [picker, setPicker] = useState<HTMLElement>();
+  // Each opening is a new picker body (empty search, current Recent) even when the popover is revived during its close motion.
+  const [opening, setOpening] = useState(0);
+  const showPicker = (anchor: HTMLElement) => { setOpening((count) => count + 1); setPicker(anchor); };
   const [pending, setPending] = useState<PendingReaction>();
   const [failed, setFailed] = useState<PendingReaction & {message: string}>();
   // "+N more" loads the remaining summaries into the row; `expanded` then holds all of them.
@@ -105,13 +108,13 @@ export function useMessageReactions(message: Message, controller: RoomController
       {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
     </div>
     : null;
-  const dialogs = <Presence reuse>{controller && picker && <ReactionPicker items={items} archived={archived} pending={Boolean(pending)} anchor={picker} choose={choose} close={closePicker} />}</Presence>;
+  const dialogs = <Presence reuse>{controller && picker && <ReactionPicker items={items} archived={archived} pending={Boolean(pending)} anchor={picker} opening={opening} choose={choose} close={closePicker} />}</Presence>;
   return {
     addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="smileyPlus" label="Add reaction"
-      disabled={Boolean(pending)} onClick={(event) => setPicker(event.currentTarget)} /> : null,
+      disabled={Boolean(pending)} onClick={(event) => showPicker(event.currentTarget)} /> : null,
     /** Opens the picker anchored to `anchor` (the touch overflow menu has no Add reaction button of its own). */
     pending: Boolean(pending),
-    openPicker: controller && !archived ? (anchor: HTMLElement) => setPicker(anchor) : undefined,
+    openPicker: controller && !archived ? showPicker : undefined,
     row,
     dialogs,
   };
@@ -126,12 +129,12 @@ export function MessageReactions({message, controller, archived, names}: {messag
   </>;
 }
 
-function ReactionPicker({items, archived, pending, anchor, choose, close}: {items: readonly ReactionSummary[]; archived: boolean;
-  pending: boolean; anchor: HTMLElement; choose: (emoji: string, add: boolean) => void; close: () => void}) {
+function ReactionPicker({items, archived, pending, anchor, opening, choose, close}: {items: readonly ReactionSummary[]; archived: boolean;
+  pending: boolean; anchor: HTMLElement; opening: number; choose: (emoji: string, add: boolean) => void; close: () => void}) {
   const search = useRef<HTMLInputElement>(null);
   const existing = new Map(items.map((item) => [item.emoji, item]));
   return <Popover label="Reactions" open anchor={anchor} side="bottom" align="end" fallbackAxisSide="none" className="reaction-popover p-0" initialFocus={search} onOpenChange={(open) => { if (!open) close(); }}>
     {archived ? <p>This channel is archived. Reactions are read-only.</p>
-      : <EmojiPickerBody searchRef={search} disabled={pending} own={(emoji) => existing.get(emoji)?.reacted_by_caller ?? false} choose={(emoji, own) => {choose(emoji, !own); close();}} />}
+      : <EmojiPickerBody key={opening} searchRef={search} disabled={pending} own={(emoji) => existing.get(emoji)?.reacted_by_caller ?? false} choose={(emoji, own) => {choose(emoji, !own); close();}} />}
   </Popover>;
 }
