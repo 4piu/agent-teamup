@@ -7,6 +7,7 @@ import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
 import {MentionSearchExcerpt} from "./mentions";
+import {EXCERPT_LEAD, EXCERPT_LEAD_PHONE, shownExcerpt} from "./search-excerpt";
 import {unreadFor} from "./composition";
 import {Alert, Badge, Button, Input, ListRow, Time, TruncatedText, usePhone} from "./ui";
 import {failureText} from "./failure";
@@ -178,10 +179,13 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 
 /** The excerpt with its matched spans marked; code points, never markup. */
 export function Excerpt({excerpt, format, className = "search-excerpt"}: {excerpt?: SearchExcerpt; format?: string; className?: string}) {
+  const phone = usePhone();
   // The core sends an excerpt with every result; a response without one is
   // said to be so rather than shown as if it were one.
   if (!excerpt) return <span className={`${className} field-note`}>No excerpt for this result; open it to read the message.</span>;
   if (format && isMarkdown(format)) excerpt = {...excerpt, ...plainMarkdownExcerpt(excerpt.text, excerpt.ranges)};
+  const shown = shownExcerpt(excerpt, [], phone ? EXCERPT_LEAD_PHONE : EXCERPT_LEAD);
+  excerpt = {...excerpt, text: shown.text, ranges: shown.ranges, cut_before: shown.cut_before};
   const points = Array.from(excerpt.text);
   const parts: React.ReactNode[] = [];
   let at = 0;

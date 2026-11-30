@@ -739,12 +739,12 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .search-scope { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); }
 .search-results { list-style: none; padding: 0; margin: var(--space-2) 0; display: grid; gap: var(--space-1); }
 .search-result { width: 100%; text-align: left; color: inherit; font: inherit; }
-.search-result:hover, .search-result:focus-visible { border-color: var(--border); background: var(--primary-soft); }
 .search-result-body { display: grid; gap: var(--space-1); min-width: 0; }
 .search-result-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); }
 .search-result-head strong { color: var(--foreground); }
-.search-excerpt { overflow-wrap: anywhere; white-space: pre-wrap; }
-.search-excerpt mark, .search-file-name mark { background: var(--primary-soft); color: inherit; padding: 0; margin: 0; }
+.search-excerpt { overflow-wrap: anywhere; white-space: normal; }
+/* MB-5a: semibold text on --primary-soft with a 1 px inset --primary ring, so a match stays bounded on the row and on its hover fill in both themes. */
+.search-excerpt mark, .search-file-name mark { background: var(--primary-soft); color: var(--foreground); font-weight: 600; padding: 0; margin: 0; box-shadow: var(--shadow-inset-primary); border-radius: var(--radius-sm); }
 .search-results:empty { display: none; }
 .search-results[data-stale="true"] { opacity: .55; }
 .banner-search { position: relative; flex: 1 1 24rem; width: 100%; max-width: 36rem; min-width: 8rem; margin-inline: auto; z-index: var(--z-sticky); }
