@@ -313,7 +313,7 @@ test("AT400 A-3 browser use cannot forward private text, names or IDs", async ({
   }
 });
 
-test("AT400 A-5 switching and live address removal stop reports, ingest refusal stays silent", async ({page}) => {
+test("AT400 A-5 switching stops and resumes once, ingest refusal stays silent", async ({page}) => {
   const requests = posts(page);
   await launch(page);
   await enable(page);
@@ -355,15 +355,22 @@ test("AT400 A-5 switching and live address removal stop reports, ingest refusal 
   expect(page.context().pages()).toHaveLength(pages);
   await expect(input).toHaveValue("keep this scratch draft");
   await expect(page.getByRole("alert").filter({hasText: /error report|sentry/i})).toHaveCount(0);
+});
 
-  const navigationCount = await page.evaluate(() => performance.timeOrigin);
+test("AT400 A-5 clearing the address stops reports without reloading", async ({page}) => {
+  const requests = posts(page);
+  await launch(page);
+  await enable(page);
+  const pageStart = await page.evaluate(() => performance.timeOrigin);
+  await reportOnce(page, requests, "before address clear");
   await setAddress(page, "");
   await expect(toggle(await settings(page, "General"))).toBeDisabled();
   await closeSettings(page);
+  const count = requests.length;
   await throwError(page, "AT400 after address clear");
   await quiet(page, requests);
-  expect(requests).toHaveLength(count + 1);
-  expect(await page.evaluate(() => performance.timeOrigin)).toBe(navigationCount);
+  expect(requests).toHaveLength(count);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(pageStart);
 });
 
 test("AT400 Settings General and Room, bounds and accessibility", async ({page}) => {
