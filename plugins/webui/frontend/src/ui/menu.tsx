@@ -57,7 +57,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
       <BaseMenu.Popup ref={popup} tabIndex={0} finalFocus={false} className={cn("ui-popup ui-menu max-w-(--available-width) min-w-48", menuPopupClass, className)}>
         {note && <div className="ui-menu-note m-0 px-2 py-1.5 text-sm wrap-anywhere text-muted-foreground" role="status">{note}</div>}
         {choices ? <BaseMenu.RadioGroup value={items.find((item) => item.checked)?.id ?? ""}>{items.map((item) => { const Item = (item.checked === undefined ? BaseMenu.Item : BaseMenu.RadioItem) as typeof BaseMenu.Item; return <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<Item {...(item.checked === undefined ? {} : {value: item.id})} className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
-          aria-disabled={Boolean(item.unavailable)} closeOnClick={item.keepOpen ? false : undefined} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {
+          aria-disabled={Boolean(item.unavailable || item.disabled)} closeOnClick={item.keepOpen ? false : undefined} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {
             // Let the library finish its selection focus before the action moves it.
             queueMicrotask(() => onSelect(item.id));
           }}
@@ -67,7 +67,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
           {item.detail && <span className="ui-menu-detail">{item.detail}</span>}
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
         </Item></Fragment>; })}</BaseMenu.RadioGroup> : <>{items.map((item) => { const Item = (item.checked === undefined ? BaseMenu.Item : BaseMenu.RadioItem) as typeof BaseMenu.Item; return <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<Item {...(item.checked === undefined ? {} : {value: item.id})} className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}
-          closeOnClick={item.keepOpen ? false : undefined} aria-disabled={Boolean(item.unavailable)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {
+          closeOnClick={item.keepOpen ? false : undefined} aria-disabled={Boolean(item.unavailable || item.disabled)} data-tooltip={item.unavailable ? `${item.label}: not available now` : undefined} disabled={item.disabled} onClick={() => {
             // Let the library finish its selection focus before the action moves it.
             queueMicrotask(() => onSelect(item.id));
           }}
