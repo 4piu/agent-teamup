@@ -33,6 +33,11 @@ type fakeNative struct {
 	usage                                       opencode.Usage
 	usageErr                                    error
 	usageReads                                  chan struct{}
+	// AT-403: what single reads of the catalog answer, in order; the last
+	// answer repeats. readCalls counts them.
+	reads     [][]opencode.ModelOption
+	readCalls int
+	readErr   error
 }
 
 func newFake() *fakeNative {
@@ -47,6 +52,17 @@ func (f *fakeNative) GetSession(context.Context, string) (opencode.Session, erro
 }
 func (f *fakeNative) ListModels(context.Context) ([]opencode.ModelOption, error) {
 	return f.models, nil
+}
+func (f *fakeNative) ReadModels(context.Context) ([]opencode.ModelOption, error) {
+	f.readCalls++
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	if len(f.reads) == 0 {
+		return f.models, nil
+	}
+	i := min(f.readCalls-1, len(f.reads)-1)
+	return f.reads[i], nil
 }
 func (f *fakeNative) HasActiveCredential(context.Context) (bool, error) {
 	return f.credentialActive, f.credentialErr

@@ -27,6 +27,7 @@ type Native interface {
 	CreateSession(context.Context, opencode.CreateOptions) (opencode.Session, error)
 	GetSession(context.Context, string) (opencode.Session, error)
 	ListModels(context.Context) ([]opencode.ModelOption, error)
+	ReadModels(context.Context) ([]opencode.ModelOption, error)
 	HasActiveCredential(context.Context) (bool, error)
 	ListSessions(context.Context, *string) (opencode.SessionListPage, error)
 	SessionActive(context.Context, string) (bool, error)
@@ -150,6 +151,17 @@ func (a *Adapter) Static() adapter.Capabilities {
 	return adapter.Capabilities{RemoveOptions: []string{"keep", "delete"}, Compact: true, AbortTurn: true, ChangeModel: true}
 }
 func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
+	return a.capabilitiesFor(ctx, "")
+}
+
+// CapabilitiesForModel is Capabilities for the read that words a failed start
+// of a worker on model: a catalog without the model's provider, while that
+// provider's sign-in is active, is read again before it is believed (O-6).
+func (a *Adapter) CapabilitiesForModel(ctx context.Context, model string) (adapter.Capabilities, error) {
+	return a.capabilitiesFor(ctx, model)
+}
+
+func (a *Adapter) capabilitiesFor(ctx context.Context, model string) (adapter.Capabilities, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	n, err := a.launch(ctx, a.Project, "")
@@ -157,7 +169,8 @@ func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error
 		return adapter.Capabilities{}, err
 	}
 	defer n.Close(context.Background())
-	models, err := n.ListModels(ctx)
+	provider, _, _ := strings.Cut(model, "/")
+	models, err := listModelsForProvider(ctx, n, provider)
 	if err != nil {
 		return adapter.Capabilities{}, err
 	}
@@ -273,7 +286,8 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	if workerModel == "" && session.Model != nil {
 		workerModel = session.Model.ProviderID + "/" + session.Model.ID
 	}
-	models, err := n.ListModels(ctx)
+	provider, _, _ := strings.Cut(workerModel, "/")
+	models, err := listModelsForProvider(ctx, n, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +295,6 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	for _, m := range models {
 		contextWindows[m.Model] = m.ContextWindow
 	}
-	provider, _, _ := strings.Cut(workerModel, "/")
 	if provider != "" {
 		found := false
 		for _, m := range models {
@@ -757,4 +770,62 @@ func (t *turnTrace) take() []json.RawMessage {
 	out := t.frames
 	t.frames, t.size = nil, 0
 	return out
+}
+
+// providerWaitBound and providerWaitInterval are AT-403's wait for a provider
+// that a settled catalog lacks (host.md O-6): OpenCode builds its catalog in
+// stages, and a partial stage can repeat itself, so two equal reads don't show
+// the catalog is complete. Both are internal; both are variables only
+// so a test can shorten it.
+var providerWaitBound = 5 * time.Second
+
+var providerWaitInterval = 250 * time.Millisecond
+
+func offersProvider(models []opencode.ModelOption, provider string) bool {
+	for _, m := range models {
+		if p, _, _ := strings.Cut(m.Model, "/"); p == provider {
+			return true
+		}
+	}
+	return false
+}
+
+// listModelsForProvider answers the settled catalog. When it has no model of
+// provider while a stored sign-in is active, it reads the catalog again every
+// providerWaitInterval until a read includes the provider (that read is the
+// answer) or providerWaitBound after the first read, within ctx's deadline.
+// At the bound the settled catalog stands, and the caller fails as before.
+func listModelsForProvider(ctx context.Context, n Native, provider string) ([]opencode.ModelOption, error) {
+	first := time.Now()
+	models, err := n.ListModels(ctx)
+	if err != nil || provider == "" || offersProvider(models, provider) {
+		return models, err
+	}
+	if active, credentialErr := n.HasActiveCredential(ctx); credentialErr != nil || !active {
+		return models, nil
+	}
+	bound := first.Add(providerWaitBound)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(bound) {
+		bound = deadline
+	}
+	for {
+		wait := min(providerWaitInterval, time.Until(bound))
+		if wait <= 0 {
+			return models, nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return models, nil
+		case <-timer.C:
+		}
+		read, readErr := n.ReadModels(ctx)
+		if readErr != nil {
+			return models, nil
+		}
+		if offersProvider(read, provider) {
+			return read, nil
+		}
+	}
 }

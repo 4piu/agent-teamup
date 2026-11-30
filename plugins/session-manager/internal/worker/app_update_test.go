@@ -430,3 +430,43 @@ func TestAppUpdateLogsLimitedLaunchFailureWhenStopAlsoFails(t *testing.T) {
 		t.Errorf("host log after start and stop both failed: got=%q want=%q", *logs, want)
 	}
 }
+
+// AT-403: the read that words a failed start asks for the worker's model, so
+// an app that can wait for the model's provider to appear does so.
+type modelAwareAppUpdateAdapter struct {
+	*appUpdateTestAdapter
+	asked  []string
+	answer []adapter.ModelChoice
+}
+
+func (app *modelAwareAppUpdateAdapter) CapabilitiesForModel(_ context.Context, model string) (adapter.Capabilities, error) {
+	app.asked = append(app.asked, model)
+	return adapter.Capabilities{Models: app.answer}, nil
+}
+
+func TestAppUpdateWordingReadAsksForTheWorkersModel(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		answer    []adapter.ModelChoice
+		wantNeeds bool
+	}{
+		{"the model is in the answer", []adapter.ModelChoice{{Model: "old"}, {Model: "new"}}, false},
+		{"the model is still missing", []adapter.ModelChoice{{Model: "new"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := sampleWorker()
+			w.Model = stringPtr("old")
+			base := &appUpdateTestAdapter{models: []adapter.ModelChoice{{Model: "new"}}}
+			app := &modelAwareAppUpdateAdapter{appUpdateTestAdapter: base, answer: tc.answer}
+			a, _, _, _ := appUpdateActor(t, w, base, func(WorkerRecord) error { return errors.New("raw launch failure") })
+			a.app = app
+			got := mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("start", "start"))}).Worker
+			if base.capabilityReads != 0 || len(app.asked) != 1 || app.asked[0] != "old" {
+				t.Fatalf("plain reads %d, asked %v", base.capabilityReads, app.asked)
+			}
+			if (got.State == "needs_you") != tc.wantNeeds {
+				t.Fatalf("state %s reason %q", got.State, value(got.Reason))
+			}
+		})
+	}
+}

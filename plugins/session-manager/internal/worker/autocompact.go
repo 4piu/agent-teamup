@@ -86,6 +86,25 @@ func adapterCapabilityRefusal(c adapter.Capabilities, app, kind string) string {
 	return ""
 }
 
+// capabilitiesForModel is capabilities for the read that words a failed start
+// of a worker on model: an app that can wait for the model's provider to
+// appear in its model list does so (host.md O-6).
+func (a *Actor) capabilitiesForModel(ctx context.Context, model string) (adapter.Capabilities, error) {
+	app, ok := a.app.(interface {
+		CapabilitiesForModel(context.Context, string) (adapter.Capabilities, error)
+	})
+	if !ok {
+		return a.capabilities(ctx)
+	}
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	caps, err := app.CapabilitiesForModel(probe, model)
+	if err == nil {
+		err = probe.Err()
+	}
+	return caps, err
+}
+
 // Every command lookup shares the reporting path's native-read bound.
 func (a *Actor) capabilities(ctx context.Context) (adapter.Capabilities, error) {
 	probe, cancel := context.WithTimeout(ctx, 15*time.Second)

@@ -39,7 +39,7 @@ func (a *Actor) missingStartModelReason(ctx context.Context, model string) strin
 	if model == "" {
 		return ""
 	}
-	caps, err := a.capabilities(ctx)
+	caps, err := a.capabilitiesForModel(ctx, model)
 	if err == nil && len(caps.Models) > 0 && !slices.ContainsFunc(caps.Models, func(choice adapter.ModelChoice) bool {
 		return choice.Model == model
 	}) {

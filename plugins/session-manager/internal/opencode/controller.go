@@ -346,10 +346,6 @@ func enabledCatalogKey(data []json.RawMessage) string {
 // catalog that is really empty answers within one poll interval of the
 // caller's deadline; without a deadline it is read once, as before.
 func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, error) {
-	type catalogResponse struct {
-		Location Location          `json:"location"`
-		Data     []json.RawMessage `json:"data"`
-	}
 	// AT-346 MC-1: OpenCode fills its catalog in stages (the first non-empty
 	// answer, about 0.45 s after start, lacks every opencode-go model), so the
 	// answer is the set two reads in a row agree on. MC-2: one bound, the
@@ -366,16 +362,13 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 		// Each read decodes into a fresh value, so a reply cannot inherit an
 		// earlier reply's location (Codex review of fc895d01).
 		response = catalogResponse{}
-		if err := controller.requestBounded(ctx, http.MethodGet, "/api/model", controller.locationQuery(), nil, &response, maximumCatalog); err != nil {
+		if err := controller.readCatalog(ctx, &response); err != nil {
 			// A read that ran into the caller's deadline after a model was
 			// seen is the bound; the last non-empty read answers.
 			if len(last.Data) > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				break
 			}
 			return nil, err
-		}
-		if response.Location.Directory != controller.workspace {
-			return nil, errors.New("OpenCode returned a mismatched model catalog location")
 		}
 		key := enabledCatalogKey(response.Data)
 		if key != "" {
@@ -410,54 +403,7 @@ func (controller *Controller) ListModels(ctx context.Context) ([]ModelOption, er
 			controller.trace("OpenCode's model catalog had not settled at its bound; answering its last read.")
 		}
 	}
-	result := make([]ModelOption, 0, min(len(response.Data), maximumModels))
-	seen := make(map[string]bool)
-	for _, raw := range response.Data {
-		var model struct {
-			ID         string `json:"id"`
-			ProviderID string `json:"providerID"`
-			Name       string `json:"name"`
-			Enabled    bool   `json:"enabled"`
-			Limit      struct {
-				Context *int64 `json:"context"`
-			} `json:"limit"`
-			Variants []struct {
-				ID string `json:"id"`
-			} `json:"variants"`
-		}
-		if err := json.Unmarshal(raw, &model); err != nil {
-			return nil, errors.New("OpenCode returned a malformed model catalog entry")
-		}
-		if !model.Enabled {
-			continue
-		}
-		modelRef := model.ProviderID + "/" + model.ID
-		if !validCatalogText(model.ProviderID, 64) || !validCatalogText(model.ID, 128) ||
-			!validCatalogText(modelRef, 128) || !validDisplayText(model.Name, 256) || seen[modelRef] {
-			return nil, errors.New("OpenCode returned an invalid or duplicate enabled model")
-		}
-		if len(model.Variants) > maximumVariants {
-			return nil, errors.New("OpenCode returned too many variants for one model")
-		}
-		variants := make([]string, 0, min(len(model.Variants), maximumVariants))
-		variantSeen := make(map[string]bool)
-		for _, variant := range model.Variants {
-			if !validCatalogText(variant.ID, 64) || variantSeen[variant.ID] {
-				return nil, errors.New("OpenCode returned an invalid or duplicate model variant")
-			}
-			variants = append(variants, variant.ID)
-			variantSeen[variant.ID] = true
-		}
-		if len(result) == maximumModels {
-			return nil, errors.New("OpenCode returned too many enabled models")
-		}
-		if model.Limit.Context != nil && *model.Limit.Context <= 0 {
-			model.Limit.Context = nil
-		}
-		result = append(result, ModelOption{Model: modelRef, DisplayName: model.Name, Variants: variants, ContextWindow: model.Limit.Context})
-		seen[modelRef] = true
-	}
-	return result, nil
+	return modelOptions(response.Data)
 }
 
 // SessionActive reports whether the exact session currently owns a foreground
@@ -764,4 +710,83 @@ func (buffer *boundedBuffer) Write(value []byte) (int, error) {
 		buffer.data = append(buffer.data, value[:remaining]...)
 	}
 	return len(value), nil
+}
+
+type catalogResponse struct {
+	Location Location          `json:"location"`
+	Data     []json.RawMessage `json:"data"`
+}
+
+// readCatalog makes one read of the workspace's model catalog.
+func (controller *Controller) readCatalog(ctx context.Context, response *catalogResponse) error {
+	if err := controller.requestBounded(ctx, http.MethodGet, "/api/model", controller.locationQuery(), nil, response, maximumCatalog); err != nil {
+		return err
+	}
+	if response.Location.Directory != controller.workspace {
+		return errors.New("OpenCode returned a mismatched model catalog location")
+	}
+	return nil
+}
+
+// ReadModels makes one read of the catalog and returns its enabled models,
+// without waiting for the catalog to settle (AT-403): the caller that waits
+// for one provider to appear reads again itself.
+func (controller *Controller) ReadModels(ctx context.Context) ([]ModelOption, error) {
+	var response catalogResponse
+	if err := controller.readCatalog(ctx, &response); err != nil {
+		return nil, err
+	}
+	return modelOptions(response.Data)
+}
+
+// modelOptions turns a catalog's entries into the bounded list Teamup uses.
+func modelOptions(data []json.RawMessage) ([]ModelOption, error) {
+	result := make([]ModelOption, 0, min(len(data), maximumModels))
+	seen := make(map[string]bool)
+	for _, raw := range data {
+		var model struct {
+			ID         string `json:"id"`
+			ProviderID string `json:"providerID"`
+			Name       string `json:"name"`
+			Enabled    bool   `json:"enabled"`
+			Limit      struct {
+				Context *int64 `json:"context"`
+			} `json:"limit"`
+			Variants []struct {
+				ID string `json:"id"`
+			} `json:"variants"`
+		}
+		if err := json.Unmarshal(raw, &model); err != nil {
+			return nil, errors.New("OpenCode returned a malformed model catalog entry")
+		}
+		if !model.Enabled {
+			continue
+		}
+		modelRef := model.ProviderID + "/" + model.ID
+		if !validCatalogText(model.ProviderID, 64) || !validCatalogText(model.ID, 128) ||
+			!validCatalogText(modelRef, 128) || !validDisplayText(model.Name, 256) || seen[modelRef] {
+			return nil, errors.New("OpenCode returned an invalid or duplicate enabled model")
+		}
+		if len(model.Variants) > maximumVariants {
+			return nil, errors.New("OpenCode returned too many variants for one model")
+		}
+		variants := make([]string, 0, min(len(model.Variants), maximumVariants))
+		variantSeen := make(map[string]bool)
+		for _, variant := range model.Variants {
+			if !validCatalogText(variant.ID, 64) || variantSeen[variant.ID] {
+				return nil, errors.New("OpenCode returned an invalid or duplicate model variant")
+			}
+			variants = append(variants, variant.ID)
+			variantSeen[variant.ID] = true
+		}
+		if len(result) == maximumModels {
+			return nil, errors.New("OpenCode returned too many enabled models")
+		}
+		if model.Limit.Context != nil && *model.Limit.Context <= 0 {
+			model.Limit.Context = nil
+		}
+		result = append(result, ModelOption{Model: modelRef, DisplayName: model.Name, Variants: variants, ContextWindow: model.Limit.Context})
+		seen[modelRef] = true
+	}
+	return result, nil
 }
