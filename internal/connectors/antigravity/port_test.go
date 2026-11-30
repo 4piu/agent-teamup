@@ -667,3 +667,29 @@ func TestTakenByStopIsNotAcceptedByOtherEvents(t *testing.T) {
 		t.Fatalf("outcome = %+v", r)
 	}
 }
+
+// Hooks served on different connections run at once; a status must be queued
+// in the order its observation was applied, so it is queued while the port's
+// lock is still held.
+func TestStatusIsQueuedUnderThePortLock(t *testing.T) {
+	p := hooksPort(&fakeClock{})
+	pub := &published{}
+	pub.attach(p)
+	queued := 0
+	p.onEnqueue = func() {
+		queued++
+		if p.mu.TryLock() {
+			p.mu.Unlock()
+			t.Error("status queued after the port lock was released")
+		}
+	}
+	p.HandleHook(req("PreInvocation", at("2026-11-30T10:00:01.000Z")))
+	p.HandleHook(req("Stop", at("2026-11-30T10:00:02.000Z"), stop(true)))
+	if queued != 2 {
+		t.Fatalf("queued = %d", queued)
+	}
+	waitFor(t, "published", func() bool { return len(pub.statuses()) == 2 })
+	if got := pub.statuses(); !reflect.DeepEqual(got, []string{"busy", "idle"}) {
+		t.Fatalf("status = %v", got)
+	}
+}

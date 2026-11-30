@@ -82,6 +82,7 @@ type port struct {
 	outMu      sync.Mutex
 	outQueue   []outbound
 	outRunning bool
+	onEnqueue  func() // test seam: runs as an item is queued
 
 	mu       sync.Mutex
 	busy     bool
@@ -337,6 +338,9 @@ type outbound struct {
 const maxOutbound = 32
 
 func (p *port) enqueue(item outbound, publish func(localroom.AgentStatus), trace func(string)) {
+	if p.onEnqueue != nil {
+		p.onEnqueue()
+	}
 	p.outMu.Lock()
 	p.outQueue = append(p.outQueue, item)
 	if len(p.outQueue) > maxOutbound {
@@ -374,10 +378,12 @@ func (p *port) enqueue(item outbound, publish func(localroom.AgentStatus), trace
 func (p *port) HandleHook(request HookRequest) string {
 	p.mu.Lock()
 	answer, item, publish, trace, ok := p.handleLocked(request)
-	p.mu.Unlock()
 	if ok {
+		// Enqueued before the unlock so the queue keeps the order the
+		// observations were applied in; enqueue never blocks.
 		p.enqueue(item, publish, trace)
 	}
+	p.mu.Unlock()
 	return answer
 }
 
