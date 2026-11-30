@@ -186,7 +186,7 @@ test("AT368 A-4: Pixel art saves atomically, projects everywhere, reloads and cl
   await expect(row.locator("img.member-avatar")).toHaveAttribute("src", chosenSource);
   if (page.viewportSize()!.width < 600) await page.keyboard.press("Escape");
   const message = page.getByText("AT-368 picture projection", {exact:true}).locator("xpath=ancestor::*[@data-message-id]");
-  await expect(message.locator("img.member-avatar")).toHaveAttribute("src", chosenSource);
+  await expect(message.locator(".message-avatar img.member-avatar")).toHaveAttribute("src", chosenSource);
   await openMembers(page);
   const card = await openMemberCard(page, personRow(page, target.display_name));
   await expect(card.locator("img.member-avatar").first()).toHaveAttribute("src", chosenSource);
@@ -194,7 +194,7 @@ test("AT368 A-4: Pixel art saves atomically, projects everywhere, reloads and cl
 
   await page.reload();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  await expect(page.getByText("AT-368 picture projection", {exact:true}).locator("xpath=ancestor::*[@data-message-id]").locator("img.member-avatar")).toHaveAttribute("src", chosenSource);
+  await expect(page.getByText("AT-368 picture projection", {exact:true}).locator("xpath=ancestor::*[@data-message-id]").locator(".message-avatar img.member-avatar")).toHaveAttribute("src", chosenSource);
   const persistedDialog = await editAgent(page);
   await expectFamily(persistedDialog, "Pixel art");
   await expect(persistedDialog.getByRole("radio", {name:"Current picture", exact:true})).toBeChecked();

@@ -162,6 +162,7 @@ const memberHover = memberHoverFixture(() => snapshot, value => publishSnapshot(
 function publishSnapshot(value, notify = true) {
   for(const list of [value.members,value.live?.members])for(const member of list??[]) {
     if(member.avatar_seed===undefined)member.avatar_seed=null;
+    if(member.avatar_family===undefined)member.avatar_family=null;
     // WORKERVIEW's live worker document requires an explicit null when idle.
     // Older test controls construct reports without this new projection field.
     if(member.worker&&typeof member.worker==="object"&&member.worker.activity===undefined)member.worker.activity=null;
@@ -1049,7 +1050,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (!suffix && request.method === "PATCH" && input.expected_revision !== member.revision) return json(response,{error:{code:"revision_conflict",message:"The member changed elsewhere."}},409);
     const changed = suffix === ":dismiss" ? {...member, membership: "dismissed", dismissed_at: now, presence: "offline", revision: member.revision + 1}
       : suffix === "/profile" ? {...member, profile: input.profile, revision: member.revision + 1}
-      : {...member, ...(input.display_name !== undefined ? {display_name:input.display_name} : {}), ...(input.description !== undefined ? {description:input.description} : {}), ...(input.avatar_seed !== undefined ? {avatar_seed:input.avatar_seed || null} : {}), revision: member.revision + 1};
+      : {...member, ...(input.display_name !== undefined ? {display_name:input.display_name} : {}), ...(input.description !== undefined ? {description:input.description} : {}), ...(input.avatar_seed !== undefined ? {avatar_seed:input.avatar_seed || null} : {}), ...(input.avatar_family !== undefined ? {avatar_family:input.avatar_family || null} : {}), revision: member.revision + 1};
     const replace = (members) => members.map((item) => item.id === id ? changed : item);
     publishSnapshot({...snapshot, through_sequence: snapshot.through_sequence + 1, members: replace(snapshot.members), live: {...snapshot.live, members: replace(snapshot.live.members)}});
     for(const stream of roomStreams)stream.write(`event: live.member\ndata: ${JSON.stringify(changed)}\n\n`);
