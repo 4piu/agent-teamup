@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import {afterEach, describe, expect, it} from "vitest";
+import {act, useRef} from "react";
+import {createRoot, type Root} from "react-dom/client";
+import {useReturnFocusAtClose} from "./focus-at-close";
+
+let root: Root | undefined, host: HTMLElement | undefined;
+afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; });
+
+function mount(open: boolean, onChange?: () => void) {
+  (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+  function Part({open}: {open: boolean}) {
+    const popup = useRef<HTMLDivElement>(null), target = useRef<HTMLButtonElement>(null);
+    useReturnFocusAtClose(open, popup, () => target.current);
+    onChange?.();
+    return <><button ref={target} id="target">t</button><div ref={popup} id="popup"><button id="inside">i</button></div><button id="elsewhere">e</button></>;
+  }
+  host ??= document.body.appendChild(document.createElement("div"));
+  root ??= createRoot(host);
+  return (value: boolean) => act(() => root!.render(<Part open={value} />));
+}
+const flush = () => act(async () => { await Promise.resolve(); });
+
+describe("AT-364 MO-2: focus returns as a popup starts to close", () => {
+  it("moves focus from inside the popup to the target at once, not after the exit motion", async () => {
+    const render = mount(true); render(true);
+    document.getElementById("inside")!.focus();
+    render(false); await flush();
+    expect(document.activeElement?.id).toBe("target");
+  });
+  it("leaves focus alone when it is already elsewhere", async () => {
+    const render = mount(true); render(true);
+    document.getElementById("elsewhere")!.focus();
+    render(false); await flush();
+    expect(document.activeElement?.id).toBe("elsewhere");
+  });
+  it("puts focus back once more a frame later when an outside press leaves it on the body (F-3)", async () => {
+    const render = mount(true); render(true);
+    document.getElementById("inside")!.focus();
+    render(false); await flush();
+    expect(document.activeElement?.id).toBe("target");
+    // The press's own mousedown now takes focus to the body, after the popup's pointerdown handler closed it.
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    expect(document.activeElement?.id).toBe("target");
+  });
+});

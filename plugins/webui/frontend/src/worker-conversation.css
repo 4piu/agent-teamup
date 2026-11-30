@@ -102,7 +102,7 @@
 .worker-conversation-status-dot[data-state="busy"]{background:var(--success)}
 .worker-conversation-status-dot[data-state="idle"]{background:var(--muted-foreground)}
 @keyframes worker-conversation-spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.worker-conversation-icon.running{animation:none}}
+[data-motion="off"] .worker-conversation-icon.running{animation:none}
 @media(max-width:640px){.ui-dialog.worker-conversation-panel{width:100vw}}
 @media(hover:none){.ui-dialog.worker-conversation-panel>.ui-dialog-header{row-gap:0}}
 .worker-panel-tab{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
@@ -124,8 +124,4 @@
 .worker-tool-details.ui-button{border-radius:50%;width:24px;min-width:24px;height:24px;min-height:24px;padding:var(--space-1);flex:none}
 .worker-conversation-summary{cursor:pointer}
 @media(hover:none){.worker-tool-details.ui-button{width:44px;height:44px;min-height:44px}}
-@media(prefers-reduced-motion:reduce){.worker-conversation-chevron{transition:none}}
-@keyframes worker-panel-appear{from{transform:translateX(100%)}to{transform:translateX(0)}}
-.ui-dialog.worker-conversation-panel[open]{animation:worker-panel-appear var(--duration-normal) var(--ease)}
-@media(max-width:640px){@keyframes worker-panel-appear{from{transform:translateY(100%)}to{transform:translateY(0)}}}
 .worker-conversation-group[data-motion]>ol{overflow:hidden;transition:height var(--duration-fast) var(--ease),opacity var(--duration-fast) var(--ease)}

@@ -1,4 +1,5 @@
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
+import {motionOn} from "./motion";
 
 interface Tip { text: string; rect: DOMRect }
 
@@ -84,8 +85,22 @@ export function TooltipLayer() {
     };
   }, []);
 
+  // The tooltip fades out where it was (AT-364, MO-1): the last one stays on screen, inert, until its close motion ends.
+  const last = useRef<Tip>(undefined);
+  const [leaving, setLeaving] = useState<Tip>();
   useLayoutEffect(() => {
-    if (!tip || !box.current) { setPosition(undefined); return; }
+    if (tip) { last.current = tip; setLeaving(undefined); return; }
+    if (last.current && motionOn()) setLeaving(last.current); else setPosition(undefined);
+    last.current = undefined;
+  }, [tip]);
+  const doneLeaving = () => { setLeaving(undefined); setPosition(undefined); };
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = window.setTimeout(() => { setLeaving(undefined); setPosition(undefined); }, 500);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
+  useLayoutEffect(() => {
+    if (!tip || !box.current) return;
     const width = box.current.offsetWidth;
     const height = box.current.offsetHeight;
     const gap = 6;
@@ -95,7 +110,9 @@ export function TooltipLayer() {
     setPosition({left, top});
   }, [tip]);
 
-  if (!tip) return null;
-  return <div ref={box} className="tooltip-layer fixed z-tooltip w-max max-w-72 rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md" aria-hidden="true"
-    style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{tip.text}</div>;
+  // The render in which the tip goes away still has it in `last`, so the same element carries on into its close and is never taken off in between.
+  const shown = tip ?? leaving ?? (last.current && motionOn() ? last.current : undefined);
+  if (!shown) return null;
+  return <div ref={box} data-closing={tip ? undefined : ""} onAnimationEnd={() => { if (!tip) doneLeaving(); }} className="tooltip-layer fixed z-tooltip w-max max-w-72 rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md" aria-hidden="true"
+    style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{shown.text}</div>;
 }

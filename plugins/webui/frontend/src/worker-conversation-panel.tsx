@@ -199,7 +199,7 @@ function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;exp
     manual.current=undefined;
     if (!element) return;
     element.hidden=!expanded;
-    if (!request || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (!request || document.documentElement.dataset.motion==="off") return;
     // Put the final layout in place before the parent's WU-18 anchor measurement.
     element.hidden=false;
     const height=expanded ? element.scrollHeight : 0;

@@ -9,6 +9,7 @@ import {authMessage, BrowserStorageUnavailableError, browserStorage, locatorKey,
 import {BrowserAccess} from "./browser-session";
 import {installThemeRepaint} from "./theme-repaint";
 import {installInputMode} from "./input-mode";
+import {applyMotion} from "./motion";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
@@ -43,6 +44,8 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
     </div></div>}</div>;
 }
 async function main() {
+  // The system's reduced-motion setting applies from the first frame; the stored Animations choice takes over once the app loads it.
+  applyMotion(document.documentElement, "system", window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   installThemeRepaint(document);
   installInputMode(document);
   const root = document.getElementById("root");

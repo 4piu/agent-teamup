@@ -72,6 +72,7 @@ export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name"
 
 export {attachmentBytes} from "./bytes";
 import {attachmentBytes} from "./bytes";
+import {Presence} from "./presence";
 
 export function attachmentErrors(files: File[], limits?: AttachmentLimits): string[] {
   if (files.length === 0) return [];
@@ -160,7 +161,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
         : <a className="draft-file" title={file.name} aria-label={`${kind === "text" ? "Preview" : "Download"} ${file.name}`} href={previews.get(file)} target={kind === "text" ? "_blank" : undefined} rel="noreferrer" download={kind === "download" ? file.name : undefined}>{label}</a>}
       <IconButton icon="close" label={`Remove draft attachment ${file.name}`} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
     </li>; })}</ul></div>}
-    {image && files.includes(image) && previews.has(image) && <ImageViewer url={previews.get(image)!} name={image.name} close={() => setImage(undefined)} />}
+    <Presence>{image && files.includes(image) && previews.has(image) && <ImageViewer url={previews.get(image)!} name={image.name} close={() => setImage(undefined)} />}</Presence>
     {errors.map((message) => {
       const file = files.find((item) => message.startsWith(`${item.name} `) || message.startsWith(`${item.name}:`));
       return <p key={message} className="validation-error attachment-error" role="alert" title={message}>
@@ -190,11 +191,11 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
         {actions}
         {owner && <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={() => setConfirm(true)} />}
       </div>
-      {imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}
-      {confirm && <Dialog open actions="footer" title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" confirmVariant="destructive" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
+      <Presence>{imageOpen && <ImageViewer url={url} name={item.file_name} close={() => setImageOpen(false)} />}</Presence>
+      <Presence>{confirm && <Dialog open actions="footer" title={`Remove ${item.file_name}?`} confirmLabel="Remove permanently" confirmVariant="destructive" returnTo={returnTo ?? root} onClose={() => setConfirm(false)} onConfirm={() => {
         setConfirm(false); setBusy(true); setError(undefined);
         void controller.removeAttachment(item.id).then(() => afterRemove?.()).catch((cause) => setError(attachmentFailure(cause))).finally(() => setBusy(false));
-      }}><p>The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled.</p></Dialog>}
+      }}><p>The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled.</p></Dialog>}</Presence>
     </>}
     {error && <p className="validation-error" role="alert">{error}</p>}
   </div>;
@@ -220,8 +221,8 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
       trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>showOpen.run(()=>showMessage(item))}/>
         <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
-    {image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}
-    {confirm&&<Dialog actions="footer" title={`Remove ${item.file_name}?`} context="The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled." confirmLabel="Remove permanently" confirmVariant="destructive" onClose={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);setBusy(true);setError(undefined);void controller.removeAttachment(item.id).then(removed).catch(cause=>setError(attachmentFailure(cause))).finally(()=>setBusy(false));}}/>}
+    <Presence>{image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}</Presence>
+    <Presence>{confirm&&<Dialog actions="footer" title={`Remove ${item.file_name}?`} context="The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled." confirmLabel="Remove permanently" confirmVariant="destructive" onClose={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);setBusy(true);setError(undefined);void controller.removeAttachment(item.id).then(removed).catch(cause=>setError(attachmentFailure(cause))).finally(()=>setBusy(false));}}/>}</Presence>
   </>;
 }
 

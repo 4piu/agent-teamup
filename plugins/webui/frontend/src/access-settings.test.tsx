@@ -170,12 +170,12 @@ it("U-1 groups General rows in layout order", () => {
   const noop = () => undefined;
   const setting = {enabled: true, set: noop};
   const markup = renderToStaticMarkup(<WebUISettings
-    theme={{theme: "system", set: noop}} accent={{accent: "blue", set: noop}}
+    theme={{theme: "system", set: noop}} accent={{accent: "blue", set: noop}} motion={{motion: "system", set: noop}}
     recipients={{choice: "everyone", set: noop}} receipts={{show: true, set: noop, hideOwn: false, setHideOwn: noop}}
     sendKey={{choice: "enter", set: noop}} historyScroll={setting} markReadOnScroll={setting}
     notifications={{enabled: true, support: "available", requestFailed: false, toggle: noop, sound: true, toggleSound: noop, soundBlocked: false}} />);
   expect(settingsGroups(markup)).toEqual([
-    ["Appearance", ["Theme", "Accent colour"]],
+    ["Appearance", ["Theme", "Accent colour", "Animations"]],
     ["Notifications", ["Desktop notifications", "Message sound"]],
     ["Messages", ["New messages are addressed to", "Message display", "Send messages with"]],
   ]);

@@ -9,6 +9,7 @@ import {Alert, Badge, Button, Dialog, Input, Select, Tab, Tabs, TruncatedText} f
 import {formatTime} from "./time-format";
 import {failureText} from "./failure";
 import {attachmentBytes} from "./bytes";
+import {Presence} from "./presence";
 
 /** Settings retains plugin administration and diagnostics; worker commands belong to the member controls. */
 type SettingsTab = "webui" | "room" | "access" | "attachments" | "plugins" | "diagnostics";
@@ -177,17 +178,17 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       <h4>Available</h4><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
     <PackageSource runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>
-    {confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
+    <Presence>{confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
         : <p>It stops until you turn it on again. Room history is kept.</p>}
-    </Dialog>}
-    {confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
+    </Dialog>}</Presence>
+    <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
       onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
       {confirm.version ? <PluginUpdateEffect pluginID={confirm.plugin.plugin_id} enabled={Boolean(confirm.plugin.enabled)} controller={controller} membersAvailable={membersAvailable}/>
         : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept. Its settings are kept, so installing it again restores them." : "It is turned off and removed from this project. Its settings are kept, so installing it again restores them."}</p>}
-    </Dialog>}
+    </Dialog>}</Presence>
   </div>;
 }
 
@@ -215,7 +216,7 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
       </div>
       <p role="status">{runtime.packageChecking ? "Checking the package…" : installing ? `Installing ${packageName(installing)} ${installing.plugin_version}…` : ""}</p>
       {runtime.packageError && <p role="alert">{runtime.packageError}</p>}
-      {pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}
+      <Presence>{pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}</Presence>
     </div>
   </section>;
 }

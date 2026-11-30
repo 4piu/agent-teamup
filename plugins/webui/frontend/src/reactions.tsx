@@ -7,6 +7,7 @@ import {Badge, Button, Popover} from "./ui";
 import type {Message, ReactionSummary, ReactionSummaryListPage} from "./types";
 import {failureText} from "./failure";
 import {reactionTooltip} from "./reaction-tooltip";
+import {Presence} from "./presence";
 
 
 export function reactionLabel(item: ReactionSummary): string {
@@ -104,7 +105,7 @@ export function useMessageReactions(message: Message, controller: RoomController
       {failed && <ReactionError failure={failed} archived={archived} pending={Boolean(pending)} retry={() => void mutate(failed)} dismiss={() => setFailed(undefined)} />}
     </div>
     : null;
-  const dialogs = controller && picker && <ReactionPicker items={items} archived={archived} pending={Boolean(pending)} anchor={picker} choose={choose} close={closePicker} />;
+  const dialogs = <Presence reuse>{controller && picker && <ReactionPicker items={items} archived={archived} pending={Boolean(pending)} anchor={picker} choose={choose} close={closePicker} />}</Presence>;
   return {
     addButton: controller && !archived ? <IconButton buttonRef={opener} className="actions-toggle" icon="smileyPlus" label="Add reaction"
       disabled={Boolean(pending)} onClick={(event) => setPicker(event.currentTarget)} /> : null,

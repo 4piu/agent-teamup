@@ -9,6 +9,7 @@ import { failureText } from "./failure";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
 import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
 import {WorkerConversationPanel} from "./worker-conversation-panel";
+import {Presence} from "./presence";
 type MenuDialog = {
     kind: "worker";
     operation: WorkerKind;
@@ -122,16 +123,16 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     return <div className="member-actions">
   {profileMenu && self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label="Edit profile" onClick={() => choose(actions[0])}/> : <Menu className="member-menu" open={open} point={point} focusFirst={focusFirst} finalFocus={() => rowRef?.current?.querySelector<HTMLElement>(".member-actions button") ?? opener.current ?? rowRef?.current?.querySelector<HTMLElement>(".member-avatar-button") ?? null} onOpenChange={next=>{setOpen(next);if(next) rowRef?.current?.dispatchEvent(new Event("member-card-close"));else {setPoint(undefined);setFocusFirst(false);}}} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
         choose(action); }} trigger={<IconButton buttonRef={opener} icon="more" label={`Actions for ${member.display_name}`}/>}/>}
-  {dialog?.kind === "conversation" && <WorkerConversationPanel member={member} controller={controller} returnTo={opener} onClose={close}/>}
-  {dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{dialog.text}</p></Dialog>}
-  {dialog?.kind === "profile" && <MemberProfileDialog member={member} controller={controller} returnTo={opener} onClose={close}/>}
-  {dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}
-  {dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
+  <Presence>{dialog?.kind === "conversation" && <WorkerConversationPanel member={member} controller={controller} returnTo={opener} onClose={close}/>}</Presence>
+  <Presence>{dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{dialog.text}</p></Dialog>}</Presence>
+  <Presence>{dialog?.kind === "profile" && <MemberProfileDialog member={member} controller={controller} returnTo={opener} onClose={close}/>}</Presence>
+  <Presence>{dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}</Presence>
+  <Presence>{dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
    {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}
    {dialog.operation === "clear" && <p>{member.display_name} starts a new conversation. The old conversation is {archivesOnClear(member, workers.hosts) ? "archived in" : "kept by"} {adapterName(member.worker!.adapter)}.</p>}
    {dialog.operation === "compact" && <p>{adapterName(member.worker!.adapter)} shortens it to save space.</p>}
    {dialog.operation === "stop_task" && <p>{adapterName(member.worker!.adapter)} stops what it's doing now. The conversation is kept.</p>}
-  </WorkerCommandForm></Dialog>}
+  </WorkerCommandForm></Dialog>}</Presence>
  </div>;
 }
 export function ChangeAutocompactForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {

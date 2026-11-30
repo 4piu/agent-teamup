@@ -69,3 +69,9 @@ export function rowStatus(member: Member, pending?: Pick<WorkerCommand, "kind" |
 export const workerBusy = (member: Member): boolean => isManaged(member) && member.worker?.state === "running" && member.worker.sub_state === "busy";
 export const workerActivity = (member: Member): string | undefined => workerBusy(member) ? member.worker?.activity?.text : undefined;
 export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => isManaged(member) ? app : ["BYOC", app].filter(Boolean).join(" · ");
+
+/** Whether a click is on the row itself: inside it in the page, and not on one of its controls. A click inside a card the row opened (drawn in a portal) bubbles to the row through React and is neither. */
+export function isRowBodyClick(row: Element, target: EventTarget | null): boolean {
+  if (!(target instanceof Element) || !row.contains(target)) return false;
+  return !target.closest("button, a, [role=button], [role=menu], .member-actions");
+}

@@ -15,6 +15,7 @@ import {failureText} from "./failure";
 import {WorkerCommandForm, WorkerCommandStatus, useWorkers} from "./worker-ui";
 import {changedElsewhere} from "./config-settings";
 import {instructionSaveFailure} from "./room-instructions";
+import {Presence} from "./presence";
 
 type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => string) => Promise<boolean>;
 
@@ -260,12 +261,12 @@ export function ChannelSettings({channel, room, owner, controller}: ChannelSetti
       <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("archive")}>Archive channel</Button>
       {owner && <Button variant="destructive" type="button" disabled={busy} onClick={() => setConfirm("delete")}>Delete channel</Button>}
     </div>}
-    {confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
+    <Presence>{confirm === "archive" && <Dialog open actions="footer" title={`Archive # ${channel.name}?`} confirmLabel="Archive" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.archiveChannel(channel.id, adminBodies.archiveChannel(channel))).then(settleFocus); }}>
-      <p>It becomes read-only and can't be restored. Its history stays readable.</p></Dialog>}
-    {confirm === "delete" && <Dialog open actions="footer" title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
+      <p>It becomes read-only and can't be restored. Its history stays readable.</p></Dialog>}</Presence>
+    <Presence>{confirm === "delete" && <Dialog open actions="footer" title={`Delete # ${channel.name}?`} confirmLabel="Delete channel" confirmVariant="destructive" onClose={() => setConfirm(undefined)}
       onConfirm={() => { setConfirm(undefined); void perform(() => controller.deleteChannel(channel.id, adminBodies.deleteChannel(channel))).then(settleFocus); }}>
-      <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></Dialog>}
+      <p>Its messages, instruction and agent list are deleted from Teamup. This can't be undone, and messages already delivered to agents can't be recalled.</p></Dialog>}</Presence>
   </form>;
 }
 
@@ -381,9 +382,9 @@ export function useMemberRemoval(controller: RoomController) {
   const close = () => setRemoval(undefined);
   return {
     open: (member: Member, opener: HTMLElement | null) => setRemoval({member, opener}),
-    dialog: removal && <Dialog open returnTo={{current: removal.opener}} title={`Remove ${removal.member.display_name} from the room?`} onClose={close} actions="none">
+    dialog: <Presence>{removal && <Dialog open returnTo={{current: removal.opener}} title={`Remove ${removal.member.display_name} from the room?`} onClose={close} actions="none">
       <RemoveMemberForm member={removal.member} controller={controller} onDone={close}/>
-    </Dialog>
+    </Dialog>}</Presence>
   };
 }
 export function RemoveMemberForm(props: {member: Member; controller: RoomController; onDone: () => void}) {

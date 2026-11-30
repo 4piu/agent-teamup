@@ -1,6 +1,7 @@
 import {menuItemClass, menuPopupClass} from "@/components/ui/dropdown-menu";
 import {Menu as BaseMenu} from "@base-ui/react/menu";
 import {useEffect, useRef, useState, type ReactNode} from "react";
+import {useReturnFocusAtClose} from "./ui/focus-at-close";
 import type {MenuOrder} from "./member-menu";
 import {Icon, IconButton} from "./icons";
 import {chooseMove, reorderItems, type Reorder} from "./sidebar-order-ui";
@@ -28,7 +29,9 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
   useEffect(()=>cancelPress,[]);
   const order = reorder.menuOrder(id);
   const items = channelMenuItems(administrator,unread,marking,order);
+  const popup = useRef<HTMLDivElement>(null);
   const link = () => row.current?.querySelector<HTMLElement>(".channel-button") ?? null;
+  useReturnFocusAtClose(open, popup, link);
   const choose = (action: string) => {
     if (action === "edit") onEdit(link() ?? undefined);
     else if (action === "read") onMarkRead();
@@ -57,7 +60,7 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
     </li>
     <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner z-toast" align="start" sideOffset={point?0:4} collisionPadding={8}
       anchor={point ? {getBoundingClientRect:()=>new DOMRect(point.x,point.y,0,0)} : undefined}>
-      <BaseMenu.Popup tabIndex={0} className={`ui-popup ui-menu max-w-(--available-width) min-w-48 ${menuPopupClass}`} finalFocus={link}>
+      <BaseMenu.Popup ref={popup} tabIndex={0} className={`ui-popup ui-menu max-w-(--available-width) min-w-48 ${menuPopupClass}`} finalFocus={false}>
         {items.map(item=><BaseMenu.Item key={item.id} className={`ui-menu-item ${menuItemClass}`} disabled={item.disabled} aria-disabled={Boolean(item.unavailable)}
           data-unavailable={item.unavailable || undefined} onClick={()=>choose(item.id)}>
           {item.icon && <Icon name={item.icon}/>}<span>{item.label}</span>

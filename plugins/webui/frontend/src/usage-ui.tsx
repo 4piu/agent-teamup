@@ -7,6 +7,7 @@ import type {Member} from "./types";
 import type {Notice} from "./ui";
 import type {ConfigSettingsStore} from "./config-settings";
 import {UsageDismissals, usageLines, usageRefreshMilliseconds, usageWarnPercent, type UsageLine} from "./usage-summary";
+import {Presence} from "./presence";
 
 export interface UsageSummary {
   lines: UsageLine[];
@@ -70,7 +71,7 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
       onPointerEnter={enter} onPointerLeave={leave} onClick={() => {clear(); if (pinned) close(); else {setPinned(true); setOpen(true);}}}>
       <Icon name="gauge" percent={highest}/>
     </Button>
-    {open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={(next, details) => {
+    <Presence reuse>{open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={(next, details) => {
       // The external gauge owns its toggle. A touch compatibility mousedown
       // must not dismiss it before the gauge's click can read the pinned state.
       if (details.reason === "outside-press" && details.event.target instanceof Node && anchor?.contains(details.event.target)) {
@@ -94,7 +95,7 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
             {shared && <p className="usage-freshness" title={fullTime(shared)} aria-hidden="true">as of {formatTime(shared)}</p>}
           </section>;
         })}</div>
-    </Popover>}
+    </Popover>}</Presence>
   </>;
 }
 

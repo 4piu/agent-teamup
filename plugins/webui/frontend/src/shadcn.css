@@ -178,7 +178,6 @@
   .switch-input:checked + .switch-track::after { transform: translate(var(--space-3), -50%); }
   :root[data-input="keyboard"] .switch-input:focus-visible + .switch-track { outline: var(--ring-width) solid var(--ring); outline-offset: calc(var(--ring-width) * -1); }
   @media (forced-colors: active) { .choice-mark { appearance: auto; } .choice-mark::before { display: none; } }
-  @media (prefers-reduced-motion: reduce) { .choice-mark, .switch-track, .switch-track::after { transition-duration: var(--duration-reduced); } }
 }
 
 /* A dialog is centred like the native <dialog> it replaces (fit to its content, up to 28rem wide and the viewport's height). It is in the base

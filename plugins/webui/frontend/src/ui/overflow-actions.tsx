@@ -4,6 +4,7 @@ import {Button} from "./button";
 import {IconButton} from "./icon-button";
 import {Menu, type MenuItem} from "./menu";
 import {Sheet} from "./sheet";
+import {Presence} from "../presence";
 
 function useMedia(query: string): boolean {
   const subscribe = useCallback((notify: () => void) => {
@@ -46,13 +47,13 @@ export function OverflowActionsView({label, items, onSelect, children, className
   if (!narrow) return <Menu trigger={trigger} items={items} onSelect={afterClose} />;
   return <>
     <IconButton icon="more" label={label} variant="ghost" className={`ui-overflow-trigger${className ? ` ${className}` : ""}`} aria-haspopup="dialog" onClick={() => setSheet(true)} />
-    {sheet && <Sheet title={label} onClose={() => setSheet(false)}>
+    <Presence>{sheet && <Sheet title={label} onClose={() => setSheet(false)}>
       <ul className="ui-sheet-actions">{items.map((item) => <li key={item.id}>
         <Button variant="ghost" className="ui-sheet-action" disabled={item.disabled} aria-disabled={item.unavailable || undefined} data-destructive={item.destructive || undefined}
           aria-describedby={item.description ? `${base}-${item.id}` : undefined}
           onClick={() => { setSheet(false); afterClose(item.id); }}>{item.icon && <Icon name={item.icon} />}<span>{item.label}</span>
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}</Button>
       </li>)}</ul>
-    </Sheet>}
+    </Sheet>}</Presence>
   </>;
 }

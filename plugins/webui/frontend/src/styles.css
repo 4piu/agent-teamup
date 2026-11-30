@@ -353,9 +353,10 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
   .roster { inset: 0 0 0 auto; transform: translateX(105%); }
   .channels[data-open="true"], .roster[data-open="true"] { visibility: visible; transform: translateX(0); transition-delay: 0s; }
   .drawer-close { display: inline-block; color: var(--foreground); }
-  .drawer-scrim { display: block; position: fixed; z-index: calc(var(--z-sticky) + 5); inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: var(--scrim); }
+  .drawer-scrim { display: block; position: fixed; z-index: calc(var(--z-sticky) + 5); inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: var(--scrim); opacity: 0; visibility: hidden; /* !important: the button part's own colour transition is a utility and sits above this sheet. */ transition: opacity var(--duration-normal) var(--ease), visibility 0s linear var(--duration-normal) !important; }
+  .drawer-scrim[data-open="true"] { opacity: 1; visibility: visible; transition-delay: 0s !important; }
   .composer { max-height: 40%; }
-  .app-shell:has(.drawer-scrim) .composer { z-index: var(--z-base); }
+  .app-shell:has(.drawer-scrim[data-open="true"]) .composer { z-index: var(--z-base); }
 }
 @media (max-width: 35rem) {
   .topbar > div:first-child { flex: 1; }
@@ -369,9 +370,13 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
   .conversation-top { max-height: 22%; padding-top: var(--space-1_5); }
   .composer { max-height: 55%; padding-block: var(--space-2); }
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: var(--duration-reduced) !important; animation-duration: var(--duration-reduced) !important; }
+/* Animations Off (the choice, or System with reduced motion, motion.ts): no transition or animation; open and close are instant. */
+:root[data-motion="off"], :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after {
+  scroll-behavior: auto !important; transition-duration: var(--duration-reduced) !important; transition-delay: 0s !important;
+  animation-duration: var(--duration-reduced) !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
 }
+/* Off closes at once: a part the kit keeps mounted for its close transition is not shown meanwhile. */
+:root[data-motion="off"] [data-ending-style] { display: none !important; }
 .room-status { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: 0; font-size: var(--text-sm); }
 .room-status > div { display: flex; gap: var(--space-1_5); }
 .room-status dt { color: var(--muted-foreground); }

@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import {afterEach, expect, it, vi} from "vitest";
+import {act, useEffect, type ReactElement} from "react";
+import {createRoot, type Root} from "react-dom/client";
+import {Presence, useClosing, useReleaseClosed} from "./presence";
+
+// AT-364: a part its owner stops rendering stays on the page, the same element, until its close motion has run.
+let root: Root | undefined, host: HTMLElement | undefined;
+afterEach(() => {
+  act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined;
+  delete (document.documentElement as unknown as {getAnimations?: unknown}).getAnimations;
+  delete document.documentElement.dataset.motion;
+  vi.useRealTimers();
+});
+const events: string[] = [];
+function Part() {
+  const closing = useClosing();
+  useEffect(() => { events.push("mount"); return () => { events.push("unmount"); }; }, []);
+  return <p id="part" data-closing={closing || undefined}>part</p>;
+}
+const mount = async (node: (wanted: boolean) => ReactElement) => {
+  (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
+  events.length = 0;
+  (document.documentElement as unknown as {getAnimations: () => unknown[]}).getAnimations = () => [];
+  host = document.body.appendChild(document.createElement("div")); root = createRoot(host);
+  await act(async () => root!.render(node(true)));
+  return async (wanted: boolean) => { await act(async () => root!.render(node(wanted))); };
+};
+
+it("keeps the same element, closing, until the hold has passed, then removes it with no timer left", async () => {
+  vi.useFakeTimers();
+  const render = await mount((wanted) => <Presence>{wanted && <Part />}</Presence>);
+  const element = document.getElementById("part")!;
+  expect(element.hasAttribute("data-closing")).toBe(false);
+  await render(false);
+  expect(document.getElementById("part")).toBe(element);
+  expect(element.hasAttribute("data-closing")).toBe(true);
+  await act(async () => { vi.runAllTimers(); });
+  expect(document.getElementById("part")).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(events).toEqual(["mount", "unmount"]);
+});
+
+it("a part wanted again during its close, with reuse, is the same instance, not remounted, and no stale timer removes it", async () => {
+  vi.useFakeTimers();
+  const render = await mount((wanted) => <Presence reuse>{wanted && <Part />}</Presence>);
+  const element = document.getElementById("part")!;
+  await render(false);
+  await render(true);
+  expect(document.getElementById("part")).toBe(element);
+  expect(element.hasAttribute("data-closing")).toBe(false);
+  await act(async () => { vi.runAllTimers(); });
+  expect(document.getElementById("part")).toBe(element);
+  expect(events).toEqual(["mount"]);
+});
+
+it("the owner unmounting during a close leaves no timer", async () => {
+  vi.useFakeTimers();
+  const render = await mount((wanted) => <Presence>{wanted && <Part />}</Presence>);
+  await render(false);
+  expect(vi.getTimerCount()).toBeGreaterThan(0);
+  act(() => root!.unmount()); root = undefined;
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("a plain element takes the closing props", async () => {
+  const render = await mount((wanted) => <Presence closing={{"data-closing": "", inert: true}}>{wanted && <div id="list">x</div>}</Presence>);
+  await render(false);
+  const list = document.getElementById("list")!;
+  expect(list.hasAttribute("data-closing")).toBe(true);
+  expect(list.hasAttribute("inert")).toBe(true);
+});
+
+it("with motion off a part is removed at once", async () => {
+  const render = await mount((wanted) => <Presence>{wanted && <Part />}</Presence>);
+  document.documentElement.dataset.motion = "off";
+  await render(false);
+  expect(document.getElementById("part")).toBeNull();
+});
+
+it("without reuse a part wanted again during its close is a new one, so its state starts afresh", async () => {
+  vi.useFakeTimers();
+  const render = await mount((wanted) => <Presence>{wanted && <Part />}</Presence>);
+  const first = document.getElementById("part")!;
+  await render(false);
+  await render(true);
+  expect(document.querySelectorAll("#part")).toHaveLength(1);
+  expect(document.getElementById("part")).not.toBe(first);
+  expect(events).toEqual(["mount", "unmount", "mount"]);
+});
+
+it("is taken away as soon as the part says its close ended, not at the fallback", async () => {
+  vi.useFakeTimers();
+  let release: () => void = () => undefined;
+  function Releasing() { release = useReleaseClosed(); return <p id="part">part</p>; }
+  const render = await mount((wanted) => <Presence>{wanted && <Releasing />}</Presence>);
+  await render(false);
+  expect(document.getElementById("part")).not.toBeNull();
+  await act(async () => { release(); });
+  expect(document.getElementById("part")).toBeNull();
+});

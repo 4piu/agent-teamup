@@ -4,9 +4,15 @@ import {Button} from "./button";
 import {IconButton} from "./icon-button";
 import {focusLost} from "./focus-return";
 import {captureFocusReturn} from "../focus-keeper";
+import {useClosing, useReleaseClosed} from "../presence";
 
 /** The side panels and the image viewer keep their own layout until their screens are rebuilt; they take no dialog chrome. */
 const panelClass = /\b(details-panel|worker-conversation-panel|conversation-panel|image-viewer)\b/;
+/** The panels that slide in from the edge rather than appear in the middle (AT-364). */
+const drawerClass = /\b(details-panel|worker-conversation-panel|conversation-panel)\b/;
+
+/** How many dialogs hold the page behind them inert. */
+let modalCount = 0;
 
 /**
  * A modal dialog on the shadcn dialog (Base UI), which keeps focus inside it, makes the page behind it inert and asks to close it on
@@ -18,8 +24,10 @@ const panelClass = /\b(details-panel|worker-conversation-panel|conversation-pane
  * has a single Close, focused. "none" leaves the buttons to its content (a form with its own Save and Cancel).
  * `headerActions` sit beside the title; `headerFooter` holds content below it inside the header.
  */
-export function Dialog({open = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions, headerFooter}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
+export function Dialog({open: wanted = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions, headerFooter}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
   onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; confirmBusy?: boolean; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode; headerFooter?: ReactNode}) {
+  const open = wanted && !useClosing();
+  const release = useReleaseClosed();
   const popup = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   // The page's frame is inert while the connection overlay is up; the dialog stays mounted but hidden until the frame is live again.
@@ -32,8 +40,7 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     const frame = document.querySelector<HTMLElement>(".authenticated-content");
     // The page behind a modal dialog is inert, which the main landmark also says in the DOM (as it did for the panels this replaced).
     const main = document.querySelector<HTMLElement>("main");
-    const mainWasInert = main?.inert ?? false;
-    if (main) main.inert = true;
+    if (main) {modalCount++;main.inert = true;}
     const repairFocus = () => {
       if (!frame?.hasAttribute("inert")) return;
       const target = frame.parentElement?.querySelector<HTMLElement>(".auth-overlay button, .auth-overlay a");
@@ -53,7 +60,8 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
       const shouldReturn = Boolean(popup.current?.contains(document.activeElement)) || focusLost();
       document.removeEventListener("focusin", guardFocus, true);
       observer?.disconnect();
-      if (main) main.inert = mainWasInert;
+      // Only the last open dialog gives the page back; the inert state another part held meanwhile (a sheet still closing) is not this dialog's to restore.
+      if (main && --modalCount === 0) main.inert = false;
       const target = returnTo?.current ?? returnTarget;
       // Restore before a generic keeper frame can act; unavailable targets use
       // their captured place, rather than the now-removed dialog's contents.
@@ -65,8 +73,11 @@ export function Dialog({open = true, title, context, children, onClose, confirmL
     return () => { if (dialogRef) dialogRef.current = null; };
   }, [dialogRef]);
   const shown = open && !suspended;
-  return <DialogPart open={shown} onOpenChange={(next) => { if (!next) onClose(); }}>
-    <DialogContent ref={popup} panel={panelClass.test(className ?? "")} className={className} {...({open: shown || undefined})}
+  // Close mirrors open (AT-364): the part stays on the page, closing, until the kit says its close motion has ended.
+  const [onPage, setOnPage] = useState(shown);
+  if (shown && !onPage) setOnPage(true);
+  return <DialogPart open={shown} onOpenChange={(next) => { if (!next) onClose(); }} onOpenChangeComplete={(next) => { if (!next) {setOnPage(false);release();} }}>
+    <DialogContent ref={popup} panel={panelClass.test(className ?? "")} className={drawerClass.test(className ?? "") ? `${className} drawer` : className} {...({open: (shown || onPage) || undefined})}
       // P-8: header actions such as Reload precede Close in DOM order, so the contracted control takes focus on open, not the first one.
       initialFocus={() => closeRef.current ?? popup.current?.querySelector<HTMLElement>("[data-autofocus]") ?? true} finalFocus={false}
       onClick={(event) => event.stopPropagation()}>

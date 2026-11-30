@@ -6,6 +6,7 @@ import {BoundMemberCard} from "./member-runtime";
 import type {RoomController} from "./state";
 import type {Member} from "./types";
 import {Button, Popover, Sheet, useNarrow} from "./ui";
+import {Presence} from "./presence";
 
 /** The control Tab would reach after `from` if the card, which sits at the end of the page, were not in the way. */
 function nextStop(from: HTMLElement): HTMLElement | undefined {
@@ -71,7 +72,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
       <i className="presence-dot" data-online={member.presence === "online"} aria-hidden="true" />
     </Button>
     {action.dialog}
-    {narrow
+    <Presence reuse>{narrow
       ? open && <Sheet title={member.display_name} className="member-sheet" onClose={() => setOpen(false)} returnTo={{current: anchor}}
           header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={() => setOpen(false)} /></div>}>
           <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={() => setOpen(false)} />
@@ -88,7 +89,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
             }} onFocus={(event) => machine.cardFocusIn((event.target as Element).matches(":focus-visible"))} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) machine.cardFocusOut(event.relatedTarget === anchor); }}>
             <BoundMemberCard onAction={action.choose} member={member} controller={controller} />
           </div>
-        </Popover>}
+        </Popover>}</Presence>
   </>;
 }
 
@@ -104,13 +105,11 @@ export function MemberCardPopover({member: suppliedMember, controller, anchor, o
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
   }, [open, narrow, onClose, anchor]);
-  if (!open) return action.dialog;
-  if (narrow) return <>{action.dialog}<Sheet title={member.display_name} className="member-sheet" onClose={onClose} returnTo={anchor}
+  return <>{action.dialog}<Presence reuse>{open && (narrow ? <Sheet title={member.display_name} className="member-sheet" onClose={onClose} returnTo={anchor}
     header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={onClose} /></div>}>
     <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={onClose} />
-  </Sheet></>;
-  return <>{action.dialog}<Popover anchor={anchor.current} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" finalFocus={anchor}
+  </Sheet> : <Popover anchor={anchor.current} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" finalFocus={anchor}
     onOpenChange={(next) => { if (!next) onClose(); }}>
     <div className="member-card-content"><BoundMemberCard onAction={action.choose} member={member} controller={controller} /></div>
-  </Popover></>;
+  </Popover>)}</Presence></>;
 }

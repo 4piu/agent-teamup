@@ -7,6 +7,7 @@ import {PairingCountdown} from "./pairing-countdown";
 import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Menu, Select, Time} from "./ui";
 import {formatTime, type TimeOptions} from "./time-format";
 import {failureText} from "./failure";
+import {Presence} from "./presence";
 
 type Notice = {message: string};
 function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (error: Notice) => void; retry?: () => void}) {
@@ -220,10 +221,10 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
           onClick={() => {setMode("revoke");setError(null);}}>Revoke</Button>
       </div>
     </div>
-    {mode === "revoke" && <Dialog open actions="footer" title={`Revoke ${client.name}?`} context={current ? "This browser" : client.name}
+    <Presence>{mode === "revoke" && <Dialog open actions="footer" title={`Revoke ${client.name}?`} context={current ? "This browser" : client.name}
       confirmLabel="Revoke" confirmVariant="destructive" onClose={cancelRevoke} onConfirm={() => void revoke()} returnTo={revokeButton}>
       <p>{current ? "This browser will lose access and must be paired again." : `${client.name} will immediately lose access to this room.`}</p>
-    </Dialog>}
+    </Dialog>}</Presence>
     <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
   </li>;
 }

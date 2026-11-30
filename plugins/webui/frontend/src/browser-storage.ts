@@ -1,11 +1,13 @@
 import {createContext, createElement, useContext, useSyncExternalStore, type ReactNode} from "react";
 import type {ProjectEntry} from "./browser-entry";
 import {defaultAccent, isAccent, type AccentID} from "./accent-presets";
+import type {MotionChoice} from "./motion";
 
 export type PreferenceName = keyof PreferenceValues;
 export interface PreferenceValues {
   theme: "system" | "light" | "dark";
   accent: AccentID;
+  animations: MotionChoice;
   "width.channels": number;
   "width.roster": number;
   "recipient-default": "everyone" | "last";
@@ -26,19 +28,20 @@ export const panelBounds = {channels: [160, 480, 256], roster: [288, 560, 380]} 
 type Problem = {id: string; name?: PreferenceName; kind: "invalid" | "unsaved"};
 const clampWidth = (panel: keyof typeof panelBounds, width: number) => Math.min(panelBounds[panel][1], Math.max(panelBounds[panel][0], width));
 const labels: Record<PreferenceName, string> = {
-  theme: "Theme", accent: "Accent colour", "width.channels": "Channel panel width", "width.roster": "Roster panel width",
+  theme: "Theme", accent: "Accent colour", animations: "Animations", "width.channels": "Channel panel width", "width.roster": "Roster panel width",
   "recipient-default": "Default recipients", "last-recipients": "Recent recipients",
   "show-read-receipts": "Read receipts", "hide-own-receipts": "Own read receipts", "send-key": "Send shortcut",
   "history-on-scroll": "Scroll history", "mark-read-on-scroll": "Mark as read on scroll", notifications: "Notifications", "notification-sound": "Notification sound",
   "auto-away-minutes": "Automatic away", "last-human-activity": "Recent activity", "last-channel": "Last channel",
 };
 const defaults: PreferenceValues = {
-  theme: "system", accent: defaultAccent, "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
+  theme: "system", accent: defaultAccent, animations: "system", "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
   "show-read-receipts": true, "hide-own-receipts": false, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true,
   notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, "last-channel": "",
 };
 function valid<K extends PreferenceName>(name: K, value: unknown): value is PreferenceValues[K] {
   if (name === "theme") return value === "system" || value === "light" || value === "dark";
+  if (name === "animations") return value === "system" || value === "normal" || value === "fast" || value === "off";
   if (name === "accent") return typeof value === "string" && isAccent(value);
   if (name === "width.channels" || name === "width.roster") return typeof value === "number" && Number.isFinite(value);
   if (name === "recipient-default") return value === "everyone" || value === "last";

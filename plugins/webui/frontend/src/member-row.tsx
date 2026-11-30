@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {MemberAvatar} from "./member-card";
 import {MemberMenu} from "./member-menu";
-import {hostOffline, rowStatus, workerBusy} from "./member-row-state";
+import {hostOffline, isRowBodyClick, rowStatus, workerBusy} from "./member-row-state";
 import {newestPendingCommand, PendingLineText} from "./worker-ui";
 import type {RoomController} from "./state";
 import {type Reorder} from "./sidebar-order-ui";
@@ -23,7 +23,8 @@ export function MemberRow({member, controller, room, channelName, preload, reord
   const presenceOnly = badge.label === "Online" || badge.label === "Offline";
   /** A click on the row itself, not on one of its controls, does what a click on the avatar does: it shows the member card. */
   const openCard = (event: React.MouseEvent<HTMLLIElement>) => {
-    if ((event.target as Element).closest("button, a, [role=button], [role=menu], .member-actions")) return;
+    // A click inside a card or sheet the row opened (drawn in a portal) bubbles here through React; it is not a click on the row.
+    if (!isRowBodyClick(event.currentTarget, event.target)) return;
     rowRef.current?.querySelector<HTMLElement>(".member-avatar-button")?.click();
   };
   const line = pending ? <PendingLineText item={pending} busy={workerBusy(member)}/> : fact && !offline ? fact.text : undefined;

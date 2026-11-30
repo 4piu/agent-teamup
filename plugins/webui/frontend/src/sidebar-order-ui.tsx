@@ -90,12 +90,12 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
   });
   const present = (next: string[], before: DragRow[], container: HTMLElement) => {
     setPresentation(next);
-    if (typeof window === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (typeof window === "undefined" || document.documentElement.dataset.motion === "off") return;
     requestAnimationFrame(() => requestAnimationFrame(() => {
       for (const prior of before) {
         if (prior.id === drag.current?.id) continue;
         const element = container.querySelector<HTMLElement>(`[data-order-id="${CSS.escape(prior.id)}"]`); const now = element?.getBoundingClientRect();
-        if (element && now && Math.abs(prior.top - now.top) > .5) element.animate([{transform: `translateY(${prior.top - now.top}px)`}, {transform: "translateY(0)"}], {duration: 120, easing: "ease-out"});
+        if (element && now && Math.abs(prior.top - now.top) > .5) element.animate([{transform: `translateY(${prior.top - now.top}px)`}, {transform: "translateY(0)"}], {duration: document.documentElement.dataset.motion === "fast" ? 60 : 120, easing: "ease-out"});
       }
     }));
   };

@@ -1,12 +1,14 @@
 import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
+import {motionChoices, motionLabels, type MotionChoice} from "./motion";
 import {notificationHint, type NotificationSupport} from "./notifications";
 import {Checkbox, FormRow, FormSection, Input, Radio, Switch} from "./ui";
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
   accent: {accent: AccentID; set: (accent: AccentID) => void};
+  motion: {motion: MotionChoice; set: (motion: MotionChoice) => void};
   recipients: {choice: RecipientDefault; set: (choice: RecipientDefault) => void};
   receipts: {show: boolean; set: (show: boolean) => void; hideOwn: boolean; setHideOwn: (hide: boolean) => void};
   sendKey: {choice: SendKey; set: (choice: SendKey) => void};
@@ -16,7 +18,7 @@ interface Props {
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications}: Props) {
+export function WebUISettings({theme, accent, motion, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications}: Props) {
   return <div className="webui-settings">
     <FormSection title="Appearance" className="appearance">
       <FormRow radios label="Theme"><div className="appearance-group">
@@ -27,6 +29,9 @@ export function WebUISettings({theme, accent, recipients, receipts, sendKey, his
         <div className="accent-swatches">{accentPresets.map((preset) => <label key={preset.id} className="accent-swatch" data-accent={preset.id}>
           <Input type="radio" name="accent" checked={accent.accent === preset.id} onChange={() => accent.set(preset.id)} />
           <span className="swatch" aria-hidden="true" />{preset.label}</label>)}</div>
+      </div></FormRow>
+      <FormRow radios label="Animations"><div className="appearance-group">
+        {motionChoices.map((value) => <Radio key={value} name="animations" checked={motion.motion === value} onChange={() => motion.set(value)} label={motionLabels[value]} />)}
       </div></FormRow>
     </FormSection>
     {notifications && <FormSection title="Notifications">

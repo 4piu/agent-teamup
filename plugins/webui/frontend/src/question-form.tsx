@@ -5,6 +5,7 @@ import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import {Badge, Button, Dialog, Input, Textarea} from "./ui";
+import {Presence} from "./presence";
 
 /** What the form needs from the room controller. */
 export interface QuestionController extends QuestionActions {
@@ -124,8 +125,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       <Button variant="outline" size="sm" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</Button></>
       : <Button variant="destructive" type="button" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</Button>}
   </div>;
-  const confirm = confirmWithdraw && <Dialog open actions="footer" title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
-    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></Dialog>;
+  const confirm = <Presence>{confirmWithdraw && <Dialog open actions="footer" title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
+    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></Dialog>}</Presence>;
 
   // Compact for everyone but the answerer of an open batch, inline (E4).
   if (variant === "inline" && !answering) {

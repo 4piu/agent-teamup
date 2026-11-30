@@ -145,3 +145,6 @@
   --presence-on: #46c993; --presence-off: #9aa39e;
   --limit-l: 58%;
 }
+
+/* The Animations choice (AT-364, MO-6): Fast halves the two motion durations. Off is in styles.css. */
+:root[data-motion="fast"] { --duration-fast: 0.06s; --duration-normal: 0.09s; }

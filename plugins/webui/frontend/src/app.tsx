@@ -45,6 +45,8 @@ import {moreMenuItems} from "./more-menu";
 import {lastRecipients, rememberRecipients, sendKeyAction, useBrowserStorage, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll, useMarkReadOnScroll} from "./preferences";
 import {useAccent} from "./accent";
 import {useTheme} from "./theme";
+import {useMotion} from "./motion";
+import {Presence} from "./presence";
 import {Avatar, AvatarContext, type AvatarChoices} from "./avatar";
 import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
@@ -444,6 +446,7 @@ export function App({controller, browserAccess}: AppProps) {
   const channelArchived = (channelID: string) => { const channel = snapshot?.channels.find((item) => item.id === channelID); return Boolean(channel && (channel.status === "archived" || channel.archived_at)); };
   const theme = useTheme();
   const accent = useAccent();
+  const motion = useMotion();
   const attachmentPolicy = useAttachmentLimits(controller, room.connection);
   const priorityDelays = usePriorityDelays(controller, room.connection);
   const panels = usePanelWidths();
@@ -726,7 +729,7 @@ export function App({controller, browserAccess}: AppProps) {
       </div>
     </header>
 
-    {(channelsOpen || rosterOpen) && <Button variant="ghost" className="drawer-scrim" type="button" tabIndex={-1} aria-label="Close side panel" onClick={closeDrawers} />}
+    <Button variant="ghost" className="drawer-scrim" data-open={channelsOpen || rosterOpen} type="button" tabIndex={-1} aria-label="Close side panel" onClick={closeDrawers} />
 
 	<nav className="shell-landmark" aria-label="Room navigation">
 	<div ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label={channelsOpen ? "Room navigation" : undefined} role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
@@ -891,7 +894,7 @@ export function App({controller, browserAccess}: AppProps) {
         {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
           <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { markDraft(); setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
         </div>}
-        {!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}
+        <Presence closing={{"data-closing": "", inert: true}}>{!composeLocked&&mentionOpen&&mentionToken&&<div id={mentionListID} className="mention-picker" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</div>}</Presence>
         <div className="composer-box">
         <Textarea className="ui-input ui-textarea" id="composer-text" rows={1} ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
           aria-expanded={mentionOpen||undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
@@ -961,11 +964,11 @@ export function App({controller, browserAccess}: AppProps) {
       if (channelDialog) closeChannelDialog();
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
-	{markEverything && <MarkEverythingDialog inbox={room.inbox} capture={() => controller.captureMarkRequest()} send={request => controller.sendMarkRequest(request)} onClose={() => setMarkEverything(false)} />}
-	{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}
-	{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} opened={channelCreated} />}
-	{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}
-	{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} returnTo={runtimeButtonRef} controller={controller} close={() => setRuntimeOpen(false)}
+	<Presence>{markEverything && <MarkEverythingDialog inbox={room.inbox} capture={() => controller.captureMarkRequest()} send={request => controller.sendMarkRequest(request)} onClose={() => setMarkEverything(false)} />}</Presence>
+	<Presence>{channelDialog?.kind === "details" && <ChannelPanel panelRef={channelDialogRef} room={room} controller={controller} channelID={channelDialog.channelID} close={closeChannelDialog} showAttachmentMessage={openAttachmentMessage} />}</Presence>
+	<Presence>{channelDialog?.kind === "new" && <NewChannelPanel panelRef={channelDialogRef} room={room} controller={controller} close={closeChannelDialog} opened={channelCreated} />}</Presence>
+	<Presence>{addAgentOpen && <AddAgentDialog controller={controller} mode={addAgentOpen} onClose={() => { setAddAgentOpen(undefined); restoreFocus(addAgentButtonRef); }} />}</Presence>
+	<Presence>{runtimeOpen && <SettingsPanel panelRef={runtimePanelRef} returnTo={runtimeButtonRef} controller={controller} close={() => setRuntimeOpen(false)}
           headerActions={<ConfigReload store={controller.configSettings} />}
           attachments={<AttachmentList room={room} controller={controller} showMessage={openAttachmentMessage} />}
           generalInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} />}
@@ -973,8 +976,8 @@ export function App({controller, browserAccess}: AppProps) {
             restartControl={<AgentsAfterRestartControl store={controller.agentsAfterRestart} />}
             roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} />}
           webui={<WebUISettings notifications={notifications}
-            theme={theme} accent={accent} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll} />}
-          access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}
+            theme={theme} accent={accent} motion={motion} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll} />}
+          access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}</Presence>
   {removal.dialog}
   </div></AvatarContext.Provider>;
 }
@@ -1132,7 +1135,7 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
     <span className="avatar-stack" aria-hidden="true">{seenPeople.slice(0, 3).map(row => <Avatar key={row.id} memberID={row.id} size={20} />)}</span><span>{label}</span></Button>;
   return <div className="read-state" aria-label="Read state">
     {people.length > 0 && (narrow
-      ? <>{trigger}{sheet && <Sheet title="Seen by" onClose={() => setSheet(false)}>{list}</Sheet>}</>
+      ? <>{trigger}<Presence>{sheet && <Sheet title="Seen by" onClose={() => setSheet(false)}>{list}</Sheet>}</Presence></>
       : <Popover label="Who has seen this message" trigger={trigger}>{list}</Popover>)}
     {closed.map(row => <span key={row.id} className="read-closed">⚠ {memberName(memberByID, row.id)}: Removed</span>)}
   </div>;

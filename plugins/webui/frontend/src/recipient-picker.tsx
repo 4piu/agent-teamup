@@ -1,7 +1,9 @@
-import {useLayoutEffect, useRef, useState, type RefObject} from "react";
+import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
 import type {Member} from "./types";
 import {Button, Input, TruncatedText} from "./ui";
+import {motionOn} from "./motion";
+import {closeHold} from "./presence";
 export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete";
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
  members: Member[]; recipients: string[]; audience: string[];
@@ -31,6 +33,11 @@ export function RecipientPicker(props: Props) {
  const popup = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
  const committed = useRef(props), returnFocus = useRef(false), focusedChoice = useRef<string | null>(null);
  const previousChannel = useRef(props.channelID);
+ // On the page while open and while its close motion runs (AT-364): the same element, marked closing and inert, until the motion ends.
+ const [shown, setShown] = useState(props.open);
+ if (props.open && !shown) setShown(true);
+ const closedSince = useRef(false);
+ const closing = shown && !props.open;
  useLayoutEffect(() => {
   const element = popup.current;
   return () => {
@@ -48,10 +55,13 @@ export function RecipientPicker(props: Props) {
   const current = committed.current;
   const ownsFocus = Boolean(popup.current?.contains(document.activeElement));
   returnFocus.current = reason === "escape" || reason === "selection" || (reason === "obsolete" && ownsFocus);
-  current.onClose();setQuery("");
+  current.onClose();
  };
  useLayoutEffect(() => {
-  if (!props.open && query) setQuery("");
+  if (!shown && query) setQuery("");
+  // The search is the person's for one opening: a reopen, even during the last close, starts empty (the list keeps its search while it fades).
+  if (!props.open) closedSince.current = true;
+  else if (closedSince.current) {closedSince.current = false;if (query) setQuery("");}
   if (!props.open && returnFocus.current) {
    returnFocus.current = false;
    const current = committed.current;
@@ -74,7 +84,7 @@ export function RecipientPicker(props: Props) {
  useLayoutEffect(() => {
   const element = popup.current;
   if (!props.open || !element) return;
-  element.showPopover();search.current?.focus({preventScroll: true});
+  if (!element.matches(":popover-open")) element.showPopover();search.current?.focus({preventScroll: true});
   let frame = 0, last = "";
   const place = () => {
    const anchor = committed.current.trigger.current;
@@ -90,7 +100,8 @@ export function RecipientPicker(props: Props) {
    const key = [at.top,at.left,at.bottom,x,y,width,height,element.scrollHeight].join(":");
    if (key !== last) {
     last = key;element.style.width = `${panelWidth}px`;element.style.maxHeight = `${Math.max(0, available)}px`;
-    const size = element.getBoundingClientRect();
+    // Layout size, not the painted box: the opening animation scales the picker and would shrink this read (AT-364).
+    const size = {width: element.offsetWidth, height: element.offsetHeight};
     element.style.left = `${Math.max(x + edge, Math.min(at.left, x + width - edge - size.width))}px`;
     element.style.top = `${Math.max(y + edge, Math.min(topSide ? at.top - gap - size.height : at.bottom + gap, y + height - edge - size.height))}px`;
    }
@@ -102,8 +113,19 @@ export function RecipientPicker(props: Props) {
   const focus = () => {queueMicrotask(() => {if (committed.current.open && !inside(document.activeElement)) close("tab");});};
   const key = (event: KeyboardEvent) => {if (event.key === "Escape") {event.preventDefault();event.stopPropagation();close("escape");}};
   document.addEventListener("pointerdown", pointer, true);document.addEventListener("focusin", focus, true);element.addEventListener("keydown", key);
-  return () => {cancelAnimationFrame(frame);document.removeEventListener("pointerdown",pointer,true);document.removeEventListener("focusin",focus,true);element.removeEventListener("keydown",key);if (element.matches(":popover-open")) element.hidePopover();};
+  return () => {cancelAnimationFrame(frame);document.removeEventListener("pointerdown",pointer,true);document.removeEventListener("focusin",focus,true);element.removeEventListener("keydown",key);};
  }, [props.open]);
+ // Taken off the page when its close motion ends; a reopen meanwhile keeps it and the motion reverses from where it is.
+ useEffect(() => {
+  const element = popup.current;
+  if (!closing || !element) return;
+  const done = () => {if (element.matches(":popover-open")) element.hidePopover();setShown(false);};
+  if (!motionOn()) {done();return;}
+  const ended = (event: TransitionEvent) => {if (event.target === element && event.propertyName === "opacity") done();};
+  element.addEventListener("transitionend", ended);
+  const timer = window.setTimeout(done, closeHold());
+  return () => {element.removeEventListener("transitionend", ended);window.clearTimeout(timer);};
+ }, [closing]);
  const select = (id: string) => {
   const current = committed.current;
   if (current.locked || !current.open) return;
@@ -112,7 +134,7 @@ export function RecipientPicker(props: Props) {
   returnFocus.current = true;current.onSelect(ids, id === "*");close("selection");
  };
  const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <Button variant="ghost" type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><TruncatedText className="recipient-name" text={member.display_name} /></Button>)}</div>;
- return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label="Add recipient" className="recipient-picker" hidden={!props.open}
+ return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label="Add recipient" className="recipient-picker" hidden={!shown} data-closing={closing ? "" : undefined} inert={closing || undefined}
   onFocusCapture={event => {
    const target = event.target as HTMLElement;focusedChoice.current = target.dataset.recipientId ?? null;
    const list = target.closest(".recipient-choices");
