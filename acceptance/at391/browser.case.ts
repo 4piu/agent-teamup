@@ -18,8 +18,8 @@ class AntigravityRoom extends WorkerviewRoom {
   copyFileSync(process.env.WORKERVIEW_HOST_BIN!,join(bundle,'teamup-session-manager'));
   copyFileSync(join(repo,'acceptance/at391/fake-agy.mjs'),fake);chmodSync(fake,0o700);
   mkdirSync(join(this.project,'.teamup/config/plugins'),{recursive:true});
-  writeFileSync(join(this.project,'.teamup/config/plugins/teamup.session-manager.json'),JSON.stringify({antigravity_binary:fake,claude_binary:'/bin/false',codex_binary:'/bin/false',copilot_binary:'/bin/false',opencode_binary:'/bin/false',teamup_binary:this.manager}));
-  writeFileSync(join(this.project,'.teamup/config/templates.json'),JSON.stringify({at391:{adapter:'antigravity-acp',model:'gemini-3.8-flash-low'}}));
+  writeFileSync(join(this.project,'.teamup/config/plugins/teamup.session-manager.json'),JSON.stringify({antigravity_binary:fake,claude_binary:'/bin/false',codex_binary:'/bin/false',copilot_binary:'/bin/false',opencode_binary:'/bin/false',teamup_binary:this.manager}),{mode:0o600});
+  writeFileSync(join(this.project,'.teamup/config/templates.json'),JSON.stringify({at391:{adapter:'antigravity-acp',model:'gemini-3.8-flash-low'}}),{mode:0o600});
   this.teamup('install',bundle);this.teamup('config','reload');this.teamup('plugin','enable','teamup.session-manager','--json');
   await expect.poll(async()=>{const r=await this.coreCall<any>('GET','/v1/hosts',undefined,this.operator);this.hostID=r.body.hosts?.find((h:any)=>h.report?.adapters?.some((a:any)=>a.adapter==='antigravity-acp'&&a.available))?.host_id??'';return this.hostID;},{timeout:60000}).not.toBe('');
  }
