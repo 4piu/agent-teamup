@@ -452,6 +452,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .recipient-chips li { min-height: var(--recipient-height); }
 .add-recipient.icon-button { flex: none; width: var(--recipient-height); height: var(--recipient-height); padding: 0; border: 1px solid var(--border); border-radius: 50%; }
 @container composer (width < 480px) {
+  .composer .priority-field { font-size: var(--text-none); }
   .composer .recipient-chips {
     /* Use the space after Add recipient, leaving both controls outside the strip. */
     order: 1;
