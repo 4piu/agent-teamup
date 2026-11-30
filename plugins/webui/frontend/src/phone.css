@@ -58,6 +58,8 @@
   .conversation-heading-controls .segmented button:first-child { border-start-start-radius: var(--radius-sm) !important; border-end-start-radius: var(--radius-sm) !important; }
   .conversation-heading-controls .segmented button:last-child { border-start-end-radius: var(--radius-sm) !important; border-end-end-radius: var(--radius-sm) !important; }
 
+  /* Attachments list: one ⋯ button drawn 32 px inside a 44 px tap area. */
+  .attachment-list .attachment-item .attachment-row-actions { opacity: 1; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; border: 6px solid transparent !important; background-clip: padding-box; margin-block: calc(var(--space-1_5) * -1); }
   /* Composer: two rows. */
   .composer { padding: var(--space-2) var(--space-2_5); gap: var(--space-1_5); }
   .composer .composer-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1_5); min-height: 32px; margin: 0; }

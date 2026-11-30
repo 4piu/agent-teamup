@@ -6,7 +6,7 @@ import {AttachmentPager, attachmentPageSizes, pageCount, pageRange, parseAttachm
 import {FileDownload, ImageViewer} from "./image-viewer";
 import type {RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, RoomView} from "./types";
-import {Alert, Button, Dialog, FileInput, Input, ListRow, Menu, Select, Time} from "./ui";
+import {Alert, Button, Dialog, FileInput, Input, ListRow, Menu, Select, Time, usePhone, type MenuItem} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
 import {failureText} from "./failure";
 import {LocalValue} from "./local-value";
@@ -209,8 +209,19 @@ export function AttachmentItems({items, controller, owner}: {items: Attachment[]
   return <ul ref={grid} className="message-attachments" aria-label="Attachments">{items.map((item) => <li key={item.id}><AttachmentItem item={item} controller={controller} owner={owner} /></li>)}</ul>;
 }
 
+/** AR-1: the three row actions on a phone, in one menu. */
+export function attachmentRowMenuItems(): MenuItem[] {
+  return [{id: "download", label: "Download", icon: "download"}, {id: "message", label: "Go to message", icon: "message"}, {id: "remove", label: "Delete", icon: "trash", destructive: true, separatorBefore: true}];
+}
+/** The same download the row's link makes. */
+function downloadFile(url: string, name: string) {
+  const link = document.createElement("a");
+  link.href = url; link.download = name; link.rel = "noopener";
+  document.body.appendChild(link); link.click(); link.remove();
+}
+
 function AttachmentListRow({item,room,controller,showMessage,removed}:{item:AttachmentEntry;room:RoomView;controller:RoomController;showMessage:(item:AttachmentEntry)=>Promise<boolean|undefined>;removed:()=>void}) {
-  const [image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),showOpen=useOpenFailure(item.id);
+  const phone=usePhone(),[image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),showOpen=useOpenFailure(item.id);
   const kind=attachmentKind(item),url=useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   const sender=room.snapshot?.members.find((member)=>member.id===item.sender_member_id)?.display_name??item.sender_member_id;
   const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??"deleted channel";
@@ -218,9 +229,12 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   return <>
     <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={kind === "download" ? undefined : activate}
       meta={<span className="attachment-details"><span>{sender} · # {channel}</span></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{error}</span> : undefined}
-      trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span><FileDownload url={url} name={item.file_name}/>
+      trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span>{phone
+        ? <Menu className="attachment-row-menu" trigger={<IconButton className="attachment-row-actions" icon="more" label={`Actions for ${item.file_name}`}/>} items={attachmentRowMenuItems()}
+            onSelect={(id)=>{if(id==="download")downloadFile(url,item.file_name);else if(id==="message")showOpen.run(()=>showMessage(item));else if(id==="remove")setConfirm(true);}}/>
+        : <><FileDownload url={url} name={item.file_name}/>
         <IconButton icon="message" label="Show message" onClick={()=>showOpen.run(()=>showMessage(item))}/>
-        <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}/>
+        <IconButton icon="trash" className="destructive-action text-error-ink hover:text-error-ink" label={`Remove attachment ${item.file_name}`} disabled={busy} onClick={()=>setConfirm(true)}/></>}</>}/>
     <Presence>{image&&<ImageViewer url={url} name={item.file_name} close={()=>setImage(false)}/>}</Presence>
     <Presence>{confirm&&<Dialog actions="footer" title={`Remove ${item.file_name}?`} context="The file is removed permanently. The message stays. Copies already opened or downloaded cannot be recalled." confirmLabel="Remove permanently" confirmVariant="destructive" onClose={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);setBusy(true);setError(undefined);void controller.removeAttachment(item.id).then(removed).catch(cause=>setError(attachmentFailure(cause))).finally(()=>setBusy(false));}}/>}</Presence>
   </>;

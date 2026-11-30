@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {attachmentBytes, attachmentErrors, attachmentGridSize, attachmentKind, AttachmentItem, AttachmentPicker, DraftAttachments} from "./attachments";
+import {attachmentRowMenuItems, attachmentBytes, attachmentErrors, attachmentGridSize, attachmentKind, AttachmentItem, AttachmentPicker, DraftAttachments} from "./attachments";
 import {BrowserResources} from "./browser-resources";
 import {RoomController, TransportResponseLostError, type RoomTransport} from "./state";
 import type {RoomRequestInit} from "./transport";
@@ -90,5 +90,14 @@ describe("attachments", () => {
       expect(replayed.map((file) => file.name)).toEqual(["first.log", "second.log"]);
       expect(await Promise.all(replayed.map((file) => file.text()))).toEqual(["abc", "xyz"]);
     }
+  });
+});
+
+describe("attachment row phone menu", () => {
+  it("offers Download, Go to message, then a separated destructive Delete", () => {
+    const items = attachmentRowMenuItems();
+    expect(items.map((item) => item.label)).toEqual(["Download", "Go to message", "Delete"]);
+    expect(items.map((item) => item.separatorBefore ?? false)).toEqual([false, false, true]);
+    expect(items.map((item) => item.destructive ?? false)).toEqual([false, false, true]);
   });
 });
