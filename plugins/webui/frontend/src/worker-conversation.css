@@ -5,7 +5,7 @@
 .worker-panel-tabs{grid-column:1/-1;min-width:0;margin-bottom:-1px}
 .worker-panel-tabs>.ui-tabs{border:0}
 
-.worker-conversation-panel>.ui-alert{flex:none;margin:var(--space-3) var(--space-4)}
+.worker-conversation-panel>.ui-alert{flex:none;margin:var(--space-3) var(--frame-padding);max-width:calc(100% - 2 * var(--frame-padding))}
 .worker-conversation-content{position:relative;flex:1;min-height:0;overflow:hidden;display:flex}
 .worker-conversation-scroller{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden;overflow-anchor:none;padding:var(--space-4);overscroll-behavior:contain}
 .worker-conversation-scroller>ol{list-style:none;margin:0;padding:0;display:grid;gap:0}
@@ -106,7 +106,7 @@
 @media(max-width:640px){.ui-dialog.worker-conversation-panel{width:100vw}}
 @media(hover:none){.ui-dialog.worker-conversation-panel>.ui-dialog-header{row-gap:0}}
 .worker-panel-tab{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
-.worker-panel-tab>.ui-alert{flex:none;margin:var(--space-3) var(--space-4)}
+.worker-panel-tab>.ui-alert{flex:none;margin:var(--space-3) var(--frame-padding);max-width:calc(100% - 2 * var(--frame-padding))}
 .worker-panel-tab>.worker-history{overflow:auto;padding:var(--space-4)}
 .worker-conversation-scroller ol{list-style:none;margin:0;padding:0}
 .worker-conversation-divider{display:flex;align-items:center;gap:0;color:var(--muted-foreground);font-size:var(--text-sm);margin:var(--space-4) 0}
