@@ -40,9 +40,26 @@ func (s *diskScan) chunk(offset int64) ([]byte, int64, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, 0, err
 	}
-	s.base, s.block = base, buf[:got]
 	s.read += int64(got)
+	if int64(got) != n {
+		return nil, 0, io.ErrUnexpectedEOF
+	}
+	s.base, s.block = base, buf
 	return s.block, base, nil
+}
+
+func (s *diskScan) atLineStart(offset, end int64) (bool, error) {
+	if offset > end {
+		return false, nil
+	}
+	if offset == 0 || offset == end {
+		return true, nil
+	}
+	block, base, err := s.chunk(offset - 1)
+	if err != nil {
+		return false, err
+	}
+	return block[offset-1-base] == '\n', nil
 }
 
 // completeEnd excludes the file's unfinished final record.

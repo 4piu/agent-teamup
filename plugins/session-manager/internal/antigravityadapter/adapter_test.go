@@ -685,11 +685,6 @@ func TestDeleteAndTheRest(t *testing.T) { // U-14
 		t.Fatalf("err=%v", err)
 	}
 	r = newRig(t, nil)
-	_, err = r.History(ctx(t), s, r.Project, adapter.HistoryQuery{})
-	var action *adapter.UserActionError
-	if !errors.As(err, &action) || action.Text != "Teamup can't show Antigravity conversations yet." || len(r.logged()) != 0 {
-		t.Fatalf("history: %v", err)
-	}
 	if !errors.Is(r.Compact(ctx(t), s), adapter.ErrUnsupported) || !errors.Is(r.ArchiveSession(ctx(t), s), adapter.ErrUnsupported) {
 		t.Fatal("compact/archive")
 	}

@@ -42,7 +42,8 @@ func fits(items []adapter.HistoryItem) bool {
 // offset is used as a path; only the host-resolved subject path is opened.
 func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.HistoryQuery) (adapter.HistoryPage, error) {
 	p := adapter.HistoryPage{Conversation: subject, Items: []adapter.HistoryItem{}}
-	state, replaced, err := readPosition(subject, q)
+	grouped := app == antigravityApp
+	state, replaced, err := readPosition(subject, q, grouped)
 	if err != nil {
 		return p, err
 	}
@@ -65,45 +66,74 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 	if err != nil {
 		return p, err
 	}
+	if q.After != "" || q.Before != "" {
+		valid := state.Offset <= end
+		if valid && (grouped || (state.Scan == "" && state.Index == nil)) {
+			boundary := state.Offset
+			if state.Scan == "a" || state.Scan == "b" {
+				// A long-line scan's offset can fall within the line.
+				boundary = state.Origin
+			}
+			valid, err = scan.atLineStart(boundary, end)
+			if err != nil {
+				return p, err
+			}
+		}
+		if valid && state.scanningGroup() {
+			valid, err = scan.atLineStart(state.Origin, end)
+			if err != nil {
+				return p, err
+			}
+		}
+		if !valid {
+			if !grouped {
+				return p, ErrCursor
+			}
+			p.Replaced = true
+			q, state = adapter.HistoryQuery{}, position{Conversation: subject}
+		}
+	}
 	initial := state
 	after := q.After != ""
 	pos := end
 	if after || q.Before != "" {
-		if state.Offset > end {
-			return p, ErrCursor
-		}
 		pos = state.Offset
 	}
-	if state.Scan == "" && state.Index == nil && pos > 0 && pos != end {
-		block, base, e := scan.chunk(pos - 1)
-		if e != nil {
-			return p, e
-		}
-		if block[pos-1-base] != '\n' {
-			return p, ErrCursor
-		}
-	}
+	openTail := int64(-1)
 	var records []record
 	kept := int64(0)
 	stop := position{Conversation: subject, Offset: pos}
 	for (after && pos < end) || (!after && pos > 0) || state.Index != nil || state.Scan != "" {
+		if grouped && scan.read >= boundaryBudget-blockSize {
+			break
+		}
 		var l diskLine
-		if state.Scan != "" {
+		forward := after || state.Index != nil
+		switch {
+		case state.scanningGroup():
+			l = diskLine{start: pos, end: pos}
+		case state.Scan != "":
 			l, err = scan.resume(state, end)
-		} else if after {
+		case forward:
 			l, err = scan.next(pos, end)
-		} else if state.Index != nil {
-			l, err = scan.next(pos, end)
-		} else {
+		default:
 			l, err = scan.previous(pos)
 		}
 		if err != nil {
 			return p, err
 		}
+		var items []adapter.HistoryItem
+		var open bool
+		if grouped && l.continuation == nil && !l.large {
+			l, items, open, err = scan.antigravityRecord(l, end, forward, state)
+			if err != nil {
+				return p, err
+			}
+		}
 		if l.continuation != nil {
 			stop = *l.continuation
 			stop.Conversation = subject
-			if after {
+			if after && l.continuation.Scan == "a" {
 				item := gapItem(subject, l.start, l.end-l.start)
 				item.Text = fmt.Sprintf("Part of the conversation was too large to show (over %.1f MB).", float64(l.end-l.start)/(1<<20))
 				records = append(records, record{items: []adapter.HistoryItem{item}})
@@ -114,12 +144,11 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 		if kept > 0 && kept+min(n, int64(scanBudget)) > scanBudget {
 			break
 		}
-		items := []adapter.HistoryItem{}
 		if l.large {
-			items = append(items, gapItem(subject, l.start, n-1))
-		} else if json.Valid(l.data) {
+			items = []adapter.HistoryItem{gapItem(subject, l.start, n-1)}
+		} else if !grouped && json.Valid(l.data) {
 			items = parseRecord(app, l.data, l.start)
-		} else {
+		} else if !grouped {
 			log.Printf("Conversation history: skipped invalid JSON at byte %d", l.start)
 		}
 		lo, hi := 0, len(items)
@@ -133,6 +162,15 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 				hi = *state.Index
 			}
 		}
+		if grouped && hi > lo && len(records) > 0 {
+			previous := assemble(records, !after)
+			if !fits(append(previous, items[lo:hi]...)) {
+				break
+			}
+		}
+		if open {
+			openTail = l.start
+		}
 		selected := []adapter.HistoryItem{}
 		if after {
 			i := lo
@@ -144,7 +182,9 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 				selected = trial
 				i++
 			}
-			records = append(records, record{items: selected})
+			if len(selected) > 0 {
+				records = append(records, record{items: selected})
+			}
 			if i < hi {
 				stop = position{Conversation: subject, Offset: l.start, Index: &i}
 				break
@@ -160,7 +200,9 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 				selected = trial
 				i--
 			}
-			records = append(records, record{items: selected})
+			if len(selected) > 0 {
+				records = append(records, record{items: selected})
+			}
 			if i > lo {
 				stop = position{Conversation: subject, Offset: l.start, Index: &i}
 				break
@@ -178,9 +220,12 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 	p.Items = assemble(records, !after)
 	if after {
 		p.Newer = encode(stop)
+		if openTail >= 0 && stop.Offset == end && stop.Index == nil {
+			p.Newer = cursor(subject, openTail)
+		}
 		if initial.Offset > 0 || initial.Index != nil {
 			p.Older = encode(initial)
-			if initial.Scan == "a" {
+			if initial.Scan == "a" || initial.Scan == scanGroupForward {
 				p.Older = cursor(subject, initial.Origin)
 			}
 		}
@@ -189,9 +234,12 @@ func ReadJSONL(ctx context.Context, path, app, subject string, q adapter.History
 			p.Older = encode(stop)
 		}
 		p.Newer = cursor(subject, end)
+		if openTail >= 0 {
+			p.Newer = cursor(subject, openTail)
+		}
 		if q.Before != "" {
 			p.Newer = encode(initial)
-			if initial.Scan == "b" {
+			if initial.Scan == "b" || initial.Scan == scanGroupBackward {
 				p.Newer = cursor(subject, initial.Origin)
 			}
 		}

@@ -16,7 +16,7 @@ import (
 // byte limits in SQLite as well as in Go, so a large row isn't materialized.
 func ReadOpenCode(ctx context.Context, path, subject string, q adapter.HistoryQuery) (adapter.HistoryPage, error) {
 	p := adapter.HistoryPage{Conversation: subject, Items: []adapter.HistoryItem{}}
-	state, replaced, err := readPosition(subject, q)
+	state, replaced, err := readPosition(subject, q, false)
 	offset := state.Offset
 	if state.Scan != "" {
 		return p, ErrCursor
