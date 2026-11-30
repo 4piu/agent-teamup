@@ -18,7 +18,7 @@ async function captureFirstFrame(page: Page) {
             const node = document.querySelector("[role=dialog][data-slot=dialog-content][data-open]");
             if (!node || (window as unknown as {p6First?: FirstFrame}).p6First) return;
             (window as unknown as {p6First: FirstFrame}).p6First = {
-                html: node.outerHTML.slice(0, 400), height: node.getBoundingClientRect().height, hasForm: !!node.querySelector("form"),
+                html: node.outerHTML.slice(0, 400), height: (node as HTMLElement).offsetHeight, hasForm: !!node.querySelector("form"),
                 controls: [...node.querySelectorAll("input,select,textarea,button")].map(n => n.getAttribute("name") || n.tagName)
             };
         };
@@ -91,6 +91,7 @@ for (const mode of ["create", "add_existing"] as const) {
                 const submit = dialog.getByRole("button", { name: mode === "create" ? "Create" : "Add", exact: true });
                 await expect(submit).toBeDisabled();
                 // The standing Create first-frame geometry is also checked before any read resolves.
+                await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
                 const loadingHeight = (await dialog.boundingBox())!.height;
                 if (mode === "create")
                     expect(Math.abs(loadingHeight - first.height)).toBeLessThanOrEqual(2);

@@ -4,7 +4,7 @@ import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const worker = "opencode-worker a1b2c3";
-type Observation = {texts: string[]; left: number; firstGone: number; reopened: boolean; lostDuringRest: boolean};
+type Observation = {texts: string[]; left: number; closeStarted: number; firstGone: number; reopened: boolean; lostDuringRest: boolean};
 declare global {
   interface Window {at351: {state: Observation; observer: MutationObserver; sample: () => void}}
 }
@@ -64,12 +64,13 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
   // Browser-owned observation verifies rendered activity and continuous absence,
   // including brief reopenings that an end-of-wait assertion would miss.
   await page.evaluate(() => {
-    const state: Observation = {texts: [], left: 0, firstGone: 0, reopened: false, lostDuringRest: false};
+    const state: Observation = {texts: [], left: 0, closeStarted: 0, firstGone: 0, reopened: false, lostDuringRest: false};
     const sample = () => {
       const card = document.querySelector(".member-card");
       const text = card?.querySelector(".worker-activity")?.textContent;
       if (text && !state.texts.includes(text)) state.texts.push(text);
       if (!state.left && !card) state.lostDuringRest = true;
+      if (state.left && card?.matches("[data-ending-style],[data-closed],[data-closing]" ) && !state.closeStarted) state.closeStarted = performance.now();
       if (state.left && !card && !state.firstGone) state.firstGone = performance.now();
       if (state.firstGone && card) state.reopened = true;
     };
@@ -96,8 +97,9 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
     document.addEventListener("pointermove", left, true);
   }, empty);
   await page.mouse.move(empty.x, empty.y);
-  // 400 ms closing allowance followed by the full 3 s absence interval.
-  await page.waitForTimeout(3400);
+  // Preserve the 400 ms close-start deadline; allow the specified 120 ms close
+  // and one rendered frame, then observe a full 3 s absence interval.
+  await page.waitForTimeout(3550);
   const observation = await page.evaluate(() => {
     const {state, observer, sample} = window.at351;
     sample(); observer.disconnect(); return state;
@@ -107,7 +109,9 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
   expect(observation.lostDuringRest, "card stays open during activity updates before leaving").toBe(false);
   expect(observation.left, "empty-space pointer event recorded").toBeGreaterThan(0);
   expect(observation.firstGone, "card disappeared after pointer leave").toBeGreaterThan(0);
-  expect(observation.firstGone - observation.left).toBeLessThanOrEqual(400);
+  expect(observation.closeStarted, "closing state recorded before removal").toBeGreaterThan(0);
+  expect(observation.closeStarted - observation.left).toBeLessThanOrEqual(400);
+  expect(observation.firstGone - observation.closeStarted).toBeLessThanOrEqual(150);
   expect(observation.reopened, "no reopening during continuing activity updates").toBe(false);
   await expect(memberCard(page)).toHaveCount(0);
 });

@@ -50,6 +50,7 @@ for (const mode of ["create", "add_existing"] as const) {
     await dialog.getByRole("textbox", {name:"Name", exact:true}).fill("Layout worker");
     const choices = dialog.getByRole("region", {name:"Agent choices", exact:true});
     const header = dialog.locator(".ui-dialog-header"), actions = dialog.locator(".dialog-actions");
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
     const dimensions = await dialog.evaluate(element => ({
       width:element.getBoundingClientRect().width, height:element.getBoundingClientRect().height,
       rem:parseFloat(getComputedStyle(document.documentElement).fontSize),

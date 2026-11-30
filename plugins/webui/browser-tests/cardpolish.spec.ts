@@ -229,10 +229,13 @@ test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows",
     await page.waitForTimeout(250); await expect(usage(page)).toBeVisible();
     await page.evaluate(() => {const heading = [...document.querySelectorAll("h3")].find(el => el.textContent === "Usage")!; const root = heading.closest(".ui-popover")!;
       (window as any).__cpLeave = 0; root.addEventListener("pointerleave", () => {(window as any).__cpLeave = performance.now();}, {once: true});
-      (window as any).__cpGone = new Promise<number>(resolve => {const obs = new MutationObserver(() => {if (!root.isConnected) {obs.disconnect(); resolve(performance.now() - (window as any).__cpLeave);}}); obs.observe(document.body, {childList: true, subtree: true});});
+      (window as any).__cpGone = new Promise<{start: number; end: number}>(resolve => {let start = 0; const obs = new MutationObserver(() => {
+        if (!start && root.matches("[data-ending-style],[data-closed],[data-closing]")) start = performance.now();
+        if (!root.isConnected) {obs.disconnect(); resolve({start: start - (window as any).__cpLeave, end: performance.now() - start});}
+      }); obs.observe(document.body, {childList: true, attributes: true, subtree: true});});
     });
     await page.mouse.move(1, 1); await expect(usage(page)).toHaveCount(0);
-    const elapsed = await page.evaluate(() => (window as any).__cpGone); expect(elapsed).toBeGreaterThanOrEqual(100); expect(elapsed).toBeLessThanOrEqual(300);
+    const elapsed = await page.evaluate(() => (window as any).__cpGone); expect(elapsed.start).toBeGreaterThanOrEqual(100); expect(elapsed.start).toBeLessThanOrEqual(300); expect(elapsed.end).toBeLessThanOrEqual(150);
   }
   if (phone(page)) await button.tap(); else await button.click(); await expect(usage(page)).toBeVisible(); await expect(page.getByRole("heading", {name: "Usage", level: 3, exact: true})).toBeFocused();
   if (!phone(page)) {await page.mouse.move(1, 1); await page.waitForTimeout(350); await expect(usage(page)).toBeVisible();}
@@ -248,25 +251,33 @@ test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows",
 // Observe the first rendering opportunity after insertion, before Playwright's actionability wait settles motion.
 async function watchOpening(page: Page, selector: string) {
   await page.evaluate(selector => {
-    (window as any).__cpFirst = null;
+    (window as any).__cpFirst = null; (window as any).__cpMotion = null;
     const live = (el: Element) => !el.closest("[data-ui-exit]") && !el.hasAttribute("data-closed") && !el.hasAttribute("data-ending-style") && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden";
     const sample = () => {const root = [...document.querySelectorAll(selector)].find(live); if (!root) return;
-      requestAnimationFrame(() => {if ((window as any).__cpFirst || !live(root)) return; const all = [root];
+      requestAnimationFrame(() => {if (!live(root)) return; const all = [root];
         const durations = all.flatMap(el => {const s = getComputedStyle(el); return [...s.animationDuration.split(","), ...s.transitionDuration.split(",")].map(v => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000));});
-        const s = getComputedStyle(root); (window as any).__cpFirst = {text: root.textContent, duration: Math.max(...durations), fast: s.getPropertyValue("--duration-fast"), normal: s.getPropertyValue("--duration-normal")}; observer.disconnect();});
-    }; const observer = new MutationObserver(sample); observer.observe(document.body, {childList: true, attributes: true, attributeFilter: ["data-open", "data-closed", "data-starting-style", "data-ending-style"], subtree: true}); sample();
+        const s = getComputedStyle(root);
+        (window as any).__cpFirst ??= {text: root.textContent};
+        // Base UI suppresses transitions while placing the initial element.
+        // Keep first-visible text independent; sample the actual opening once
+        // that transient inline suppression is removed (Off stays zero).
+        if (root instanceof HTMLElement && root.style.transition === "none") {requestAnimationFrame(sample); return;}
+        (window as any).__cpMotion = {duration: Math.max(...durations), fast: s.getPropertyValue("--duration-fast"), normal: s.getPropertyValue("--duration-normal")}; observer.disconnect();});
+    }; const observer = new MutationObserver(sample); observer.observe(document.body, {childList: true, attributes: true, attributeFilter: ["data-open", "data-closed", "data-starting-style", "data-ending-style", "style"], subtree: true}); sample();
   }, selector);
 }
 const ms = (v: string) => parseFloat(v) * (v.trim().endsWith("ms") ? 1 : 1000);
 async function opening(page: Page, root: Locator, text: string, reduced: boolean, token: "fast" | "normal" = "fast") {
   await expect.poll(() => page.evaluate(() => (window as any).__cpFirst)).not.toBeNull();
   const first = await page.evaluate(() => (window as any).__cpFirst); expect(first.text).toContain(text);
-  if (reduced) expect(first.duration).toBeLessThanOrEqual(1); else expect(first.duration).toBeCloseTo(ms(first[token]), 0);
+  await expect.poll(() => page.evaluate(() => (window as any).__cpMotion)).not.toBeNull();
+  const motion = await page.evaluate(() => (window as any).__cpMotion);
+  if (reduced) expect(motion.duration).toBeLessThanOrEqual(1); else expect(motion.duration).toBeCloseTo(ms(motion[token]), 0);
   await expect(root).toBeVisible();
 }
 async function closesWithMotion(page: Page, root: Locator, reduced: boolean) {
   await page.keyboard.press("Escape");
-  // System follows emulated reduced motion. Normal now retains a visual exit copy; Off remains immediate.
+  // System follows emulated reduced motion. Normal retains the live closing element; Off remains immediate.
   if (reduced && await root.count()) expect(await root.evaluate(el => el.getAnimations({subtree: true}).filter(a => a.playState === "running").length)).toBe(0);
   await expect(root).toHaveCount(0);
 }
