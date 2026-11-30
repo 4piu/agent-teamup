@@ -30,7 +30,7 @@ describe("reply deadline presentation", () => {
   });
   it("shows today's deadline on the message meta line", () => {
     const markup = renderToStaticMarkup(<MessageRow message={message} senderName="Owner" recipientNames="Late, Done" continued={false}
-      time="08:30" fullTime="24 October" receipts={null} composeLocked={false} onReply={() => undefined} now={Date.parse(now)} timeZone="UTC" />);
+      receipts={null} composeLocked={false} onReply={() => undefined} now={Date.parse(now)} timeZone="UTC" />);
     expect(markup).toContain("Reply by 09:00");
   });
 

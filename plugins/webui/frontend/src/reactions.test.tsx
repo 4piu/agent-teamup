@@ -40,7 +40,7 @@ describe("message reactions", () => {
   });
 
   it("renders reactions between attachments and receipts", () => {
-    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false} time="now" fullTime="now"
+    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false}
       attachments={<span>ATTACHMENTS</span>} reactions={<span>REACTIONS</span>} receipts={<span>RECEIPTS</span>}
       composeLocked={false} onReply={() => undefined} />);
     expect(markup.indexOf("ATTACHMENTS")).toBeLessThan(markup.indexOf("REACTIONS"));
@@ -48,7 +48,7 @@ describe("message reactions", () => {
   });
 
   it("renders the direct header actions in contract order without a menu", () => {
-    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false} time="now" fullTime="now"
+    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false}
       receipts={null} composeLocked={false} onReply={() => undefined} reactionController={{} as RoomController} />);
     const labels = ["Add reaction", "Reply", "Reply all", "Copy message"];
     for (let index = 1; index < labels.length; index++) expect(markup.indexOf(`aria-label="${labels[index - 1]}"`)).toBeLessThan(markup.indexOf(`aria-label="${labels[index]}"`));
@@ -57,7 +57,7 @@ describe("message reactions", () => {
   });
 
   it("omits Add reaction after archival and locks both reply actions", () => {
-    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false} time="now" fullTime="now"
+    const markup = renderToStaticMarkup(<MessageRow message={message} senderName="A" recipientNames="B" continued={false}
       receipts={null} composeLocked onReply={() => undefined} reactionController={{} as RoomController} reactionsArchived />);
     expect(markup).not.toContain('aria-label="Add reaction"');
     expect(markup).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Reply"/);

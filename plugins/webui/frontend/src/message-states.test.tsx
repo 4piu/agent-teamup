@@ -6,7 +6,7 @@ import type {Message} from "./types";
 const base: Message = {id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_a", channel_id: "chn_1", recipient_member_ids: ["mem_b"], priority: "normal",
   content: {format: "text/plain", text: "hello"}, created_at: "2026-01-01T00:00:00Z"};
 const row = (message: Message, extra: Partial<Parameters<typeof MessageRow>[0]> = {}) => renderToStaticMarkup(<MessageRow message={message} senderName="Ada" recipientNames="Bob"
-  continued={false} time="10:00" fullTime="10:00" receipts={null} composeLocked={false} onReply={() => undefined} {...extra} />);
+  continued={false} receipts={null} composeLocked={false} onReply={() => undefined} {...extra} />);
 const mail: Message = {...base, id: "msg_mail", sender_label: "Teamup", regarding_message_id: "msg_original"};
 
 describe("READSCROLL the row carries no end marker", () => {

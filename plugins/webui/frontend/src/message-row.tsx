@@ -7,7 +7,7 @@ import type {Channel, Member, Message} from "./types";
 import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
 import {useMessageReactions} from "./reactions";
-import {Badge, Button, OverflowActions, TruncatedText, type MenuItem} from "./ui";
+import {Badge, Button, OverflowActions, Time, TruncatedText, type MenuItem} from "./ui";
 import {isTeamupMail, teamupRefusal} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
 import {failureText} from "./failure";
@@ -37,9 +37,6 @@ export interface MessageRowProps {
   recipientNames: string;
   /** Same sender as the previous row, close in time: the header is visually compact. */
   continued: boolean;
-  /** Short local time, and the full date and time for its title. */
-  time: string;
-  fullTime: string;
   reply?: ReplyPreview;
   /** Brings the replied-to message into view (loading older history if needed). */
   onShowOriginal?: () => unknown;
@@ -69,7 +66,7 @@ export interface MessageRowProps {
  * document); the footer holds only read receipts. The header exposes the four
  * message actions directly so they remain discoverable to pointer and keyboard.
  */
-export function MessageRow({message, senderName, recipientNames, continued, time, fullTime, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, onOpenRegarding, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
+export function MessageRow({message, senderName, recipientNames, continued, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, onOpenRegarding, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -110,7 +107,7 @@ export function MessageRow({message, senderName, recipientNames, continued, time
     <header>
       <div className="message-ident">
         <strong className="sender"><TruncatedText text={senderName} /></strong>
-        <time dateTime={message.created_at} title={fullTime}>{time}</time>
+        <Time value={message.created_at} />
         {message.priority === "urgent" && <Badge tone="danger">Urgent</Badge>}
         {message.priority === "low" && <Badge tone="neutral">Low</Badge>}
       </div>

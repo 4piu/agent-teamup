@@ -65,6 +65,11 @@ export class DragSession {
  * that list reordered, so IDs that no longer exist drop out on the next save.
  */
 export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined, saved: string[], shown: string[], busy: boolean, label: (id: string) => string): Reorder {
+  // The label is read when a move is announced, not when the row last rendered: a row skips renders while nothing it shows changes
+  // (AT-399), so a renamed neighbour must not be announced under its old name. Hence `Reorder.key` does not include it.
+  const labelRef = useRef(label);
+  labelRef.current = label;
+  const labelOf = useCallback((id: string) => labelRef.current(id), []);
   const [dragging, setDragging] = useState<string>();
   const [presentation, setPresentation] = useState<string[]>();
   const drag = useRef<DragSession | undefined>(undefined);
@@ -84,8 +89,8 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
     const next = moveTo(shown, id, index);
     if (next === shown) return;
     focus.current = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? {element: document.activeElement, from: shown.join("\n"), at: performance.now()} : null;
-    void store.save(kind, next, moveAnnouncement(next, id, label));
-  }, [store, busy, shown, kind, label]);
+    void store.save(kind, next, moveAnnouncement(next, id, labelOf));
+  }, [store, busy, shown, kind, labelOf]);
   const step = (id: string, delta: number) => place(id, shown.indexOf(id) + delta);
   const rows = (element: HTMLElement): DragRow[] => Array.from(element.parentElement?.querySelectorAll<HTMLElement>("[data-order-id]") ?? []).map((row) => {
     const box = row.getBoundingClientRect(); return {id: row.dataset.orderId!, top: box.top, bottom: box.bottom};
@@ -107,8 +112,8 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
   const commit = useCallback((valid: boolean) => {
     const session = drag.current; const next = session?.finish(valid); cancel();
     if (!next || !store || busy || !session) return;
-    void store.save(kind, next, moveAnnouncement(next, session.id, label));
-  }, [store, busy, kind, label, cancel]);
+    void store.save(kind, next, moveAnnouncement(next, session.id, labelOf));
+  }, [store, busy, kind, labelOf, cancel]);
   useEffect(() => {
     if (!dragging) return;
     const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); cancel(); } };
@@ -138,13 +143,13 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
         const from = press.current;
         // A press on a control, or a move that is not at least 4 px vertical, is not a row drag.
         if (!enabled || !from || from.control || from.moved < 4) { event.preventDefault(); return; }
-        start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id));
+        start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", labelOf(id));
       },
       onDragEnd: () => { if (drag.current) cancel(); }
     }),
     handleProps: (id) => ({
       draggable: !busy,
-      onDragStart: (event) => { start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", label(id)); },
+      onDragStart: (event) => { start(id); event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", labelOf(id)); },
       onDragEnd: () => { if (drag.current) cancel(); }
     }),
     menuOrder: (id, opener) => {

@@ -8,7 +8,7 @@ import type {Message} from "./types";
 
 const field = (value: "low" | "normal" | "urgent", disabled = false, delays?: PriorityDelays) => renderToStaticMarkup(<PriorityField value={value} disabled={disabled} delays={delays} onChange={() => undefined} />);
 const row = (priority: Message["priority"]) => renderToStaticMarkup(<MessageRow message={{id: "msg_1", accepted_sequence: 1, sender_member_id: "mem_a", channel_id: "chn_global", recipient_member_ids: ["mem_b"], priority,
-  content: {format: "text/plain", text: "hello"}, created_at: "2026-01-01T00:00:00Z"} as Message} senderName="Ada" recipientNames="Bob" continued={false} time="10:00" fullTime="10:00" receipts={null} composeLocked={false} onReply={() => undefined} />);
+  content: {format: "text/plain", text: "hello"}, created_at: "2026-01-01T00:00:00Z"} as Message} senderName="Ada" recipientNames="Bob" continued={false} receipts={null} composeLocked={false} onReply={() => undefined} />);
 
 describe("the composer's priority choice", () => {
   it("offers Low, Normal and Urgent, and a request carries each", () => {

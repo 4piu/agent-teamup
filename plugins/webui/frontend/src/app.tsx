@@ -55,7 +55,7 @@ import {PanelResizer, usePanelWidths} from "./resizer";
 import "./app.css";
 import {openModalSelector} from "./ui/modal";
 import {Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, usePhone, type Notice as StackNotice} from "./ui";
-import {formatDay, formatTime, fullTime} from "./time-format";
+import {formatDay} from "./time-format";
 import {UsageMeter, useUsageSummary} from "./usage-ui";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
 import {RetainedMembers} from "./retained-members";
@@ -213,6 +213,7 @@ export function App({controller, browserAccess}: AppProps) {
   }, [snapshot, liveByMember, retained, retainedIDs, retainedRevision]);
   // The messages and avatars read this projection, which keeps its identity through live updates that change nothing they show
   // (AT-399 rule 3a). Its entries are refreshed in place after each commit, so a click handler reads the member as it is now.
+  // The map it keeps is only ever read through `rowSettings.members` and `AvatarContext`, never as the room's member map.
   const shownMembers = useRef<StableMembers | undefined>(undefined);
   const rowMembers = stableMembers(shownMembers.current, memberByID);
   useLayoutEffect(() => {
@@ -1214,7 +1215,7 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
   return <li data-message-id={message.id}>
     {newDay&&<h3 className="day-separator">{day}</h3>}{unread&&<div className="unread-divider">New messages</div>}
     <MessageRow message={message} senderName={messageSenderName(message,s.members)} recipientNames={message.recipient_member_ids.map(id=>memberName(s.members,id)).join(", ")}
-      continued={continued} time={formatTime(message.created_at)} fullTime={fullTime(message.created_at)} reply={reply}
+      continued={continued} reply={reply}
       onShowOriginal={message.reply_to_message_id?()=>a.original(message.reply_to_message_id!):undefined}
       receipts={<ReadReceipts message={message} memberByID={s.members} showReceipts={s.showReceipts} hideMemberID={s.hideOwn?s.selfID:undefined} lookupPending={id=>!s.members.has(id)&&!s.retained.finished(id)}/>}
       attachments={<AttachmentItems items={message.attachments??[]} controller={s.controller} owner={s.owner}/>}

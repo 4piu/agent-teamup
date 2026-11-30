@@ -38,7 +38,7 @@ it("a reply quote shows the failure and Retry beside its link, and Retry repeats
 
 it("Teamup mail's Open the message shows the failure and Retry beside the button", async () => {
   let fail = true; const open = vi.fn(async () => { if (fail) throw new Error("refused"); return true; });
-  await show(<MessageRow continued={false} message={{...message(2), regarding_message_id: "msg_chn_a_1"} as any} senderName="Teamup" recipientNames="Me" time="1" fullTime="1" receipts={null} composeLocked={false} onReply={() => undefined} onOpenRegarding={open} />);
+  await show(<MessageRow continued={false} message={{...message(2), regarding_message_id: "msg_chn_a_1"} as any} senderName="Teamup" recipientNames="Me" receipts={null} composeLocked={false} onReply={() => undefined} onOpenRegarding={open} />);
   await click(button("Open the message"));
   expect(host.textContent).toContain(text);
   expect(button("Open the message")).toBeTruthy();
