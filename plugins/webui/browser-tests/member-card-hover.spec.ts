@@ -97,9 +97,9 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
     document.addEventListener("pointermove", left, true);
   }, empty);
   await page.mouse.move(empty.x, empty.y);
-  // Preserve the 400 ms close-start deadline; allow the specified 120 ms close
-  // and one rendered frame, then observe a full 3 s absence interval.
-  await page.waitForTimeout(3550);
+  // Alice ruling: 400 ms allowance plus Normal close (120 ms),
+  // followed by the full 3 s absence interval.
+  await page.waitForTimeout(3520);
   const observation = await page.evaluate(() => {
     const {state, observer, sample} = window.at351;
     sample(); observer.disconnect(); return state;
@@ -111,7 +111,7 @@ test("AT-351 B-2: 500 ms managed activity updates cannot hold or reopen a depart
   expect(observation.firstGone, "card disappeared after pointer leave").toBeGreaterThan(0);
   expect(observation.closeStarted, "closing state recorded before removal").toBeGreaterThan(0);
   expect(observation.closeStarted - observation.left).toBeLessThanOrEqual(400);
-  expect(observation.firstGone - observation.closeStarted).toBeLessThanOrEqual(150);
+  expect(observation.firstGone - observation.left).toBeLessThanOrEqual(520);
   expect(observation.reopened, "no reopening during continuing activity updates").toBe(false);
   await expect(memberCard(page)).toHaveCount(0);
 });

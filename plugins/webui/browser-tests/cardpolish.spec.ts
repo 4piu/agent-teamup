@@ -229,13 +229,14 @@ test("CARDPOLISH B-4 usage hover timer, pin, Escape, tap, bounds and live rows",
     await page.waitForTimeout(250); await expect(usage(page)).toBeVisible();
     await page.evaluate(() => {const heading = [...document.querySelectorAll("h3")].find(el => el.textContent === "Usage")!; const root = heading.closest(".ui-popover")!;
       (window as any).__cpLeave = 0; root.addEventListener("pointerleave", () => {(window as any).__cpLeave = performance.now();}, {once: true});
-      (window as any).__cpGone = new Promise<{start: number; end: number}>(resolve => {let start = 0; const obs = new MutationObserver(() => {
+      (window as any).__cpGone = new Promise<{start: number; end: number; total: number}>(resolve => {let start = 0; const obs = new MutationObserver(() => {
         if (!start && root.matches("[data-ending-style],[data-closed],[data-closing]")) start = performance.now();
-        if (!root.isConnected) {obs.disconnect(); resolve({start: start - (window as any).__cpLeave, end: performance.now() - start});}
+        if (!root.isConnected) {obs.disconnect(); resolve({start: start - (window as any).__cpLeave, end: performance.now() - start, total: performance.now() - (window as any).__cpLeave});}
       }); obs.observe(document.body, {childList: true, attributes: true, subtree: true});});
     });
     await page.mouse.move(1, 1); await expect(usage(page)).toHaveCount(0);
-    const elapsed = await page.evaluate(() => (window as any).__cpGone); expect(elapsed.start).toBeGreaterThanOrEqual(100); expect(elapsed.start).toBeLessThanOrEqual(300); expect(elapsed.end).toBeLessThanOrEqual(150);
+    const elapsed = await page.evaluate(() => (window as any).__cpGone); expect(elapsed.start).toBeGreaterThanOrEqual(100); expect(elapsed.start).toBeLessThanOrEqual(300); // Alice ruling: the original 300 ms allowance plus Normal close (120 ms).
+    expect(elapsed.total).toBeLessThanOrEqual(420);
   }
   if (phone(page)) await button.tap(); else await button.click(); await expect(usage(page)).toBeVisible(); await expect(page.getByRole("heading", {name: "Usage", level: 3, exact: true})).toBeFocused();
   if (!phone(page)) {await page.mouse.move(1, 1); await page.waitForTimeout(350); await expect(usage(page)).toBeVisible();}

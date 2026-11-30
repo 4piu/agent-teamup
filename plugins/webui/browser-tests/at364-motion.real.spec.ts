@@ -168,7 +168,34 @@ for(const width of [1440,390]) {
    copies:document.querySelectorAll('[data-ui-exit],[data-ui-exit-copy]').length,
   }),popupID);
   expect(identity,"reopen retains exactly one live element without a closing copy").toEqual({same:true,count:1,copies:0});
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");await expect(page.getByRole("menu")).toHaveCount(0);
+  // F-1 / MO-2: page-drawn suggestions reverse on their original element too.
+  await closePhonePane(page);
+  const box=page.getByRole("textbox",{name:"Message",exact:true});
+  await box.fill("@AT364");const suggestions=page.locator(".mention-picker");
+  await expect(suggestions).toBeVisible();
+  await suggestions.evaluate(el=>{(window as any).__at364Suggestion=el;return Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));});
+  const continuity=await box.evaluate(el=>new Promise<{before:number;after:number}>((resolve,reject)=>{
+   const old=(window as any).__at364Suggestion as HTMLElement;
+   const timer=setTimeout(()=>reject(new Error("no painted mention mid-close frame")),1000);
+   el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true}));
+   const sample=()=>{
+    const opacity=Number(getComputedStyle(old).opacity);
+    if(old.isConnected&&opacity>0&&opacity<1){
+     clearTimeout(timer);
+     // Same input path as a Backspace, delivered in the sampled frame so
+     // automation transport cannot consume the short close interval.
+     const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!;
+     setter.call(el,"@AT36");el.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"deleteContentBackward"}));
+     queueMicrotask(()=>resolve({before:opacity,after:Number(getComputedStyle(old).opacity)}));
+    }else requestAnimationFrame(sample);
+   };requestAnimationFrame(sample);
+  }));
+  await expect(suggestions).toBeVisible();await expect(suggestions).not.toHaveAttribute("data-closing","");
+  expect(await suggestions.evaluate(el=>el===(window as any).__at364Suggestion)).toBe(true);
+  await expect(suggestions).toHaveCount(1);
+  expect(Math.abs(continuity.after-continuity.before)).toBeLessThan(.25);
+  await box.press("Escape");await expect(suggestions).toHaveCount(0);await box.fill("");
  });
  test(`AT364 B-3 live settings Fast Off System and persistence ${width}`,async({page},info)=>{
   await page.setViewportSize({width,height:900});await page.emulateMedia({reducedMotion:"no-preference"});

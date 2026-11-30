@@ -232,3 +232,60 @@ test("P6 R-46a: a closed dialog's late choices cannot replace a reopened form", 
         release();
     }
 });
+
+// Alice R-1, spec notes f5ba5e9: forms reopen as fresh instances, unlike
+// stateless reversing menus/lists. Record the interruption in the page so
+// Playwright actionability does not wait for the close to finish first.
+test("AT364 B-2 a Create dialog reopened mid-close starts fresh with open motion", async ({page}) => {
+    await page.emulateMedia({reducedMotion: "no-preference"});
+    await p6Fixture(page);
+    const dialog = await openP6Add(page);
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
+    await field(dialog, "Name").fill("Discard this closing form");
+    await field(dialog, "Description").fill("Discard this draft");
+    await dialog.evaluate(el => {(window as any).__at364OldForm = el;});
+    await page.keyboard.press("Escape");
+    const interrupted = await page.evaluate(() => new Promise<number>((resolve, reject) => {
+        const old = (window as any).__at364OldForm as HTMLElement;
+        const timer = setTimeout(() => reject(new Error("no mid-close form frame")), 1000);
+        const tick = () => {
+            const opacity = Number(getComputedStyle(old).opacity);
+            if (old.isConnected && opacity > 0 && opacity < 1) {
+                clearTimeout(timer);
+                const observer = new MutationObserver(() => {
+                    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el => el.textContent?.trim() === "Create agent");
+                    if (option) {observer.disconnect(); option.click();}
+                });
+                observer.observe(document.body, {childList:true, subtree:true});
+                const add = [...document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.textContent?.trim() === "Add agent");
+                if (!add) {observer.disconnect(); reject(new Error("Add agent trigger missing")); return;}
+                const motion = {frames: [] as number[], durations: [] as number[], done: false};
+                (window as any).__at364FreshMotion = motion;
+                const began = performance.now();
+                const sample = () => {
+                    const fresh = [...document.querySelectorAll<HTMLElement>('[role="dialog"].add-agent')].find(el => el !== old);
+                    if (fresh) {
+                        motion.frames.push(Number(getComputedStyle(fresh).opacity));
+                        for (const a of fresh.getAnimations()) motion.durations.push(Number(a.effect?.getComputedTiming().duration));
+                    }
+                    if (performance.now() - began < 500) requestAnimationFrame(sample); else motion.done = true;
+                };
+                requestAnimationFrame(sample);
+                add.click(); resolve(opacity);
+            } else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+    }));
+    expect(interrupted).toBeGreaterThan(0); expect(interrupted).toBeLessThan(1);
+    await expect(dialog).toHaveCount(1);
+    await expect(field(dialog, "Name")).toHaveValue("");
+    await expect(field(dialog, "Description")).toHaveValue("");
+    expect(await dialog.evaluate(el => el !== (window as any).__at364OldForm && !(window as any).__at364OldForm.isConnected)).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as any).__at364FreshMotion.done)).toBe(true);
+    const motion = await page.evaluate(() => (window as any).__at364FreshMotion as {frames:number[];durations:number[]});
+    expect(motion.frames.filter(opacity => opacity > 0 && opacity < 1).length, "fresh open paints multiple intermediate frames").toBeGreaterThan(1);
+    expect(motion.durations.length).toBeGreaterThan(0);
+    for (const duration of motion.durations) expect(duration).toBe(180);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+});
