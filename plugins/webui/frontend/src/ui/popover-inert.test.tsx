@@ -16,23 +16,25 @@ describe("CP-7 a closing popover is inert", () => {
     }
     const host = document.createElement("div"); document.body.append(host);
     await act(async () => createRoot(host).render(<Harness />));
-    return {set: (value: boolean) => act(async () => set(value)), popup: () => document.querySelector<HTMLElement>("[aria-label='Card']")!};
+    return {set: (value: boolean) => act(async () => set(value)), popup: () => document.querySelector<HTMLElement>("[aria-label='Card']")!, positioner: () => document.querySelector<HTMLElement>("[aria-label='Card']")!.closest<HTMLElement>(".ui-positioner")!};
   }
   it("takes no Tab stop from the moment it starts to close", async () => {
-    const {set, popup} = await mount();
-    expect(popup().hasAttribute("inert")).toBe(false);
+    const {set, popup, positioner} = await mount();
+    expect(positioner().hasAttribute("inert")).toBe(false);
     await set(false);
     expect(popup()).not.toBeNull();
-    expect(popup().hasAttribute("inert")).toBe(true);
-    expect(popup().closest("[inert]")).toBe(popup());
+    // The whole positioner is inert, so the popup and Base UI's tabbable focus guards beside it are out of the Tab order (AT-396).
+    expect(positioner().hasAttribute("inert")).toBe(true);
+    expect(popup().closest("[inert]")).toBe(positioner());
+    for (const guard of positioner().querySelectorAll("[data-base-ui-focus-guard]")) expect(guard.closest("[inert]")).toBe(positioner());
   });
   it("is live again when it is reopened during the close, on the same element", async () => {
-    const {set, popup} = await mount();
-    const element = popup();
+    const {set, popup, positioner} = await mount();
+    const element = popup(), frame = positioner();
     await set(false);
-    expect(element.hasAttribute("inert")).toBe(true);
+    expect(frame.hasAttribute("inert")).toBe(true);
     await set(true);
     expect(popup()).toBe(element);
-    expect(element.hasAttribute("inert")).toBe(false);
+    expect(frame.hasAttribute("inert")).toBe(false);
   });
 });
