@@ -87,6 +87,41 @@ func PlanUninstall(projectRoot, home string) (SetupPlan, error) {
 	return planSetup(projectRoot, home, "", "", false)
 }
 
+// PlanProjectUninstall removes only the two workspace entries, as `teamup
+// destroy` does; the user's permission rule is untouched (AB-19).
+func PlanProjectUninstall(projectRoot string) (SetupPlan, error) {
+	if !filepath.IsAbs(projectRoot) {
+		return SetupPlan{}, errors.New("project root must be an absolute path")
+	}
+	mcpPath, hooksPath := workspaceMCPPath(projectRoot), workspaceHooksPath(projectRoot)
+	mcp, err := readSetupFile(projectRoot, mcpPath)
+	if err != nil {
+		return SetupPlan{}, err
+	}
+	hooks, err := readSetupFile(projectRoot, hooksPath)
+	if err != nil {
+		return SetupPlan{}, err
+	}
+	mcpAfter, err := renderMCPConfig(mcp.data, "", "", false)
+	if err != nil {
+		if errors.Is(err, errForeignServer) {
+			return SetupPlan{}, fmt.Errorf("conflicting Teamup Antigravity server already exists in %s", mcpPath)
+		}
+		return SetupPlan{}, fmt.Errorf("prepare %s: %w", mcpPath, err)
+	}
+	hooksAfter, err := renderHooksFile(hooks.data, "", false)
+	if err != nil {
+		if errors.Is(err, errForeignHooks) {
+			return SetupPlan{}, fmt.Errorf("conflicting Teamup Antigravity hooks already exist in %s", hooksPath)
+		}
+		return SetupPlan{}, fmt.Errorf("prepare %s: %w", hooksPath, err)
+	}
+	return SetupPlan{Changes: []SetupChange{
+		finishChange(mcpPath, mcp, mcpAfter, 0o644, 0o755),
+		finishChange(hooksPath, hooks, hooksAfter, 0o644, 0o755),
+	}}, nil
+}
+
 func planSetup(projectRoot, home, executable, roomID string, install bool) (SetupPlan, error) {
 	mcpPath, hooksPath, settingsPath := workspaceMCPPath(projectRoot), workspaceHooksPath(projectRoot), UserSettingsPath(home)
 	mcp, err := readSetupFile(projectRoot, mcpPath)

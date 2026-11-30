@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/amp"
+	"github.com/4piu/agent-teamup/internal/connectors/antigravity"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
@@ -764,5 +765,58 @@ func TestDestroyRemovesClaudeEventRecords(t *testing.T) {
 	}
 	if _, err := os.Lstat(foreign); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("plugin data remains: %v", err)
+	}
+}
+
+// U-9 (AT-348): destroy plans and removes the two Antigravity workspace entries
+// as uninstall does, keeps foreign entries and never touches the user rule.
+func TestDestroyRemovesAntigravityWorkspaceEntriesAndKeepsForeignOnes(t *testing.T) {
+	root := testRoot(t)
+	home := t.TempDir()
+	mcp, hooks := filepath.Join(root, ".agents", "mcp_config.json"), filepath.Join(root, ".agents", "hooks.json")
+	writeTestFile(t, mcp, `{"mcpServers":{"mine":{"command":"/bin/true"}}}`)
+	writeTestFile(t, hooks, `{"mine":{"Stop":[]}}`)
+	install, err := antigravity.PlanInstall(root, home, "/opt/teamup", "prj_00000000000000000000000000")
+	if err != nil || antigravity.ApplySetup(install) != nil {
+		t.Fatalf("antigravity install: %v", err)
+	}
+	rule := antigravity.UserSettingsPath(home)
+	before, err := os.ReadFile(rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Preview(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned := map[string]bool{}
+	for _, target := range plan.Targets {
+		planned[target.Path] = true
+	}
+	if !planned[mcp] || !planned[hooks] {
+		t.Fatalf("preview misses the Antigravity entries: %+v", plan.Targets)
+	}
+	if data, _ := os.ReadFile(mcp); !strings.Contains(string(data), `"teamup"`) {
+		t.Fatal("preview changed the file")
+	}
+	if err := Execute(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	for path, keep := range map[string]string{mcp: `"mine"`, hooks: `"mine"`} {
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), keep) || strings.Contains(string(data), "teamup") {
+			t.Fatalf("%s = %q, %v", path, data, err)
+		}
+	}
+	if after, err := os.ReadFile(rule); err != nil || string(after) != string(before) {
+		t.Fatalf("the user rule changed: %q, %v", after, err)
+	}
+}
+
+func TestDestroyRefusesAForeignAntigravityEntry(t *testing.T) {
+	root := testRoot(t)
+	writeTestFile(t, filepath.Join(root, ".agents", "mcp_config.json"), `{"mcpServers":{"teamup":{"command":"other"}}}`)
+	if _, err := Preview(context.Background(), root); err == nil || !strings.Contains(err.Error(), "Antigravity") {
+		t.Fatalf("error = %v", err)
 	}
 }

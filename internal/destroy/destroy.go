@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/amp"
+	"github.com/4piu/agent-teamup/internal/connectors/antigravity"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
@@ -68,11 +69,12 @@ type snapshot struct {
 }
 
 type connectorPlans struct {
-	amp      amp.BootstrapPlan
-	claude   claude.BootstrapPlan
-	codex    codex.BootstrapPlan
-	copilot  copilot.BootstrapPlan
-	opencode opencode.BootstrapPlan
+	amp         amp.BootstrapPlan
+	antigravity antigravity.SetupPlan
+	claude      claude.BootstrapPlan
+	codex       codex.BootstrapPlan
+	copilot     copilot.BootstrapPlan
+	opencode    opencode.BootstrapPlan
 }
 
 // Preview examines the exact selected root without creating files or stopping
@@ -366,6 +368,9 @@ func (plan *Plan) planConnectors() error {
 	if plan.connector.amp, err = amp.PlanUnbootstrap(plan.Root); err != nil {
 		return fmt.Errorf("destroy: Amp ownership: %w", err)
 	}
+	if plan.connector.antigravity, err = antigravity.PlanProjectUninstall(plan.Root); err != nil {
+		return fmt.Errorf("destroy: Antigravity ownership: %w", err)
+	}
 	if plan.connector.claude, err = claude.PlanUnbootstrap(plan.Root); err != nil {
 		return fmt.Errorf("destroy: Claude ownership: %w", err)
 	}
@@ -385,6 +390,9 @@ func (plan *Plan) planConnectors() error {
 	}
 	for _, c := range plan.connector.amp.Changes {
 		add(c.Path, c.Before, c.After, c.Remove)
+	}
+	for _, c := range plan.connector.antigravity.Changes {
+		add(c.Path, c.Before, c.After, c.Delete)
 	}
 	for _, c := range plan.connector.claude.Changes {
 		add(c.Path, c.Before, c.After, false)
@@ -407,6 +415,9 @@ func (plan Plan) applyConnectors() error {
 		if err := amp.ApplyBootstrap(plan.Root, plan.connector.amp); err != nil {
 			return err
 		}
+	}
+	if err := antigravity.ApplySetup(plan.connector.antigravity); err != nil {
+		return err
 	}
 	if err := claude.ApplyBootstrap(plan.connector.claude); err != nil {
 		return err
