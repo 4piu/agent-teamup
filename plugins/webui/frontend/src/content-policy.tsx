@@ -4,8 +4,7 @@ import {createRoot, type Root} from "react-dom/client";
 
 /**
  * DS-2: the page's content policy allows styles from its own files only, so Base UI must not inject `<style>` elements (its
- * Select and ScrollArea would, for one scrollbar rule, which `shadcn.css` carries instead). Everything the page renders sits
- * inside this provider.
+ * Select and ScrollArea would inject a scrollbar rule). Everything the page renders sits inside this provider.
  */
 export function ContentPolicy({children}: {children?: ReactNode}) {
   return <CSPProvider disableStyleElements>{children}</CSPProvider>;

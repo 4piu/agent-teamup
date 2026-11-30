@@ -117,9 +117,12 @@
 
 
 
-/* DS-2/DS-9: the one rule Base UI's Select/ScrollArea would inject as a <style> element (blocked by style-src 'self'); CSPProvider disableStyleElements turns the element off and this is its rule. */
-.base-ui-disable-scrollbar { scrollbar-width: none; }
-.base-ui-disable-scrollbar::-webkit-scrollbar { display: none; }
+/* SB-1: style both axes while preserving the system's idle visibility. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+*:hover { scrollbar-color: var(--scrollbar-thumb-hover) transparent; }
 
 /* DS-2/DS-9: the part of Tailwind's preflight the shadcn parts rely on, scoped to the parts themselves (every shadcn part carries data-slot),
    so the page's own elements keep their current look. Tailwind's full preflight changed all 198 elements of the primitives gallery. */
