@@ -50,6 +50,9 @@ for(const theme of ["light","dark"]as const)test(`picker actual open empty long 
    const drawn=await trigger(page).evaluate(el=>{const b=el.getBoundingClientRect(),s=getComputedStyle(el);return b.height-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth);});
    expect(drawn).toBe(chip.height);expect(plus.height).toBeGreaterThanOrEqual(44);expect(plus.width).toBeGreaterThanOrEqual(44);
    const strip=page.locator(".recipient-chips"),stripBox=(await strip.boundingBox())!;
+   const to=(await page.locator(".to-label").boundingBox())!;
+   expect(plus.x).toBeGreaterThanOrEqual(to.x+to.width);expect(plus.x+plus.width).toBeLessThanOrEqual(stripBox.x+.5);await expect(trigger(page)).toBeInViewport();
+   const priority=page.getByRole("combobox",{name:"Priority",exact:true});await expect(priority).toHaveAccessibleName("Priority");await expect(priority.locator("..")).toHaveCSS("font-size","0px");
    expect(stripBox.x).toBeGreaterThanOrEqual(0);expect(stripBox.x+stripBox.width).toBeLessThanOrEqual(page.viewportSize()!.width);expect(await strip.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
   }else{expect(chip.height).toBe(plus.height);expect(plus.height).toBeGreaterThanOrEqual(24);expect(plus.width).toBe(plus.height);expect(chip.x+chip.width).toBeLessThanOrEqual(page.viewportSize()!.width);}
  await trigger(page).click();await page.evaluate(()=>{const viewport=new EventTarget();Object.assign(viewport,{offsetLeft:12,offsetTop:24,width:innerWidth-24,height:300});Object.defineProperty(window,"visualViewport",{configurable:true,value:viewport});viewport.dispatchEvent(new Event("resize"));});

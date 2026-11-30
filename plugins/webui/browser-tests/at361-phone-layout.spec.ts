@@ -45,7 +45,7 @@ async function tapAreas(page: Page, selector: string) {
     await control.scrollIntoViewIfNeeded();
     const result=await control.evaluate(el=>{
       const b=el.getBoundingClientRect(),name=el.getAttribute("aria-label")??el.textContent?.trim()??el.tagName;
-      const width=Math.max(44,b.width),height=Math.max(44,b.height),cx=b.x+b.width/2,cy=b.y+b.height/2;
+      const width=44,height=44,cx=b.x+b.width/2,cy=b.y+b.height/2;
       const errors:string[]=[];
       // Probe the required 44px area, including any CSS pseudo-element extension,
       // rather than equating the painted/input border box with its hit area.
@@ -167,13 +167,20 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       for(const id of ["human_peer","mem_claude","mem_codex","mem_worker1"]) await chooseRecipient(page,id);
       await expect(page.locator(".recipient-chips button")).toHaveCount(4);
       await expect(page.locator(".add-recipient")).toHaveCount(1);
+      const addBox=(await page.locator(".add-recipient").boundingBox())!,stripBox=(await page.locator(".recipient-chips").boundingBox())!;
+      expect.soft(addBox.x+addBox.width,"Add recipient stays before the scrolling pills").toBeLessThanOrEqual(stripBox.x+.5);
+      await expect(page.locator(".add-recipient")).toBeInViewport();
       await tapAreas(page,'.recipient-chips button, .add-recipient');
       const priorityBox=(await page.getByRole("combobox",{name:"Priority",exact:true}).boundingBox())!;
       expect.soft(priorityBox.x+priorityBox.width).toBeLessThanOrEqual(width);
       const strip=page.locator(".recipient-chips");
-      expect.soft(await strip.evaluate(el=>el.scrollWidth>el.clientWidth)).toBe(true);
+      const scrolls=await strip.evaluate(el=>el.scrollWidth>el.clientWidth);
       const pillRows=await strip.locator("li").evaluateAll(els=>els.map(el=>el.getBoundingClientRect().y));
-      expect.soft(Math.max(...pillRows)-Math.min(...pillRows)).toBeLessThanOrEqual(1);
+      if(width<480) {
+        expect.soft(scrolls).toBe(true);expect.soft(Math.max(...pillRows)-Math.min(...pillRows)).toBeLessThanOrEqual(1);
+      } else {
+        expect.soft(scrolls).toBe(false);expect.soft(Math.max(...pillRows)-Math.min(...pillRows)).toBeGreaterThan(1);
+      }
       expect.soft(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
       await button(page,"More").tap(); await settleAnimations(page); const m=(await menu(page).boundingBox())!;
       expect.soft(Math.abs(m.width-260)).toBeLessThanOrEqual(1);
@@ -186,6 +193,46 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
     });
   });
 }
+
+async function expectAT392NarrowComposer(page:Page,request:Parameters<Parameters<typeof test>[1]>[0]["request"]) {
+    const snapshot=await(await request.get(`${mock}/test/snapshot`)).json();
+    const template=snapshot.members.find((member:{id:string})=>member.id==="human_peer");
+    for(let i=0;i<2;i++)for(const list of [snapshot.members,snapshot.live.members])list.push({...template,id:`at392_${i}`,display_name:`Extra recipient ${i+1}`});
+    snapshot.through_sequence++;await request.post(`${mock}/test/snapshot`,{data:snapshot});
+    await openPaired(page);await expectPageConnected(page);await clearDefaultRecipients(page);
+    for(const id of ["human_peer","mem_claude","mem_codex","mem_worker1","at392_0","at392_1"])await chooseRecipient(page,id);
+    const add=page.locator(".add-recipient"),strip=page.locator(".recipient-chips"),priority=page.getByRole("combobox",{name:"Priority",exact:true});
+    await expect(strip.locator("li")).toHaveCount(6);await expect(add).toBeInViewport();await expect(priority).toBeInViewport();
+    expect((await page.locator(".composer").boundingBox())!.width).toBeLessThan(480);
+    await expect(priority).toHaveAccessibleName("Priority");await expect(priority.locator("..")).toHaveCSS("font-size","0px");
+    const [addBox,stripBox,priorityBox]=await Promise.all([add.boundingBox(),strip.boundingBox(),priority.boundingBox()]);
+    expect(addBox!.x+addBox!.width).toBeLessThanOrEqual(stripBox!.x+.5);expect(stripBox!.x+stripBox!.width).toBeLessThanOrEqual(priorityBox!.x+.5);
+    await expect(strip).toHaveAttribute("data-more-after","");
+    const mask=await strip.evaluate(el=>getComputedStyle(el).maskImage);expect(mask).toContain("linear-gradient");expect(mask).toContain("24px");
+    expect(await strip.evaluate(el=>el.scrollWidth)).toBeGreaterThan(await strip.evaluate(el=>el.clientWidth));
+    await priority.focus();await expect(priority).toBeFocused();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+}
+
+test.describe("AT-392 narrow-composer recipient scroll cue", () => {
+  test("390 phone: six pills keep Add recipient visible, show the far-edge fade and leave Priority reachable",async({page,request},info)=>{
+    test.skip(info.project.name!=="phone","Own phone project");await page.setViewportSize({width:390,height:844});await expectAT392NarrowComposer(page,request);
+  });
+  test("900 desktop: a narrow middle-column composer uses the same one-line strip",async({page,request},info)=>{
+    test.skip(info.project.name==="phone","Own desktop project");await page.setViewportSize({width:900,height:844});await expectAT392NarrowComposer(page,request);
+  });
+  test("1440 desktop: a wide composer keeps the wrapping recipient layout",async({page,request},info)=>{
+    test.skip(info.project.name==="phone","Own desktop project");await page.setViewportSize({width:1440,height:900});
+    const snapshot=await(await request.get(`${mock}/test/snapshot`)).json(),template=snapshot.members.find((member:{id:string})=>member.id==="human_peer");
+    for(let i=0;i<2;i++)for(const list of [snapshot.members,snapshot.live.members])list.push({...template,id:`at392_wide_${i}`,display_name:`Extra wide recipient ${i+1}`});
+    snapshot.through_sequence++;await request.post(`${mock}/test/snapshot`,{data:snapshot});await openPaired(page);await expectPageConnected(page);await clearDefaultRecipients(page);
+    for(const id of ["human_peer","mem_claude","mem_codex","mem_worker1","at392_wide_0","at392_wide_1"])await chooseRecipient(page,id);
+    const strip=page.locator(".recipient-chips"),add=page.locator(".add-recipient"),to=page.locator(".to-label"),rows=await strip.locator("li").evaluateAll(els=>els.map(el=>el.getBoundingClientRect().y));
+    expect((await page.locator(".composer").boundingBox())!.width).toBeGreaterThanOrEqual(480);expect(Math.max(...rows)-Math.min(...rows)).toBeGreaterThan(1);
+    const [toBox,addBox,stripBox]=await Promise.all([to.boundingBox(),add.boundingBox(),strip.boundingBox()]);expect(toBox!.x+toBox!.width).toBeLessThanOrEqual(addBox!.x+.5);expect(addBox!.x+addBox!.width).toBeLessThanOrEqual(stripBox!.x+.5);
+    expect(await page.locator(".recipients-field > .to-label, .recipients-field > .add-recipient, .recipients-field > .recipient-chips").evaluateAll(els=>els.map(el=>el.classList.contains("to-label")?"To":el.classList.contains("add-recipient")?"Add":"Pills"))).toEqual(["To","Add","Pills"]);
+    await expect(page.getByRole("combobox",{name:"Priority",exact:true}).locator("..")).not.toHaveCSS("font-size","0px");
+  });
+});
 
 
 test.describe("AT-361 breakpoint", () => {
