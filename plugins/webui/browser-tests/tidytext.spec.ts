@@ -42,7 +42,7 @@ for (const [name, explanation] of [
   await expect(pane.getByText(explanation, {exact: true})).toHaveCount(0);
   await expect.soft(pane.getByRole("heading", {name, exact: true})).toHaveCount(1);
   if (name === "Questions") {
-    const show = pane.getByRole("group", {name: "Show", exact: true});
+    const show = pane.getByRole("group", {name: page.viewportSize()!.width < 640 ? "Questions" : "Show", exact: true});
     await expect(show).toBeVisible();
     await expect(show.getByRole("button", {name: "Needs your answer", exact: true})).toBeVisible();
     await expect(show.getByRole("button", {name: "Answered", exact: true})).toBeVisible();
