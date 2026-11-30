@@ -7,6 +7,7 @@ package configprovider
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"reflect"
 	"strings"
 	"unicode"
@@ -59,6 +60,7 @@ var displayRows = []struct{ Name, Group, Label, Unit string }{
 	{"log_max_bytes", "logs_and_backups", "Start a new log file at", "bytes"},
 	{"log_keep", "logs_and_backups", "Old log files kept", "count"},
 	{"backup_keep", "logs_and_backups", "Backups kept", "count"},
+	{"error_reports_address", "error_reports", "Send error reports to", "text"},
 	{"connection_timeout_ms", "advanced", "Close a silent connection after", "duration_ms"},
 	{"dormant_probe_interval_ms", "advanced", "How often a waiting app looks for the room", "duration_ms"},
 	{"event_batch_window_ms", "advanced", "Gather events for", "duration_ms"},
@@ -72,6 +74,7 @@ var displayRows = []struct{ Name, Group, Label, Unit string }{
 
 var specialKinds = map[string]string{
 	"format_version": "format", "on_demand": "bool", "allow_dismissed_rejoin": "bool", "display_name": "display",
+	"error_reports_address": "dsn",
 }
 
 var specialMeanings = map[string]string{
@@ -79,6 +82,7 @@ var specialMeanings = map[string]string{
 	"on_demand":              "Whether the room stops itself when idle and starts when something asks for it.",
 	"allow_dismissed_rejoin": "Whether a dismissed agent may join the room again.",
 	"display_name":           "The room's name shown on the web page. Leave it empty to show none.",
+	"error_reports_address":  "Where browsers that switched error reports on send them: a Sentry project's DSN. Empty sends nothing.",
 }
 
 var settingMeanings = map[string]string{
@@ -195,6 +199,8 @@ type Room struct {
 	OnDemand             bool
 	AllowDismissedRejoin bool
 	DisplayName          *string
+	// ErrorReportsAddress is a valid Sentry DSN, or "" for none.
+	ErrorReportsAddress string
 }
 
 // DefaultRoom is the room when settings.json is missing or sparse.
@@ -227,6 +233,8 @@ func (r Room) Value(name string) any {
 			return nil
 		}
 		return *r.DisplayName
+	case "error_reports_address":
+		return r.ErrorReportsAddress
 	}
 	if p := settingPointer(&r, name); p != nil {
 		return *p
@@ -268,6 +276,15 @@ func applyKey(room *Room, key Key, raw json.RawMessage) string {
 			return "must be 1 to 128 characters with no control characters"
 		}
 		room.DisplayName = &trimmed
+	case "dsn":
+		var v *string
+		if json.Unmarshal(raw, &v) != nil || v == nil {
+			return "must be a string"
+		}
+		if *v != "" && !ValidErrorReportsAddress(*v) {
+			return "must be empty or a Sentry DSN: https://<public key>@<host>/<project number>, with no port, query or fragment"
+		}
+		room.ErrorReportsAddress = *v
 	case "int":
 		var v *int64
 		if json.Unmarshal(raw, &v) != nil || v == nil {
@@ -276,4 +293,26 @@ func applyKey(room *Room, key Key, raw json.RawMessage) string {
 		*settingPointer(room, key.Name) = *v
 	}
 	return ""
+}
+
+// ValidErrorReportsAddress reports whether text is a Sentry DSN the room
+// accepts: an https URL with a public key before the host, a host with no
+// port, no query or fragment, and a path of one decimal project number.
+func ValidErrorReportsAddress(text string) bool {
+	if strings.TrimSpace(text) != text || strings.ContainsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return false
+	}
+	u, err := url.Parse(text)
+	if err != nil || u.Scheme != "https" || u.User == nil || u.User.Username() == "" || u.Host == "" || u.Port() != "" ||
+		strings.ContainsAny(u.Host, ":[]") || u.RawQuery != "" || u.Fragment != "" || strings.Contains(text, "?") || strings.Contains(text, "#") {
+		return false
+	}
+	if _, hasPassword := u.User.Password(); hasPassword {
+		return false
+	}
+	project := strings.TrimPrefix(u.EscapedPath(), "/")
+	if project == "" || len(project) > 20 || strings.Trim(project, "0123456789") != "" {
+		return false
+	}
+	return true
 }

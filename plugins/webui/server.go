@@ -69,6 +69,9 @@ type Options struct {
 	// and the fixed ten-minute window.
 	Now           func() time.Time
 	PairingWindow time.Duration
+	// ErrorReportsTransport carries forwarded error reports; nil uses the
+	// default transport. Tests point it at a local fake ingest.
+	ErrorReportsTransport http.RoundTripper
 }
 
 func (options *Options) defaults() {
@@ -410,6 +413,8 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
 	case request.Method == http.MethodGet && localPath == "/browser-session" && query:
 		launcher.browserSession(writer, request)
+	case request.Method == http.MethodPost && localPath == "/error-reports" && query:
+		launcher.serveErrorReports(writer, request)
 	case request.Method == http.MethodPost && localPath == "/browser-session:activate" && query:
 		launcher.activateBrowser(writer, request)
 	case request.Method == http.MethodPost && localPath == "/browser-session:alive" && query:

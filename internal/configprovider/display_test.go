@@ -35,6 +35,7 @@ func TestU1DisplayRows(t *testing.T) {
 		{"log_max_bytes", "logs_and_backups", "Start a new log file at", "bytes", n(65536), n(1073741824), nil},
 		{"log_keep", "logs_and_backups", "Old log files kept", "count", n(1), n(100), nil},
 		{"backup_keep", "logs_and_backups", "Backups kept", "count", n(1), n(1000), nil},
+		{"error_reports_address", "error_reports", "Send error reports to", "text", nil, nil, nil},
 		{"connection_timeout_ms", "advanced", "Close a silent connection after", "duration_ms", n(10000), n(600000), nil},
 		{"dormant_probe_interval_ms", "advanced", "How often a waiting app looks for the room", "duration_ms", n(250), n(60000), nil},
 		{"event_batch_window_ms", "advanced", "Gather events for", "duration_ms", n(0), n(2000), nil},
