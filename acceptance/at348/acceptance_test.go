@@ -399,6 +399,11 @@ func TestTmuxPeer(t *testing.T) {
 	root := os.Getenv("AT348_PEER")
 	r := &room{t: t, root: root, project: filepath.Join(root, "project"), core: os.Getenv("AT348_CORE"), env: os.Environ()}
 	s := connect(t, r)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if _, e := s.ListTools(ctx, nil); e != nil {
+		t.Fatal(e)
+	}
 	call(t, s, "join", map[string]any{"idempotency_key": "at348-tmux-join"})
 	call(t, s, "status", map[string]any{})
 	if e := os.WriteFile(filepath.Join(root, "peer-ready"), []byte("ready"), 0600); e != nil {
@@ -441,7 +446,7 @@ func TestA3TmuxInjection(t *testing.T) {
 		}
 		exec.Command("tmux", "-S", socket, "kill-server").Run()
 	})
-	tmux("new-session", "-d", "-s", "at348", peer+" -test.run=^TestTmuxPeer$ -test.v")
+	tmux("new-session", "-d", "-s", "at348", peer+" -test.run=^TestTmuxPeer$ -test.v; sleep 30")
 	wait(t, "tmux peer ready", func() bool { _, e := os.Stat(filepath.Join(r.root, "peer-ready")); return e == nil })
 	member := r.member()
 	id := r.send(member, "urgent")
