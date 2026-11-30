@@ -877,15 +877,15 @@ export function App({controller, browserAccess}: AppProps) {
           {/* A legend cannot share a line in every browser (Safari), so the
               visible "To" is a span on the chips' row (owner, 2026-10-13). */}
           <span className="to-label" aria-hidden="true">To</span>
+          {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient" disabled={composeLocked}
+            aria-haspopup="dialog" aria-expanded={recipientPickerOpen} aria-controls={recipientPickerID}
+            aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
+            onClick={() => setRecipientPickerOpen(value => !value)} />}
           {visibleRecipients.length > 0 && <ul ref={recipientStripRef} className="recipient-chips" data-scroll="">{visibleRecipients.map((id) => {
             const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
             return <li key={id}><TruncatedText text={label} />
               <IconButton icon="close" label={`Remove ${label}`} disabled={composeLocked} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
           })}</ul>}
-          {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient" disabled={composeLocked}
-            aria-haspopup="dialog" aria-expanded={recipientPickerOpen} aria-controls={recipientPickerID}
-            aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
-            onClick={() => setRecipientPickerOpen(value => !value)} />}
           {/* A balloon pointing at the picker: it floats, so nothing moves. */}
           {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="error-balloon" role="alert">Choose who this message is for.</p>}
         </fieldset>
