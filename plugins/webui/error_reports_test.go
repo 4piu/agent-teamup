@@ -172,9 +172,11 @@ func TestErrorReportsForwardsTheEnvelopeUnchanged(t *testing.T) {
 }
 
 func TestErrorReportsGuardsAnswerEveryStatusAndLogOneLineWithoutTheBody(t *testing.T) {
-	big := `{"dsn":"` + testSentryDSN + `"}` + "\n" + strings.Repeat("x", maximumErrorReportBytes)
-	exact := `{"dsn":"` + testSentryDSN + `"}` + "\n"
-	exact += strings.Repeat("x", maximumErrorReportBytes-len(exact))
+	// The limit is pinned here, independent of the production constant.
+	const oneMiB = 1 << 20
+	head := `{"dsn":"` + testSentryDSN + `"}` + "\n"
+	exact := head + strings.Repeat("x", oneMiB-len(head))
+	big := head + strings.Repeat("x", oneMiB+1-len(head))
 	cases := []struct {
 		name        string
 		address     string
@@ -216,7 +218,10 @@ func TestErrorReportsGuardsAnswerEveryStatusAndLogOneLineWithoutTheBody(t *testi
 	t.Run("exactly 1 MiB is forwarded", func(t *testing.T) {
 		ingest := newFakeIngest(t)
 		runner := newReportRunner(t, ingest, testSentryDSN)
-		if status, _ := runner.post(exact, "text/plain;charset=UTF-8"); status != http.StatusAccepted || len(ingest.seen()) != 1 || len(ingest.seen()[0].body) != maximumErrorReportBytes {
+		if len(exact) != oneMiB || len(big) != oneMiB+1 {
+			t.Fatalf("fixture lengths %d and %d", len(exact), len(big))
+		}
+		if status, _ := runner.post(exact, "text/plain;charset=UTF-8"); status != http.StatusAccepted || len(ingest.seen()) != 1 || len(ingest.seen()[0].body) != oneMiB {
 			t.Fatalf("status %d forwarded %d", status, len(ingest.seen()))
 		}
 	})
