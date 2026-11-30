@@ -19,7 +19,7 @@ def a1():
  rows=[json.loads(l) for l in sample.read_text().splitlines()];calls=rows[4]['tool_calls']
  for i,n in enumerate([3,4,5]):
   t=items[n]['tool'];call=calls[i] if i<2 else rows[8]['tool_calls'][0]
-  assert items[n]['kind']=='tool';assert t['name']==('shell' if i==0 else 'other'),t
+  assert items[n]['kind']=='tool';assert t['name']==call['name'],t
   assert t['summary']==("printf '[redacted]'" if i==0 else 'mcp_teamup_read_instructions'),t
   assert json.loads(t['input'])==call['args'];assert t['input']==json.dumps(json.loads(t['input']),separators=(',',':'),ensure_ascii=False)
   assert t['status']==['done','failed','running'][i];assert t['output']==['[command output]','[tool error]',''][i]
