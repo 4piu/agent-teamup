@@ -37,7 +37,7 @@ test.beforeEach(async ({page, request}) => {
   const history = Array.from({length: 25}, (_, index) => ({
     id: `msg_search_${index + 1}`, accepted_sequence: index + 1, sender_member_id: "mem_codex",
     channel_id: index % 2 === 0 ? "chn_global" : "chn_webui", recipient_member_ids: ["human_self"], priority: "normal", reply_to_message_id: null,
-    content: {format: "text/plain", text: `${"irrelevant opening ".repeat(40)}🙂 Café deployment confirmed ${index + 1} <script>window.badSearch=true</script> ${"ending ".repeat(90)}`},
+    content: {format: "text/plain", text: `old-start-marker ${"irrelevant opening ".repeat(38)}last context line\nsecond context line\n🙂 Café deployment confirmed ${index + 1} <script>window.badSearch=true</script> ${"ending ".repeat(90)}`},
     created_at: "2026-10-13T12:00:00Z", read_state: [p5Receipt("human_self")],
   }));
   history.push({...history[0], id: "msg_nonmatch", accepted_sequence: 26, content: {format: "text/plain", text: "cafeteria redeployment confirmed"}});
@@ -55,15 +55,29 @@ test("live search highlights words safely and pages newest first with the same q
   await expect(results(page).first()).toContainText("confirmed 25");
   await expect(results(page).last()).toContainText("confirmed 6");
   await expect(results(page).first().locator("mark")).toHaveText(["Café", "deployment confirmed"]);
+  const excerpt = results(page).first().locator(".search-excerpt");
+  await expect(excerpt).not.toContainText("old-start-marker");
+  expect(await excerpt.textContent()).not.toMatch(/[\n\r\u2028\u2029]/u);
+  const shown = (await excerpt.textContent())!, firstMatch = (await excerpt.locator("mark").first().textContent())!;
+  const lead = Array.from(shown.slice(0, shown.indexOf(firstMatch)).replace(/^…/u, "")).length;
+  expect(lead).toBeLessThanOrEqual(page.viewportSize()!.width <= 640 ? 16 : 40);
   await expect(results(page).first()).toContainText("<script>window.badSearch=true</script>");
   expect(await page.evaluate(() => (window as Window & {badSearch?: boolean}).badSearch)).toBeUndefined();
   await expect(results(page).first().locator("script")).toHaveCount(0);
-  await expect(results(page).first().locator(".search-excerpt")).toContainText("…");
+  await expect(excerpt).toContainText("…");
   await panel(page).locator(".scroll-more").scrollIntoViewIfNeeded();
   await expect(results(page)).toHaveCount(25);
   await expect(results(page).last()).toContainText("confirmed 1");
   const calls = await (await request.get(`${mock}/test/search-calls`)).json();
   expect(calls).toEqual([{q: query, channel: null, before: 26, limit: 20}, {q: query, channel: null, before: 5, limit: 20}]);
+});
+
+test("390 px search rows use the 16-character phone lead", async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await open(page);await search(page);
+  const excerpt=results(page).first().locator(".search-excerpt"),shown=(await excerpt.textContent())!,firstMatch=(await excerpt.locator("mark").first().textContent())!;
+  const lead=Array.from(shown.slice(0,shown.indexOf(firstMatch)).replace(/^…/u,"")).length;
+  expect(lead).toBeLessThanOrEqual(16);
 });
 
 test("scope and query changes start fresh and hide stale pagination immediately", async ({page, request}) => {

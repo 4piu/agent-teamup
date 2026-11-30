@@ -7,6 +7,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
+import {attachmentRowAction} from "./attachment-row-actions";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const composer = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -200,7 +201,7 @@ test("task walkthrough captures default, empty, long file rows and an oversize e
   await expect(panel.locator(".attachment-item")).toHaveCount(12);
   const item = panel.locator(".attachment-item").filter({hasText: longName});
   expect(await item.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  await expect(item.getByRole("link", {name: `Download ${longName}`, exact: true})).toBeVisible();
+  await expect(await attachmentRowAction(item, longName, "Download")).toBeVisible();
   await expect(item.locator("time")).toHaveCount(1);
   expect(await item.locator(".attachment-details").evaluate((element) => getComputedStyle(element).display)).toBe("flex");
   await page.screenshot({path: info.outputPath("walkthrough-files.png")});
@@ -231,7 +232,10 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   await expect(excerpt).not.toContainText("**Plan");
   expect(await excerpt.locator("mark").allTextContents()).toEqual(expect.arrayContaining(["paragraph"]));
   expect((await excerpt.locator("mark").allTextContents()).every((text) => text === "paragraph")).toBe(true);
-  expect(await excerpt.locator("mark").first().evaluate((element) => getComputedStyle(element).outlineStyle)).toBe("none");
+  expect(await excerpt.locator("mark").first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {outline: style.outlineStyle, weight: style.fontWeight, ring: style.boxShadow, fill: style.backgroundColor};
+  })).toMatchObject({outline:"none",weight:"600",ring:expect.not.stringMatching(/^none$/),fill:expect.not.stringMatching(/^rgba\(0, 0, 0, 0\)$/)});
   await expect(dropdown.getByRole("heading")).toHaveCount(0); await expect(dropdown.getByRole("button", {name: "Close search", exact: true})).toHaveCount(0);
   expect(await excerpt.evaluate((element) => element.clientHeight <= Number.parseFloat(getComputedStyle(element).lineHeight) * 3 + 1)).toBe(true);
   await page.screenshot({path: info.outputPath("walkthrough-search-long.png")}); await search(page).press("Escape");

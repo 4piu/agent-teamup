@@ -143,7 +143,10 @@ test("search keeps a late matched excerpt when an earlier mention is outside it"
   await search.fill("needle"); await search.press("Enter");
   const result = page.getByRole("dialog", {name: "Search messages"}).locator(".search-result").filter({hasText: "needle"});
   await expect(result.locator("mark")).toHaveText("needle");
-  await expect(result.locator(".search-excerpt")).toContainText("…");
+  const excerpt = result.locator(".search-excerpt");
+  await expect(excerpt).toContainText("…");
+  const shown = (await excerpt.textContent())!, before = shown.slice(0, shown.indexOf("needle")).replace(/^…/u, "");
+  expect(Array.from(before).length).toBeLessThanOrEqual(40);
   await expect(result.getByRole("button", {name: "Member Owner"})).toHaveCount(0);
 });
 
