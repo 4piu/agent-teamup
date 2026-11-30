@@ -1,5 +1,5 @@
-import {describe, expect, it} from "vitest";
-import {FIT, anchorAt, doubleTap, drag, isBackdropTap, isDoubleTap, pinch, type Point, type View} from "./viewer-gesture";
+import {afterEach, describe, expect, it, vi} from "vitest";
+import {BACKDROP_TAP_MAX_MS, BackdropCloser, DOUBLE_TAP_MS, FIT, anchorAt, doubleTap, drag, isBackdropTap, isDoubleTap, pinch, type Point, type View} from "./viewer-gesture";
 
 // Where an image point (from the image centre, unscaled) is drawn.
 const draw = (view: View, p: Point): Point => ({x: view.x + view.scale * p.x, y: view.y + view.scale * p.y});
@@ -76,17 +76,49 @@ describe("image viewer gestures", () => {
 
 describe("backdrop tap closes the viewer (CO-19)", () => {
   const image = {left: 100, top: 100, right: 300, bottom: 300};
-  const tap = {moved: false, down: {x: 20, y: 20}};
+  const tap = {moved: false, down: {x: 20, y: 20}, held: 80};
   it("closes on a still tap on the backdrop", () => expect(isBackdropTap(tap, {x: 20, y: 20}, image, false)).toBe(true));
   it("closes when there is no image to hit (file unavailable)", () => expect(isBackdropTap(tap, {x: 20, y: 20}, undefined, false)).toBe(true));
   it("does not close on the image, whether the tap began or ended there", () => {
-    expect(isBackdropTap({moved: false, down: {x: 150, y: 150}}, {x: 150, y: 150}, image, false)).toBe(false);
+    expect(isBackdropTap({...tap, down: {x: 150, y: 150}}, {x: 150, y: 150}, image, false)).toBe(false);
     expect(isBackdropTap(tap, {x: 150, y: 150}, image, false)).toBe(false);
-    expect(isBackdropTap({moved: false, down: {x: 150, y: 150}}, {x: 20, y: 20}, image, false)).toBe(false);
+    expect(isBackdropTap({...tap, down: {x: 150, y: 150}}, {x: 20, y: 20}, image, false)).toBe(false);
   });
-  it("does not close after a drag, a pinch or a double tap that ends over the backdrop", () => {
-    expect(isBackdropTap({moved: true, down: {x: 20, y: 20}}, {x: 20, y: 20}, image, false)).toBe(false);
+  it("does not close after a drag, a pinch, a double tap or a resting finger", () => {
+    expect(isBackdropTap({...tap, moved: true}, {x: 20, y: 20}, image, false)).toBe(false);
     expect(isBackdropTap(undefined, {x: 20, y: 20}, image, false)).toBe(false);
     expect(isBackdropTap(tap, {x: 20, y: 20}, image, true)).toBe(false);
+    expect(isBackdropTap({...tap, held: BACKDROP_TAP_MAX_MS + 1}, {x: 20, y: 20}, image, false)).toBe(false);
+    expect(isBackdropTap({...tap, held: BACKDROP_TAP_MAX_MS}, {x: 20, y: 20}, image, false)).toBe(true);
+  });
+});
+
+describe("closing waits for a possible second tap (CO-19)", () => {
+  afterEach(() => vi.useRealTimers());
+  it("closes once, one double-tap window after a lone backdrop tap", () => {
+    vi.useFakeTimers();
+    const close = vi.fn(); const closer = new BackdropCloser(close);
+    closer.press(); closer.schedule();
+    vi.advanceTimersByTime(DOUBLE_TAP_MS - 1); expect(close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1); expect(close).toHaveBeenCalledTimes(1);
+  });
+  it("a second tap inside the window calls the close off: a double tap on the backdrop zooms and never closes", () => {
+    vi.useFakeTimers();
+    const close = vi.fn(); const closer = new BackdropCloser(close);
+    closer.press(); closer.schedule();                     // first tap, backdrop
+    vi.advanceTimersByTime(120);
+    closer.press();                                         // second tap begins: cancels the wait
+    // the second tap is a double tap (isDoubleTap), so isBackdropTap is false and nothing is scheduled
+    vi.advanceTimersByTime(1000); expect(close).not.toHaveBeenCalled();
+  });
+  it("a tap that does not follow within the window starts its own wait", () => {
+    vi.useFakeTimers();
+    const close = vi.fn(); const closer = new BackdropCloser(close);
+    closer.press(); closer.schedule(); vi.advanceTimersByTime(DOUBLE_TAP_MS); expect(close).toHaveBeenCalledTimes(1);
+  });
+  it("cancel (the viewer unmounting) stops a pending close", () => {
+    vi.useFakeTimers();
+    const close = vi.fn(); const closer = new BackdropCloser(close);
+    closer.schedule(); closer.cancel(); vi.advanceTimersByTime(1000); expect(close).not.toHaveBeenCalled();
   });
 });

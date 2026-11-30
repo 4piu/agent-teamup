@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Icon, IconButton} from "./icons";
 import {Button, Dialog} from "./ui";
-import {FIT, clampScale, doubleTap, drag as dragView, isBackdropTap, isDoubleTap, pinch, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
+import {FIT, clampScale, doubleTap, drag as dragView, BackdropCloser, isBackdropTap, isDoubleTap, pinch, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
 
 export function FileDownload({url, name}: {url: string; name: string}) {
   return <a className="icon-button" href={url} download={name} aria-label={`Download ${name}`} data-tooltip={`Download ${name}`}><Icon name="download" /></a>;
@@ -20,6 +20,8 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<{view: View; a: Point; b: Point}>(undefined);
   const tap = useRef<{id: number; t: number; at: Point; moved: boolean; down: Point}>(undefined);
+  const closer = useRef<BackdropCloser>(undefined);
+  closer.current ??= new BackdropCloser(close);
   const lastTap = useRef<{t: number; at: Point}>(undefined);
   const current = useRef<View>({scale: 1, x: 0, y: 0});
   const [view, setView] = useState({scale: 1, x: 0, y: 0});
@@ -53,7 +55,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
     const names = ["gesturestart", "gesturechange", "gestureend"];
     element?.addEventListener("wheel", wheel, {passive: false});
     for (const name of names) document.addEventListener(name, gestures, {passive: false});
-    return () => { element?.removeEventListener("wheel", wheel); for (const name of names) document.removeEventListener(name, gestures); };
+    return () => { closer.current?.cancel(); element?.removeEventListener("wheel", wheel); for (const name of names) document.removeEventListener(name, gestures); };
   }, []);
   // Lists hide their own row actions until hover. A body portal keeps the
   // viewer out of those selectors and of the drawer's inherited styles.
@@ -73,11 +75,15 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
         if (moves[event.key]) { event.preventDefault(); const [x, y] = moves[event.key]; apply({...current.current, x: current.current.x + x, y: current.current.y + y}); }
         else if (["+", "=", "-", "0"].includes(event.key)) { event.preventDefault(); if (event.key === "0") fit(); else zoom(event.key === "-" ? 1 / 1.25 : 1.25); }
       }}
-      onPointerDown={(event) => { if (event.button !== 0 || unavailable) return; event.preventDefault(); event.currentTarget.focus();
+      onPointerDown={(event) => { if (event.button !== 0) return; closer.current!.press();
+        // An unavailable image has nothing to pan, but a tap on its backdrop still closes the viewer.
+        if (unavailable) { tap.current = {id: event.pointerId, t: event.timeStamp, at: local(event), moved: false, down: {x: event.clientX, y: event.clientY}}; return; }
+        event.preventDefault(); event.currentTarget.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         pointers.current.set(event.pointerId, local(event)); rebase();
         tap.current = pointers.current.size === 1 ? {id: event.pointerId, t: event.timeStamp, at: local(event), moved: false, down: {x: event.clientX, y: event.clientY}} : undefined; }}
-      onPointerMove={(event) => { const prior = pointers.current.get(event.pointerId); if (!prior) return;
+      onPointerMove={(event) => { const prior = pointers.current.get(event.pointerId);
+        if (!prior) { if (tap.current?.id === event.pointerId && distance(tap.current.at, local(event)) > DOUBLE_TAP_PX) tap.current.moved = true; return; }
         const at = local(event); pointers.current.set(event.pointerId, at);
         if (tap.current && distance(tap.current.at, at) > DOUBLE_TAP_PX) tap.current.moved = true;
         const points = [...pointers.current.values()];
@@ -90,9 +96,9 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
         }
         // CO-19: a still tap or click on the backdrop closes the viewer, as Close does.
         const box = viewport.current?.querySelector("img")?.getBoundingClientRect();
-        const closing = isBackdropTap(t, {x: event.clientX, y: event.clientY}, box, second);
+        const closing = isBackdropTap(t && {moved: t.moved, down: t.down, held: event.timeStamp - t.t}, {x: event.clientX, y: event.clientY}, box, second);
         tap.current = undefined; pointers.current.delete(event.pointerId); rebase();
-        if (closing) close(); }}
+        if (closing) closer.current!.schedule(); }}
       onPointerCancel={(event) => { tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}
       onLostPointerCapture={(event) => { if (pointers.current.delete(event.pointerId)) { if (tap.current?.id === event.pointerId) tap.current = undefined; rebase(); } }}>
       {unavailable ? <p role="alert">File unavailable.</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}

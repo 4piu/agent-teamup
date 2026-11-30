@@ -42,11 +42,27 @@ export function isDoubleTap(prior: {t: number; at: Point} | undefined, t: number
 }
 
 export type Box = {left: number; top: number; right: number; bottom: number};
+/** A press held longer than this on the backdrop is a resting finger, not a tap. */
+export const BACKDROP_TAP_MAX_MS = 500;
 const within = (box: Box, p: Point) => p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom;
 /**
- * CO-19: a click or tap on the backdrop closes the viewer. That is a single touch that did not move, began and ended outside the
- * image's drawn box, and is not the second tap of a double tap. A pan, a pinch or a double tap never closes it.
+ * CO-19: a click or tap on the backdrop closes the viewer. That is a single touch that did not move, was not held, began and ended
+ * outside the image's drawn box, and is not the second tap of a double tap. A pan, a pinch or a double tap never closes it.
  */
-export function isBackdropTap(tap: {moved: boolean; down: Point} | undefined, up: Point, image: Box | undefined, secondTap: boolean) {
-  return Boolean(tap) && !tap!.moved && !secondTap && !(image && (within(image, tap!.down) || within(image, up)));
+export function isBackdropTap(tap: {moved: boolean; down: Point; held: number} | undefined, up: Point, image: Box | undefined, secondTap: boolean) {
+  return Boolean(tap) && !tap!.moved && tap!.held <= BACKDROP_TAP_MAX_MS && !secondTap && !(image && (within(image, tap!.down) || within(image, up)));
+}
+
+/**
+ * Closing waits one double-tap window, so the first tap of a double tap on the backdrop (which zooms) does not close the viewer.
+ * A new press cancels the wait; the viewer's unmount cancels it too.
+ */
+export class BackdropCloser {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  constructor(private readonly close: () => void, private readonly delay = DOUBLE_TAP_MS) {}
+  /** A press began: whatever was waiting to close is called off. */
+  press() { this.cancel(); }
+  /** A tap ended on the backdrop: close after the window unless another press arrives. */
+  schedule() { this.cancel(); this.timer = setTimeout(() => { this.timer = undefined; this.close(); }, this.delay); }
+  cancel() { if (this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined; } }
 }
