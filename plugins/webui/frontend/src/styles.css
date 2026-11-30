@@ -612,16 +612,19 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 /* Settings: tabs for this browser's choices, plugins and diagnostics. */
 .settings-tabs-wrap {
   --settings-tab-cue-width: max(var(--space-8), var(--hit-height));
+  --settings-tab-inset: 0px;
   position: relative;
   min-width: 0;
 }
+/* Any cue means the strip overflows. Reserve both ends as the cues trade places. */
+.settings-tabs-wrap:has(> .settings-tab-cue) { --settings-tab-inset: var(--settings-tab-cue-width); }
 .settings-tabs {
   display: flex;
   gap: var(--space-3);
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
-  padding-inline: var(--settings-tab-cue-width);
-  scroll-padding-inline: var(--settings-tab-cue-width);
+  padding-inline: var(--space-1);
+  scroll-padding-inline: var(--settings-tab-inset);
   scroll-snap-type: x mandatory;
 }
 /* ST-1/ST-2: the tab's own classes (runtime-ui.tsx) set 16 px medium and the one 2 px underline (its border; the kit's bar is off). */
@@ -634,6 +637,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 }
 .settings-tab-cue {
   position: absolute;
+  z-index: calc(var(--z-base) + 1);
   inset-block: 0 1px;
   width: var(--settings-tab-cue-width);
   display: grid;
@@ -644,13 +648,27 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
   font-size: var(--text-lg);
   cursor: pointer;
 }
-.settings-tab-cue[data-side="right"] { background: linear-gradient(to right, transparent, var(--card) 55%); }
-.settings-tab-cue[data-side="left"] { background: linear-gradient(to left, transparent, var(--card) 55%); }
+.settings-tab-cue::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-base) - 1);
+  pointer-events: none;
+}
+.settings-tab-cue[data-side="right"]::before {
+  inset-inline-end: -1px;
+  background: linear-gradient(to right, transparent, var(--card) 55%);
+}
+.settings-tab-cue[data-side="left"]::before {
+  inset-inline-start: -1px;
+  background: linear-gradient(to left, transparent, var(--card) 55%);
+}
 .settings-tab-cue[data-side="right"] { inset-inline-end: 0; }
 .settings-tab-cue[data-side="left"] { inset-inline-start: 0; }
 @media (max-width: 640px) {
   .settings-tabs {
     --visible-tabs: 3;
+    padding-inline: var(--settings-tab-inset);
     /* Override the tab kit's utility gap so whole tabs fill the space between cues. */
     gap: 0 !important;
   }
