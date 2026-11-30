@@ -176,6 +176,14 @@ describe("AT-400 switch and stop (ER-1)", () => {
     f.reports.apply(dsn, true);
     expect(f.calls.init).toHaveLength(2);
   });
+  it("on, off, on adds one set of listeners each time and none stay while off", () => {
+    const f = fake();
+    f.reports.apply(dsn, true); expect(f.count()).toBe(2);
+    f.reports.apply(dsn, false); expect(f.count()).toBe(0);
+    f.reports.apply(dsn, true); expect(f.count()).toBe(2);
+    f.reports.apply("", true); expect(f.count()).toBe(0);
+    expect(f.calls.init).toHaveLength(2); expect(f.calls.close).toBe(2);
+  });
   it("a changed address restarts against the new one", () => {
     const f = fake(); f.reports.apply(dsn, true); f.reports.apply("https://k@h.io/7", true);
     expect(f.calls.close).toBe(1); expect(f.calls.init.map((o) => o.dsn)).toEqual([dsn, "https://k@h.io/7"]);
