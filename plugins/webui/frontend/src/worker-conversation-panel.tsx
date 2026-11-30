@@ -22,6 +22,8 @@ export function conversationStatus(member: Member, offline: boolean): string {
 
 interface ScrollAnchor {id?: string; group: boolean; top: number; offset: number; bottom: boolean; pressed?: HTMLElement}
 type PanelProps = {member: Member; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void; initialTab?: "conversation" | "commands"};
+/** WV-L1: the floating jump button is opaque in both themes (the outline look's dark fill is 30% see-through); `--surface-raised` is `--popover`. */
+export const jumpButtonClass = "worker-conversation-jump bg-popover dark:bg-popover dark:hover:bg-accent";
 export function WorkerConversationPanel({member, controller, returnTo, onClose, initialTab="conversation"}: PanelProps) {
   const workers=useWorkers(controller);
   const [tabs] = useState(() => [
@@ -176,7 +178,7 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
           })}</ol>
         </li>)}</ol>
       </div>
-      {(view.jumped || newActivity) && <Button className="worker-conversation-jump" variant="outline" onClick={() => {
+      {(view.jumped || newActivity) && <Button className={jumpButtonClass} variant="outline" onClick={() => {
         if (view.jumped) {void store.latest();}
         else if (scroller.current) {scroller.current.scrollTop = scroller.current.scrollHeight; following.current = true; store.setAtBottom(true); setNewActivity(false);}
       }}>{view.jumped ? "Jump to latest" : "New activity"}</Button>}

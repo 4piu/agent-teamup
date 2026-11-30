@@ -237,3 +237,12 @@ it("CP-9 to CP-11 header owns tabs, rounds own their times and status has a deco
  await render(<WorkerConversationPanel member={{...member,worker:{...member.worker!,state:'stopped'}}} controller={controller} returnTo={{current:null}} onClose={()=>{}}/>);
  expect(panel.querySelector('.worker-conversation-status-dot')?.getAttribute('data-state')).toBe('warning');
 });
+
+it("WV-L1 the floating jump button keeps an opaque fill in both themes, at rest and on hover",async()=>{
+ const {Button}=await import("./ui");const {jumpButtonClass}=await import("./worker-conversation-panel");
+ const host=document.createElement("div");document.body.append(host);const root=createRoot(host);
+ await act(async()=>root.render(<Button variant="outline" className={jumpButtonClass}>Jump to latest</Button>));
+ const tokens=host.querySelector("button")!.className.split(/\s+/);root.unmount();host.remove();
+ expect(tokens).toEqual(expect.arrayContaining(["bg-popover","dark:bg-popover","dark:hover:bg-accent"]));
+ for(const see of ["bg-background","dark:bg-input/30","dark:hover:bg-input/50"])expect(tokens,see).not.toContain(see);
+});
