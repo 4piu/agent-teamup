@@ -21,7 +21,7 @@ export function nextUnreadChannel(order: string[], unread: Record<string, number
  */
 export function overlayOpen(root: ParentNode = document): boolean {
   if (root.querySelector(openModalSelector)) return true;
-  return [...root.querySelectorAll<HTMLElement>("[role='menu']")].some(element => !element.closest?.("[hidden]") && (element.checkVisibility?.() ?? true));
+  return [...root.querySelectorAll<HTMLElement>("[role='menu']")].some(element => element.hasAttribute("data-open") && !element.closest?.("[hidden]") && (element.checkVisibility?.() ?? true));
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;

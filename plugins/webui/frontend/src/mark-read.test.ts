@@ -26,9 +26,9 @@ describe("READSCROLL R-10 the confirmation text", () => {
 });
 
 describe("READSCROLL R-12 an open overlay", () => {
-  const root = (menus: Array<boolean | undefined>, dialog = false) => ({
+  const root = (menus: Array<boolean | undefined>, dialog = false, closing = false) => ({
     querySelector: (selector: string) => selector === openModalSelector && dialog ? {} : null,
-    querySelectorAll: () => menus.map(visible => ({closest: () => null, checkVisibility: visible === undefined ? undefined : () => visible}))
+    querySelectorAll: () => menus.map(visible => ({hasAttribute: (name: string) => name === "data-open" ? !closing : false, closest: () => null, checkVisibility: visible === undefined ? undefined : () => visible}))
   }) as unknown as ParentNode;
   it("ignores menus that stay mounted while closed", () => {
     expect(overlayOpen(root([false, false]))).toBe(false);
@@ -39,8 +39,12 @@ describe("READSCROLL R-12 an open overlay", () => {
     expect(overlayOpen(root([undefined]))).toBe(true);
     expect(overlayOpen(root([], true))).toBe(true);
   });
+  it("a menu that starts to close no longer counts, though it stays visible", () => {
+    expect(overlayOpen(root([true], false, true))).toBe(false);
+    expect(overlayOpen(root([true]))).toBe(true);
+  });
   it("ignores a menu under a hidden positioner even where CSS shows it", () => {
-    const hidden = {querySelector: () => null, querySelectorAll: () => [{closest: () => ({}), checkVisibility: () => true}]} as unknown as ParentNode;
+    const hidden = {querySelector: () => null, querySelectorAll: () => [{hasAttribute: () => true, closest: () => ({}), checkVisibility: () => true}]} as unknown as ParentNode;
     expect(overlayOpen(hidden)).toBe(false);
   });
 });
