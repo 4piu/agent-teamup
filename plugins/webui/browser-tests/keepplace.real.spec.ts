@@ -6,8 +6,8 @@ import type {Page,Locator} from '@playwright/test';
 
 async function fallback(control:Locator){return control.evaluateHandle(element=>{
  const visible=(node:HTMLElement)=>node.tabIndex>=0&&!node.matches(':disabled,[aria-disabled="true"]')&&!node.closest('[inert]')&&!!node.getClientRects().length&&getComputedStyle(node).visibility!=='hidden';
- let region:HTMLElement|null=element.parentElement;
- for(;region;region=region.parentElement){const style=getComputedStyle(region);if(region.matches('dialog[open],[role="dialog"],[aria-modal="true"]')||/(auto|scroll)/.test(style.overflowY+' '+style.overflowX)||region.matches('main'))break;}
+ // P-9 (Alice, 2026-11-30): a sideways layout scroller is not a focus region.
+ const region=element.closest<HTMLElement>('dialog[open],[role="dialog"],[aria-modal="true"],[data-focus-region]')??element.ownerDocument.querySelector<HTMLElement>("main");
  if(!region)throw new Error('focused control has no contract region');
  const controls=[...region.querySelectorAll<HTMLElement>('button,input,select,textarea,a[href],[tabindex]')].filter(visible);const index=controls.indexOf(element as HTMLElement);
  return {region,expected:controls.slice(index+1).find(node=>!element.contains(node))??controls.slice(0,index).reverse().find(node=>!element.contains(node))??region};
