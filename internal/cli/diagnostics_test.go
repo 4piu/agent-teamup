@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	teamupantigravity "github.com/4piu/agent-teamup/internal/connectors/antigravity"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
@@ -26,6 +27,8 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	}
 	configRoot := filepath.Join(t.TempDir(), "config")
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	configPath := filepath.Join(initialized.Root, ".teamup", "config", "settings.json")
 	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -60,6 +63,14 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := opencodebootstrap.ApplyBootstrap(root, opencodePlan); err != nil {
+		t.Fatal(err)
+	}
+
+	antigravityPlan, err := teamupantigravity.PlanInstall(root, home, "/opt/teamup/bin/teamup", "prj_00000000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teamupantigravity.ApplySetup(antigravityPlan); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,9 +110,10 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		!report.Project.Detected || report.Project.ProjectID != initialized.Binding.ProjectID {
 		t.Fatalf("report header = %#v", report)
 	}
-	if len(report.Connectors) != 4 || report.Connectors[0].AdapterID != claude.AdapterID ||
-		report.Connectors[1].AdapterID != codex.AdapterID || report.Connectors[2].AdapterID != copilot.AdapterID ||
-		report.Connectors[3].AdapterID != teamupopencode.AdapterID {
+	if len(report.Connectors) != 5 || report.Connectors[0].AdapterID != teamupantigravity.ByocAdapterID ||
+		report.Connectors[1].AdapterID != claude.AdapterID ||
+		report.Connectors[2].AdapterID != codex.AdapterID || report.Connectors[3].AdapterID != copilot.AdapterID ||
+		report.Connectors[4].AdapterID != teamupopencode.AdapterID {
 		t.Fatalf("connector order = %#v", report.Connectors)
 	}
 	for _, connector := range report.Connectors {
@@ -125,6 +137,13 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		}
 		if connector.AdapterID == teamupopencode.AdapterID {
 			expectedRoutes, expectedStatus = 0, "own-session landing verified (P4d-own); managed route staged to P6-3"
+		}
+		if connector.AdapterID == teamupantigravity.ByocAdapterID {
+			expectedRoutes, expectedStatus = 2, "probe verified (AT-345)"
+			if connector.PermissionRule == nil || !connector.PermissionRule.Present ||
+				connector.PermissionRule.File != teamupantigravity.UserSettingsPath(home) {
+				t.Fatalf("Antigravity permission rule = %#v", connector.PermissionRule)
+			}
 		}
 		if connector.InstallState != "installed" ||
 			connector.EvidenceStatus != expectedStatus || len(connector.NativeRoutes) != expectedRoutes {
@@ -152,6 +171,11 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		"GitHub Copilot CLI 1.0.86 on linux/amd64", "Native route: copilot/enqueue —",
 		"teamup.opencode/1: install installed",
 		"OpenCode 2.0.22 on linux/amd64", "persistent root-session project plugin",
+		"teamup.antigravity/1: install installed",
+		"Antigravity 1.5.19 on linux/amd64",
+		"Native route: tmux — A Teamup hook saw the batch header in the prompt Antigravity started.",
+		"Native route: hooks — A Teamup hook saw Antigravity run the injected mail.",
+		"  Permission rule: mcp(teamup/*) in " + teamupantigravity.UserSettingsPath(home),
 	} {
 		if !strings.Contains(human, expected) {
 			t.Fatalf("human output missing %q: %q", expected, human)
@@ -184,7 +208,7 @@ func TestDiagnosticsOutsideProjectIsRedactedAndCreatesNothing(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Outcome != "failed" || report.Project.Detected || len(report.Connectors) != 4 {
+	if report.Outcome != "failed" || report.Project.Detected || len(report.Connectors) != 5 {
 		t.Fatalf("outside-project report = %#v", report)
 	}
 	for _, connector := range report.Connectors {
@@ -281,4 +305,48 @@ func snapshotTrees(t *testing.T, roots ...string) map[string]treeEntry {
 		}
 	}
 	return result
+}
+
+func TestDiagnosticsAntigravityStatesAndRuleLine(t *testing.T) {
+	root := t.TempDir()
+	initialized, err := project.Init(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Chdir(root)
+	ruleLine := func() (string, string) {
+		_, human, _ := invoke(t, []string{"diagnostics"}, nil)
+		for _, line := range strings.Split(human, "\n") {
+			if strings.Contains(line, "Permission rule:") {
+				return line, human
+			}
+		}
+		t.Fatalf("no rule line: %q", human)
+		return "", ""
+	}
+	line, human := ruleLine()
+	if line != "  Permission rule: missing from "+teamupantigravity.UserSettingsPath(home) || !strings.Contains(human, "teamup.antigravity/1: install not_installed") {
+		t.Fatalf("not installed: %q", human)
+	}
+	plan, err := teamupantigravity.PlanInstall(root, home, "teamup", initialized.Binding.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := teamupantigravity.ApplySetup(plan); err != nil {
+		t.Fatal(err)
+	}
+	line, human = ruleLine()
+	if line != "  Permission rule: mcp(teamup/*) in "+teamupantigravity.UserSettingsPath(home) || !strings.Contains(human, "teamup.antigravity/1: install installed") {
+		t.Fatalf("installed: %q", human)
+	}
+	if err := os.WriteFile(teamupantigravity.UserSettingsPath(home), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	line, human = ruleLine()
+	if !strings.HasPrefix(line, "  Permission rule: missing from ") || !strings.Contains(human, "teamup.antigravity/1: install invalid") {
+		t.Fatalf("rule removed: %q", human)
+	}
 }

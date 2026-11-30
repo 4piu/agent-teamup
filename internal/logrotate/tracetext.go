@@ -7,7 +7,7 @@ const TraceUnrecorded = "reason not recorded"
 // when a landing ends, each as "<App><sentence>". Anything else came from an
 // app or a peer and may hold message or prompt text, names, tokens or paths.
 var (
-	traceApps      = []string{"Claude Code", "Codex", "Copilot", "OpenCode"}
+	traceApps      = []string{"Claude Code", "Codex", "Copilot", "OpenCode", "Antigravity"}
 	traceSentences = []string{
 		" stopped before taking the message.",
 		" restarted before taking the message.",

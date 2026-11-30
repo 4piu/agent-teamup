@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/configprovider"
+	teamupantigravity "github.com/4piu/agent-teamup/internal/connectors/antigravity"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
@@ -48,6 +50,14 @@ type diagnosticsConnector struct {
 	EvidenceDate     string             `json:"evidence_date"`
 	InstallState     string             `json:"install_state"`
 	NativeRoutes     []diagnosticsRoute `json:"native_routes"`
+	// PermissionRule is the Antigravity user setting that lets Teamup's tools
+	// run without a prompt (spec AB-20); other connectors have none.
+	PermissionRule *diagnosticsRule `json:"permission_rule,omitempty"`
+}
+
+type diagnosticsRule struct {
+	File    string `json:"file"`
+	Present bool   `json:"present"`
 }
 
 type diagnosticsRoute struct {
@@ -83,6 +93,7 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 			codexDiagnostics(codex.Evidence()),
 			copilotDiagnostics(copilot.Evidence()),
 			opencodeDiagnostics(teamupopencode.Evidence()),
+			antigravityDiagnostics(teamupantigravity.Evidence()),
 		},
 	}
 	sort.Slice(report.Connectors, func(left, right int) bool {
@@ -112,6 +123,14 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 			connector.InstallState = string(copilot.InspectBootstrap(selected.Root))
 		case teamupopencode.AdapterID:
 			connector.InstallState = string(opencodebootstrap.InspectBootstrap(selected.Root))
+		case teamupantigravity.ByocAdapterID:
+			if home, err := os.UserHomeDir(); err == nil {
+				inspection := teamupantigravity.InspectSetup(selected.Root, home)
+				connector.InstallState = string(inspection.State)
+				connector.PermissionRule = &diagnosticsRule{File: inspection.RuleFile, Present: inspection.RulePresent}
+			} else {
+				connector.InstallState = string(teamupantigravity.InstallInvalid)
+			}
 		}
 	}
 	report.Outcome = "succeeded"
@@ -149,6 +168,16 @@ func copilotDiagnostics(profile copilot.ProfileEvidence) diagnosticsConnector {
 }
 
 func opencodeDiagnostics(profile teamupopencode.ProfileEvidence) diagnosticsConnector {
+	routes := make([]diagnosticsRoute, len(profile.NativeRoutes))
+	for index, route := range profile.NativeRoutes {
+		routes[index] = diagnosticsRoute(route)
+	}
+	return newDiagnosticsConnector(profile.AdapterID, profile.AdapterVersion, profile.SubjectNamespace,
+		profile.Harness, profile.HarnessVersion, profile.Platform, profile.Surface,
+		profile.EvidenceStatus, profile.EvidenceDate, routes)
+}
+
+func antigravityDiagnostics(profile teamupantigravity.ProfileEvidence) diagnosticsConnector {
 	routes := make([]diagnosticsRoute, len(profile.NativeRoutes))
 	for index, route := range profile.NativeRoutes {
 		routes[index] = diagnosticsRoute(route)
@@ -207,6 +236,13 @@ func writeDiagnostics(output io.Writer, report diagnosticsReport, jsonOutput boo
 				connector.EvidenceDate, connector.Surface)
 			for _, route := range connector.NativeRoutes {
 				_, _ = fmt.Fprintf(&text, "  Native route: %s — %s\n", route.Route, route.SuccessBoundary)
+			}
+			if connector.PermissionRule != nil {
+				if connector.PermissionRule.Present {
+					_, _ = fmt.Fprintf(&text, "  Permission rule: %s in %s\n", teamupantigravity.PermissionRule, connector.PermissionRule.File)
+				} else {
+					_, _ = fmt.Fprintf(&text, "  Permission rule: missing from %s\n", connector.PermissionRule.File)
+				}
 			}
 		}
 		data = []byte(text.String())

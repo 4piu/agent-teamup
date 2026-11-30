@@ -261,6 +261,7 @@ Harnesses:
   codex     Codex root-thread integration
   copilot   GitHub Copilot CLI foreground-session integration
   opencode  OpenCode root-session integration
+  antigravity  Antigravity CLI conversation integration
 
 Run 'teamup help connector <harness>' for behavior and support boundaries.
 `, true
@@ -270,10 +271,11 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 	}
 	name := args[0]
 	description := map[string]string{
-		"claude":   "Installs Claude's project MCP entry and identity-check hooks.",
-		"codex":    "Installs Codex project MCP and SessionStart-hook configuration for stable root-thread attachment.",
-		"copilot":  "Installs the Teamup project extension for GitHub Copilot CLI foreground sessions.",
-		"opencode": "Installs OpenCode's dependency-free project plugin for persistent root-session attachment.",
+		"claude":      "Installs Claude's project MCP entry and identity-check hooks.",
+		"codex":       "Installs Codex project MCP and SessionStart-hook configuration for stable root-thread attachment.",
+		"copilot":     "Installs the Teamup project extension for GitHub Copilot CLI foreground sessions.",
+		"opencode":    "Installs OpenCode's dependency-free project plugin for persistent root-session attachment.",
+		"antigravity": "Installs Antigravity's project MCP entry and hooks, and the user's permission rule for Teamup's tools.",
 	}[name]
 	if description == "" {
 		return "", false

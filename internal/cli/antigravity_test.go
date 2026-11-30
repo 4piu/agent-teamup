@@ -31,11 +31,33 @@ func TestManagedAntigravityRequiresCompleteLaunchEnvironment(t *testing.T) {
 }
 
 func TestAntigravityOtherArgumentsGiveTheUsageText(t *testing.T) {
-	for _, args := range [][]string{nil, {"install"}, {"uninstall", "--dry-run"}, {"mcp"}, {"mcp", "--managed", "x"}, {"bridge"}} {
+	for _, args := range [][]string{nil, {"mcp", "--managed", "x"}, {"mcp", "x"}, {"hook", "x"}, {"bridge"}} {
 		var out, errs bytes.Buffer
 		code := runAntigravityConnector(args, "", strings.NewReader(""), &out, &errs)
 		if code != ExitUsage || out.Len() != 0 || !strings.Contains(errs.String(), "usage: teamup connector claude|codex|copilot|opencode|antigravity ...") {
 			t.Fatalf("%v: code=%d out=%q err=%q", args, code, out.String(), errs.String())
+		}
+	}
+}
+
+func TestAntigravitySetupArgumentsGiveTheirUsageText(t *testing.T) {
+	for _, args := range [][]string{{"install", "x"}, {"uninstall", "--dry-run", "x"}, {"install", "--force"}} {
+		var out, errs bytes.Buffer
+		code := runAntigravityConnector(args, "", strings.NewReader(""), &out, &errs)
+		want := "usage: teamup connector antigravity " + args[0] + " [--dry-run]"
+		if code != ExitUsage || out.Len() != 0 || !strings.Contains(errs.String(), want) {
+			t.Fatalf("%v: code=%d out=%q err=%q", args, code, out.String(), errs.String())
+		}
+	}
+}
+
+// AB-5: the hook command prints {} and exits 0 whatever it is given.
+func TestAntigravityHookAlwaysPrintsAnEmptyAnswerAndExitsZero(t *testing.T) {
+	for _, input := range []string{"", "garbage", `{"hookEventName":"Stop","conversationId":"aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa","cwd":"/nowhere/at/all"}`} {
+		var out, errs bytes.Buffer
+		code := runAntigravityConnector([]string{"hook"}, "", strings.NewReader(input), &out, &errs)
+		if code != ExitOK || strings.TrimSpace(out.String()) != "{}" || errs.Len() != 0 {
+			t.Fatalf("%q: code=%d out=%q err=%q", input, code, out.String(), errs.String())
 		}
 	}
 }

@@ -315,8 +315,35 @@ func runCopilotConnector(args []string, projectRoot string, stdin io.Reader, std
 	return connectorHarnessUsage(stderr, "copilot")
 }
 
-// runAntigravityConnector serves only the managed route (host.md §29, AG-3).
+// runAntigravityConnector serves the managed route (host.md §29, AG-3) and the
+// person-run one (spec AT-348): install|uninstall, mcp and hook.
 func runAntigravityConnector(args []string, projectRoot string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) >= 1 && (args[0] == "install" || args[0] == "uninstall") {
+		dryRun := len(args) == 2 && args[1] == "--dry-run"
+		if len(args) > 2 || len(args) == 2 && !dryRun {
+			return usageError(stderr, "usage: teamup connector antigravity %s [--dry-run]", args[0])
+		}
+		return runAntigravitySetup(args[0] == "install", dryRun, stdout, stderr)
+	}
+	if len(args) == 1 && args[0] == "mcp" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := teamupantigravity.RunBYOCMCP(ctx, stdin, stdout); err != nil && !errors.Is(err, context.Canceled) {
+			return commandError(stderr, "run Antigravity connector", err)
+		}
+		return ExitOK
+	}
+	if len(args) == 1 && args[0] == "hook" {
+		// A hook never fails the app: it prints one answer and exits 0.
+		teamupantigravity.RunHook(stdin, stdout, teamupantigravity.DefaultHookDeps(func(cwd string) (string, error) {
+			selected, err := project.Discover(context.Background(), cwd)
+			if err != nil {
+				return "", err
+			}
+			return selected.Binding.ProjectID, nil
+		}))
+		return ExitOK
+	}
 	if len(args) != 2 || args[0] != "mcp" || args[1] != "--managed" {
 		return connectorUsage(stderr)
 	}
@@ -328,6 +355,65 @@ func runAntigravityConnector(args []string, projectRoot string, stdin io.Reader,
 	defer stop()
 	if err := teamupantigravity.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot); err != nil && !errors.Is(err, context.Canceled) {
 		return commandError(stderr, "run managed Antigravity connector", err)
+	}
+	return ExitOK
+}
+
+// runAntigravitySetup writes or removes the project's Antigravity entries and
+// the user's permission rule (cli.md §8, install.md §9).
+func runAntigravitySetup(install, dryRun bool, stdout, stderr io.Writer) int {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return commandError(stderr, "resolve current directory", err)
+	}
+	selected, err := project.Discover(context.Background(), cwd)
+	if err != nil {
+		return commandError(stderr, "discover project", err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return commandError(stderr, "resolve home directory", err)
+	}
+	var plan teamupantigravity.SetupPlan
+	if install {
+		var executable string
+		executable, err = connectorManagerExecutable(selected.Root)
+		if err != nil {
+			return commandError(stderr, "resolve Teamup manager executable", err)
+		}
+		plan, err = teamupantigravity.PlanInstall(selected.Root, home, executable, selected.Binding.ProjectID)
+	} else {
+		plan, err = teamupantigravity.PlanUninstall(selected.Root, home)
+	}
+	verb, past := "install", "installed"
+	if !install {
+		verb, past = "uninstall", "uninstalled"
+	}
+	if err != nil {
+		return commandError(stderr, "prepare Antigravity connector", err)
+	}
+	changedFiles := 0
+	for _, change := range plan.Changes {
+		changed := !bytes.Equal(change.Before, change.After) || change.Delete
+		if changed {
+			changedFiles++
+		}
+		_, _ = fmt.Fprintf(stdout, "%s: %s\n", map[bool]string{true: "change", false: "unchanged"}[changed], change.Path)
+	}
+	for _, note := range plan.Notes {
+		_, _ = fmt.Fprintln(stdout, note)
+	}
+	if dryRun {
+		_, _ = fmt.Fprintln(stdout, "Dry run only; no files were changed.")
+		return ExitOK
+	}
+	if err := teamupantigravity.ApplySetup(plan); err != nil {
+		return commandError(stderr, verb+" Antigravity project integration", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "Antigravity connector %s for project %s (%d project file changes).\n", past, selected.Binding.ProjectID, changedFiles)
+	if install {
+		_, _ = fmt.Fprintln(stdout, "Antigravity loads Teamup's server and hooks from this project's .agents folder; restart any Antigravity session already running here.")
+		_, _ = fmt.Fprintln(stdout, "At its next start here Antigravity asks \"Do you trust the contents of this project?\"; choose \"Yes, I trust this folder\", or Teamup's server and hooks don't load.")
 	}
 	return ExitOK
 }
