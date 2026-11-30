@@ -7,6 +7,23 @@ import type {SdkOptions, SdkPort} from "./error-reports";
 export const release = `teamup-webui@${pkg.version}`;
 const decoder = new TextDecoder();
 
+let frames: PerformanceObserver | undefined;
+/**
+ * ER-2.3: a long animation frame over 50 ms is its own short trace, so it is sent without a page load or navigation to hang it on. The SDK's own
+ * long-frame spans only attach to such a trace, and this page starts none (ER-4).
+ */
+function watchLongFrames() {
+  if (!PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame")) return;
+  frames = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) {
+      if (entry.duration <= 50) continue;
+      const start = (performance.timeOrigin + entry.startTime) / 1000;
+      Sentry.startInactiveSpan({name: "long frame", op: "ui.long-animation-frame", startTime: start, forceTransaction: true}).end(start + entry.duration / 1000);
+    }
+  });
+  frames.observe({type: "long-animation-frame", buffered: false});
+}
+
 export const sentryPort: SdkPort = {
   init(options: SdkOptions) {
     Sentry.init({
@@ -31,7 +48,8 @@ export const sentryPort: SdkPort = {
         return {statusCode: await options.post(body).catch(() => 0)};
       })
     });
+    watchLongFrames();
   },
   capture(error) { Sentry.captureException(error); },
-  async close() { await Sentry.close(0); }
+  async close() { frames?.disconnect(); frames = undefined; await Sentry.close(0); }
 };

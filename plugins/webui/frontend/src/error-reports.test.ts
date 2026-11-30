@@ -45,6 +45,8 @@ describe("AT-400 allow-list (ER-3): fields in, fields out", () => {
     expect(value.type).toBe("TypeError");
     expect(value.value.length).toBeLessThanOrEqual(200);
     expect(value.stacktrace.frames).toEqual([{filename: "app.js", function: "f", lineno: 3, colno: 4}]);
+    const anonymous = redactEvent({exception: {values: [{type: "E", value: "v", stacktrace: {frames: [{filename: "<anonymous>", function: "g"}]}}]}}, page)!;
+    expect(JSON.stringify(anonymous)).not.toContain("anonymous");
   });
   it("carries no canary, id, url or address anywhere", () => {
     const text = JSON.stringify(out);
@@ -63,22 +65,41 @@ describe("AT-400 slow interactions (ER-2.3)", () => {
     ["ui.interaction.drag", "div.panel-resizer", "drag divider"],
     ["ui.interaction.scroll", "div.message-scroller", "scroll conversation"]
   ])("%s on %s is named %s", (op, target, name) => { expect(interactionName(op, target)).toBe(name); });
-  const span = (op: string, ms: number) => ({span_id: "s", trace_id: "t", op, description: `Secret ${canary}`, start_timestamp: 10, timestamp: 10 + ms / 1000, data: {"sentry.exclusive_time": ms, "url": "https://room/x", "user": canary}});
+  const attr = (value: unknown, type = "string") => ({value, type});
+  const span = (op: string, ms: number, target = "body > textarea.composer-text") => ({name: `Secret ${canary}`, span_id: "s", trace_id: "t", start_timestamp: 10, end_timestamp: 10 + ms / 1000, is_segment: true, status: "ok",
+    attributes: {"sentry.op": attr(op), "sentry.exclusive_time": attr(ms, "integer"), "browser.web_vital.inp.value": attr(ms, "integer"), "browser.web_vital.inp.target": attr(target), "sentry.segment.name": attr(canary), "url.full": attr("https://room/x"), "user.id": attr(canary)}});
   it("keeps INP spans and only long frames over 50 ms, with nothing else", () => {
-    const kept = redactSpan(span("ui.interaction.click", 300), page)!;
-    expect(kept.description).toBe("click");
-    expect(kept.data).toEqual({"sentry.exclusive_time": 300});
+    const kept = redactSpan(span("ui.interaction.keydown", 300), page)!;
+    expect(kept.name).toBe("keydown in message box");
+    expect(Object.keys(kept.attributes as object).sort()).toEqual(["browser.name", "browser.version", "browser.web_vital.inp.value", "os.name", "os.version", "sentry.environment", "sentry.exclusive_time", "sentry.op", "sentry.release", "theme", "viewport"]);
     expect(JSON.stringify(kept)).not.toContain(canary);
+    expect(JSON.stringify(kept)).not.toContain("room/");
     expect(redactSpan(span("ui.long-animation-frame", 40), page)).toBeNull();
     expect(redactSpan(span("ui.long-animation-frame", 300), page)).not.toBeNull();
     expect(redactSpan(span("http.client", 900), page)).toBeNull();
   });
+  it("sends a span item rebuilt, with the server told not to infer an address", () => {
+    const body = [JSON.stringify({sent_at: "now", dsn, trace: {public_key: "k"}}), JSON.stringify({type: "span", item_count: 2, content_type: "application/vnd.sentry.items.span.v2+json"}),
+      JSON.stringify({version: 2, ingest_settings: {infer_ip: "auto"}, items: [span("ui.long-animation-frame", 300), span("resource.fetch", 900)]})].join("\n") + "\n";
+    const out = redactEnvelope(body, page)!.split("\n");
+    expect(JSON.parse(out[1])).toEqual({type: "span", item_count: 1, content_type: "application/vnd.sentry.items.span.v2+json"});
+    const payload = JSON.parse(out[2]);
+    expect(payload.ingest_settings).toEqual({infer_ip: "never", infer_user_agent: "never"});
+    expect(payload.items).toHaveLength(1);
+    expect(out.join("")).not.toContain(canary);
+  });
+  it("keeps a long-frame trace under the name long frame", () => {
+    const kept = redactTransaction({type: "transaction", transaction: "long frame", start_timestamp: 5, timestamp: 5.3, contexts: {trace: {op: "ui.long-animation-frame", trace_id: "t", span_id: "p"}}, spans: []}, page)!;
+    expect(kept.transaction).toBe("long frame");
+    expect([kept.start_timestamp, kept.timestamp]).toEqual([5, 5.3]);
+  });
   it("rebuilds a transaction from its slow spans and drops page loads", () => {
-    const transaction = {type: "transaction", transaction: "/", contexts: {trace: {op: "pageload", trace_id: "t", span_id: "p"}}, request: {url: "x"}, spans: [span("resource.script", 90), span("ui.long-animation-frame", 300)]};
+    const v1 = (op: string, ms: number) => ({span_id: "s", trace_id: "t", op, description: canary, start_timestamp: 10, timestamp: 10 + ms / 1000, data: {url: "x"}});
+    const transaction = {type: "transaction", transaction: "/", contexts: {trace: {op: "pageload", trace_id: "t", span_id: "p"}}, request: {url: "x"}, spans: [v1("resource.script", 90), v1("ui.long-animation-frame", 300)]};
     const kept = redactTransaction(transaction, page)!;
     expect((kept.spans as unknown[]).length).toBe(1);
     expect(JSON.stringify(kept)).not.toContain("request");
-    expect(redactTransaction({type: "transaction", transaction: "/", contexts: {trace: {op: "pageload"}}, spans: [span("resource.script", 90)]}, page)).toBeNull();
+    expect(redactTransaction({type: "transaction", transaction: "/", contexts: {trace: {op: "pageload"}}, spans: [v1("resource.script", 90)]}, page)).toBeNull();
   });
 });
 

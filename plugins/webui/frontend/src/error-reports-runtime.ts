@@ -16,7 +16,7 @@ export function setErrorReportSender(session: BrowserSession, base: string): voi
   sender = async (body) => {
     try {
       await session.wait();
-      const response = await fetch(browserURL("error-reports", base), {method: "POST", credentials: "same-origin", body,
+      const response = await fetch(browserURL("error-reports", base), {method: "POST", credentials: "same-origin", keepalive: body.length < 60_000, body,
         headers: {"Content-Type": "text/plain;charset=UTF-8", "X-Teamup-CSRF": session.csrfToken}});
       return response.status;
     } catch { return 0; }

@@ -20,7 +20,7 @@ export function configNumber(draft: NumberDraft, never: boolean, neverValue: num
 }
 export function formatSettingValue(value: unknown, unit: ConfigUnit, neverValue: number | null = null): string {
   if (neverValue !== null && value === neverValue) return "Never";
-  if (typeof value !== "number") return value === null ? "none" : String(value);
+  if (typeof value !== "number") return value === null || value === "" ? "none" : String(value);
   const draft = openingNumber(value,unit), choice = unitChoices(unit).find(choice=>choice.factor === draft.factor);
   if (choice) {
     const label = Number(draft.number) === 1 && (unit === "duration_ms" || choice.label === "bytes") ? choice.label.slice(0,-1) : choice.label;

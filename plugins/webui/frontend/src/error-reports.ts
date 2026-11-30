@@ -16,7 +16,10 @@ export function cutValue(value: string): string {
 }
 
 /** The last part of a script's path: a stack frame names its file, never a directory or a query. */
-const scriptName = (filename: unknown): string | undefined => typeof filename === "string" ? filename.split(/[?#]/)[0].split("/").pop() || undefined : undefined;
+const scriptName = (filename: unknown): string | undefined => {
+  const name = typeof filename === "string" ? filename.split(/[?#]/)[0].split("/").pop() : undefined;
+  return name && /^[\w.-]+\.m?js$/.test(name) ? name : undefined;
+};
 
 export interface PageFacts {
   release: string;
@@ -65,6 +68,7 @@ export function redactEvent(event: Record<string, unknown>, page: PageFacts): Re
 
 /** ER-2.3: the name of an interaction. The page's own handles name the three it knows; anything else is its event type, never an element's text. */
 export function interactionName(op: unknown, target: unknown): string {
+  if (op === "ui.long-animation-frame") return "long frame";
   const type = typeof op === "string" ? op.replace(/^ui\.interaction\./, "").replace(/^ui\./, "") || "interaction" : "interaction";
   const where = typeof target === "string" ? target : "";
   if (/panel-resizer/.test(where)) return "drag divider";
@@ -107,20 +111,35 @@ export function redactTransaction(event: Record<string, unknown>, page: PageFact
   };
 }
 
-const spanData = ["sentry.exclusive_time", "browser.web_vital.inp.value", "sentry.op"];
-/** ER-2.3: one standalone interaction or long-frame span (Sentry sends INP this way), rebuilt from what ER-3 keeps. Anything else is dropped (null). */
+type Attribute = {value: unknown; type: string};
+const spanAttributes = ["sentry.op", "sentry.exclusive_time", "browser.web_vital.inp.value"];
+const attributeOf = (attributes: Record<string, Attribute> | undefined, key: string): unknown => attributes?.[key]?.value;
+
+/**
+ * ER-2.3: one span of a span item (the SDK sends INP and long frames in this form), rebuilt from what ER-3 keeps: its op, name, timing and
+ * the duration attributes, plus the page's facts as attributes. Anything that isn't an interaction or a long frame is dropped (null).
+ */
 export function redactSpan(span: Record<string, unknown>, page: PageFacts): Record<string, unknown> | null {
-  const op = text(span.op);
-  if (!op || !interactionOp.test(op)) return null;
-  if (op.startsWith("ui.long-animation-frame") && duration(span) < slowest) return null;
-  const data = (span.data ?? {}) as Record<string, unknown>;
-  return {
-    ...common({}, page),
-    span_id: text(span.span_id), trace_id: text(span.trace_id), parent_span_id: text(span.parent_span_id), op,
-    description: interactionName(op, text(span.description) ?? text(span.name)),
-    start_timestamp: number(span.start_timestamp), timestamp: number(span.timestamp),
-    data: present(Object.fromEntries(spanData.map((key) => [key, typeof data[key] === "number" || key === "sentry.op" ? data[key] : undefined])))
-  };
+  const attributes = span.attributes as Record<string, Attribute> | undefined;
+  const op = attributeOf(attributes, "sentry.op");
+  if (typeof op !== "string" || !interactionOp.test(op)) return null;
+  const start = number(span.start_timestamp), end = number(span.end_timestamp);
+  if (start === undefined || end === undefined) return null;
+  if (op.startsWith("ui.long-animation-frame") && (end - start) * 1000 < slowest) return null;
+  const kept: Record<string, Attribute> = {};
+  for (const key of spanAttributes) {
+    const value = attributeOf(attributes, key);
+    if (typeof value === "number") kept[key] = {value, type: Number.isInteger(value) ? "integer" : "double"};
+  }
+  const facts: Record<string, string> = {"sentry.op": op, "sentry.release": page.release, "sentry.environment": "owner", "browser.name": page.browser.name, "browser.version": page.browser.version,
+    "os.name": page.os.name, "os.version": page.os.version, viewport: `${page.width}x${page.height}`, theme: page.theme};
+  for (const [key, value] of Object.entries(facts)) kept[key] = {value, type: "string"};
+  const target = attributeOf(attributes, "browser.web_vital.inp.target");
+  return present({
+    name: interactionName(op, typeof target === "string" ? target : text(span.name)),
+    span_id: text(span.span_id), trace_id: text(span.trace_id), parent_span_id: text(span.parent_span_id),
+    start_timestamp: start, end_timestamp: end, is_segment: span.is_segment === true, status: "ok", attributes: kept
+  });
 }
 
 /**
@@ -136,9 +155,16 @@ export function redactEnvelope(body: string, page: PageFacts, limit?: VolumeLimi
     let itemHeader: Record<string, unknown>, payload: Record<string, unknown>;
     try { itemHeader = JSON.parse(lines[at]) as Record<string, unknown>; payload = JSON.parse(lines[at + 1]) as Record<string, unknown>; } catch { continue; }
     const type = text(itemHeader.type);
-    const kept = type === "event" ? redactEvent(payload, page) : type === "transaction" ? redactTransaction(payload, page) : type === "span" ? redactSpan(payload, page) : null;
+    if (type === "span") {
+      const spans = (Array.isArray(payload.items) ? payload.items : []).map((raw) => redactSpan(raw as Record<string, unknown>, page)).filter((span): span is Record<string, unknown> => span !== null)
+        .filter(() => !limit || limit.allowSpans(1));
+      if (spans.length) items.push(JSON.stringify({type, item_count: spans.length, content_type: "application/vnd.sentry.items.span.v2+json"}),
+        JSON.stringify({version: 2, ingest_settings: {infer_ip: "never", infer_user_agent: "never"}, items: spans}));
+      continue;
+    }
+    const kept = type === "event" ? redactEvent(payload, page) : type === "transaction" ? redactTransaction(payload, page) : null;
     if (!kept) continue;
-    if (type !== "event" && limit && !limit.allowSpans(type === "transaction" && Array.isArray(kept.spans) ? kept.spans.length + 1 : 1)) continue;
+    if (type === "transaction" && limit && !limit.allowSpans(Array.isArray(kept.spans) ? kept.spans.length + 1 : 1)) continue;
     items.push(JSON.stringify({type}), JSON.stringify(kept));
   }
   if (items.length === 0) return null;
