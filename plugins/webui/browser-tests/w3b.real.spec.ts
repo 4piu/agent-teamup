@@ -40,9 +40,9 @@ async function exactActions(menu:Locator,expected:string[]) {
  await personRow(page,lastMenuFor).getByRole("button",{name:`Actions for ${lastMenuFor}`,exact:true}).click();await expect(page.getByRole("menu")).toBeVisible();
 }
 async function choose(page:Page,name:string,label:string) {
- if(label.startsWith("Change ")){await cardEdit(page,name,label as "Change model"|"Change auto-compact limit");return page.locator("dialog[open]");}
+ if(label.startsWith("Change ")){await cardEdit(page,name,label as "Change model"|"Change auto-compact limit");return page.locator("dialog[open][data-open]");}
  const menu=await openMenu(page,name);await menu.getByRole("menuitem",{name:label,exact:true}).click();
- return page.locator("dialog[open]");
+ return page.locator("dialog[open][data-open]");
 }
 async function add(page:Page,mode:"create"|"add_existing",template="w3codex") {
  await room.load(page);await page.getByRole("button",{name:"Add agent",exact:true}).click();

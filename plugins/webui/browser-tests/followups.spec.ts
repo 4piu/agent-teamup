@@ -54,8 +54,13 @@ test("own profile edits directly and opening any choice keeps the footer height"
 test("right drawers dismiss outside without clicking the room beneath, and Escape restores their trigger", async ({page}) => {
   await composer(page).fill("Keep this draft");
   for (const kind of ["Settings", "Edit channel"] as const) {
-    const trigger = page.getByRole("button", {name: kind, exact: true});
-    await trigger.click();
+    const phoneSettings = kind === "Settings" && page.viewportSize()!.width <= 640;
+    const trigger = page.getByRole("button", {name: phoneSettings ? "More" : kind, exact: true});
+    const open = async () => {
+      if (phoneSettings) await openRoomSettings(page);
+      else await trigger.click();
+    };
+    await open();
     const drawer = page.locator(".details-panel");
     await expect(drawer).toBeVisible();
     await drawer.getByRole("heading").first().click();
@@ -65,7 +70,7 @@ test("right drawers dismiss outside without clicking the room beneath, and Escap
     await expect(drawer).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await expect(composer(page)).toHaveValue("Keep this draft");
-    await trigger.click(); await page.keyboard.press("Escape");
+    await open(); await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0); await expect(trigger).toBeFocused();
   }
 });

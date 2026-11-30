@@ -18,7 +18,7 @@ export async function messageAction(page: Page, row: Locator, action: MessageAct
   if (await touchDevice(page)) {
     await row.getByRole("button", {name: "Message actions", exact: true}).click();
     // Below 640 px the actions are a bottom sheet, above it a menu; either way the item is named for the action.
-    const item = page.locator('[role="menuitem"], dialog[open] .ui-sheet-action').filter({hasText: new RegExp(`^${action}$`)});
+    const item = page.locator('[role="menu"][data-open] [role="menuitem"], dialog[open][data-open] .ui-sheet-action').filter({hasText: new RegExp(`^${action}$`)});
     await expect(item).toBeVisible();
     await item.click();
     return;
