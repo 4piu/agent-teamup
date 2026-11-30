@@ -38,3 +38,33 @@ it("F-1 touch toggles the pinned gauge after a live update, while outside touch 
     act(() => root.unmount());host.remove();vi.unstubAllGlobals();
   }
 });
+
+it("capitalizes the visible usage window names (UW-6)", async () => {
+  vi.stubGlobal("matchMedia", () => ({matches: false, addEventListener() {}, removeEventListener() {}}));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const entries = [
+    {app: "Antigravity", window: "5-hour (Claude/GPT)"},
+    {app: "Antigravity", window: "weekly (Gemini)"},
+    {app: "Copilot", window: "monthly"},
+    {app: "Copilot", window: "1440-minute"},
+  ];
+  const lines: UsageLine[] = entries.map(({app, window}) => ({
+    app, window, key: `${app}:${window}`, text: `${app} · ${window} 32%`,
+    percent: 32, fresh: true, warn: false, observedAt: "2026-11-30T12:00:00Z",
+    resetsAt: null, noticeTitle: "",
+  }));
+  try {
+    await act(async () => root.render(<UsageMeter lines={lines}/>));
+    await act(async () => host.querySelector("button")!.click());
+    const labels = document.querySelectorAll(".usage-popover .ui-meter-row > span:first-child");
+    expect(Array.from(labels, label => label.textContent)).toEqual([
+      "5-hour (Claude/GPT)", "Weekly (Gemini)", "Monthly", "1440-minute",
+    ]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
