@@ -109,7 +109,14 @@ for (const colorScheme of ["light", "dark"] as const) {
   test(`open profile cards have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});
     await loadDemo(page);
-    await eachCard(page, async () => {
+    await eachCard(page, async (card) => {
+      await expect(card).not.toHaveAttribute("data-starting-style", "");
+      await card.evaluate(async element => {
+        await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+      });
+      await expect.poll(() => card.evaluate(element =>
+        element.getAnimations().filter(animation => animation.pending || animation.playState === "running").length,
+      )).toBe(0);
       const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
       expect(results.violations).toEqual([]);
     });
