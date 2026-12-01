@@ -97,15 +97,29 @@ test("AT409 A-1/A-3 mounts only the view and holds two prepends plus a trimmed a
     element.scrollTop = 48;
     element.dispatchEvent(new Event("scroll"));
   }); await paint(page);
-  const before = await firstVisible(page); await armFirstFrame(page, before.id);
+  let release!: () => void, received!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  const requested = new Promise<void>(done => { received = done; });
+  const olderPage = (url: URL) => url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("at_or_before_sequence");
+  await page.route(olderPage, async route => { received(); await held; await route.continue(); });
   const autoload = page.waitForResponse(response => {
     const url = new URL(response.url());
-    return url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("at_or_before_sequence");
+    return olderPage(url);
   });
-  await scroller(page).hover(); await page.mouse.wheel(0, -120);
-  await autoload;
-  await expectWindowCount(page, 300);
-  await firstAndSettled(page, before);
+  try {
+    await scroller(page).hover(); await page.mouse.wheel(0, -120);
+    await requested;
+    await expect.poll(() => scroller(page).evaluate(element => element.scrollTop)).toBe(0);
+    await paint(page);
+    const before = await firstVisible(page); await armFirstFrame(page, before.id);
+    release();
+    await autoload;
+    await expectWindowCount(page, 300);
+    await firstAndSettled(page, before);
+  } finally {
+    release();
+    await page.unroute(olderPage);
+  }
 
   const geometry = await scroller(page).evaluate(element => {
     const view = element.getBoundingClientRect();
