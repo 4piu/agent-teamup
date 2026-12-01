@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject} from "react";
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import {Icon, IconButton} from "./icons";
 import {useOpenFailure} from "./open-failure";
 import {useBrowserResource} from "./browser-resources";
@@ -108,6 +108,8 @@ export function attachmentFailure(cause: unknown): string {
   return failureText(cause);
 }
 
+const noSubscription = () => () => {};
+
 export function useAttachmentLimits(controller: RoomController, connection: RoomView["connection"]) {
   const [limits, setLimits] = useState<AttachmentLimits>();
   const [error, setError] = useState<string>();
@@ -133,6 +135,16 @@ export function useAttachmentLimits(controller: RoomController, connection: Room
     previousConnection.current = connection;
     if (previous !== undefined && previous !== "connected" && connection === "connected") load();
   }, [controller, connection]);
+  // CO-15 rule 1: a limit saved in Settings (or by another operator) applies at once. The room's `config.changed` makes the page read its configuration again;
+  // that new document is the signal to read the limits again, and the chosen files are checked against the new limits on the next render.
+  const settings = controller.configSettings;
+  const document = useSyncExternalStore(settings?.subscribe ?? noSubscription, () => settings?.current().document, () => undefined);
+  const seen = useRef(document);
+  useEffect(() => {
+    if (seen.current === document) return;
+    seen.current = document;
+    load();
+  }, [document]);
   return {limits, error, loading, retry: load};
 }
 

@@ -122,7 +122,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     expect(host.querySelector<HTMLSelectElement>('.priority-field select')?.value).toBe("low");
     const composer = text.closest("form")!;
     const status = () => [...composer.querySelectorAll('[role="status"]')];
-    const fileNote = status().find(node => node.textContent?.includes("2 attached files weren't kept: one.txt, two.txt. Attach them again."))!;
+    const fileNote = status().find(node => node.textContent?.includes("Attach again: one.txt, two.txt"))!;
     expect(fileNote).toBeDefined();
     expect(fileNote.querySelector("button")?.getAttribute("aria-label")).toBe("Dismiss");
     expect(text.compareDocumentPosition(fileNote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

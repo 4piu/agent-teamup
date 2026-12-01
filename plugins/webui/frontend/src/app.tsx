@@ -998,7 +998,7 @@ export function App({controller, browserAccess}: AppProps) {
           }}
           aria-describedby={composerKeys.hint ? "composer-keys" : undefined} required={files.length === 0} />
         {draft.lostFiles.length > 0 && <Alert tone="info"
-          title={`${draft.lostFiles.length === 1 ? "1 attached file wasn't kept" : `${draft.lostFiles.length} attached files weren't kept`}: ${draft.lostFiles.join(", ")}. Attach them again.`}
+          title={`Attach again: ${draft.lostFiles.join(", ")}`}
           onDismiss={() => editDraft({lostFiles: []})} />}
         {draft.restoredSending && <Alert tone="info"
           title="This draft may already have been sent. Check the conversation before sending."
