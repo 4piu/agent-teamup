@@ -65,7 +65,7 @@ export async function pairIfNeeded(page, context, storageFile, browserName) {
     const out = readFileSync(join(run, "webui.out"), "utf8");
     const code = [...out.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)].at(-1)?.[1];
     await codeBox.fill(code);
-    await page.getByRole("button", {name: "Verify", exact: true}).click();
+    await page.getByRole("button", {name: "Pair browser", exact: true}).click();
     await page.getByRole("textbox", {name: "Browser name", exact: true}).fill(browserName);
     await page.getByRole("button", {name: "Save and continue", exact: true}).click();
     await page.waitForTimeout(3000);

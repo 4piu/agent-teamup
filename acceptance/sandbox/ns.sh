@@ -38,5 +38,5 @@ export HOME=$run/home CODEX_HOME=$run/codex-home XDG_CONFIG_HOME=$run/home/.conf
 cwd=$(pwd)
 # cd inside the sandbox: a working directory inherited from the host isn't reachable through the sandbox's mounts.
 nspid=()
-[[ $(readlink /proc/$pid/ns/pid) != $(readlink /proc/self/ns/pid) ]] && nspid=(--pid)
+[[ "$(readlink "/proc/$pid/ns/pid")" != "$(readlink /proc/self/ns/pid)" ]] && nspid=(--pid)
 exec nsenter --preserve-credentials --user --net --ipc --mount "${nspid[@]}" -t "$pid" -- sh -c 'cd "$1" && shift && exec "$@"' sh "$cwd" "$@"
