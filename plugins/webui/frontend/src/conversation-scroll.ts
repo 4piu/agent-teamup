@@ -226,22 +226,22 @@ export function useConversationScroll(messages: Message[], change: MessageChange
 
   // A resize (window, zoom, phone keyboard, composer growth) keeps a reader at
   // the bottom there, and otherwise keeps the anchored message in place.
-  const observed = useRef<{element: HTMLElement; list?: HTMLOListElement | null; observer: ResizeObserver}>(undefined);
+  const observed = useRef<{element: HTMLElement; list?: HTMLOListElement | null; paging?: Element | null; observer: ResizeObserver}>(undefined);
   useEffect(() => () => { observed.current?.observer.disconnect(); observed.current = undefined; }, []);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     const list = virtualState.current?.list.current;
-    if (observed.current?.element === scroller && observed.current?.list === list) return;
+    const firstChild = scroller?.firstElementChild;
+    const paging = firstChild?.matches(".history-paging") ? firstChild : null;
+    if (observed.current?.element === scroller && observed.current?.list === list && observed.current?.paging === paging) return;
     observed.current?.observer.disconnect();
     observed.current = undefined;
     if (!scroller || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(entries => {
       if (atBottom.current) { scrollToBottom(); return; }
-      const paging = scroller.firstElementChild;
       // At the top, keep the paging controls in view as they resize.
       // A prepend still restores the article in the paging layout effect.
       if (scroller.scrollTop === 0 && previous.current.scrollTop === 0 &&
-          paging?.matches(".history-paging") &&
           entries.some(entry => entry.target === paging)) recordPosition();
       else restoreAnchor();
       previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
@@ -251,7 +251,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     // box is stable. Observe the content box too so a reader at latest stays
     // there when that late layout changes the scroll height.
     for (const child of scroller.children) observer.observe(child);
-    observed.current = {element: scroller, list, observer};
+    observed.current = {element: scroller, list, paging, observer};
   });
 
   const recordPlacement = useCallback(() => {

@@ -56,10 +56,10 @@ afterEach(async () => {
 function setupVirtualHarness({deferScroll = false, showDayHeading = false} = {}) {
   let conversation: ReturnType<typeof useConversationVirtual>;
   let viewport: HTMLElement;
-  function Harness({start, serial = 0, reason = "older", shown = true}: {start: number; shown?: boolean; serial?: number; reason?: "older" | "newer" | "live" | "read-state"}) {
+  function Harness({start, serial = 0, reason = "older", shown = true, pager = true}: {start: number; shown?: boolean; pager?: boolean; serial?: number; reason?: "older" | "newer" | "live" | "read-state"}) {
     const rows = useMemo(() => windowAt(start), [start, serial]);
     const scroller = useRef<HTMLElement | null>(null);
-    conversation = useConversationVirtual(rows, scroller, shown, true);
+    conversation = useConversationVirtual(rows, scroller, shown, pager);
     const {virtualizer, setList, list, offsetForMessage} = conversation;
     const change = useMemo(() => serial ? {reason, serial} : undefined, [reason, serial]);
     const scroll = useConversationScroll(rows, change, shown ? "room" : undefined, "Room", undefined,
@@ -87,7 +87,7 @@ function setupVirtualHarness({deferScroll = false, showDayHeading = false} = {})
         element.scrollTop = (typeof options === "number" ? y : options?.top) ?? 0;
       };
     }}>
-      <div className="history-paging"><button>Load older messages</button></div>
+      {pager && <div className="history-paging"><button>Load older messages</button></div>}
       <ol ref={setList} data-window-count={rows.length}>{virtualizer.getVirtualItems().map(({index, key}) =>
         <li key={key} ref={virtualizer.measureElement} data-index={index} data-message-id={rows[index].id}>
           {showDayHeading && index === 0 && <h3>Day heading</h3>}<article>{key}</article>
@@ -416,4 +416,33 @@ test("the position of an unread message is available before its range mounts", a
   viewport().scrollTop = top;
   expect(row("m120")).toBeNull();
   expect(conversation.isMessageStartVisible(viewport(), "m120")).toBe(true);
+});
+
+test("holds the article when an older pager added by forward paging resizes", async () => {
+  vi.stubGlobal("ResizeObserver", ManualResizeObserver);
+  const {Harness, viewport} = setupVirtualHarness();
+  header = 0;
+  await act(async () => root.render(<Harness start={40} pager={false} />));
+  const scroller = viewport();
+  const list = scroller.querySelector("ol");
+  expect(scroller.querySelector(".history-paging")).toBeNull();
+  header = 48;
+  await act(async () => root.render(<Harness start={70} serial={1} reason="newer" />));
+  expect(scroller.querySelector("ol")).toBe(list);
+  const paging = scroller.querySelector(".history-paging")!;
+  expect(paging).not.toBeNull();
+  await act(async () => {
+    scroller.scrollTop = 900;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  const article = Array.from(scroller.querySelectorAll("article"))
+    .find(node => node.getBoundingClientRect().bottom > 0)!;
+  expect(article).toBeDefined();
+  const before = article.getBoundingClientRect().top;
+  header += 24;
+  await act(async () => {
+    for (const observer of observers) observer.fire([paging]);
+  });
+  expect(article.isConnected).toBe(true);
+  expect(Math.abs(article.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
 });
