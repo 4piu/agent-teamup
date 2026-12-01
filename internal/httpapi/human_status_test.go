@@ -66,18 +66,22 @@ func TestHumanActivityAndAutomaticAway(t *testing.T) {
 		t.Errorf("activity = %d %s", code, body)
 	}
 	otherDevice, _ := bootstrapOperator(t, f.api, true)
-	response := f.api.request(http.MethodPut, "/v1/session/human-status", `{"state":"away","automatic":true,"idle_minutes":10}`, otherDevice, nil)
-	if response.Code != http.StatusConflict {
-		t.Fatalf("automatic away = %d %s", response.Code, response.Body)
-	}
-	assertContractSchema(t, "/paths/~1v1~1session~1human-status/put/responses/409/content/application~1json/schema", response.Body.Bytes())
-	var refusal struct {
-		Error        string `json:"error"`
-		RetryAfterMS int64  `json:"retry_after_ms"`
-	}
-	decodeResponse(t, response, &refusal)
-	if refusal.Error != "active_elsewhere" || refusal.RetryAfterMS <= 0 || refusal.RetryAfterMS > 600000 {
-		t.Fatalf("automatic away refusal = %+v", refusal)
+	for _, value := range []string{"10", "10.0", "1e1"} {
+		t.Run(value, func(t *testing.T) {
+			response := f.api.request(http.MethodPut, "/v1/session/human-status", `{"state":"away","automatic":true,"idle_minutes":`+value+`}`, otherDevice, nil)
+			if response.Code != http.StatusConflict {
+				t.Fatalf("automatic away = %d %s", response.Code, response.Body)
+			}
+			assertContractSchema(t, "/paths/~1v1~1session~1human-status/put/responses/409/content/application~1json/schema", response.Body.Bytes())
+			var refusal struct {
+				Error        string `json:"error"`
+				RetryAfterMS int64  `json:"retry_after_ms"`
+			}
+			decodeResponse(t, response, &refusal)
+			if refusal.Error != "active_elsewhere" || refusal.RetryAfterMS <= 0 || refusal.RetryAfterMS > 600000 {
+				t.Fatalf("automatic away refusal = %+v", refusal)
+			}
+		})
 	}
 }
 
@@ -89,6 +93,7 @@ func TestHumanStatusIdleMinutesFieldRules(t *testing.T) {
 		{`{"state":"away","automatic":false,"idle_minutes":10}`, "idle_minutes is only for an automatic away"},
 		{`{"state":"available","automatic":true,"idle_minutes":10}`, "idle_minutes is only for an automatic away"},
 		{`{"state":"busy","automatic":false,"idle_minutes":null}`, "idle_minutes is only for an automatic away"},
+		{`{"state":"away","automatic":true,"idle_minutes":10.000000000000000001}`, invalidIdleMinutes},
 		{`{"state":"away","automatic":true,"idle_minutes":6}`, invalidIdleMinutes},
 		{`{"state":"away","automatic":true,"idle_minutes":null}`, invalidIdleMinutes},
 		{`{"state":"away","automatic":true,"idle_minutes":"10"}`, invalidIdleMinutes},

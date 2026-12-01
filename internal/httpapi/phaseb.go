@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/settings"
+	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +14,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 const maxPublicEventBytes = 64 << 10
@@ -527,6 +528,21 @@ func (server *Server) postHumanActivity(writer http.ResponseWriter, request *htt
 	writer.WriteHeader(http.StatusNoContent)
 }
 
+// parseIdleMinutes accepts the exact integer values in the status schema,
+// including decimal and exponent spellings. Zero indicates an invalid value.
+func parseIdleMinutes(raw json.RawMessage) int {
+	value, ok := new(big.Rat).SetString(string(raw))
+	if !ok || !value.IsInt() || !value.Num().IsInt64() {
+		return 0
+	}
+	switch minutes := value.Num().Int64(); minutes {
+	case 5, 10, 15, 30, 60:
+		return int(minutes)
+	default:
+		return 0
+	}
+}
+
 // putHumanStatus applies one transition to the attached human's status. The
 // result is the status afterwards, whether the transition applied or, for an
 // automatic one that no longer applies, did nothing.
@@ -546,8 +562,8 @@ func (server *Server) putHumanStatus(writer http.ResponseWriter, request *http.R
 			writeError(writer, invalidRequest(errors.New("idle_minutes is required for an automatic away")))
 			return
 		}
-		err := json.Unmarshal(body.IdleMinutes, &idleMinutes)
-		if err != nil || (idleMinutes != 5 && idleMinutes != 10 && idleMinutes != 15 && idleMinutes != 30 && idleMinutes != 60) {
+		idleMinutes = parseIdleMinutes(body.IdleMinutes)
+		if idleMinutes == 0 {
 			writeError(writer, invalidRequest(errors.New("idle_minutes must be one of 5, 10, 15, 30, or 60")))
 			return
 		}
