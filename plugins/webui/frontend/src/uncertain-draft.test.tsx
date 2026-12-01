@@ -119,6 +119,35 @@ describe("CO-25 uncertain retry draft retention", () => {
     expect(text.value).toBe("");
   });
 
+  it.each([false, true])("replays the dragged height after a view remount only while the draft survives (admitted: %s)", async (admitted) => {
+    let resolveSend!: () => void;
+    const answer = new Promise<void>(resolve => { resolveSend = resolve; });
+    const {text, fill, open} = await mount(answer);
+    await fill("a message");
+    await act(async () => {
+      text.dispatchEvent(new MouseEvent("pointerdown", {button: 0, clientX: 0, clientY: 0}));
+      text.style.height = "160px";
+      window.dispatchEvent(new MouseEvent("pointerup"));
+    });
+    expect(text.style.height).toBe("160px");
+    if (admitted) {
+      await act(async () => text.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
+      expect(JSON.parse(localStorage.getItem(draftKey("channel"))!).sending).toBe(true);
+    }
+    await act(async () => host.querySelector<HTMLButtonElement>(".for-you-nav")!.click());
+    expect(host.querySelector('textarea[aria-label="Message"]')).toBeNull();
+    if (admitted) {
+      await act(async () => resolveSend());
+      expect(localStorage.getItem(draftKey("channel"))).toBeNull();
+    }
+    await open("global");
+    const remounted = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
+    expect(remounted).not.toBe(text);
+    expect(remounted.value).toBe(admitted ? "" : "a message");
+    if (admitted) expect(remounted.style.height).not.toBe("160px");
+    else expect(remounted.style.height).toBe("160px");
+  });
+
   it("restores the warning notices under the text box and dismisses them independently", async () => {
     localStorage.setItem(draftKey("channel"), JSON.stringify({
       v: 1, text: "saved draft", mentions: [], recipients: ["other"],
