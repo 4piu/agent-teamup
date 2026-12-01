@@ -93,6 +93,7 @@ describe("AT-412 channel drafts", () => {
     const sent = first.beginSend("a", fresh);
     second.open("a", fresh);
     second.edit("a", {text: "after", sending: false, restoredSending: false}, fresh);
+    second.flush(); // the person stopped typing in the second tab
     expect(first.get("a")?.text).toBe("before");
     first.finishSend("a", sent, true, fresh);
     expect(JSON.parse(values.get(key("a"))!).text).toBe("after");

@@ -114,12 +114,22 @@ function encodeChannelDraft(draft: ChannelDraft, defaults: ChannelDraft): string
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 type DraftEntry = {draft: ChannelDraft; raw: string | null; refused: boolean};
 
+/**
+ * How long the person must stop changing a draft before it is written (AT-421 rule 4; owner, 2026-12-01). The draft is also
+ * written at once on a channel or view switch, a send, a blur of the message box or the window, a hidden tab and a page leave.
+ */
+export const draftSaveDelayMs = 1000;
+
 /** Each open reads localStorage anew. A matching record retains this tab's File objects and reply undo state. */
 export class ChannelDraftStore {
   private readonly entries = new Map<string, DraftEntry>();
   private readonly listeners = new Set<() => void>();
   private readonly scope: [string, string, "draft", string];
+  private readonly textListeners = new Set<() => void>();
+  /** A channel's unwritten edit: its save timer and the defaults the record is compared against. */
+  private readonly unwritten = new Map<string, {timer: ReturnType<typeof setTimeout>; defaults: ChannelDraft}>();
   private revision = 0;
+  private textRevision = 0;
 
   constructor(entry: ProjectEntry, memberID: string, private readonly storage: () => DraftStorage = () => window.localStorage) {
     this.scope = [entry.projectID, entry.publicPrefix, "draft", memberID];
@@ -129,11 +139,19 @@ export class ChannelDraftStore {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   };
+  /** Everything but the typed text: the page re-renders on this, not on each keystroke (AT-421 rule 1). */
   snapshot = () => this.revision;
+  /** Only the text box reads the text as it changes. */
+  subscribeText = (listener: () => void) => {
+    this.textListeners.add(listener);
+    return () => { this.textListeners.delete(listener); };
+  };
+  textSnapshot = () => this.textRevision;
   get(channel: string): ChannelDraft | undefined { return this.entries.get(channel)?.draft; }
   storageRefused(channel: string): boolean { return this.entries.get(channel)?.refused ?? false; }
 
   open(channel: string, defaults: ChannelDraft): void {
+    this.flush(channel);
     const previous = this.entries.get(channel);
     if (previous?.refused) return;
     const key = this.key(channel);
@@ -156,25 +174,60 @@ export class ChannelDraftStore {
     this.set(channel, {draft, raw, refused});
   }
 
+  /**
+   * Changes the draft in memory at once and writes it after the person pauses (`draftSaveDelayMs`). A change to the text or its
+   * mentions notifies only the text box, unless the draft turns empty or non-empty; any other change notifies the page.
+   */
   edit(channel: string, changes: Partial<ChannelDraft>, defaults: ChannelDraft): ChannelDraft {
-    const draft = {...(this.get(channel) ?? defaults), ...changes};
-    this.save(channel, draft, defaults);
+    const previous = this.entries.get(channel);
+    const before = this.get(channel) ?? defaults;
+    const draft = {...before, ...changes};
+    const textOnly = Object.keys(changes).every(key => key === "text" || key === "mentions");
+    const flipped = (before.text.trim().length > 0) !== (draft.text.trim().length > 0);
+    this.entries.set(channel, {draft, raw: previous?.raw ?? null, refused: previous?.refused ?? false});
+    this.schedule(channel, defaults);
+    this.textRevision++;
+    for (const listener of this.textListeners) listener();
+    if (!textOnly || flipped) this.notify();
     return draft;
   }
 
+  /** Writes every unwritten draft (or one channel's) now. Called on each trigger that must not lose typing. */
+  flush(channel?: string): void {
+    for (const [name, pending] of [...this.unwritten]) {
+      if (channel !== undefined && name !== channel) continue;
+      clearTimeout(pending.timer);
+      this.unwritten.delete(name);
+      const entry = this.entries.get(name);
+      if (!entry) continue;
+      const refused = entry.refused;
+      this.save(name, entry.draft, pending.defaults, false, true);
+      if (this.entries.get(name)?.refused !== refused) this.notify();
+    }
+  }
+
+  private schedule(channel: string, defaults: ChannelDraft): void {
+    const pending = this.unwritten.get(channel);
+    if (pending) clearTimeout(pending.timer);
+    this.unwritten.set(channel, {defaults, timer: setTimeout(() => this.flush(channel), draftSaveDelayMs)});
+  }
+
   beginSend(channel: string, defaults: ChannelDraft): ChannelDraft {
-    return this.edit(channel, {sending: true, restoredSending: false}, defaults);
+    const draft = this.edit(channel, {sending: true, restoredSending: false}, defaults);
+    this.flush(channel);
+    return draft;
   }
 
   finishSend(channel: string, submitted: ChannelDraft, admitted: boolean, defaults: ChannelDraft): void {
     const current = this.get(channel);
     if (!current?.sending || current.restoredSending) return;
     const draft = admitted && current === submitted ? defaults : {...current, sending: false};
+    this.cancelUnwritten(channel);
     this.save(channel, draft, defaults, true);
   }
 
   prune(active: ReadonlySet<string>): void {
-    for (const channel of this.entries.keys()) if (!active.has(channel)) this.entries.delete(channel);
+    for (const channel of this.entries.keys()) if (!active.has(channel)) { this.cancelUnwritten(channel); this.entries.delete(channel); }
     const keyPrefix = draftStoragePrefix + JSON.stringify(this.scope).slice(0, -1) + ",";
     try {
       const storage = this.storage();
@@ -191,7 +244,8 @@ export class ChannelDraftStore {
 
   private key(channel: string): string { return draftStoragePrefix + JSON.stringify([...this.scope, channel]); }
 
-  private save(channel: string, draft: ChannelDraft, defaults: ChannelDraft, settling = false): void {
+  /** Writes the record. The page and the text box are told unless `quiet`: a flush changes no draft, only what is stored. */
+  private save(channel: string, draft: ChannelDraft, defaults: ChannelDraft, settling = false, quiet = false): void {
     const key = this.key(channel), previous = this.entries.get(channel);
     let raw = previous?.raw ?? null;
     let refused = false;
@@ -205,11 +259,24 @@ export class ChannelDraftStore {
         raw = next;
       }
     } catch { refused = true; }
-    this.set(channel, {draft, raw, refused});
+    if (quiet) this.entries.set(channel, {draft, raw, refused});
+    else this.set(channel, {draft, raw, refused});
+  }
+
+  private cancelUnwritten(channel: string): void {
+    const pending = this.unwritten.get(channel);
+    if (pending) clearTimeout(pending.timer);
+    this.unwritten.delete(channel);
   }
 
   private set(channel: string, entry: DraftEntry): void {
     this.entries.set(channel, entry);
+    this.textRevision++;
+    for (const listener of this.textListeners) listener();
+    this.notify();
+  }
+
+  private notify(): void {
     this.revision++;
     for (const listener of this.listeners) listener();
   }

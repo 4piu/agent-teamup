@@ -7,6 +7,13 @@ import {RoomController, TransportResponseLostError, type RoomTransport} from "./
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 import type {ConfigDocument, Member, RoomSnapshot} from "./types";
 
+const renders = vi.hoisted(() => ({channelRow: 0}));
+// Counts the sidebar's rows: they re-render whenever the page itself does, so they show whether a keystroke reached the page.
+vi.mock("./channel-row", async importOriginal => {
+  const actual = await importOriginal<typeof import("./channel-row")>();
+  return {...actual, ChannelRow: (props: Parameters<typeof actual.ChannelRow>[0]) => { renders.channelRow++; return actual.ChannelRow(props); }};
+});
+
 const config = (name: string | null, revision = "opaque-a"): ConfigDocument => ({revision, templates: {}, plugins: {}, entries: [{key: "display_name", running: name, saved: "Not running"} as ConfigDocument["entries"][number]]});
 function transport(answer: () => Promise<unknown> = async () => config("Apollo")) {
   const fetchJSON = vi.fn(async (_path: string, _init?: RequestInit) => answer());
@@ -128,6 +135,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     expect(text.compareDocumentPosition(fileNote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(status().some(node => node.textContent?.includes("This draft may already have been sent. Check the conversation before sending."))).toBe(true);
     await act(async () => fileNote.querySelector("button")!.click());
+    await act(async () => { window.dispatchEvent(new Event("blur")); }); // a change is stored on a pause or when the window is left
     expect(JSON.parse(localStorage.getItem(draftKey("channel"))!)).toMatchObject({files: [], sending: true});
     await open("second");
     expect(text.value).toBe("");
@@ -136,6 +144,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     expect(status().some(node => node.textContent?.includes("weren't kept"))).toBe(false);
     const sendNote = status().find(node => node.textContent?.includes("may already have been sent"))!;
     await act(async () => sendNote.querySelector("button")!.click());
+    await act(async () => { window.dispatchEvent(new Event("blur")); });
     expect(JSON.parse(localStorage.getItem(draftKey("channel"))!)).toMatchObject({sending: false});
   });
   it("keeps typing in separate channels when storage refuses a write", async () => {
@@ -146,6 +155,7 @@ describe("CO-25 uncertain retry draft retention", () => {
       save.call(this, key, value);
     });
     await fill("memory only");
+    await act(async () => { window.dispatchEvent(new Event("blur")); }); // the write is attempted when the window is left
     const refusal = () => [...text.closest("form")!.querySelectorAll('[role="status"]')]
       .find(node => node.textContent === "This browser can't keep this draft after a reload.");
     expect(refusal()).toBeDefined();
@@ -157,6 +167,58 @@ describe("CO-25 uncertain retry draft retention", () => {
     await open("global");
     expect(text.value).toBe("memory only");
     expect(refusal()).toBeDefined();
+  });
+
+  describe("AT-421 typing stays instant and drafts save after a pause", () => {
+    const stored = () => { const raw = localStorage.getItem(draftKey("channel")); return raw === null ? null : (JSON.parse(raw) as {text: string}).text; };
+    it("A-2 rule 1: after the first character a keystroke re-renders only the message box, not the page", async () => {
+      const {text, fill} = await mount();
+      await fill("a");
+      renders.channelRow = 0;
+      for (const value of ["ab", "abc", "abcd", "abcde", "abcdef"]) await fill(value);
+      expect(text.value).toBe("abcdef");
+      expect(renders.channelRow).toBe(0);
+    });
+    it("A-3 rule 3 and 4: nothing is written while typing; one write comes 1 s after the last key", async () => {
+      const {fill} = await mount();
+      vi.useFakeTimers();
+      try {
+        const writes = vi.spyOn(Storage.prototype, "setItem");
+        for (const value of ["h", "he", "hel", "hell", "hello"]) { await fill(value); await act(async () => { await vi.advanceTimersByTimeAsync(400); }); }
+        expect(writes.mock.calls.filter(([key]) => key === draftKey("channel"))).toHaveLength(0);
+        expect(stored()).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(599); });
+        expect(stored()).toBeNull();
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(stored()).toBe("hello");
+        expect(writes.mock.calls.filter(([key]) => key === draftKey("channel"))).toHaveLength(1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+        expect(writes.mock.calls.filter(([key]) => key === draftKey("channel"))).toHaveLength(1);
+      } finally { vi.useRealTimers(); }
+    });
+    it.each([
+      ["a channel switch", async (t: {open: (name: string) => Promise<void>}) => { await t.open("second"); }],
+      ["the message box losing focus", async (t: {text: HTMLTextAreaElement}) => { await act(async () => { t.text.focus(); t.text.blur(); }); }],
+      ["the window losing focus", async () => { await act(async () => { window.dispatchEvent(new Event("blur")); }); }],
+      ["the tab being hidden", async () => {
+        const state = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        await act(async () => { document.dispatchEvent(new Event("visibilitychange")); }); state.mockRestore();
+      }],
+      ["the page being left", async () => { await act(async () => { window.dispatchEvent(new Event("pagehide")); }); }],
+    ])("A-4 rule 4: typed text is stored at once on %s", async (_name, leave) => {
+      const t = await mount();
+      await t.fill("typed just now");
+      expect(stored()).toBeNull();
+      await leave(t as never);
+      expect(stored()).toBe("typed just now");
+    });
+    it("A-4 rule 4: sending stores the draft before the request leaves", async () => {
+      const {text, fill, submit} = await mount();
+      await fill("send me");
+      await act(async () => text.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})));
+      expect(submit).toHaveBeenCalledTimes(1);
+      expect(stored()).toBe("send me");
+    });
   });
 
 });

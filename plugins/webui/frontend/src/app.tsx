@@ -224,7 +224,7 @@ export function App({controller, browserAccess}: AppProps) {
   const draftChannelID = memberID && selected?.kind !== "private_mail" ? selected?.id : undefined;
   const openComposerChannel = crossView ? undefined : draftChannelID;
   const draft = (draftChannelID && drafts.get(draftChannelID)) || noDraft;
-  const {text: content, mentions: draftMentions, recipients, everyone: recipientsAggregate, priority, reply_to: replyTo, files} = draft;
+  const {text: content, recipients, everyone: recipientsAggregate, priority, reply_to: replyTo, files} = draft;
 
   const activeRecipientIDs = new Set(rosterMembers.map(member => member.id));
   const audienceFor = (channelID: string) => {
@@ -246,6 +246,7 @@ export function App({controller, browserAccess}: AppProps) {
     drafts.prune(new Set(snapshot.channels.filter(channel => channel.status !== "archived" && !channel.archived_at).map(channel => channel.id)));
   }, [drafts, memberID, snapshot?.channels]);
   useLayoutEffect(() => {
+    drafts.flush();
     if (openComposerChannel) drafts.open(openComposerChannel, freshDraft(openComposerChannel));
     setComposeError(undefined);
     setRecipientError(0);
@@ -257,12 +258,13 @@ export function App({controller, browserAccess}: AppProps) {
   }, [drafts, openComposerChannel]);
   // Choosing a recipient corrects the draft and removes the required-field mark.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
-  useLayoutEffect(() => {
-    if (composerSelection.current === undefined) return;
-    composerRef.current?.setSelectionRange(composerSelection.current, composerSelection.current);
-    composerSelection.current = undefined;
-  }, [content]);
-  useAutoGrow(composerRef, content, resizeComposer);
+  // Typing is saved after a pause, and at once on every way of leaving the page (AT-421 rule 4).
+  useEffect(() => {
+    const save = () => drafts.flush();
+    const hidden = () => { if (document.visibilityState === "hidden") drafts.flush(); };
+    window.addEventListener("blur", save); window.addEventListener("pagehide", save); document.addEventListener("visibilitychange", hidden);
+    return () => { window.removeEventListener("blur", save); window.removeEventListener("pagehide", save); document.removeEventListener("visibilitychange", hidden); drafts.flush(); };
+  }, [drafts]);
   useEffect(() => {
     if (!snapshot || selected || channels.length === 0) return;
     const fallback = channels.find((channel) => channel.global) ?? channels[0];
@@ -652,11 +654,16 @@ export function App({controller, browserAccess}: AppProps) {
   const editDraft = (changes: Partial<ChannelDraft>) => {
     if (draftChannelID) drafts.edit(draftChannelID, changes, freshDraft(draftChannelID));
   };
-  const editText = (text: string) => editDraft({text, mentions: reconcileMentions(content, text, draftMentions)});
+  // The text and its mentions are read when used: a keystroke doesn't re-render this page (AT-421 rule 1).
+  const editText = (text: string) => {
+    const current = draftChannelID ? drafts.get(draftChannelID) : undefined;
+    editDraft({text, mentions: reconcileMentions(current?.text ?? "", text, current?.mentions ?? [])});
+  };
   const chooseMention = (item: {id: string; name: string}) => {
     if (composeLocked || !mentionToken) return;
-    const next = insertMention(content, mentionToken, item);
-    editDraft({text: next.text, mentions: [...draftMentions, next.mention]});
+    const current = draftChannelID ? drafts.get(draftChannelID) : undefined;
+    const next = insertMention(current?.text ?? "", mentionToken, item);
+    editDraft({text: next.text, mentions: [...(current?.mentions ?? []), next.mention]});
     composerSelection.current = next.caret;
     setMentionOpen(false);
     setMentionToken(undefined);
@@ -692,7 +699,8 @@ export function App({controller, browserAccess}: AppProps) {
       return;
     }
     const channelID = draftChannelID;
-    const request = createMessageRequest({channelID, recipients, priority, content, replyTo, mentions: sortedMentions(content, draftMentions)});
+    const sending = drafts.get(channelID) ?? draft;
+    const request = createMessageRequest({channelID, recipients, priority, content: sending.text, replyTo, mentions: sortedMentions(sending.text, sending.mentions)});
     const submitted = drafts.beginSend(channelID, freshDraft(channelID));
     submittedDrafts.current.set(channelID, submitted);
     const finishFocus = beginSendFocus(event.currentTarget);
@@ -968,10 +976,10 @@ export function App({controller, browserAccess}: AppProps) {
         </div>}
         <Presence reuse closing={{"data-closing": "", inert: true}}>{!composeLocked&&mentionOpen&&mentionToken&&<MentionPopup composer={composerForm} box={mentionBox(composerForm)} id={mentionListID} className="mention-picker mention-popover" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>
         <div className="composer-box">
-        <Textarea className="ui-input ui-textarea" id="composer-text" rows={1} ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
+        <ComposerTextarea drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
           aria-haspopup={mentionOpen?"listbox":undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
-          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(content,caret);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
-          onBlur={()=>{mentionClosedAt.current=null;setMentionOpen(false);}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); }}
+          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
+          onBlur={()=>{mentionClosedAt.current=null;setMentionOpen(false);drafts.flush();}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); }}
           onPaste={(event) => {
             if (composeLocked) { event.preventDefault(); return; }
             const pasted = Array.from(event.clipboardData.files);
@@ -993,7 +1001,7 @@ export function App({controller, browserAccess}: AppProps) {
               event.preventDefault();
               const {selectionStart, selectionEnd} = event.currentTarget;
               composerSelection.current = selectionStart + 1;
-              editText(content.slice(0, selectionStart) + "\n" + content.slice(selectionEnd));
+              {const value = event.currentTarget.value; editText(value.slice(0, selectionStart) + "\n" + value.slice(selectionEnd));}
             }
           }}
           aria-describedby={composerKeys.hint ? "composer-keys" : undefined} required={files.length === 0} />
@@ -1355,6 +1363,25 @@ function snippetOf(text: string): string {
  * 2026-10-13) and can be resized by hand; a size the reader set by dragging
  * is kept until the draft is cleared.
  */
+/**
+ * The message box: the only part that reads the draft's text as it changes, so a keystroke re-renders this and nothing else
+ * (AT-421 rule 1). It follows the draft store's text notifications, not the page's.
+ */
+function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayout, ...props}: {
+  drafts: ChannelDraftStore; channelID?: string; inputRef: React.RefObject<HTMLTextAreaElement | null>; selection: React.RefObject<number | undefined>;
+  preserveLayout: (change: () => void) => void;
+} & Omit<React.ComponentProps<typeof Textarea>, "value" | "ref">) {
+  useSyncExternalStore(drafts.subscribeText, drafts.textSnapshot, drafts.textSnapshot);
+  const text = (channelID && drafts.get(channelID)?.text) || "";
+  useLayoutEffect(() => {
+    if (selection.current === undefined) return;
+    inputRef.current?.setSelectionRange(selection.current, selection.current);
+    selection.current = undefined;
+  }, [text]);
+  useAutoGrow(inputRef, text, preserveLayout);
+  return <Textarea ref={inputRef} value={text} {...props} />;
+}
+
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void): void {
   const manualHeight = useRef<number>(undefined);
   const previousText = useRef(text);
