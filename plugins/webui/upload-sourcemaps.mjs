@@ -1,5 +1,5 @@
 import {spawnSync} from "node:child_process";
-import {readFile, readdir} from "node:fs/promises";
+import {lstat, readFile, readdir} from "node:fs/promises";
 import {homedir} from "node:os";
 import {join, relative} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -8,10 +8,32 @@ const cwd = fileURLToPath(new URL(".", import.meta.url));
 const env = {...process.env};
 delete env.SENTRY_AUTH_TOKEN;
 
-function matchesCommittedAssets() {
-  const diff = spawnSync("git", ["diff", "--quiet", "HEAD", "--", "assets/"], {cwd, env});
-  const extra = spawnSync("git", ["ls-files", "--others", "-z", "--", "assets/"], {cwd, env});
-  return diff.status === 0 && extra.status === 0 && extra.stdout.length === 0;
+async function matchesCommittedAssets() {
+  const options = {cwd, env, encoding: "utf8"};
+  const tree = spawnSync("git", ["ls-tree", "-rz", "HEAD", "--", "assets/"], options);
+  if (tree.status !== 0) return false;
+  const expected = new Map();
+  for (const entry of tree.stdout.split("\0").filter(Boolean)) {
+    const separator = entry.indexOf("\t");
+    const [mode, type, hash] = entry.slice(0, separator).split(" ");
+    if (type !== "blob" || !["100644", "100755"].includes(mode)) return false;
+    expected.set(entry.slice(separator + 1), hash);
+  }
+
+  const assetDir = join(cwd, "assets");
+  const stat = await lstat(assetDir).catch(() => null);
+  if (!stat?.isDirectory()) return false;
+  const entries = await readdir(assetDir, {recursive: true, withFileTypes: true}).catch(() => null);
+  if (!entries) return false;
+  const files = entries.filter(entry => !entry.isDirectory());
+  if (!expected.size || files.length !== expected.size || files.some(entry => !entry.isFile())) return false;
+  const paths = files.map(entry => relative(cwd, join(entry.parentPath, entry.name)));
+
+  // Hash the on-disk bytes without applying Git filters or reading the index.
+  const hashes = spawnSync("git", ["hash-object", "--no-filters", "--", ...paths], options);
+  if (hashes.status !== 0) return false;
+  const actual = hashes.stdout.trimEnd().split("\n");
+  return paths.every((path, index) => expected.get(path) === actual[index]);
 }
 
 async function upload() {
@@ -23,11 +45,11 @@ async function upload() {
 
   const mismatch = "The build doesn't match the committed assets; nothing uploaded.";
   // Check before building too, since the build replaces the assets directory.
-  if (!matchesCommittedAssets()) throw new Error(mismatch);
+  if (!await matchesCommittedAssets()) throw new Error(mismatch);
   if (spawnSync("npm", ["run", "build"], {cwd, env, stdio: "inherit"}).status !== 0) {
     throw new Error("The Web UI build failed; nothing uploaded.");
   }
-  if (!matchesCommittedAssets()) throw new Error(mismatch);
+  if (!await matchesCommittedAssets()) throw new Error(mismatch);
 
   const {version} = JSON.parse(await readFile(join(cwd, "package.json"), "utf8"));
   const release = `teamup-webui@${version}`;

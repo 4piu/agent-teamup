@@ -7,6 +7,10 @@ import {afterEach, beforeEach, expect, test} from "vitest";
 const secret = "synthetic-upload-secret";
 let root: string;
 
+function git(...args: string[]) {
+  execFileSync("git", args, {cwd: root, stdio: "ignore"});
+}
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "teamup-map-upload-"));
   for (const dir of ["assets", "sourcemaps", "bin", "node_modules/.bin"]) {
@@ -19,6 +23,7 @@ beforeEach(() => {
   writeFileSync(join(root, "bin/npm"), `#!/bin/sh
 test -z "${"$"}{SENTRY_AUTH_TOKEN+x}" || exit 2
 [ "$1:$2" = "run:build" ] || exit 3
+printf committed > assets/app.js
 if [ -f drift ]; then printf drift >> assets/app.js; fi
 `, {mode: 0o755});
   writeFileSync(join(root, "node_modules/.bin/sentry-cli"), `#!/bin/sh
@@ -29,7 +34,6 @@ if [ -f refuse ]; then
   exit 1
 fi
 `, {mode: 0o755});
-  const git = (...args: string[]) => execFileSync("git", args, {cwd: root, stdio: "ignore"});
   git("init", "-q");
   git("add", "assets");
   git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Assets");
@@ -65,6 +69,19 @@ test.each(["before", "after"])("refuses assets that differ from HEAD %s the buil
   expect(result.stderr).toBe("The build doesn't match the committed assets; nothing uploaded.\n");
   expect(existsSync(join(root, "cli-args"))).toBe(false);
 });
+
+test.each(["--assume-unchanged", "--skip-worktree"])(
+  "refuses build drift even with %s on the asset",
+  flag => {
+    git("update-index", flag, "assets/app.js");
+    writeFileSync(join(root, "token"), secret);
+    writeFileSync(join(root, "drift"), "");
+    const result = run();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe("The build doesn't match the committed assets; nothing uploaded.\n");
+    expect(existsSync(join(root, "cli-args"))).toBe(false);
+  },
+);
 
 test.each([false, true])("keeps the token out of output and CLI arguments (refused: %s)", refuse => {
   writeFileSync(join(root, "token"), `${secret}\n`);
