@@ -21,6 +21,7 @@
 .question-recommended { flex: none; }
 .question-text { width: 100%; }
 .question-link { border: 0; background: none; padding: 0; color: var(--primary-ink); font: inherit; font-size: var(--text-sm); text-decoration: underline; cursor: pointer; justify-self: start; min-height: 24px; }
+.question-clear { justify-self: start; }
 .question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1_5) var(--space-2_5); }
 .question-outcome, .question-pending, .question-storage { margin: 0; font-size: var(--text-sm); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); align-items: center; }
 .question-notice { margin: 0; display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); }
