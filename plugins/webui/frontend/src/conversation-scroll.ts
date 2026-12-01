@@ -235,9 +235,15 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     observed.current?.observer.disconnect();
     observed.current = undefined;
     if (!scroller || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver(entries => {
       if (atBottom.current) { scrollToBottom(); return; }
-      restoreAnchor();
+      const paging = scroller.firstElementChild;
+      // At the top, keep the paging controls in view when an error expands
+      // them. Restoring an article here can scroll Retry out of view.
+      if (scroller.scrollTop === 0 && previous.current.scrollTop === 0 &&
+          paging?.matches(".history-paging") && paging.querySelector(".error") &&
+          entries.some(entry => entry.target === paging)) recordPosition();
+      else restoreAnchor();
       previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
     });
     observer.observe(scroller);

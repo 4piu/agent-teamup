@@ -8,7 +8,7 @@ import {useConversationFocus, useConversationVirtual} from "./conversation-virtu
 import type {Message} from "./types";
 
 const height = 600;
-const header = 48;
+let header = 48;
 const dayHeadingHeight = 40;
 const messages = Array.from({length: 450}, (_, index) => ({
   id: `m${index}`, accepted_sequence: index, sender_member_id: "other",
@@ -24,6 +24,7 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 beforeEach(() => {
+  header = 48;
   addedHeight = 0;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {escape: (value: string) => value});
@@ -86,7 +87,7 @@ function setupVirtualHarness({deferScroll = false, showDayHeading = false} = {})
         element.scrollTop = (typeof options === "number" ? y : options?.top) ?? 0;
       };
     }}>
-      <button>Load older messages</button>
+      <div className="history-paging"><button>Load older messages</button></div>
       <ol ref={setList} data-window-count={rows.length}>{virtualizer.getVirtualItems().map(({index, key}) =>
         <li key={key} ref={virtualizer.measureElement} data-index={index} data-message-id={rows[index].id}>
           {showDayHeading && index === 0 && <h3>Day heading</h3>}<article>{key}</article>
@@ -214,6 +215,26 @@ class ManualResizeObserver {
     if (entries.length) this.callback(entries, this as unknown as ResizeObserver);
   }
 }
+
+test("keeps the paging controls in view when a history error expands them at the top", async () => {
+  vi.stubGlobal("ResizeObserver", ManualResizeObserver);
+  const {Harness, viewport} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  const scroller = viewport();
+  await act(async () => {
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+  });
+  const paging = scroller.firstElementChild!;
+  const error = document.createElement("span");
+  error.className = "error";
+  paging.append(error);
+  header += 52;
+  await act(async () => {
+    for (const observer of observers) observer.fire([paging]);
+  });
+  expect(scroller.scrollTop).toBe(0);
+});
 
 test("a batched width shrink above the anchor keeps the first row in place", async () => {
   vi.stubGlobal("ResizeObserver", ManualResizeObserver);
