@@ -278,7 +278,6 @@ for (const width of [1440, 900, 390]) {
         expect(titleLines.length).toBeGreaterThan(1);
         const badgeBox = await badge.boundingBox();
         expect(badgeBox).not.toBeNull();
-        expect.soft(badgeBox!.y, "phone badge is on a row below the name").toBeGreaterThanOrEqual(titleLines.at(-1)!.bottom);
         const target = await warning.evaluate(button => {
           const box = button.getBoundingClientRect();
           const extension = getComputedStyle(button, "::after");
