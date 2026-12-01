@@ -53,7 +53,8 @@ describe("AT-426 plugin details", () => {
   it("puts the update notice behind a ⚠ on the title", async () => {
     await card(plugin("custom.restart", {restart_needed: true}));
     expect(tips("warning")).toHaveLength(1);
-    expect(host.querySelector("summary")!.contains(tips("warning")[0])).toBe(true);
+    expect(host.querySelector("summary")!.contains(tips("warning")[0])).toBe(false);
+    expect(host.querySelector("summary button")).toBeNull();
     expect(description(tips("warning")[0])).toBe("An update is installed. Restarting this plugin applies it.");
     expect(host.querySelector(".notice.warning")).toBeNull();
   });
@@ -63,7 +64,7 @@ describe("AT-426 plugin details", () => {
     await card(plugin("custom.bundle", {registration_changed: true, restart_needed: true}));
     expect(description(tips("warning")[0])).toBe("An update is installed. Restarting this plugin applies it.");
   });
-  it("clicking the ⚠ opens its bubble and leaves the card closed", async () => {
+  it("the ⚠ is outside the summary: clicking it opens its bubble and leaves the card closed", async () => {
     await card(plugin("custom.restart", {restart_needed: true}));
     const details = host.querySelector("details")!;
     expect(details.open).toBe(false);

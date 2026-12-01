@@ -278,7 +278,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .paging-retry { border: 0; padding: var(--space-1) var(--space-1); min-height: 32px; background: transparent; color: var(--primary); font: inherit; text-decoration: underline; cursor: pointer; }
 .details-panel section:not(.ui-form-section) { margin-block: var(--space-5); }
 .runtime-card { border: 1px solid var(--border); border-radius: var(--radius-lg); margin-block: var(--space-3); padding: var(--space-3); }
-.runtime-card > summary { cursor: pointer; font-weight: 750; }
+.runtime-card > summary, .runtime-card > details > summary { cursor: pointer; font-weight: 750; }
 .compact-form { display: grid; gap: var(--field-gap); margin-block: var(--field-gap); }
 .worker-command-status { margin-block: var(--space-1); font-size: var(--text-sm); color: var(--muted-foreground); }
 .worker-command-status p { margin: 0; }
@@ -500,11 +500,11 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .segmented button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 650; }
 .plugin-settings > p:first-child { margin-block-start: 0; }
 .plugin-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
-.plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
 .plugin-row:last-child { border-bottom: 0; }
 .plugin-row > .hint, .plugin-row > .plugin-actions { grid-column: 1 / -1; }
 .plugin-row > .plugin-copy { overflow-wrap: anywhere; }
-.plugin-copy > strong { display: block; font-weight: 500; }
+.plugin-copy > strong { display: inline; font-weight: 500; }
 .plugin-copy > .hint { display: block; }
 .plugin-actions { display: flex; flex-wrap: wrap; gap: var(--space-1_5); }
 .plugin-remove { color: var(--error-ink); }
@@ -1241,8 +1241,11 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .runtime-plugin-list { margin-top: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
 .runtime-plugin-list > .runtime-card { margin: 0; padding: var(--space-3) var(--space-4); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
 .runtime-plugin-list > .runtime-card:last-child { border-bottom: 0; }
-.runtime-card > .ui-details-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
-.runtime-card > .ui-details-summary > strong { font-weight: 500; overflow-wrap: anywhere; }
+.runtime-card > .ui-details-summary, .runtime-card > details > .ui-details-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.runtime-card > .ui-details-summary > strong, .runtime-card > details > .ui-details-summary > strong { font-weight: 500; overflow-wrap: anywhere; }
+/* AT-426: the plugin-details ⚠ sits outside the summary, over the title row, right after the name (placed by PluginCard). */
+.runtime-card { position: relative; }
+.runtime-card-tip { position: absolute; display: block; }
 
 /* ST-8: the attachment list runs the width of its container with 1 px dividers; the hover fill is inset 4 px from both sides and rounded, so it never touches the edges. */
 .attachment-list > ul.ui-list { max-width: none; }
@@ -1255,3 +1258,10 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 /* ST-7: the sort menu's checked choice. */
 .ui-menu-check { display: inline-grid; place-items: center; width: 1rem; flex: none; }
 .ui-menu-check .icon { width: 1rem; height: 1rem; }
+
+/* AT-426: a long state badge wraps instead of squeezing the plugin's name; on a phone it goes under the name. */
+.plugin-row > .plugin-state { white-space: normal; text-align: start; height: auto; }
+@media (max-width: 639px) {
+  .plugin-row { grid-template-columns: minmax(0, 1fr); }
+  .plugin-row > .plugin-state { justify-self: start; }
+}

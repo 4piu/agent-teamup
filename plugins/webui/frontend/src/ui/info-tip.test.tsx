@@ -87,3 +87,27 @@ describe("AT-426 Settings warnings", () => {
     expect(tips()).toEqual([["Why Message sound is unavailable", "This browser didn't allow sound."]]);
   });
 });
+
+describe("AT-426 InfoTip focus rules", () => {
+  it("a pointer press that focuses the icon does not open it before its click, so the click opens it once", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
+    await act(async () => { icon().dispatchEvent(new Event("pointerdown", {bubbles: true})); icon().focus(); });
+    expect(icon().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => icon().click());
+    expect(icon().getAttribute("aria-expanded")).toBe("true");
+  });
+  it("a keyboard focus right after a hover close opens it again", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
+    await act(async () => icon().click());
+    await act(async () => icon().click());
+    expect(icon().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => icon().focus());
+    expect(icon().getAttribute("aria-expanded")).toBe("true");
+  });
+  it("moving focus away from an open icon leaves focus where it went", async () => {
+    await act(async () => root.render(<><InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip><button id="after">x</button></>));
+    await act(async () => icon().focus());
+    await act(async () => document.getElementById("after")!.focus());
+    expect(document.activeElement).toBe(document.getElementById("after"));
+  });
+});

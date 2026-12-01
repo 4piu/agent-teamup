@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel, humanize} from "./composition";
 import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
@@ -296,12 +296,29 @@ export function runtimeRowText(plugin: PluginStatus): string {
 
 export function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const [error, setError] = useState<string>();
+  const card = useRef<HTMLDivElement>(null), name = useRef<HTMLSpanElement>(null);
+  const [tipAt, setTipAt] = useState<{left: number; top: number}>();
+  useLayoutEffect(() => {
+    const box = card.current, text = name.current;
+    if (!box || !text || typeof ResizeObserver === "undefined") return;
+    // Right after the last line of the name, so a wrapped name keeps its icon on the last line.
+    const place = () => {
+      const lines = text.getClientRects(), last = lines[lines.length - 1], at = box.getBoundingClientRect();
+      if (last) setTipAt({left: last.right - at.left, top: last.top - at.top});
+    };
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, [plugin.display_name, plugin.plugin_id]);
   const pending = runtime.pluginPending[plugin.plugin_id];
   const act = async (action: "disable" | "stop" | "restart") => {
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
-  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><strong>{pluginName(plugin)}</strong>{detailWarning(plugin) && <span onClick={(event) => event.preventDefault()}><InfoTip kind="warning" label={pluginName(plugin)}>{detailWarning(plugin)}</InfoTip></span>}<Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></summary>
+  const warning = detailWarning(plugin);
+  // The ⚠ is a button, so it can't sit inside the summary (axe nested-interactive); it is placed right after the name instead.
+  return <div className="runtime-card" ref={card}><details><summary className="ui-details-summary"><Icon name="caret-down" /><strong><span ref={name}>{pluginName(plugin)}</span></strong><Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></summary>
     <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{runningVersionText(plugin)}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{runtimeRowText(plugin)}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>
@@ -310,7 +327,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
     {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}{pending && <p role="status">Pending: {pending}</p>}
     <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label="Enable">Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</InfoTip>}
       {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</Button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
-  </details>;
+  </details>{warning && <span className="runtime-card-tip" style={tipAt ? {insetInlineStart: tipAt.left, insetBlockStart: tipAt.top} : undefined}><InfoTip kind="warning" label={pluginName(plugin)}>{warning}</InfoTip></span>}</div>;
 }
 
 export interface RestartImpact {loaded:boolean;working:string[];unknown:string[];idle:number;offline:number;managed:number}
