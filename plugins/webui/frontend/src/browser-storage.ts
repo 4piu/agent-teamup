@@ -116,6 +116,7 @@ export class BrowserPreferenceStore {
     try { parts = JSON.parse(event.key.slice("teamup.webui.v1:".length)); } catch { this.problem({id:"malformed-event",kind:"invalid"});return false; }
     if (!Array.isArray(parts)){this.problem({id:"malformed-event",kind:"invalid"});return false;}
     if(parts[0]!==this.entry.projectID||parts[1]!==this.entry.publicPrefix)return false;
+    if (parts[2] === "draft") return false;
     if(typeof parts[2]!=="string"||!Object.prototype.hasOwnProperty.call(defaults,parts[2])){this.problem({id:"malformed-event",kind:"invalid"});return false;}
     const name = parts[2] as PreferenceName;
     if(name === "last-human-activity" || name === "auto-away-minutes") return false;

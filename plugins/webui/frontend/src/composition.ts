@@ -1,4 +1,7 @@
 import {compileSchema, draft2020, type JsonSchema} from "json-schema-library";
+import type {ProjectEntry} from "./browser-entry";
+import type {DraftMention} from "./mentions";
+import type {Addressing, ReplyRestore} from "./reply-cancel";
 import {LocalValue} from "./local-value";
 import type {Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
@@ -49,6 +52,169 @@ export function readLastPriority(value: LocalValue = lastPriority): ComposerPrio
 export function rememberPriority(priority: ComposerPriority, value: LocalValue = lastPriority): void {
   if (priority !== "urgent") value.set(priority);
 }
+interface StoredChannelDraft {
+  v: 1;
+  text: string;
+  mentions: DraftMention[];
+  recipients: string[];
+  everyone: boolean;
+  priority: ComposerPriority;
+  reply_to?: string;
+  files: string[];
+  sending: boolean;
+}
+
+export type ChannelDraft = Omit<StoredChannelDraft, "v" | "files"> & {
+  files: File[];
+  lostFiles: string[];
+  restoredSending: boolean;
+  replyRestore?: ReplyRestore;
+};
+
+export function emptyChannelDraft(addressing: Addressing, priority: ComposerPriority): ChannelDraft {
+  return {
+    text: "", mentions: [], recipients: addressing.ids, everyone: addressing.aggregate,
+    priority, files: [], lostFiles: [], sending: false, restoredSending: false,
+  };
+}
+
+const draftStoragePrefix = "teamup.webui.v1:";
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === "string");
+const storedMention = (value: unknown): value is DraftMention => {
+  if (!value || typeof value !== "object") return false;
+  const mention = value as Partial<DraftMention>;
+  return (mention.kind === "member" || mention.kind === "channel") &&
+    typeof mention.id === "string" &&
+    typeof mention.start === "number" && Number.isSafeInteger(mention.start) && mention.start >= 0 &&
+    typeof mention.length === "number" && Number.isSafeInteger(mention.length) && mention.length > 0;
+};
+
+function parseChannelDraft(raw: string): StoredChannelDraft | undefined {
+  let value: Partial<StoredChannelDraft> | null;
+  try { value = JSON.parse(raw); } catch { return undefined; }
+  if (value?.v === 1 && typeof value.text === "string" && Array.isArray(value.mentions) &&
+      value.mentions.every(storedMention) && strings(value.recipients) && typeof value.everyone === "boolean" &&
+      value.priority !== undefined && composerPriorities.includes(value.priority) &&
+      (value.reply_to === undefined || typeof value.reply_to === "string") &&
+      strings(value.files) && typeof value.sending === "boolean") return value as StoredChannelDraft;
+  return undefined;
+}
+
+function encodeChannelDraft(draft: ChannelDraft, defaults: ChannelDraft): string | null {
+  const {text, mentions, recipients, everyone, priority, reply_to, sending} = draft;
+  const files = [...draft.lostFiles, ...draft.files.map(file => file.name)];
+  if (text === "" && files.length === 0 && reply_to === undefined && !sending &&
+      priority === defaults.priority && everyone === defaults.everyone &&
+      sameRecipients({recipient_member_ids: recipients}, {recipient_member_ids: defaults.recipients})) return null;
+  const value: StoredChannelDraft = {v: 1, text, mentions, recipients, everyone, priority, reply_to, files, sending};
+  return JSON.stringify(value);
+}
+
+type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+type DraftEntry = {draft: ChannelDraft; raw: string | null; refused: boolean};
+
+/** Each open reads localStorage anew. A matching record retains this tab's File objects and reply undo state. */
+export class ChannelDraftStore {
+  private readonly entries = new Map<string, DraftEntry>();
+  private readonly listeners = new Set<() => void>();
+  private readonly scope: [string, string, "draft", string];
+  private revision = 0;
+
+  constructor(entry: ProjectEntry, memberID: string, private readonly storage: () => DraftStorage = () => window.localStorage) {
+    this.scope = [entry.projectID, entry.publicPrefix, "draft", memberID];
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  snapshot = () => this.revision;
+  get(channel: string): ChannelDraft | undefined { return this.entries.get(channel)?.draft; }
+  storageRefused(channel: string): boolean { return this.entries.get(channel)?.refused ?? false; }
+
+  open(channel: string, defaults: ChannelDraft): void {
+    const previous = this.entries.get(channel);
+    if (previous?.refused) return;
+    const key = this.key(channel);
+    let raw = previous?.raw ?? null;
+    let draft = previous?.draft ?? defaults;
+    let refused = false;
+    try {
+      raw = this.storage().getItem(key);
+      if (raw !== null && raw === previous?.raw) return;
+      const stored = raw === null ? undefined : parseChannelDraft(raw);
+      draft = defaults;
+      if (stored) {
+        const {v: _version, files, ...fields} = stored;
+        draft = {...fields, files: [], lostFiles: files, restoredSending: fields.sending};
+      } else if (raw !== null) {
+        this.storage().removeItem(key);
+        raw = null;
+      }
+    } catch { refused = true; }
+    this.set(channel, {draft, raw, refused});
+  }
+
+  edit(channel: string, changes: Partial<ChannelDraft>, defaults: ChannelDraft): ChannelDraft {
+    const draft = {...(this.get(channel) ?? defaults), ...changes};
+    this.save(channel, draft, defaults);
+    return draft;
+  }
+
+  beginSend(channel: string, defaults: ChannelDraft): ChannelDraft {
+    return this.edit(channel, {sending: true, restoredSending: false}, defaults);
+  }
+
+  finishSend(channel: string, submitted: ChannelDraft, admitted: boolean, defaults: ChannelDraft): void {
+    const current = this.get(channel);
+    if (!current?.sending || current.restoredSending) return;
+    const draft = admitted && current === submitted ? defaults : {...current, sending: false};
+    this.save(channel, draft, defaults, true);
+  }
+
+  prune(active: ReadonlySet<string>): void {
+    for (const channel of this.entries.keys()) if (!active.has(channel)) this.entries.delete(channel);
+    const keyPrefix = draftStoragePrefix + JSON.stringify(this.scope).slice(0, -1) + ",";
+    try {
+      const storage = this.storage();
+      for (let index = storage.length - 1; index >= 0; index--) {
+        const key = storage.key(index);
+        if (!key?.startsWith(keyPrefix)) continue;
+        // Read the suffix as one JSON string, without letting a malformed key stop the sweep.
+        let channel: unknown;
+        try { channel = JSON.parse(key.slice(keyPrefix.length, -1)); } catch { continue; }
+        if (typeof channel === "string" && !active.has(channel)) storage.removeItem(key);
+      }
+    } catch { /* The current channel's read or write reports storage refusal. */ }
+  }
+
+  private key(channel: string): string { return draftStoragePrefix + JSON.stringify([...this.scope, channel]); }
+
+  private save(channel: string, draft: ChannelDraft, defaults: ChannelDraft, settling = false): void {
+    const key = this.key(channel), previous = this.entries.get(channel);
+    let raw = previous?.raw ?? null;
+    let refused = false;
+    try {
+      const storage = this.storage();
+      // A late answer owns only the record this tab wrote. Another tab may have saved an edit while it was in flight.
+      if (!settling || storage.getItem(key) === raw) {
+        const next = encodeChannelDraft(draft, defaults);
+        if (next === null) storage.removeItem(key);
+        else storage.setItem(key, next);
+        raw = next;
+      }
+    } catch { refused = true; }
+    this.set(channel, {draft, raw, refused});
+  }
+
+  private set(channel: string, entry: DraftEntry): void {
+    this.entries.set(channel, entry);
+    this.revision++;
+    for (const listener of this.listeners) listener();
+  }
+}
+
 const draft2020URI = "https://json-schema.org/draft/2020-12/schema";
 export function validateServiceObject(raw: string, contracts: ServiceSchema[]): ArgumentValidation {
   let value: unknown;

@@ -2,10 +2,10 @@ import {composerKeyText, useComposerKeyboard} from "./composer-keys";
 import {useErrorReports} from "./error-reports-runtime";
 import {useComposerSendFocus} from "./compose-focus";
 import {keepCaretInView} from "./caret-view";
-import {cancelReply, rememberAddressing, type ReplyRestore} from "./reply-cancel";
+import {cancelReply, rememberAddressing} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {observeRecipientStrip} from "./recipient-strip";
-import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
@@ -14,10 +14,10 @@ import {DragHandle, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-or
 import {ChannelRow} from "./channel-row";
 import {AgentsAfterRestartControl} from "./agents-after-restart";
 import {effectiveOrder} from "./sidebar-order";
-import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, priorityAfterSend, readLastPriority, rememberPriority, teamupRefusal, type ComposerPriority, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, ChannelDraftStore, emptyChannelDraft, readLastPriority, rememberPriority, teamupRefusal, type ChannelDraft, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
-import type {Channel, Member, Message, MessageCreateRequest, ReadState, RoomView, UnreadEntry} from "./types";
+import type {Channel, Member, Message, ReadState, RoomView, UnreadEntry} from "./types";
 import {useHumanStatus} from "./human-status";
 import {HumanProfile} from "./human-status-ui";
 import type {RoomController} from "./state";
@@ -36,7 +36,7 @@ import {SearchPanel} from "./search";
 import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
-import {filterMentions, insertMention, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions, type DraftMention} from "./mentions";
+import {filterMentions, insertMention, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
@@ -55,7 +55,7 @@ import {TooltipLayer} from "./tooltip";
 import {PanelResizer, usePanelWidths} from "./resizer";
 import "./app.css";
 import {openModalSelector} from "./ui/modal";
-import {Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, usePhone, type Notice as StackNotice} from "./ui";
+import {Alert, Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, usePhone, type Notice as StackNotice} from "./ui";
 import {formatDay} from "./time-format";
 import {UsageMeter, useUsageSummary} from "./usage-ui";
 import {failureText, lostStreamText, roomTooOldText} from "./failure";
@@ -65,6 +65,8 @@ import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointer
 import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 import {roomViewportBox} from "./room-viewport";
+
+const noDraft = emptyChannelDraft({ids: [], aggregate: false}, "normal");
 
 interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
 
@@ -104,46 +106,23 @@ export function App({controller, browserAccess}: AppProps) {
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
-  const [recipients, setRecipients] = useState<string[]>([]);
-  const [recipientsAggregate, setRecipientsAggregate] = useState(false);
-  const [priority, setPriority] = useState<ComposerPriority>(readLastPriority);
-  const [content, setContent] = useState("");
-  const [draftMentions,setDraftMentions]=useState<DraftMention[]>([]);
   const [mentionOpen,setMentionOpen]=useState(false),[mentionIndex,setMentionIndex]=useState(0);
   const [mentionToken,setMentionToken]=useState<ReturnType<typeof mentionTrigger>>();
   const mentionListID=useId();
   const mentionClosedAt=useRef<number|null>(null);
   const [composerForm,setComposerForm]=useState<HTMLFormElement|null>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const draftVersion = useRef(0);
-  const draftEditVersion = useRef(0);
-  // Each uncertain submission belongs to the draft that originally sent it.
-  // Navigation can leave that exact request pending while the person edits.
-  const submittedDraftVersions = useRef(new Map<string, number>());
-  const [replyTo, setReplyTo] = useState<string>();
-  // The addressing a reply replaced, put back by Cancel reply (F-4).
-  const replyRestore = useRef<ReplyRestore>(undefined);
-  const [draftChannelID, setDraftChannelID] = useState<string>();
+  const submittedDrafts = useRef(new Map<string, ChannelDraft>());
   const [composeError, setComposeError] = useState<string>();
   // Counts send attempts without a recipient; each restarts the shake.
   const [recipientError, setRecipientError] = useState(0);
   const recipientPickerRef = useRef<HTMLButtonElement>(null);
   const [recipientPickerOpen, setRecipientPickerOpen] = useState(false);
   const recipientPickerID = useId();
-  // Choosing a recipient corrects the draft: the mark goes, and a later
-  // empty draft (after a send) starts unmarked.
-  useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const beginSendFocus = useComposerSendFocus(composerRef);
   const composerSelection = useRef<number>(undefined);
   const preserveComposerLayout = useRef<(change: () => void) => void>((change) => change());
   const resizeComposer = useCallback((change: () => void) => preserveComposerLayout.current(change), []);
-  useLayoutEffect(() => {
-    if (composerSelection.current === undefined) return;
-    composerRef.current?.setSelectionRange(composerSelection.current, composerSelection.current);
-    composerSelection.current = undefined;
-  }, [content]);
-  useAutoGrow(composerRef, content, resizeComposer);
   const channelsButtonRef = useRef<HTMLButtonElement>(null);
   const channelsCloseRef = useRef<HTMLButtonElement>(null);
   const rosterButtonRef = useRef<HTMLButtonElement>(null);
@@ -236,6 +215,51 @@ export function App({controller, browserAccess}: AppProps) {
   const self = snapshot?.caller.member_id ? memberByID.get(snapshot.caller.member_id) : undefined;
   const humanStatus = useHumanStatus(controller, self?.kind === "human" ? self.id : undefined, self?.human_status);
   const selected = channels.find((channel) => channel.id === room.selectedChannelID);
+  const memberID = snapshot?.caller.member_id;
+  const drafts = useMemo(() => new ChannelDraftStore(browserStorage.entry, memberID ?? ""), [browserStorage, memberID]);
+  useSyncExternalStore(drafts.subscribe, drafts.snapshot, drafts.snapshot);
+  const draftChannelID = memberID && selected?.kind !== "private_mail" ? selected?.id : undefined;
+  const openComposerChannel = crossView ? undefined : draftChannelID;
+  const draft = (draftChannelID && drafts.get(draftChannelID)) || noDraft;
+  const {text: content, mentions: draftMentions, recipients, everyone: recipientsAggregate, priority, reply_to: replyTo, files} = draft;
+
+  const activeRecipientIDs = new Set(rosterMembers.map(member => member.id));
+  const audienceFor = (channelID: string) => {
+    const channel = snapshot?.channels.find(item => item.id === channelID);
+    const cohort = new Set(snapshot?.cohorts.find(item => item.channel_id === channelID)?.member_ids ?? []);
+    return rosterMembers.filter(member => channel?.global || member.kind !== "agent" || cohort.has(member.id)).map(member => member.id);
+  };
+  const channelAudience = selected ? audienceFor(selected.id) : [];
+  const recipientDefault = useRecipientDefault();
+  const defaultRecipients = (channelID: string | undefined) => {
+    if (!channelID) return {ids: [], aggregate: false};
+    const last = recipientDefault.choice === "last" ? lastRecipients(browserStorage, channelID)?.filter(id => activeRecipientIDs.has(id)) : undefined;
+    return last?.length ? {ids: last, aggregate: false} :
+      {ids: channelID === selected?.id ? channelAudience : audienceFor(channelID), aggregate: true};
+  };
+  const freshDraft = (channelID: string) => emptyChannelDraft(defaultRecipients(channelID), readLastPriority());
+  useLayoutEffect(() => {
+    if (!memberID || !snapshot) return;
+    drafts.prune(new Set(snapshot.channels.filter(channel => channel.status !== "archived" && !channel.archived_at).map(channel => channel.id)));
+  }, [drafts, memberID, snapshot?.channels]);
+  useLayoutEffect(() => {
+    if (openComposerChannel) drafts.open(openComposerChannel, freshDraft(openComposerChannel));
+    setComposeError(undefined);
+    setRecipientError(0);
+    setRecipientPickerOpen(false);
+    setMentionOpen(false);
+    setMentionToken(undefined);
+    mentionClosedAt.current = null;
+    composerSelection.current = undefined;
+  }, [drafts, openComposerChannel]);
+  // Choosing a recipient corrects the draft and removes the required-field mark.
+  useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
+  useLayoutEffect(() => {
+    if (composerSelection.current === undefined) return;
+    composerRef.current?.setSelectionRange(composerSelection.current, composerSelection.current);
+    composerSelection.current = undefined;
+  }, [content]);
+  useAutoGrow(composerRef, content, resizeComposer);
   useEffect(() => {
     if (!snapshot || selected || channels.length === 0) return;
     const fallback = channels.find((channel) => channel.global) ?? channels[0];
@@ -309,7 +333,7 @@ export function App({controller, browserAccess}: AppProps) {
   const nextUnreadID = nextUnreadChannel(channelOrder.sorted(channels).map(channel => channel.id), unreadCounts, crossView ? undefined : selected?.id);
 
   const openUnreadChannel = (channelID: string) => {
-    draftVersion.current++; messageNavigation.current++; setView("channel"); setChannelsOpen(false);
+    messageNavigation.current++; setView("channel"); setChannelsOpen(false);
     void openChannel(channelID).then(() => { if (document.activeElement === document.body) scroll.scrollerRef.current?.focus(); });
   };
   const nextKey = useRef({target: nextUnreadID, open: openUnreadChannel});
@@ -541,7 +565,7 @@ export function App({controller, browserAccess}: AppProps) {
   const channelCreatedRef = useRef(false);
   const [focusCreated, setFocusCreated] = useState(false);
   const channelCreated = (channelID: string) => {
-    channelCreatedRef.current = true; draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channelID);
+    channelCreatedRef.current = true; messageNavigation.current++; setView("channel"); void openChannel(channelID);
     setFocusCreated(true);
   };
   // The heading takes focus once the dialog has closed: while it is open the page behind it is inert and cannot take focus.
@@ -570,132 +594,109 @@ export function App({controller, browserAccess}: AppProps) {
     ? filterMentions(effectiveOrder([...(self ? [self] : []), ...rosterMembers], sidebar.order.members).map(member => ({id:member.id,name:member.display_name,kind:member.kind})), mentionToken.query)
     : filterMentions(channelOrder.sorted(channels).map(channel => ({id:channel.id,name:channel.name,kind:"channel"})), mentionToken?.query??"");
   useEffect(()=>{if(!mentionOpen||mentionCandidates.length===0)return;requestAnimationFrame(()=>document.getElementById(`${mentionListID}-${mentionIndex}`)?.scrollIntoView({block:"nearest"}));},[mentionOpen,mentionIndex,mentionCandidates.length,mentionListID]);
-  const activeRecipientIDs = new Set(activeRecipientMembers.map((member) => member.id));
-  // Everyone in the channel: every active member in # global; elsewhere the
-  // channel's agents plus the people in the room.
-  const cohort = new Set(snapshot?.cohorts.find((value) => value.channel_id === selected?.id)?.member_ids ?? []);
-  const channelAudience = activeRecipientMembers.filter((member) => selected?.global || member.kind !== "agent" || cohort.has(member.id)).map((member) => member.id);
-  const recipientDefault = useRecipientDefault();
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
   const {apple, touchOnly} = useComposerKeyboard();
   const composerKeys = composerKeyText(sendKey.choice, apple, touchOnly);
   useRoomViewport();
   const visibleRecipients = recipientPillIDs(recipients, activeRecipientIDs, recipientsAggregate ? channelAudience : []);
-  const defaultRecipients = (channelID: string | undefined): {ids: string[]; aggregate: boolean} => {
-    if (!channelID) return {ids: [], aggregate: false};
-    const last = recipientDefault.choice === "last" ? lastRecipients(browserStorage, channelID)?.filter((id) => activeRecipientIDs.has(id)) : undefined;
-    return last && last.length > 0 ? {ids: last, aggregate: false} : {ids: channelAudience, aggregate: true};
-  };
-  // A new draft in a channel starts addressed by the default (owner,
-  // 2026-10-13); a draft in progress keeps its recipients.
-  const hasDraftText = content.trim().length > 0;
-  const hasDraftContent = hasDraftText || files.length > 0;
-  const addressedChannel = useRef<string>(undefined);
-  useLayoutEffect(() => {
-    if (!selected || !snapshot || addressedChannel.current === selected.id) return;
-    addressedChannel.current = selected.id;
-    if (!hasDraftContent && !replyTo && !room.submission && !draftChannelID) {
-      setDraftChannelID(undefined);
-      const next = defaultRecipients(selected.id); setRecipients(next.ids); setRecipientsAggregate(next.aggregate);
-    }
-  });
-  const unavailableRecipients = recipients.filter((memberID) => !activeRecipientIDs.has(memberID));
-  const draftChannel = snapshot?.channels.find((channel) => channel.id === draftChannelID);
-  // Decision: text or files need a retarget warning. Serves: empty composers
-  // stay quiet (owner report). Alternative: warn on addressing changes alone
-  // (the reported false alarm). Cost: retain the target gate for real drafts.
-  const draftTargetChanged = Boolean(hasDraftContent && draftChannelID && draftChannelID !== selected?.id);
+  const hasDraftContent = content.trim().length > 0 || files.length > 0;
+  const unavailableRecipients = recipients.filter(memberID => !activeRecipientIDs.has(memberID));
   const terminalComposer = Boolean(room.blocked);
   const composeLocked = room.submission !== undefined || terminalComposer;
   const composerConnected = room.connection === "connected" && !terminalComposer;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const fileErrors = attachmentErrors(files, attachmentPolicy.limits);
-  const canSubmit = Boolean(composerConnected && selected?.id && !draftTargetChanged && unavailableRecipients.length === 0 && hasDraftContent && fileErrors.length === 0 &&
+  const canSubmit = Boolean(composerConnected && draftChannelID && unavailableRecipients.length === 0 && hasDraftContent && fileErrors.length === 0 &&
     (files.length === 0 || attachmentPolicy.limits !== undefined) &&
     room.submission?.state !== "sending" && room.submission?.state !== "uncertain");
 
-  const markDraft = () => { draftEditVersion.current++; draftVersion.current++; setDraftChannelID((current) => current ?? selected?.id); };
-  const chooseMention = (item:{id:string;name:string}) => {if(composeLocked || !mentionToken)return;const next=insertMention(content,mentionToken,item);markDraft();setContent(next.text);setDraftMentions(current=>[...current,next.mention]);composerSelection.current=next.caret;setMentionOpen(false);setMentionToken(undefined);};
-  const markAddressing = () => { draftEditVersion.current++; draftVersion.current++; if (hasDraftContent) setDraftChannelID((current) => current ?? selected?.id); };
+  const editDraft = (changes: Partial<ChannelDraft>) => {
+    if (draftChannelID) drafts.edit(draftChannelID, changes, freshDraft(draftChannelID));
+  };
+  const editText = (text: string) => editDraft({text, mentions: reconcileMentions(content, text, draftMentions)});
+  const chooseMention = (item: {id: string; name: string}) => {
+    if (composeLocked || !mentionToken) return;
+    const next = insertMention(content, mentionToken, item);
+    editDraft({text: next.text, mentions: [...draftMentions, next.mention]});
+    composerSelection.current = next.caret;
+    setMentionOpen(false);
+    setMentionToken(undefined);
+  };
   const changeFiles = (next: File[]) => {
-    if (composeLocked) return;
-    markDraft(); setFiles(next);
-    if (!hasDraftText && next.length === 0 && !replyTo) setDraftChannelID(undefined);
+    if (!composeLocked) editDraft({files: next});
   };
 
   const prepareReply = (message: Message, all: boolean) => {
-    if (!snapshot || composeLocked) return;
+    if (!snapshot || !draftChannelID || composeLocked) return;
     if (isTeamupMail(message)) { setComposeError(teamupRefusal); return; }
-    markDraft();
     const reply = replyRecipients(message, snapshot, all, channelAudience, activeRecipientIDs);
-    replyRestore.current = rememberAddressing(replyRestore.current, replyTo !== undefined, {recipients, aggregate: recipientsAggregate, channelID: selected?.id});
-    // "*" is Everyone in the channel: its audience, shown as the one aggregate pill.
     const everyone = reply.length === 1 && reply[0] === "*";
-    setRecipients(everyone ? channelAudience : reply);
-    setRecipientsAggregate(everyone);
-    setReplyTo(message.id);
+    editDraft({
+      recipients: everyone ? channelAudience : reply, everyone, reply_to: message.id,
+      replyRestore: rememberAddressing(draft.replyRestore, replyTo !== undefined, {recipients, aggregate: recipientsAggregate, channelID: draftChannelID}),
+    });
     setComposeError(undefined);
     composerRef.current?.focus();
   };
 
+  const finishSubmission = (channelID: string, submitted: ChannelDraft, admitted: boolean) => {
+    submittedDrafts.current.delete(channelID);
+    drafts.finishSend(channelID, submitted, admitted, freshDraft(channelID));
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!snapshot || !selected?.id || !canSubmit) return;
-    // No recipient: say so on the field itself and shake it, instead of
-    // silently not sending (owner, 2026-10-13).
+    if (!snapshot || !draftChannelID || !canSubmit) return;
     if (recipients.length === 0) {
-      setRecipientError((count) => count + 1);
-      // The field is re-created to restart its shake; focus the new picker.
+      setRecipientError(count => count + 1);
       requestAnimationFrame(() => recipientPickerRef.current?.focus());
       return;
     }
-    const request = createMessageRequest({channelID: selected.id, recipients, priority, content, replyTo, mentions:sortedMentions(content,draftMentions)});
-    const submittedVersion = draftVersion.current;
-    submittedDraftVersions.current.set(request.channel_id, draftEditVersion.current);
-    // The composer is disabled while sending, which drops focus from the
-    // text box or Send button to the page; a keyboard user gets it back in
-    // the text box once the send settles.
-    const form = event.currentTarget;
-    const finishFocus = beginSendFocus(form);
+    const channelID = draftChannelID;
+    const request = createMessageRequest({channelID, recipients, priority, content, replyTo, mentions: sortedMentions(content, draftMentions)});
+    const submitted = drafts.beginSend(channelID, freshDraft(channelID));
+    submittedDrafts.current.set(channelID, submitted);
+    const finishFocus = beginSendFocus(event.currentTarget);
     setComposeError(undefined);
     try {
       await controller.submitMessage(request, files);
-      submittedDraftVersions.current.delete(request.channel_id);
-      rememberRecipients(browserStorage, request.channel_id, request.recipient_member_ids);
-      const unchanged = draftVersion.current === submittedVersion;
-      setPriority((current) => priorityAfterSend(current, true, unchanged, readLastPriority()));
-      if (draftVersion.current === submittedVersion) { const next = defaultRecipients(request.channel_id); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); replyRestore.current = undefined; setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); }
+      rememberRecipients(browserStorage, channelID, request.recipient_member_ids);
+      finishSubmission(channelID, submitted, true);
     } catch (error) {
-      // An uncertain send is told by the notice with Retry alone; only a refusal gets the error line (AT-354 SF-1, SF-2).
-      const uncertain = controller.current().messageSubmissions?.[request.channel_id]?.state === "uncertain";
-      if (!uncertain) submittedDraftVersions.current.delete(request.channel_id);
-      if (!uncertain && draftVersion.current === submittedVersion) setComposeError(attachmentFailure(error));
+      // A lost answer keeps the stored sending marker and the controller's exact Retry.
+      if (controller.current().messageSubmissions?.[channelID]?.state !== "uncertain") {
+        finishSubmission(channelID, submitted, false);
+        if (controller.current().selectedChannelID === channelID) setComposeError(attachmentFailure(error));
+      }
     } finally {
-      // CO-25 names its target. While the Send button was busy, focus may have been lent to the form (KEEPPLACE P-10); that is not the person's choice.
-      finishFocus();
+      if (controller.current().selectedChannelID === channelID) finishFocus();
     }
   };
 
   const retryMessage = async (channelID: string) => {
-    const submittedVersion = submittedDraftVersions.current.get(channelID);
-    // CO-25 covers the Retry answer as it covers the first Send.
-    const form = composerRef.current?.form;
-    const finishFocus = beginSendFocus(form);
+    const submitted = submittedDrafts.current.get(channelID);
+    const finishFocus = beginSendFocus(composerRef.current?.form);
+    setComposeError(undefined);
     try {
       const {message} = await controller.retryUncertainMessage(channelID);
-      submittedDraftVersions.current.delete(channelID);
-      rememberRecipients(browserStorage, message.channel_id, message.recipient_member_ids);
-      if (submittedVersion !== undefined && submittedVersion === draftEditVersion.current) {
-        const next = defaultRecipients(selected?.id);
-        setPriority((current) => priorityAfterSend(current, true, true, readLastPriority())); setContent(""); setDraftMentions([]); setFiles([]); setReplyTo(undefined); replyRestore.current = undefined;
-        setRecipients(next.ids); setRecipientsAggregate(next.aggregate); setDraftChannelID(undefined); setComposeError(undefined);
+      rememberRecipients(browserStorage, channelID, message.recipient_member_ids);
+      if (submitted) finishSubmission(channelID, submitted, true);
+    } catch (error) {
+      if (controller.current().messageSubmissions?.[channelID]?.state !== "uncertain") {
+        if (submitted) finishSubmission(channelID, submitted, false);
+        if (controller.current().selectedChannelID === channelID) setComposeError(failureText(error));
       }
-    } catch (error) { if (controller.current().messageSubmissions?.[channelID]?.state !== "uncertain") setComposeError(failureText(error)); }
-    finally { finishFocus(); }
+    } finally {
+      if (controller.current().selectedChannelID === channelID) finishFocus();
+    }
   };
 
-  const messageMember = (target: Member) => { markAddressing(); setRecipients([target.id]); setRosterOpen(false); requestAnimationFrame(() => composerRef.current?.focus()); };
+  const messageMember = (target: Member) => {
+    editDraft({recipients: [target.id], everyone: false});
+    setRosterOpen(false);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
   // The roster rows compare their actions by identity, so this one is stable and calls the current handler (AT-399 rule 1).
   const messageMemberNow = useRef(messageMember);
   messageMemberNow.current = messageMember;
@@ -786,7 +787,7 @@ export function App({controller, browserAccess}: AppProps) {
           <Button variant="ghost" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
             data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
             onClick={() => {
-              draftVersion.current++; messageNavigation.current++; setView("channel"); void openChannel(channel.id);
+              messageNavigation.current++; setView("channel"); void openChannel(channel.id);
               // From the phone drawer, focus moves to the conversation it opened.
               if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
             }}>
@@ -889,7 +890,12 @@ export function App({controller, browserAccess}: AppProps) {
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
         {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
-          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => { const outcome = cancelReply(replyRestore.current, selected?.id, hasDraftContent, defaultRecipients); replyRestore.current = undefined; markDraft(); setReplyTo(undefined); if (outcome.kind === "set") { setRecipients(outcome.addressing.ids); setRecipientsAggregate(outcome.addressing.aggregate); } composerRef.current?.focus(); if (outcome.kind === "set" ? outcome.clearDraftChannel : !hasDraftContent) setDraftChannelID(undefined); }} /></div>}
+          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => {
+            const outcome = cancelReply(draft.replyRestore, selected.id, hasDraftContent, defaultRecipients);
+            editDraft({reply_to: undefined, replyRestore: undefined, ...(outcome.kind === "set" ?
+              {recipients: outcome.addressing.ids, everyone: outcome.addressing.aggregate} : {})});
+            composerRef.current?.focus();
+          }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
           aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">To</legend>
@@ -903,7 +909,7 @@ export function App({controller, browserAccess}: AppProps) {
           {visibleRecipients.length > 0 && <ul ref={recipientStripRef} className="recipient-chips" data-scroll="">{visibleRecipients.map((id) => {
             const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
             return <li key={id}><TruncatedText text={label} />
-              <IconButton icon="close" label={`Remove ${label}`} disabled={composeLocked} onClick={() => { markAddressing(); setRecipientsAggregate(false); setRecipients(id === "*" ? recipients.filter((value) => !channelAudience.includes(value)) : recipients.filter((value) => value !== id)); }} /></li>;
+              <IconButton icon="close" label={`Remove ${label}`} disabled={composeLocked} onClick={() => { editDraft({everyone: false, recipients: id === "*" ? recipients.filter(value => !channelAudience.includes(value)) : recipients.filter(value => value !== id)}); }} /></li>;
           })}</ul>}
           {/* A balloon pointing at the picker: it floats, so nothing moves. */}
           {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="error-balloon" role="alert">Choose who this message is for.</p>}
@@ -911,21 +917,18 @@ export function App({controller, browserAccess}: AppProps) {
         <RecipientPicker open={recipientPickerOpen} onClose={() => setRecipientPickerOpen(false)} id={recipientPickerID}
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
           recipients={recipients} audience={channelAudience} trigger={recipientPickerRef} composer={composerRef} heading={messagesHeadingRef}
-          onSelect={(ids, everyone) => {markAddressing();setRecipientError(0);setRecipientsAggregate(everyone);setRecipients(current => [...current, ...ids.filter(id => !current.includes(id))]);}} />
-        <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { markAddressing(); rememberPriority(next); setPriority(next); }} />
+          onSelect={(ids, everyone) => {setRecipientError(0); editDraft({everyone, recipients: [...recipients, ...ids.filter(id => !recipients.includes(id))]});}} />
+        <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { rememberPriority(next); editDraft({priority: next}); }} />
         </div>
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
-          {unavailableRecipients.map((memberID) => <label className="ui-choice" key={memberID}><Input className="ui-choice-mark" type="checkbox" disabled={composeLocked} checked onChange={() => { markAddressing(); setRecipientsAggregate(false); setRecipients((current) => current.filter((id) => id !== memberID)); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
-        </div>}
-        {draftTargetChanged && <div className="notice warning draft-retarget" role="alert"><p>This draft was started in # {draftChannel?.name ?? draftChannelID}. Review recipients before sending in # {selected.name}.</p>
-          <Button variant="outline" type="button" disabled={composeLocked} onClick={() => { markDraft(); setDraftChannelID(selected.id); }}>Retarget draft to # {selected.name}</Button>
+          {unavailableRecipients.map((memberID) => <label className="ui-choice" key={memberID}><Input className="ui-choice-mark" type="checkbox" disabled={composeLocked} checked onChange={() => { editDraft({everyone: false, recipients: recipients.filter(id => id !== memberID)}); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
         <Presence reuse closing={{"data-closing": "", inert: true}}>{!composeLocked&&mentionOpen&&mentionToken&&<MentionPopup composer={composerForm} box={mentionBox(composerForm)} id={mentionListID} className="mention-picker mention-popover" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>
         <div className="composer-box">
         <Textarea className="ui-input ui-textarea" id="composer-text" rows={1} ref={composerRef} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked} value={content}
           aria-haspopup={mentionOpen?"listbox":undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
           onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(content,caret);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
-          onBlur={()=>{mentionClosedAt.current=null;setMentionOpen(false);}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;markDraft(); setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); if (!next.trim() && files.length === 0 && !replyTo) setDraftChannelID(undefined); }}
+          onBlur={()=>{mentionClosedAt.current=null;setMentionOpen(false);}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); }}
           onPaste={(event) => {
             if (composeLocked) { event.preventDefault(); return; }
             const pasted = Array.from(event.clipboardData.files);
@@ -947,10 +950,17 @@ export function App({controller, browserAccess}: AppProps) {
               event.preventDefault();
               const {selectionStart, selectionEnd} = event.currentTarget;
               composerSelection.current = selectionStart + 1;
-              const next=content.slice(0, selectionStart) + "\n" + content.slice(selectionEnd);markDraft();setDraftMentions(current=>reconcileMentions(content,next,current));setContent(next);
+              editText(content.slice(0, selectionStart) + "\n" + content.slice(selectionEnd));
             }
           }}
           aria-describedby={composerKeys.hint ? "composer-keys" : undefined} required={files.length === 0} />
+        {draft.lostFiles.length > 0 && <Alert tone="info"
+          title={`${draft.lostFiles.length === 1 ? "1 attached file wasn't kept" : `${draft.lostFiles.length} attached files weren't kept`}: ${draft.lostFiles.join(", ")}. Attach them again.`}
+          onDismiss={() => editDraft({lostFiles: []})} />}
+        {draft.restoredSending && <Alert tone="info"
+          title="This draft may already have been sent. Check the conversation before sending."
+          onDismiss={() => editDraft({sending: false, restoredSending: false})} />}
+        {draftChannelID && drafts.storageRefused(draftChannelID) && <p className="field-note" role="status">This browser can't keep this draft after a reload.</p>}
         {room.submission?.state === "sending" && files.length > 0 && <progress aria-label="Upload progress" max={room.submission.progress?.total}
           value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
