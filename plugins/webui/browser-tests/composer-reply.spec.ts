@@ -158,6 +158,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme});
     await load(page);
     await reply(page);
+    // Scan the settled composer after the Message actions sheet and its exit guards unmount.
+    const actionsSheet = page.locator('[data-slot="sheet-portal"]').filter({
+      has: page.locator('[data-slot="sheet-title"]').filter({hasText: /^Message actions$/}),
+    });
+    await expect(actionsSheet).toHaveCount(0);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   });
 }
