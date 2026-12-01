@@ -5,6 +5,15 @@ import type {RoomController} from "./state";
 // Serves: uninterrupted browsing in both directions. Evidence: Zulip loads when the pointer nears an end.
 // Alternative: a visible sentinel alone eagerly crawls short or hidden views; a 64 px edge loads too late for a fast reader.
 // Cost: local preference, input/scroll guard and retained paging-error state.
+/**
+ * After the history error is dismissed with focus on its Dismiss button, focus goes to the Load older / Retry button, but only when the page lost it, and
+ * without scrolling: that button sits at the top of the messages, and a reader who scrolled away keeps the message being read (AT-409 rule 2, A-13).
+ */
+export function refocusLoadOlder(scroller: HTMLElement | null): void {
+  if (scroller?.ownerDocument.activeElement !== scroller?.ownerDocument.body) return;
+  scroller?.querySelector<HTMLButtonElement>(".load-older")?.focus({preventScroll: true});
+}
+
 export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, controller: RoomController,
   enabled: boolean, channelID: string | undefined): {onScroll: () => void} {
   const current = useRef({enabled, channelID});

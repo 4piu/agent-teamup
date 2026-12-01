@@ -8,7 +8,7 @@ import {observeRecipientStrip} from "./recipient-strip";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {useConversationFocus, useConversationVirtual} from "./conversation-virtual";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
-import {useHistoryAutoload} from "./history-autoload";
+import {refocusLoadOlder, useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField, usePriorityDelays} from "./priority-field";
 import {DragHandle, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-order-ui";
@@ -890,7 +890,7 @@ export function App({controller, browserAccess}: AppProps) {
             const focused = document.activeElement === event.currentTarget;
             controller.dismissOlderError();
             requestAnimationFrame(() => {
-              if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.querySelector<HTMLButtonElement>(".load-older")?.focus();
+              if (focused) refocusLoadOlder(scroll.scrollerRef.current);
             });
           }} /></span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
