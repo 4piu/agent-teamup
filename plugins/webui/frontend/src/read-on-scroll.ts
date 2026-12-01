@@ -124,7 +124,7 @@ export const documentAttending = (): boolean =>
  * `reachesLatest` is false while newer messages remain unloaded.
  */
 export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement | null>; active: boolean; enabled: boolean; ready?: () => boolean; channelID: string | undefined;
-  reachesLatest: boolean; isUnread: (id: string) => boolean; onSeen: (ids: string[]) => void; messages: unknown}): {check: () => void} {
+  reachesLatest: boolean; virtualRows?: (root: HTMLElement) => {ids: string[]; crossed: number}; isUnread: (id: string) => boolean; onSeen: (ids: string[]) => void; messages: unknown}): {check: () => void} {
   const latest = useRef(options);
   latest.current = options;
   const model = useRef<ReadOnScroll | undefined>(undefined);
@@ -134,6 +134,13 @@ export function useReadOnScroll(options: {scroller: React.RefObject<HTMLElement 
     if (!active || !root) { model.current = undefined; return; }
     const view = (): ReadView => {
       const box = root.getBoundingClientRect();
+      const virtual = latest.current.virtualRows?.(root);
+      if (virtual) {
+        // The loaded prefix counts as crossed even when it has no mounted DOM.
+        const rows = virtual.ids.map((id, index) => ({id, top: index < virtual.crossed ? -1 : 0, unread: latest.current.isUnread(id)}));
+        return {rows, scrollerTop: 0, reachesLatest: latest.current.reachesLatest,
+          atBottom: root.scrollHeight - root.clientHeight - root.scrollTop <= bottomSlack};
+      }
       const rows: ReadRow[] = [];
       for (const element of root.querySelectorAll<HTMLElement>("li[data-message-id]")) {
         const id = element.dataset.messageId!;

@@ -6,6 +6,13 @@ const bottomSlack = 48;
 /** Raised by a row that reveals a focused control, so the scroller stops following the latest. */
 export const revealEvent = "teamup-focus-reveal";
 
+interface VirtualConversationScroll {
+  scroller: React.RefObject<HTMLElement | null>;
+  list: React.RefObject<HTMLOListElement | null>;
+  offsetForMessage: (id: string) => number | undefined;
+  reachesLatest: boolean;
+}
+
 export interface ConversationScroll {
   scrollerRef: React.RefObject<HTMLElement | null>;
   onScroll: () => void;
@@ -34,8 +41,11 @@ export interface ConversationScroll {
  * is not. The reader's own sent message always brings the view to it.
  */
 export function useConversationScroll(messages: Message[], change: MessageChange | undefined, channelID: string | undefined,
-  channelName: string, selfID: string | undefined): ConversationScroll {
-  const scrollerRef = useRef<HTMLElement | null>(null);
+  channelName: string, selfID: string | undefined, virtual?: VirtualConversationScroll): ConversationScroll {
+  const ownScroller = useRef<HTMLElement | null>(null);
+  const scrollerRef = virtual?.scroller ?? ownScroller;
+  const virtualState = useRef(virtual);
+  virtualState.current = virtual;
   const mounted = useRef<HTMLElement | null>(null);
   const atBottom = useRef(true);
   // A focus reveal puts the reader in browsing at once, before its scroll event; any return to the bottom ends it.
@@ -91,15 +101,33 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, []);
 
+  const visibleSelector = virtual ? "li[data-message-id]" : "[data-message-id] article";
+  const restoreAnchor = useCallback(() => {
+    const scroller = scrollerRef.current;
+    const kept = anchor.current;
+    if (!scroller || !kept) return false;
+    const selector = `[data-message-id="${CSS.escape(kept.id)}"]${virtualState.current ? "" : " article"}`;
+    const item = scroller.querySelector<HTMLElement>(selector);
+    if (item) {
+      const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
+      if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+      return true;
+    }
+    const offset = virtualState.current?.offsetForMessage(kept.id);
+    if (offset === undefined) return false;
+    scroller.scrollTop = offset - kept.offset;
+    return true;
+  }, [scrollerRef]);
+
   const recordPosition = useCallback((chooseAnchor = true) => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     atBottom.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
     setAtBottomView(atBottom.current);
     const top = scroller.getBoundingClientRect().top;
-    const visible = [...scroller.querySelectorAll<HTMLElement>("[data-message-id] article")].find((item) => item.getBoundingClientRect().bottom > top);
-    if (chooseAnchor || !anchor.current) anchor.current = visible ? {id: visible.closest<HTMLElement>("[data-message-id]")!.dataset.messageId!, offset: visible.getBoundingClientRect().top - top} : undefined;
-  }, []);
+    const visible = [...scroller.querySelectorAll<HTMLElement>(visibleSelector)].find((item) => item.getBoundingClientRect().bottom > top);
+    if ((chooseAnchor || !anchor.current) && (visible || !virtualState.current)) anchor.current = visible ? {id: visible.closest<HTMLElement>("[data-message-id]")!.dataset.messageId!, offset: visible.getBoundingClientRect().top - top} : undefined;
+  }, [scrollerRef, visibleSelector]);
 
   // Decision: restore the conversation in the same layout transaction as a
   // sibling resize. Serves: composer growth must not expose the browser's
@@ -113,7 +141,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const wasAtBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
     const beforeTop = scroller.scrollTop;
     const kept = anchor.current;
-    const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"] article`);
+    const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"]${virtualState.current ? "" : " article"}`);
     const beforeOffset = item?.getBoundingClientRect().top;
     change();
     if (wasAtBottom) scrollToBottom();
@@ -138,17 +166,11 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (!scroller) { mounted.current = null; return; }
     const remounted = mounted.current !== scroller;
     mounted.current = scroller;
-    const restoreAnchor = () => {
-      const kept = anchor.current;
-      const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"] article`);
-      if (!kept || !item) { anchor.current = undefined; return false; }
-      scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
-      return true;
-    };
     // Judged from the layout before this update, not only from scroll events,
     // which may not have run yet after a programmatic or very recent scroll.
     const wasAtBottom = !revealed.current && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
-    if (before.channelID !== channelID) {
+    if (before.channelID !== channelID || remounted) {
+      anchor.current = undefined;
       // A new channel opens at its latest message.
       setUnseen(0);
       setAnnouncement("");
@@ -157,13 +179,19 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       setUnseen(0);scrollToBottom();
     } else if ((change?.reason === "older" || change?.reason === "newer") && change.serial !== before.serial) {
       // Older messages were prepended: keep the reader on the same message.
-      if (!restoreAnchor()) scroller.scrollTop += scroller.scrollHeight - before.scrollHeight;
+      if (virtualState.current) {
+        if (wasAtBottom && virtualState.current.reachesLatest && change.reason === "newer") scrollToBottom();
+        else if (!restoreAnchor()) anchor.current = undefined;
+      } else if (!restoreAnchor()) {
+        anchor.current = undefined;
+        scroller.scrollTop += scroller.scrollHeight - before.scrollHeight;
+      }
     } else {
       const arrived = before.lastSequence === undefined ? [] : messages.filter((message) => message.accepted_sequence > before.lastSequence!);
       const own = arrived.some((message) => message.sender_member_id === selfID);
       const others = arrived.filter((message) => message.sender_member_id !== selfID).length;
       if (own || wasAtBottom) scrollToBottom();
-      else restoreAnchor();
+      else if (!restoreAnchor()) anchor.current = undefined;
       if (change?.reason === "live" && change.serial !== before.serial && others > 0) {
         announce(`${others} new ${others === 1 ? "message" : "messages"} in # ${channelName}`);
         if (!own && !wasAtBottom) setUnseen((count) => count + others);
@@ -174,23 +202,22 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     }
     recordPosition(before.channelID !== channelID || wasAtBottom);
     previous.current = {channelID, lastSequence: last?.accepted_sequence, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, serial: change?.serial};
-  }, [messages, change, channelID, channelName, selfID, scrollToBottom, recordPosition, announce]);
+  }, [messages, change, channelID, channelName, selfID, scrollToBottom, recordPosition, restoreAnchor, announce]);
 
   // A resize (window, zoom, phone keyboard, composer growth) keeps a reader at
   // the bottom there, and otherwise keeps the anchored message in place.
-  const observed = useRef<{element: HTMLElement; observer: ResizeObserver}>(undefined);
+  const observed = useRef<{element: HTMLElement; list?: HTMLOListElement | null; observer: ResizeObserver}>(undefined);
   useEffect(() => () => { observed.current?.observer.disconnect(); observed.current = undefined; }, []);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    if (observed.current?.element === scroller) return;
+    const list = virtualState.current?.list.current;
+    if (observed.current?.element === scroller && observed.current?.list === list) return;
     observed.current?.observer.disconnect();
     observed.current = undefined;
     if (!scroller || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (atBottom.current) { scrollToBottom(); return; }
-      const kept = anchor.current;
-      const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"] article`);
-      if (item && kept) scroller.scrollTop += item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
+      restoreAnchor();
       previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
     });
     observer.observe(scroller);
@@ -198,7 +225,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     // box is stable. Observe the content box too so a reader at latest stays
     // there when that late layout changes the scroll height.
     for (const child of scroller.children) observer.observe(child);
-    observed.current = {element: scroller, observer};
+    observed.current = {element: scroller, list, observer};
   });
 
   const recordPlacement = useCallback(() => {

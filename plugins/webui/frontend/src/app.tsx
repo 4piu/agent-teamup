@@ -6,6 +6,7 @@ import {cancelReply, rememberAddressing} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {observeRecipientStrip} from "./recipient-strip";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {useConversationFocus, useConversationVirtual} from "./conversation-virtual";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
 import {useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
@@ -269,7 +270,11 @@ export function App({controller, browserAccess}: AppProps) {
     if (controller.current().selectedChannelID) entryIntent.current = null;
     void controller.selectChannel(fallback.id);
   }, [controller, snapshot, selected, channels]);
-  const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id);
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  const conversation = useConversationVirtual(room.messages, scrollerRef, !crossView && room.messages.length > 0, room.hasMore, room.unreadEntry?.channelID === selected?.id ? room.unreadEntry?.id : undefined);
+  const focusConversationRow = useConversationFocus(scrollerRef);
+  const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id, {scroller: scrollerRef, list: conversation.list, offsetForMessage: conversation.offsetForMessage, reachesLatest: !room.hasNewer});
+  const virtualItems = conversation.virtualizer.getVirtualItems();
   const topMessageID = scroll.topMessageID;
   useEffect(() => { controller.setViewAnchor(topMessageID); }, [controller, topMessageID]);
   // The controller publishes before React commits. Restore keyboard focus in
@@ -302,7 +307,8 @@ export function App({controller, browserAccess}: AppProps) {
   const entryState = useMemo(() => ({unreadByID, captured: room.entryCaptured, entry: room.unreadEntry?.id, reached: room.unreadEntry?.reached}),
     [unreadByID, room.entryCaptured, room.unreadEntry?.id, room.unreadEntry?.reached]);
   const readCheck = useReadOnScroll({scroller: scroll.scrollerRef, active: !crossView && Boolean(snapshot?.caller.member_id), enabled: markReadOnScroll.enabled, ready: entryReady, channelID: selected?.id,
-    reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: entryState});
+    reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: entryState,
+    virtualRows: root => ({ids: room.messages.map(message => message.id), crossed: conversation.crossedCount(root)})});
   useEffect(() => { scrolledSinceEntry.current = false; }, [selected?.id]);
   useEffect(() => {
     const element = scroll.scrollerRef.current;
@@ -417,6 +423,7 @@ export function App({controller, browserAccess}: AppProps) {
           return;
         }
         await new Promise<void>(resolve => {
+          let requested = false;
           const reveal = () => {
             if (!current()) { resolve(); return; }
             const article = scroll.scrollerRef.current?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(entry.id)}"] article`);
@@ -424,8 +431,10 @@ export function App({controller, browserAccess}: AppProps) {
               if (!controller.current().messages.some(message => message.id === entry.id)) {
                 setUnreadError({entry, message: "Unread message is gone.", retry: false, hidden: false}); resolve(); return;
               }
+              if (!requested) requested = conversation.scrollToMessage(entry.id, "start");
               requestAnimationFrame(reveal); return;
             }
+            conversation.virtualizer.cancelScroll();
             article.scrollIntoView({block: "start"});
             article.focus({preventScroll: true});
             // This navigation owns the position even if the late unread bar
@@ -543,12 +552,20 @@ export function App({controller, browserAccess}: AppProps) {
     if (request !== messageNavigation.current) return false;
     // The loaded page renders on a later frame under load: wait for the row
     // as long as the message is still in the loaded history.
+    let requested = false;
     const reveal = () => {
       if (request !== messageNavigation.current) return;
       const scroller = scroll.scrollerRef.current;
       const article = scroller?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"] article`);
-      if (!article || !scroller) { if (controller.current().messages.some((message) => message.id === messageID)) requestAnimationFrame(reveal); return; }
+      if (!article || !scroller) {
+        if (!controller.current().messages.some(message => message.id === messageID)) return;
+        if (!requested) requested = conversation.scrollToMessage(messageID, "center");
+        requestAnimationFrame(reveal);
+        return;
+      }
+      conversation.virtualizer.cancelScroll();
       article.scrollIntoView({block: "center"});
+      scroll.recordPlacement();
       article.focus({preventScroll: true});
       article.dataset.highlight = "true";
       window.setTimeout(() => { delete article.dataset.highlight; }, 2000);
@@ -859,9 +876,12 @@ export function App({controller, browserAccess}: AppProps) {
           }} /></span>}{controller.olderError && room.connection === "connected" && controller.olderErrorHidden && <span className="error error-reserved" aria-hidden="true">Couldn't load older messages.<IconButton icon="close" label="" tabIndex={-1} /></span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
-          : <ol className="message-list">{room.messages.map((message,index) => {
+          : <ol ref={conversation.setList} className="message-list virtual-message-list" data-window-count={room.messages.length}>
+            {virtualItems.map(({index}) => {
+              const message=room.messages[index];
               const previous=room.messages[index-1];
-              return <ConversationItem key={message.id} message={message} previousTime={previous?.created_at}
+              return <ConversationItem key={message.id} message={message}
+                rowIndex={index} windowCount={room.messages.length} measureRow={conversation.virtualizer.measureElement} onFocus={focusConversationRow} previousTime={previous?.created_at}
                 previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids}
                 unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
                 reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined} settings={rowSettings} actions={rowActions} />;
@@ -1220,14 +1240,15 @@ interface RowSettings {
   questionStore?:QuestionStore;composeLocked:boolean;
 }
 /** Stable data and action dispatch let an unchanged row skip the entire subtree. */
-const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a}:{
+const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a,rowIndex,windowCount,measureRow,onFocus}:{
+  rowIndex:number;windowCount:number;measureRow:(row:HTMLLIElement|null)=>void;onFocus:React.FocusEventHandler<HTMLLIElement>;
   message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string[];unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
 }) {
   const day=formatDay(message.created_at),newDay=!previousTime||formatDay(previousTime)!==day;
   const continued=!newDay&&previousSender===message.sender_member_id&&previousRecipients!==undefined&&sameRecipients({recipient_member_ids:previousRecipients},message)&&Date.parse(message.created_at)-Date.parse(previousTime!)<5*60_000;
   const archived=Boolean(s.channels.find(c=>c.id===message.channel_id)?.status==="archived"||s.channels.find(c=>c.id===message.channel_id)?.archived_at);
   const context=useMemo(()=>({members:s.members,channels:s.channels,selfID:s.selfID,controller:s.controller,onChannel:a.channel}),[s.members,s.channels,s.selfID,s.controller,a]);
-  return <li data-message-id={message.id}>
+  return <li ref={measureRow} onFocusCapture={onFocus} data-index={rowIndex} data-window-last={rowIndex + 1 === windowCount ? "" : undefined} data-message-id={message.id} aria-posinset={rowIndex+1} aria-setsize={windowCount}>
     {newDay&&<h3 className="day-separator">{day}</h3>}{unread&&<div className="unread-divider">New messages</div>}
     <MessageRow message={message} senderName={messageSenderName(message,s.members)} recipientNames={message.recipient_member_ids.map(id=>memberName(s.members,id)).join(", ")}
       continued={continued} reply={reply}

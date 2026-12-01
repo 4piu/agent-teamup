@@ -103,6 +103,10 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .history-paging .error .icon-button { vertical-align: middle; margin-inline-start: var(--space-1); }
 .history-paging .error .icon-button { min-width: 1.5rem; min-height: 1.5rem; padding: var(--space-0_5); flex: none; }
 .message-list { display: flex; flex-direction: column; gap: 0; margin: var(--space-2) 0; }
+.messages-region:has(> .virtual-message-list) { overflow-anchor: none; }
+.virtual-message-list { display: block; position: relative; }
+.virtual-message-list > li { position: absolute; inset-inline: 0; display: flow-root; }
+.virtual-message-list > li:not([data-window-last]) { padding-block-end: var(--virtual-message-gap, 0); }
 /* Compact message rows (polish phase 2). */
 .message-row { padding: var(--space-1_5) var(--space-2_5); border-radius: var(--radius-md); }
 /* The highlight is inset 2px top and bottom so two highlighted neighbours never touch (PAGEPOLISH M-1). */
@@ -1152,6 +1156,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
     --message-toolbar-clearance: var(--space-5);
     margin-block-start: var(--message-toolbar-clearance);
     gap: var(--space-3);
+    --virtual-message-gap: var(--space-3);
   }
   .message-list .message-row { padding-block-start: var(--message-toolbar-clearance); }
   .message-list :is(.day-separator, .unread-divider) + .message-row {
