@@ -920,6 +920,10 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     mailboxCalls.push({path});
     response.writeHead(204, securityHeaders); return response.end();
   }
+  if (request.method === "POST" && path === "/api/v1/session/human-activity") {
+    mailboxCalls.push({path});
+    response.writeHead(204, securityHeaders); return response.end();
+  }
   if (request.method === "PUT" && path === "/api/v1/session/human-status") {
     const choice = await body(request); mailboxCalls.push({path, ...choice});
     const current = snapshot.members.find((member) => member.id === snapshot.caller.member_id).human_status;

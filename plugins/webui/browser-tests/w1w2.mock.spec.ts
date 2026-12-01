@@ -97,7 +97,7 @@ test("W2-1 R-15/interface storage: default and every preference; automatic retur
   await expect(select.locator("option")).toHaveText(["5 min", "10 min", "15 min", "30 min", "1 hour", "Never"]);
   await select.selectOption("5"); expect(await page.evaluate(() => localStorage.getItem("teamup.autoAwayMinutes"))).toBe("5");
   await page.keyboard.press("Escape"); await page.clock.runFor(299000); expect(await statusCalls(page)).toEqual([]);
-  await page.clock.runFor(1000); await expect.poll(() => statusCalls(page)).toEqual([{path: "/api/v1/session/human-status", state: "away", automatic: true}]);
+  await page.clock.runFor(1000); await expect.poll(() => statusCalls(page)).toEqual([{path: "/api/v1/session/human-status", state: "away", automatic: true, idle_minutes: 5}]);
   await page.getByRole("textbox", {name: "Message", exact: true}).press("a");
   await expect.poll(async () => (await statusCalls(page)).at(-1)).toMatchObject({state: "available", automatic: true});
   expect(await page.evaluate(() => Number(localStorage.getItem("teamup.lastActivityAt")))).toBeGreaterThan(0);

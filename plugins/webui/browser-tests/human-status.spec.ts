@@ -69,13 +69,14 @@ test("AT-344 AW-1/AW-2 the away row reads \"Away after idle\" with short options
   await expectLayoutBounds(page, info, `AT-344 away row ${width}`);
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
 });
-test("auto-away uses no activity call, restores on input, and honors Off", async ({page, request}) => {
+test("auto-away reports activity passively, restores on input, and honors Off", async ({page, request}) => {
   const panel = await settings(page);
   await panel.getByRole("combobox", {name: "Away after idle", exact: true}).selectOption("5");
   await page.keyboard.press("Escape");
   await page.clock.fastForward(5 * 60000);
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json()).filter((call: {path: string; automatic?: boolean}) => call.path.endsWith("human-status") && call.automatic).length).toBe(1);
   let calls = await (await request.get(`${mock}/test/mailbox-calls`)).json();
+  expect(calls.some((call: {path: string}) => call.path === "/api/v1/session/human-activity")).toBe(true);
   expect(calls.filter((call: {path: string}) => call.path === "/api/v1/session:use")).toHaveLength(0);
   // Inspect without a pointer/focus event, which itself is real activity.
   await expect(page.getByRole("button", {name: "Your status", includeHidden: true})).toHaveAttribute("data-status", "away");
