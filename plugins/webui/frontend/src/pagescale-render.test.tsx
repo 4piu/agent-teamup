@@ -28,6 +28,29 @@ afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreA
 const message=(n:number):Message=>({id:`m${n}`,accepted_sequence:n,channel_id:"c",sender_member_id:"me",recipient_member_ids:["me"],content:{format:"text/plain",text:`text ${n}`},priority:"normal",created_at:"2026-11-04T00:00:00Z"});
 const member={id:"me",kind:"human",display_name:"Me",membership:"active",presence:"online",activity:null,runtime:null,worker:null,control_mode:null,authority_epoch:1};
 
+type RenderFiber = {
+  tag: number;
+  flags: number;
+  stateNode: unknown;
+  child: RenderFiber | null;
+  sibling: RenderFiber | null;
+  return: RenderFiber | null;
+};
+
+function rowOwner(root: Root, row: HTMLLIElement): RenderFiber {
+  const current = (root as unknown as {_internalRoot: {current: RenderFiber}})._internalRoot.current;
+  function findRow(fiber: RenderFiber | null): RenderFiber | null {
+    if (!fiber || fiber.stateNode === row) return fiber;
+    return findRow(fiber.child) ?? findRow(fiber.sibling);
+  }
+  // AT-399 measures the nearest function that owns the list item. Checking
+  // only MessageRow rendering would miss work in the host row wrapper.
+  let owner = findRow(current)?.return;
+  while (owner && ![0, 11, 14, 15].includes(owner.tag)) owner = owner.return;
+  if (!owner) throw new Error("No function owns the mounted conversation row");
+  return owner;
+}
+
 it.each([true,false])("PAGESCALE changes only the source and dependent row, original loaded=%s",async loaded=>{
   const source={onopen:null,onerror:null,onmessage:null,close(){},addEventListener:vi.fn()};
   const listeners=new Map<string,(event:MessageEvent<string>)=>void>();
@@ -54,7 +77,15 @@ it.each([true,false])("PAGESCALE changes only the source and dependent row, orig
   await controller.start();
   listeners.get("live.snapshot")!({data:JSON.stringify(snapshot.live)} as MessageEvent<string>);
   const store=new BrowserPreferenceStore({projectID:"render-p",publicPrefix:"/test/"});
-  await act(async()=>root.render(<BrowserStorageProvider store={store}><App controller={controller}/></BrowserStorageProvider>));
+  const renderApp = () => act(async () => root.render(
+    <BrowserStorageProvider store={store}><App controller={controller}/></BrowserStorageProvider>,
+  ));
+  await renderApp();
+  const stableRow = host.querySelector<HTMLLIElement>('[data-message-id="m3"]')!;
+  expect(stableRow).toBeTruthy();
+  expect([14, 15]).toContain(rowOwner(root, stableRow).tag);
+  await renderApp();
+  expect(rowOwner(root, stableRow).flags & 1).toBe(0);
   const emit=async(sequence:number,id:string,kind:string)=>act(async()=>{
     listeners.get("durable.event")!({data:JSON.stringify({sequence,event_type:kind,resource_type:"message",resource_id:id})} as MessageEvent<string>);
     // The event-collection window (50 or 100 ms), not the unread summary's own wait.
