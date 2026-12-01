@@ -158,7 +158,13 @@ test("C-4: Plugins and Diagnostics show each decided removal and replacement", a
   await expect(plugins.getByText("Starts agents in their apps and controls them for the room.")).toHaveCount(0);
   await expect(plugins.getByText("Mirrors channels to Discord.", {exact: true})).toBeVisible();
   await expect(plugins.getByText("Mirrors room channels to Discord.", {exact: true})).toHaveCount(0);
-  await expect(plugins.getByText("This page.", {exact: true})).toBeVisible();
+  const clientNote = "About Web UI";
+  await expect(plugins.getByText("This page.", {exact: true})).toBeHidden();
+  await plugins.getByRole("button", {name: clientNote, exact: true}).click();
+  const aboutClient = page.getByRole("dialog", {name: clientNote, exact: true});
+  await expect(aboutClient.getByText("This page.", {exact: true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(aboutClient).toBeHidden();
   await expect(plugins.getByText("This page. It is started from the terminal.")).toHaveCount(0);
   await plugins.getByRole("tab", {name: "Diagnostics", exact: true}).click();
   await expect(plugins.getByRole("heading", {name: "Managed workers"})).toHaveCount(0);

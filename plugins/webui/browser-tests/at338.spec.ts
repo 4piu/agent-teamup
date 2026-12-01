@@ -30,7 +30,7 @@ async function groupedRows(panel: Locator, width: number) {
       borderY:parseFloat(style.borderTopWidth)+parseFloat(style.borderBottomWidth),
       height:row.getBoundingClientRect().height, paddingX:parseFloat(style.paddingLeft), paddingY:parseFloat(style.paddingTop),
       stacked:c.top >= l.bottom - 1, columns:c.left >= l.right - 1,
-      wide:Boolean(control.querySelector("textarea")), disclosure:row.matches("button[aria-expanded]"), labelColumnWidth:labelColumn.width,
+      wide:Boolean(control.querySelector("textarea")), disclosure:row.matches("button[aria-expanded], .settings-advanced-toggle"), labelColumnWidth:labelColumn.width,
       expectedLabelWidth:16 * parseFloat(getComputedStyle(document.documentElement).fontSize),
       valueLeft:c.left, radios:control.getAttribute("role") === "radiogroup",
       firstChoiceLeft:choiceLefts.length ? Math.min(...choiceLefts) : null};

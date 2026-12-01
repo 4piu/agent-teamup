@@ -210,6 +210,9 @@ for (const width of [1440, 900, 390]) {
       await report.click();
       await assertBubble(page, report, reportName, reports);
       await scan("General", reportName);
+      const notificationWarning = "Why Desktop notifications is unavailable";
+      await tip(panel, notificationWarning).click();
+      await scan("General notification warning", notificationWarning);
 
       await panel.getByRole("tab", {name: "Room", exact: true}).click();
       const roomInfo = "About Room instructions";
@@ -232,6 +235,8 @@ for (const width of [1440, 900, 390]) {
       await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
       const pluginWarning = "Why Managed agents is unavailable";
       await tip(panel, pluginWarning).click();
+      await expect(bubble(page, pluginWarning)).toBeVisible();
+      await page.screenshot({path: info.outputPath(`plugin-warning-${width}-${theme}.png`), animations: "disabled"});
       await scan("Plugins list", pluginWarning);
 
       await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
