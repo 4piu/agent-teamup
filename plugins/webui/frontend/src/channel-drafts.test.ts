@@ -262,8 +262,8 @@ describe("AT-412 channel drafts", () => {
     const events: Event[] = ["key", "flush", "send", "admit", "fail", "other", "refuse", "allow"];
     // Reference model of whose record is in storage. A is the tab under test, B another tab. `version` counts writes to storage; a
     // guarded write by A is skipped when storage changed since A last wrote or read it (`seen`).
-    function model(sequence: Event[]): string | undefined {
-      let stored: string | undefined, version = 0, seen = 0, refused = false;
+    function model(sequence: Event[], restored: boolean): string | undefined {
+      let stored: string | undefined = restored ? "r0" : undefined, version = 0, seen = 0, refused = false;
       let memory = "t0", sending = false, keysSinceSend = false;
       // The unwritten change: what to write (undefined = remove the record; `memory` means the draft as it is) and with which guard.
       let pending: {guarded: boolean; afterSend: boolean; settlement?: {text: string | undefined}} | null = {guarded: false, afterSend: false};
@@ -291,9 +291,12 @@ describe("AT-412 channel drafts", () => {
       }
       return stored;
     }
-    function run(sequence: Event[]): string | undefined {
+    function run(sequence: Event[], restored: boolean): string | undefined {
       const {values, tab, refuse, allow} = setup();
       const first = tab(), second = tab(), fresh = defaults();
+      if (restored) { // an earlier session left a record whose sending marker is set; this tab restores it
+        const earlier = tab(); earlier.open("a", fresh); earlier.edit("a", {text: "r0", sending: true}, fresh); earlier.flush();
+      }
       let refusedNow = false, serial = 0, sent: ReturnType<typeof first.beginSend> | undefined, sending = false, settled = false;
       first.open("a", fresh); second.open("a", fresh);
       first.edit("a", {text: "t0"}, fresh);
@@ -321,17 +324,22 @@ describe("AT-412 channel drafts", () => {
     it("matches the reference model on all sequences", () => {
       const wrong: string[] = [];
       for (const sequence of sequences) {
-        const expected = model(sequence), actual = run(sequence);
-        if (expected !== actual) wrong.push(`${sequence.join(",")}: model ${expected}, store ${actual}`);
+        for (const restored of [false, true]) {
+          const expected = model(sequence, restored), actual = run(sequence, restored);
+          if (expected !== actual) wrong.push(`${restored ? "restored " : ""}${sequence.join(",")}: model ${expected}, store ${actual}`);
+        }
       }
       expect(wrong.slice(0, 10)).toEqual([]);
     });
     it("covers the named scenarios", () => {
       // Rex's three review findings, each as one sequence (the first edit "t0" is unwritten at the start).
-      expect(run(["flush", "send", "other", "admit"])).toBe("b1"); // marker written, another tab saved, late admission defers
-      expect(run(["refuse", "send", "allow", "other", "admit"])).toBe("b1"); // refused send-time write, no edit after
-      expect(run(["send", "key", "flush", "other", "admit"])).toBe("b2"); // an edit after Send already written defers too
-      expect(run(["send", "other", "key", "admit"])).toBe("k2"); // an unwritten edit after Send is the person's newest
+      expect(run(["flush", "send", "other", "admit"], false)).toBe("b1"); // marker written, another tab saved, late admission defers
+      expect(run(["refuse", "send", "allow", "other", "admit"], false)).toBe("b1"); // refused send-time write, no edit after
+      expect(run(["send", "key", "flush", "other", "admit"], false)).toBe("b2"); // an edit after Send already written defers too
+      expect(run(["send", "other", "key", "admit"], false)).toBe("k2"); // an unwritten edit after Send is the person's newest
+      // A restored sending marker is not a send in flight: editing it and sending again, with a refused send-time write, still defers.
+      expect(run(["refuse", "send", "allow", "other", "admit"], true)).toBe("b1");
+      expect(run(["refuse", "send", "allow", "other", "fail"], true)).toBe("b1");
     });
   });
 

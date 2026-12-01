@@ -194,7 +194,7 @@ export class ChannelDraftStore {
     const textOnly = Object.keys(changes).every(key => key === "text" || key === "mentions");
     const flipped = (before.text.trim().length > 0) !== (draft.text.trim().length > 0);
     this.entries.set(channel, {draft, raw: previous?.raw ?? null, refused: previous?.refused ?? false});
-    this.schedule(channel, defaults, before.sending && Object.keys(changes).some(key => key !== "sending" && key !== "restoredSending"));
+    this.schedule(channel, defaults, before.sending && !before.restoredSending && Object.keys(changes).some(key => key !== "sending" && key !== "restoredSending"));
     this.textRevision++;
     for (const listener of this.textListeners) listener();
     if (!textOnly || flipped) this.notify();
