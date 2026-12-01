@@ -414,6 +414,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await check("inline");
     await openQuestions(page);
     await expect(page.locator(".question-row")).toHaveCount(1);
+    // The phone drawer's Close tooltip can still be fading after navigation.
+    if (page.viewportSize()!.width < 600) {
+      await expect(page.locator(".tooltip-layer").filter({hasText: /^Close$/})).toHaveCount(0);
+    }
     await check("list");
     await page.locator(".question-row .ui-list-primary").click();
     await expect(inline(page)).toBeVisible();
