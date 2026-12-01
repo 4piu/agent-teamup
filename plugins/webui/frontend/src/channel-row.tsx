@@ -1,6 +1,7 @@
 import {menuItemClass, menuPopupClass} from "@/components/ui/dropdown-menu";
 import {Menu as BaseMenu} from "@base-ui/react/menu";
-import {useEffect, useRef, useState, type ReactNode} from "react";
+import {useCallback, useEffect, useRef, useState, type ReactNode} from "react";
+import {registerFocusPopup} from "./focus-keeper";
 import {useReturnFocusAtClose} from "./ui/focus-at-close";
 import type {MenuOrder} from "./member-menu";
 import {Icon, IconButton} from "./icons";
@@ -30,7 +31,13 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
   const order = reorder.menuOrder(id);
   const items = channelMenuItems(administrator,unread,marking,order);
   const popup = useRef<HTMLDivElement>(null);
-  const link = () => row.current?.querySelector<HTMLElement>(".channel-button") ?? null;
+  const [trigger, setTrigger] = useState<HTMLElement | null>(null);
+  const fromRow = point !== undefined;
+  const link = useCallback(() => row.current?.querySelector<HTMLElement>(".channel-button") ?? null, []);
+  const setPopup = useCallback((element: HTMLDivElement | null) => {
+    popup.current = element;
+    if (element) registerFocusPopup(element, fromRow ? link() : trigger);
+  }, [fromRow, link, trigger]);
   useReturnFocusAtClose(open, popup, link);
   const choose = (action: string) => {
     if (action === "edit") onEdit(link() ?? undefined);
@@ -54,13 +61,13 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
       {children}
       <span className="channel-row-controls" data-has-badge={Boolean(badge) || undefined}>
         {badge}
-        <BaseMenu.Trigger render={<IconButton className="channel-actions" icon="more" label={`Actions for ${name}`} onPointerDown={()=>setPoint(undefined)}/>} />
+        <BaseMenu.Trigger ref={setTrigger} render={<IconButton className="channel-actions" icon="more" label={`Actions for ${name}`} onPointerDown={()=>setPoint(undefined)}/>} />
       </span>
       {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={()=>setExplain(undefined)}/></p>}
     </li>
     <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner z-toast" align="start" sideOffset={point?0:4} collisionPadding={8}
       anchor={point ? {getBoundingClientRect:()=>new DOMRect(point.x,point.y,0,0)} : undefined}>
-      <BaseMenu.Popup ref={popup} tabIndex={0} className={`ui-popup ui-menu max-w-(--available-width) min-w-48 ${menuPopupClass}`} finalFocus={false}>
+      <BaseMenu.Popup ref={setPopup} tabIndex={0} className={`ui-popup ui-menu max-w-(--available-width) min-w-48 ${menuPopupClass}`} finalFocus={false}>
         {items.map(item=><BaseMenu.Item key={item.id} className={`ui-menu-item ${menuItemClass}`} disabled={item.disabled} aria-disabled={Boolean(item.unavailable)}
           data-unavailable={item.unavailable || undefined} onClick={()=>choose(item.id)}>
           {item.icon && <Icon name={item.icon}/>}<span>{item.label}</span>

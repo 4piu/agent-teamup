@@ -1,7 +1,7 @@
 import {useMovingAnchor} from "./moving-anchor";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {useClosing, useReleaseClosed} from "../presence";
-import {useReturnFocusAtClose} from "./focus-at-close";
+import {usePopupFocusRef, useReturnFocusAtClose} from "./focus-at-close";
 import {Popover as BasePopover} from "@base-ui/react/popover";
 import {cn} from "cn";
 import {popoverPopupClass} from "@/components/ui/popover";
@@ -52,7 +52,7 @@ export function Popover({trigger, anchor, children, label, open: wantedOpen, onO
   const [held, setHeld] = useState<"top" | "bottom" | "left" | "right">();
   const isOpen = open ?? internalOpen;
   // A popover that has started to close takes no Tab stop and no pointer while its exit motion runs (CP-7); the part stays mounted until the motion ends. The positioner is inert, not only the popup: Base UI's focus guards are tabbable siblings of the popup inside it, and a Tab that lands on one while the part unmounts drops focus to the document (AT-396).
-  const popup = useRef<HTMLDivElement>(null);
+  const [popup, setPopup] = usePopupFocusRef(triggerElement ?? (anchor && anchor instanceof HTMLElement ? anchor : null));
   // Focus returns as the popover starts to close, not when its exit motion ends (MO-2): to `finalFocus`, else the trigger, else where it was on open.
   const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => { if (isOpen) opener.current = document.activeElement as HTMLElement | null; }, [isOpen]);
@@ -71,7 +71,7 @@ export function Popover({trigger, anchor, children, label, open: wantedOpen, onO
     {trigger && <BasePopover.Trigger ref={setTriggerElement} render={trigger} />}
     {/* The popover stays 8 CSS pixels inside the viewport, or inside a supplied boundary (the page's popover inset). */}
     <BasePopover.Portal keepMounted><BasePopover.Positioner ref={setPositioner} inert={!isOpen} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} positionMethod="fixed" className="ui-positioner z-toast" anchor={movingAnchor} side={held ?? side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={collisionFor(holdSide, held, fallbackAxisSide)} collisionPadding={8}>
-      <BasePopover.Popup ref={popup} className={cn("ui-popup ui-popover max-w-popover p-3", popoverPopupClass, className)} aria-label={label} data-held={held ? "" : undefined}
+      <BasePopover.Popup ref={setPopup} className={cn("ui-popup ui-popover max-w-popover p-3", popoverPopupClass, className)} aria-label={label} data-held={held ? "" : undefined}
         onPointerDownCapture={skipNativeSelectPress} onMouseDownCapture={skipNativeSelectPress} initialFocus={initialFocus} finalFocus={false}>{children}</BasePopover.Popup>
     </BasePopover.Positioner></BasePopover.Portal>
   </BasePopover.Root>;

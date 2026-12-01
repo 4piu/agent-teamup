@@ -1,5 +1,6 @@
-import {useLayoutEffect, useState, type HTMLAttributes} from "react";
+import {useCallback, useLayoutEffect, useState, type HTMLAttributes} from "react";
 import {createPortal} from "react-dom";
+import {registerFocusPopup} from "./focus-keeper";
 
 /** Where the list stands: its edges are the message box's, its bottom edge a fixed gap above the composer. */
 export type MentionPlace = {left: number; width: number; bottom: number};
@@ -36,6 +37,9 @@ export function MentionPopup({composer, box, style, ...props}: {composer: HTMLEl
     window.visualViewport?.addEventListener("resize", update);
     return () => { observer.disconnect(); window.removeEventListener("resize", update); window.removeEventListener("scroll", update, true); window.visualViewport?.removeEventListener("resize", update); };
   }, [composer, box]);
+  const setPopup = useCallback((element: HTMLDivElement | null) => {
+    if (element) registerFocusPopup(element, composer?.querySelector<HTMLElement>("#composer-text") ?? null);
+  }, [composer]);
   if (!place) return null;
-  return createPortal(<div {...props} style={{...style, position: "fixed", left: place.left, width: place.width, bottom: place.bottom}} />, document.body);
+  return createPortal(<div {...props} ref={setPopup} style={{...style, position: "fixed", left: place.left, width: place.width, bottom: place.bottom}} />, document.body);
 }

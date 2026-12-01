@@ -1,4 +1,14 @@
-import {useLayoutEffect, useRef, type RefObject} from "react";
+import {useCallback, useLayoutEffect, useRef, type RefObject} from "react";
+import {registerFocusPopup} from "../focus-keeper";
+
+export function usePopupFocusRef(trigger: HTMLElement | null) {
+  const popup = useRef<HTMLDivElement>(null);
+  const setPopup = useCallback((element: HTMLDivElement | null) => {
+    popup.current = element;
+    if (element) registerFocusPopup(element, trigger);
+  }, [trigger]);
+  return [popup, setPopup] as const;
+}
 
 /**
  * Focus goes where it goes today the moment a popup starts to close (AT-364, MO-2), not when its exit motion ends, which is when

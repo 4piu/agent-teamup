@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach, beforeEach, describe, expect, it} from "vitest";
-import {FocusKeeper} from "./focus-keeper";
+import {FocusKeeper, registerFocusPopup} from "./focus-keeper";
 
 // KEEPPLACE A-8: P-9 (a removed control hands focus on), P-10 (an unavailable control lends focus to its region), P-11 (named targets win).
 let keeper: FocusKeeper;
@@ -67,6 +67,54 @@ describe("removal hands focus on (P-9)", () => {
     html(`<main><button id="x">x</button><button id="off" disabled>off</button><button id="hid" tabindex="-1">hid</button><button id="ok">ok</button></main>`); keeper.start();
     $("#x").focus(); $("#x").remove(); await tick();
     expect(focused()).toBe("ok");
+  });
+});
+
+describe("AT-397 focus inside a portalled popup (P-9 and P-10)", () => {
+  beforeEach(() => {
+    html(`<main><button id="unrelated">Unrelated</button></main>
+      <aside id="drawer" data-focus-region>
+        <button id="previous">Previous</button><button id="trigger">Open</button><button id="next">Next</button>
+      </aside>
+      <div id="popup" role="menu" tabindex="0">
+        <div id="one" role="menuitem" tabindex="-1">One</div>
+        <div id="two" role="menuitem" tabindex="-1">Two</div>
+        <div id="three" role="menuitem" tabindex="-1">Three</div>
+      </div>`);
+    registerFocusPopup($("#popup"), $("#trigger"));
+    keeper.start();
+    $("#two").focus();
+    expect(focused()).toBe("two");
+  });
+
+  it("A-1: hands focus to the next item when the focused item disappears", async () => {
+    $("#two").remove();
+    await tick();
+    expect(focused()).toBe("three");
+  });
+
+  it("A-2: goes to the trigger when the popup unmounts under focus", async () => {
+    $("#popup").remove();
+    await tick();
+    expect(focused()).toBe("trigger");
+  });
+
+  it("A-3: hands on from the removed trigger's place in its drawer", async () => {
+    $("#popup").remove();
+    $("#trigger").remove();
+    await tick();
+    expect(focused()).toBe("next");
+  });
+
+  it("A-4: lends to the disabled trigger's drawer and gives focus back", async () => {
+    const trigger = $("#trigger") as HTMLButtonElement;
+    $("#popup").remove();
+    trigger.disabled = true;
+    await tick();
+    expect(focused()).toBe("drawer");
+    trigger.disabled = false;
+    await tick();
+    expect(focused()).toBe("trigger");
   });
 });
 

@@ -8,8 +8,23 @@
 // change costs one comparison: nothing scans the page or a list on a message arrival.
 
 const tabbableSelector = 'a[href],button,input,select,textarea,summary,[tabindex]';
+const menuItemSelector = '[role="menuitem"],[role="menuitemradio"],[role="menuitemcheckbox"]';
+const closedPopupSelector = "[hidden],[inert],[data-closed]";
 const dialogSelector = 'dialog[open],[role="dialog"],[aria-modal="true"],[data-focus-region]';
 const keepers = new WeakMap<Document, FocusKeeper>();
+const popupTriggers = new WeakMap<HTMLElement, HTMLElement>();
+
+/** Associate a portalled non-modal popup with the control that opened it. */
+export function registerFocusPopup(popup: HTMLElement, trigger: HTMLElement | null): void {
+  if (trigger) popupTriggers.set(popup, trigger);
+  else popupTriggers.delete(popup);
+}
+
+type PopupPlace = {popup: HTMLElement; trigger: HTMLElement; mark: Range | null};
+
+function isOpenPopup(popup: HTMLElement): boolean {
+  return popup.isConnected && !popup.closest(closedPopupSelector);
+}
 
 /** Capture a dialog's return place before the modal makes the page inert or its opener leaves. */
 export function captureFocusReturn(doc: Document, target: HTMLElement | null): (current?: HTMLElement | null) => void {
@@ -38,6 +53,7 @@ export class FocusKeeper {
   private last: HTMLElement | null = null;
   /** The place just after the last focused control, kept true by the browser through any insertion or removal around it. */
   private mark: Range | null = null;
+  private popupPlaces: PopupPlace[] = [];
   /** P-10: the control that lent its focus to `region` while it is unavailable. */
   private lent: {control: HTMLElement; region: HTMLElement} | null = null;
   private handed: HTMLElement | null = null;
@@ -58,26 +74,48 @@ export class FocusKeeper {
     if (keepers.get(this.doc) === this) keepers.delete(this.doc);
     this.doc.removeEventListener("focusin", this.focusin, true);
     this.observer.disconnect();
-    this.last = null; this.mark = null; this.lent = null;
+    this.last = null; this.mark = null; this.lent = null; this.popupPlaces = [];
   }
 
   /** P-11: return synchronously, so no queued generic settlement can take this close first. */
   captureReturn(target: HTMLElement | null): (current?: HTMLElement | null) => void {
-    const place = (element: HTMLElement | null) => {
-      if (!element?.isConnected) return null;
-      const mark = this.doc.createRange();
-      mark.setStartAfter(element);
-      mark.collapse(true);
-      return mark;
-    };
-    const mark = place(target);
+    const mark = this.placeAfter(target);
     return (current = target) => {
       this.last = current;
-      this.mark = current === target ? mark : place(current);
+      this.mark = current === target ? mark : this.placeAfter(current);
+      this.popupPlaces = [];
       this.lent = null;
       if (current?.isConnected && this.available(current)) current.focus();
       else this.settleFromLast();
     };
+  }
+
+  private placeAfter(element: HTMLElement | null): Range | null {
+    if (!element?.isConnected) return null;
+    const mark = this.doc.createRange();
+    mark.setStartAfter(element);
+    mark.collapse(true);
+    return mark;
+  }
+
+  private rememberPopups(target: HTMLElement): PopupPlace[] {
+    const places: PopupPlace[] = [];
+    let element: HTMLElement | null = target;
+    while (element) {
+      // A modal's own return rule owns focus inside it.
+      if (element.matches('dialog[open],[aria-modal="true"]')) break;
+      const trigger: HTMLElement | undefined = popupTriggers.get(element);
+      if (!trigger) {
+        element = element.parentElement;
+        continue;
+      }
+      if (places.some(place => place.popup === element)) break;
+      const previous = this.popupPlaces.find(place => place.popup === element && place.trigger === trigger);
+      places.push({popup: element, trigger, mark: this.placeAfter(trigger) ?? previous?.mark ?? null});
+      // A nested portal reaches its enclosing popup through its trigger.
+      element = trigger;
+    }
+    return places;
   }
 
   private readonly focusin = (event: Event) => {
@@ -88,11 +126,10 @@ export class FocusKeeper {
     if (this.fellBackToRegion(target)) { this.arm(); return; }
     // The dialog takes focus once more just after a hand-on (its own handling of the removal): the hand-on stands.
     const handed = this.handed;
-    if (handed && handed.isConnected && this.available(handed) && target.getAttribute("tabindex") === "-1" && target.matches(dialogSelector) && target.contains(handed)) { this.handed = null; handed.focus(); return; }
+    if (handed && handed.isConnected && this.available(handed) && (target === this.popupPlaces[0]?.popup || (target.getAttribute("tabindex") === "-1" && target.matches(dialogSelector))) && target.contains(handed)) { this.handed = null; handed.focus(); return; }
     this.last = target;
-    this.mark = this.doc.createRange();
-    this.mark.setStartAfter(target);
-    this.mark.collapse(true);
+    this.mark = this.placeAfter(target);
+    this.popupPlaces = this.rememberPopups(target);
     // The person (or a rule) moved focus: nothing is given back.
     if (this.lent && target !== this.lent.region) this.lent = null;
   };
@@ -106,10 +143,11 @@ export class FocusKeeper {
     return active === null || active === this.doc.body || (active === this.last && active instanceof HTMLElement && !this.available(active)) || this.fellBackToRegion(active);
   }
 
-  /** Focus is on a dialog (or drawer) that holds the removed control's place, and the dialog took it by script only. */
+  /** The container took script focus after a control was removed, and still holds that control's place. */
   private fellBackToRegion(node: Element): boolean {
     const mark = this.mark;
-    return Boolean(this.last && !this.last.isConnected && mark && node.getAttribute("tabindex") === "-1" && node.matches(dialogSelector) && node.contains(mark.startContainer));
+    if (!this.last || this.last.isConnected || !mark || !node.contains(mark.startContainer)) return false;
+    return node === this.popupPlaces[0]?.popup || (node.getAttribute("tabindex") === "-1" && node.matches(dialogSelector));
   }
 
   private changed(records: MutationRecord[]): void {
@@ -143,22 +181,50 @@ export class FocusKeeper {
 
   private settle(): void {
     if (!this.onPage() || !this.last) return;
-    this.settleFromLast();
+    let closed: PopupPlace | undefined;
+    let region: HTMLElement | undefined;
+    for (const place of this.popupPlaces) {
+      if (isOpenPopup(place.popup)) {
+        region = place.popup;
+        break;
+      }
+      closed = place;
+    }
+    if (!closed) {
+      this.settleFromLast(region);
+      return;
+    }
+
+    const {trigger, mark} = closed;
+    this.last = trigger;
+    this.mark = mark;
+    this.lent = null;
+    if (trigger.isConnected && this.available(trigger) && this.env.rendered(trigger)) {
+      trigger.focus({preventScroll: true});
+    } else if (trigger.isConnected && !this.available(trigger)) {
+      this.settleFromLast(region);
+    } else {
+      this.settleFromPlace(region);
+    }
   }
 
-  private settleFromLast(): void {
+  private settleFromLast(popup?: HTMLElement): void {
     if (!this.last) return;
     if (this.last.isConnected) {
       if (this.available(this.last)) return;
-      const region = this.regionOf(this.last);
+      const region = popup ?? this.regionOf(this.last);
       this.lent = {control: this.last, region};
       this.focusRegion(region);
       return;
     }
+    this.settleFromPlace(popup);
+  }
+
+  private settleFromPlace(popup?: HTMLElement): void {
     const mark = this.mark;
     this.mark = null;
     if (!mark) return;
-    const region = this.regionOf(mark.startContainer);
+    const region = popup ?? this.regionOf(mark.startContainer);
     const target = this.neighbour(region, mark);
     if (target) { target.focus(); this.guard(target); } else this.focusRegion(region);
   }
@@ -185,8 +251,12 @@ export class FocusKeeper {
   /** The first able element after the place within the region, else the last before it. */
   private neighbour(region: HTMLElement, mark: Range): HTMLElement | null {
     let before: HTMLElement | null = null;
+    const menu = popupTriggers.has(region) && region.matches('[role="menu"]');
     for (const element of region.querySelectorAll<HTMLElement>(tabbableSelector)) {
-      if (element.tabIndex < 0 || !this.available(element) || !this.env.rendered(element)) continue;
+      // A menu moves focus among its items without making them Tab stops.
+      const menuItem = menu && element.matches(menuItemSelector);
+      if ((element.tabIndex < 0 && !menuItem) || (menuItem && element.hasAttribute("data-disabled")) ||
+          !this.available(element) || !this.env.rendered(element)) continue;
       if (mark.comparePoint(element, 0) > 0) return element;
       before = element;
     }
