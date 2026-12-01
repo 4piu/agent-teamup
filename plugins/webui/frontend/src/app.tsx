@@ -408,7 +408,7 @@ export function App({controller, browserAccess}: AppProps) {
     if (unreadJump.current?.id === entry.id && unreadJump.current.channelID === channelID && unreadJump.current.request === messageNavigation.current) return unreadJump.current.promise;
     const request = ++messageNavigation.current;
     setUnreadError(undefined);
-    setChannelsOpen(false);
+    if (!automatic) setChannelsOpen(false);
     const current = () => request === messageNavigation.current && controller.current().unreadEntry?.id === entry.id;
     const run = async () => {
       try {
@@ -421,7 +421,7 @@ export function App({controller, browserAccess}: AppProps) {
         const loaded = await controller.openAround(entry.id, {channelID, stillCurrent: current});
         if (!current()) return;
         // B-3: the page leaves the view the person is on only once the open has succeeded.
-        if (loaded) setView("channel");
+        if (loaded && !automatic) setView("channel");
         if (!loaded) {
           const remains = await controller.message(entry.id);
           if (!current()) return;
@@ -892,7 +892,7 @@ export function App({controller, browserAccess}: AppProps) {
             requestAnimationFrame(() => {
               if (focused && document.activeElement === document.body) scroll.scrollerRef.current?.querySelector<HTMLButtonElement>(".load-older")?.focus();
             });
-          }} /></span>}{controller.olderError && room.connection === "connected" && controller.olderErrorHidden && <span className="error error-reserved" aria-hidden="true">Couldn't load older messages.<IconButton icon="close" label="" tabIndex={-1} /></span>}</div>}
+          }} /></span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
           ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
           : <ol ref={conversation.setList} className="message-list virtual-message-list" data-window-count={room.messages.length}>

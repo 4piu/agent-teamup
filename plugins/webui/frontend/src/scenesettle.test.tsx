@@ -148,6 +148,23 @@ it.each([
   expect(document.activeElement).toBe(control);
 });
 
+it("places a late unread entry behind the open phone drawer", async () => {
+  vi.stubGlobal("matchMedia", () => ({matches: true, addEventListener() {}, removeEventListener() {}}));
+  const release = await start();
+  const trigger = document.querySelector<HTMLButtonElement>(".channels-button")!;
+  await act(async () => trigger.click());
+  const close = document.querySelector<HTMLButtonElement>("#channel-panel .drawer-close")!;
+  expect(document.activeElement).toBe(close);
+
+  await release();
+  await frame();
+  await frame();
+  await frame();
+  expect(placements).toEqual([firstUnread]);
+  expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(close);
+});
+
 it("U-1 a person's scroll before the summary keeps their place and offers the unread bar", async () => {
   const release = await start();
   await act(async () => {
