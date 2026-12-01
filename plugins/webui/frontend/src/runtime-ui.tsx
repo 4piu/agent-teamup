@@ -170,7 +170,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
       const newer = release && newerRelease(release.newest_version, plugin.observed_version);
       return <li key={plugin.plugin_id} className="plugin-row">
-        <div className="plugin-copy"><strong>{name}</strong>{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{runtime.clientNotes[plugin.plugin_id]}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
+        <div className="plugin-copy"><strong>{name}</strong>{/* A warning outranks a client note on the row: row warnings need a room-run plugin (`!client`) or a stopped-unconfirmed one, which a client's answer note never accompanies. */}{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{runtime.clientNotes[plugin.plugin_id]}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
         <Badge className="plugin-state">{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>}
         {(!client || newer || !webui) && <div className="plugin-actions">
@@ -294,7 +294,7 @@ export function runtimeRowText(plugin: PluginStatus): string {
   return `${plugin.runtime_state ?? "not started"}${plugin.runtime_reason ? ` — ${plugin.runtime_reason}` : ""}`;
 }
 
-function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
+export function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const [error, setError] = useState<string>();
   const pending = runtime.pluginPending[plugin.plugin_id];
   const act = async (action: "disable" | "stop" | "restart") => {

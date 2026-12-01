@@ -1,18 +1,31 @@
 import {Info, TriangleAlert} from "lucide-react";
-import {useId, type ReactNode} from "react";
+import {useId, useRef, useState, type ReactNode} from "react";
 import {Button} from "./button";
 import {Popover} from "./popover";
 
 /**
  * An explanation (`info`) or the reason a control can't be used (`warning`) behind a small icon (AT-426). The bubble opens on
- * hover, focus and tap; its text is also the icon's description, so a screen reader hears it on focus.
+ * hover, on keyboard focus (a pointer press that focuses the button does not open it by itself) and on tap or click; its text is also the icon's description, so a screen reader hears it on focus.
+ * Focus opens it unless a pointer press caused it, so a click doesn't open it and then toggle it shut; blur closes it unless focus moves
+ * into the bubble.
  */
 export function InfoTip({kind, label, children}: {kind: "info" | "warning"; label: string; children: ReactNode}) {
   const id = useId();
+  const [open, setOpen] = useState(false);
+  // A press focuses the button before its click: that focus must not open the bubble, or the click would toggle it shut.
+  const pressed = useRef(false);
+  // Closing returns focus to the button; that focus must not open the bubble again.
+  const closedAt = useRef(-Infinity);
+  // A blur closes it without taking focus back from where the person went.
+  const [keepFocus, setKeepFocus] = useState(false);
+  const change = (next: boolean) => { if (!next) closedAt.current = performance.now(); else setKeepFocus(false); setOpen(next); };
   const name = kind === "info" ? `About ${label}` : `Why ${label} is unavailable`;
   const Glyph = kind === "info" ? Info : TriangleAlert;
-  return <Popover openOnHover arrow collisionPadding={16} side="bottom" align="start" label={name} className="ui-info-bubble"
-    trigger={<Button variant="ghost" size="icon-sm" className={`ui-info-tip ui-info-tip-${kind}`} aria-label={name} aria-describedby={id}><Glyph size={16} aria-hidden="true" /></Button>}>
+  return <Popover openOnHover arrow collisionPadding={16} side="bottom" align="start" label={name} className="ui-info-bubble" open={open} onOpenChange={change} initialFocus={false} finalFocus={keepFocus ? false : undefined}
+    trigger={<Button variant="ghost" size="icon-sm" className={`ui-info-tip ui-info-tip-${kind}`} aria-label={name} aria-describedby={id}
+      onPointerDown={() => { pressed.current = true; }} onClick={() => { pressed.current = false; }}
+      onFocus={() => { if (!pressed.current && performance.now() - closedAt.current > 300) setOpen(true); }}
+      onBlur={(event) => { pressed.current = false; const next = event.relatedTarget; if (!(next instanceof Element && next.closest(".ui-info-bubble"))) { setKeepFocus(true); change(false); } }}><Glyph size={16} aria-hidden="true" /></Button>}>
     <div id={id} className="grid gap-2">{children}</div>
   </Popover>;
 }

@@ -38,10 +38,20 @@ describe("AT-426 InfoTip", () => {
     expect(icon().getAttribute("aria-expanded")).toBe("false");
     expect(bubble()).toBeNull();
   });
-  it("A-2 opens on keyboard focus", async () => {
-    await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
+  it("A-2 opens on keyboard focus and closes on blur", async () => {
+    await act(async () => root.render(<><InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip><button id="after">x</button></>));
     await act(async () => icon().focus());
-    expect(icon().matches(":focus")).toBe(true);
+    expect(icon().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => document.getElementById("after")!.focus());
+    expect(icon().getAttribute("aria-expanded")).toBe("false");
+  });
+  it("A-2 Escape closes the bubble and returns focus to the icon", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
+    await act(async () => icon().click());
+    expect(icon().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true})); });
+    expect(icon().getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(icon());
   });
   it("shows a warning's text first, then the row's help, on one ⚠", async () => {
     await act(async () => root.render(<FormRow label="Message sound" warning="Blocked." help="Plays a tone.">x</FormRow>));
