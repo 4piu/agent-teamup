@@ -156,7 +156,8 @@ export class FocusKeeper {
       const {control, region} = this.lent;
       if (!control.isConnected) this.lent = null;
       else if (this.doc.activeElement !== region) this.lent = null;
-      else if (this.available(control)) { this.lent = null; control.focus(); return; }
+      // Without scrolling: giving focus back must not move the pane the control sits in (a Load older press at the top of the messages holds the message being read).
+      else if (this.available(control)) { this.lent = null; control.focus({preventScroll: true}); return; }
     }
     if (!this.onPage() || !this.last) return;
     if (this.last.isConnected) {

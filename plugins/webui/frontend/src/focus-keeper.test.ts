@@ -127,6 +127,15 @@ describe("an unavailable control lends focus to its region (P-10)", () => {
     ($("#go") as HTMLButtonElement).disabled = false; await tick();
     expect(focused()).toBe("go");
   });
+  it("AT-418 gives focus back without scrolling the pane", async () => {
+    html(form); keeper.start();
+    const go = $("#go") as HTMLButtonElement, calls: unknown[] = [];
+    const original = go.focus.bind(go); go.focus = (options?: FocusOptions) => { calls.push(options); original(options); };
+    go.focus(); calls.length = 0; disable("#go"); await tick();
+    go.disabled = false; await tick();
+    expect(focused()).toBe("go");
+    expect(calls).toEqual([{preventScroll: true}]);
+  });
   it("lends when the browser has not yet applied its fix-up and the disabled control still reads as active", async () => {
     html(form); keeper.start();
     $("#go").focus(); ($("#go") as HTMLButtonElement).disabled = true; await tick();
