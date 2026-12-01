@@ -47,6 +47,7 @@ for (const theme of ["light", "dark"] as const) {
     await expectWholeReason(card, updateWarning, info.project.name === "phone");
     await card.screenshot({path:info.outputPath(`recovering-${theme}.png`)});
     await expectLayoutBounds(page, info, `${info.title} card`);
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
     expect((await new AxeBuilder({page}).options({resultTypes:["violations"]}).include(".member-card, .member-sheet").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations).toEqual([]);
     await request.post(`${mock}/test/reset`);
   });
@@ -67,6 +68,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(card.getByRole("button", {name:/^Model: /})).toBeVisible();
     await card.screenshot({path:info.outputPath(`needs-you-${theme}.png`)});
     await expectLayoutBounds(page, info, `${info.title} card`);
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
     expect((await new AxeBuilder({page}).options({resultTypes:["violations"]}).include(".member-card, .member-sheet").withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations).toEqual([]);
     await card.getByRole("button", {name:/^Model: /}).click();
     const dialog = page.getByRole("dialog", {name:"Change opencode-worker a1b2c3's model", exact:true});

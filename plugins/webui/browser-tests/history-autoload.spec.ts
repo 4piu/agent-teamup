@@ -3,7 +3,7 @@ const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
-import {expectWindowCount} from "./conversation-window";
+import {expectWindowCount, firstVisibleArticle} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const rows = (page: Page) => page.locator("#message-scroller li[data-message-id]");
@@ -73,9 +73,7 @@ test("default on loads one bounded page from actual scrolling and preserves anch
   expect(calls).toBe(0);
   await up(page);
   await expect.poll(() => calls).toBe(1);
-  const first = rows(page).first();
-  const id = await first.getAttribute("data-message-id");
-  const before = (await first.locator("article").boundingBox())!.y;
+  const {id, top: before} = await firstVisibleArticle(page);
   await page.mouse.wheel(0, -1000);
   expect(calls).toBe(1);
   release();

@@ -12,6 +12,21 @@ export async function windowCount(page: Page) {
   return Number(await conversationList(page).getAttribute("data-window-count"));
 }
 
+/** Pin the first message article a reader can actually see, not an overscan row. */
+export async function firstVisibleArticle(page: Page) {
+  return conversationList(page).evaluate(list => {
+    const viewport = list.closest("#message-scroller")!.getBoundingClientRect();
+    const articles = [...list.querySelectorAll<HTMLElement>("li[data-message-id] article")];
+    const article = articles.find(node => {
+      const box = node.getBoundingClientRect();
+      return box.bottom > viewport.top && box.top < viewport.bottom;
+    });
+    if (!article) throw new Error("no visible message article");
+    const row = article.closest<HTMLElement>("li[data-message-id]")!;
+    return {id: row.dataset.messageId!, top: article.getBoundingClientRect().top};
+  });
+}
+
 /**
  * Reach a message through the conversation's real virtual scroll surface.
  * The loaded window is intentionally larger than the mounted DOM rows.

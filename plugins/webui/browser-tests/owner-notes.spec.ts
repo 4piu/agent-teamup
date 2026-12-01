@@ -73,6 +73,7 @@ test("a reply to a message older than the loaded history loads back to it", asyn
   // msg_040 replies to msg_039, which is older than the first page: its
   // preview is read from the room, and the link loads back to it.
   await expect(row(page, "msg_039")).toHaveCount(0);
+  await reachMessage(page, "msg_040");
   const quote = row(page, "msg_040").locator(".reply-quote");
   await expect(quote).toContainText("opencode-worker a1b2c3: Short note 39");
   await quote.getByRole("button").click();

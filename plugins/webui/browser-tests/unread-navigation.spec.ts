@@ -226,6 +226,8 @@ test("a rapid ordinary channel switch retires an old unread jump and preserves t
   release(); await paint(page);
   await expect(row(page)).toHaveCount(0);
   await expect(page.locator(".unread-divider")).toHaveCount(0);
+  await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("");
+  await channels(page); await page.locator(".channel-button").filter({hasText: "# global"}).click();
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toHaveValue("Draft survives navigation");
 });
 

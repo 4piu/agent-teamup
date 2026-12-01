@@ -44,6 +44,7 @@ for (const theme of ["light", "dark"] as const) test(`one place per setting and 
   await page.keyboard.press("Escape");
   const picker = await ownProfile(page); await picker.click();
   await expect(page.getByRole("combobox", {name: "Away after idle", exact: true})).toHaveCount(1);
+  await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
   expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   await page.screenshot({path: info.outputPath(`profile-${theme}.png`)});
 });

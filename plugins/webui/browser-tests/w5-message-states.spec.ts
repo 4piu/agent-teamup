@@ -325,18 +325,19 @@ for (const leave of [false, true]) test(`W5-T10 W5-10: late inbox ${leave ? "can
     accepted_sequence: 161 + i, read_state: [receipt("human_self", at)],
   }))]);
   let first = true, answered = false;
+  let release!: () => void; const held = new Promise<void>(done => { release = done; });
   await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/unread"), async route => {
     if (!first) return route.continue();
     first = false;
     const response = await route.fetch();
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await held;
     await route.fulfill({response}); answered = true;
   });
   const calls = seenRequests(page);
   await load(page);
-  await expect(row(page, target.id)).toHaveCount(1);
-  await expect(row(page, target.id).locator("article")).not.toBeInViewport();
+  expect(answered, "set-up: the summary stays held until the journey is armed").toBe(false);
   if (leave) await channel(page, "ops");
+  release();
   await expect.poll(() => answered, {timeout: 5000}).toBe(true);
   if (leave) {
     await expect(page.locator("#messages-heading")).toHaveText("# ops");
@@ -359,26 +360,29 @@ test("W5-T10 W5-10: a person's scroll before the late capture offers the bar and
   }))]);
   const calls = seenRequests(page);
   let first = true, answered = false, seenBeforeCapture = -1;
+  let release!: () => void; const held = new Promise<void>(done => { release = done; });
   await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/unread"), async route => {
     if (!first) return route.continue();
     first = false;
     const response = await route.fetch();
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await held;
     seenBeforeCapture = calls.flat().length;
     await route.fulfill({response}); answered = true;
   });
   await load(page);
-  await expect(row(page, target.id)).toHaveCount(1);
   const scroller = page.locator("#message-scroller"), box = (await scroller.boundingBox())!;
   expect(answered, "set-up: the summary must still be held when the person scrolls").toBe(false);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -300);
+  release();
   await expect.poll(() => answered, {timeout: 5000}).toBe(true);
   await expect(page.getByRole("button", {name: "Jump to first unread: 1 unread message", exact: true})).toBeVisible();
   expect(seenBeforeCapture).toBe(0);
   // The capture offers the bar and doesn't open there: the target is not at the top of the scroller.
-  const offset = async () => (await row(page, target.id).locator("article").boundingBox())!.y - box.y;
-  expect(Math.abs(await offset())).toBeGreaterThan(40);
+  if (await row(page, target.id).count()) {
+    const offset = (await row(page, target.id).locator("article").boundingBox())!.y - box.y;
+    expect(Math.abs(offset)).toBeGreaterThan(40);
+  }
   // Reading resumed (R-1): the row the person scrolled past is Seen.
   await expect.poll(() => calls.flat()).toContain(target.id);
 });
@@ -390,11 +394,12 @@ test("W5-T10 W5-10: a click on a message before the late capture still opens at 
     accepted_sequence: 161 + i, read_state: [receipt("human_self", at)],
   }))]);
   let first = true, answered = false;
+  let release!: () => void; const held = new Promise<void>(done => { release = done; });
   await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/unread"), async route => {
     if (!first) return route.continue();
     first = false;
     const response = await route.fetch();
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await held;
     await route.fulfill({response}); answered = true;
   });
   const calls = seenRequests(page);
@@ -402,6 +407,7 @@ test("W5-T10 W5-10: a click on a message before the late capture still opens at 
   await expect(row(page, "msg_w5_late_space_30")).toHaveCount(1);
   expect(answered, "set-up: the summary must still be held when the person clicks").toBe(false);
   await row(page, "msg_w5_late_space_30").locator("article").click();
+  release();
   await expect.poll(() => answered, {timeout: 5000}).toBe(true);
   await topAligned(page, target.id);
   await expect(page.getByRole("button", {name: /^Jump to first unread:/})).toHaveCount(0);

@@ -33,9 +33,11 @@ for(const [label,n]of [['oldest',1],['20 pages',4500],['2 pages',6250]]as const)
 test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gaps or duplicates',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);const next=6601;await observeArrivalFrames(page,[`msg_live_path_${next}`]);await start(page);await attachments(page);await revealWithin(page,await attachmentAction(page,1),'msg_path_0_1');
  for(let i=0;i<3;i++){
-  const old=await shownIDs(page),before=await windowCount(page);const button=page.getByRole('button',{name:'Load newer messages',exact:true});await button.scrollIntoViewIfNeeded();await button.click();
-  const nextLast=Number(old.at(-1)!.split('_').at(-1))+100;
-  await expect.poll(async()=>(await shownIDs(page)).at(-1)).toBe(`msg_path_0_${nextLast}`);
+  const before=await windowCount(page);const button=page.getByRole('button',{name:'Load newer messages',exact:true});await button.scrollIntoViewIfNeeded();
+  const response=page.waitForResponse(r=>{const url=new URL(r.url());return url.pathname.endsWith('/api/v1/messages')&&url.searchParams.has('after_sequence')&&r.request().method()==='GET';});
+  await button.click();
+  const body=await(await response).json()as{messages:Array<{id:string}>};const nextLast=body.messages.at(-1)!.id;
+  await expect.poll(async()=>(await shownIDs(page)).at(-1)).toBe(nextLast);
   const ids=await shownIDs(page);const numbers=ids.map(id=>Number(id.split('_').at(-1)));expect(new Set(ids).size).toBe(ids.length);expect(numbers).toEqual(Array.from({length:numbers.length},(_,j)=>numbers[0]+j));
   expect(await windowCount(page)).toBe(Math.min(300,before+100));
  }

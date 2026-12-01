@@ -26,15 +26,18 @@ const offset = (page: Page, id: string) => page.evaluate(id => {
   return row && box ? row.getBoundingClientRect().top - box.getBoundingClientRect().top : null;
 }, id);
 
-/** Loads older pages (the button, as a person would) until the wanted row is shown. Asserts the window at every step. */
+/** Scrolls to older pages until the wanted virtual row is mounted. Asserts the loaded window at every step. */
 async function loadOlderUntil(page: Page, wanted: () => ReturnType<Page["locator"]>, limit = 40) {
   for (let step = 0; step < limit; step++) {
     if (await wanted().count()) return;
-    await scroller(page).evaluate(el => { el.scrollTop = 0; });
-    await expect(older(page)).toBeVisible();
-    const first = await rows(page).first().getAttribute("data-message-id");
-    await older(page).click();
-    await expect.poll(() => rows(page).first().getAttribute("data-message-id"), {message: "an older page arrives"}).not.toBe(first);
+    const response = page.waitForResponse(reply => {
+      const url = new URL(reply.url());
+      return url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("at_or_before_sequence") && reply.request().method() === "GET";
+    });
+    await scroller(page).hover(); await page.mouse.wheel(0, -10000);
+    if (await older(page).isVisible()) await older(page).click();
+    const body = await (await response).json() as {messages: Array<{id: string}>};
+    expect(body.messages.length, "an older page arrives").toBeGreaterThan(0);
     await paint(page);
     expect.soft(await windowCount(page), `at most ${WINDOW} messages in the window after older page ${step + 1} (PS-1)`).toBeLessThanOrEqual(WINDOW);
   }

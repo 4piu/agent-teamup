@@ -157,8 +157,12 @@ test("choosing a cross-channel match opens and focuses its exact message, preser
   await expect(page.locator("#messages-heading")).toHaveText("# webui");
   await expect(page.locator('[data-message-id="msg_search_24"] article')).toBeFocused();
   await expect(page.locator('[data-message-id="msg_search_24"] article')).toHaveAttribute("data-highlight", "true");
-  await expect(composer).toHaveValue("Keep this draft");
+  await expect(composer).toHaveValue("");
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+  const channels = page.getByRole("button", {name: "Channels", exact: true});
+  if (await channels.isVisible() && await channels.getAttribute("aria-expanded") !== "true") await channels.click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  await expect(composer).toHaveValue("Keep this draft");
 });
 
 test("a removed cross-channel result reports its absence and keeps the panel open", async ({page}) => {

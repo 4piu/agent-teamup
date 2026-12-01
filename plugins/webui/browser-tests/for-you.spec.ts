@@ -76,9 +76,13 @@ test("opening an item jumps to its channel and exact message while preserving a 
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await expect(page.locator('[data-message-id="msg_for_59"] article')).toBeFocused();
   await expect(page.locator('[data-message-id="msg_for_59"] article')).toHaveAttribute("data-highlight", "true");
+  await expect(input).toHaveValue("");
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+  const channels = page.getByRole("button", {name: "Channels", exact: true});
+  if (await channels.isVisible() && await channels.getAttribute("aria-expanded") !== "true") await channels.click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
   await expect(input).toHaveValue("Keep my global draft");
   await expect(page.locator(".recipient-chips")).toHaveText(recipients);
-  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
 });
 
 test("live refresh preserves loaded older pages and previews never mark hidden channel entries Seen", async ({page, request}) => {
