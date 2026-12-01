@@ -1141,25 +1141,31 @@ func TestP63O13NoAutocompactLimit(t *testing.T) {
 	}
 }
 
-// O-14: the capability report lists all four adapters (Copilot added by P6-2b, see CP-1) with the interfaces' values.
+// O-14: the capability report lists the registered adapters with their interface values.
 func TestP63O14CapabilityReport(t *testing.T) {
 	r := newP63Room(t)
 	got := r.adapters()
-	if len(got) != 4 {
-		t.Fatalf("GET /v1/hosts lists claude-stream-json, codex-app-server, copilot-acp and opencode-service: %+v", got)
-	}
 	type want struct {
 		compact, stop, model bool
 		auto                 bool
 		remove               []string
 	}
-	for id, w := range map[string]want{
-		"claude-stream-json": {false, false, true, true, []string{"keep", "delete"}},
+	wantAdapters := map[string]want{
+		"antigravity-acp":    {false, true, true, false, []string{"keep", "delete"}},
+		"claude-stream-json": {false, true, true, true, []string{"keep", "delete"}},
 		"codex-app-server":   {true, true, true, true, []string{"keep", "archive", "delete"}},
 		"copilot-acp":        {false, true, false, false, []string{"keep", "delete"}},
 		"opencode-service":   {true, true, true, false, []string{"keep", "delete"}},
-	} {
-		a := got[id]
+	}
+	if len(got) != len(wantAdapters) {
+		t.Errorf("GET /v1/hosts returned %d adapters, want %d", len(got), len(wantAdapters))
+	}
+	for id, w := range wantAdapters {
+		a, ok := got[id]
+		if !ok {
+			t.Errorf("GET /v1/hosts is missing adapter %s", id)
+			continue
+		}
 		if a.Capabilities == nil || a.Capabilities.Compact != w.compact || a.Capabilities.StopTask != w.stop || a.Capabilities.ChangeModel != w.model {
 			t.Errorf("%s capabilities: %+v", id, a.Capabilities)
 		}
