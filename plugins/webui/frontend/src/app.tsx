@@ -109,6 +109,7 @@ export function App({controller, browserAccess}: AppProps) {
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
   const [mention]=useState(()=>new MentionState());
+  const composerManualHeight=useRef<number>(undefined); // the height the person dragged: kept while the message box unmounts and returns
   const mentionListID=useId();
   const mentionClosedAt=useRef<number|null>(null);
   const [composerForm,setComposerForm]=useState<HTMLFormElement|null>(null);
@@ -974,7 +975,7 @@ export function App({controller, browserAccess}: AppProps) {
         </div>}
         <MentionPicker state={mention} listID={mentionListID} composer={composerForm} locked={composeLocked} candidatesFor={mentionCandidatesFor} choose={chooseMention} />
         <div className="composer-box">
-        <ComposerTextarea mention={mention} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor} drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
+        <ComposerTextarea manualHeight={composerManualHeight} mention={mention} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor} drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
           onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);mention.set({token,open:Boolean(token),index:0});}}
           onBlur={()=>{mentionClosedAt.current=null;mention.set({open:false});drafts.flush();}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);mention.set({token,open:Boolean(token),index:0}); }}
           onPaste={(event) => {
@@ -1365,10 +1366,10 @@ function snippetOf(text: string): string {
  * The message box: the only part that reads the draft's text as it changes, so a keystroke re-renders this and nothing else
  * (AT-421 rule 1). It follows the draft store's text notifications, not the page's.
  */
-function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayout, mention, mentionListID, candidatesFor, ...props}: {
+function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayout, manualHeight, mention, mentionListID, candidatesFor, ...props}: {
   mention: MentionState; mentionListID: string; candidatesFor: (token: MentionToken) => {id: string}[];
   drafts: ChannelDraftStore; channelID?: string; inputRef: React.RefObject<HTMLTextAreaElement | null>; selection: React.RefObject<number | undefined>;
-  preserveLayout: (change: () => void) => void;
+  preserveLayout: (change: () => void) => void; manualHeight: React.RefObject<number | undefined>;
 } & Omit<React.ComponentProps<typeof Textarea>, "value" | "ref">) {
   useSyncExternalStore(drafts.subscribeText, drafts.textSnapshot, drafts.textSnapshot);
   useSyncExternalStore(mention.subscribe, mention.snapshot, mention.snapshot);
@@ -1379,7 +1380,7 @@ function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayou
     inputRef.current?.setSelectionRange(selection.current, selection.current);
     selection.current = undefined;
   }, [text]);
-  useAutoGrow(inputRef, text, preserveLayout);
+  useAutoGrow(inputRef, text, preserveLayout, manualHeight);
   return <Textarea ref={inputRef} value={text} {...props}
     aria-haspopup={mentionOpen ? "listbox" : undefined} aria-controls={mentionOpen ? mentionListID : undefined} aria-autocomplete={mentionOpen ? "list" : undefined}
     aria-activedescendant={mentionOpen && candidatesFor(mentionToken).length ? `${mentionListID}-${mentionIndex}` : undefined} />;
@@ -1397,8 +1398,7 @@ function MentionPicker({state, listID, composer, locked, candidatesFor, choose}:
   return <Presence reuse closing={{"data-closing": "", inert: true}}>{!locked&&open&&token&&<MentionPopup composer={composer} box={mentionBox(composer)} id={listID} className="mention-picker mention-popover" role="listbox" aria-label={`${token.kind==="member"?"Members":"Channels"} to mention`}>{candidates.length===0?<p>No matches</p>:candidates.map((item,i)=><Button variant="ghost" key={item.id} id={`${listID}-${i}`} type="button" role="option" aria-selected={i===index} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}>{token.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{token.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>;
 }
 
-function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void): void {
-  const manualHeight = useRef<number>(undefined);
+function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void, manualHeight: React.RefObject<number | undefined>): void {
   const previousText = useRef(text);
   const binding = useRef<{element: HTMLTextAreaElement; measure: () => void; dispose: () => void}>(undefined);
   useEffect(() => () => binding.current?.dispose(), []);
