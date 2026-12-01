@@ -575,6 +575,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .channel-row .channel-unread-action { margin: 0; }
 .channel-row-controls { position: relative; display: inline-flex; align-items: center; flex: none; }
 .channel-row-controls[data-has-badge="true"] .channel-actions { right: calc(100% + var(--space-1)); }
+/* A queued focus must not reach the positioner's focus guards after the menu leaves. */
+.channel-menu-positioner:not(:has(> [role="menu"])) { display: none; }
 .channel-row .channel-actions { display: none; position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: 1.5rem; min-width: 1.5rem; height: 1.5rem; min-height: 1.5rem; padding: 0; }
 
 .channel-row .channel-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

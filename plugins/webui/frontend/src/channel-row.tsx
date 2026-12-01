@@ -78,8 +78,7 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
       </span>
       {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={()=>setExplain(undefined)}/></p>}
     </li>
-    {/* The positioner also contains Base UI's focus guards. A queued focus must not reach them after the menu leaves. */}
-    <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner z-toast [&:not(:has(>[role=menu]))]:hidden" align="start" sideOffset={point?0:4} collisionPadding={8}
+    <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner channel-menu-positioner z-toast" align="start" sideOffset={point?0:4} collisionPadding={8}
       anchor={point ? {getBoundingClientRect:()=>new DOMRect(point.x,point.y,0,0)} : undefined}>
       <BaseMenu.Popup ref={setPopup} tabIndex={0} className={`ui-popup ui-menu max-w-(--available-width) min-w-48 ${menuPopupClass}`} finalFocus={false}>
         {items.map(item=><BaseMenu.Item key={item.id} className={`ui-menu-item ${menuItemClass}`} disabled={item.disabled} aria-disabled={Boolean(item.unavailable)}

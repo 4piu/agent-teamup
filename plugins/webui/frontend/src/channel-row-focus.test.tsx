@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import {readFileSync} from "node:fs";
 import {act} from "react";
 import {createRoot} from "react-dom/client";
-import styles from "./styles.css?raw";
 import {expect, it, vi} from "vitest";
 import {ChannelRow} from "./channel-row";
 import {FocusKeeper} from "./focus-keeper";
@@ -25,8 +25,10 @@ it.each([
   const frames: (() => void)[] = [];
   const keeper = new FocusKeeper(document, {frame: (run) => frames.push(run), rendered: () => true});
   const sheet = document.createElement("style");
-  sheet.textContent = styles;
-  if (close === "remove-before-queued-focus") document.head.append(sheet);
+  if (close === "remove-before-queued-focus") {
+    sheet.textContent = readFileSync("frontend/src/styles.css", "utf8");
+    document.head.append(sheet);
+  }
   const settle = async () => {
     await act(async () => { await new Promise((done) => setTimeout(done, 35)); });
     await act(async () => { for (const frame of frames.splice(0)) frame(); });
