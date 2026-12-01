@@ -90,7 +90,13 @@ test("AT409 A-1/A-3 mounts only the view and holds two prepends plus a trimmed a
   await loadOlderWithoutScrolling(page, 200);
   await loadOlderWithoutScrolling(page, 300);
 
-  await scroller(page).evaluate(element => { element.scrollTop = 0; }); await paint(page);
+  // Arm history autoload just inside its top threshold. Starting at zero made
+  // the following upward wheel a no-op, so the hook never observed a smaller
+  // scrollTop and correctly did not request a page.
+  await scroller(page).evaluate(element => {
+    element.scrollTop = 48;
+    element.dispatchEvent(new Event("scroll"));
+  }); await paint(page);
   const before = await firstVisible(page); await armFirstFrame(page, before.id);
   const autoload = page.waitForResponse(response => {
     const url = new URL(response.url());
