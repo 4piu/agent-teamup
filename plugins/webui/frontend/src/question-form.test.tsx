@@ -49,6 +49,13 @@ describe("the answerer's form", () => {
     expect(chosen).toMatch(/type="radio"[^>]*checked/);
   });
 
+  it("draws Clear selection as the small outline button, not as a link", () => {
+    const chosen = markup(message(), {storage: new MemoryStorage(), seed: (store) => store.setDraft("msg_q", {q1: {choice_ids: ["a"], text: ""}, q2: {choice_ids: ["x"], text: ""}})});
+    const button = chosen.match(/<button[^>]*>Clear selection<\/button>/)![0];
+    expect(button).toContain("question-clear");
+    expect(button).not.toContain("question-link");
+  });
+
   it("shows the browser-kept draft in the shared fields", () => {
     const drafted = markup(message(), {storage: new MemoryStorage(), seed: (store) => store.setDraft("msg_q", {q3: {choice_ids: [], text: "Keep the CLI wording."}})});
     expect(drafted).toContain("Keep the CLI wording.");

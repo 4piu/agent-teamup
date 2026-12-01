@@ -185,7 +185,7 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
           {choice.recommended && <Badge className="question-recommended" tone="accent">Recommended</Badge>}
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
-          <Button variant="outline" size="sm" type="button" className="question-link question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
+          <Button variant="outline" size="sm" type="button" className="question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
         <Textarea className="ui-input ui-textarea question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
           aria-label={question.choices.length === 0 ? `Answer to question ${index + 1}` : `Your own answer to question ${index + 1}`}
           placeholder={question.choices.length === 0 ? "Answer" : "Your own answer"} onChange={(event) => update(setText(draft, question, event.target.value))} />
