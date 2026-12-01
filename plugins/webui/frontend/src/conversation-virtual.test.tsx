@@ -362,29 +362,6 @@ test("a native scroll across a virtual range records the newly mounted article b
   expect(Math.abs(article.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
 });
 
-test("a mounted message keeps its list item and article through a prepend and remeasurement", async () => {
-  vi.stubGlobal("ResizeObserver", ManualResizeObserver);
-  const {Harness, row, viewport} = setupVirtualHarness({showDayHeading: true});
-  await act(async () => root.render(<Harness start={100} />));
-  await act(async () => {
-    viewport().scrollTop = 0;
-    viewport().dispatchEvent(new Event("scroll"));
-  });
-  const element = row("m100")!;
-  const article = element.querySelector("article");
-  await act(async () => root.render(<Harness start={70} serial={1} />));
-  expect(row("m100")).toBe(element);
-  expect(element.querySelector("article")).toBe(article);
-
-  sizes.set("m100", 250);
-  await act(async () => {
-    for (const observer of observers) observer.fire([element], "border-box");
-  });
-  expect(row("m100")).toBe(element);
-  expect(element.querySelector("article")).toBe(article);
-  expect(element.getBoundingClientRect().height).toBe(250);
-});
-
 test("the position of an unread message is available before its range mounts", async () => {
   const {Harness, row, viewport, conversation: getConversation} = setupVirtualHarness({deferScroll: true});
   await act(async () => root.render(<Harness start={100} />));

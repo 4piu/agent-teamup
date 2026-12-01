@@ -17,10 +17,27 @@ vi.mock("./message-row",async original=>{
   }};
 });
 let root:Root,host:HTMLDivElement;
+let rowObservers: WeakMap<Element, () => void>;
+
+class TestResizeObserver {
+  constructor(private readonly deliver: ResizeObserverCallback) {}
+  observe(target: Element) {
+    if (!target.matches("li[data-message-id]")) return;
+    rowObservers.set(target, () => {
+      const size = [{blockSize: 180, inlineSize: 800}];
+      const entry: ResizeObserverEntry = {target, borderBoxSize: size, contentBoxSize: size,
+        devicePixelContentBoxSize: size, contentRect: new DOMRect(0, 0, 800, 180)};
+      this.deliver([entry], this as unknown as ResizeObserver);
+    });
+  }
+  unobserve(target: Element) { rowObservers.delete(target); }
+  disconnect() {}
+}
 beforeEach(()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   vi.stubGlobal("matchMedia",()=>({matches:false,addEventListener(){},removeEventListener(){}}));
-  vi.stubGlobal("ResizeObserver",class{observe(){}unobserve(){}disconnect(){}});
+  rowObservers = new WeakMap();
+  vi.stubGlobal("ResizeObserver", TestResizeObserver);
   vi.stubGlobal("requestAnimationFrame",()=>0);vi.stubGlobal("cancelAnimationFrame",()=>undefined);
   host=document.createElement("div");document.body.append(host);root=createRoot(host);rendered.length=0;
 });
@@ -51,7 +68,7 @@ function rowOwner(root: Root, row: HTMLLIElement): RenderFiber {
   return owner;
 }
 
-it.each([true,false])("PAGESCALE changes only the source and dependent row, original loaded=%s",async loaded=>{
+it.each([true,false])("PAGESCALE updates only dependent rows and keeps mounted identity across prepend and remeasurement, original loaded=%s",async loaded=>{
   const source={onopen:null,onerror:null,onmessage:null,close(){},addEventListener:vi.fn()};
   const listeners=new Map<string,(event:MessageEvent<string>)=>void>();
   source.addEventListener.mockImplementation((type:string,callback:(event:MessageEvent<string>)=>void)=>{listeners.set(type,callback);});
@@ -62,7 +79,11 @@ it.each([true,false])("PAGESCALE changes only the source and dependent row, orig
   const timers:Array<{callback:()=>void;delay:number}>=[];
   const transport={events:()=>source,later:(callback:()=>void,delay:number)=>{timers.push({callback,delay});return timers.length-1;},cancelLater(){},fetchJSON:async(path:string)=>{
     if(path==="/api/v1/snapshot")return snapshot;
-    if(path.startsWith("/api/v1/messages?"))return {messages:[...(loaded?[first]:[]),reply,other],has_more:false};
+    if (path.startsWith("/api/v1/messages?")) {
+      const before = new URLSearchParams(path.split("?")[1]).get("at_or_before_sequence");
+      if (before === "0") return {messages: [message(0)], has_more: false};
+      return {messages: [...(loaded ? [first] : []), reply, other], has_more: true, next_at_or_before_sequence: 0};
+    }
     if(path===`/api/v1/messages/${first.id}`){if(originalRead instanceof HTTPError)throw originalRead;return originalRead;}
     if(path.startsWith("/api/v1/messages/"))return next;
     if(path.endsWith("/unread"))return {through_sequence:0,total:0,urgent:0,channels:[]};
@@ -103,7 +124,24 @@ it.each([true,false])("PAGESCALE changes only the source and dependent row, orig
   await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,"draft");text.dispatchEvent(new Event("input",{bubbles:true}));});
   expect(rendered).toEqual([]);
   originalRead=new HTTPError(404);await emit(6,first.id,"message.read_state.updated");
-  expect([...new Set(rendered)]).toEqual(["m2"]);expect(host.textContent).toContain("missing");expect(host.textContent).not.toContain("edited original");controller.stop();
+  expect([...new Set(rendered)]).toEqual(["m2"]);expect(host.textContent).toContain("missing");expect(host.textContent).not.toContain("edited original");
+
+  const article = stableRow.querySelector("article")!;
+  const indexBefore = Number(stableRow.dataset.index);
+  await act(async () => controller.loadOlder());
+  expect(controller.current().messages[0].id).toBe("m0");
+  expect(host.querySelector('[data-message-id="m3"]')).toBe(stableRow);
+  expect(stableRow.dataset.index).toBe(String(indexBefore + 1));
+  expect(stableRow.querySelector("article")).toBe(article);
+
+  const list = stableRow.closest("ol")!;
+  const heightBefore = parseFloat(list.style.height);
+  const remeasure = rowObservers.get(stableRow)!;
+  await act(async () => remeasure());
+  expect(parseFloat(list.style.height)).toBe(heightBefore + 60);
+  expect(host.querySelector('[data-message-id="m3"]')).toBe(stableRow);
+  expect(stableRow.querySelector("article")).toBe(article);
+  controller.stop();
 });
 
 it("PAGESCALE parses annotated Markdown once for unchanged text and spans, then parses an edit",async()=>{

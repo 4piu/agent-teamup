@@ -118,6 +118,7 @@ it("U-1 late summary places the first unread at the top before Seen, even before
   expect(seen).toEqual([]);
   await frame();
   await frame();
+  await frame(); // Let native scroll intent run before the two placement frames.
   expect(placements).toEqual([firstUnread]);
   expect(target().getBoundingClientRect().top).toBe(scroller().getBoundingClientRect().top);
   await frame();
