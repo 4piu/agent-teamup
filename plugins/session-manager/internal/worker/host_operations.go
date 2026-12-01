@@ -171,7 +171,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 		case "archive":
 			effectErr = a.app.ArchiveSession(ctx, a.subject())
 		case "delete":
-			effectErr = a.app.DeleteSession(ctx, a.subject())
+			effectErr = deleteSession(ctx, a.app, a.subject(), w.Folder)
 		default:
 			return true, errors.New("invalid removal option")
 		}

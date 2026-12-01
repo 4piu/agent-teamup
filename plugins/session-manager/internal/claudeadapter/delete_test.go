@@ -111,3 +111,35 @@ func TestDeleteSessionCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteSessionRemovesOnlyPreferredOrphan(t *testing.T) {
+	a := &Adapter{Project: "/host-root", ConfigDir: t.TempDir()}
+	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+	folder := "/stored/worker"
+	projects := filepath.Join(a.ConfigDir, "projects")
+	preferred := filepath.Join(projects, folderSlug(folder), subject.Value)
+	other := filepath.Join(projects, "another-project", subject.Value)
+	for _, path := range []string{preferred, other} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.DeleteSessionInFolder(t.Context(), subject, folder); err != nil {
+		t.Fatal(err)
+	}
+	assertConversationPaths(t, false, preferred)
+	assertConversationPaths(t, true, other)
+}
+
+func TestDeleteSessionReturnsLookupIOError(t *testing.T) {
+	a := &Adapter{ConfigDir: t.TempDir()}
+	projects := filepath.Join(a.ConfigDir, "projects")
+	if err := os.WriteFile(projects, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+	var pathErr *os.PathError
+	if err := a.DeleteSession(t.Context(), subject); !errors.As(err, &pathErr) || pathErr.Path != projects {
+		t.Fatalf("DeleteSession error = %v, want path error for %q", err, projects)
+	}
+}

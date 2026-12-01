@@ -122,7 +122,7 @@ func resolvePendingEffect(ctx context.Context, in pendingEffectInput, app adapte
 		if in.RemoveOption == "archive" {
 			err = app.ArchiveSession(ctx, in.Subject)
 		} else {
-			err = app.DeleteSession(ctx, in.Subject)
+			err = deleteSession(ctx, app, in.Subject, in.Folder)
 		}
 		if err != nil {
 			return pendingEffectResolution{}, err
@@ -135,4 +135,14 @@ func resolvePendingEffect(ctx context.Context, in pendingEffectInput, app adapte
 
 func equalEffort(a, b adapter.Effort) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// File-backed adapters can use the stored worker folder to resolve a session.
+func deleteSession(ctx context.Context, app adapter.Adapter, subject adapter.Subject, folder string) error {
+	if app, ok := app.(interface {
+		DeleteSessionInFolder(context.Context, adapter.Subject, string) error
+	}); ok {
+		return app.DeleteSessionInFolder(ctx, subject, folder)
+	}
+	return app.DeleteSession(ctx, subject)
 }
