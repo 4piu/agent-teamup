@@ -335,7 +335,7 @@ export function App({controller, browserAccess}: AppProps) {
         opensAtFirstUnread: opensAtFirstUnread(entryIntent.current, current.channelID),
         scrolled: scrolledSinceEntry.current, started: lateJump.current === current.id})) return;
       lateJump.current = current.id;
-      void jumpUnread(current.channelID);
+      void jumpUnread(current.channelID, {automatic: true});
     });
     return () => cancelAnimationFrame(frame);
   }, [room.unreadEntry?.id, room.entryCaptured, selected?.id, crossView]);
@@ -400,7 +400,7 @@ export function App({controller, browserAccess}: AppProps) {
     channelOpening.current = {id: channelID, promise};
     return promise;
   };
-  const jumpUnread = (channelID: string): Promise<void> => {
+  const jumpUnread = (channelID: string, {automatic = false} = {}): Promise<void> => {
     entryIntent.current = channelID;
     controller.enterUnreadChannel(channelID);
     const entry = controller.current().unreadEntry;
@@ -446,7 +446,8 @@ export function App({controller, browserAccess}: AppProps) {
             }
             conversation.virtualizer.cancelScroll();
             article.scrollIntoView({block: "start"});
-            article.focus({preventScroll: true});
+            const menuHasFocus = document.activeElement?.closest('[role="menu"], [aria-haspopup="menu"][aria-expanded="true"]');
+            if (!automatic || !menuHasFocus) article.focus({preventScroll: true});
             // This navigation owns the position even if the late unread bar
             // changed the viewport before ResizeObserver ran. Record it without
             // the native-scroll repair that keeps a following reader at latest.

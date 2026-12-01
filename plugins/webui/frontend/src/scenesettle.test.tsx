@@ -127,6 +127,22 @@ it("U-1 late summary places the first unread at the top before Seen, even before
   expect(scroller().scrollTop).toBe((firstUnreadSequence - windowStart) * rowHeight);
 });
 
+it("places a late unread entry without taking focus from an open menu", async () => {
+  const release = await start();
+  await release();
+  await frame();
+  const menu = document.body.appendChild(document.createElement("div"));
+  menu.setAttribute("role", "menu");
+  const item = menu.appendChild(document.createElement("button"));
+  item.textContent = "Notifications";
+  onTestFinished(() => menu.remove());
+  item.focus();
+  await frame();
+  await frame();
+  expect(placements).toEqual([firstUnread]);
+  expect(document.activeElement).toBe(item);
+});
+
 it("U-1 a person's scroll before the summary keeps their place and offers the unread bar", async () => {
   const release = await start();
   await act(async () => {
