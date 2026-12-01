@@ -264,14 +264,10 @@ test("a removed mention target reports failure and leaves the list (BASEFIXPAGE 
   await expect(rows.filter({hasText: "msg_gone_a"})).toHaveCount(0);
 });
 
-test("uncertain retry reuses exact mention spans and draft retarget keeps them", async ({page, request}, info) => {
+test("uncertain retry reuses exact mention spans", async ({page, request}) => {
   await ready(page);
   const box = page.getByRole("textbox", {name: "Message", exact: true});
   await box.fill("Hi @cod"); await box.press("Enter");
-  if(info.project.name === "phone") await page.getByRole("button", {name:"Channels",exact:true}).click();
-  await page.getByRole("button", {name: "# webui", exact: true}).click();
-  await expect(page.locator(".draft-retarget")).toBeVisible();
-  await page.getByRole("button", {name: /Retarget draft/}).click();
   await request.post(`${mock}/test/lose-next-message-response`);
   await box.press("Control+Enter");
   await expect(page.locator(".composer").getByRole("button", {name: "Retry", exact: true})).toBeVisible();

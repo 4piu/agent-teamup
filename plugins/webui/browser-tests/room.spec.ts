@@ -66,7 +66,7 @@ test("proxy response loss after admission keeps the exact browser send", async (
   expect(observed.attempts[1]).toEqual(observed.attempts[0]);
 });
 
-test("an archived channel cannot silently retarget an unsent draft", async ({page, request}, testInfo) => {
+test("an archived channel drops its unsent draft and opens the global channel empty", async ({page, request}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop-only flow");
   const original = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`)).json();
   const build = {id: "chn_build", name: "build", global: false, status: "active", revision: 1, created_at: "2026-09-21T12:00:00Z", updated_at: "2026-09-21T12:00:00Z"};
@@ -79,12 +79,15 @@ test("an archived channel cannot silently retarget an unsent draft", async ({pag
   await request.post(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/snapshot`, {data: {...original, through_sequence: 2,
     channels: [...original.channels, {...build, status: "archived", archived_at: "2026-09-21T12:00:01Z", revision: 2}]}});
   await request.post(`${mock}/test/p6-event`, {data:{event_type:"channel.updated",resource_type:"channel",resource_id:"chn_build"}});
-  await expect(page.getByText(/This draft was started in # build/)).toBeVisible();
-  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("Keep this exact draft");
-  await expect(page.locator(".recipient-chips")).toContainText("Remote Boss");
-  await expect(page.getByRole("button", {name: "Send message"})).toBeDisabled();
+  // AT-412 rule 5: the archived channel's draft is removed; the composer is the open channel's own (empty).
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  await expect(page.getByText(/This draft was started in/)).toHaveCount(0);
+  await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('"draft"')))).toEqual([]);
   expect(await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json()).toBeNull();
-  await page.getByRole("button", {name: "Retarget draft to # global"}).click();
+  await clearDefaultRecipients(page);
+  await chooseRecipient(page, {label: "Remote Boss"});
+  await page.getByRole("textbox", {name: "Message"}).fill("Keep this exact draft");
   await page.getByRole("button", {name: "Send message"}).click();
   await expect.poll(async () => await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/last-message`)).json()).toMatchObject({channel_id: "chn_global", recipient_member_ids: ["human_peer"], content: {text: "Keep this exact draft"}});
 });
@@ -512,7 +515,6 @@ test("late send receipt stays in its original channel and preserves a newer draf
   await page.getByRole("button",{name:"Send message"}).click();
   await expect.poll(()=>entered).toBe(true);
   await page.locator(".channel-button").filter({hasText:"# build"}).click();
-  await page.getByRole("button",{name:"Retarget draft to # build"}).click();
   await page.getByRole("textbox",{name:"Message"}).fill("New view message");
   await page.getByRole("button",{name:"Send message"}).click();
   await expect(page.getByRole("article",{name:"Message from Local Boss"}).getByText("New view message")).toBeVisible();

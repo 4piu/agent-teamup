@@ -62,33 +62,34 @@ test("Cancel reply removes only the target and keeps the draft text", async ({pa
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json())?.reply_to_message_id).toBeNull();
 });
 
-test("the draft quote fetches an unloaded original and returns to its channel without retargeting", async ({page, request}) => {
+// AT-412: a reply draft belongs to its own channel. Another channel shows
+// its own composer; coming back restores the quote, text and recipients.
+const draftKey = (channel: string) => `teamup.webui.v1:["prj_browser_test","/test-launch/","draft","human_self","${channel}"]`;
+async function seedDraft(page: Page, channel: string, value: object) {
+  await page.addInitScript(([key, raw]) => { if (!localStorage.getItem(key)) localStorage.setItem(key, raw); }, [draftKey(channel), JSON.stringify(value)] as [string, string]);
+}
+
+test("the draft quote stays with its channel and returns with its text and a working send", async ({page, request}) => {
   await load(page);
   await reply(page);
   const input = page.getByRole("textbox", {name: "Message", exact: true});
   await input.fill("Still a global reply");
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
-  let intercepted = 0;
-  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), async route => { intercepted++; await gate; await route.continue(); });
-  try {
-    await webui(page);
-    await expect.poll(() => intercepted).toBe(1);
-    await expect(quote(page)).toContainText("Loading the original message");
-    await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
-    release();
-    await expect(quote(page)).toContainText("Codex 01a0b89d: Status update 77");
-    await quote(page).getByRole("button").click();
-    await expect(page.locator("#messages-heading")).toHaveText("# global");
-    await expect(page.locator(`[data-message-id="${target}"] article`)).toBeFocused();
-    await expect(input).toHaveValue("Still a global reply");
-    await input.press("Control+Enter");
-    await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json()))
-      .toMatchObject({channel_id: "chn_global", reply_to_message_id: target, content: {text: "Still a global reply"}});
-  } finally { release(); }
+  await webui(page);
+  await expect(quote(page)).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("# global");
+  await expect(quote(page)).toContainText("Codex 01a0b89d: Status update 77");
+  await quote(page).getByRole("button").click();
+  await expect(page.locator(`[data-message-id="${target}"] article`)).toBeFocused();
+  await expect(input).toHaveValue("Still a global reply");
+  await input.press("Control+Enter");
+  await expect.poll(async () => (await (await request.get(`${mock}/test/last-message`)).json()))
+    .toMatchObject({channel_id: "chn_global", reply_to_message_id: target, content: {text: "Still a global reply"}});
 });
 
-test("a posted reply opens an unloaded original in another channel without changing the draft", async ({page, request}) => {
+test("a posted reply opens an unloaded original in another channel; the global draft is kept and returns", async ({page, request}) => {
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   const original = {id: "msg_cross_channel_original", accepted_sequence: room.through_sequence + 1,
     sender_member_id: "mem_codex", channel_id: "chn_ops", recipient_member_ids: ["human_self"], priority: "normal",
@@ -110,19 +111,24 @@ test("a posted reply opens an unloaded original in another channel without chang
   await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await expect(page.locator(`[data-message-id="${original.id}"] article`)).toBeFocused();
   await expect(page.locator(`[data-message-id="${original.id}"] article`)).toHaveAttribute("data-highlight", "true");
+  // # ops has its own (empty) draft; the global one is kept for its channel.
+  await expect(input).toHaveValue("");
+  await expect(quote(page)).toHaveCount(0);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
   await expect(input).toHaveValue("Keep my separate global reply");
   await expect(quote(page)).toContainText("Status update 77");
   await expect(page.locator(".recipient-chips")).toHaveText(recipients);
-  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
 });
 
-test("a missing original has an honest non-link placeholder and can be cancelled", async ({page}) => {
-  await load(page);
-  await reply(page);
-  await page.getByRole("textbox", {name: "Message", exact: true}).fill("Keep this even if the original is gone");
+test("a stored reply whose original is gone shows an honest non-link placeholder and can be cancelled", async ({page}) => {
+  const gone = "msg_gone_original";
+  await seedDraft(page, "chn_global", {v: 1, text: "Keep this even if the original is gone", mentions: [], recipients: ["mem_codex"], everyone: false,
+    priority: "normal", reply_to: gone, files: [], sending: false});
   let intercepted = 0;
-  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), route => {intercepted++;return route.fulfill({status: 404, contentType: "application/json", body: JSON.stringify({error: {code: "not_found"}})});});
-  await webui(page);
+  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${gone}`), route => {intercepted++;return route.fulfill({status: 404, contentType: "application/json", body: JSON.stringify({error: {code: "not_found", message: "no such message"}})});});
+  await load(page);
   await expect.poll(() => intercepted).toBe(1);
   await expect(quote(page)).toContainText("The original message isn't available.");
   await expect(quote(page).getByRole("button")).toHaveCount(0);

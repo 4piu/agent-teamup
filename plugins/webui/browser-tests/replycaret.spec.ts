@@ -39,40 +39,44 @@ test.beforeEach(async ({page, request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("A-1 (RC-1): Cancel reply in another channel leaves that channel's default recipients, not the reply channel's audience", async ({page, request}) => {
+test("A-1 (RC-1, AT-412): a reply stays with its own channel; another channel starts with its default recipients and no reply", async ({page, request}) => {
   await pressReply(page);
   await channel(page, "webui");
-  await cancel(page).click();
   await expect(page.locator(".composer-reply")).toHaveCount(0);
-  await expect(input(page)).toBeFocused();
   // AT-358 RO-1: #webui has only Reviewer besides the caller.
-  await expect(page.getByRole("button", {name: "Remove Reviewer", exact: true})).toBeVisible();
   await expect(chips(page).locator("li > span")).toHaveText(["Reviewer"]);
   await expect(chips(page)).not.toContainText("Codex");
   await expect(page.locator(".draft-retarget")).toHaveCount(0);
-  await input(page).fill("Sent after Cancel reply");
-  await expect(page.locator(".draft-retarget")).toHaveCount(0);
+  await input(page).fill("Sent from the other channel");
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
   await page.getByRole("button", {name: "Send message", exact: true}).click();
-  await expect.poll(async () => (await lastMessage(request))?.content?.text).toBe("Sent after Cancel reply");
+  await expect.poll(async () => (await lastMessage(request))?.content?.text).toBe("Sent from the other channel");
   const sent = await lastMessage(request);
   expect(sent.channel_id).toBe("chn_webui");
   expect(sent.reply_to_message_id).toBeNull();
   expect([...sent.recipient_member_ids].sort()).toEqual((await webuiAudience(request)).sort());
   expect(sent.recipient_member_ids).not.toContain("mem_codex");
+  await channel(page, "global");
+  await expect(page.locator(".composer-reply")).toBeVisible();
 });
 
-test("A-2 (RC-1): Cancel reply in another channel with text keeps the recipients and the retarget notice", async ({page}) => {
+test("A-2 (RC-1, AT-412): typed text and the reply return with their channel; Cancel reply there keeps the text", async ({page}) => {
+  const beforeReply = await chips(page).innerText();
   await pressReply(page);
   await input(page).fill("Text typed before switching");
+  const replying = await chips(page).innerText();
   await channel(page, "webui");
-  const before = await chips(page).innerText();
-  await expect(page.locator(".draft-retarget")).toContainText("This draft was started in # global.");
+  await expect(input(page)).toHaveValue("");
+  await expect(page.locator(".draft-retarget")).toHaveCount(0);
+  await channel(page, "global");
+  await expect(input(page)).toHaveValue("Text typed before switching");
+  await expect(page.locator(".composer-reply")).toBeVisible();
+  await expect(chips(page)).toHaveText(replying);
   await cancel(page).click();
   await expect(page.locator(".composer-reply")).toHaveCount(0);
   await expect(input(page)).toHaveValue("Text typed before switching");
-  await expect(chips(page)).toHaveText(before);
-  await expect(page.locator(".draft-retarget")).toContainText("This draft was started in # global.");
-  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
+  await expect(chips(page)).toHaveText(beforeReply);
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
 });
 
 test("A-3 (RC-1): Reply and Cancel reply in the same channel restore the recipients from before Reply", async ({page}) => {

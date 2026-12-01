@@ -134,14 +134,20 @@ test("a file over the old proxy JSON cap uploads with request progress", async (
   } finally { release(); }
 });
 
-test("an attachment-only draft keeps its original channel until explicitly retargeted", async ({page}) => {
+test("an attachment-only draft stays with its own channel in this tab (AT-412)", async ({page}) => {
   await load(page);
   await picker(page).setInputFiles(file());
+  await expect(page.locator(".attachment-chips")).toContainText("a.log");
   if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.locator(".channel-button").filter({hasText: "# ops"}).click();
+  await expect(page.locator("#messages-heading")).toHaveText("# ops");
   await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeDisabled();
-  await expect(page.locator(".composer")).toContainText("global");
+  await expect(page.locator(".attachment-chips")).toHaveCount(0);
+  await expect(page.locator(".composer")).not.toContainText("started in");
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# global"}).click();
   await expect(page.locator(".attachment-chips")).toContainText("a.log");
+  await expect(page.getByRole("button", {name: "Send message", exact: true})).toBeEnabled();
 });
 
 const dash = "–";
