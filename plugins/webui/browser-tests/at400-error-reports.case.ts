@@ -11,7 +11,7 @@ const plugin = resolve(".");
 const host = "at400-ingest.test";
 const dsn = `https://at400fakepublickey@${host}/400`;
 const reportsInitiallyEnabled = false;
-const disclosure = "Sends this page's errors and slow moments to the Teamup developers. Never your messages or names.";
+const disclosure = "Sends this page's errors and slow moments to the Teamup developers.";
 const switchName = "Send error reports from this browser";
 type Report = {path: string; auth: string; body: string; status: number; refusal?: string};
 
