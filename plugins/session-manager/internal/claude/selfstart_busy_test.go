@@ -1,0 +1,68 @@
+package claude
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const p413PromptID = "dd8d3aa8-267a-4520-9c0c-13299972e6b4"
+
+func TestP413SelfStartedTurnReportsBusyAndIdle(t *testing.T) {
+	// P-413 stdout lines 3–17, with local paths and credential metadata redacted.
+	frames := recording(t, "p413-background-turn.jsonl")
+	c := runtimeController()
+	c.managed = true
+	c.stdin = &boundedWriter{count: -1}
+
+	var kinds []string
+	c.observe = func(kind string, _ error) { kinds = append(kinds, kind) }
+	if err := c.Land(context.Background(), p413PromptID, "Run sleep 20 in the background"); err != nil {
+		t.Fatal(err)
+	}
+
+	line := 2
+	c.frame = func(json.RawMessage) {
+		line++
+		switch line {
+		case 14: // Last background-task update, before the second init.
+			if !slices.Equal(kinds, []string{"busy", "idle"}) {
+				t.Errorf("callbacks before self-start init = %v, want [busy idle]", kinds)
+			}
+		case 15: // The controller has processed the self-start init.
+			if !slices.Equal(kinds, []string{"busy", "idle", "busy"}) {
+				t.Errorf("callbacks after self-start init = %v, want [busy idle busy]", kinds)
+			}
+		}
+	}
+	c.readLoop(strings.NewReader(strings.Join(frames, "\n")))
+	if line != 17 || !slices.Equal(kinds, []string{"busy", "idle", "busy", "idle"}) {
+		t.Fatalf("replayed through line %d with callbacks %v, want line 17 and [busy idle busy idle]", line, kinds)
+	}
+}
+
+func TestP413LandedTurnReportsBusyOnce(t *testing.T) {
+	c := runtimeController()
+	c.managed = true
+	c.stdin = &boundedWriter{count: -1}
+
+	var kinds []string
+	c.observe = func(kind string, _ error) { kinds = append(kinds, kind) }
+	init := `{"type":"system","subtype":"init","session_id":"` + runtimeSession + `"}`
+	feed(t, c, init)
+	if len(kinds) != 0 {
+		t.Fatalf("first init produced callbacks %v", kinds)
+	}
+	if err := c.Land(context.Background(), p413PromptID, "mail"); err != nil {
+		t.Fatal(err)
+	}
+	c.readLoop(strings.NewReader(strings.Join([]string{
+		`{"type":"system","subtype":"init","session_id":"` + runtimeSession + `","user_message_uuids":["` + p413PromptID + `"]}`,
+		`{"type":"result","subtype":"success","session_id":"` + runtimeSession + `","user_message_uuid":"` + p413PromptID + `"}`,
+	}, "\n")))
+	if !slices.Equal(kinds, []string{"busy", "idle"}) {
+		t.Fatalf("landed turn callbacks = %v, want [busy idle]", kinds)
+	}
+}

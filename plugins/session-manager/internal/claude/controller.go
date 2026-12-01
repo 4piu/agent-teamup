@@ -830,11 +830,15 @@ func (c *Controller) violate(err error) {
 }
 
 func (c *Controller) accept(event streamEnvelope) error {
-	// Runs after the unlock below: the callback must not hold the stream lock.
+	// Run callbacks after the unlock below.
 	var taken string
+	var busy bool
 	defer func() {
 		if taken != "" && c.taken != nil {
 			c.taken(taken)
+		}
+		if busy && c.observe != nil {
+			c.observe("busy", nil)
 		}
 	}()
 	c.mu.Lock()
@@ -853,12 +857,6 @@ func (c *Controller) accept(event streamEnvelope) error {
 		if !c.acceptSessionLocked(event.SessionID) {
 			return protocolError("Claude identity is invalid", true)
 		}
-		// A later init with no identified delivery running opens a turn
-		// Claude started itself; its result carries no user_message_uuid.
-		if c.initialized && !c.callerTurnStartedLocked() {
-			c.nativeTurn = true
-		}
-		c.initialized = true
 		c.observeInitLocked(event, time.Now().UTC())
 		for _, capability := range event.Capabilities {
 			if capability == "" || len(capability) > 128 {
@@ -866,6 +864,13 @@ func (c *Controller) accept(event streamEnvelope) error {
 			}
 			c.capabilities[capability] = true
 		}
+		// A later init with no identified delivery running opens a turn
+		// Claude started itself. Managed Land already marks its turns busy.
+		if c.initialized && !c.callerTurnStartedLocked() {
+			busy = c.managed && !c.nativeTurn
+			c.nativeTurn = true
+		}
+		c.initialized = true
 	case "command_lifecycle":
 		if c.managed {
 			// Claude took a queued prompt into a turn (SEEN-1).
