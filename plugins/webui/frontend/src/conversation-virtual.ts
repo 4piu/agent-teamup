@@ -79,10 +79,17 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
   }, [scroller, enabled, hasOlderControl]);
 
   const committed = useRef({messages, indexByID, unreadID});
+  // The library keeps a jump (`scrollToIndex`) settling for a few frames, by index. A window change in that time (older rows prepended)
+  // would make the index name another message and the settling would move the reader off the message held in place.
+  const jump = useRef<{id: string; index: number}>(undefined);
   useLayoutEffect(() => {
     const before = committed.current;
     committed.current = {messages, indexByID, unreadID};
     if (before.messages === messages && before.unreadID === unreadID) return;
+    if (jump.current && indexByID.get(jump.current.id) !== jump.current.index) {
+      virtualizer.cancelScroll();
+      jump.current = undefined;
+    }
     for (const [id] of virtualizer.itemSizeCache) {
       if (typeof id !== "string") continue;
       const index = indexByID.get(id);
@@ -106,6 +113,7 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
   const scrollToMessage = (id: string, align: "start" | "center", requestedIndex?: number): number | undefined => {
     const index = committed.current.indexByID.get(id);
     if (index === undefined || index === requestedIndex || !virtualizer.scrollElement) return undefined;
+    jump.current = {id, index};
     virtualizer.scrollToIndex(index, {align});
     return index;
   };

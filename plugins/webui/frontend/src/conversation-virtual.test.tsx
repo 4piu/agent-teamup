@@ -140,6 +140,20 @@ test("mounts only the view and overscan, holds two capped prepends, and mounts a
   expect(Math.abs(next.getBoundingClientRect().top - target.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
 });
 
+test("a prepend while a jump is still settling keeps the held row once the frames run", async () => {
+  const {Harness, row, conversation: getConversation} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => expect(getConversation().scrollToMessage("m120", "center")).toBeTypeOf("number"));
+  const anchor = [...host.querySelectorAll<HTMLElement>("li")].find(node => node.getBoundingClientRect().bottom > 0)!;
+  const offset = anchor.getBoundingClientRect().top;
+  await act(async () => root.render(<Harness start={70} serial={1} />));
+  // Let the library's settling frames run after the window changed (the failure this guards needed them to elapse).
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
+  expect(anchor.isConnected).toBe(true);
+  expect(Math.abs(anchor.getBoundingClientRect().top - offset)).toBeLessThanOrEqual(1);
+  expect(row("m120")).not.toBeNull();
+});
+
 test("moves focus to the scroller when a portalled row menu unmounts", async () => {
   function Harness({mounted}: {mounted: boolean}) {
     const scroller = useRef<HTMLElement | null>(null);
