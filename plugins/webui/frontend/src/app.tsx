@@ -37,6 +37,7 @@ import {isSearchFindShortcut, SearchPanel} from "./search";
 import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
+import {MentionState, type MentionToken} from "./mention-state";
 import {filterMentions, insertMention, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
@@ -107,8 +108,7 @@ export function App({controller, browserAccess}: AppProps) {
   const addAgentButtonRef = useRef<HTMLButtonElement>(null);
   // The channel dialogs: details of the open channel, or a new channel.
   const [channelDialog, setChannelDialog] = useState<{kind: "details"; channelID: string; opener?: HTMLElement} | {kind: "new"; fromDrawer: boolean} | null>(null);
-  const [mentionOpen,setMentionOpen]=useState(false),[mentionIndex,setMentionIndex]=useState(0);
-  const [mentionToken,setMentionToken]=useState<ReturnType<typeof mentionTrigger>>();
+  const [mention]=useState(()=>new MentionState());
   const mentionListID=useId();
   const mentionClosedAt=useRef<number|null>(null);
   const [composerForm,setComposerForm]=useState<HTMLFormElement|null>(null);
@@ -251,11 +251,10 @@ export function App({controller, browserAccess}: AppProps) {
     setComposeError(undefined);
     setRecipientError(0);
     setRecipientPickerOpen(false);
-    setMentionOpen(false);
-    setMentionToken(undefined);
+    mention.set({open: false, token: undefined});
     mentionClosedAt.current = null;
     composerSelection.current = undefined;
-  }, [drafts, openComposerChannel]);
+  }, [drafts, mention, openComposerChannel]);
   // Choosing a recipient corrects the draft and removes the required-field mark.
   useEffect(() => { if (recipients.length > 0) setRecipientError(0); }, [recipients.length]);
   // Typing is saved after a pause, and at once on every way of leaving the page (AT-421 rule 4).
@@ -630,10 +629,9 @@ export function App({controller, browserAccess}: AppProps) {
     else if (!created) restoreFocus(opener);
   };
   const activeRecipientMembers = rosterMembers;
-  const mentionCandidates = mentionToken?.kind === "member"
-    ? filterMentions(effectiveOrder([...(self ? [self] : []), ...rosterMembers], sidebar.order.members).map(member => ({id:member.id,name:member.display_name,kind:member.kind})), mentionToken.query)
-    : filterMentions(channelOrder.sorted(channels).map(channel => ({id:channel.id,name:channel.name,kind:"channel"})), mentionToken?.query??"");
-  useEffect(()=>{if(!mentionOpen||mentionCandidates.length===0)return;requestAnimationFrame(()=>document.getElementById(`${mentionListID}-${mentionIndex}`)?.scrollIntoView({block:"nearest"}));},[mentionOpen,mentionIndex,mentionCandidates.length,mentionListID]);
+  const mentionCandidatesFor = (token: MentionToken) => token?.kind === "member"
+    ? filterMentions(effectiveOrder([...(self ? [self] : []), ...rosterMembers], sidebar.order.members).map(member => ({id:member.id,name:member.display_name,kind:member.kind})), token.query)
+    : filterMentions(channelOrder.sorted(channels).map(channel => ({id:channel.id,name:channel.name,kind:"channel"})), token?.query??"");
   const receiptDisplay = useReadReceiptDisplay();
   const sendKey = useSendKey();
   const {apple, touchOnly} = useComposerKeyboard();
@@ -660,13 +658,13 @@ export function App({controller, browserAccess}: AppProps) {
     editDraft({text, mentions: reconcileMentions(current?.text ?? "", text, current?.mentions ?? [])});
   };
   const chooseMention = (item: {id: string; name: string}) => {
+    const mentionToken = mention.get().token;
     if (composeLocked || !mentionToken) return;
     const current = draftChannelID ? drafts.get(draftChannelID) : undefined;
     const next = insertMention(current?.text ?? "", mentionToken, item);
     editDraft({text: next.text, mentions: [...(current?.mentions ?? []), next.mention]});
     composerSelection.current = next.caret;
-    setMentionOpen(false);
-    setMentionToken(undefined);
+    mention.set({open: false, token: undefined});
   };
   const changeFiles = (next: File[]) => {
     if (!composeLocked) editDraft({files: next});
@@ -974,12 +972,11 @@ export function App({controller, browserAccess}: AppProps) {
         {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
           {unavailableRecipients.map((memberID) => <label className="ui-choice" key={memberID}><Input className="ui-choice-mark" type="checkbox" disabled={composeLocked} checked onChange={() => { editDraft({everyone: false, recipients: recipients.filter(id => id !== memberID)}); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
         </div>}
-        <Presence reuse closing={{"data-closing": "", inert: true}}>{!composeLocked&&mentionOpen&&mentionToken&&<MentionPopup composer={composerForm} box={mentionBox(composerForm)} id={mentionListID} className="mention-picker mention-popover" role="listbox" aria-label={`${mentionToken.kind==="member"?"Members":"Channels"} to mention`}>{mentionCandidates.length===0?<p>No matches</p>:mentionCandidates.map((item,index)=><Button variant="ghost" key={item.id} id={`${mentionListID}-${index}`} type="button" role="option" aria-selected={index===mentionIndex} onPointerDown={event=>event.preventDefault()} onClick={()=>chooseMention(item)}>{mentionToken.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{mentionToken.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>
+        <MentionPicker state={mention} listID={mentionListID} composer={composerForm} locked={composeLocked} candidatesFor={mentionCandidatesFor} choose={chooseMention} />
         <div className="composer-box">
-        <ComposerTextarea drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
-          aria-haspopup={mentionOpen?"listbox":undefined} aria-controls={mentionOpen?mentionListID:undefined} aria-autocomplete={mentionOpen?"list":undefined} aria-activedescendant={mentionOpen&&mentionCandidates.length?`${mentionListID}-${mentionIndex}`:undefined}
-          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0);}}
-          onBlur={()=>{mentionClosedAt.current=null;setMentionOpen(false);drafts.flush();}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);setMentionToken(token);setMentionOpen(Boolean(token));setMentionIndex(0); }}
+        <ComposerTextarea mention={mention} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor} drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
+          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);mention.set({token,open:Boolean(token),index:0});}}
+          onBlur={()=>{mentionClosedAt.current=null;mention.set({open:false});drafts.flush();}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);mention.set({token,open:Boolean(token),index:0}); }}
           onPaste={(event) => {
             if (composeLocked) { event.preventDefault(); return; }
             const pasted = Array.from(event.clipboardData.files);
@@ -991,7 +988,8 @@ export function App({controller, browserAccess}: AppProps) {
           }}
           onKeyDown={(event) => {
             if (composeLocked) { if (event.key === "Enter") event.preventDefault(); return; }
-            if(mentionOpen&&mentionToken){if(event.key==="Escape"){event.preventDefault();mentionClosedAt.current=event.currentTarget.selectionStart;setMentionOpen(false);return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();setMentionIndex(index=>(index+(event.key==="ArrowDown"?1:-1)+mentionCandidates.length)%mentionCandidates.length);return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
+            const {open: mentionOpen, token: mentionToken, index: mentionIndex} = mention.get();
+            if(mentionOpen&&mentionToken){const mentionCandidates=mentionCandidatesFor(mentionToken);if(event.key==="Escape"){event.preventDefault();mentionClosedAt.current=event.currentTarget.selectionStart;mention.set({open:false});return;}if((event.key==="ArrowDown"||event.key==="ArrowUp")&&mentionCandidates.length){event.preventDefault();mention.set({index:(mentionIndex+(event.key==="ArrowDown"?1:-1)+mentionCandidates.length)%mentionCandidates.length});return;}if((event.key==="Enter"||event.key==="Tab")&&mentionCandidates.length){event.preventDefault();chooseMention(mentionCandidates[mentionIndex]??mentionCandidates[0]);return;}}
             const action = sendKeyAction({key: event.key, ctrlKey: event.ctrlKey, metaKey: event.metaKey, shiftKey: event.shiftKey, altKey: event.altKey,
               isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229}, sendKey.choice);
             if (action === "send") {
@@ -1367,11 +1365,14 @@ function snippetOf(text: string): string {
  * The message box: the only part that reads the draft's text as it changes, so a keystroke re-renders this and nothing else
  * (AT-421 rule 1). It follows the draft store's text notifications, not the page's.
  */
-function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayout, ...props}: {
+function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayout, mention, mentionListID, candidatesFor, ...props}: {
+  mention: MentionState; mentionListID: string; candidatesFor: (token: MentionToken) => {id: string}[];
   drafts: ChannelDraftStore; channelID?: string; inputRef: React.RefObject<HTMLTextAreaElement | null>; selection: React.RefObject<number | undefined>;
   preserveLayout: (change: () => void) => void;
 } & Omit<React.ComponentProps<typeof Textarea>, "value" | "ref">) {
   useSyncExternalStore(drafts.subscribeText, drafts.textSnapshot, drafts.textSnapshot);
+  useSyncExternalStore(mention.subscribe, mention.snapshot, mention.snapshot);
+  const {open: mentionOpen, token: mentionToken, index: mentionIndex} = mention.get();
   const text = (channelID && drafts.get(channelID)?.text) || "";
   useLayoutEffect(() => {
     if (selection.current === undefined) return;
@@ -1379,7 +1380,21 @@ function ComposerTextarea({drafts, channelID, inputRef, selection, preserveLayou
     selection.current = undefined;
   }, [text]);
   useAutoGrow(inputRef, text, preserveLayout);
-  return <Textarea ref={inputRef} value={text} {...props} />;
+  return <Textarea ref={inputRef} value={text} {...props}
+    aria-haspopup={mentionOpen ? "listbox" : undefined} aria-controls={mentionOpen ? mentionListID : undefined} aria-autocomplete={mentionOpen ? "list" : undefined}
+    aria-activedescendant={mentionOpen && candidatesFor(mentionToken).length ? `${mentionListID}-${mentionIndex}` : undefined} />;
+}
+
+/** The mention list above the message box. It follows the mention state, not the page, so typing a query re-renders only it. */
+function MentionPicker({state, listID, composer, locked, candidatesFor, choose}: {
+  state: MentionState; listID: string; composer: HTMLFormElement | null; locked: boolean;
+  candidatesFor: (token: MentionToken) => {id: string; name: string; kind: string}[]; choose: (item: {id: string; name: string}) => void;
+}) {
+  useSyncExternalStore(state.subscribe, state.snapshot, state.snapshot);
+  const {open, token, index} = state.get();
+  const candidates = candidatesFor(token);
+  useEffect(()=>{if(!open||candidates.length===0)return;requestAnimationFrame(()=>document.getElementById(`${listID}-${index}`)?.scrollIntoView({block:"nearest"}));},[open,index,candidates.length,listID]);
+  return <Presence reuse closing={{"data-closing": "", inert: true}}>{!locked&&open&&token&&<MentionPopup composer={composer} box={mentionBox(composer)} id={listID} className="mention-picker mention-popover" role="listbox" aria-label={`${token.kind==="member"?"Members":"Channels"} to mention`}>{candidates.length===0?<p>No matches</p>:candidates.map((item,i)=><Button variant="ghost" key={item.id} id={`${listID}-${i}`} type="button" role="option" aria-selected={i===index} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}>{token.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{token.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>;
 }
 
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void): void {

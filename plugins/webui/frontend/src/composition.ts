@@ -126,8 +126,17 @@ export class ChannelDraftStore {
   private readonly listeners = new Set<() => void>();
   private readonly scope: [string, string, "draft", string];
   private readonly textListeners = new Set<() => void>();
+  /*
+   * THE RULE (AT-421 rules 2 and 3; AT-412 rule 6: a tab owns only the record it wrote, other tabs are read on open).
+   * A write is GUARDED (skipped if storage no longer holds what this tab last wrote or read, i.e. another tab saved) in every case
+   * except one: the settlement of a send writes UNGUARDED only when the person edited the draft AFTER Send and that edit is still
+   * unwritten (`afterSend`). A key before Send, a sending marker, a refused write, or an edit already written never makes it unguarded.
+   * Edits and flushes themselves are unguarded (last writer wins for the person's own typing). A write the store refuses stays pending
+   * with no timer, keeping its guard, and the next flush retries it. channel-drafts.test.ts checks every sequence of these events
+   * against a reference model of whose record is in storage.
+   */
   /** A channel's unwritten edit: its save timer and the defaults the record is compared against. */
-  private readonly unwritten = new Map<string, {timer: ReturnType<typeof setTimeout>; defaults: ChannelDraft}>();
+  private readonly unwritten = new Map<string, {timer?: ReturnType<typeof setTimeout>; defaults: ChannelDraft; guarded?: boolean; afterSend?: boolean}>();
   private revision = 0;
   private textRevision = 0;
 
@@ -185,7 +194,7 @@ export class ChannelDraftStore {
     const textOnly = Object.keys(changes).every(key => key === "text" || key === "mentions");
     const flipped = (before.text.trim().length > 0) !== (draft.text.trim().length > 0);
     this.entries.set(channel, {draft, raw: previous?.raw ?? null, refused: previous?.refused ?? false});
-    this.schedule(channel, defaults);
+    this.schedule(channel, defaults, before.sending && Object.keys(changes).some(key => key !== "sending" && key !== "restoredSending"));
     this.textRevision++;
     for (const listener of this.textListeners) listener();
     if (!textOnly || flipped) this.notify();
@@ -201,15 +210,18 @@ export class ChannelDraftStore {
       const entry = this.entries.get(name);
       if (!entry) continue;
       const refused = entry.refused;
-      this.save(name, entry.draft, pending.defaults, false, true);
+      this.save(name, entry.draft, pending.defaults, pending.guarded ?? false, true);
+      // A refused write keeps the edit eligible for the next flush (no retry timer): the person's text is only in memory.
+      if (this.entries.get(name)?.refused) this.unwritten.set(name, {defaults: pending.defaults, guarded: pending.guarded, afterSend: pending.afterSend});
       if (this.entries.get(name)?.refused !== refused) this.notify();
     }
   }
 
-  private schedule(channel: string, defaults: ChannelDraft): void {
+  /** `afterSend`: the person changed the draft after Send and that change is not written yet. */
+  private schedule(channel: string, defaults: ChannelDraft, afterSend: boolean): void {
     const pending = this.unwritten.get(channel);
     if (pending) clearTimeout(pending.timer);
-    this.unwritten.set(channel, {defaults, timer: setTimeout(() => this.flush(channel), draftSaveDelayMs)});
+    this.unwritten.set(channel, {defaults, afterSend: afterSend || pending?.afterSend, timer: setTimeout(() => this.flush(channel), draftSaveDelayMs)});
   }
 
   beginSend(channel: string, defaults: ChannelDraft): ChannelDraft {
@@ -222,8 +234,11 @@ export class ChannelDraftStore {
     const current = this.get(channel);
     if (!current?.sending || current.restoredSending) return;
     const draft = admitted && current === submitted ? defaults : {...current, sending: false};
+    const guarded = !this.unwritten.get(channel)?.afterSend; // THE RULE above
     this.cancelUnwritten(channel);
-    this.save(channel, draft, defaults, true);
+    this.save(channel, draft, defaults, guarded);
+    // A refused settlement stays eligible for the next flush, with the same ownership check.
+    if (this.entries.get(channel)?.refused) this.unwritten.set(channel, {defaults, guarded});
   }
 
   prune(active: ReadonlySet<string>): void {
@@ -245,14 +260,14 @@ export class ChannelDraftStore {
   private key(channel: string): string { return draftStoragePrefix + JSON.stringify([...this.scope, channel]); }
 
   /** Writes the record. The page and the text box are told unless `quiet`: a flush changes no draft, only what is stored. */
-  private save(channel: string, draft: ChannelDraft, defaults: ChannelDraft, settling = false, quiet = false): void {
+  private save(channel: string, draft: ChannelDraft, defaults: ChannelDraft, guarded = false, quiet = false): void {
     const key = this.key(channel), previous = this.entries.get(channel);
     let raw = previous?.raw ?? null;
     let refused = false;
     try {
       const storage = this.storage();
       // A late answer owns only the record this tab wrote. Another tab may have saved an edit while it was in flight.
-      if (!settling || storage.getItem(key) === raw) {
+      if (!guarded || storage.getItem(key) === raw) {
         const next = encodeChannelDraft(draft, defaults);
         if (next === null) storage.removeItem(key);
         else storage.setItem(key, next);

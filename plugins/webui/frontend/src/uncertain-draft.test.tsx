@@ -179,6 +179,17 @@ describe("CO-25 uncertain retry draft retention", () => {
       expect(text.value).toBe("abcdef");
       expect(renders.channelRow).toBe(0);
     });
+    it("A-2 rule 1: typing a mention query keeps the list open and re-renders only the message box and its list", async () => {
+      const {text, fill} = await mount();
+      await fill("@O");
+      expect(text.getAttribute("aria-haspopup")).toBe("listbox");
+      renders.channelRow = 0;
+      await fill("@Ot");
+      await fill("@Oth");
+      expect(document.querySelector('[role="listbox"]')?.textContent).toContain("@Other");
+      expect(text.getAttribute("aria-activedescendant")).not.toBeNull();
+      expect(renders.channelRow).toBe(0);
+    });
     it("A-3 rule 3 and 4: nothing is written while typing; one write comes 1 s after the last key", async () => {
       const {fill} = await mount();
       vi.useFakeTimers();
