@@ -452,9 +452,13 @@ test("own send returns to latest and keeps the captured divider without recreati
   await expect(text).toHaveValue(""); await expect(text).toBeFocused();
   await expect(page.locator("#message-scroller article").filter({hasText: "Own send while reading unread history"})).toBeInViewport();
   await expect(banner(page)).toHaveCount(0);
-  // Revisit the captured boundary through ordinary paging to inspect its divider.
-  await page.getByRole("button", {name: "Load older messages", exact: true}).click();
-  await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
+  // The virtual list need not keep unread_3 mounted while latest is visible.
+  // Reach the captured row through the real scroll surface, then inspect the
+  // retained boundary once that row is mounted.
+  const captured = await reachMessage(page, targetID);
+  await expect(captured).toBeInViewport();
+  await expect(captured.getByText("New messages", {exact: true})).toHaveCount(1);
+  await expect(page.locator(".unread-divider")).toHaveCount(1);
 });
 
 for (const theme of ["light", "dark"]) {
