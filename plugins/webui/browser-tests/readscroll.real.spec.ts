@@ -4,6 +4,7 @@ import {spawn} from 'node:child_process';
 import {pairW1W2FromTerminal} from './w1w2-helpers';
 import {browserRouteAllowed as fileAllows} from './mock-allowlist.mjs';
 import {test, expect, channel, menu, openRowMenu, personal, automatic, rows, pane, paint, topAligned, navigation} from './readscroll-fixture';
+import {expectWindowCount, windowCount} from './conversation-window';
 
 test.setTimeout(240000);
 // Large fixtures get four minutes; a missing control must fail promptly.
@@ -87,7 +88,7 @@ test('READSCROLL A-5: sparse 7441 history opens 60+100, pages 100, bounded windo
   await pane(page).hover();
   for (let step = 0; step < 220 && reads.length < openingReads + 2; step++) {
     await page.mouse.wheel(0, 700); await page.waitForTimeout(60);
-    expect(await rows(page).count()).toBeLessThanOrEqual(300);
+    expect(await windowCount(page)).toBeLessThanOrEqual(300);
   }
   expect(reads.length, 'two additional pages from person scrolling').toBeGreaterThanOrEqual(openingReads + 2);
   expect(reads.slice(openingReads).every(url => url.searchParams.get('limit') === '100')).toBe(true);
@@ -257,8 +258,11 @@ test('READSCROLL A-4/A-5 delta: a read channel opens its latest 100 messages', a
   });
   await channel(page, c.name); const read = await response;
   expect(new URL(read.url()).searchParams.get('limit'), 'R-6 latest-page request limit').toBe('100');
-  await expect(rows(page)).toHaveCount(100);
-  expect(await rows(page).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.messageId))).toEqual(c.ids.slice(-100));
+  await expectWindowCount(page, 100);
+  const mounted = await rows(page).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.messageId!));
+  const latest = new Set(c.ids.slice(-100));
+  expect(mounted.every(id => latest.has(id))).toBe(true);
+  expect(mounted.at(-1)).toBe(c.ids.at(-1));
 });
 
 // The exploratory A-10 session also checks hover/focus, short labels and menus.

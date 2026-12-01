@@ -2,6 +2,7 @@ import {readToLatest} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
+import {conversationRows} from "./conversation-window";
 
 const input = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
 const scroller = (page: Page) => page.locator("#message-scroller");
@@ -143,7 +144,7 @@ test("composer growth keeps the latest message in view", async ({page}) => {
 });
 
 test("composer growth does not move a scrolled-up reader", async ({page}) => {
-  const anchor = page.locator("#message-scroller li[data-message-id]").nth(20);
+  const anchor = conversationRows(page).filter({visible: true}).first();
   await anchor.evaluate(element => element.scrollIntoView({block: "start"}));
   await scroller(page).dispatchEvent("scroll");
   const before = (await anchor.boundingBox())!.y - (await scroller(page).boundingBox())!.y;

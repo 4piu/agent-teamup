@@ -4,6 +4,7 @@ import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
+import {expectWindowCount} from "./conversation-window";
 
 // JUMPTO B-3 / A-4c, dev-notes 110f386. One shared mock per isolated shard.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -54,7 +55,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
     await request.post(`${mock}/test/attachments`, {data: {entries: [{...file, base64: Buffer.from("log").toString("base64")}]}});
     await openPaired(page); await expectPageConnected(page);
-    await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(80);
+    await expectWindowCount(page, 80);
     let control: Locator, notice: Locator, overlay: Locator | undefined;
     if (origin === "Search") {
       await openPhoneSearch(page); const search = page.getByRole("combobox", {name: "Search messages"});

@@ -1,0 +1,187 @@
+import {openPaired, expectPageConnected} from "./auth-helpers";
+import {expect, test, type APIRequestContext, type Page} from "./csp-test";
+import {expectWindowCount, conversationRows} from "./conversation-window";
+import {actionControl} from "./message-actions";
+import {openSettings as openRoomSettings} from "./phone-controls";
+import {p5Receipt} from "./p5-receipt-fixture";
+
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+const scroller = (page: Page) => page.locator("#message-scroller");
+const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+const questionID = "at409_question_150";
+
+function message(sequence: number, patch: Record<string, unknown> = {}) {
+  return {
+    id: `at409_message_${sequence}`, accepted_sequence: sequence, sender_member_id: "human_peer", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `AT-409 history message ${sequence}`},
+    priority: "normal", reply_to_message_id: null, created_at: new Date(Date.UTC(2026, 10, 30, 12, 0, sequence)).toISOString(),
+    read_state: [p5Receipt("human_self", "2026-11-30T12:00:00Z")], attachments: [], ...patch
+  };
+}
+
+async function open(page: Page, request: APIRequestContext, count = 450, question = false) {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  const history = Array.from({length: count}, (_, index) => message(index + 1));
+  if (question) history[149] = message(150, {id: questionID, content: {format: "text/plain", text: "Choose and explain"}, question_batch: {
+    answerer_member_id: "human_self", state: "open", sequence: count,
+    questions: [
+      {id: "choice", prompt: "Which mode?", multi_select: false, choices: [{id: "safe", label: "Safe", recommended: true}, {id: "fast", label: "Fast"}]},
+      {id: "detail", prompt: "Why?", multi_select: false, choices: []}
+    ], answers: null, closed_by_member_id: null, closed_at: null, reply_status: null, reply_message_id: null
+  }});
+  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: count, unseen_total: 0, unseen_urgent: 0}}});
+  await openPaired(page);
+  await expectPageConnected(page);
+  await expectWindowCount(page, Math.min(100, count));
+}
+
+async function firstVisible(page: Page) {
+  return scroller(page).evaluate(element => {
+    const view = element.getBoundingClientRect();
+    const row = [...element.querySelectorAll<HTMLElement>("li[data-message-id]")].find(item => {
+      const box = item.getBoundingClientRect(); return box.bottom > view.top && box.top < view.bottom;
+    });
+    if (!row) throw new Error("no visible conversation row");
+    return {id: row.dataset.messageId!, top: row.getBoundingClientRect().top - view.top};
+  });
+}
+
+async function armFirstFrame(page: Page, id: string) {
+  await page.evaluate(id => {
+    const host = window as unknown as {__at409First?: Promise<number>; __at409Resolve?: (value: number) => void};
+    host.__at409First = new Promise<number>(resolve => { host.__at409Resolve = resolve; });
+    const list = document.querySelector("#message-scroller .message-list")!;
+    const observer = new MutationObserver(() => {
+      observer.disconnect();
+      requestAnimationFrame(() => {
+        const root = document.querySelector("#message-scroller")!, row = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"]`);
+        host.__at409Resolve?.(row ? row.getBoundingClientRect().top - root.getBoundingClientRect().top : Number.NaN);
+      });
+    });
+    observer.observe(list, {subtree: true, childList: true, attributes: true, attributeFilter: ["style", "data-index", "data-window-count"]});
+  }, id);
+}
+
+async function firstAndSettled(page: Page, before: {id: string; top: number}) {
+  const first = await page.evaluate(() => (window as unknown as {__at409First: Promise<number>}).__at409First);
+  await paint(page);
+  const settled = await page.locator(`[data-message-id="${before.id}"]`).evaluate((row, top) => row.getBoundingClientRect().top - document.querySelector("#message-scroller")!.getBoundingClientRect().top - top, before.top);
+  expect(Math.abs(first - before.top), "first painted frame holds the reader's place").toBeLessThanOrEqual(1);
+  expect(Math.abs(settled), "settled layout holds the reader's place").toBeLessThanOrEqual(1);
+}
+
+async function loadOlderWithoutScrolling(page: Page, expected: number) {
+  const before = await firstVisible(page);
+  await armFirstFrame(page, before.id);
+  await page.getByRole("button", {name: "Load older messages", exact: true}).evaluate((button: HTMLButtonElement) => button.click());
+  await expectWindowCount(page, expected);
+  await firstAndSettled(page, before);
+}
+
+test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
+
+test("AT409 A-1/A-3 mounts only the view and holds two prepends plus a trimmed autoload prepend", async ({page, request}) => {
+  await open(page, request);
+  await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 2; }); await paint(page);
+  await loadOlderWithoutScrolling(page, 200);
+  await loadOlderWithoutScrolling(page, 300);
+
+  await scroller(page).evaluate(element => { element.scrollTop = 0; }); await paint(page);
+  const before = await firstVisible(page); await armFirstFrame(page, before.id);
+  const autoload = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("at_or_before_sequence");
+  });
+  await scroller(page).hover(); await page.mouse.wheel(0, -120);
+  await autoload;
+  await expectWindowCount(page, 300);
+  await firstAndSettled(page, before);
+
+  const geometry = await scroller(page).evaluate(element => {
+    const view = element.getBoundingClientRect();
+    const mounted = [...element.querySelectorAll<HTMLElement>("li[data-message-id]")];
+    const visible = mounted.filter(row => { const box = row.getBoundingClientRect(); return box.bottom > view.top && box.top < view.bottom; });
+    return {mounted: mounted.length, visible: visible.length, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight};
+  });
+  expect(geometry.mounted).toBeLessThanOrEqual(geometry.visible + 10);
+  expect(geometry.scrollHeight).toBeGreaterThan(geometry.clientHeight);
+});
+
+test("AT409 A-4 an image growth above the view and a width change hold the first visible row within 1 px", async ({page, request}) => {
+  await open(page, request, 300);
+  await loadOlderWithoutScrolling(page, 200);
+  await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 2; }); await paint(page);
+  const before = await firstVisible(page);
+  const firstFrame = await page.evaluate(async id => {
+    const root = document.querySelector("#message-scroller")!, anchor = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"]`)!;
+    const view = root.getBoundingClientRect();
+    const above = [...root.querySelectorAll<HTMLElement>("li[data-message-id]")].reverse().find(row => row.getBoundingClientRect().bottom <= view.top)!;
+    const image = document.createElement("img"); image.alt = "delayed AT409 image"; image.style.display = "block";
+    above.querySelector(".message-content")!.append(image);
+    const measured = new Promise<number>((resolve, reject) => {
+      image.addEventListener("load", () => requestAnimationFrame(() => resolve(anchor.getBoundingClientRect().top - root.getBoundingClientRect().top)), {once: true});
+      image.addEventListener("error", () => reject(new Error("fixture image did not decode")), {once: true});
+    });
+    image.src = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='180'%3E%3Crect width='8' height='180' fill='blue'/%3E%3C/svg%3E";
+    return measured;
+  }, before.id);
+  expect(Math.abs(firstFrame - before.top)).toBeLessThanOrEqual(1);
+  await paint(page); expect(Math.abs((await firstVisible(page)).top - before.top)).toBeLessThanOrEqual(1);
+
+  const widthBefore = await firstVisible(page);
+  await page.evaluate(id => {
+    const host = window as unknown as {__at409Resize?: Promise<number>};
+    const root = document.querySelector("#message-scroller")!, anchor = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"]`)!;
+    host.__at409Resize = new Promise(resolve => new ResizeObserver((_entries, observer) => { observer.disconnect(); requestAnimationFrame(() => resolve(anchor.getBoundingClientRect().top - root.getBoundingClientRect().top)); }).observe(root));
+  }, widthBefore.id);
+  await page.setViewportSize({width: 900, height: 900});
+  const widthFirst = await page.evaluate(() => (window as unknown as {__at409Resize: Promise<number>}).__at409Resize);
+  expect(Math.abs(widthFirst - widthBefore.top)).toBeLessThanOrEqual(1);
+  await paint(page); expect(Math.abs((await firstVisible(page)).top - widthBefore.top)).toBeLessThanOrEqual(1);
+});
+
+test("AT409 A-8 a focused message menu row unmounts to the scroller", async ({page, request}, info) => {
+  test.skip(info.project.name !== "phone", "the row action menu is the touch presentation");
+  // Keep the touch input model while using the menu presentation rather than the sub-640 bottom sheet.
+  await page.setViewportSize({width: 850, height: 900});
+  await open(page, request, 300);
+  await loadOlderWithoutScrolling(page, 200);
+  const target = conversationRows(page).filter({visible: true}).last();
+  const id = await target.getAttribute("data-message-id");
+  const trigger = await actionControl(page, target, "Reply"); await trigger.click();
+  const item = page.locator('[role="menu"][data-open] [role="menuitem"]').first(); await item.focus(); await expect(item).toBeFocused();
+  await scroller(page).evaluate(element => { element.scrollTop = 0; }); await paint(page);
+  await expect(page.locator(`[data-message-id="${id}"]`)).toHaveCount(0);
+  await expect(page.locator('[role="menu"][data-open]')).toHaveCount(0);
+  await expect(scroller(page)).toBeFocused();
+});
+
+test("AT409 A-9 a half-answered question survives an unmount and return", async ({page, request}) => {
+  await open(page, request, 300, true);
+  await loadOlderWithoutScrolling(page, 200);
+  await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 4; });
+  const row = page.locator(`[data-message-id="${questionID}"]`); await expect(row).toHaveCount(1);
+  const form = row.getByRole("region", {name: "Questions for you"});
+  await form.getByRole("radio", {name: /Safe/}).check();
+  await form.getByRole("textbox", {name: "Answer to question 2"}).fill("Keep this explanation");
+  await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight; }); await paint(page); await expect(row).toHaveCount(0);
+  await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 4; }); await expect(row).toHaveCount(1);
+  await expect(form.getByRole("radio", {name: /Safe/})).toBeChecked();
+  await expect(form.getByRole("textbox", {name: "Answer to question 2"})).toHaveValue("Keep this explanation");
+});
+
+test("AT409 A-10 Ctrl+F or Command+F opens Teamup search except inside a modal", async ({page, request, browserName}) => {
+  await open(page, request, 100);
+  const chord = browserName === "webkit" ? "Meta+f" : "Control+f";
+  const search = page.getByRole("combobox", {name: "Search messages"});
+  await scroller(page).focus(); await page.keyboard.press(chord); await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  const composer = page.getByRole("textbox", {name: "Message", exact: true}); await composer.focus(); await page.keyboard.press(chord); await expect(search).toBeFocused();
+  await page.keyboard.press("Escape");
+  await openRoomSettings(page);
+  const modal = page.getByRole("dialog", {name: "Settings", exact: true});
+  const focused = modal.getByRole("button", {name: "Close", exact: true}); await focused.focus(); await page.keyboard.press(chord);
+  await expect(modal).toBeVisible(); await expect(focused).toBeFocused();
+  await expect(page.getByRole("dialog", {name: "Search messages", exact: true})).toHaveCount(0);
+});

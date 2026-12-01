@@ -9,6 +9,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
 import {p5Receipt} from "./p5-receipt-fixture";
+import {expectWindowCount} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "unread_3";
@@ -67,7 +68,7 @@ test.beforeEach(async ({page, request}, info) => {
   // AT-298 ruling: only a person's scroll before the late capture offers the bar (otherwise the channel opens at the first unread).
   await page.route(unreadURL, async route => {try { await latest; if (!scrolled) { scrolled = true; await personScroll(page); } } catch { /* the case ended */ } await route.continue().catch(() => undefined);});
   await openPaired(page);
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
+  await expectWindowCount(page, 100);
   await expect(banner(page)).toBeVisible();
 });
 
@@ -247,9 +248,11 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await route.continue();
   });
   const exactRows = async (first: number, last: number, arrival: boolean) => {
+    await expectWindowCount(page, last - first + 1 + Number(arrival));
     const ids = await page.locator("#message-scroller li[data-message-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-message-id")!));
     expect(new Set(ids).size).toBe(ids.length);
-    expect(ids.sort()).toEqual([...Array.from({length:last-first+1}, (_,index)=>`unread_${first+index}`), ...(arrival ? ["refresh_during_page"] : [])].sort());
+    const expected = new Set([...Array.from({length:last-first+1}, (_,index)=>`unread_${first+index}`), ...(arrival ? ["refresh_during_page"] : [])]);
+    expect(ids.every(id => expected.has(id))).toBe(true);
   };
   try {
     await banner(page).click(); await expect.poll(() => pages).toBe(1);
@@ -311,7 +314,7 @@ test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repea
     has_more: false, next_after_sequence: 200, unseen_total: 3, unseen_urgent: 0}}});
   await page.reload();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
+  await expectWindowCount(page, 100);
   const ids = () => page.locator("#message-scroller li[data-message-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-message-id")));
   const original = await ids();
   let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
@@ -396,7 +399,7 @@ test("initial delayed inbox still captures the older target before any presentat
   await page.route(unreadURL, async route => { scans++; if (scans === 1) await held; await route.continue(); });
   await page.route(url => url.pathname.endsWith("/api/v1/members/human_self/inbox:seen"), route => { acknowledgments++; return route.continue(); });
   await page.reload();
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(100);
+  await expectWindowCount(page, 100);
   expect(acknowledgments).toBe(0);
   await personScroll(page); // AT-298: only a person's scroll before the late capture offers the bar
   release();

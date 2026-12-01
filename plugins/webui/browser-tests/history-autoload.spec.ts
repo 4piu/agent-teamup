@@ -3,6 +3,7 @@ const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
+import {expectWindowCount} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const rows = (page: Page) => page.locator("#message-scroller li[data-message-id]");
@@ -50,7 +51,7 @@ test.beforeEach(async ({request, page}) => {
     reply_to_message_id: null, read_state: demo.history[index % 80].read_state.map((receipt: {member_id: string}) => ({...receipt, seen_at: "2026-11-01T04:00:00Z"}))}));
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
   await openPaired(page);
-  await expect(rows(page)).toHaveCount(100);
+  await expectWindowCount(page, 100);
 });
 
 test.afterEach(async ({page}, info) => {
@@ -78,7 +79,7 @@ test("default on loads one bounded page from actual scrolling and preserves anch
   await page.mouse.wheel(0, -1000);
   expect(calls).toBe(1);
   release();
-  await expect(rows(page)).toHaveCount(200);
+  await expectWindowCount(page, 200);
   await expect.poll(async () => Math.abs((await page.locator(`[data-message-id="${id}"] article`).boundingBox())!.y - before)).toBeLessThan(4);
   await expect(draft).toHaveValue("Keep my draft");
   await expect(draft).toBeFocused();
@@ -93,12 +94,12 @@ test("persisted off keeps keyboard/manual paging and can be changed back on", as
   await toggleChoiceAtPaintedCenter(page, choice);
   await expect(choice).not.toBeChecked();
   await page.reload();
-  await expect(rows(page)).toHaveCount(100);
+  await expectWindowCount(page, 100);
   await up(page); await paint(page);
-  await expect(rows(page)).toHaveCount(100);
+  await expectWindowCount(page, 100);
   const button = page.getByRole("button", {name: "Load older messages", exact: true});
   await button.focus(); await page.keyboard.press("Enter");
-  await expect(rows(page)).toHaveCount(200);
+  await expectWindowCount(page, 200);
   await expect(scroller(page)).toBeFocused();
   await expect(await settings(page)).not.toBeChecked();
   const reopened = page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
@@ -120,7 +121,7 @@ test("a native keyboard Home pages while programmatic reposition after scrollend
   expect(calls).toBe(0);
   await scroller(page).evaluate(element => { element.scrollTop = element.clientHeight + 200; }); await paint(page);
   await scroller(page).focus(); await page.keyboard.press("Home");
-  await expect(rows(page)).toHaveCount(200);
+  await expectWindowCount(page, 200);
   await expect(scroller(page)).toBeFocused();
   expect(calls).toBe(1);
 });
@@ -139,7 +140,7 @@ test("native touch scrolling reaches the history boundary", async ({page}, info)
     await paint(page);
   }
   await session.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
-  await expect(rows(page)).toHaveCount(200);
+  await expectWindowCount(page, 200);
   expect(calls).toBe(1);
   const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);
   expect(events.some(event => event.type === "touchmove")).toBe(true);
@@ -157,7 +158,7 @@ test("multiple real wheel inputs toward the boundary issue only one page", async
     await page.mouse.wheel(0, -200); await paint(page);
   }
   await expect.poll(() => calls).toBe(1); // F-ROUTE proof before the row-count oracle.
-  await expect(rows(page)).toHaveCount(200);
+  await expectWindowCount(page, 200);
   expect(calls).toBe(1);
   const events = await page.evaluate(() => (window as unknown as {historyEvents: Array<{type: string}>}).historyEvents);
   expect(events.filter(event => event.type === "wheel").length).toBeGreaterThan(1);
@@ -170,12 +171,12 @@ test("storage unavailable keeps the choice working within this tab", async ({pag
     Storage.prototype.setItem = () => { throw new Error("unavailable"); };
   });
   await openPaired(page);
-  await expect(rows(page)).toHaveCount(100);
+  await expectWindowCount(page, 100);
   const choice = await settings(page);
   await expect(choice).toBeChecked(); await toggleChoiceAtPaintedCenter(page, choice); await expect(choice).not.toBeChecked();
   await page.getByRole("button", {name: "Close", exact: true}).click();
   await up(page); await paint(page);
-  await expect(rows(page)).toHaveCount(100);
+  await expectWindowCount(page, 100);
 });
 
 test("a failed page stops scroll/layout attempts until explicit Retry succeeds", async ({page}, info) => {
@@ -198,7 +199,7 @@ test("a failed page stops scroll/layout attempts until explicit Retry succeeds",
   expect(calls).toBe(1);
   failed = false;
   await page.getByRole("button", {name: "Retry", exact: true}).click();
-  await expect(rows(page)).toHaveCount(200);
+  await expectWindowCount(page, 200);
   await expect(page.getByRole("alert").filter({hasText: "Couldn't load older messages."})).toHaveCount(0);
   expect(calls).toBe(2);
 });
@@ -216,7 +217,7 @@ test("a short fresh page does not crawl and an old-channel response cannot repla
   await expect(rows(page)).toHaveCount(1); await paint(page);
   await up(page); await paint(page);
   expect(calls).toBe(0);
-  await page.unroute(messagesURL); await page.reload(); await expect(rows(page)).toHaveCount(100);
+  await page.unroute(messagesURL); await page.reload(); await expectWindowCount(page, 100);
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   await page.route(messagesURL, async route => {
     if (older(route.request().url())) { calls++; await held; }
@@ -298,7 +299,7 @@ for (const theme of ["light", "dark"]) {
     expect(result.violations).toEqual([]);
     failed = false;
     await page.getByRole("button", {name: "Retry", exact: true}).click();
-    await expect(rows(page)).toHaveCount(200);
+    await expectWindowCount(page, 200);
     await expect(error).toHaveCount(0); await expect(close).toHaveCount(0);
     expect(calls).toBe(3);
   });

@@ -3,6 +3,7 @@ import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {arrive, expectConnected, mock, paint, readLog, rows, scroller, seedBusyRoom, type Seeded} from "./pagescale-helpers";
 import {topAligned} from "./readscroll-fixture";
+import {windowCount} from "./conversation-window";
 
 // Spec PAGESCALE acceptance A-3..A-6 (page.md MB-11 window, PS-1..PS-6, PS-9).
 // The soak cases A-1, A-2 and A-7 are in pagescale-soak.spec.ts. Desktop only:
@@ -35,7 +36,7 @@ async function loadOlderUntil(page: Page, wanted: () => ReturnType<Page["locator
     await older(page).click();
     await expect.poll(() => rows(page).first().getAttribute("data-message-id"), {message: "an older page arrives"}).not.toBe(first);
     await paint(page);
-    expect.soft(await rows(page).count(), `at most ${WINDOW} messages shown after older page ${step + 1} (PS-1)`).toBeLessThanOrEqual(WINDOW);
+    expect.soft(await windowCount(page), `at most ${WINDOW} messages in the window after older page ${step + 1} (PS-1)`).toBeLessThanOrEqual(WINDOW);
   }
   throw new Error("setup: the wanted message never came from Load older messages");
 }
@@ -63,7 +64,7 @@ test("A-3 320 messages, scrolled up to the 10th, then 30 live arrivals: the read
   await paint(page);
   expect.soft(await offset(page, "msg_bulk_10"), "the message being read and its offset don't move (PS-1)").toBeCloseTo(before, 0);
   for (const id of ids) expect.soft(await page.locator(`#message-scroller li[data-message-id="${id}"]`).count(), `arrival ${id} isn't shown while the window doesn't reach the latest (PS-2)`).toBe(0);
-  expect.soft(await rows(page).count()).toBeLessThanOrEqual(WINDOW);
+  expect.soft(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
   await expect(newer(page), "Load newer messages shows at the foot (PS-2, PS-3)").toBeVisible();
   // scrolling down loads newer pages until the latest is shown; never more than 300 shown
   const last = page.locator(`#message-scroller li[data-message-id="${ids.at(-1)}"]`);
@@ -71,11 +72,11 @@ test("A-3 320 messages, scrolled up to the 10th, then 30 live arrivals: the read
     await scroller(page).evaluate(el => { el.scrollTop = el.scrollHeight; });
     if (await newer(page).isVisible()) await newer(page).click();
     await paint(page);
-    expect.soft(await rows(page).count(), `at most ${WINDOW} messages shown after newer page ${step + 1} (PS-1, PS-3)`).toBeLessThanOrEqual(WINDOW);
+    expect.soft(await windowCount(page), `at most ${WINDOW} messages in the window after newer page ${step + 1} (PS-1, PS-3)`).toBeLessThanOrEqual(WINDOW);
   }
   await expect(last, "the latest arrival is shown at the end of the newer pages").toHaveCount(1);
   await expect(newer(page), "Load newer messages goes when the window reaches the latest").toHaveCount(0);
-  expect(await rows(page).count()).toBeLessThanOrEqual(WINDOW);
+  expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
 });
 
 test("A-4 Jump to latest from A-3's position, and the person's own send 600 messages back, show the latest at the bottom", async ({page, request}) => {
@@ -92,7 +93,7 @@ test("A-4 Jump to latest from A-3's position, and the person's own send 600 mess
   await expect(lastArrival, "the latest page shows (PS-4)").toBeVisible();
   const atBottom = () => scroller(page).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
   await expect.poll(atBottom, {message: "the latest message is at the bottom"}).toBeLessThan(4);
-  expect(await rows(page).count()).toBeLessThanOrEqual(WINDOW);
+  expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
   // the person's own send while scrolled 600 messages back
   await loadOlderUntil(page, () => rowOf(page, 300));
   await rowOf(page, 300).scrollIntoViewIfNeeded();
@@ -102,7 +103,7 @@ test("A-4 Jump to latest from A-3's position, and the person's own send 600 mess
   const mine = page.locator("#message-scroller li[data-message-id]").filter({hasText: "PAGESCALE own send"});
   await expect(mine, "the send shows its own message (PS-4)").toBeVisible({timeout: 10_000});
   await expect.poll(atBottom, {message: "the sent message is at the bottom"}).toBeLessThan(4);
-  expect(await rows(page).count()).toBeLessThanOrEqual(WINDOW);
+  expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
 });
 
 test("A-5 an unread entry whose first unread is 500 messages back loads, top-aligns and focuses the target within 300 shown", async ({page, request}) => {
@@ -122,7 +123,7 @@ test("A-5 an unread entry whose first unread is 500 messages back loads, top-ali
   await paint(page);
   await topAligned(page, "msg_bulk_100");
   expect(await page.evaluate(() => document.activeElement?.closest("li[data-message-id]")?.getAttribute("data-message-id")), "the target is focused").toBe("msg_bulk_100");
-  expect(await rows(page).count()).toBeLessThanOrEqual(WINDOW);
+  expect(await windowCount(page)).toBeLessThanOrEqual(WINDOW);
 });
 
 const unreceipt = [{member_id: "human_self", seen_at: null, reply_state: null, replied_at: null}];

@@ -2,6 +2,7 @@ import {readToLatest} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
 import {createHash} from "node:crypto";
 import {expect, test} from "./csp-test";
+import {conversationRows, expectWindowCount, windowCount} from "./conversation-window";
 import {openPaired} from "./auth-helpers";
 
 // P7 A6.4 and A9.2: stream loss has one notice; it recovers automatically.
@@ -75,7 +76,8 @@ test("C-2 A26: automatic recovery completes on quiet stream headers without a sn
 for (const arm of ["snapshot", "history"] as const) {
   test(`C-3 ${arm} A26: cursor replay keeps every old item and adds new items exactly once`, async ({page}) => {
     const log = await recoveryPage(page);
-    const old = await page.locator("#message-scroller li[data-message-id]").evaluateAll(nodes => nodes.map(n => ({id: n.getAttribute("data-message-id"), text: n.querySelector(".message-content")?.textContent ?? ""})));
+    const beforeCount = await windowCount(page);
+    const old = (await conversationRows(page).evaluateAll(nodes => nodes.map(n => ({id: n.getAttribute("data-message-id"), text: n.querySelector(".message-content")?.textContent ?? ""})))).slice(-3);
     expect(old.length, "setup: populated history").toBeGreaterThan(0);
     let release!: () => void; const held = new Promise<void>(resolve => {release = resolve;});
     let intercepted = 0;
@@ -97,11 +99,12 @@ for (const arm of ["snapshot", "history"] as const) {
         const row = page.locator(`[data-message-id="msg_a26_${arm}_${index}"]`);
         await expect(row).toHaveCount(1); await expect(row).toContainText(`A26 ${arm} new ${index}`);
       }
+      await expectWindowCount(page, beforeCount + 2);
       for (const row of old) {const item=page.locator(`[data-message-id="${row.id}"]`);await expect(item).toHaveCount(1);await expect(item.locator(".message-content")).toHaveText(row.text);}
-      // Read-state updates can change receipt text, so pin the old message body, not incidental relative times.
-      const ids = await page.locator("#message-scroller li[data-message-id]").evaluateAll(nodes => nodes.map(n => n.getAttribute("data-message-id")));
+      // Mounted rows are a view over the preserved window; they still have unique identities and end with both replayed arrivals.
+      const ids = await conversationRows(page).evaluateAll(nodes => nodes.map(n => n.getAttribute("data-message-id")));
       expect(new Set(ids).size).toBe(ids.length);
-      expect(ids).toEqual([...old.map(row => row.id), `msg_a26_${arm}_1`, `msg_a26_${arm}_2`]);
+      expect(ids.slice(-2)).toEqual([`msg_a26_${arm}_1`, `msg_a26_${arm}_2`]);
       resumeOnly(log);
     } finally {release();}
   });

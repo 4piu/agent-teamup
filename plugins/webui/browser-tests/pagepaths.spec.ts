@@ -3,6 +3,7 @@ import {openPaired} from './auth-helpers';
 import {control,trace,since,historyReads,messageReads,marker,seed,start,rows,shownIDs,attachments,attachmentAction,revealWithin,anchorOffset,summary,assertBadges,mock,paint} from './pagepaths-helpers';
 import {observeArrivalFrames,awaitArrivalFrames} from './arrival-frame-observer';
 import {cdp,elements,heapAfterGC,watchResponsiveness,responsiveness,p95} from './pagescale-helpers';
+import {windowCount} from './conversation-window';
 import {appendFileSync} from 'node:fs';
 const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 const note=(data:unknown)=>{if(process.env.PAGEPATHS_OUT)appendFileSync(process.env.PAGEPATHS_OUT,JSON.stringify(data)+'\n');};
@@ -19,7 +20,7 @@ test('PAGEPATHS A-1 cursor_reset while reading 2000 pages back retains the ancho
  test.setTimeout(60000);await seed(request);await start(page);await attachments(page);await revealWithin(page,attachmentAction(page,1),'msg_path_0_1');
  const before=await anchorOffset(page,'msg_path_0_1');expect(before,'jump established the cursor-reset anchor').not.toBeNull();const mark=await marker(request);await control(request,{cursor_reset:true});await wait(2500);await paint(page);
  const reads=since(await trace(request),mark);expect.soft(reads.filter(isSnapshot)).toHaveLength(1);expect.soft(historyReads(reads).length).toBeLessThanOrEqual(3);
- expect.soft(await anchorOffset(page,'msg_path_0_1')).toBeCloseTo(before!,0);expect(await rows(page).count()).toBeLessThanOrEqual(300);
+ expect.soft(await anchorOffset(page,'msg_path_0_1')).toBeCloseTo(before!,0);expect(await windowCount(page)).toBeLessThanOrEqual(300);
 });
 
 test('PAGEPATHS A-2 600 arrivals across a one-minute stream gap refresh only the latest window and summary',async({page,request})=>{
@@ -31,7 +32,7 @@ test('PAGEPATHS A-2 600 arrivals across a one-minute stream gap refresh only the
  await expect(page.locator('.connection')).toHaveAttribute('data-state','connected',{timeout:15000});
  await page.evaluate(async id=>{await new Promise<void>((resolve,reject)=>{const end=performance.now()+15000;const frame=()=>{if(document.querySelector(`#message-scroller li[data-message-id="${id}"]`))return resolve();if(performance.now()>end)return reject(Error('Latest gap arrival absent'));requestAnimationFrame(frame);};frame();});},last);
  await wait(1500);const reads=since(await trace(request),mark);expect.soft(reads.filter(isSnapshot)).toHaveLength(1);expect.soft(historyReads(reads).length).toBeLessThanOrEqual(2);expect.soft(reads.filter(isUnread)).toHaveLength(1);expect.soft(reads.filter(isInbox)).toEqual([]);
- await assertBadges(page,await summary(request));expect(await rows(page).count()).toBeLessThanOrEqual(300);
+ await assertBadges(page,await summary(request));expect(await windowCount(page)).toBeLessThanOrEqual(300);
 });
 
 test('PAGEPATHS A-3 start uses one unread summary, no inbox, and its badges/first targets',async({page,request})=>{
@@ -54,7 +55,7 @@ test('PAGEPATHS A-4 3000 Seen updates in one minute only read the 40 shown disti
 });
 
 test('PAGEPATHS A-5 5000 replayed hints cause one refresh and no per-message storm',async({page,request})=>{
- test.setTimeout(60000);await seed(request);await start(page);await wait(2000);await page.locator('#message-scroller').evaluate(el=>{el.scrollTop=0;});await page.getByRole('button',{name:'Load older messages',exact:true}).click();await expect.poll(()=>rows(page).count()).toBeGreaterThan(40);const shown=await shownIDs(page),mark=await marker(request);
+ test.setTimeout(60000);await seed(request);await start(page);await wait(2000);await page.locator('#message-scroller').evaluate(el=>{el.scrollTop=0;});await page.getByRole('button',{name:'Load older messages',exact:true}).click();await expect.poll(()=>windowCount(page)).toBeGreaterThan(40);const shown=await shownIDs(page),mark=await marker(request);
  await control(request,{ids:Array.from({length:5000},(_,i)=>i<shown.length?shown[i]:`msg_path_1_${i+1}`),event_type:'message.reactions.updated'});await wait(3000);
  const reads=since(await trace(request),mark);expect.soft(reads.filter(isSnapshot)).toHaveLength(1);expect.soft(historyReads(reads).length).toBeLessThanOrEqual(2);expect.soft(messageReads(reads)).toHaveLength(0);
 });

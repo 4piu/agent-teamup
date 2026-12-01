@@ -3,6 +3,7 @@ import {appendFileSync, mkdirSync} from "node:fs";
 import {openPaired} from "./auth-helpers";
 import {observeArrivalFrames, awaitArrivalFrames, readArrivalFrames} from "./arrival-frame-observer";
 import {arrive, cdp, elements, expectConnected, heapAfterGC, mock, p95, paint, readLog, responsiveness, rows, seedBusyRoom, watchResponsiveness, type Seeded} from "./pagescale-helpers";
+import {windowCount} from "./conversation-window";
 
 // Spec PAGESCALE acceptance A-1, A-2, A-7: the soak. Run by
 // playwright.pagescale-soak.config.ts (2 hours); PAGESCALE_SOAK_MIN scales the
@@ -49,7 +50,7 @@ test("A-2 one live arrival costs the same main-thread time at window fill 40, at
       await sleep(800);
     }
     await awaitArrivalFrames(page, ids);
-    phases.push({label, ids, fill: await rows(page).count()});
+    phases.push({label, ids, fill: await windowCount(page)});
   }
   const burst = async (count: number) => { for (let i = 0; i < count; i++) { await arrive(request, room, n++, {channel_id: "chn_global", recipient_member_ids: []}); if (i % 25 === 0) await sleep(150); } await sleep(1500); };
   try {

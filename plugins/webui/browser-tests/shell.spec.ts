@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
 import {seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
+import {expectWindowCount} from "./conversation-window";
 
 // Phase 1 of the Web UI polish plan: a fixed-height shell whose regions scroll
 // on their own, on the seeded demo room (80 messages, two long ones).
@@ -63,7 +64,7 @@ test("a resize keeps a reader at the latest message there", async ({page}) => {
 test("a resize keeps a scrolled-up reader on the same message", async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await loadDemo(page);
-  const anchor = page.locator("#message-scroller li[data-message-id]").nth(20);
+  const anchor = page.locator("#message-scroller li[data-message-id]").filter({visible: true}).first();
   await anchor.evaluate((element) => element.scrollIntoView({block: "start"}));
   await scroller(page).dispatchEvent("scroll");
   const id = await anchor.getAttribute("data-message-id");
@@ -110,7 +111,7 @@ test("loading older messages keeps the reader's place", async ({page, request}) 
   // earlier message once older history is loaded) stays where it was.
   const topBefore = (await firstBefore.locator("article").boundingBox())!.y;
   await page.getByRole("button", {name: "Load older messages"}).click();
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(200);
+  await expectWindowCount(page, 200);
   const same = page.locator(`#message-scroller li[data-message-id="${id}"] article`);
   await expect.poll(async () => Math.abs((await same.boundingBox())!.y - topBefore)).toBeLessThan(8);
 });
@@ -120,8 +121,7 @@ test("a new message while scrolled up neither moves the reader nor takes focus",
   await scroller(page).evaluate((element) => { element.scrollTop = element.scrollHeight / 3; });
   await scroller(page).dispatchEvent("scroll");
   // The reader's place is a visible message staying where it was on screen.
-  const anchor = page.locator("#message-scroller li[data-message-id]").filter({has: page.locator(":scope")}).nth(25);
-  await anchor.scrollIntoViewIfNeeded();
+  const anchor = page.locator("#message-scroller li[data-message-id]").filter({visible: true}).first();
   await scroller(page).dispatchEvent("scroll");
   const anchorID = await anchor.getAttribute("data-message-id");
   const anchorTop = (await anchor.boundingBox())!.y;
@@ -189,8 +189,8 @@ test("after Load older, a live arrival keeps the older message being read, its p
   await scroller(page).evaluate((element) => { element.scrollTop = 0; });
   await scroller(page).dispatchEvent("scroll");
   await page.getByRole("button", {name: "Load older messages"}).click();
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(200);
-  const row = page.locator('#message-scroller li[data-message-id="msg_010"]');
+  await expectWindowCount(page, 200);
+  const row = page.locator("#message-scroller li[data-message-id]").filter({visible: true}).first();
   await row.evaluate((element) => element.scrollIntoView({block: "center"}));
   await scroller(page).dispatchEvent("scroll");
   const reply = await actionControl(page, row, "Reply");
@@ -201,7 +201,7 @@ test("after Load older, a live arrival keeps the older message being read, its p
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Arrives after Load older"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:33:00Z", read_state: [p5Receipt("human_self")]}});
   await expect(page.getByRole("button", {name: "Jump to latest: 1 new message"})).toBeVisible();
-  await expect(page.locator("#message-scroller li[data-message-id]")).toHaveCount(201);
+  await expectWindowCount(page, 201);
   await expect(row).toHaveCount(1);
   expect(Math.abs(await offset() - before)).toBeLessThan(2);
   await expect(reply).toBeFocused();

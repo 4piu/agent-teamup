@@ -148,10 +148,8 @@ test("landscape focus keeps the captured unread action in place even after the l
   const banner = page.getByRole("button", {name: /^Jump to first unread:/});
   await expect(banner).toBeVisible(); const count = await banner.textContent();
   const target = page.locator(`#message-scroller li[data-message-id="${earliest.id}"]`);
-  await expect(target).toHaveCount(1);
-  await expect(target.locator("article")).not.toBeInViewport();
+  await expect(target).toHaveCount(0);
   const divider = target.getByText("New messages", {exact: true});
-  await expect(divider).toHaveCount(1);
   // Another viewer sends Seen: the mock lowers its inbox totals and emits read-state events.
   const seen = await request.post(`${mock}/test/room/api/v1/members/human_self/inbox:seen`, {data:{ids:unseenIDs}});
   expect(seen.ok()).toBe(true);
@@ -160,7 +158,7 @@ test("landscape focus keeps the captured unread action in place even after the l
   await request.post(`${mock}/test/append-message`, {data: {id: "focus_badge_zero", accepted_sequence: snapshot.through_sequence + 1,
     sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: [], content: {format: "text/plain", text: "Passive refresh completed"},
     priority: "normal", reply_to_message_id: null, created_at: "2026-10-13T12:00:00Z", read_state: []}});
-  await expect(page.locator('#message-scroller li[data-message-id="focus_badge_zero"]')).toHaveCount(1);
+  await expect(page.locator('#message-scroller li[data-message-id="focus_badge_zero"]')).toHaveCount(0);
   await expect(page.locator('.channel-unread-action[aria-label^="Jump to first unread in # global:"]')).toHaveCount(0);
   await expect(banner).toHaveText(count!);
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
@@ -203,8 +201,9 @@ test("landscape focus keeps the captured unread action in place even after the l
   expect(Math.abs((await quote.boundingBox())!.y - before)).toBeLessThan(4);
   expect(Math.abs((await quote.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
   expect({olderReads, exactReads, acknowledgments}).toEqual({olderReads: 0, exactReads: 0, acknowledgments: 0});
-  await expect(divider).toHaveCount(1); await expect(target).toHaveCount(1);
+  await expect(divider).toHaveCount(0); await expect(target).toHaveCount(0);
   await banner.focus(); await page.keyboard.press("Enter");
+  await expect(target).toHaveCount(1);
   await expect(target.locator("article")).toBeFocused(); await expect(target.locator("article")).toBeInViewport();
   await expect(target.getByText("New messages", {exact: true})).toHaveCount(1);
   await expect(draft).toHaveValue("Landscape draft stays intact");

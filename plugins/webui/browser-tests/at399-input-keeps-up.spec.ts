@@ -1,6 +1,7 @@
 import {expect, test, type APIRequestContext, type Page, type TestInfo} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {cdp, mock, paint, p95, rows, seedBusyRoom, taskSeconds} from "./pagescale-helpers";
+import {expectWindowCount} from "./conversation-window";
 
 // Frozen AT-399 A-1/A-2. These timing cases are desktop Chromium only and set
 // the reference viewport themselves. They use the live room's member count
@@ -202,8 +203,8 @@ async function openReferenceRoom(page: Page, request: APIRequestContext) {
   await seedReferenceRoom(request);
   await openPaired(page);
   await expectPageConnected(page);
-  await expect(rows(page)).toHaveCount(100);
-  await expect(page.locator(".message-attachments")).toHaveCount(25);
+  await expectWindowCount(page, 100);
+  await expect(page.locator(".message-attachments").first()).toBeVisible();
   await expect(page.locator("#roster-panel")).toBeVisible();
   // The 18-member snapshot includes the caller; the Members panel lists the
   // other 17 people.
@@ -226,8 +227,8 @@ async function openLiveUpdateRoom(page: Page, request: APIRequestContext) {
   const eventData = await seedLiveUpdateRoom(request);
   await openPaired(page);
   await expectPageConnected(page);
-  await expect(rows(page)).toHaveCount(100);
-  await expect(page.locator(".message-attachments")).toHaveCount(25);
+  await expectWindowCount(page, 100);
+  await expect(page.locator(".message-attachments").first()).toBeVisible();
   await expect(page.locator("#roster-panel .person")).toHaveCount(163);
   await expect.poll(() => page.evaluate(() => Boolean((window as unknown as {__at399: {roomSource?: EventSource}}).__at399.roomSource)), {message: "room event source is ready"}).toBe(true);
   await page.evaluate(async () => {
