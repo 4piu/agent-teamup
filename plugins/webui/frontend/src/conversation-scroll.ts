@@ -50,7 +50,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const revealed = useRef(false);
   // The first message at least partly visible, and its offset from the
   // scroller's top, so a resize can keep it in place.
-  const anchor = useRef<{id: string; offset: number} | undefined>(undefined);
+  const anchor = useRef<{id: string; offset: number; articleInset: number} | undefined>(undefined);
   // The scroller's geometry as last recorded (after the previous update or
   // the latest scroll), before any browser scroll anchoring of this update.
   const previous = useRef<{channelID?: string; lastSequence?: number; scrollHeight: number; scrollTop: number; clientHeight: number; serial?: number}>({scrollHeight: 0, scrollTop: 0, clientHeight: 0});
@@ -99,12 +99,12 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
   }, []);
 
-  const visibleSelector = virtual ? "li[data-message-id]" : "[data-message-id] article";
+  const visibleSelector = "[data-message-id] article";
   const restoreAnchor = useCallback(() => {
     const scroller = scrollerRef.current;
     const kept = anchor.current;
     if (!scroller || !kept) return false;
-    const selector = `[data-message-id="${CSS.escape(kept.id)}"]${virtualState.current ? "" : " article"}`;
+    const selector = `[data-message-id="${CSS.escape(kept.id)}"] article`;
     const item = scroller.querySelector<HTMLElement>(selector);
     if (item) {
       const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
@@ -113,7 +113,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     }
     const offset = virtualState.current?.offsetForMessage(kept.id);
     if (offset === undefined) return false;
-    scroller.scrollTop = offset - kept.offset;
+    scroller.scrollTop = offset + kept.articleInset - kept.offset;
     return true;
   }, [scrollerRef]);
 
@@ -128,10 +128,14 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       const box = item.getBoundingClientRect();
       return box.bottom > viewport.top && (!virtualState.current || box.top < viewport.bottom);
     });
-    anchor.current = visible ? {
-      id: visible.closest<HTMLElement>("[data-message-id]")!.dataset.messageId!,
-      offset: visible.getBoundingClientRect().top - viewport.top,
-    } : undefined;
+    const row = visible?.closest<HTMLElement>("[data-message-id]");
+    if (!visible || !row) { anchor.current = undefined; return; }
+    const articleTop = visible.getBoundingClientRect().top;
+    anchor.current = {
+      id: row.dataset.messageId!,
+      offset: articleTop - viewport.top,
+      articleInset: virtualState.current ? articleTop - row.getBoundingClientRect().top : 0,
+    };
   }, [scrollerRef, visibleSelector]);
 
   // Decision: restore the conversation in the same layout transaction as a
@@ -146,7 +150,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const wasAtBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
     const beforeTop = scroller.scrollTop;
     const kept = anchor.current;
-    const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"]${virtualState.current ? "" : " article"}`);
+    const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"] article`);
     const beforeOffset = item?.getBoundingClientRect().top;
     change();
     if (wasAtBottom) scrollToBottom();

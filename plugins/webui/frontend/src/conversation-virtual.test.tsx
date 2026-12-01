@@ -9,6 +9,7 @@ import type {Message} from "./types";
 
 const height = 600;
 const header = 48;
+const dayHeadingHeight = 40;
 const messages = Array.from({length: 450}, (_, index) => ({
   id: `m${index}`, accepted_sequence: index, sender_member_id: "other",
 } as Message));
@@ -16,7 +17,8 @@ const windowAt = (start: number) => messages.slice(start, start + 300);
 const sizes = new Map<string, number>();
 let addedHeight = 0;
 const size = (element: HTMLElement) => element.matches("li")
-  ? sizes.get(element.dataset.messageId!) ?? (135 + Number(element.dataset.messageId?.slice(1)) % 3 * 12 + addedHeight)
+  ? (sizes.get(element.dataset.messageId!) ?? (135 + Number(element.dataset.messageId?.slice(1)) % 3 * 12 + addedHeight)) +
+    (element.firstElementChild?.tagName === "H3" ? dayHeadingHeight : 0)
   : height;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -35,7 +37,8 @@ beforeEach(() => {
     if (this.matches("li")) return new DOMRect(0, header + (parseFloat(this.style.top) || 0) - top, 800, size(this));
     if (this.matches("article")) {
       const row = this.parentElement!;
-      return new DOMRect(0, row.getBoundingClientRect().top + 12, 800, size(row) - 12);
+      const heading = row.firstElementChild?.tagName === "H3" ? dayHeadingHeight : 0;
+      return new DOMRect(0, row.getBoundingClientRect().top + 12 + heading, 800, size(row) - 12 - heading);
     }
     return new DOMRect(0, 0, 800, height);
   });
@@ -49,7 +52,7 @@ afterEach(async () => {
   sizes.clear();
 });
 
-function setupVirtualHarness({deferScroll = false} = {}) {
+function setupVirtualHarness({deferScroll = false, showDayHeading = false} = {}) {
   let conversation: ReturnType<typeof useConversationVirtual>;
   let viewport: HTMLElement;
   function Harness({start, serial = 0, reason = "older", shown = true}: {start: number; shown?: boolean; serial?: number; reason?: "older" | "newer" | "live" | "read-state"}) {
@@ -85,7 +88,9 @@ function setupVirtualHarness({deferScroll = false} = {}) {
     }}>
       <button>Load older messages</button>
       <ol ref={setList} data-window-count={rows.length}>{virtualizer.getVirtualItems().map(({index, key}) =>
-        <li key={key} ref={virtualizer.measureElement} data-index={index} data-message-id={rows[index].id}><article>{key}</article></li>
+        <li key={key} ref={virtualizer.measureElement} data-index={index} data-message-id={rows[index].id}>
+          {showDayHeading && index === 0 && <h3>Day heading</h3>}<article>{key}</article>
+        </li>
       )}</ol>
     </section>;
   }
@@ -318,4 +323,22 @@ test("a passive remount of the same channel restores the row and offset", async 
   const after = row(anchorID);
   expect(after).not.toBeNull();
   expect(Math.abs(after!.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
+});
+
+test("a prepend holds the visible article when its day heading moves to the older rows", async () => {
+  const {Harness, row, viewport} = setupVirtualHarness({showDayHeading: true});
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => {
+    viewport().scrollTop = 0;
+    viewport().dispatchEvent(new Event("scroll"));
+  });
+  const article = row("m100")!.querySelector("article")!;
+  const top = article.getBoundingClientRect().top;
+  expect(row("m100")!.querySelector("h3")).not.toBeNull();
+
+  await act(async () => root.render(<Harness start={70} serial={1} />));
+
+  expect(article.isConnected).toBe(true);
+  expect(row("m100")!.querySelector("h3")).toBeNull();
+  expect(Math.abs(article.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
 });
