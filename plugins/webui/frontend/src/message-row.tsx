@@ -12,6 +12,7 @@ import {isTeamupMail, teamupRefusal} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
 import {failureText} from "./failure";
 import {revealEvent} from "./conversation-scroll";
+import {measureUnfoldEvent} from "./conversation-virtual";
 import {useOpenFailure} from "./open-failure";
 
 /** A body taller than this many lines is folded behind "Show more" (plan D4). */
@@ -70,6 +71,15 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const collapseFocus = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const toggle = collapseFocus.current;
+    if (expanded || !toggle) return;
+    collapseFocus.current = null;
+    toggle.focus({preventScroll: true});
+    toggle.scrollIntoView({block: "nearest"});
+    toggle.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
+  }, [expanded]);
   const reactionUI = useMessageReactions(message, reactionController, reactionsArchived, mentionContext && {selfID: mentionContext.selfID, nameOf: (id) => mentionContext.members.get(id)?.display_name});
   const bodyID = useId();
   const actionsAnchor = useRef<HTMLDivElement>(null);
@@ -131,12 +141,13 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
       onClick={(event) => {
         const toggle = event.currentTarget;
         const article = toggle.closest("article");
+        toggle.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
+        if (expanded) collapseFocus.current = toggle;
         setExpanded(!expanded);
         // Expanding keeps the reading position (the text continues below)
         // and moves focus to the message, which is in view; collapsing keeps
         // the control itself in view.
         if (!expanded) article?.focus({preventScroll: true});
-        else requestAnimationFrame(() => toggle.scrollIntoView({block: "nearest"}));
       }}>
       {expanded ? "Show less" : "Show more"}</Button>}
     {message.regarding_message_id && onOpenRegarding && (regardingGone
@@ -220,8 +231,9 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
     const body = bodyRef.current;
     if (folded || !target?.isConnected || !body?.contains(target) || document.activeElement !== target) return;
     body.scrollTop = 0;
-    target.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
+    target.dispatchEvent(new CustomEvent(measureUnfoldEvent, {bubbles: true}));
     target.scrollIntoView({block: "nearest"});
+    target.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
   }, [expanded, folded]);
   const revealFocus = (event: React.FocusEvent<HTMLDivElement>) => {
     if (!folded || event.target === event.currentTarget) return;
@@ -234,7 +246,10 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
       : html !== undefined
       ? <div ref={bodyRef} id={id} className="message-content markdown" data-folded={folded} onFocus={revealFocus}><RenderedHTML html={html} /></div>
       : <div ref={bodyRef} id={id} className="message-content plain" data-folded={folded} onFocus={revealFocus}>{message.content.text}</div>}
-    {folded && <div className="fold-edge" aria-hidden="true" onClick={onExpand} />}
+    {folded && <div className="fold-edge" aria-hidden="true" onClick={event => {
+      event.currentTarget.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
+      onExpand();
+    }} />}
   </div>;
 }
 

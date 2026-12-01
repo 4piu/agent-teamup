@@ -5,6 +5,9 @@ import type {Message} from "./types";
 const estimatedHeight = 120;
 const overscan = 5;
 
+/** A fold commit changes the row before its control can be scrolled into view. */
+export const measureUnfoldEvent = "teamup-measure-unfold";
+
 /** Count the fully crossed prefix and include the first row only after its article crosses the fold. */
 export function readPrefix(index: number | undefined, articleTop: number | undefined, viewportTop: number): number {
   return index === undefined ? 0 : index + Number(articleTop !== undefined && articleTop < viewportTop);
@@ -33,12 +36,26 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
       entry?.borderBoxSize?.[0]?.blockSize || node.getBoundingClientRect().height || estimatedHeight,
     // Resolve a retained key against the new window before selecting the mounted range.
     anchorTo: "end",
-    scrollEndThreshold: 0,
+    // The conversation follows the latest itself. The library's end-size
+    // correction would also follow when the latest row is unfolded in place.
+    scrollEndThreshold: -1,
     directDomUpdates: true,
     directDomUpdatesMode: "position",
   });
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
     item.end <= (instance.scrollElement?.scrollTop ?? 0);
+
+  useLayoutEffect(() => {
+    const root = scroller.current;
+    if (!enabled || !root) return;
+    const measureUnfold = (event: Event) => {
+      const row = (event.target as HTMLElement).closest<HTMLLIElement>("li[data-index]");
+      if (!row) return;
+      virtualizer.resizeItem(Number(row.dataset.index), row.getBoundingClientRect().height);
+    };
+    root.addEventListener(measureUnfoldEvent, measureUnfold);
+    return () => root.removeEventListener(measureUnfoldEvent, measureUnfold);
+  }, [enabled, scroller, virtualizer]);
 
   const setList = useCallback((element: HTMLOListElement | null) => {
     list.current = element;
@@ -96,13 +113,27 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     const index = indexByID.get(id);
     return index === undefined ? undefined : virtualizer.getOffsetForIndex(index, "start")?.[0];
   };
+  const articleStart = (key: string | number | bigint, rowStart: number) => {
+    const row = virtualizer.elementsCache.get(key);
+    const article = row?.isConnected ? row.querySelector("article") : null;
+    return rowStart + (article && row ? article.getBoundingClientRect().top - row.getBoundingClientRect().top : 0);
+  };
+  const isMessageStartVisible = (root: HTMLElement, id: string) => {
+    const index = indexByID.get(id);
+    if (index === undefined) return false;
+    virtualizer.getTotalSize(); // Refresh the measurements after any pending resize.
+    const item = virtualizer.measurementsCache[index];
+    if (!item) return false;
+    const start = articleStart(item.key, item.start);
+    return start >= root.scrollTop && start < root.scrollTop + root.clientHeight;
+  };
   const crossedCount = (root: HTMLElement) => {
     const item = virtualizer.getVirtualItemForOffset(root.scrollTop);
-    if (item && item.end <= root.scrollTop) return item.index + 1;
-    const head = item && root.querySelector(`li[data-index="${item.index}"] article`);
-    return readPrefix(item?.index, head?.getBoundingClientRect().top, root.getBoundingClientRect().top);
+    if (!item) return 0;
+    if (item.end <= root.scrollTop) return item.index + 1;
+    return readPrefix(item.index, articleStart(item.key, item.start), root.scrollTop);
   };
-  return {virtualizer, list, setList, scrollToMessage, offsetForMessage, crossedCount};
+  return {virtualizer, list, setList, scrollToMessage, offsetForMessage, crossedCount, isMessageStartVisible};
 }
 
 export function useConversationFocus(scroller: RefObject<HTMLElement | null>) {

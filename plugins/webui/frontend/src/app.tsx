@@ -327,9 +327,17 @@ export function App({controller, browserAccess}: AppProps) {
   useEffect(() => {
     const entry = room.unreadEntry;
     if (!entry || crossView || entry.channelID !== selected?.id) return;
-    if (!firstUnreadOpenDue({entryPending: !entry.reached, opensAtFirstUnread: opensAtFirstUnread(entryIntent.current, entry.channelID), scrolled: scrolledSinceEntry.current, started: lateJump.current === entry.id})) return;
-    lateJump.current = entry.id;
-    void jumpUnread(entry.channelID);
+    // Native wheel input and a late summary can arrive in the same frame.
+    // Let the scroll intent settle before starting automatic navigation.
+    const frame = requestAnimationFrame(() => {
+      const current = controller.current().unreadEntry;
+      if (current?.id !== entry.id || !firstUnreadOpenDue({entryPending: !current.reached,
+        opensAtFirstUnread: opensAtFirstUnread(entryIntent.current, current.channelID),
+        scrolled: scrolledSinceEntry.current, started: lateJump.current === current.id})) return;
+      lateJump.current = current.id;
+      void jumpUnread(current.channelID);
+    });
+    return () => cancelAnimationFrame(frame);
   }, [room.unreadEntry?.id, room.entryCaptured, selected?.id, crossView]);
   preserveComposerLayout.current = scroll.preserveLayout;
   const historyScroll = useHistoryOnScroll();
@@ -375,10 +383,7 @@ export function App({controller, browserAccess}: AppProps) {
     const entry = controller.current().unreadEntry;
     const scroller = scroll.scrollerRef.current;
     if (!entry || entry.reached || !scroller || crossView || entry.channelID !== controller.current().selectedChannelID) return;
-    const article = scroller.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(entry.id)}"] article`);
-    if (!article) return;
-    const box = scroller.getBoundingClientRect(), target = article.getBoundingClientRect();
-    if (target.top >= box.top && target.top < box.bottom) controller.reachUnreadEntry(entry.id);
+    if (conversation.isMessageStartVisible(scroller, entry.id)) controller.reachUnreadEntry(entry.id);
   };
   useLayoutEffect(() => { checkUnreadBoundary(); }, [room.messages, room.unreadEntry, crossView]);
   useEffect(() => {

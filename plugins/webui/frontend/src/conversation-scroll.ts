@@ -59,40 +59,6 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const [atBottomView, setAtBottomView] = useState(true);
   const scrollIntent = useRef(false);
   const intentBinding = useRef<{element: HTMLElement; dispose: () => void}>(undefined);
-  useEffect(() => () => intentBinding.current?.dispose(), []);
-  useLayoutEffect(() => {
-    const element = scrollerRef.current;
-    if (intentBinding.current?.element === element) return;
-    intentBinding.current?.dispose();
-    intentBinding.current = undefined;
-    scrollIntent.current = false;
-    if (!element) return;
-    const arm = () => { scrollIntent.current = true; };
-    const reset = () => { scrollIntent.current = false; };
-    const key = (event: KeyboardEvent) => { if (scrollKeys.has(event.key) && !inTextField(event.target)) arm(); };
-    const pointer = (event: PointerEvent) => {
-      if (event.button === 0 && event.clientX >= element.getBoundingClientRect().left + element.clientWidth) arm();
-    };
-    // A focus reveal (MD-4) moves the reader off the latest: stop following until they return to the bottom (G-1).
-    const reveal = () => { revealed.current = true; atBottom.current = false; setAtBottomView(false); arm(); };
-    element.addEventListener(revealEvent, reveal);
-    element.addEventListener("wheel", arm, {passive: true});
-    element.addEventListener("touchmove", arm, {passive: true});
-    element.addEventListener("keydown", key);
-    element.addEventListener("pointerdown", pointer);
-    element.addEventListener("scrollend", reset);
-    window.addEventListener("pointerup", reset);
-    window.addEventListener("keyup", reset);
-    window.addEventListener("blur", reset);
-    intentBinding.current = {element, dispose: () => {
-      element.removeEventListener(revealEvent, reveal);element.removeEventListener("wheel", arm);element.removeEventListener("touchmove", arm);
-      element.removeEventListener("keydown", key);element.removeEventListener("pointerdown", pointer);
-      element.removeEventListener("scrollend", reset);window.removeEventListener("pointerup", reset);
-      window.removeEventListener("keyup", reset);window.removeEventListener("blur", reset);
-    }};
-  });
-  useLayoutEffect(() => { scrollIntent.current = false; }, [channelID]);
-
   const scrollToBottom = useCallback(() => {
     const scroller = scrollerRef.current;
     revealed.current = false;
@@ -137,6 +103,47 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       articleInset: virtualState.current ? articleTop - row.getBoundingClientRect().top : 0,
     };
   }, [scrollerRef, visibleSelector]);
+
+  useEffect(() => () => intentBinding.current?.dispose(), []);
+  useLayoutEffect(() => {
+    const element = scrollerRef.current;
+    if (intentBinding.current?.element === element) return;
+    intentBinding.current?.dispose();
+    intentBinding.current = undefined;
+    scrollIntent.current = false;
+    if (!element) return;
+    const arm = () => { scrollIntent.current = true; };
+    const reset = () => { scrollIntent.current = false; };
+    const key = (event: KeyboardEvent) => { if (scrollKeys.has(event.key) && !inTextField(event.target)) arm(); };
+    const pointer = (event: PointerEvent) => {
+      if (event.button === 0 && event.clientX >= element.getBoundingClientRect().left + element.clientWidth) arm();
+    };
+    // A focus reveal (MD-4) moves the reader off the latest: stop following until they return to the bottom (G-1).
+    const reveal = () => {
+      recordPosition();
+      previous.current = {...previous.current, scrollHeight: element.scrollHeight, scrollTop: element.scrollTop, clientHeight: element.clientHeight};
+      revealed.current = true;
+      atBottom.current = false;
+      setAtBottomView(false);
+      arm();
+    };
+    element.addEventListener(revealEvent, reveal);
+    element.addEventListener("wheel", arm, {passive: true});
+    element.addEventListener("touchmove", arm, {passive: true});
+    element.addEventListener("keydown", key);
+    element.addEventListener("pointerdown", pointer);
+    element.addEventListener("scrollend", reset);
+    window.addEventListener("pointerup", reset);
+    window.addEventListener("keyup", reset);
+    window.addEventListener("blur", reset);
+    intentBinding.current = {element, dispose: () => {
+      element.removeEventListener(revealEvent, reveal);element.removeEventListener("wheel", arm);element.removeEventListener("touchmove", arm);
+      element.removeEventListener("keydown", key);element.removeEventListener("pointerdown", pointer);
+      element.removeEventListener("scrollend", reset);window.removeEventListener("pointerup", reset);
+      window.removeEventListener("keyup", reset);window.removeEventListener("blur", reset);
+    }};
+  });
+  useLayoutEffect(() => { scrollIntent.current = false; }, [channelID]);
 
   // Decision: restore the conversation in the same layout transaction as a
   // sibling resize. Serves: composer growth must not expose the browser's
