@@ -228,10 +228,10 @@ func TestBYOCConnectorUsesFencedIdentityWithoutReadGate(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 27 {
+	if listErr != nil || len(listed.Tools) != 24 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
-	connectortest.AssertToolSurface(t, listed.Tools, "attach", "session_check", "session_event", "read_instructions", "message")
+	connectortest.AssertToolSurface(t, listed.Tools, "read_instructions", "message")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")
@@ -412,10 +412,10 @@ func TestManagedConnectorRequiresExactAttachBeforeRoomTools(t *testing.T) {
 	}
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 25 {
+	if listErr != nil || len(listed.Tools) != 24 {
 		t.Fatalf("tools=%+v err=%v", listed, listErr)
 	}
-	connectortest.AssertToolSurface(t, listed.Tools, "attach", "read_instructions", "message")
+	connectortest.AssertToolSurface(t, listed.Tools, "read_instructions", "message")
 	for _, tool := range listed.Tools {
 		if tool.Name == "reply" {
 			t.Fatal("retired reply tool advertised")

@@ -203,6 +203,7 @@ func (connector *Connector) NewServer() *mcp.Server {
 	// BYOC redesign (P3) decides how enrolled conversations reattach;
 	// startEarlyBind/earlyBind stay unwired until then.
 	server := mcp.NewServer(&claudeImplementation, options)
+	connectorchat.HideHookTools(server)
 	if connector.managedReady != nil {
 		server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 			return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {

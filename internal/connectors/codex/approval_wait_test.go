@@ -354,24 +354,6 @@ func TestSessionEventManagedConnectorAnswersEmpty(t *testing.T) { // U-3
 	}
 }
 
-func TestSessionEventDescription(t *testing.T) {
-	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return &fakeRoom{}, nil })
-	client := connectTestMCP(t, connector)
-	listed, err := client.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range listed.Tools {
-		if tool.Name == "session_event" {
-			if tool.Description != "Hook entry: records a Codex approval wait and its end for Teamup activity. Not for model use." {
-				t.Fatalf("description %q", tool.Description)
-			}
-			return
-		}
-	}
-	t.Fatal("session_event is not offered")
-}
-
 // U-4: setup files.
 func hooksFile(t *testing.T, root string) string {
 	t.Helper()
@@ -641,42 +623,4 @@ func TestSessionEventDismissedBeforeWatcherRetires(t *testing.T) {
 	if len(room.calls) != 0 {
 		t.Fatalf("a dismissed thread recorded a hook: %+v", room.calls)
 	}
-}
-
-// codexwait.yaml: the advertised schema carries the bounds, on both surfaces.
-func TestSessionEventAdvertisedSchema(t *testing.T) {
-	check := func(t *testing.T, client *mcp.ClientSession) {
-		listed, err := client.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range listed.Tools {
-			if tool.Name != "session_event" {
-				continue
-			}
-			raw, _ := json.Marshal(tool.InputSchema)
-			var schema map[string]any
-			if err := json.Unmarshal(raw, &schema); err != nil {
-				t.Fatal(err)
-			}
-			properties := schema["properties"].(map[string]any)
-			turn := properties["turn_id"].(map[string]any)
-			if turn["minLength"] != float64(1) || turn["maxLength"] != float64(128) {
-				t.Errorf("turn_id = %+v", turn)
-			}
-			if event := properties["event"].(map[string]any); !reflect.DeepEqual(event["enum"], []any{"permission_request", "post_tool_use", "stop"}) {
-				t.Errorf("event = %+v", event)
-			}
-			return
-		}
-		t.Fatal("session_event is not offered")
-	}
-	t.Run("managed", func(t *testing.T) {
-		check(t, connectTestMCP(t, newConnector(context.Background(), func(context.Context, string) (Room, error) { return &fakeRoom{}, nil })))
-	})
-	t.Run("own app", func(t *testing.T) {
-		router := newBYOCRouter(context.Background(), nil, nil, nil)
-		routerTestCleanup(t, router)
-		check(t, connectRouterMCP(t, router))
-	})
 }

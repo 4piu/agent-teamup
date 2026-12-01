@@ -1243,7 +1243,7 @@ func TestRouterJoinSchemaAndNullSubjectCrossCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"attach": true, "join": true, "session_event": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "leave": true}
+	want := map[string]bool{"join": true, "status": true, "room_snapshot": true, "read_instructions": true, "history": true, "inbox": true, "message": true, "send": true, "leave": true}
 	for _, name := range slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools, connectorchat.QuestionBatchTools) {
 		want[name] = true
 	}

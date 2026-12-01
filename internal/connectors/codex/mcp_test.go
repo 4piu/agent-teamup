@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectortest"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -150,23 +150,10 @@ func TestEveryChatToolRequiresTheBoundTrustedThread(t *testing.T) {
 	connector := newConnector(context.Background(), func(context.Context, string) (Room, error) { return room, nil })
 	client := connectTestMCP(t, connector)
 	listed, listErr := client.ListTools(context.Background(), nil)
-	if listErr != nil || len(listed.Tools) != 26 {
-		t.Fatalf("tools=%+v err=%v", listed, listErr)
+	if listErr != nil {
+		t.Fatal(listErr)
 	}
-	names := make(map[string]bool)
-	for _, tool := range listed.Tools {
-		names[tool.Name] = true
-	}
-	for _, name := range append([]string{"attach", "status", "room_snapshot", "read_instructions", "history", "inbox", "message", "send", "leave"}, slices.Concat(connectorchat.RoomAdminTools, connectorchat.ReactionTools)...) {
-		if !names[name] {
-			t.Fatalf("missing mailbox tool %s", name)
-		}
-	}
-	for _, tool := range listed.Tools {
-		if tool.Name == "reply" {
-			t.Fatal("retired reply tool advertised")
-		}
-	}
+	connectortest.AssertToolSurface(t, listed.Tools, "read_instructions", "message")
 	attached, err := client.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "attach", Meta: mcp.Meta{"threadId": testThreadID},
 		Arguments: map[string]any{"native_subject": testThreadID, "source": "startup"},

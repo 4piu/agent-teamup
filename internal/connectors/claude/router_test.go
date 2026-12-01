@@ -551,11 +551,8 @@ func TestRouterToolsOverMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connectortest.AssertToolSurface(t, tools.Tools, "join", "session_check", "session_event", "read_instructions", "message")
+	connectortest.AssertToolSurface(t, tools.Tools, "join", "read_instructions", "message")
 	for _, tool := range tools.Tools {
-		if tool.Name == "session_check" || tool.Name == "session_event" {
-			continue
-		}
 		schema, _ := json.Marshal(tool.InputSchema)
 		var decoded struct {
 			Required []string `json:"required"`
@@ -571,6 +568,18 @@ func TestRouterToolsOverMCP(t *testing.T) {
 		if tool.Name == "send" && (!bytes.Contains(schema, []byte(`"idempotency_key"`)) || !bytes.Contains(schema, []byte(`"recipient_member_ids"`)) || !bytes.Contains(schema, []byte(`"reply_by"`)) || !bytes.Contains(schema, []byte(`"reply_within_ms"`)) || !bytes.Contains(schema, []byte(`"minimum":1`))) {
 			t.Fatalf("send schema lost the shared fields: %s", schema)
 		}
+	}
+	for tool, args := range map[string]map[string]any{
+		"session_check": {"native_subject": testSessionID, "source": "clear"},
+		"session_event": {"native_subject": testSessionID, "event": "stop"},
+	} {
+		hook, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil || hook.IsError {
+			t.Fatalf("%s = %+v, %v", tool, hook, err)
+		}
+	}
+	if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "unknown_hook"}); err == nil || !strings.Contains(err.Error(), `unknown tool "unknown_hook"`) {
+		t.Fatalf("unknown tool = %v", err)
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "send", Arguments: map[string]any{
 		"session_id": testSessionID, "idempotency_key": "k", "channel_id": "chn", "recipient_member_ids": []string{"mem"}, "text": "x",
