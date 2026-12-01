@@ -117,6 +117,11 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     virtualizer.scrollToIndex(index, {align});
     return index;
   };
+  // The jump has landed (its row is placed): stop the library's settling and forget the target, so a later prepend cancels nothing.
+  const endJump = () => {
+    jump.current = undefined;
+    virtualizer.cancelScroll();
+  };
   const offsetForMessage = (id: string) => {
     const index = indexByID.get(id);
     return index === undefined ? undefined : virtualizer.getOffsetForIndex(index, "start")?.[0];
@@ -141,7 +146,7 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     if (item.end <= root.scrollTop) return item.index + 1;
     return readPrefix(item.index, articleStart(item.key, item.start), root.scrollTop);
   };
-  return {virtualizer, list, setList, scrollToMessage, offsetForMessage, crossedCount, isMessageStartVisible};
+  return {virtualizer, list, setList, scrollToMessage, endJump, offsetForMessage, crossedCount, isMessageStartVisible};
 }
 
 export function useConversationFocus(scroller: RefObject<HTMLElement | null>) {

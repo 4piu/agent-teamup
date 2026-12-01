@@ -154,6 +154,19 @@ test("a prepend while a jump is still settling keeps the held row once the frame
   expect(row("m120")).not.toBeNull();
 });
 
+test("a prepend after the jump landed cancels nothing, and an append during a jump keeps it", async () => {
+  const {Harness, conversation: getConversation} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  const cancel = vi.spyOn(getConversation().virtualizer, "cancelScroll");
+  await act(async () => expect(getConversation().scrollToMessage("m120", "center")).toBeTypeOf("number"));
+  await act(async () => root.render(<Harness start={100} serial={1} reason="live" />)); // same window: the index is unchanged
+  expect(cancel).not.toHaveBeenCalled();
+  await act(async () => getConversation().endJump());
+  cancel.mockClear();
+  await act(async () => root.render(<Harness start={70} serial={2} />));
+  expect(cancel).not.toHaveBeenCalled();
+});
+
 test("moves focus to the scroller when a portalled row menu unmounts", async () => {
   function Harness({mounted}: {mounted: boolean}) {
     const scroller = useRef<HTMLElement | null>(null);

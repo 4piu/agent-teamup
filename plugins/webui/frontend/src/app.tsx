@@ -449,7 +449,7 @@ export function App({controller, browserAccess}: AppProps) {
               }
               requestAnimationFrame(reveal); return;
             }
-            conversation.virtualizer.cancelScroll();
+            conversation.endJump();
             article.scrollIntoView({block: "start"});
             const active = document.activeElement;
             const scroller = scroll.scrollerRef.current;
@@ -587,7 +587,7 @@ export function App({controller, browserAccess}: AppProps) {
         requestAnimationFrame(reveal);
         return;
       }
-      conversation.virtualizer.cancelScroll();
+      conversation.endJump();
       article.scrollIntoView({block: "center"});
       scroll.recordPlacement();
       article.focus({preventScroll: true});
