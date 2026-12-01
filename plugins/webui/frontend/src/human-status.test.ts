@@ -122,3 +122,23 @@ it("the controller reports activity with a bare POST and sends idle_minutes only
   await controller.setHumanStatus("available", true);
   expect(JSON.parse((fetchJSON.mock.lastCall as unknown as [string, {body: string}])[1].body)).toEqual({state: "available", automatic: true});
 });
+
+it("A-5: the trailing report goes out at 60 s after the last report when more activity came meanwhile, once", async () => {
+  const {machine, report} = setup();
+  machine.activity(); expect(report).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(10_000); machine.activity(); expect(report).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(49_999); expect(report).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1); expect(report).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(300_000); expect(report).toHaveBeenCalledTimes(2); machine.stop();
+});
+it("stop() cancels a pending trailing report", async () => {
+  const {machine, report} = setup();
+  machine.activity(); await vi.advanceTimersByTimeAsync(10_000); machine.activity(); machine.stop();
+  await vi.advanceTimersByTimeAsync(120_000); expect(report).toHaveBeenCalledTimes(1);
+});
+it("a 409 with another code does not re-arm the away", async () => {
+  const {machine, send} = setup();
+  send.mockRejectedValueOnce(new HTTPError(409, {error: "something_else", retry_after_ms: 1000}));
+  await vi.advanceTimersByTimeAsync(300_000); await vi.advanceTimersByTimeAsync(60_000);
+  expect(send).toHaveBeenCalledTimes(1); machine.stop();
+});
