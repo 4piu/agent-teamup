@@ -70,7 +70,7 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
         else if (event.key === "Home") { event.preventDefault(); move(-tabs.indexOf(shown)); }
         else if (event.key === "End") { event.preventDefault(); move(tabs.length - 1 - tabs.indexOf(shown)); }
       }}>
-      {tabs.map((value) => <Tab key={value} id={`${id}-${value}-tab`} className="rounded-none border-0 border-b-2 border-transparent text-base font-medium after:hidden aria-selected:border-primary" aria-selected={shown === value}
+      {tabs.map((value) => <Tab key={value} id={`${id}-${value}-tab`} className="rounded-none border-0 border-b-2 border-transparent min-[640px]:text-base font-medium after:hidden aria-selected:border-primary" aria-selected={shown === value}
         aria-controls={`${id}-panel`} onClick={() => setTab(value)}>{tabNames[value]}</Tab>)}
     </Tabs>{edges.left && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><span className="text-2xl leading-none">‹</span></Button>}{edges.right && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><span className="text-2xl leading-none">›</span></Button>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">

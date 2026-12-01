@@ -661,7 +661,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
   scroll-padding-inline: var(--settings-tab-inset);
   scroll-snap-type: x mandatory;
 }
-/* ST-1/ST-2: the tab's own classes (runtime-ui.tsx) set 16 px medium and the one 2 px underline (its border; the kit's bar is off). */
+/* ST-1/ST-2: the Settings tab classes set the desktop size and one 2 px underline. */
 .settings-tabs [role="tab"] {
   position: relative;
   flex: none;
@@ -719,6 +719,15 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 }
 @media (max-width: 330px) {
   .settings-tabs { --visible-tabs: 1; }
+}
+@media (width < 640px) {
+  .settings-panel > .settings-tabs-wrap {
+    margin-inline: calc(-1 * var(--frame-padding));
+  }
+  .settings-panel .settings-tabs [role="tab"] {
+    flex: none;
+    padding-inline: var(--space-0_5) !important;
+  }
 }
 /* One bounded column at each level: a grid's automatic track is as wide as its widest
    unbreakable item (a long author name, a long conflict), which would push the panel wide. */
