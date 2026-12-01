@@ -84,6 +84,22 @@ async function loadOlderWithoutScrolling(page: Page, expected: number) {
 
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
+test("AT418 manual Load older at the top holds the message being read", async ({page, request}) => {
+  await open(page, request);
+  await scroller(page).evaluate(element => { element.scrollTop = 0; });
+  await paint(page);
+  const before = await firstVisible(page);
+  await page.getByRole("button", {name: "Load older messages", exact: true}).click();
+  await expectWindowCount(page, 200);
+
+  await expect.poll(async () => {
+    const article = page.locator(`[data-message-id="${before.id}"] article`);
+    if (!await article.count()) return Number.POSITIVE_INFINITY;
+    return Math.abs(await article.evaluate(element =>
+      element.getBoundingClientRect().top - document.querySelector("#message-scroller")!.getBoundingClientRect().top) - before.top);
+  }).toBeLessThanOrEqual(4);
+});
+
 test("AT409 A-1/A-3 mounts only the view and holds two prepends plus a trimmed autoload prepend", async ({page, request}) => {
   await open(page, request);
   await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 2; }); await paint(page);
