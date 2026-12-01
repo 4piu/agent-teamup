@@ -1095,7 +1095,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .search-files > svg { display: inline-block; width: 16px; height: 16px; vertical-align: middle; margin-right: var(--space-1); }
 
 .plugin-source { margin-top: var(--space-3); }
-.plugin-source > h4 { margin: 0 0 var(--space-2); }
+.plugin-source > h3 { margin: 0 0 var(--space-2); }
 .plugin-source-box { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); }
 .plugin-source-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .plugin-source-controls > input[type="text"] { flex: 1; min-width: 0; }
@@ -1227,7 +1227,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
     linear-gradient(to bottom, var(--border), transparent) center top / 100% var(--space-2) no-repeat scroll,
     linear-gradient(to top, var(--border), transparent) center bottom / 100% var(--space-2) no-repeat scroll;
 }
-.plugin-source h4 { font-size: var(--text-base); line-height: var(--leading-base); }
+.plugin-source h3 { font-size: var(--text-base); line-height: var(--leading-base); }
 
 /* AT-342 DSYS-2: remaining list and detail surfaces use the shared page rhythm. */
 .question-detail > * { width: 100%; max-width: 40rem; margin-inline: 0; }
@@ -1265,3 +1265,6 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
   .plugin-row { grid-template-columns: minmax(0, 1fr); }
   .plugin-row > .plugin-state { justify-self: start; }
 }
+
+/* AT-426: under the Settings h2 these are h3 (heading order); "Available" keeps the 14 px size it had as an h4. */
+.runtime-subheading { font-size: var(--text-sm); line-height: var(--leading-sm); }

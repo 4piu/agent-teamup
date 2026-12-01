@@ -20,7 +20,7 @@ describe("PLUGINPAGE U-7 release offers",()=>{
  it("omits a missing version line and an empty client actions row",()=>{const html=markup({plugins:[plugin("teamup.webui",{component_kind:"client",observed_version:undefined})],releases:{releases_state:"none",plugins:[]}});expect(html).not.toContain("plugin-version");expect(html).not.toContain("plugin-actions");});
  it("checks while loading, offers install/update, and keeps the Web UI on",()=>{
   expect(markup({releasesLoading:true})).toContain("Checking for Teamup releases…");
-  const html=markup();expect(html).toContain("Update to 0.2.0");expect(html).toContain("Available</h4>");expect(html).toContain('aria-label="Version"');
+  const html=markup();expect(html).toContain("Update to 0.2.0");expect(html).toContain("Available</h3>");expect(html).toContain('aria-label="Version"');
   expect((html.match(/>Remove</g)||[]).length).toBe(2);expect((html.match(/>Turn off</g)||[]).length).toBe(2);
  });
  it("compares the selected version even with no pin",()=>{const html=markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.1.0",pinned_version:undefined})]});expect(html).toContain("Update to 0.2.0");expect(markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.3.0",pinned_version:"0.1.0"})]})).not.toContain("Update to");});
@@ -28,7 +28,7 @@ describe("PLUGINPAGE U-7 release offers",()=>{
  it("keeps the restart note off an off plugin",()=>{expect(markup({plugins:[plugin("teamup.session-manager",{enabled:false,restart_needed:true})]})).not.toContain("Restart to apply");});
  it("puts a client answer note behind an ⓘ on its row",()=>{const html=markup({clientNotes:{"teamup.webui":"Installed. Start it with teamup webui in a terminal."}});expect(html).toContain("About ");expect(html).not.toContain("<p class=\"hint\">Installed. Start it");});
  it("renders lost-answer Retry inside the failure alert",()=>{const html=markup({changeError:"This change may have finished. Check the version shown before trying again.",releaseRetry:{path:"/api/v1/plugin-releases:install",body:"{}",pluginID:"teamup.session-manager",label:"Updating"}});expect(html).toContain('role="alert"');expect(html).toContain('>Retry<');});
- it("offers releases without a protection field (NOPROTECT U-4)",()=>{const html=markup();expect(html).toContain("Update to 0.2.0");expect(html).toContain("Available</h4>");expect(html).not.toContain("Updates for this project come from the command line.");expect(html).toContain(">Remove<");});
+ it("offers releases without a protection field (NOPROTECT U-4)",()=>{const html=markup();expect(html).toContain("Update to 0.2.0");expect(html).toContain("Available</h3>");expect(html).not.toContain("Updates for this project come from the command line.");expect(html).toContain(">Remove<");});
  it.each(["Installing","Updating","Removing"])("disables every action during %s",word=>{const html=markup({releasePending:{pluginID:"teamup.session-manager",label:word} as never});expect(html).toContain(`${word}…`);expect(html.match(/<button(?![^>]*disabled)/g)).toBeNull();});
 });
 describe("PLUGINPAGE U-7 request lifecycle",()=>{

@@ -185,7 +185,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       </li>;
     })}</ul>}
     {available && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
-      <h4>Available</h4><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
+      <h3 className="runtime-subheading">Available</h3><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
     <PackageSource runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>
     <Presence>{confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
@@ -212,7 +212,7 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
   const installing = pending?.package && pending.label === "Installing" ? pending.package : undefined;
   const disabled = Boolean(runtime.packageChecking || pending || Object.keys(runtime.pluginPending).length);
   return <section className="plugin-source" aria-labelledby={`${addressID}-heading`}>
-    <h4 id={`${addressID}-heading`}>Install a plugin</h4>
+    <h3 id={`${addressID}-heading`}>Install a plugin</h3>
     <div className="plugin-source-box">
       <label htmlFor={addressID}>Package address</label>
       <div className="plugin-source-controls">
