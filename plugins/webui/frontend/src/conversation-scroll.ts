@@ -124,9 +124,16 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (!scroller) return;
     atBottom.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
     setAtBottomView(atBottom.current);
-    const top = scroller.getBoundingClientRect().top;
-    const visible = [...scroller.querySelectorAll<HTMLElement>(visibleSelector)].find((item) => item.getBoundingClientRect().bottom > top);
-    if ((chooseAnchor || !anchor.current) && (visible || !virtualState.current)) anchor.current = visible ? {id: visible.closest<HTMLElement>("[data-message-id]")!.dataset.messageId!, offset: visible.getBoundingClientRect().top - top} : undefined;
+    if (!chooseAnchor && anchor.current) return;
+    const viewport = scroller.getBoundingClientRect();
+    const visible = [...scroller.querySelectorAll<HTMLElement>(visibleSelector)].find(item => {
+      const box = item.getBoundingClientRect();
+      return box.bottom > viewport.top && (!virtualState.current || box.top < viewport.bottom);
+    });
+    anchor.current = visible ? {
+      id: visible.closest<HTMLElement>("[data-message-id]")!.dataset.messageId!,
+      offset: visible.getBoundingClientRect().top - viewport.top,
+    } : undefined;
   }, [scrollerRef, visibleSelector]);
 
   // Decision: restore the conversation in the same layout transaction as a

@@ -289,6 +289,7 @@ export function App({controller, browserAccess}: AppProps) {
     } else if (!room.loadingOlder) historyFocus.current = undefined;
   });
   // Seen (R-1 to R-5): a message is Seen once it is scrolled past, or at the bottom of the channel, while the tab is attended.
+  const windowIDs = useMemo(() => room.messages.map(message => message.id), [room.messages]);
   const unreadByID = useMemo(() => new Map(room.messages.map(message => [message.id, unreadFor(message, snapshot?.caller.member_id)])), [room.messages, snapshot?.caller.member_id]);
   const markReadOnScroll = useMarkReadOnScroll();
   const errorReports = useErrorReports(browserAccess);
@@ -308,7 +309,7 @@ export function App({controller, browserAccess}: AppProps) {
     [unreadByID, room.entryCaptured, room.unreadEntry?.id, room.unreadEntry?.reached]);
   const readCheck = useReadOnScroll({scroller: scroll.scrollerRef, active: !crossView && Boolean(snapshot?.caller.member_id), enabled: markReadOnScroll.enabled, ready: entryReady, channelID: selected?.id,
     reachesLatest: !room.hasNewer, isUnread: id => unreadByID.get(id) === true, onSeen: ids => void controller.markPresentedSeen(ids), messages: entryState,
-    virtualRows: root => ({ids: room.messages.map(message => message.id), crossed: conversation.crossedCount(root)})});
+    virtualRows: root => ({ids: windowIDs, crossed: conversation.crossedCount(root)})});
   useEffect(() => { scrolledSinceEntry.current = false; }, [selected?.id]);
   useEffect(() => {
     const element = scroll.scrollerRef.current;
@@ -431,7 +432,7 @@ export function App({controller, browserAccess}: AppProps) {
               if (!controller.current().messages.some(message => message.id === entry.id)) {
                 setUnreadError({entry, message: "Unread message is gone.", retry: false, hidden: false}); resolve(); return;
               }
-              if (!requested) requested = conversation.scrollToMessage(entry.id, "start");
+              if (!requested && (requested = conversation.scrollToMessage(entry.id, "start"))) scroll.recordPlacement();
               requestAnimationFrame(reveal); return;
             }
             conversation.virtualizer.cancelScroll();
@@ -559,7 +560,7 @@ export function App({controller, browserAccess}: AppProps) {
       const article = scroller?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"] article`);
       if (!article || !scroller) {
         if (!controller.current().messages.some(message => message.id === messageID)) return;
-        if (!requested) requested = conversation.scrollToMessage(messageID, "center");
+        if (!requested && (requested = conversation.scrollToMessage(messageID, "center"))) scroll.recordPlacement();
         requestAnimationFrame(reveal);
         return;
       }
