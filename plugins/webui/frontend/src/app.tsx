@@ -32,7 +32,7 @@ import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {WebUISettings} from "./settings-webui";
 import {ConfigReload, ConfigSettings} from "./config-settings-ui";
 import {ProjectName} from "./project-name";
-import {SearchPanel} from "./search";
+import {isSearchFindShortcut, SearchPanel} from "./search";
 import {ForYou} from "./for-you";
 import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
@@ -160,16 +160,18 @@ export function App({controller, browserAccess}: AppProps) {
   }, [channelsOpen, rosterOpen, runtimeOpen, channelDialog, searchOpen]);
   // "/" opens search, except while typing in a field or inside a dialog.
   useEffect(() => {
-    const slash = (event: KeyboardEvent) => {
-      if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-      const target = event.target as HTMLElement | null;
-      if (target?.isContentEditable || target?.closest("input, textarea, select, [role='dialog']")) return;
+    const searchShortcut = (event: KeyboardEvent) => {
+      if (!isSearchFindShortcut(event)) {
+        if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.isContentEditable || target?.closest("input, textarea, select, [role='dialog']")) return;
+      }
       event.preventDefault();
       setSearchOpen(true);
       searchInputRef.current?.focus();
     };
-    window.addEventListener("keydown", slash);
-    return () => window.removeEventListener("keydown", slash);
+    window.addEventListener("keydown", searchShortcut);
+    return () => window.removeEventListener("keydown", searchShortcut);
   }, []);
   useEffect(() => { if (channelsOpen) channelsCloseRef.current?.focus(); }, [channelsOpen]);
   useEffect(() => { if (rosterOpen) rosterCloseRef.current?.focus(); }, [rosterOpen]);

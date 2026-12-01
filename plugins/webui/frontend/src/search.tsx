@@ -11,12 +11,22 @@ import {EXCERPT_LEAD_PHONE, excerptLead, shownExcerpt} from "./search-excerpt";
 import {unreadFor} from "./composition";
 import {Alert, Badge, Button, Input, ListRow, Time, TruncatedText, usePhone} from "./ui";
 import {failureText} from "./failure";
+import {openModalSelector} from "./ui/modal";
 import {openFailureText} from "./open-failure";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
 /** The core's public limit on search text (8 KiB of UTF-8). */
 const maxQueryBytes = 8192;
+
+export function isSearchFindShortcut(event: KeyboardEvent): boolean {
+  if (event.key.toLowerCase() !== "f" || event.altKey || event.shiftKey || event.isComposing || event.defaultPrevented) return false;
+  const mac = /Mac/.test(navigator.platform);
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
+  const target = event.target;
+  return !document.querySelector(openModalSelector) &&
+    !(target instanceof Element && target.closest('[role="dialog"][aria-modal="true"]'));
+}
 
 type Scope = "channel" | "all";
 interface Results { query: string; scope: Scope; channelID?: string; messages: Message[]; next?: number; hasMore: boolean }
