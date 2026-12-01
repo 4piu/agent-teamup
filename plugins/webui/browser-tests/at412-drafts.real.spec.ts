@@ -224,7 +224,7 @@ test("AT412 V-1 captures of the files note and the may-have-been-sent note", asy
   await page.reload();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await select(page, "alpha");
-  const files = status(page, "weren't kept");
+  const files = status(page, "Attach again: build.log, trace.zip");
   await expect(files).toBeVisible();
   const shoot = async (name: string, note: ReturnType<typeof status>) => {
     for (const scheme of ["light", "dark"] as const) {
