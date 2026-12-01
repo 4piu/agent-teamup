@@ -22,7 +22,8 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     getItemKey,
     estimateSize: () => estimatedHeight,
     overscan,
-    enabled,
+    // Retain measured heights while a cross-view temporarily unmounts the list.
+    enabled: messages.length > 0,
     scrollMargin,
     // Until the viewport is measured, render its leading row and overscan.
     initialRect: {width: 0, height: 1},
@@ -79,16 +80,17 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
         (previousIndex === before.messages.length - 1) !== (index === messages.length - 1);
       if (!changed) continue;
       const row = virtualizer.elementsCache.get(id);
-      virtualizer.resizeItem(index, row?.getBoundingClientRect().height || estimatedHeight);
+      const height = row?.isConnected ? row.getBoundingClientRect().height : 0;
+      if (height) virtualizer.resizeItem(index, height);
     }
   }, [messages, indexByID, unreadID, virtualizer]);
 
   // Async navigation may have started before the controller published this window.
-  const scrollToMessage = (id: string, align: "start" | "center"): boolean => {
+  const scrollToMessage = (id: string, align: "start" | "center", requestedIndex?: number): number | undefined => {
     const index = committed.current.indexByID.get(id);
-    if (index === undefined || !virtualizer.scrollElement) return false;
+    if (index === undefined || index === requestedIndex || !virtualizer.scrollElement) return undefined;
     virtualizer.scrollToIndex(index, {align});
-    return true;
+    return index;
   };
   const offsetForMessage = (id: string) => {
     const index = indexByID.get(id);
@@ -112,6 +114,27 @@ export function useConversationFocus(scroller: RefObject<HTMLElement | null>) {
     const active = last.row.ownerDocument.activeElement;
     if (active === last.target || active === last.row.ownerDocument.body) scroller.current?.focus({preventScroll: true});
   });
+  useLayoutEffect(() => {
+    const document = scroller.current?.ownerDocument ?? window.document;
+    const focusIn = (event: Event) => {
+      if (focused.current?.target !== event.target) focused.current = undefined;
+    };
+    const focusOut = (event: Event) => {
+      const last = focused.current;
+      if (!last || last.target !== event.target) return;
+      queueMicrotask(() => {
+        if (focused.current === last && last.row.isConnected && document.activeElement !== last.target) {
+          focused.current = undefined;
+        }
+      });
+    };
+    document.addEventListener("focusin", focusIn);
+    document.addEventListener("focusout", focusOut);
+    return () => {
+      document.removeEventListener("focusin", focusIn);
+      document.removeEventListener("focusout", focusOut);
+    };
+  }, [scroller]);
   return useCallback((event: FocusEvent<HTMLLIElement>) => {
     // React focus events from a portalled row menu still pass through its row.
     focused.current = {row: event.currentTarget, target: event.target};

@@ -13,9 +13,10 @@ const messages = Array.from({length: 450}, (_, index) => ({
   id: `m${index}`, accepted_sequence: index, sender_member_id: "other",
 } as Message));
 const windowAt = (start: number) => messages.slice(start, start + 300);
+const sizes = new Map<string, number>();
 let addedHeight = 0;
 const size = (element: HTMLElement) => element.matches("li")
-  ? 135 + Number(element.dataset.messageId?.slice(1)) % 3 * 12 + addedHeight
+  ? sizes.get(element.dataset.messageId!) ?? (135 + Number(element.dataset.messageId?.slice(1)) % 3 * 12 + addedHeight)
   : height;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -45,19 +46,21 @@ afterEach(async () => {
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  sizes.clear();
 });
 
-test("mounts only the view and overscan, holds two capped prepends, and mounts an offscreen target", async () => {
+function setupVirtualHarness({deferScroll = false} = {}) {
   let conversation: ReturnType<typeof useConversationVirtual>;
   let viewport: HTMLElement;
-  function Harness({start, serial = 0}: {start: number; serial?: number}) {
-    const rows = useMemo(() => windowAt(start), [start]);
+  function Harness({start, serial = 0, reason = "older", shown = true}: {start: number; shown?: boolean; serial?: number; reason?: "older" | "newer" | "live" | "read-state"}) {
+    const rows = useMemo(() => windowAt(start), [start, serial]);
     const scroller = useRef<HTMLElement | null>(null);
-    conversation = useConversationVirtual(rows, scroller, true, true);
+    conversation = useConversationVirtual(rows, scroller, shown, true);
     const {virtualizer, setList, list, offsetForMessage} = conversation;
-    const change = useMemo(() => serial ? {reason: "older" as const, serial} : undefined, [serial]);
-    const scroll = useConversationScroll(rows, change, "room", "Room", undefined,
-      {scroller, list, offsetForMessage, reachesLatest: false});
+    const change = useMemo(() => serial ? {reason, serial} : undefined, [reason, serial]);
+    const scroll = useConversationScroll(rows, change, shown ? "room" : undefined, "Room", undefined,
+      {scroller, list, offsetForMessage});
+    if (!shown) return null;
     return <section onScroll={scroll.onScroll} ref={element => {
       scroller.current = element;
       if (!element || element === viewport) return;
@@ -72,7 +75,7 @@ test("mounts only the view and overscan, holds two capped prepends, and mounts a
             const next = Math.max(0, Math.min(value, element.scrollHeight - height));
             if (next === top) return;
             top = next;
-            queueMicrotask(() => element.dispatchEvent(new Event("scroll")));
+            if (!deferScroll) queueMicrotask(() => element.dispatchEvent(new Event("scroll")));
           },
         },
       });
@@ -99,10 +102,15 @@ test("mounts only the view and overscan, holds two capped prepends, and mounts a
     expect(host.querySelector("ol")?.dataset.windowCount).toBe("300");
   };
 
+  return {Harness, row, checkMounted, conversation: () => conversation, viewport: () => viewport};
+}
+
+test("mounts only the view and overscan, holds two capped prepends, and mounts an offscreen target", async () => {
+  const {Harness, row, checkMounted, conversation: getConversation} = setupVirtualHarness();
   await act(async () => root.render(<Harness start={100} />));
   checkMounted();
   expect(row("m320")).toBeNull();
-  await act(async () => expect(conversation.scrollToMessage("m120", "center")).toBe(true));
+  await act(async () => expect(getConversation().scrollToMessage("m120", "center")).toBeTypeOf("number"));
   const anchor = [...host.querySelectorAll<HTMLElement>("li")].find(node => node.getBoundingClientRect().bottom > 0)!;
   const offset = anchor.getBoundingClientRect().top;
   for (const [serial, start] of [[1, 70], [2, 40]]) {
@@ -113,15 +121,14 @@ test("mounts only the view and overscan, holds two capped prepends, and mounts a
   }
 
   expect(row("m320")).toBeNull();
-  await act(async () => expect(conversation.scrollToMessage("m320", "center")).toBe(true));
+  await act(async () => expect(getConversation().scrollToMessage("m320", "center")).toBeTypeOf("number"));
   expect(row("m320")?.getBoundingClientRect().top).toBeGreaterThan(0);
   expect(row("m320")?.getBoundingClientRect().bottom).toBeLessThan(height);
 
-  // Rows near m120 were measured at the previous width and have unmounted.
-  // Their next placement must use new geometry even before a ResizeObserver delivery.
+  // The final candidate also tests the first measurement at the new width.
   expect(row("m120")).toBeNull();
   addedHeight = 40;
-  await act(async () => expect(conversation.scrollToMessage("m120", "center")).toBe(true));
+  await act(async () => expect(getConversation().scrollToMessage("m120", "center")).toBeTypeOf("number"));
   const target = row("m120")!;
   const next = row("m121")!;
   expect(Math.abs(next.getBoundingClientRect().top - target.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
@@ -144,4 +151,171 @@ test("moves focus to the scroller when a portalled row menu unmounts", async () 
   await act(async () => root.render(<Harness mounted={false} />));
   expect(document.activeElement).toBe(scroller);
   expect(focus).toHaveBeenCalledWith({preventScroll: true});
+});
+
+test("an updated but unmounted message keeps the geometry until remount", async () => {
+  const {Harness, row, conversation: getConversation, viewport} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => expect(getConversation().scrollToMessage("m120", "center")).toBeTypeOf("number"));
+  const originalMeasuredSize = getConversation().virtualizer.itemSizeCache.get("m120");
+  expect(originalMeasuredSize).toBe(135);
+  await act(async () => expect(getConversation().scrollToMessage("m280", "center")).toBeTypeOf("number"));
+  expect(row("m120")).toBeNull();
+  const oldScrollHeight = viewport().scrollHeight;
+  const original = messages[120];
+  try {
+    messages[120] = {...original, content: {format: "plain", text: "A live edit of a cached offscreen row"}};
+    await act(async () => root.render(<Harness start={100} serial={1} reason="read-state" />));
+    expect(row("m120")).toBeNull();
+    expect(viewport().scrollHeight).toBe(oldScrollHeight);
+  } finally {
+    messages[120] = original;
+  }
+});
+
+test("evicting a formerly focused row does not steal focus from outside the conversation", async () => {
+  function Harness({mounted}: {mounted: boolean}) {
+    const scroller = useRef<HTMLElement | null>(null);
+    const onFocus = useConversationFocus(scroller);
+    return <><section ref={scroller} tabIndex={0}><ol>
+      {mounted && <li onFocusCapture={onFocus}><button id="row-reply">Reply</button></li>}
+    </ol></section><textarea aria-label="Compose" /></>;
+  }
+  await act(async () => root.render(<Harness mounted />));
+  const composer = host.querySelector("textarea")!;
+  await act(async () => {
+    host.querySelector("button")!.focus();
+    composer.focus();
+    composer.blur();
+  });
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => root.render(<Harness mounted={false} />));
+  expect(document.activeElement).toBe(document.body);
+});
+
+const observers = new Set<ManualResizeObserver>();
+class ManualResizeObserver {
+  elements = new Map<Element, ResizeObserverOptions | undefined>();
+  constructor(readonly callback: ResizeObserverCallback) { observers.add(this); }
+  observe(node: Element, options?: ResizeObserverOptions) { this.elements.set(node, options); }
+  unobserve(node: Element) { this.elements.delete(node); }
+  disconnect() { observers.delete(this); this.elements.clear(); }
+  fire(elements: Element[], box?: ResizeObserverBoxOptions) {
+    const entries = elements.filter(element => this.elements.get(element)?.box === box && this.elements.has(element))
+      .map(target => {
+        const boxSize = [{blockSize: size(target as HTMLElement), inlineSize: 800}];
+        return {target, borderBoxSize: boxSize, contentBoxSize: boxSize, devicePixelContentBoxSize: boxSize, contentRect: target.getBoundingClientRect()};
+      });
+    if (entries.length) this.callback(entries, this as unknown as ResizeObserver);
+  }
+}
+
+test("a batched width shrink above the anchor keeps the first row in place", async () => {
+  vi.stubGlobal("ResizeObserver", ManualResizeObserver);
+  const {Harness, conversation: getConversation, viewport} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => expect(getConversation().scrollToMessage("m220", "center")).toBeTypeOf("number"));
+  for (let frame = 0; frame < 4; frame++)
+    await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  getConversation().virtualizer.cancelScroll();
+  const rootElement = viewport();
+  const inView = () => Array.from(host.querySelectorAll<HTMLElement>('li')).find(n => n.getBoundingClientRect().bottom > 0)!;
+  const anchor = inView();
+  const before = anchor.getBoundingClientRect().top;
+  const above = [anchor.previousElementSibling!, anchor.previousElementSibling!.previousElementSibling!].reverse() as HTMLElement[];
+  for (const element of above)
+    sizes.set(element.dataset.messageId!, 55);
+  await act(async () => {
+    for (const observer of observers) observer.fire([rootElement], 'border-box');
+    for (const observer of observers) observer.fire([rootElement, ...above], 'border-box');
+  });
+  expect(anchor.isConnected).toBe(true);
+  expect(above.every(element => getConversation().virtualizer.itemSizeCache.get(element.dataset.messageId!) === 55)).toBe(true);
+  expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
+  expect(inView()).toBe(anchor);
+});
+
+test("reconciles an offscreen target's key when an in-flight history page prepends", async () => {
+  const {Harness, row, conversation: getConversation, viewport} = setupVirtualHarness({deferScroll: true});
+  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => viewport().dispatchEvent(new Event("scroll")));
+  expect(row("m210")).toBeNull();
+  let requestedIndex: number | undefined;
+  await act(async () => {
+    requestedIndex = getConversation().scrollToMessage("m210", "center");
+  });
+  expect(requestedIndex).toBe(110);
+  await act(async () => root.render(<Harness start={70} serial={1} />));
+  await act(async () => {
+    expect(getConversation().scrollToMessage("m210", "center", requestedIndex)).toBe(140);
+  });
+  for (let i = 0; i < 5; i++) {
+    await act(async () => { await frame(); viewport().dispatchEvent(new Event("scroll")); });
+  }
+  const target = row("m210");
+  expect(target).not.toBeNull();
+  expect(target!.getBoundingClientRect().top).toBeGreaterThan(0);
+  expect(target!.getBoundingClientRect().bottom).toBeLessThan(height);
+});
+
+test("crossed count includes the loaded prefix beyond the mounted DOM", async () => {
+  const {Harness, row, conversation: getConversation, viewport} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => expect(getConversation().scrollToMessage("m275", "center")).toBeTypeOf("number"));
+  getConversation().virtualizer.cancelScroll();
+  const article = row("m275")!.querySelector("article")!;
+  await act(async () => { viewport().scrollTop += article.getBoundingClientRect().top; });
+  expect(article.getBoundingClientRect().top).toBe(0);
+  expect(row("m101")).toBeNull();
+  expect(getConversation().crossedCount(viewport())).toBe(175);
+  await act(async () => { viewport().scrollTop += 1; });
+  expect(article.getBoundingClientRect().top).toBe(-1);
+  expect(getConversation().crossedCount(viewport())).toBe(176);
+});
+
+test("follows the latest through 20 appends that trim the oldest rows", async () => {
+  vi.stubGlobal("ResizeObserver", ManualResizeObserver);
+  const {Harness, row, viewport} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  for (let serial = 1; serial <= 20; serial++) {
+    await act(async () => root.render(<Harness start={100 + serial} serial={serial} reason="live" />));
+    await act(async () => {
+      const ol = host.querySelector("ol")!;
+      for (const observer of observers) observer.fire([ol]);
+    });
+    const pane = viewport();
+    expect(pane.scrollHeight - pane.clientHeight - pane.scrollTop).toBeLessThanOrEqual(1);
+    expect(row('m' + (399 + serial))?.isConnected).toBe(true);
+  }
+});
+
+test("loading the newest page from the bottom of an older window keeps the reader's anchor", async () => {
+  const {Harness, row, viewport} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  const pane = viewport();
+  expect(pane.scrollHeight - pane.clientHeight - pane.scrollTop).toBeLessThanOrEqual(1);
+  const anchor = Array.from(host.querySelectorAll<HTMLElement>("li")).find(item => item.getBoundingClientRect().bottom > 0)!;
+  const anchorID = anchor.dataset.messageId!;
+  const before = anchor.getBoundingClientRect().top;
+  expect(windowAt(120).some(message => message.id === anchorID)).toBe(true);
+  await act(async () => root.render(<Harness start={120} serial={1} reason="newer" />));
+  const after = row(anchorID);
+  expect(after).not.toBeNull();
+  expect(Math.abs(after!.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
+});
+
+test("a passive remount of the same channel restores the row and offset", async () => {
+  const {Harness, row, conversation: getConversation, viewport} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => expect(getConversation().scrollToMessage("m220", "center")).toBeTypeOf("number"));
+  getConversation().virtualizer.cancelScroll();
+  const anchor = Array.from(host.querySelectorAll<HTMLElement>("li")).find(item => item.getBoundingClientRect().bottom > 0)!;
+  const anchorID = anchor.dataset.messageId!;
+  const before = anchor.getBoundingClientRect().top;
+  await act(async () => root.render(<Harness start={100} shown={false} />));
+  await act(async () => root.render(<Harness start={100} />));
+  const after = row(anchorID);
+  expect(after).not.toBeNull();
+  expect(Math.abs(after!.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
 });

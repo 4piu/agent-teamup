@@ -12,7 +12,7 @@ let root:Root,host:HTMLDivElement,frames:FrameRequestCallback[];
 beforeEach(()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   vi.stubGlobal("matchMedia",()=>({matches:false,addEventListener(){},removeEventListener(){}}));
-  vi.stubGlobal("ResizeObserver",class{observe(){}disconnect(){}});
+  vi.stubGlobal("ResizeObserver",class{observe(){}unobserve(){}disconnect(){}});
   frames=[];vi.stubGlobal("requestAnimationFrame",(fn:FrameRequestCallback)=>{frames.push(fn);return frames.length;});
   vi.stubGlobal("cancelAnimationFrame",vi.fn());
   host=document.createElement("div");document.body.append(host);root=createRoot(host);
@@ -57,7 +57,7 @@ it.each(["commit-first","frame-first","other-focus","navigation"] as const)("A-9
   frame?.(0);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   await act(async()=>{});
-  if(order!=="navigation")expect(host.querySelectorAll("#message-scroller li[data-message-id]")).toHaveLength(80);
+  if(order!=="navigation")expect(host.querySelector("#message-scroller ol")?.getAttribute("data-window-count")).toBe("80");
   expect(button.isConnected).toBe(false);
   if(order==="navigation")expect(document.activeElement).toBe(navigation);
   else if(order==="other-focus")expect(document.activeElement).toBe(other);

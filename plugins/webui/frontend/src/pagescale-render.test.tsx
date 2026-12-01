@@ -20,7 +20,7 @@ let root:Root,host:HTMLDivElement;
 beforeEach(()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   vi.stubGlobal("matchMedia",()=>({matches:false,addEventListener(){},removeEventListener(){}}));
-  vi.stubGlobal("ResizeObserver",class{observe(){}disconnect(){}});
+  vi.stubGlobal("ResizeObserver",class{observe(){}unobserve(){}disconnect(){}});
   vi.stubGlobal("requestAnimationFrame",()=>0);vi.stubGlobal("cancelAnimationFrame",()=>undefined);
   host=document.createElement("div");document.body.append(host);root=createRoot(host);rendered.length=0;
 });

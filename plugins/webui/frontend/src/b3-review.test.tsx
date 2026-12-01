@@ -69,7 +69,7 @@ it('an old Search open failure cannot offer Retry for a result replaced by a new
 import {App} from './app';
 import {BrowserPreferenceStore,BrowserStorageProvider} from './browser-storage';
 it('the real App propagates an answered-detail reply open failure and Retry repeats all reads before switching',async()=>{
- vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){}}));vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});Element.prototype.scrollIntoView=()=>{};
+ vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener(){},removeEventListener(){}}));vi.stubGlobal('ResizeObserver',class{observe(){}unobserve(){}disconnect(){}});Element.prototype.scrollIntoView=()=>{};
  const {room,controller}=await started();try{
  const question=message(45,channelB,{question_batch:batch({answerer_member_id:'mem_me',state:'answered',answers:[],closed_by_member_id:'mem_me',closed_at:'2026-01-01T00:01:00Z',reply_status:'sent',reply_message_id:'msg_chn_b_50'})});room.extra.set('/api/v1/members/mem_me/question-batches?',path=>({items:path.includes('state=answered')?[question]:[],has_more:false,total:path.includes('state=answered')?null:0,next_before_sequence:45,next_after_sequence:0}));
  await act(async()=>{root.render(<BrowserStorageProvider store={new BrowserPreferenceStore({projectID:'review-b3',publicPrefix:'/test/'})}><App controller={controller}/></BrowserStorageProvider>);await settle(60)});

@@ -273,7 +273,7 @@ export function App({controller, browserAccess}: AppProps) {
   const scrollerRef = useRef<HTMLElement | null>(null);
   const conversation = useConversationVirtual(room.messages, scrollerRef, !crossView && room.messages.length > 0, room.hasMore, room.unreadEntry?.channelID === selected?.id ? room.unreadEntry?.id : undefined);
   const focusConversationRow = useConversationFocus(scrollerRef);
-  const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id, {scroller: scrollerRef, list: conversation.list, offsetForMessage: conversation.offsetForMessage, reachesLatest: !room.hasNewer});
+  const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id, {scroller: scrollerRef, list: conversation.list, offsetForMessage: conversation.offsetForMessage});
   const virtualItems = conversation.virtualizer.getVirtualItems();
   const topMessageID = scroll.topMessageID;
   useEffect(() => { controller.setViewAnchor(topMessageID); }, [controller, topMessageID]);
@@ -424,7 +424,7 @@ export function App({controller, browserAccess}: AppProps) {
           return;
         }
         await new Promise<void>(resolve => {
-          let requested = false;
+          let requestedIndex: number | undefined;
           const reveal = () => {
             if (!current()) { resolve(); return; }
             const article = scroll.scrollerRef.current?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(entry.id)}"] article`);
@@ -432,7 +432,11 @@ export function App({controller, browserAccess}: AppProps) {
               if (!controller.current().messages.some(message => message.id === entry.id)) {
                 setUnreadError({entry, message: "Unread message is gone.", retry: false, hidden: false}); resolve(); return;
               }
-              if (!requested && (requested = conversation.scrollToMessage(entry.id, "start"))) scroll.recordPlacement();
+              const index = conversation.scrollToMessage(entry.id, "start", requestedIndex);
+              if (index !== undefined) {
+                requestedIndex = index;
+                scroll.recordPlacement();
+              }
               requestAnimationFrame(reveal); return;
             }
             conversation.virtualizer.cancelScroll();
@@ -553,14 +557,18 @@ export function App({controller, browserAccess}: AppProps) {
     if (request !== messageNavigation.current) return false;
     // The loaded page renders on a later frame under load: wait for the row
     // as long as the message is still in the loaded history.
-    let requested = false;
+    let requestedIndex: number | undefined;
     const reveal = () => {
       if (request !== messageNavigation.current) return;
       const scroller = scroll.scrollerRef.current;
       const article = scroller?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"] article`);
       if (!article || !scroller) {
         if (!controller.current().messages.some(message => message.id === messageID)) return;
-        if (!requested && (requested = conversation.scrollToMessage(messageID, "center"))) scroll.recordPlacement();
+        const index = conversation.scrollToMessage(messageID, "center", requestedIndex);
+        if (index !== undefined) {
+          requestedIndex = index;
+          scroll.recordPlacement();
+        }
         requestAnimationFrame(reveal);
         return;
       }
@@ -881,11 +889,14 @@ export function App({controller, browserAccess}: AppProps) {
             {virtualItems.map(({index}) => {
               const message=room.messages[index];
               const previous=room.messages[index-1];
-              return <ConversationItem key={message.id} message={message}
-                rowIndex={index} windowCount={room.messages.length} measureRow={conversation.virtualizer.measureElement} onFocus={focusConversationRow} previousTime={previous?.created_at}
-                previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids}
-                unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
-                reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined} settings={rowSettings} actions={rowActions} />;
+              return <li key={message.id} ref={conversation.virtualizer.measureElement} onFocusCapture={focusConversationRow}
+                data-index={index} data-window-last={index + 1 === room.messages.length ? "" : undefined}
+                data-message-id={message.id} aria-posinset={index + 1} aria-setsize={room.messages.length}>
+                <ConversationItem message={message} previousTime={previous?.created_at}
+                  previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids}
+                  unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
+                  reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined} settings={rowSettings} actions={rowActions} />
+              </li>;
             })}</ol>}
         {room.hasNewer && <div className="history-paging"><Button variant="outline" className="load-newer" type="button" disabled={room.loadingNewer} onClick={()=>void controller.loadNewer()}>
           {room.loadingNewer?"Loading…":controller.newerError&&room.connection==="connected"?"Retry":"Load newer messages"}
@@ -1241,15 +1252,14 @@ interface RowSettings {
   questionStore?:QuestionStore;composeLocked:boolean;
 }
 /** Stable data and action dispatch let an unchanged row skip the entire subtree. */
-const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a,rowIndex,windowCount,measureRow,onFocus}:{
-  rowIndex:number;windowCount:number;measureRow:(row:HTMLLIElement|null)=>void;onFocus:React.FocusEventHandler<HTMLLIElement>;
+const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a}:{
   message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string[];unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
 }) {
   const day=formatDay(message.created_at),newDay=!previousTime||formatDay(previousTime)!==day;
   const continued=!newDay&&previousSender===message.sender_member_id&&previousRecipients!==undefined&&sameRecipients({recipient_member_ids:previousRecipients},message)&&Date.parse(message.created_at)-Date.parse(previousTime!)<5*60_000;
   const archived=Boolean(s.channels.find(c=>c.id===message.channel_id)?.status==="archived"||s.channels.find(c=>c.id===message.channel_id)?.archived_at);
   const context=useMemo(()=>({members:s.members,channels:s.channels,selfID:s.selfID,controller:s.controller,onChannel:a.channel}),[s.members,s.channels,s.selfID,s.controller,a]);
-  return <li ref={measureRow} onFocusCapture={onFocus} data-index={rowIndex} data-window-last={rowIndex + 1 === windowCount ? "" : undefined} data-message-id={message.id} aria-posinset={rowIndex+1} aria-setsize={windowCount}>
+  return <>
     {newDay&&<h3 className="day-separator">{day}</h3>}{unread&&<div className="unread-divider">New messages</div>}
     <MessageRow message={message} senderName={messageSenderName(message,s.members)} recipientNames={message.recipient_member_ids.map(id=>memberName(s.members,id)).join(", ")}
       continued={continued} reply={reply}
@@ -1260,7 +1270,7 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
       questions={message.question_batch&&s.questionStore&&s.selfID?<QuestionForm message={s.controller.currentQuestion(message)} viewerID={s.selfID} channelArchived={archived}
         names={id=>memberName(s.members,id)} controller={s.controller} store={s.questionStore} variant="inline" openMessage={(id,channel)=>a.open(id,channel)}/>:undefined}
       onOpenRegarding={a.regarding} composeLocked={s.composeLocked} onReply={a.reply} mentionContext={context}/>
-  </li>;
+  </>;
 });
 
 const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one.", room_too_old: roomTooOldText} as const;

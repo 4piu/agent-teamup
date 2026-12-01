@@ -10,7 +10,6 @@ interface VirtualConversationScroll {
   scroller: React.RefObject<HTMLElement | null>;
   list: React.RefObject<HTMLOListElement | null>;
   offsetForMessage: (id: string) => number | undefined;
-  reachesLatest: boolean;
 }
 
 export interface ConversationScroll {
@@ -46,7 +45,6 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const scrollerRef = virtual?.scroller ?? ownScroller;
   const virtualState = useRef(virtual);
   virtualState.current = virtual;
-  const mounted = useRef<HTMLElement | null>(null);
   const atBottom = useRef(true);
   // A focus reveal puts the reader in browsing at once, before its scroll event; any return to the bottom ends it.
   const revealed = useRef(false);
@@ -170,13 +168,11 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const scroller = scrollerRef.current;
     const before = previous.current;
     const last = messages.at(-1);
-    if (!scroller) { mounted.current = null; return; }
-    const remounted = mounted.current !== scroller;
-    mounted.current = scroller;
+    if (!scroller) return;
     // Judged from the layout before this update, not only from scroll events,
     // which may not have run yet after a programmatic or very recent scroll.
     const wasAtBottom = !revealed.current && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
-    if (before.channelID !== channelID || remounted) {
+    if (before.channelID !== channelID) {
       anchor.current = undefined;
       // A new channel opens at its latest message.
       setUnseen(0);
@@ -185,10 +181,9 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     } else if (change?.reason === "latest" && change.serial !== before.serial) {
       setUnseen(0);scrollToBottom();
     } else if ((change?.reason === "older" || change?.reason === "newer") && change.serial !== before.serial) {
-      // Older messages were prepended: keep the reader on the same message.
+      // Paging in either direction keeps the reader on the same message.
       if (virtualState.current) {
-        if (wasAtBottom && virtualState.current.reachesLatest && change.reason === "newer") scrollToBottom();
-        else if (!restoreAnchor()) anchor.current = undefined;
+        if (!restoreAnchor()) anchor.current = undefined;
       } else if (!restoreAnchor()) {
         anchor.current = undefined;
         scroller.scrollTop += scroller.scrollHeight - before.scrollHeight;

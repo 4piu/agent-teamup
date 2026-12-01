@@ -2,7 +2,7 @@
 // SCENESETTLE W-3 / U-1: late capture places the first unread before Seen.
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
-import {afterEach, beforeEach, expect, it, vi} from "vitest";
+import {afterEach, beforeEach, expect, it, onTestFinished, vi} from "vitest";
 import {App} from "./app";
 import {RoomController} from "./state";
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
@@ -11,11 +11,12 @@ import {channelA, me, PathsRoom, range, settle} from "./paths-fixture";
 let host: HTMLDivElement, root: Root, controller: RoomController;
 let frames: Map<number, FrameRequestCallback>, nextFrame: number;
 let positions: WeakMap<HTMLElement, number>, placements: string[], seen: Array<{ids: string[]; placed: boolean}>;
-// A small loaded window keeps the render cheap: the page renders every loaded message, and 100 of them took most of the test's time.
+// A short page keeps this late-summary test focused.
 const windowSize = 30, windowStart = 300 - windowSize + 1, firstUnreadSequence = windowStart + 19;
 const firstUnread = `msg_chn_a_${firstUnreadSequence}`;
-// The mocked content is the window's own height (the first message starts at 100, each takes 60); a kept place lies inside it, below the first unread.
-const keptPlace = 1300;
+// Match the virtualizer's estimate so mounting a row does not change this fixture's geometry.
+const rowHeight = 120;
+const keptPlace = 2600;
 class ShortPageRoom extends PathsRoom {
   override async fetchJSON<T>(path: string, init?: RequestInit): Promise<T> {
     return super.fetchJSON<T>(path.startsWith("/api/v1/messages?") ? path.replace(/limit=\d+/, `limit=${windowSize}`) : path, init);
@@ -31,23 +32,34 @@ beforeEach(() => {
   vi.stubGlobal("CSS", {escape: (value: string) => value});
   // Hold ResizeObserver delivery: the regression is the reveal occurring before
   // the observer has recorded the unread bar's change to the viewport height.
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   frames = new Map(); nextFrame = 0; positions = new WeakMap(); placements = []; seen = [];
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(100 + windowSize * 60);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(windowSize * rowHeight);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function(this: HTMLElement) {
     return this.id === "message-scroller" && document.querySelector(".unread-bar") ? 460 : 500;
   });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function(this: HTMLElement) { return this.clientHeight; });
   vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(function(this: HTMLElement) { return positions.get(this) ?? 0; });
   vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation(function(this: HTMLElement, value: number) {
-    positions.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
+    const next = Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight));
+    if (next === this.scrollTop) return;
+    positions.set(this, next);
+    if (this.id === "message-scroller") queueMicrotask(() => this.dispatchEvent(new Event("scroll")));
   });
+  const scrollTo = HTMLElement.prototype.scrollTo;
+  HTMLElement.prototype.scrollTo = function(options?: ScrollToOptions | number, y?: number) {
+    this.scrollTop = (typeof options === "number" ? y : options?.top) ?? 0;
+  };
+  // Restore the shim even in jsdom, where scrollTo is absent.
+  onTestFinished(() => { HTMLElement.prototype.scrollTo = scrollTo; });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
-    if (this.tagName === "ARTICLE") {
+    if (this.matches("ol.message-list")) return box(100 - (scroller()?.scrollTop ?? 0), windowSize * rowHeight);
+    if (this.matches("li[data-message-id], li[data-message-id] article")) {
       const sequence = Number(this.closest<HTMLElement>("li[data-message-id]")?.dataset.messageId?.split("_").at(-1));
-      return box(100 + (sequence - windowStart) * 60 - (scroller()?.scrollTop ?? 0), 60);
+      return box(100 + (sequence - windowStart) * rowHeight - (scroller()?.scrollTop ?? 0), rowHeight);
     }
     return box(100, this.clientHeight);
   });
@@ -101,16 +113,17 @@ async function start() {
 
 it("U-1 late summary places the first unread at the top before Seen, even before ResizeObserver delivery", async () => {
   const release = await start();
-  expect(target().getBoundingClientRect().top).toBeLessThan(scroller().getBoundingClientRect().top);
+  expect(target()).toBeNull();
   await release();
   expect(seen).toEqual([]);
+  await frame();
   await frame();
   expect(placements).toEqual([firstUnread]);
   expect(target().getBoundingClientRect().top).toBe(scroller().getBoundingClientRect().top);
   await frame();
   expect(seen.every(write => write.placed)).toBe(true);
   expect(seen.flatMap(write => write.ids)).not.toContain(firstUnread);
-  expect(scroller().scrollTop).toBe((firstUnreadSequence - windowStart) * 60);
+  expect(scroller().scrollTop).toBe((firstUnreadSequence - windowStart) * rowHeight);
 });
 
 it("U-1 a person's scroll before the summary keeps their place and offers the unread bar", async () => {
