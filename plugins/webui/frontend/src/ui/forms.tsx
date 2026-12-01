@@ -1,5 +1,6 @@
 import {forwardRef,useId,type InputHTMLAttributes,type ReactNode,type SelectHTMLAttributes,type TextareaHTMLAttributes} from "react";
-import {Field as FieldPart, FieldDescription, FieldError, FieldLabel} from "@/components/ui/field";
+import {Field as FieldPart, FieldError, FieldLabel} from "@/components/ui/field";
+import {RowTip} from "./form-layout";
 import {Input as InputPart} from "@/components/ui/input";
 import {NativeSelect} from "@/components/ui/native-select";
 import {Textarea as TextareaPart} from "@/components/ui/textarea";
@@ -25,25 +26,24 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
 /** A textarea, drawn as the shadcn textarea part; it passes its attributes and ref through (the composer owns its height). */
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(props, ref) { return <TextareaPart ref={ref} {...props} />; });
 
-interface FieldChrome { /** Omit it only when the control is named some other way (`aria-label`, `aria-labelledby`). */ label?: string; /** Show the label to assistive technology only. */ hideLabel?: boolean; help?: ReactNode; error?: ReactNode }
+interface FieldChrome { /** Omit it only when the control is named some other way (`aria-label`, `aria-labelledby`). */ label?: string; /** Show the label to assistive technology only. */ hideLabel?: boolean; help?: ReactNode; /** Why the control is unavailable, shown behind a ⚠ in place of the ⓘ. */ warning?: ReactNode; error?: ReactNode }
 
 /** The label, the control and its help or error, wired together: `htmlFor`, `aria-describedby`, `aria-invalid`. */
 function Field({id, chrome, children}: {id: string; chrome: FieldChrome; children: (wiring: {id: string; "aria-describedby"?: string; "aria-invalid"?: true}) => ReactNode}) {
-  const helpID = `${id}-help`, errorID = `${id}-error`;
-  const described = [chrome.help !== undefined ? helpID : "", chrome.error ? errorID : ""].filter(Boolean).join(" ");
+  const errorID = `${id}-error`;
+  const described = chrome.error ? errorID : "";
   return <FieldPart role={undefined} className="ui-field gap-1" data-invalid={chrome.error ? true : undefined}>
-    {chrome.label !== undefined && <FieldLabel htmlFor={id} className={chrome.hideLabel ? "visually-hidden w-px!" : undefined}>{chrome.label}</FieldLabel>}
+    {chrome.label !== undefined && <div className="ui-field-label-line"><FieldLabel htmlFor={id} className={chrome.hideLabel ? "visually-hidden w-px!" : "w-auto"}>{chrome.label}</FieldLabel>{!chrome.hideLabel && <RowTip label={chrome.label} help={chrome.help} warning={chrome.warning} />}</div>}
     {children({id, "aria-describedby": described || undefined, "aria-invalid": chrome.error ? true : undefined})}
-    {chrome.help !== undefined && <FieldDescription id={helpID} className="ui-field-help">{chrome.help}</FieldDescription>}
     {chrome.error && <FieldError id={errorID} className="ui-field-error">{chrome.error}</FieldError>}
   </FieldPart>;
 }
 
 export type TextFieldProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & FieldChrome & {type?: "text" | "search" | "number" | "password" | "email" | "url"};
 /** A text, search or number field with its label, help and error wired. */
-export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField({label, hideLabel, help, error, type = "text", className = "", id, ...props}, ref) {
+export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField({label, hideLabel, help, warning, error, type = "text", className = "", id, ...props}, ref) {
   const generated = useId();
-  return <Field id={id ?? generated} chrome={{label, hideLabel, help, error}}>{(wiring) => <InputPart ref={ref} type={type} className={`ui-input ${className}`.trim()} {...wiring} {...props} />}</Field>;
+  return <Field id={id ?? generated} chrome={{label, hideLabel, help, warning, error}}>{(wiring) => <InputPart ref={ref} type={type} className={`ui-input ${className}`.trim()} {...wiring} {...props} />}</Field>;
 });
 
 export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & FieldChrome;
@@ -51,9 +51,9 @@ export type TextAreaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & FieldC
  * A multi-line field with the same wiring. It is a plain textarea that keeps its ref and every attribute, so the composer's own
  * autosizing (it owns the height) and a read-only lock work on it unchanged.
  */
-export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea({label, hideLabel, help, error, className = "", id, ...props}, ref) {
+export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea({label, hideLabel, help, warning, error, className = "", id, ...props}, ref) {
   const generated = useId();
-  return <Field id={id ?? generated} chrome={{label, hideLabel, help, error}}>{(wiring) => <TextareaPart ref={ref} className={`ui-input ui-textarea ${className}`.trim()} {...wiring} {...props} />}</Field>;
+  return <Field id={id ?? generated} chrome={{label, hideLabel, help, warning, error}}>{(wiring) => <TextareaPart ref={ref} className={`ui-input ui-textarea ${className}`.trim()} {...wiring} {...props} />}</Field>;
 });
 
 /**

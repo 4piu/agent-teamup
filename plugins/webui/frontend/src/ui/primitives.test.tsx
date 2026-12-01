@@ -80,7 +80,7 @@ describe("FormRow", () => {
     const html = renderToStaticMarkup(<FormRow label="Send with" help="Choose one"><span>radios</span></FormRow>);
     expect(html).toContain('role="group"');
     expect(html).toMatch(/aria-labelledby="([^"]+)-label"/);
-    expect(html).toMatch(/aria-describedby="([^"]+)-help"/);
+    expect(html).toContain('aria-label="About Send with"');
   });
   it("puts a heading on a section", () => expect(renderToStaticMarkup(<FormSection title="General">x</FormSection>)).toMatch(/<legend [^>]*data-slot="field-legend"[^>]*>General<\/legend>/));
 });
@@ -92,7 +92,7 @@ describe("fields", () => {
     expect(html).toContain(`id="${id}"`);
     expect(html).toContain('type="number"');
     expect(html).toContain('aria-invalid="true"');
-    expect(html).toContain(`aria-describedby="${id}-help ${id}-error"`);
+    expect(html).toContain(`aria-describedby="${id}-error"`);expect(html).toContain('aria-label="About Port"');
     expect(html).toMatch(/role="alert" data-slot="field-error" class="[^"]*ui-field-error[^"]*"|id="[^"]+-error"[^>]*role="alert"/);
   });
   it("TextField hides its label visually only, and leaves it out when the control is named otherwise", () => {

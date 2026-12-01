@@ -5,7 +5,7 @@ import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
 import {Icon, IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
-import {Alert, Badge, Button, Dialog, Input, Select, Tab, Tabs, TruncatedText} from "./ui";
+import {Alert, Badge, Button, Dialog, InfoTip, Input, Select, Tab, Tabs, TruncatedText} from "./ui";
 import {formatTime} from "./time-format";
 import {failureText} from "./failure";
 import {attachmentBytes} from "./bytes";
@@ -110,6 +110,19 @@ const pluginNames: Record<string, [string, string]> = {
 };
 
 /** PN-1: Teamup's own plugins by their plain names, any other by its package's display name, else its ID. */
+/** The reasons behind a plugin row's ⚠ (AT-426): what to do about an installed update or a process that may be left over. */
+function rowWarning(plugin: PluginStatus, client: boolean): ReactNode {
+  const lines = [plugin.enabled && !client && plugin.restart_needed ? "Update installed — Restart to apply" : "", plugin.runtime_reason === "stop_unconfirmed" ? "Check for a leftover process, then Restart again." : ""].filter(Boolean);
+  return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;
+}
+
+/** The reasons behind the details title's ⚠ (AT-426). */
+function detailWarning(plugin: PluginStatus): ReactNode {
+  const lines = [plugin.restart_needed ? "An update is installed. Restarting this plugin applies it." : "", plugin.runtime_reason === "stop_unconfirmed" ? "Check for a leftover process, then Restart again." : "",
+    plugin.registration_changed && !plugin.restart_needed ? "The selected bundle changed since this plugin was enabled." : ""].filter(Boolean);
+  return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;
+}
+
 export function pluginName(plugin: Pick<PluginStatus, "plugin_id" | "display_name">): string {
   return pluginNames[plugin.plugin_id]?.[0] ?? (plugin.display_name?.trim() || plugin.plugin_id);
 }
@@ -157,12 +170,9 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
       const newer = release && newerRelease(release.newest_version, plugin.observed_version);
       return <li key={plugin.plugin_id} className="plugin-row">
-        <div className="plugin-copy"><strong>{name}</strong>{purpose && <span className="hint"> {purpose}</span>}</div>
+        <div className="plugin-copy"><strong>{name}</strong>{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{runtime.clientNotes[plugin.plugin_id]}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
         <Badge className="plugin-state">{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>}
-        {runtime.clientNotes?.[plugin.plugin_id] && <p className="hint">{runtime.clientNotes[plugin.plugin_id]}</p>}
-        {plugin.enabled && !client && plugin.restart_needed && <p className="hint">Update installed — Restart to apply</p>}
-        {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
         {(!client || newer || !webui) && <div className="plugin-actions">
           {!client && <>
             {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
@@ -291,18 +301,14 @@ function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: Plu
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
-  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><strong>{pluginName(plugin)}</strong><Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></summary>
+  return <details className="runtime-card"><summary className="ui-details-summary"><Icon name="caret-down" /><strong>{pluginName(plugin)}</strong>{detailWarning(plugin) && <span onClick={(event) => event.preventDefault()}><InfoTip kind="warning" label={pluginName(plugin)}>{detailWarning(plugin)}</InfoTip></span>}<Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></summary>
     <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{runningVersionText(plugin)}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{runtimeRowText(plugin)}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
     {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
     <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>
-    {plugin.restart_needed && <p className="notice warning">An update is installed. Restarting this plugin applies it.</p>}
-    {plugin.runtime_reason==="stop_unconfirmed"&&<p className="hint">Check for a leftover process, then Restart again.</p>}
-    {plugin.registration_changed && !plugin.restart_needed && <p className="notice warning">The selected bundle changed since this plugin was enabled.</p>}
     {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
-    {plugin.plugin_id === "teamup.discord-bridge" && <p>Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</p>}
     {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}{pending && <p role="status">Pending: {pending}</p>}
-    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}
+    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label="Enable">Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</InfoTip>}
       {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</Button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
   </details>;
 }

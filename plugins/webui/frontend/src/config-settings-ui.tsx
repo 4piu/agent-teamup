@@ -112,7 +112,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});resetDraft(confirmed);setFailure(undefined);setSaved(false);}
   };
   const choices = unitChoices(entry.unit);
-  return <FormRow className="config-entry" data-config-key={entry.key} label={entry.label} htmlFor={entry.unit === "format" ? undefined : id} help={entry.meaning}>
+  return <FormRow className="config-entry" data-config-key={entry.key} label={entry.label} htmlFor={entry.unit === "format" ? undefined : id} help={<><p>{entry.meaning}</p><p>Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p></>}>
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
         ? <Switch id={id} aria-label={entry.label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
@@ -123,8 +123,6 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
       {dirty && <Button variant="outline" type="submit" disabled={!!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>}
       <span className="config-save-status" role="status">{saved ? "Saved" : ""}</span>
     </form>}
-    {entry.saved !== entry.default && <p className="field-note">Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p>}
-    {entry.key === "display_name" && <p className="field-note">Leave it empty to show no name.</p>}
     {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatSettingValue(entry.running,entry.unit,entry.never_value)}</p>}
     {changed && !saving && <Alert tone="warning" title={changedElsewhere} detail={<Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>Reload</Button>}/>}
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}

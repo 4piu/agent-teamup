@@ -2,8 +2,14 @@ import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
 import {motionChoices, motionLabels, type MotionChoice} from "./motion";
-import {notificationHint, type NotificationSupport} from "./notifications";
+import {notificationHint, type NotificationState, type NotificationSupport} from "./notifications";
 import {Checkbox, FormRow, FormSection, Input, Radio, Switch} from "./ui";
+
+/** The ⚠ text for the notifications switch: the hint, with the insecure case saying what to do. */
+function notificationWarning(state: NotificationState): string | undefined {
+  if (!state.enabled && state.support === "insecure") return "Notifications need HTTPS or localhost. Open the page at localhost on this computer to turn them on.";
+  return notificationHint(state);
+}
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
@@ -36,13 +42,11 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
       </div></FormRow>
     </FormSection>
     {notifications && <FormSection title="Notifications">
-      <FormRow label="Desktop notifications" htmlFor="settings-desktop-notifications">
+      <FormRow label="Desktop notifications" htmlFor="settings-desktop-notifications" warning={notificationWarning(notifications)}>
         <Switch id="settings-desktop-notifications" checked={notifications.enabled} disabled={notifications.support !== "available"} onChange={notifications.toggle} label={null} />
-        {notificationHint(notifications) && <p className="settings-note" role="status">{notificationHint(notifications)}</p>}
       </FormRow>
-      <FormRow label="Message sound" htmlFor="settings-message-sound">
+      <FormRow label="Message sound" htmlFor="settings-message-sound" warning={notifications.sound && notifications.soundBlocked ? "This browser didn't allow sound." : undefined}>
         <Switch id="settings-message-sound" checked={notifications.sound} onChange={notifications.toggleSound} label={null} />
-        {notifications.sound && notifications.soundBlocked && <p className="settings-note" role="status">This browser didn't allow sound.</p>}
       </FormRow>
     </FormSection>}
     <FormSection title="Messages"><FormRow radios label="New messages are addressed to">
@@ -60,9 +64,8 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
       <Radio name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} label="Enter" />
     </FormRow></FormSection>
     {errorReports && <FormSection title="Error reports">
-      <FormRow label="Send error reports from this browser" htmlFor="settings-error-reports">
+      <FormRow label="Send error reports from this browser" htmlFor="settings-error-reports" help="Sends this page's errors and slow moments to the Teamup developers.">
         <Switch id="settings-error-reports" checked={errorReports.enabled} onChange={() => errorReports.set(!errorReports.enabled)} label={null} />
-        <p className="settings-note" role="status">Sends this page's errors and slow moments to the Teamup developers.</p>
       </FormRow>
     </FormSection>}
   </div>;

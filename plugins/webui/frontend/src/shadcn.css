@@ -161,6 +161,7 @@
   .form-row[data-wide] { grid-template-columns: minmax(0, 1fr); }
   .form-row.settings-advanced-toggle { grid-template-columns: minmax(0, 1fr) auto; }
   .ui-form-label { min-width: 0; overflow-wrap: anywhere; }
+  .ui-form-label > .ui-form-label-text { display: inline; }
   .ui-form-label-text, .ui-form-help { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 400; }
   .ui-form-label-text { color: var(--foreground); }
   .ui-form-help { margin: 0; color: var(--muted-foreground); }

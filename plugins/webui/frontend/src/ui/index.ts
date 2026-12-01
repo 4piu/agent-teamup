@@ -5,6 +5,7 @@ export * from "./dialog";
 export * from "./form-layout";
 export * from "./forms";
 export * from "./icon-button";
+export * from "./info-tip";
 export * from "./list-row";
 export * from "./menu";
 export * from "./notice-stack";

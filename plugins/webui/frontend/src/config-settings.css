@@ -44,6 +44,11 @@
 }
 .settings-advanced-toggle:hover { background: var(--muted); }
 .settings-advanced-toggle svg { display: block; }
+/* The chevron button covers the whole row (AT-426: the ⓘ beside the label is its own button above it). */
+.settings-advanced-toggle { position: relative; cursor: pointer; }
+.settings-advanced-chevron { border: 0; background: transparent; color: inherit; padding: 0; cursor: pointer; }
+.settings-advanced-chevron::before { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.settings-advanced-toggle .ui-info-tip { z-index: var(--z-sticky); }
 .settings-advanced-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 .settings-body .room-policy-editor textarea { max-width: none; }
 

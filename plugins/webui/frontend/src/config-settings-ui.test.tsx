@@ -27,9 +27,11 @@ async function setup() {
   await act(async()=>root.render(<ConfigSettings store={store}/>));
   return {store,fetchJSON,set:(value:ConfigDocument)=>{current=value;}};
 }
+/** The text behind a row's ⓘ or ⚠: the icon's description (AT-426). */
+const tipText=(row:Element)=>{const icon=row.querySelector(".ui-info-tip");return icon?document.getElementById(icon.getAttribute("aria-describedby")!)!.textContent!:"";};
 it("S-1 shows the room's settings only: no plugin sections and no worker templates", async()=>{
   const {fetchJSON}=await setup();expect([...host.querySelectorAll("legend")].map(el=>el.textContent)).toEqual(["Messages and delivery","Attachments and usage","Logs and backups"]);
-  expect(field().textContent).not.toContain("Default:");expect(field().textContent).toContain("Applies at next start · running: 1000");
+  expect(field().textContent).not.toContain("Default:");expect(tipText(field())).toContain("Default: 1000");expect(field().textContent).toContain("Applies at next start · running: 1000");
   expect(host.textContent).not.toContain("Edit plugins/");expect(host.textContent).not.toContain("Worker templates");
   expect(fetchJSON.mock.calls.map(([path])=>path)).not.toContain("/api/v1/plugins");
 });
@@ -37,9 +39,9 @@ it("R-2 keeps the draft during delay, serializes saves and shows Saved only afte
   vi.useFakeTimers();const {fetchJSON,set}=await setup();await edit("timeout_ms","2000");await edit("other","4");let finish!:(value:unknown)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));await save();
   expect(field().querySelector("input")!.value).toBe("2000");expect(field().textContent).not.toContain("Saved");expect(field().textContent).toContain("Saving…");
-  expect(field().querySelector("input")!.readOnly).toBe(true);expect(field("other").querySelector("button")!.disabled).toBe(true);
+  expect(field().querySelector("input")!.readOnly).toBe(true);expect(field("other").querySelector<HTMLButtonElement>("button:not(.ui-info-tip)")!.disabled).toBe(true);
   set(doc("r2",2000));await act(async()=>finish({revision:"r2",lines:[]}));
-  expect(field().querySelector("input")!.value).toBe("2000");expect(field().textContent).toContain("Default: 1000");expect(field().textContent).toContain("Saved");
+  expect(field().querySelector("input")!.value).toBe("2000");expect(tipText(field())).toContain("Default: 1000");expect(field().textContent).toContain("Saved");
   await act(async()=>vi.advanceTimersByTime(3000));expect(field().textContent).not.toContain("Saved");
 });
 it("R-3 Retry repeats the same rejected edit and revision", async()=>{
@@ -83,9 +85,9 @@ it("R-2 presents format_version as a read-only format marker", async()=>{
   const fetchJSON=vi.fn(async(path:string)=>path.endsWith("plugins")?{plugins:[]}:document);
   const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
   await act(async()=>root.render(<ConfigSettings store={store}/>));
-  expect(field("format_version").querySelector("input,button,form")).toBeNull();
+  expect(field("format_version").querySelector("input,button:not(.ui-info-tip),form")).toBeNull();
   expect(field("format_version").textContent).not.toContain("Default:");expect(field("format_version").querySelector(".config-value")!.textContent).toBe("2");
-  expect(field("format_version").textContent).toContain("File format; must be 2.");
+  expect(tipText(field("format_version"))).toContain("File format; must be 2.");
 });
 
 it("R-4 field Reload replaces only its draft while page Reload keeps other drafts", async()=>{
@@ -166,11 +168,11 @@ it("U-2 keeps Advanced collapsed until opened and retains drafts when it is togg
   const entries = [regularEntry, {...regularEntry, group: "advanced", key: "advanced_delay"}];
   const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
   await act(async () => root.render(<ConfigSettings store={store} />));
-  const disclosure = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  const disclosure = host.querySelector<HTMLButtonElement>("button[aria-controls]")!;
   const advanced = document.getElementById(disclosure.getAttribute("aria-controls")!)!;
   expect(disclosure.getAttribute("aria-expanded")).toBe("false");
   expect(advanced.hidden).toBe(true);
-  expect(disclosure.textContent).toContain("1 settings for connections, the change log and plugins. Change them only when asked to.");
+  expect(tipText(disclosure.closest(".form-row")!)).toBe("1 settings for connections, the change log and plugins. Change them only when asked to.");expect(disclosure.textContent).toBe("");
   await act(async () => disclosure.click());
   expect(advanced.hidden).toBe(false);
   await edit("advanced_delay", "2000");
@@ -181,7 +183,7 @@ it("U-2 keeps Advanced collapsed until opened and retains drafts when it is togg
   const input = advanced.querySelector("input")!;
   expect(input.value).toBe("2000");
   const advancedRow = advanced.querySelector('[data-config-key="advanced_delay"]')!;
-  expect(advancedRow.querySelector(".ui-form-help")?.textContent).toBe("A delay.");
+  expect(tipText(advancedRow)).toContain("A delay.");
   expect(advancedRow.textContent).not.toContain("advanced_delay");
 });
 

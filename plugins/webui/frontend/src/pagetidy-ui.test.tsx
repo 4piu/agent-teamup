@@ -28,10 +28,10 @@ const save=()=>[...host.querySelectorAll("button")].find(button=>button.textCont
 
 it("TD-10..13 opens in minutes, hides Save/default until changed and writes exact milliseconds",async()=>{
   const {fetchJSON}=await setup();expect(host.querySelector("input")!.value).toBe("10");expect(host.querySelector("select")!.value).toBe("minutes");expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default:");
-  expect(host.querySelector("label")!.textContent).toBe("Stop an unused room after");expect(host.querySelector(".ui-form-help")!.textContent).toBe("Idle timeout.");expect(host.textContent).not.toContain("idle_timeout_ms");
+  expect(host.querySelector("label")!.textContent).toBe("Stop an unused room after");expect(host.querySelector(".ui-form-help")).toBeNull();expect(document.getElementById(host.querySelector(".ui-info-tip")!.getAttribute("aria-describedby")!)!.textContent).toBe("Idle timeout.Default: 10 minutes");expect(host.textContent).not.toContain("idle_timeout_ms");
   await fill("15");expect(save()).toBeTruthy();await submit();
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"r1",values:{idle_timeout_ms:900000}});
-  expect(save()).toBeUndefined();expect(host.textContent).toContain("Default: 10 minutes");
+  expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default: 10 minutes");
 });
 it("TD-12 refuses past maximum without sending and supports Enter via form submit",async()=>{
   const {fetchJSON}=await setup([entry({key:"max_message_bytes",label:"Longest message",group:"messages",unit:"bytes",minimum:1024,maximum:1048576,saved:16384,default:16384})]);

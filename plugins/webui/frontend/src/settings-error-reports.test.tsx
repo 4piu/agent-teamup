@@ -26,7 +26,8 @@ it("AT-402 General: the last group Error reports has the switch, off by default,
   const legends = [...host.querySelectorAll("legend")].map((el) => el.textContent);
   expect(legends[legends.length - 1]).toBe("Error reports");
   expect(host.textContent).toContain("Send error reports from this browser");
-  expect(host.textContent).toContain("Sends this page's errors and slow moments to the Teamup developers.");
+  expect(host.textContent).not.toContain("Sends this page's errors");
+  expect(document.getElementById(host.querySelector(".ui-info-tip")!.getAttribute("aria-describedby")!)!.textContent).toBe("Sends this page's errors and slow moments to the Teamup developers.");
   expect(host.textContent).not.toContain("Never your messages");
   expect(host.textContent).not.toContain("room's Sentry");
   expect(host.textContent).not.toContain("no place to send");

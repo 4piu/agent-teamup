@@ -43,7 +43,7 @@ describe("W-1 integration R-8/R-9",()=>{
  it("empty project name saves null and shows the exact help",async()=>{
   let current=doc("Old");const fetchJSON=vi.fn(async(_path:string,init?:RequestInit)=>{if(init?.method==="PUT")current=doc();return current;});
   const store=new ConfigSettingsStore(wire(fetchJSON));await act(async()=>root.render(<ConfigSettings store={store}/>));
-  expect(host.textContent).toContain("Leave it empty to show no name.");await fill(host.querySelector('input[aria-label="Room name"]')!,"");await submit();
+  expect(host.textContent).not.toContain("Leave it empty to show no name.");expect(document.body.textContent).not.toContain("Leave it empty to show no name.");await fill(host.querySelector('input[aria-label="Room name"]')!,"");await submit();
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"opaque",values:{display_name:null}});
  });
  it("explicit Reload keeps a stale edit and saves it against the reread revision",async()=>{

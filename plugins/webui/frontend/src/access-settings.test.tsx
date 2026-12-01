@@ -69,7 +69,7 @@ describe("the pairing code", () => {
   it("ST-7 shows the code, Copy and time left in the pairing row", () => {
     const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
     expect(markup).toContain(">Pair a browser<");
-    expect(markup).toContain("Enter the code in the browser you want to trust.");
+    expect(markup).not.toContain("Enter the code in the browser you want to trust.");
     expect(markup).toMatch(/<output class="pairing-code" aria-label="Current pairing code">ABCD-1234<\/output>/);
     expect(markup).toMatch(/<button[^>]*>Copy<\/button>/);
     expect(markup).toMatch(/<span class="pairing-code-expiry"[^>]*>4:12 left<\/span>/);

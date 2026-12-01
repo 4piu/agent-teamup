@@ -66,10 +66,8 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
   }, [countdown, onExpired]);
   const liveCode = code && !code.locked && countdown && countdown.remaining() > 0 ? code.code : null;
   const stateText = code?.locked ? "Locked" : code ? "Unavailable" : "…";
-  const hint = <>Enter the code in the browser you want to trust.{!liveCode && <span className="pairing-code-state">
-    {stateText}{countdown && ` · ${countdown.text()}`}
-  </span>}</>;
-  return <FormRow label="Pair a browser" help={hint}>
+  return <FormRow label="Pair a browser">
+    {!liveCode && <span className="pairing-code-state">{stateText}{countdown && ` · ${countdown.text()}`}</span>}
     {code && countdown && liveCode && <div className="pairing-code-row">
       <output className="pairing-code" aria-label="Current pairing code">{liveCode}</output>
       <Button variant="outline" onClick={() => {
