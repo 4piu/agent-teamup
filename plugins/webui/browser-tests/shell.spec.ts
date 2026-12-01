@@ -4,7 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
 import {seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
-import {expectWindowCount} from "./conversation-window";
+import {expectWindowCount, firstVisibleArticle} from "./conversation-window";
 
 // Phase 1 of the Web UI polish plan: a fixed-height shell whose regions scroll
 // on their own, on the seeded demo room (80 messages, two long ones).
@@ -192,7 +192,8 @@ test("after Load older, a live arrival keeps the older message being read, its p
   await scroller(page).dispatchEvent("scroll");
   await page.getByRole("button", {name: "Load older messages"}).click();
   await expectWindowCount(page, 200);
-  const row = page.locator("#message-scroller li[data-message-id]").filter({visible: true}).first();
+  const visible = await firstVisibleArticle(page);
+  const row = page.locator(`#message-scroller li[data-message-id="${visible.id}"]`);
   await row.evaluate((element) => element.scrollIntoView({block: "center"}));
   await scroller(page).dispatchEvent("scroll");
   const reply = await actionControl(page, row, "Reply");

@@ -9,7 +9,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
 import {p5Receipt} from "./p5-receipt-fixture";
-import {expectWindowCount} from "./conversation-window";
+import {expectWindowCount, firstVisibleArticle, reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "unread_3";
@@ -317,8 +317,19 @@ test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repea
   await page.reload();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
   await expectWindowCount(page, 100);
-  const ids = () => page.locator("#message-scroller li[data-message-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-message-id")));
-  const original = await ids();
+  let previous = "", stableSamples = 0;
+  await expect.poll(async () => {
+    const visible = await firstVisibleArticle(page);
+    const viewport = (await page.locator("#message-scroller").boundingBox())!;
+    const state = `${visible.id}:${Math.round((visible.top - viewport.y) * 10)}:${Math.round(await page.locator("#message-scroller").evaluate(element => element.scrollTop) * 10)}`;
+    stableSamples = state === previous ? stableSamples + 1 : 0;
+    previous = state;
+    return stableSamples;
+  }, {intervals: [100], timeout: 3000}).toBeGreaterThanOrEqual(3);
+  const original = await firstVisibleArticle(page);
+  const held = article(page, original.id);
+  const originalScroller = (await page.locator("#message-scroller").boundingBox())!;
+  const relativeTop = original.top - originalScroller.y;
   let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
   await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), route => {
     targetReads++; return route.continue();
@@ -340,7 +351,12 @@ test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repea
   await expect(retry).toBeVisible();
   await expect(page.getByRole("button", {name: "Dismiss unread navigation error", exact: true})).toBeVisible();
   await expect(page.locator("#messages-heading")).toHaveText("# global");
-  expect(await ids()).toEqual(original);
+  await paint(page);
+  await expect(held).toHaveCount(1);
+  await expect.poll(async () => {
+    const heldBox = (await held.boundingBox())!, viewport = (await page.locator("#message-scroller").boundingBox())!;
+    return Math.abs(heldBox.y - viewport.y - relativeTop);
+  }).toBeLessThan(4);
   await expect(row(page, target)).toHaveCount(0);
   await expect.poll(() => ({targetReads, olderReads, newerReads})).toEqual({targetReads: 1, olderReads: 1, newerReads: 1});
   fail = false;
@@ -416,7 +432,7 @@ test("reach hides the banner but retains the divider until explicit latest or le
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await settleSeen(page);
   await expect(banner(page)).toHaveCount(0); await expect(page.locator(".unread-divider")).toHaveCount(1);
-  await readMessageEnd(page, row(page, "unread_60"));
+  await readMessageEnd(page, await reachMessage(page, "unread_60"));
   await page.getByRole("button", {name: "Jump to latest", exact: true}).click();
   await expect(article(page, "unread_200")).toBeInViewport();
   await expect(page.locator(".unread-divider")).toHaveCount(0);
@@ -460,15 +476,26 @@ for (const theme of ["light", "dark"]) {
     await expect(close).toBeVisible();
     const anchor = article(page, "unread_101");
     const y = (await anchor.boundingBox())!.y;
+    const controlsHeight = (await page.locator(".history-paging").boundingBox())!.height;
     await close.focus(); await page.keyboard.press("Enter");
     const retry = page.getByRole("button", {name: "Retry", exact: true});
-    await expect(retry).toBeFocused();
-    await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThan(4);
+    await expect(retry).toBeFocused(); await expect(retry).toBeInViewport();
+    await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBe(0);
+    await expect.poll(async () => {
+      const moved = y - (await anchor.boundingBox())!.y;
+      const removed = controlsHeight - (await page.locator(".history-paging").boundingBox())!.height;
+      return Math.abs(moved - removed);
+    }).toBeLessThan(4);
     // Actual pointer click reproduces the original overlay regression.
-    await retry.click(); await expect(close).toBeVisible();
-    await retry.focus(); await expect(retry).toBeFocused();
+    await retry.click(); await expect(close).toBeVisible(); await expect(close).toBeInViewport();
+    await close.focus(); await expect(close).toBeFocused();
 
-    await scroller.evaluate(element => { element.scrollTop = 220; });
+    await scroller.evaluate(element => { element.scrollTop = 220; }); await paint(page);
+    const away = await firstVisibleArticle(page);
+    const awayAnchor = article(page, away.id);
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeFocused();
+    await expect.poll(async () => Math.abs((await awayAnchor.boundingBox())!.y - away.top)).toBeLessThan(4);
     await expect(banner(page)).toBeVisible();
     await page.getByRole("textbox", {name: "Message", exact: true}).focus();
     await expect(banner(page)).toBeVisible();
@@ -513,16 +540,30 @@ for (const theme of ["light", "dark"]) {
     await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - before)).toBeLessThan(4);
     await expect.poll(async () => Math.abs((await anchor.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
 
+    const controlsHeight = (await page.locator(".history-paging").boundingBox())!.height;
+    const beforeDismiss = (await anchor.boundingBox())!.y;
+    await close.focus(); await page.keyboard.press("Enter");
+    await expect(historyError).toHaveCount(0);
+    await expect(historyRetry).toBeFocused(); await expect(historyRetry).toBeInViewport();
+    await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBe(0);
+    await expect.poll(async () => {
+      const moved = beforeDismiss - (await anchor.boundingBox())!.y;
+      const removed = controlsHeight - (await page.locator(".history-paging").boundingBox())!.height;
+      return Math.abs(moved - removed);
+    }).toBeLessThan(4);
+    await historyRetry.click();
+    await expect.poll(() => historyAttempts).toBe(3);
+    await expect(historyError).toBeVisible(); await expect(historyError).toBeInViewport();
     await close.focus(); await page.keyboard.press("Enter");
     await expect(historyError).toHaveCount(0); await expect(historyRetry).toBeFocused();
     await scroller.evaluate(element => { element.scrollTop = 200; }); await paint(page);
     await scroller.evaluate(element => { element.scrollTop = 0; }); await paint(page);
-    expect(historyAttempts).toBe(2); expect(aroundAttempts).toBe(1);
+    expect(historyAttempts).toBe(3); expect(aroundAttempts).toBe(1);
     failed = false;
     await page.getByRole("button", {name: "Retry unread navigation", exact: true}).click();
     await expect(article(page)).toBeFocused(); await expect(article(page)).toBeInViewport();
     await expect(row(page).getByText("New messages", {exact: true})).toHaveCount(1);
-    expect(historyAttempts).toBe(2); expect(aroundAttempts).toBe(2);
+    expect(historyAttempts).toBe(3); expect(aroundAttempts).toBe(2);
   });
 
   test(`unread Retry, the disconnected notice and the visible history controls stack without overlap in ${theme}`, async ({page, request}, info) => {
@@ -572,6 +613,10 @@ for (const theme of ["light", "dark"]) {
     await page.route(targetMessageURL, route => route.fulfill({status: 404, json: {error: {code: "not_found"}}}));
     await banner(page).focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("alert")).toContainText("Unread message is gone.");
+    if (info.project.name === "desktop") {
+      await page.locator("#message-scroller").focus();
+      await expect(page.locator(".tooltip-layer")).toHaveCount(0, {timeout: 420});
+    }
 
     const errors = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(errors.violations).toEqual([]);

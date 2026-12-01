@@ -268,14 +268,22 @@ for (const theme of ["light", "dark"]) {
     const close = page.getByRole("button", {name: "Dismiss history error", exact: true});
     await expect(close).toBeVisible();
     const row = rows(page).first(), id = await row.getAttribute("data-message-id");
-    const offset = async () => (await page.locator(`[data-message-id="${id}"] article`).boundingBox())!.y - (await scroller(page).boundingBox())!.y;
-    const before = await offset();
+    const anchor = page.locator(`[data-message-id="${id}"] article`);
+    const beforeTop = (await anchor.boundingBox())!.y;
+    const beforeControlsHeight = (await page.locator(".history-paging").boundingBox())!.height;
+    expect(await scroller(page).evaluate(element => element.scrollTop)).toBe(0);
 
     expect(await page.locator(".history-paging").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     await close.focus(); await page.keyboard.press("Enter");
     await expect(error).toHaveCount(0);
-    await expect(page.getByRole("button", {name: "Retry", exact: true})).toBeFocused();
-    await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(4);
+    const retry = page.getByRole("button", {name: "Retry", exact: true});
+    await expect(retry).toBeFocused(); await expect(retry).toBeInViewport();
+    await expect.poll(() => scroller(page).evaluate(element => element.scrollTop)).toBe(0);
+    await expect.poll(async () => {
+      const afterTop = (await anchor.boundingBox())!.y;
+      const afterControlsHeight = (await page.locator(".history-paging").boundingBox())!.height;
+      return Math.abs((beforeTop - afterTop) - (beforeControlsHeight - afterControlsHeight));
+    }).toBeLessThan(4);
     expect(calls).toBe(1);
 
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -289,9 +297,9 @@ for (const theme of ["light", "dark"]) {
     await up(page); await paint(page);
     expect(calls).toBe(1);
     await expect(error).toHaveCount(0); await expect(close).toHaveCount(0);
-    await page.getByRole("button", {name: "Retry", exact: true}).click();
-    await expect(error).toBeVisible();
-    await expect(close).toBeVisible();
+    await retry.click();
+    await expect(error).toBeVisible(); await expect(error).toBeInViewport();
+    await expect(close).toBeVisible(); await expect(close).toBeInViewport();
     expect(calls).toBe(2);
     const result = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(result.violations).toEqual([]);

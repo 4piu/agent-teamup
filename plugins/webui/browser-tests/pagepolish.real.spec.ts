@@ -4,6 +4,7 @@ import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice, openChannelDetails} from "./message-actions";
 import {AGENT, PolishRoom, seedRoom, sendWithFiles} from "./pagepolish-fixture";
+import {reachMessage} from "./conversation-window";
 
 test.skip(process.platform !== "linux", "the real-room gate uses a Linux abstract Unix socket");
 
@@ -35,6 +36,7 @@ test.describe.configure({timeout: 90_000});
 
 async function open(page: Page) {
   await room.pair(page);
+  await reachMessage(page, reactionMessage);
   await expect(row(page, reactionMessage)).toBeVisible();
 }
 async function showChannels(page: Page) {
