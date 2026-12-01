@@ -85,39 +85,6 @@ describe("AT-412 channel drafts", () => {
     expect(JSON.parse(values.get(key("a"))!)).toMatchObject({text: "new edit", sending: false});
   });
 
-  it("reads other tabs only on open, and an older admission preserves a newer stored edit", () => {
-    const {values, tab} = setup();
-    const first = tab(), second = tab(), fresh = defaults();
-    first.open("a", fresh);
-    first.edit("a", {text: "before"}, fresh);
-    const sent = first.beginSend("a", fresh);
-    second.open("a", fresh);
-    second.edit("a", {text: "after", sending: false, restoredSending: false}, fresh);
-    second.flush(); // the person stopped typing in the second tab
-    expect(first.get("a")?.text).toBe("before");
-    first.finishSend("a", sent, true, fresh);
-    expect(JSON.parse(values.get(key("a"))!).text).toBe("after");
-    first.open("a", fresh);
-    expect(first.get("a")?.text).toBe("after");
-    const preferences = new BrowserPreferenceStore(entry);
-    expect(preferences.storageEvent({key: key("a"), newValue: values.get(key("a"))!})).toBe(false);
-    expect(preferences.notices()).toEqual([]);
-  });
-
-  it("keeps an edit made while a send is in flight, even if another tab saved meanwhile", () => {
-    const {values, tab} = setup();
-    const first = tab(), second = tab(), fresh = defaults();
-    first.open("a", fresh);
-    first.edit("a", {text: "before"}, fresh);
-    const sent = first.beginSend("a", fresh);
-    second.open("a", fresh);
-    second.edit("a", {text: "other tab", sending: false, restoredSending: false}, fresh);
-    second.flush();
-    first.edit("a", {text: "typed after sending"}, fresh); // not yet written: the 1 s pause has not passed
-    first.finishSend("a", sent, true, fresh);
-    expect(JSON.parse(values.get(key("a"))!)).toMatchObject({text: "typed after sending", sending: false});
-  });
-
   it("keeps a refused write eligible for the next flush", () => {
     const {values, tab, refuse, allow} = setup();
     const drafts = tab(), fresh = defaults();
@@ -131,22 +98,6 @@ describe("AT-412 channel drafts", () => {
     drafts.flush();
     expect(JSON.parse(values.get(key("a"))!).text).toBe("typed during the outage");
     expect(drafts.storageRefused("a")).toBe(false);
-  });
-
-  it("does not let a late admission delete another tab's draft after the sending marker was refused", () => {
-    const {values, tab, refuse, allow} = setup();
-    const first = tab(), second = tab(), fresh = defaults();
-    first.open("a", fresh);
-    first.edit("a", {text: "before"}, fresh);
-    first.flush();
-    refuse();
-    const sent = first.beginSend("a", fresh); // the marker's write is refused and stays pending
-    allow();
-    second.open("a", fresh);
-    second.edit("a", {text: "other tab"}, fresh);
-    second.flush();
-    first.finishSend("a", sent, true, fresh);
-    expect(JSON.parse(values.get(key("a"))!).text).toBe("other tab");
   });
 
   it.each([false, true])("keeps a refused settlement eligible for the next flush (newer edit: %s)", (edit) => {
@@ -166,180 +117,91 @@ describe("AT-412 channel drafts", () => {
     else expect(stored).toBeUndefined();
   });
 
-  it("a refused settlement keeps its ownership check: another tab's save is not overwritten by the retry", () => {
-    const {values, tab, refuse, allow} = setup();
-    const first = tab(), second = tab(), fresh = defaults();
-    first.open("a", fresh);
-    first.edit("a", {text: "before"}, fresh);
-    const sent = first.beginSend("a", fresh);
-    refuse();
-    first.finishSend("a", sent, true, fresh); // settlement refused, stays pending with its guard
-    allow();
-    second.open("a", fresh);
-    second.edit("a", {text: "other tab"}, fresh);
-    second.flush();
-    first.flush();
-    expect(JSON.parse(values.get(key("a"))!).text).toBe("other tab");
-  });
-
-  it("a key after a refused settlement is the person's own edit and is written unguarded", () => {
-    const {values, tab, refuse, allow} = setup();
-    const first = tab(), second = tab(), fresh = defaults();
-    first.open("a", fresh);
-    first.edit("a", {text: "before"}, fresh);
-    const sent = first.beginSend("a", fresh);
-    refuse();
-    first.finishSend("a", sent, false, fresh);
-    allow();
-    second.open("a", fresh);
-    second.edit("a", {text: "other tab"}, fresh);
-    second.flush();
-    first.edit("a", {text: "typed again"}, fresh);
-    first.flush();
-    expect(JSON.parse(values.get(key("a"))!)).toMatchObject({text: "typed again", sending: false});
-  });
-
-  it("keeps another tab's later save when this tab's own edit was already written before the send settled", () => {
+  it("tabs do not coordinate: the last write is stored, and a send's settlement is this tab's own (AT-421 rule 3)", () => {
     const {values, tab} = setup();
     const first = tab(), second = tab(), fresh = defaults();
     first.open("a", fresh);
     first.edit("a", {text: "before"}, fresh);
     const sent = first.beginSend("a", fresh);
-    first.edit("a", {lostFiles: []}, fresh);
-    first.flush(); // the person left the box: the dismissal is stored
     second.open("a", fresh);
-    second.edit("a", {text: "newest, other tab"}, fresh);
+    second.edit("a", {text: "other tab", sending: false, restoredSending: false}, fresh);
     second.flush();
-    first.finishSend("a", sent, true, fresh);
-    expect(JSON.parse(values.get(key("a"))!).text).toBe("newest, other tab");
-  });
-
-  it.each([true, false])("keeps another tab's save when the send-time write was refused and no edit followed (admitted: %s)", (admitted) => {
-    const {values, tab, refuse, allow} = setup();
-    const first = tab(), second = tab(), fresh = defaults();
-    first.open("a", fresh);
-    first.edit("a", {text: "typed before sending"}, fresh); // not yet written
-    refuse();
-    const sent = first.beginSend("a", fresh); // refused, stays pending
-    allow();
-    second.open("a", fresh);
-    second.edit("a", {text: "newest, other tab"}, fresh);
+    first.finishSend("a", sent, true, fresh); // unchanged since Send: this tab removes the stored draft
+    expect(values.has(key("a"))).toBe(false);
+    first.edit("a", {text: "typed again"}, fresh);
+    second.edit("a", {text: "last write"}, fresh);
+    first.flush();
     second.flush();
-    first.finishSend("a", sent, admitted, fresh);
-    expect(JSON.parse(values.get(key("a"))!).text).toBe("newest, other tab");
+    expect(JSON.parse(values.get(key("a"))!).text).toBe("last write");
   });
 
-  describe("settlement matrix: before-send edit x send-time write x edit after send x other tab x outcome", () => {
-    const cases: [boolean, boolean, "none" | "written" | "unwritten", boolean, boolean][] = [];
-    for (const beforeFlushed of [true, false]) for (const outage of [false, true])
-      for (const after of ["none", "written", "unwritten"] as const) for (const other of [false, true]) for (const admitted of [true, false])
-        cases.push([beforeFlushed, outage, after, other, admitted]);
-    it.each(cases)("before-send edit written %s, send-time outage %s, edit after send %s, other tab saved %s, admitted %s", (beforeFlushed, outage, after, other, admitted) => {
-      const {values, tab, refuse, allow} = setup();
-      const first = tab(), second = tab(), fresh = defaults();
-      first.open("a", fresh);
-      first.edit("a", {text: "before"}, fresh);
-      if (beforeFlushed) first.flush();
-      if (outage) refuse();
-      const sent = first.beginSend("a", fresh);
-      allow();
-      if (after !== "none") first.edit("a", {lostFiles: ["note.txt"], text: "after"}, fresh);
-      if (after === "written") first.flush();
-      if (other) { second.open("a", fresh); second.edit("a", {text: "other tab"}, fresh); second.flush(); }
-      first.finishSend("a", sent, admitted, fresh);
-      first.flush();
-      const stored = values.get(key("a"));
-      const text = stored === undefined ? undefined : JSON.parse(stored).text;
-      if (other && after !== "unwritten") expect(text).toBe("other tab"); // AT-412: only an unwritten newest edit outranks another tab's save
-      else if (after !== "none") expect(text).toBe("after"); // the person's newest text is kept
-      else if (admitted) expect(text).toBeUndefined(); // admitted unchanged: the record is cleared
-      else expect(text).toBe("before"); // failed unchanged: the draft returns without the sending marker
-    });
-  });
-
-  describe("model: every sequence of up to 5 events leaves the record the reference model says", () => {
-    type Event = "key" | "flush" | "send" | "admit" | "fail" | "other" | "refuse" | "allow";
-    const events: Event[] = ["key", "flush", "send", "admit", "fail", "other", "refuse", "allow"];
-    // Reference model of whose record is in storage. A is the tab under test, B another tab. `version` counts writes to storage; a
-    // guarded write by A is skipped when storage changed since A last wrote or read it (`seen`).
-    function model(sequence: Event[], restored: boolean): string | undefined {
-      let stored: string | undefined = restored ? "r0" : undefined, version = 0, seen = 0, refused = false;
-      let memory = "t0", sending = false, keysSinceSend = false;
-      // The unwritten change: what to write (undefined = remove the record; `memory` means the draft as it is) and with which guard.
-      let pending: {guarded: boolean; afterSend: boolean; settlement?: {text: string | undefined}} | null = {guarded: false, afterSend: false};
-      let settled = false, serial = 0; // the first edit "t0" is unwritten
-      const write = (text: string | undefined, guarded: boolean): boolean => {
-        if (refused) return false;
-        if (guarded && version !== seen) return true; // skipped: another tab's record stays
-        version++; seen = version; stored = text; return true;
-      };
-      const flush = () => { if (pending && write(pending.settlement ? pending.settlement.text : memory, pending.guarded)) pending = null; };
+  describe("model: every sequence of up to 6 events, from every initial state the page can load", () => {
+    // This tab's own states only. Reachable initial states: nothing stored; a stored draft (opened, then typed over); a stored
+    // draft restored with the sending marker; a draft typed but not yet saved. Not modelled because they cannot occur here: a
+    // second tab's writes (a tab never reads or defers to them), a send settled twice (the page settles each Send once), a
+    // stored record from another version (the codec refuses it on open), and a channel switch (it flushes, then reopens: the
+    // same as a flush followed by open, covered by the flush event and the open tests above).
+    type Event = "key" | "flush" | "send" | "admit" | "fail" | "refuse" | "allow";
+    type Start = "empty" | "stored" | "restored-sending" | "typed-unsaved";
+    const events: Event[] = ["key", "flush", "send", "admit", "fail", "refuse", "allow"];
+    const starts: Start[] = ["empty", "stored", "restored-sending", "typed-unsaved"];
+    // Reference model: what is in storage after the sequence, then recovery and a final flush.
+    function model(sequence: Event[], start: Start): {text?: string; sending?: boolean} {
+      let stored: {text: string; sending: boolean} | undefined = start === "stored" ? {text: "r0", sending: false}
+        : start === "restored-sending" ? {text: "r0", sending: true} : undefined;
+      let memory = start === "empty" ? "" : start === "typed-unsaved" ? "t0" : "r0", sending = false, changedSinceSend = false, refused = false, serial = 0;
+      let unwritten: {text: string | undefined; sending: boolean} | null = start === "typed-unsaved" ? {text: "t0", sending: false} : null;
+      let marker = start === "restored-sending"; // the restored sending marker stays on the draft until the person sends it again
+      // A draft with no text and no marker equals the empty draft, which is stored as no record at all.
+      const flush = () => { if (unwritten && !refused) { stored = unwritten.text === undefined || (unwritten.text === "" && !unwritten.sending) ? undefined : {text: unwritten.text, sending: unwritten.sending}; unwritten = null; } };
       for (const event of [...sequence, "allow" as Event, "flush" as Event]) {
-        if (event === "key") {
-          memory = `k${++serial}`; if (sending) keysSinceSend = true;
-          pending = {guarded: false, afterSend: sending || (pending?.afterSend ?? false)};
-        } else if (event === "flush") flush();
-        else if (event === "send" && !sending && !settled) { sending = true; keysSinceSend = false; pending = {guarded: false, afterSend: false}; flush(); } // the sending marker is written at once
+        if (event === "key") { memory = `k${++serial}`; if (sending) changedSinceSend = true; unwritten = {text: memory, sending: sending || marker}; }
+        else if (event === "flush") flush();
+        else if (event === "send" && !sending) { sending = true; marker = false; changedSinceSend = false; unwritten = {text: memory, sending: true}; flush(); }
         else if ((event === "admit" || event === "fail") && sending) {
-          const guarded: boolean = !pending?.afterSend;
-          const text = event === "admit" && !keysSinceSend ? undefined : memory;
-          sending = false; settled = true; pending = null;
-          if (!write(text, guarded)) pending = {guarded, afterSend: false, settlement: {text}};
-        } else if (event === "other") { version++; stored = `b${++serial}`; }
-        else if (event === "refuse") refused = true;
+          const removed = event === "admit" && !changedSinceSend;
+          sending = false;
+          if (removed) memory = ""; // an admitted, unchanged draft is cleared
+          unwritten = {text: removed ? undefined : memory, sending: false}; // the settlement's own write, retried by a later flush if refused
+          flush();
+        } else if (event === "refuse") refused = true;
         else if (event === "allow") refused = false;
       }
-      return stored;
+      return stored ? {text: stored.text, sending: stored.sending} : {};
     }
-    function run(sequence: Event[], restored: boolean): string | undefined {
+    function run(sequence: Event[], start: Start): {text?: string; sending?: boolean} {
       const {values, tab, refuse, allow} = setup();
-      const first = tab(), second = tab(), fresh = defaults();
-      if (restored) { // an earlier session left a record whose sending marker is set; this tab restores it
-        const earlier = tab(); earlier.open("a", fresh); earlier.edit("a", {text: "r0", sending: true}, fresh); earlier.flush();
+      const drafts = tab(), fresh = defaults();
+      if (start === "stored" || start === "restored-sending") {
+        const earlier = tab(); earlier.open("a", fresh); earlier.edit("a", {text: "r0", sending: start === "restored-sending"}, fresh); earlier.flush();
       }
-      let refusedNow = false, serial = 0, sent: ReturnType<typeof first.beginSend> | undefined, sending = false, settled = false;
-      first.open("a", fresh); second.open("a", fresh);
-      first.edit("a", {text: "t0"}, fresh);
+      drafts.open("a", fresh);
+      if (start === "typed-unsaved") drafts.edit("a", {text: "t0"}, fresh);
+      let serial = 0, sent: ReturnType<typeof drafts.beginSend> | undefined, sending = false;
       for (const event of [...sequence, "allow" as Event, "flush" as Event]) {
-        if (event === "key") first.edit("a", {text: `k${++serial}`}, fresh);
-        else if (event === "flush") first.flush();
-        else if (event === "send" && !sending && !settled) { sent = first.beginSend("a", fresh); sending = true; }
-        else if ((event === "admit" || event === "fail") && sending) { first.finishSend("a", sent!, event === "admit", fresh); sending = false; settled = true; }
-        else if (event === "other") {
-          if (refusedNow) allow();
-          second.edit("a", {text: `b${++serial}`}, fresh); second.flush();
-          if (refusedNow) refuse();
-        } else if (event === "refuse") { refuse(); refusedNow = true; }
-        else if (event === "allow") { allow(); refusedNow = false; }
+        if (event === "key") drafts.edit("a", {text: `k${++serial}`}, fresh);
+        else if (event === "flush") drafts.flush();
+        else if (event === "send" && !sending) { sent = drafts.beginSend("a", fresh); sending = true; }
+        else if ((event === "admit" || event === "fail") && sending) { drafts.finishSend("a", sent!, event === "admit", fresh); sending = false; }
+        else if (event === "refuse") refuse();
+        else if (event === "allow") allow();
       }
       const raw = values.get(key("a"));
-      return raw === undefined ? undefined : JSON.parse(raw).text;
+      if (raw === undefined) return {};
+      const stored = JSON.parse(raw) as {text: string; sending: boolean};
+      return {text: stored.text, sending: stored.sending};
     }
-    // The serial in the model advances per key and per other-tab save in the same order as in run(), so the texts agree.
     const sequences: Event[][] = [[]];
-    for (let length = 1; length <= 5; length++) {
-      const previous = sequences.filter(sequence => sequence.length === length - 1);
-      for (const sequence of previous) for (const event of events) sequences.push([...sequence, event]);
+    for (let length = 1; length <= 6; length++) {
+      for (const sequence of sequences.filter(item => item.length === length - 1)) for (const event of events) sequences.push([...sequence, event]);
     }
-    it("matches the reference model on all sequences", () => {
+    it.each(starts)("matches the reference model on every sequence (start: %s)", (start) => {
       const wrong: string[] = [];
       for (const sequence of sequences) {
-        for (const restored of [false, true]) {
-          const expected = model(sequence, restored), actual = run(sequence, restored);
-          if (expected !== actual) wrong.push(`${restored ? "restored " : ""}${sequence.join(",")}: model ${expected}, store ${actual}`);
-        }
+        const expected = model(sequence, start), actual = run(sequence, start);
+        if (JSON.stringify(expected) !== JSON.stringify(actual)) wrong.push(`${sequence.join(",")}: model ${JSON.stringify(expected)}, store ${JSON.stringify(actual)}`);
       }
       expect(wrong.slice(0, 10)).toEqual([]);
-    });
-    it("covers the named scenarios", () => {
-      // Rex's three review findings, each as one sequence (the first edit "t0" is unwritten at the start).
-      expect(run(["flush", "send", "other", "admit"], false)).toBe("b1"); // marker written, another tab saved, late admission defers
-      expect(run(["refuse", "send", "allow", "other", "admit"], false)).toBe("b1"); // refused send-time write, no edit after
-      expect(run(["send", "key", "flush", "other", "admit"], false)).toBe("b2"); // an edit after Send already written defers too
-      expect(run(["send", "other", "key", "admit"], false)).toBe("k2"); // an unwritten edit after Send is the person's newest
-      // A restored sending marker is not a send in flight: editing it and sending again, with a refused send-time write, still defers.
-      expect(run(["refuse", "send", "allow", "other", "admit"], true)).toBe("b1");
-      expect(run(["refuse", "send", "allow", "other", "fail"], true)).toBe("b1");
     });
   });
 
