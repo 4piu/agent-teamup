@@ -39,12 +39,17 @@ async function assertBubble(page: Page, trigger: Locator, name: string, descript
   return popup;
 }
 
-async function plugins(page: Page) {
+const wrappedPlugin = "Release readiness and operational coordination";
+
+async function plugins(page: Page, includeWrappedName = false) {
   await page.route(url => url.pathname.endsWith("/api/v1/plugins"), route => route.fulfill({json: {plugins: [
     {plugin_id: "teamup.session-manager", component_kind: "service", state: "running", enabled: true,
       restart_needed: true, observed_version: "2.0.0", running_version: "1.0.0", managed_adapters: []},
     {plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false,
       restart_needed: false, runtime_state: "stopping", runtime_reason: "stop_unconfirmed", managed_adapters: []},
+    ...(includeWrappedName ? [{plugin_id: "fixture.release-workspace", display_name: wrappedPlugin,
+      component_kind: "service", state: "running", enabled: true, restart_needed: true,
+      observed_version: "2.0.0", running_version: "1.0.0", managed_adapters: []}] : []),
   ]}}));
 }
 
@@ -99,6 +104,9 @@ test("AT-426 A-2: hover leave, keyboard focus and Escape restore focus", async (
   await page.keyboard.press("Escape");
   await expect(popup).toBeHidden();
   await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.mouse.move(0, 0);
+  await assertBubble(page, trigger, name, instructions);
 });
 
 test("AT-426 A-2: phone tap, second tap and outside dismissal", async ({page}, info) => {
@@ -135,7 +143,7 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   await expect(panel.getByText("Version 2.0.0 (running 1.0.0)", {exact: true})).toBeVisible();
   await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
   for (const [plugin, description] of [["Managed agents", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
-    const card = panel.locator("details.runtime-card").filter({has: page.locator("summary").getByText(plugin, {exact: true})});
+    const card = panel.locator(".runtime-card").locator("details").filter({has: page.locator("summary").getByText(plugin, {exact: true})});
     const name = `Why ${plugin} is unavailable`;
     const warning = tip(panel, name);
     await warning.click();
@@ -145,6 +153,14 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
     await expect(bubble(page, name)).toBeHidden();
     await card.locator("summary").getByText(plugin, {exact: true}).click();
     await expect(card).toHaveAttribute("open", "");
+    await warning.click();
+    await assertBubble(page, warning, name, description);
+    await expect(card).toHaveAttribute("open", "");
+    await page.keyboard.press("Escape");
+    await expect(bubble(page, name)).toBeHidden();
+    await warning.focus();
+    await page.keyboard.press("Tab");
+    await expect(card.locator(":scope > summary")).toBeFocused();
   }
 });
 
@@ -156,7 +172,7 @@ for (const width of [1440, 900, 390]) {
       await page.setViewportSize({width, height: width === 390 ? 844 : 900});
       await page.emulateMedia({colorScheme: theme});
       await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", {value: false}));
-      await plugins(page);
+      await plugins(page, width === 390);
       await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
         const response = await route.fetch();
         const config = await response.json();
@@ -234,14 +250,59 @@ for (const width of [1440, 900, 390]) {
       await scan("Access");
 
       await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
+      await expect(panel.getByRole("heading", {name: "Install a plugin", level: 3})).toBeVisible();
       const pluginWarning = "Why Managed agents is unavailable";
       await tip(panel, pluginWarning).click();
       await expect(bubble(page, pluginWarning)).toBeVisible();
       await page.screenshot({path: info.outputPath(`plugin-warning-${width}-${theme}.png`), animations: "disabled"});
       await scan("Plugins list", pluginWarning);
+      const discordWarning = "Why Discord bridge is unavailable";
+      await tip(panel, discordWarning).click();
+      await expect(bubble(page, discordWarning)).toBeVisible();
+      await scan("Plugins list leftover process", discordWarning);
 
       await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-      await panel.locator("details.runtime-card summary").getByText("Discord bridge", {exact: true}).click();
+      for (const [name, surface] of [[pluginWarning, "details-managed-agents"], [discordWarning, "details-discord"]]) {
+        await tip(panel, name).click();
+        await expect(bubble(page, name)).toBeVisible();
+        await scan(surface, name);
+      }
+      if (width === 390) {
+        const title = panel.locator(".runtime-card summary strong span").filter({hasText: wrappedPlugin});
+        const warningName = `Why ${wrappedPlugin} is unavailable`;
+        const warning = tip(panel, warningName);
+        const badge = panel.locator(".runtime-card summary").filter({has: page.getByText(wrappedPlugin, {exact: true})}).getByText("running · enabled", {exact: true});
+        await warning.scrollIntoViewIfNeeded();
+        await expect(badge).toBeVisible();
+        const titleLines = await title.evaluate(element => Array.from(element.getClientRects(), rect => rect.toJSON()));
+        expect(titleLines.length).toBeGreaterThan(1);
+        const badgeBox = await badge.boundingBox();
+        expect(badgeBox).not.toBeNull();
+        expect.soft(badgeBox!.y, "phone badge is on a row below the name").toBeGreaterThanOrEqual(titleLines.at(-1)!.bottom);
+        const target = await warning.evaluate(button => {
+          const box = button.getBoundingClientRect();
+          const extension = getComputedStyle(button, "::after");
+          return {x: box.x + box.width / 2, y: box.y + box.height / 2,
+            width: parseFloat(extension.width), height: parseFloat(extension.height)};
+        });
+        expect(target.width).toBe(44);
+        expect(target.height).toBe(44);
+        const overlapWidth = Math.min(target.x + target.width / 2, badgeBox!.x + badgeBox!.width)
+          - Math.max(target.x - target.width / 2, badgeBox!.x);
+        const overlapHeight = Math.min(target.y + target.height / 2, badgeBox!.y + badgeBox!.height)
+          - Math.max(target.y - target.height / 2, badgeBox!.y);
+        await info.attach("wrapped-plugin-warning-geometry.json", {
+          body: JSON.stringify({titleLines, target, badgeBox, overlapWidth, overlapHeight}), contentType: "application/json",
+        });
+        expect.soft(Math.max(0, overlapWidth) * Math.max(0, overlapHeight), "44 px warning target must not overlap the state badge").toBe(0);
+        await page.touchscreen.tap(badgeBox!.x + 1, badgeBox!.y + badgeBox!.height - 1);
+        await expect.soft(bubble(page, warningName), "tapping the badge must not open the warning").toBeHidden();
+        await warning.tap();
+        await expect(bubble(page, warningName)).toBeVisible();
+        await page.screenshot({path: info.outputPath(`plugin-details-wrapped-390-${theme}.png`), animations: "disabled"});
+        await scan("Plugin details wrapped name", warningName);
+      }
+      await panel.locator(".runtime-card summary").getByText("Discord bridge", {exact: true}).click();
       await tip(panel, "About Enable").click();
       await scan("Plugin details", "About Enable");
     });
