@@ -1154,9 +1154,9 @@ func TestP63O14CapabilityReport(t *testing.T) {
 		remove               []string
 	}
 	for id, w := range map[string]want{
-		"claude-stream-json": {false, false, true, true, []string{"keep"}},
+		"claude-stream-json": {false, false, true, true, []string{"keep", "delete"}},
 		"codex-app-server":   {true, true, true, true, []string{"keep", "archive", "delete"}},
-		"copilot-acp":        {false, true, false, false, []string{"keep"}},
+		"copilot-acp":        {false, true, false, false, []string{"keep", "delete"}},
 		"opencode-service":   {true, true, true, false, []string{"keep", "delete"}},
 	} {
 		a := got[id]
