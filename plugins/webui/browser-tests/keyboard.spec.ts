@@ -62,9 +62,11 @@ test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); }
 // Bound the walk by the rendered controls, including the larger latest page.
 async function tabTo(page: Page, target: ReturnType<Page["locator"]>) {
   const bound = await page.locator('button,input,select,textarea,a[href],[tabindex]').count() + 2;
-  const element = await target.elementHandle();
   for (let index = 0; index < bound; index++) {
-    if (await element!.evaluate((node) => node === document.activeElement)) return;
+    // A virtual row can leave and re-enter the mounted range during the
+    // walk. Resolve its current control each time instead of retaining the
+    // detached pre-walk handle.
+    if (await target.evaluate(node => node === document.activeElement).catch(() => false)) return;
     await page.keyboard.press("Tab");
   }
   throw new Error(`not reached with ${bound} Tab presses: ${target}`);
