@@ -141,11 +141,13 @@ test("C-4: General has no help text, and its options explain themselves", async 
   }
 });
 
-test("C-4: Access keeps one help text, shortened, and no other", async ({page}) => {
+test("C-4: Access keeps the live pairing code without redundant help", async ({page}) => {
   await load(page, false);
   const panel = await settingsTab(page, "Access");
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
-  await expect(panel.locator(".ui-form-help")).toHaveText(["Enter the code in the browser you want to trust."]);
+  await expect(panel.locator(".ui-form-help")).toHaveCount(0);
+  await expect(panel.getByText("Enter the code in the browser you want to trust.", {exact: true})).toHaveCount(0);
+  await expect(panel.getByLabel("Current pairing code", {exact: true})).toBeVisible();
   for (const gone of ["Enter this code in the browser you want to trust.", "Applies to browsers paired from now on", "Counts from when this browser last opened the Web UI"]) await expect(panel.getByText(gone), gone).toHaveCount(0);
 });
 

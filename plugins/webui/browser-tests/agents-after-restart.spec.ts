@@ -83,7 +83,14 @@ for(const status of [404,500] as const){
 
 test("manager update and stop reason copy use the managed-agent restart dialog",async({page,request})=>{
  await request.post(`${mock}/test/at12`,{data:{plugin:{restart_needed:true,runtime_state:"stopping",runtime_reason:"stop_unconfirmed"},impact:true}});const panel=await settings(page);await panel.getByRole("tab",{name:"Plugins",exact:true}).click();
- await expect(panel.getByText("Update installed — Restart to apply",{exact:true})).toBeVisible();await expect(panel.getByText(/old process isn't confirmed gone/)).toBeVisible();await panel.getByRole("button",{name:"Restart",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Restart to apply the update?"});
+ const warningName = "Why Managed agents is unavailable";
+ await panel.getByRole("button", {name: warningName, exact: true}).click();
+ const warning = page.getByRole("dialog", {name: warningName, exact: true});
+ await expect(warning.getByText("Update installed — Restart to apply", {exact: true})).toBeVisible();
+ await expect(warning.getByText("Check for a leftover process, then Restart again.", {exact: true})).toBeVisible();
+ await page.keyboard.press("Escape");
+ await expect(warning).toBeHidden();
+ await expect(panel.getByText(/old process isn't confirmed gone/)).toBeVisible();await panel.getByRole("button",{name:"Restart",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Restart to apply the update?"});
  await expect(dialog.getByText(/Work in progress is interrupted/)).toBeVisible();await expect(dialog.locator("p").filter({hasText:"Working now:"})).toContainText("opencode-worker a1b2c3");await expect(dialog.locator("p").filter({hasText:"Activity unknown:"})).toContainText("claude-live 6b4ffc41");await expect(dialog.locator("p").filter({hasText:"Idle:"})).toContainText("1");await expect(dialog.getByRole("button",{name:"Cancel",exact:true})).toBeFocused();
 });
 

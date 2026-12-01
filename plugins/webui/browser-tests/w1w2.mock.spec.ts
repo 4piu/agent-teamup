@@ -27,8 +27,16 @@ for (const theme of ["light", "dark"] as const) test(`W1-1 R-1/R-6/R-7: ordered 
   // S-1: the Room tab shows the room groups only; plugin sections and Worker templates moved out.
   expect(headings).toEqual(["Messages and delivery", "Attachments and usage", "Logs and backups"]);
   for (const gone of ["Demo Plugin", "missing.plugin", "Worker templates"]) expect(headings).not.toContain(gone);
-  const row = entry(panel, "connection_timeout_ms"); await expect(row).toContainText("How long a silent connection stays online."); await expect(row).toContainText("Close a silent connection after"); await expect(row, "AT-338 ST-9: raw setting keys are not shown").not.toContainText("connection_timeout_ms");
-  await expect(row, "TD-13: saved equals the default, so no Default line").not.toContainText("Default:");
+  const row = entry(panel, "connection_timeout_ms"); await expect(row).not.toContainText("How long a silent connection stays online.");
+  const name = "About Close a silent connection after";
+  await row.getByRole("button", {name, exact: true}).click();
+  const hint = page.getByRole("dialog", {name, exact: true});
+  await expect(hint).toContainText("How long a silent connection stays online.");
+  await expect(hint.getByText("Default: 90 seconds", {exact: true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(hint).toBeHidden();
+  await expect(row).toContainText("Close a silent connection after"); await expect(row, "AT-338 ST-9: raw setting keys are not shown").not.toContainText("connection_timeout_ms");
+  await expect(row, "AT-426: default is in the bubble, off the row").not.toContainText("Default:");
   await expect(entry(panel, "on_demand")).toContainText("Applies at next start · running: false");
   await expect(panel.getByText("Edit plugins/demo.plugin.json, then Reload.", {exact: true})).toHaveCount(0);
   await expect(panel).not.toContainText("Edit templates.json to change these."); await expect(panel).not.toContainText('"adapter"');
@@ -41,7 +49,7 @@ test("W1-7 R-7: stored milliseconds stay 90000", async ({page}) => {
   await openPaired(page); const row = entry(await roomTab(page), "connection_timeout_ms");
   // TD-11: the stored 90000 ms opens as 90 seconds (the largest whole unit); the value sent stays 90000.
   await expect(row.getByRole("spinbutton")).toHaveValue("90"); await expect(row.getByRole("combobox", {name: "Unit for Close a silent connection after", exact: true})).toHaveValue("seconds");
-  await expect(row, "saved equals the default: no Default line").not.toContainText("Default:");
+  await expect(row, "AT-426: no inline Default line").not.toContainText("Default:");
   const puts: unknown[] = []; await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), route => {puts.push(route.request().postDataJSON()); return route.fulfill({status: 500, json: {error: {code: "internal", message: "stop"}}});});
   await row.getByRole("spinbutton").fill("91"); await row.getByRole("button", {name: "Save", exact: true}).click();
   await expect.poll(() => puts.length).toBe(1); expect((puts[0] as {values: unknown}).values, "91 seconds is sent as 91000 ms").toEqual({connection_timeout_ms: 91000});

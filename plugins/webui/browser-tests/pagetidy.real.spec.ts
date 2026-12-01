@@ -263,14 +263,24 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
     for (const [key, value] of Object.entries(values)) puts.push({key, value});
   });
 
-  // Opening units (TD-11) and Save hidden until a change (TD-12), Default only where the value differs (TD-13).
+  // Opening units (TD-11) and Save hidden until a change (TD-12), the default in its info bubble (AT-426).
   await expect(numberOf("idle_timeout_ms")).toHaveValue("10");
   await expect(unitOf("idle_timeout_ms")).toHaveValue(/minutes/);
   await expect(save("idle_timeout_ms")).toHaveCount(0);
   await expect(entry("idle_timeout_ms").getByText(/^Default:/)).toHaveCount(0);
   await expect(entry("log_keep").getByText(/^Default:/)).toHaveCount(0);
+  const defaultName = "About Stop an unused room after";
+  const defaultTip = entry("idle_timeout_ms").getByRole("button", {name: defaultName, exact: true});
+  const defaultBubble = page.getByRole("dialog", {name: defaultName, exact: true});
+  async function expectIdleDefault() {
+    await defaultTip.click();
+    await expect(defaultBubble.getByText("Default: 10 minutes", {exact: true})).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(defaultBubble).toBeHidden();
+  }
+  await expectIdleDefault();
 
-  // 15 minutes: one PUT of 900000; afterwards Save is gone and the Default line shows.
+  // 15 minutes: one PUT of 900000; afterwards Save is gone and the default stays the same.
   await numberOf("idle_timeout_ms").fill("15");
   await expect(save("idle_timeout_ms")).toBeVisible();
   await numberOf("idle_timeout_ms").fill("10");
@@ -279,7 +289,7 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
   await numberOf("idle_timeout_ms").press("Enter"); // Enter saves too
   await expect.poll(() => puts.filter(put => put.key === "idle_timeout_ms").map(put => put.value)).toEqual([900000]);
   await expect(save("idle_timeout_ms")).toHaveCount(0);
-  await expect(entry("idle_timeout_ms").getByText("Default: 10 minutes", {exact: true})).toBeVisible();
+  await expectIdleDefault();
 
   // Longest message 2 MB: past the maximum, shown in its own units, nothing sent.
   const before = puts.length;

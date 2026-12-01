@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
-import {expectLayoutBounds} from "./bounds";
+import {boundsFindings} from "./bounds";
+import {roomSettings} from "./catalog-surfaces";
 import {openSettings} from "./phone-controls";
 
 const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -63,7 +64,10 @@ for (const [state, description] of [
     const panel = await settings(page);
     const label = state === "sound" ? "Message sound" : "Desktop notifications";
     const name = `Why ${label} is unavailable`;
-    await expect(panel.getByRole("switch", {name: label, exact: true})).toBeVisible();
+    const control = panel.getByRole("switch", {name: label, exact: true});
+    await expect(control).toBeVisible();
+    if (state === "sound") await expect(control).toBeChecked();
+    else await expect(control).toBeDisabled();
     const warning = tip(panel, name);
     await expect(warning).toBeVisible({timeout: 4000});
     await expect(panel.getByText(description, {exact: true})).toBeHidden();
@@ -118,7 +122,7 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   await plugins(page);
   const panel = await settings(page);
   await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
-  for (const [plugin, description] of [["Session manager", "Update installed — Restart to apply"], ["Discord bridge", leftover]]) {
+  for (const [plugin, description] of [["Managed agents", "Update installed — Restart to apply"], ["Discord bridge", leftover]]) {
     const name = `Why ${plugin} is unavailable`;
     const warning = tip(panel, name);
     await expect(warning).toBeVisible({timeout: 4000});
@@ -130,7 +134,7 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   }
   await expect(panel.getByText("Version 2.0.0 (running 1.0.0)", {exact: true})).toBeVisible();
   await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-  for (const [plugin, description] of [["Session manager", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
+  for (const [plugin, description] of [["Managed agents", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
     const card = panel.locator("details.runtime-card").filter({has: panel.locator("summary").getByText(plugin, {exact: true})});
     const name = `Why ${plugin} is unavailable`;
     const warning = tip(card, name);
@@ -148,14 +152,31 @@ for (const width of [1440, 900, 390]) {
   for (const theme of ["light", "dark"] as const) {
     test(`AT-426 A-6: Settings and plugin bounds and axe at ${width} ${theme}`, async ({page}, info) => {
       test.skip((info.project.name === "phone") !== (width === 390), "Use the matching input profile for the width.");
+      test.setTimeout(90_000);
       await page.setViewportSize({width, height: width === 390 ? 844 : 900});
       await page.emulateMedia({colorScheme: theme});
       await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", {value: false}));
       await plugins(page);
+      await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
+        const response = await route.fetch();
+        const config = await response.json();
+        config.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, def, meaning]) => ({
+          key, label, group, unit, minimum, maximum, never_value, meaning,
+          saved: def, running: def, default: def, start_only: false, applies_at_next_start: false,
+        }));
+        await route.fulfill({response, json: config});
+      });
       const panel = await settings(page);
+      const themeLabel = theme === "light" ? "Light" : "Dark";
+      await panel.getByRole("radiogroup", {name: "Theme", exact: true}).getByText(themeLabel, {exact: true}).click();
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      async function bounds(surface: string, scope: string) {
+        const findings = await boundsFindings(page, surface, scope);
+        if (findings.length) await info.attach(`layout-bounds-${surface}.json`, {body: JSON.stringify(findings), contentType: "application/json"});
+        expect.soft(findings, `${surface}: layout bounds`).toEqual([]);
+      }
       async function scan(surface: string, name?: string) {
-        await expectLayoutBounds(page, info, surface, ".settings-panel");
+        await bounds(surface, ".settings-panel");
         const axe = new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel");
         if (name) {
           const popup = bubble(page, name);
@@ -171,10 +192,12 @@ for (const width of [1440, 900, 390]) {
           expect.soft(box!.x + box!.width, surface).toBeLessThanOrEqual(width - gutter + 0.5);
           expect.soft(box!.y, surface).toBeGreaterThanOrEqual(-0.5);
           expect.soft(box!.y + box!.height, surface).toBeLessThanOrEqual(page.viewportSize()!.height + 0.5);
-          await expectLayoutBounds(page, info, `${surface} bubble`, ".ui-info-bubble[data-open]");
+          await bounds(`${surface} bubble`, ".ui-info-bubble[data-open]");
           axe.include(".ui-info-bubble[data-open]");
         }
-        expect((await axe.analyze()).violations, surface).toEqual([]);
+        const violations = (await axe.analyze()).violations;
+        if (violations.length) await info.attach(`axe-${surface}.json`, {body: JSON.stringify(violations), contentType: "application/json"});
+        expect.soft(violations.map(({id, nodes}) => ({id, targets: nodes.map(node => node.target)})), `${surface}: axe`).toEqual([]);
         if (name) {
           await page.keyboard.press("Escape");
           await expect(bubble(page, name)).toBeHidden();
@@ -203,10 +226,11 @@ for (const width of [1440, 900, 390]) {
 
       await panel.getByRole("tab", {name: "Access", exact: true}).click();
       await expect(panel.getByText("Pair a browser", {exact: true})).toBeVisible();
+      await expect(panel.getByLabel("Current pairing code", {exact: true})).toBeVisible();
       await scan("Access");
 
       await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
-      const pluginWarning = "Why Session manager is unavailable";
+      const pluginWarning = "Why Managed agents is unavailable";
       await tip(panel, pluginWarning).click();
       await scan("Plugins list", pluginWarning);
 

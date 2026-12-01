@@ -128,13 +128,22 @@ async function closeSettings(page: Page) {
   await expect(page.getByRole("dialog", {name: "Settings", exact: true})).toBeHidden();
 }
 
+async function expectReportDisclosure(page: Page, panel: Locator) {
+  const name = "About Send error reports from this browser";
+  await panel.getByRole("button", {name, exact: true}).click();
+  const bubble = page.getByRole("dialog", {name, exact: true});
+  await expect(bubble.getByText(disclosure, {exact: true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(bubble).toBeHidden();
+}
+
 async function enable(page: Page, asNonOperator = false) {
   const panel = await settings(page, "General");
   if (asNonOperator) await expect(panel.getByRole("tab", {name: "Room", exact: true})).toHaveCount(0);
   const control = toggle(panel);
   await expect(control).toBeEnabled();
   await expect(control).toBeChecked({checked: reportsInitiallyEnabled});
-  await expect(panel.getByText(disclosure, {exact: true})).toBeVisible();
+  await expectReportDisclosure(page, panel);
   if (!reportsInitiallyEnabled) await control.click();
   await expect(control).toBeChecked();
   await closeSettings(page);
@@ -339,7 +348,7 @@ test("AT402 A-4 Settings General and Room, bounds and accessibility", async ({pa
         await expect(dialog.getByText("Error reports", {exact: true})).toBeVisible();
         await expect(toggle(dialog)).toBeEnabled();
         await expect(toggle(dialog)).toBeChecked({checked: reportsInitiallyEnabled});
-        await expect(dialog.getByText(disclosure, {exact: true})).toBeVisible();
+        await expectReportDisclosure(page, dialog);
       } else {
         await expect(dialog.getByText("Error reports", {exact: true})).toHaveCount(0);
         await expect(dialog.locator('[data-config-key="error_reports_address"]')).toHaveCount(0);

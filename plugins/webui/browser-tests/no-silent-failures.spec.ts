@@ -190,7 +190,10 @@ test("T-5 denied notifications are off and disabled in Settings with the browser
   const toggle = settings.getByRole("switch", {name: "Desktop notifications", exact: true});
   await expect(toggle).not.toBeChecked();
   await expect(toggle).toBeDisabled();
-  await expect(settings.getByText("Your browser blocked notifications for this page.", {exact: true})).toBeVisible();
+  const name = "Why Desktop notifications is unavailable";
+  const warning = settings.getByRole("button", {name, exact: true});
+  await warning.click();
+  await expect(page.getByRole("dialog", {name, exact: true}).getByText("Your browser blocked notifications for this page.", {exact: true})).toBeVisible();
 });
 
 // P6 R-35 withdraws T-6: the Conversation room-action panel and its Retry
