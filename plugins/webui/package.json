@@ -16,7 +16,8 @@
     "test:browser:real": "playwright test --config playwright.real.config.ts",
     "test:browser:catalog": "node browser-tests/run-browser-container.mjs catalog",
     "gen:emoji": "node frontend/tools/emoji-data.mjs",
-    "check:sourcemaps": "node frontend/tools/check-sourcemaps.mjs"
+    "check:sourcemaps": "node frontend/tools/check-sourcemaps.mjs",
+    "upload:sourcemaps": "node upload-sourcemaps.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
