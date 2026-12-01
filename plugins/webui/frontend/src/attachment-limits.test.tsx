@@ -17,8 +17,10 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); })
 const limits = (bytes: number): AttachmentLimits => ({max_attachment_bytes: bytes, max_message_attachments: 5, max_message_bytes: 1_000_000});
 const file = (size: number) => ({name: "report.pdf", size, type: "application/pdf"}) as File;
 
+const configDocument = (bytes: number) => ({revision: String(bytes), entries: [{key: "max_attachment_bytes", running: bytes}, {key: "max_message_attachments", running: 5}, {key: "max_message_bytes", running: 1_000_000}]});
+
 function setup(read: () => Promise<AttachmentLimits>) {
-  let view: {document?: object} = {document: {revision: "a"}};
+  let view: {document?: object} = {document: configDocument(1_000)};
   const listeners = new Set<() => void>();
   const configSettings = {current: () => view, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); }};
   const controller = {attachmentLimits: vi.fn(read), configSettings} as unknown as RoomController;
@@ -29,28 +31,30 @@ function setup(read: () => Promise<AttachmentLimits>) {
 }
 
 describe("the message box follows the room's file limits", () => {
-  it("reads the limits again when the room's configuration changes, so a chosen file's error clears and a new one appears", async () => {
-    let current = limits(1_000);
-    const t = setup(async () => current);
+  it("takes the limits from the confirmed configuration document, so a chosen file's error clears and a new one appears", async () => {
+    const t = setup(async () => limits(1_000));
     await t.mount();
-    expect(t.controller.attachmentLimits).toHaveBeenCalledTimes(1);
     const big = file(5_000);
     expect(attachmentErrors([big], t.shown().limits)).toHaveLength(1);
-    current = limits(10_000);
-    await t.publish({revision: "b"});
-    expect(t.controller.attachmentLimits).toHaveBeenCalledTimes(2);
+    await t.publish(configDocument(10_000));
     expect(t.shown().limits).toEqual(limits(10_000));
     expect(attachmentErrors([big], t.shown().limits)).toEqual([]);
-    current = limits(1_000);
-    await t.publish({revision: "c"});
+    await t.publish(configDocument(1_000));
     expect(attachmentErrors([big], t.shown().limits)).toHaveLength(1);
   });
-  it("keeps the last limits, with no new error, when the re-read fails", async () => {
-    let fail = false;
-    const t = setup(async () => { if (fail) throw new Error("offline"); return limits(1_000); });
+  it("makes no second read of the configuration, so a failing second read cannot leave the old limit", async () => {
+    let reads = 0;
+    const t = setup(async () => { reads++; if (reads > 1) throw new Error("offline"); return limits(1_000); });
     await t.mount();
-    fail = true; vi.spyOn(console, "warn").mockImplementation(() => {});
-    await t.publish({revision: "b"});
+    await t.publish(configDocument(10_000));
+    expect(reads).toBe(1);
+    expect(t.shown().limits).toEqual(limits(10_000)); expect(t.shown().error).toBeUndefined();
+  });
+  it("keeps the last valid limits, with no new error, when the document has none", async () => {
+    const t = setup(async () => limits(1_000));
+    await t.mount();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await t.publish({revision: "x", entries: []});
     expect(t.shown().limits).toEqual(limits(1_000)); expect(t.shown().error).toBeUndefined();
   });
 });

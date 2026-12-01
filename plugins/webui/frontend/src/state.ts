@@ -108,6 +108,18 @@ const serviceStateEvents: ReadonlySet<string> = new Set(["service.resource.updat
 /** A mark-as-read request: the summary's through_sequence, in one channel or (absent) in all. */
 export interface MarkRequest { through: number; channelID?: string }
 
+/** The running attachment limits in a configuration document; throws when the room does not give valid ones. */
+export function attachmentLimitsOf(config: import("./types").ConfigDocument | undefined): AttachmentLimits {
+  const running = (key: string): unknown => Array.isArray(config?.entries) ? config.entries.find(entry => entry?.key === key)?.running : undefined;
+  const max_attachment_bytes = running("max_attachment_bytes");
+  const max_message_attachments = running("max_message_attachments");
+  const max_message_bytes = running("max_message_bytes");
+  if (typeof max_attachment_bytes !== "number" || !Number.isSafeInteger(max_attachment_bytes) || max_attachment_bytes < 1 ||
+    typeof max_message_attachments !== "number" || !Number.isSafeInteger(max_message_attachments) || max_message_attachments < 1 ||
+    typeof max_message_bytes !== "number" || !Number.isSafeInteger(max_message_bytes) || max_message_bytes < 1) throw new Error("The room did not provide valid attachment limits.");
+  return {max_attachment_bytes, max_message_attachments, max_message_bytes};
+}
+
 export class RoomController {
   private state: RoomView = {connection: "connecting", messages: [], hasMore: false, loadingOlder: false};
   private readonly listeners = new Set<(state: RoomView) => void>();
@@ -1015,15 +1027,7 @@ export class RoomController {
   async member(memberID:string):Promise<Member>{return this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);}
 
   async attachmentLimits(): Promise<AttachmentLimits> {
-    const config = await this.transport.fetchJSON<import("./types").ConfigDocument>("/api/v1/config");
-    const running = (key: string): unknown => Array.isArray(config?.entries) ? config.entries.find(entry => entry?.key === key)?.running : undefined;
-    const max_attachment_bytes = running("max_attachment_bytes");
-    const max_message_attachments = running("max_message_attachments");
-    const max_message_bytes = running("max_message_bytes");
-    if (typeof max_attachment_bytes !== "number" || !Number.isSafeInteger(max_attachment_bytes) || max_attachment_bytes < 1 ||
-      typeof max_message_attachments !== "number" || !Number.isSafeInteger(max_message_attachments) || max_message_attachments < 1 ||
-      typeof max_message_bytes !== "number" || !Number.isSafeInteger(max_message_bytes) || max_message_bytes < 1) throw new Error("The room did not provide valid attachment limits.");
-    return {max_attachment_bytes, max_message_attachments, max_message_bytes};
+    return attachmentLimitsOf(await this.transport.fetchJSON<import("./types").ConfigDocument>("/api/v1/config"));
   }
 
   /** The running wake delays for normal and low mail (W5-8); throws when the room doesn't give valid ones. */

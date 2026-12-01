@@ -4,7 +4,7 @@ import {useOpenFailure} from "./open-failure";
 import {useBrowserResource} from "./browser-resources";
 import {AttachmentPager, attachmentPageSizes, pageCount, pageRange, parseAttachmentPageSize, type AttachmentOrder} from "./attachment-pager";
 import {FileDownload, ImageViewer} from "./image-viewer";
-import type {RoomController} from "./state";
+import {attachmentLimitsOf, type RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, RoomView} from "./types";
 import {Alert, Button, Dialog, FileInput, Input, ListRow, Menu, Select, Time, usePhone, type MenuItem} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
@@ -136,14 +136,19 @@ export function useAttachmentLimits(controller: RoomController, connection: Room
     if (previous !== undefined && previous !== "connected" && connection === "connected") load();
   }, [controller, connection]);
   // CO-15 rule 1: a limit saved in Settings (or by another operator) applies at once. The room's `config.changed` makes the page read its configuration again;
-  // that new document is the signal to read the limits again, and the chosen files are checked against the new limits on the next render.
+  // the limits are taken from that confirmed document (no second read), and the chosen files are checked against them on the next render. A document without
+  // valid limits keeps the last valid ones.
   const settings = controller.configSettings;
   const document = useSyncExternalStore(settings?.subscribe ?? noSubscription, () => settings?.current().document, () => undefined);
   const seen = useRef(document);
   useEffect(() => {
     if (seen.current === document) return;
     seen.current = document;
-    load();
+    try {
+      const value = attachmentLimitsOf(document);
+      request.current++; // an older read still in flight must not replace these
+      setLimits(value); setError(undefined); setLoading(false);
+    } catch (cause) { console.warn("Could not read attachment limits", cause); }
   }, [document]);
   return {limits, error, loading, retry: load};
 }
