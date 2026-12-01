@@ -97,10 +97,14 @@ func TestHostPassesSecretOnlyThroughInheritedBootstrapAndStopsOwnedProcess(t *te
 func TestBootstrapEnvironmentPreservesNativeConfigDirectories(t *testing.T) {
 	environment := bootstrapEnvironment([]string{
 		"HOME=/home/test", "PATH=/bin", "CODEX_HOME=/private/codex", "CLAUDE_CONFIG_DIR=/private/claude",
+		"COPILOT_HOME=/private/copilot",
 		"TEAMUP_FIXTURE_SECRET=do-not-pass", bootstrapFDEnvironment + "=99", "TEAMUP_WAKE_TRACE=1",
 	})
 	joined := strings.Join(environment, "\n")
-	for _, expected := range []string{"HOME=/home/test", "PATH=/bin", "CODEX_HOME=/private/codex", "CLAUDE_CONFIG_DIR=/private/claude", bootstrapFDEnvironment + "=3"} {
+	for _, expected := range []string{
+		"HOME=/home/test", "PATH=/bin", "CODEX_HOME=/private/codex", "CLAUDE_CONFIG_DIR=/private/claude",
+		"COPILOT_HOME=/private/copilot", bootstrapFDEnvironment + "=3",
+	} {
 		if !strings.Contains(joined, expected) {
 			t.Fatalf("bootstrap environment omitted %q: %q", expected, environment)
 		}
