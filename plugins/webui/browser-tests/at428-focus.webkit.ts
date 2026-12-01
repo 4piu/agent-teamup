@@ -1,3 +1,15 @@
+/**
+ * Before landing a change that affects any of the following, run at428-webkit
+ * for 100 attempts per project at 1440 and 390 px.
+ *
+ * - Conversation scroller pins, anchors, or placement.
+ * - Virtual list setup, rendered range, measurement, or TanStack version.
+ * - Focus keeper behavior or any page focus into the scroller.
+ * - Scroller layout, including its box, paging controls, and unread bar.
+ * - Playwright or WebKit version.
+ *
+ * The dedicated suite runs separately from the regular and install full suites.
+ */
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test} from "./csp-test";
 import {armNativeTabScroll, expectNativeTabScroll} from "./native-tab-scroll";

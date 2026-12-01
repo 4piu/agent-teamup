@@ -1,6 +1,6 @@
 # Sharded browser runner
 
-Changelog: 2026-11-20 — FONTFACE: the container renders the page in Inter (`fonts/inter/`, SHA-256-checked into the run's data home by the launcher; a mismatch is a setup failure before any case) and shard 1 records the rendered font at weights 400, 600 and 700 in `manifest.json` (`fontProof`), failing the run if it is not Inter; `TEAMUP_FONT_SOURCE` points the launcher at another font folder for the planted-checksum case only. 2026-11-06 — default to the accepted two-shard, 10 GiB combination (A-7); place axe resultTypes options before rule/tag selection (the installed API replaces options); join PID/start-time-checked host preparation descendants before scratch cleanup (Rex P2-1); commit the launch/build/setup paths, add the AT-296 memory gate and result-detail selection; restore SHARDS as in-flight work.
+Changelog: 2026-12-01 — AT-428: document the dedicated WebKit screen and the changes that require it. 2026-11-20 — FONTFACE: the container renders the page in Inter (`fonts/inter/`, SHA-256-checked into the run's data home by the launcher; a mismatch is a setup failure before any case) and shard 1 records the rendered font at weights 400, 600 and 700 in `manifest.json` (`fontProof`), failing the run if it is not Inter; `TEAMUP_FONT_SOURCE` points the launcher at another font folder for the planted-checksum case only. 2026-11-06 — default to the accepted two-shard, 10 GiB combination (A-7); place axe resultTypes options before rule/tag selection (the installed API replaces options); join PID/start-time-checked host preparation descendants before scratch cleanup (Rex P2-1); commit the launch/build/setup paths, add the AT-296 memory gate and result-detail selection; restore SHARDS as in-flight work.
 
 Run `npm run test:browser` or `npm run test:browser:catalog` from `plugins/webui`. Prerequisites are Node/npm dependencies from the lockfile, Python 3, Go, Docker and the locally available `mcr.microsoft.com/playwright:v<installed-playwright-version>-noble` image. The launcher records and runs the resolved image ID. All browser engines use that image, including WebKit. No source overlay is required.
 
@@ -17,3 +17,21 @@ The host launcher checks load below 12, at least 4 GB available RAM and 5 GB fre
 Axe calls retain their original rules, tags, scopes and assertions and request detailed violations only. The reaction-error contrast audit in `reactions.spec.ts` also retains detailed `incomplete` results because it asserts that axe evaluated the text and buttons. No case consumes passes. Unrequested categories retain rule summaries and one representative node. In the installed axe pair, `resultTypes` reduces final report detail; it does not reduce raw `runPartial` serialization, transport or helper parsing. No memory-saving claim follows from this option alone.
 
 Run `node browser-tests/check-axe-options.mjs <baseline-head> [candidate-head]` to compare all current62 audit builder configurations with a recorded baseline using the installed AxeBuilder, without a browser. It requires the baseline in local Git history and verifies runOnly/scopes as well as allowed result detail. Missing lexical variable values use identical sentinel inputs in both configurations; original expressions are otherwise unchanged.
+
+## AT-428 WebKit screen list
+
+The dedicated `at428-webkit` suite exercises the conversation scroller's native Tab to Load older at 1440 and 390 px. The regular browser suite and the install full run use their existing screen lists. The unit enumeration covers event ordering on every page change.
+
+Run one batch of 100 attempts per project before landing a change that affects any of the following. Judge the effect across the change, including shared code and dependencies.
+
+- Conversation scroller pins, anchors, or placement (`conversation-scroll.ts`).
+- Virtual list setup, rendered range, measurement, or TanStack version.
+- Focus keeper behavior or any page focus into the scroller.
+- Scroller layout, including its box, paging controls, and unread bar.
+- Playwright or WebKit version.
+
+From `plugins/webui`, run:
+
+```sh
+TEAMUP_BROWSER_MEMORY=6g TEAMUP_BROWSER_SHARDS=2 node browser-tests/run-browser-container.mjs at428-webkit --repeat-each=100 --retries=0
+```
