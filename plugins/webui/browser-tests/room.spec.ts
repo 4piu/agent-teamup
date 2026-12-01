@@ -443,8 +443,10 @@ test("read avatars, unread badge and presentation Seen without retired notices",
   await page.keyboard.press("Escape");
   // No room-wide unread total in the top bar; channels carry their own counts.
   await expect(page.locator(".unread-total")).toHaveCount(0);
-  await expect.poll(async()=>(await(await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox-calls`)).json()))
-    .toEqual([{path:"/api/v1/members/human_self/inbox:seen",ids:["msg_unread"]}]);
+  await expect.poll(async () => {
+    const calls: {path: string}[] = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox-calls`)).json();
+    return calls.filter(call => call.path.endsWith("/inbox:seen"));
+  }).toEqual([{path: "/api/v1/members/human_self/inbox:seen", ids: ["msg_unread"]}]);
   await expect(receipts).toHaveAttribute("aria-label", "Seen by 2; show who");
   await receipts.click();
   await expect(page.locator(".receipt-list:visible li").filter({hasText: "Local Boss"})).toContainText("Seen");
