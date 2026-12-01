@@ -98,17 +98,9 @@ func TestDeleteSessionFallbackAndAlreadyGone(t *testing.T) {
 }
 
 func TestDeleteSessionCapability(t *testing.T) {
-	a := &Adapter{ConfigDir: t.TempDir(), Launch: func(_ context.Context, _ claude.LaunchOptions) (Native, error) {
-		return &fakeNative{done: make(chan struct{})}, nil
-	}}
-	live, err := a.Capabilities(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, caps := range []adapter.Capabilities{a.Static(), live} {
-		if !slices.Equal(caps.RemoveOptions, []string{"keep", "delete"}) {
-			t.Errorf("RemoveOptions = %v, want keep and delete", caps.RemoveOptions)
-		}
+	caps := (&Adapter{}).Static()
+	if !slices.Equal(caps.RemoveOptions, []string{"keep", "delete"}) {
+		t.Errorf("RemoveOptions = %v, want keep and delete", caps.RemoveOptions)
 	}
 }
 

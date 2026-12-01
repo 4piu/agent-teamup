@@ -211,7 +211,7 @@ func TestCapabilityProbeAndCandidateEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(n.calls, []string{"list_models", "get_settings", "close"}) || !reflect.DeepEqual(caps.RemoveOptions, []string{"keep"}) || caps.Compact || !caps.AbortTurn || len(caps.Candidates) != 1 || len(caps.Candidates[0].Title) != 256 || caps.Candidates[0].Folder != "/project" {
+	if !reflect.DeepEqual(n.calls, []string{"list_models", "get_settings", "close"}) || !reflect.DeepEqual(caps.RemoveOptions, []string{"keep", "delete"}) || caps.Compact || !caps.AbortTurn || len(caps.Candidates) != 1 || len(caps.Candidates[0].Title) != 256 || caps.Candidates[0].Folder != "/project" {
 		t.Fatal(n.calls, caps)
 	}
 	s, got, err := a.Adopt(context.Background(), id)
