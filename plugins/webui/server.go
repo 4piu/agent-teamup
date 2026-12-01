@@ -991,6 +991,11 @@ func passiveBrowserWrite(method, route string) bool {
 	if method == http.MethodPut && route == "/v1/session/human-status" {
 		return true
 	}
+	// The page's once-a-minute activity report feeds the room's automatic Away
+	// check (AT-415); it is not a use that wakes the core or extends trust.
+	if method == http.MethodPost && route == "/v1/session/human-activity" {
+		return true
+	}
 	return method == http.MethodPost && strings.HasPrefix(route, "/v1/members/") && strings.HasSuffix(route, "/inbox:seen") &&
 		strings.Count(route, "/") == 4
 }

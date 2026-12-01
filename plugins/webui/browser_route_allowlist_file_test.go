@@ -120,6 +120,7 @@ var pageCalls = [][2]string{
 	// state.ts (including roomMutation), attachments.tsx.
 	{"POST", "/v1/session:use"},
 	{"PUT", "/v1/session/human-status"},
+	{"POST", "/v1/session/human-activity"},
 	{"GET", "/v1/messages/x1"},
 	{"GET", "/v1/messages"},
 	{"POST", "/v1/messages"},
