@@ -446,8 +446,12 @@ export function App({controller, browserAccess}: AppProps) {
             }
             conversation.virtualizer.cancelScroll();
             article.scrollIntoView({block: "start"});
-            const menuHasFocus = document.activeElement?.closest('[role="menu"], [aria-haspopup="menu"][aria-expanded="true"]');
-            if (!automatic || !menuHasFocus) article.focus({preventScroll: true});
+            const active = document.activeElement;
+            const scroller = scroll.scrollerRef.current;
+            const messageHasFocus = active?.matches("li[data-message-id], li[data-message-id] article") && scroller?.contains(active);
+            if (!automatic || active === document.body || active === scroller || messageHasFocus) {
+              article.focus({preventScroll: true});
+            }
             // This navigation owns the position even if the late unread bar
             // changed the viewport before ResizeObserver ran. Record it without
             // the native-scroll repair that keeps a following reader at latest.

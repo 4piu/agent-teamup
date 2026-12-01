@@ -120,6 +120,7 @@ it("U-1 late summary places the first unread at the top before Seen, even before
   await frame();
   await frame(); // Let native scroll intent run before the two placement frames.
   expect(placements).toEqual([firstUnread]);
+  expect(document.activeElement).toBe(target());
   expect(target().getBoundingClientRect().top).toBe(scroller().getBoundingClientRect().top);
   await frame();
   expect(seen.every(write => write.placed)).toBe(true);
@@ -127,20 +128,24 @@ it("U-1 late summary places the first unread at the top before Seen, even before
   expect(scroller().scrollTop).toBe((firstUnreadSequence - windowStart) * rowHeight);
 });
 
-it("places a late unread entry without taking focus from an open menu", async () => {
+it.each([
+  ["the composer", () => document.querySelector<HTMLElement>("#composer-text")!],
+  ["an open menu", () => {
+    const menu = document.body.appendChild(document.createElement("div"));
+    menu.setAttribute("role", "menu");
+    onTestFinished(() => menu.remove());
+    return menu.appendChild(document.createElement("button"));
+  }],
+])("places a late unread entry without taking focus from %s", async (_name, getControl) => {
   const release = await start();
   await release();
   await frame();
-  const menu = document.body.appendChild(document.createElement("div"));
-  menu.setAttribute("role", "menu");
-  const item = menu.appendChild(document.createElement("button"));
-  item.textContent = "Notifications";
-  onTestFinished(() => menu.remove());
-  item.focus();
+  const control = getControl();
+  control.focus();
   await frame();
   await frame();
   expect(placements).toEqual([firstUnread]);
-  expect(document.activeElement).toBe(item);
+  expect(document.activeElement).toBe(control);
 });
 
 it("U-1 a person's scroll before the summary keeps their place and offers the unread bar", async () => {

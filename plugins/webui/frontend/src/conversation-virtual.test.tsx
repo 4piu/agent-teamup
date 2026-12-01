@@ -216,9 +216,9 @@ class ManualResizeObserver {
   }
 }
 
-test("keeps the paging controls in view when a history error expands them at the top", async () => {
+test("keeps the paging controls in view through error entry and width reflow at the top", async () => {
   vi.stubGlobal("ResizeObserver", ManualResizeObserver);
-  const {Harness, viewport} = setupVirtualHarness();
+  const {Harness, viewport, row} = setupVirtualHarness();
   await act(async () => root.render(<Harness start={100} />));
   const scroller = viewport();
   await act(async () => {
@@ -226,14 +226,35 @@ test("keeps the paging controls in view when a history error expands them at the
     scroller.dispatchEvent(new Event("scroll"));
   });
   const paging = scroller.firstElementChild!;
+  const retry = paging.querySelector("button")!;
+  retry.textContent = "Retry";
   const error = document.createElement("span");
   error.className = "error";
   paging.append(error);
+  const article = row("m100")!.querySelector("article")!;
+  const initialTop = article.getBoundingClientRect().top;
   header += 52;
   await act(async () => {
     for (const observer of observers) observer.fire([paging]);
   });
   expect(scroller.scrollTop).toBe(0);
+  expect(article.getBoundingClientRect().top).toBe(initialTop + 52);
+
+  header += 24;
+  await act(async () => {
+    for (const observer of observers) observer.fire([scroller, paging]);
+  });
+  expect(scroller.scrollTop).toBe(0);
+  expect(article.getBoundingClientRect().top).toBe(initialTop + 76);
+  expect(retry.isConnected).toBe(true);
+
+  error.remove();
+  header -= 76;
+  await act(async () => {
+    for (const observer of observers) observer.fire([paging]);
+  });
+  expect(scroller.scrollTop).toBe(0);
+  expect(article.getBoundingClientRect().top).toBe(initialTop);
 });
 
 test("a batched width shrink above the anchor keeps the first row in place", async () => {
