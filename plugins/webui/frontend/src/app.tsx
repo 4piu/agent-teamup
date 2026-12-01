@@ -889,14 +889,13 @@ export function App({controller, browserAccess}: AppProps) {
             {virtualItems.map(({index}) => {
               const message=room.messages[index];
               const previous=room.messages[index-1];
-              return <li key={message.id} ref={conversation.virtualizer.measureElement} onFocusCapture={focusConversationRow}
-                data-index={index} data-window-last={index + 1 === room.messages.length ? "" : undefined}
-                data-message-id={message.id} aria-posinset={index + 1} aria-setsize={room.messages.length}>
-                <ConversationItem message={message} previousTime={previous?.created_at}
-                  previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids}
-                  unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
-                  reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined} settings={rowSettings} actions={rowActions} />
-              </li>;
+              return <VirtualConversationRow key={message.id} index={index} count={room.messages.length}
+                measureRow={conversation.virtualizer.measureElement} onFocus={focusConversationRow}
+                message={message} previousTime={previous?.created_at}
+                previousSender={previous?.sender_member_id} previousRecipients={previous?.recipient_member_ids}
+                unread={room.unreadEntry?.id===message.id && room.unreadEntry.channelID===selected?.id}
+                reply={message.reply_to_message_id?replyPreviews.get(message.reply_to_message_id):undefined}
+                settings={rowSettings} actions={rowActions} />;
             })}</ol>}
         {room.hasNewer && <div className="history-paging"><Button variant="outline" className="load-newer" type="button" disabled={room.loadingNewer} onClick={()=>void controller.loadNewer()}>
           {room.loadingNewer?"Loading…":controller.newerError&&room.connection==="connected"?"Retry":"Load newer messages"}
@@ -1271,6 +1270,20 @@ const ConversationItem=memo(function ConversationItem({message,previousTime,prev
         names={id=>memberName(s.members,id)} controller={s.controller} store={s.questionStore} variant="inline" openMessage={(id,channel)=>a.open(id,channel)}/>:undefined}
       onOpenRegarding={a.regarding} composeLocked={s.composeLocked} onReply={a.reply} mentionContext={context}/>
   </>;
+});
+
+const VirtualConversationRow = memo(function VirtualConversationRow({index, count, measureRow, onFocus, ...content}:
+  React.ComponentProps<typeof ConversationItem> & {
+    index: number;
+    count: number;
+    measureRow: (row: HTMLLIElement | null) => void;
+    onFocus: React.FocusEventHandler<HTMLLIElement>;
+  }) {
+  return <li ref={measureRow} onFocusCapture={onFocus}
+    data-index={index} data-window-last={index + 1 === count ? "" : undefined}
+    data-message-id={content.message.id} aria-posinset={index + 1} aria-setsize={count}>
+    <ConversationItem {...content} />
+  </li>;
 });
 
 const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one.", room_too_old: roomTooOldText} as const;
