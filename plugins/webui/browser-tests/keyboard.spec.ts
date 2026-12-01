@@ -1,4 +1,5 @@
 import {settleSeen, watchSeen} from "./seen-helpers";
+import {reachMessage} from "./conversation-window";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
@@ -302,6 +303,7 @@ test("remote removal of focused channel content restores the captured unread act
 test("native Tab reveals folded Copy at commit before deferred reveal-frame delivery", async ({page}, info) => {
   await page.setViewportSize({width: 640, height: 360});
   await loadDemo(page);
+  await reachMessage(page, "msg_055");
   const draft = page.getByRole("textbox", {name: "Message", exact: true});
   await draft.fill("Fold focus preserves this draft");
   const row = page.locator('#message-scroller li[data-message-id="msg_055"]');
@@ -427,6 +429,7 @@ for (const size of sizes) {
   test(`a message is replied to and sent with Tab and Enter alone at ${size.width}×${size.height}`, async ({page, request}) => {
     await page.setViewportSize(size);
     await loadDemo(page);
+    await reachMessage(page, "msg_079");
     await page.keyboard.press("Tab");
     // Chromium can pass focus through the document before entering the page.
     // The skip link must still be the first actual control in the Tab order.

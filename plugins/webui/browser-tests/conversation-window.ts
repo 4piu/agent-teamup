@@ -11,3 +11,33 @@ export async function expectWindowCount(page: Page, count: number) {
 export async function windowCount(page: Page) {
   return Number(await conversationList(page).getAttribute("data-window-count"));
 }
+
+/**
+ * Reach a message through the conversation's real virtual scroll surface.
+ * The loaded window is intentionally larger than the mounted DOM rows.
+ */
+export async function reachMessage(page: Page, id: string) {
+  const row = page.locator(`#message-scroller li[data-message-id="${id}"]`);
+  const scroller = page.locator("#message-scroller");
+  for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
+    if (await row.count()) { await row.scrollIntoViewIfNeeded(); return row; }
+    const geometry = await scroller.evaluate(element => ({
+      maximum: Math.max(0, element.scrollHeight - element.clientHeight),
+      step: Math.max(1, Math.floor(element.clientHeight * 0.75)),
+    }));
+    for (let top = geometry.maximum; top >= 0; top -= geometry.step) {
+      await scroller.evaluate((element, next) => {
+        element.scrollTop = next;
+        element.dispatchEvent(new Event("scroll"));
+      }, top);
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      if (await row.count()) { await row.scrollIntoViewIfNeeded(); return row; }
+    }
+    const older = page.getByRole("button", {name: "Load older messages", exact: true});
+    if (!await older.isVisible()) break;
+    const before = await windowCount(page);
+    await older.evaluate((button: HTMLButtonElement) => button.click());
+    await expect.poll(() => windowCount(page)).toBeGreaterThan(before);
+  }
+  throw new Error(`message ${id} was not found in the loaded conversation`);
+}

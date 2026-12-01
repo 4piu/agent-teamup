@@ -7,6 +7,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {openProjectRename} from "./preference-controls";
+import {reachMessage} from "./conversation-window";
 
 // Decision: assert browser-observable results, including CAS race cuts and
 // audio API calls. Serves: the owner's fifth UI review. Evidence: alias and
@@ -251,6 +252,7 @@ test("same-sender messages to different people show a fresh header; reordered id
       read_state: recipient_member_ids.map((member_id: string) => p5Receipt(member_id))}});
   }
   await load(page);
+  await reachMessage(page, "msg_address_group_2");
   const first = page.locator('[data-message-id="msg_address_group_0"]');
   const second = page.locator('[data-message-id="msg_address_group_1"]');
   const third = page.locator('[data-message-id="msg_address_group_2"]');

@@ -2,15 +2,17 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
+import {reachMessage} from "./conversation-window";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const payload = '  λ & <tag> "quoted" \\path\t\n\n';
 const markdown = `Prose before.\n\n\`\`\`txt\n${payload}\`\`\`\n\nOther prose.\n\n\`\`\`js\nsecond();\n\`\`\`\n\n    indented & code\n`;
 async function append(request: APIRequestContext, text = markdown) {
   await request.post(`${mock}/test/append-message`, {data: {id: "polish_message", accepted_sequence: 201, sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T01:00:00Z", read_state: []}});
 }
-async function load(page: Page) {
+async function load(page: Page, messageID?: string) {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  if (messageID) await reachMessage(page, messageID);
 }
 const row = (page: Page) => page.locator('[data-message-id="polish_message"]');
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`);});
@@ -18,7 +20,7 @@ test.afterAll(async ({request}) => {await request.post(`${mock}/test/reset`);});
 
 test("each code block copies only its exact payload through the real clipboard", async ({page, context, request}) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await append(request); await load(page);
+  await append(request); await load(page, "polish_message");
   const message = row(page), buttons = message.getByRole("button", {name: "Copy code", exact: true});
   await expect(buttons).toHaveCount(3);
   for (const [index, text] of [payload, "second();\n", "indented & code\n"].entries()) {
@@ -34,7 +36,7 @@ test("each code block copies only its exact payload through the real clipboard",
 
 test("denied code copy is compact, explicit and never retries itself (recording stub)", async ({page, request}) => {
   await page.addInitScript(() => {Object.defineProperty(navigator, "clipboard", {value: {writeText: async (text: string) => {const state = window as unknown as {copyCalls: string[]}; (state.copyCalls ??= []).push(text); throw new DOMException("Denied", "NotAllowedError");}}});});
-  await append(request); await load(page);
+  await append(request); await load(page, "polish_message");
   const snippet = row(page).locator(".code-snippet").first(), button = snippet.getByRole("button", {name: "Copy code"});
   await button.focus(); await page.keyboard.press("Enter");
   await expect(snippet.getByRole("status")).toHaveText("Copy failed.");
@@ -52,7 +54,7 @@ for (const latestSuccess of [true, false]) {
       state.copyRequests = [];
       Object.defineProperty(navigator, "clipboard", {value: {writeText: (text: string) => new Promise<void>((resolve, reject) => state.copyRequests.push({text, resolve, reject}))}});
     });
-    await append(request); await load(page);
+    await append(request); await load(page, "polish_message");
     const snippets = row(page).locator(".code-snippet"), first = snippets.first(), second = snippets.nth(1);
     const button = first.getByRole("button", {name: "Copy code", exact: true});
     const other = second.getByRole("button", {name: "Copy code", exact: true});
@@ -97,7 +99,7 @@ for (const success of [true, false]) {
         return new Promise<void>((resolve, reject) => {state.pendingCopy = {resolve, reject};});
       }}});
     });
-    await append(request); await load(page);
+    await append(request); await load(page, "polish_message");
     const snippet = row(page).locator(".code-snippet").first();
     const status = await snippet.getByRole("status").elementHandle();
     const button = snippet.getByRole("button", {name: "Copy code", exact: true});
@@ -197,7 +199,7 @@ for (const theme of ["light", "dark"] as const) {
       snapshot.members.push(member); snapshot.live.members.push({...member});
     }
     await request.post(`${mock}/test/snapshot`,{data:snapshot});
-    await append(request); await load(page); await clearDefaultRecipients(page);
+    await append(request); await load(page, "polish_message"); await clearDefaultRecipients(page);
     const picker = page.getByRole("button",{name:"Add recipient",exact:true});
     await chooseRecipient(page, "mem_codex");
     for(let i=0;i<6;i++)await chooseRecipient(page, `extra_${i}`);
@@ -224,7 +226,7 @@ for (const theme of ["light", "dark"] as const) {
 test("overflowing code scrolls with the keyboard inside its named group", async ({page, request}) => {
   await page.setViewportSize({width:320,height:700});
   await append(request, "```txt\n" + "wide_code_".repeat(50) + "\n```\n");
-  await load(page);
+  await load(page, "polish_message");
   const code = row(page).getByRole("group", {name: "Code block", exact: true});
   await code.focus(); await expect(code).toBeFocused();
   const before = await code.evaluate(element => ({left:element.scrollLeft,width:element.clientWidth,content:element.scrollWidth}));
@@ -237,7 +239,7 @@ test("overflowing code scrolls with the keyboard inside its named group", async 
 
 test("fold continuation is before attachments and receipts and preserves the reading anchor", async ({page, request}) => {
   const text = Array.from({length:30},(_,i)=>`Paragraph ${i} with full text.`).join("\n\n");
-  await append(request,text);await load(page);
+  await append(request,text);await load(page, "polish_message");
   // Send a real mock attachment so the received row uses the existing file component.
   await page.getByRole("textbox",{name:"Message",exact:true}).fill(text);
   await page.getByLabel("Choose attachments",{exact:true}).setInputFiles({name:"fold.log",mimeType:"text/plain",buffer:Buffer.from("fold attachment")});

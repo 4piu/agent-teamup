@@ -1,5 +1,6 @@
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
+import {reachMessage} from "./conversation-window";
 
 // AT-339: when the complete attachment name fits the tile, the tile presents
 // the complete name instead of clipping it. The fixture drives the real Web UI
@@ -42,6 +43,7 @@ for (const width of [1440, 390]) test.describe(`AT-339 attachment name at ${widt
     test.skip(info.project.name === "phone", "This geometry case sets both contract widths itself.");
     await seed(request);
     await load(page);
+    await reachMessage(page, messageID);
 
     const attachment = page.locator(`[data-message-id="${messageID}"] [data-attachment-id="att_at339_attachment_name"]`);
     const name = attachment.getByRole("link", {name: fileName, exact: true});

@@ -6,6 +6,7 @@ const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_sel
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
+import {reachMessage} from "./conversation-window";
 
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 
@@ -129,6 +130,7 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   await request.post(`${origin()}/test/qa-seed`, {data: [question]});
   await request.post(`${origin()}/test/qa-script`, {data: [{operation: "submit", outcome: "closed", state: "answered"}]});
   await connected(page);
+  await reachMessage(page, "msg_stale_question");
   const form = page.getByRole("region", {name: "Questions for you"});
   await expect(form).toBeVisible();
   let reads = 0, failing = true;

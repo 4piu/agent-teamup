@@ -3,6 +3,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
 import {actionControl} from "./message-actions";
+import {reachMessage} from "./conversation-window";
 
 // Phase 2 of the Web UI polish plan: compact message rows, formatting,
 // folding, the per-message actions disclosure and composer keys.
@@ -32,7 +33,7 @@ async function expectInPane(page: Page, locator: ReturnType<Page["locator"]>) {
 for (const activation of ["pointer", "keyboard"] as const) {
   test(`a long message folds, keeps its full text, and expands in place (${activation})`, async ({page}) => {
     await loadDemo(page);
-    const message = row(page, "msg_055");
+    const message = await reachMessage(page, "msg_055");
     await message.evaluate((element) => element.scrollIntoView({block: "start"}));
     const body = message.locator(".message-content");
     const toggle = message.getByRole("button", {name: "Show more"});
@@ -68,7 +69,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:40:00Z", read_state: [p5Receipt("human_self")]}});
   await loadDemo(page);
-  const message = row(page, "msg_folded_link");
+  const message = await reachMessage(page, "msg_folded_link");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
   await expect(message.locator(".message-content")).toHaveAttribute("data-folded", "true");
   await (await actionControl(page, message, "Copy text")).focus();
@@ -86,7 +87,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
 
 test("markdown is rendered for markdown messages", async ({page}) => {
   await loadDemo(page);
-  const message = row(page, "msg_055");
+  const message = await reachMessage(page, "msg_055");
   await expect(message.locator(".markdown strong").first()).toHaveText("Plan r2 ready for review.");
   await expect(message.locator(".markdown li code").first()).toHaveText("code_1()");
   await expect(message.locator(".markdown pre code")).toContainText("func example() error {");
@@ -96,7 +97,7 @@ test("message actions are direct, ordered controls and Copy message copies the f
   test.skip(testInfo.project.name !== "desktop", "clipboard permission is granted on the desktop project");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await loadDemo(page);
-  const message = row(page, "msg_055");
+  const message = await reachMessage(page, "msg_055");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
   const labels = await message.locator(".actions-anchor > button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
   expect(labels).toEqual(["Add reaction", "Reply", "Reply all", "Copy message"]);
@@ -180,7 +181,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 test(`expanded messages and direct actions have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});
     await loadDemo(page);
-    const message = row(page, "msg_055");
+    const message = await reachMessage(page, "msg_055");
     await message.evaluate((element) => element.scrollIntoView({block: "start"}));
     await message.getByRole("button", {name: "Show more"}).click();
     await (await actionControl(page, message, "Copy text")).focus();

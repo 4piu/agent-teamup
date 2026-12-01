@@ -4,6 +4,7 @@ const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_sel
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {togglePreference} from "./preference-controls";
+import {reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 type AudioProbe = {starts: number[]; shown: string[]; setHidden: (value: boolean) => void};
@@ -50,7 +51,7 @@ async function append(request: APIRequestContext, id: string, sender = "mem_code
 const starts = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.starts.length);
 const shown = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.shown);
 async function loaded(page: Page, id: string) {
-  await expect(page.locator(`[data-message-id="${id}"]`)).toHaveCount(1);
+  await reachMessage(page, id);
   // Let message/inbox effects finish before negative audio assertions.
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }

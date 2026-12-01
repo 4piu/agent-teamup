@@ -3,6 +3,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
+import {reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const script = "<script>window.teamupTableScriptRan = true</script>";
@@ -25,9 +26,7 @@ async function append(request: APIRequestContext, id: string, text: string, form
 async function load(page: Page, id: string) {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  const message = page.locator(`#message-scroller [data-message-id="${id}"]`);
-  await message.scrollIntoViewIfNeeded();
-  return message;
+  return reachMessage(page, id);
 }
 
 test.beforeEach(async ({request}) => {

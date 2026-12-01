@@ -2,7 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {expectWindowCount, conversationRows} from "./conversation-window";
 import {actionControl} from "./message-actions";
-import {openSettings as openRoomSettings} from "./phone-controls";
+import {openPhoneSearch, openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -31,6 +31,8 @@ async function open(page: Page, request: APIRequestContext, count = 450, questio
     ], answers: null, closed_by_member_id: null, closed_at: null, reply_status: null, reply_message_id: null
   }});
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: count, unseen_total: 0, unseen_urgent: 0}}});
+  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
+  await request.post(`${mock}/test/snapshot?notify=0`, {data: {...snapshot, through_sequence: count}});
   await openPaired(page);
   await expectPageConnected(page);
   await expectWindowCount(page, Math.min(100, count));
@@ -43,7 +45,8 @@ async function firstVisible(page: Page) {
       const box = item.getBoundingClientRect(); return box.bottom > view.top && box.top < view.bottom;
     });
     if (!row) throw new Error("no visible conversation row");
-    return {id: row.dataset.messageId!, top: row.getBoundingClientRect().top - view.top};
+    const article = row.querySelector("article")!;
+    return {id: row.dataset.messageId!, top: article.getBoundingClientRect().top - view.top};
   });
 }
 
@@ -55,8 +58,8 @@ async function armFirstFrame(page: Page, id: string) {
     const observer = new MutationObserver(() => {
       observer.disconnect();
       requestAnimationFrame(() => {
-        const root = document.querySelector("#message-scroller")!, row = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"]`);
-        host.__at409Resolve?.(row ? row.getBoundingClientRect().top - root.getBoundingClientRect().top : Number.NaN);
+        const root = document.querySelector("#message-scroller")!, article = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"] article`);
+        host.__at409Resolve?.(article ? article.getBoundingClientRect().top - root.getBoundingClientRect().top : Number.NaN);
       });
     });
     observer.observe(list, {subtree: true, childList: true, attributes: true, attributeFilter: ["style", "data-index", "data-window-count"]});
@@ -66,7 +69,7 @@ async function armFirstFrame(page: Page, id: string) {
 async function firstAndSettled(page: Page, before: {id: string; top: number}) {
   const first = await page.evaluate(() => (window as unknown as {__at409First: Promise<number>}).__at409First);
   await paint(page);
-  const settled = await page.locator(`[data-message-id="${before.id}"]`).evaluate((row, top) => row.getBoundingClientRect().top - document.querySelector("#message-scroller")!.getBoundingClientRect().top - top, before.top);
+  const settled = await page.locator(`[data-message-id="${before.id}"] article`).evaluate((article, top) => article.getBoundingClientRect().top - document.querySelector("#message-scroller")!.getBoundingClientRect().top - top, before.top);
   expect(Math.abs(first - before.top), "first painted frame holds the reader's place").toBeLessThanOrEqual(1);
   expect(Math.abs(settled), "settled layout holds the reader's place").toBeLessThanOrEqual(1);
 }
@@ -114,7 +117,7 @@ test("AT409 A-4 an image growth above the view and a width change hold the first
   await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 2; }); await paint(page);
   const before = await firstVisible(page);
   const firstFrame = await page.evaluate(async id => {
-    const root = document.querySelector("#message-scroller")!, anchor = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"]`)!;
+    const root = document.querySelector("#message-scroller")!, anchor = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"] article`)!;
     const view = root.getBoundingClientRect();
     const above = [...root.querySelectorAll<HTMLElement>("li[data-message-id]")].reverse().find(row => row.getBoundingClientRect().bottom <= view.top)!;
     const image = document.createElement("img"); image.alt = "delayed AT409 image"; image.style.display = "block";
@@ -132,8 +135,11 @@ test("AT409 A-4 an image growth above the view and a width change hold the first
   const widthBefore = await firstVisible(page);
   await page.evaluate(id => {
     const host = window as unknown as {__at409Resize?: Promise<number>};
-    const root = document.querySelector("#message-scroller")!, anchor = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"]`)!;
-    host.__at409Resize = new Promise(resolve => new ResizeObserver((_entries, observer) => { observer.disconnect(); requestAnimationFrame(() => resolve(anchor.getBoundingClientRect().top - root.getBoundingClientRect().top)); }).observe(root));
+    const root = document.querySelector("#message-scroller")!, anchor = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"] article`)!;
+    host.__at409Resize = new Promise(resolve => new ResizeObserver((_entries, observer) => {
+      if (innerWidth !== 900) return;
+      observer.disconnect(); requestAnimationFrame(() => resolve(anchor.getBoundingClientRect().top - root.getBoundingClientRect().top));
+    }).observe(root));
   }, widthBefore.id);
   await page.setViewportSize({width: 900, height: 900});
   const widthFirst = await page.evaluate(() => (window as unknown as {__at409Resize: Promise<number>}).__at409Resize);
@@ -160,13 +166,21 @@ test("AT409 A-8 a focused message menu row unmounts to the scroller", async ({pa
 test("AT409 A-9 a half-answered question survives an unmount and return", async ({page, request}) => {
   await open(page, request, 300, true);
   await loadOlderWithoutScrolling(page, 200);
-  await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 4; });
+  const revealQuestion = async () => {
+    await openPhoneSearch(page);
+    const search = page.getByRole("combobox", {name: "Search messages", exact: true});
+    await search.fill("Choose and explain");
+    const result = page.getByRole("dialog", {name: "Search messages", exact: true}).locator(".search-result").filter({hasText: "Choose and explain"}).first();
+    await expect(result).toBeVisible(); await result.locator(".ui-list-primary").click();
+    await expect(page.locator(`[data-message-id="${questionID}"]`)).toHaveCount(1);
+  };
+  await revealQuestion();
   const row = page.locator(`[data-message-id="${questionID}"]`); await expect(row).toHaveCount(1);
   const form = row.getByRole("region", {name: "Questions for you"});
   await form.getByRole("radio", {name: /Safe/}).check();
   await form.getByRole("textbox", {name: "Answer to question 2"}).fill("Keep this explanation");
   await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight; }); await paint(page); await expect(row).toHaveCount(0);
-  await scroller(page).evaluate(element => { element.scrollTop = element.scrollHeight / 4; }); await expect(row).toHaveCount(1);
+  await revealQuestion();
   await expect(form.getByRole("radio", {name: /Safe/})).toBeChecked();
   await expect(form.getByRole("textbox", {name: "Answer to question 2"})).toHaveValue("Keep this explanation");
 });

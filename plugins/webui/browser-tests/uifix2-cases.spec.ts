@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {settleSeen} from "./seen-helpers";
+import {reachMessage} from "./conversation-window";
 
 // Spec UIFIX2 acceptance A-1..A-8 (page.md CH-5, MB-2, MD-3, KA-5, table 5.5, R-48,
 // CO-18, P-7, CO-25, R-49, UI-23). Oracles are the spec's texts and states.
@@ -85,8 +86,7 @@ test("A-3 Markdown tables are focusable scroll areas without a region role or na
   await append(request, {id: "msg_two_tables", accepted_sequence: 90, sender_member_id: "mem_claude", channel_id: "chn_global", recipient_member_ids: ["human_self"],
     content: {format: "text/markdown", text: `First\n\n${table("One")}\n\nSecond\n\n${table("Two")}`}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-13T18:35:00Z", read_state: []});
   await ready(page);
-  const message = page.locator('#message-scroller [data-message-id="msg_two_tables"]');
-  await message.scrollIntoViewIfNeeded();
+  const message = await reachMessage(page, "msg_two_tables");
   const areas = message.locator("div.table-scroll");
   await expect(areas).toHaveCount(2);
   for (let index = 0; index < 2; index++) {

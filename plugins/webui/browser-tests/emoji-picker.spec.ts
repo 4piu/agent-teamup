@@ -3,6 +3,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice} from "./message-actions";
+import {reachMessage} from "./conversation-window";
 
 // AT-61 / PAGEPOLISH E-1..E-7: the reaction picker by category, as an anchored, non-modal popover that closes like any popup.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -34,7 +35,7 @@ const picker = (page: Page) => page.getByRole("dialog", {name: "Reactions", exac
 const searchField = (page: Page) => picker(page).getByRole("searchbox", {name: "Search emoji"});
 const sectionTitles = ["Recent", "Smileys & people", "Animals & nature", "Food & drink", "Travel & places", "Activities", "Objects", "Symbols", "Flags"];
 async function open(page: Page, index = 1) {
-  await row(page, index).scrollIntoViewIfNeeded();
+  await reachMessage(page, id(index));
   if (await touchDevice(page)) await messageAction(page, row(page, index), "Add reaction");
   else { await row(page, index).hover(); await addButton(page, index).click(); }
   await expect(picker(page)).toBeVisible();
@@ -226,7 +227,7 @@ test("fifty opens and closes return the DOM and listeners to the pre-open baseli
   };
   const cycle = async () => { const dialog = await open(page); await page.keyboard.press("Escape"); await expect(dialog).toHaveCount(0); };
   // The first message is scrolled into view before the baseline, so the page (a jump-to-latest control, say) is in the state every cycle leaves it in.
-  await row(page, 1).scrollIntoViewIfNeeded();
+  await reachMessage(page, id(1));
   const baseline = await measure();
   for (let i = 0; i < 50; i++) await cycle();
   // AT-364 B-2: measure after the last live close ends, then collect garbage.

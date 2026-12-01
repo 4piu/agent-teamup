@@ -7,6 +7,7 @@ import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer
 import {togglePreference} from "./preference-controls";
 import {actionControl, touchDevice} from "./message-actions";
 import {latestBeforeUnread, seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
+import {reachMessage} from "./conversation-window";
 
 // The owner's notes from testing the polished Web UI (2026-10-13): icons with
 // tooltips, a floating connection notice, a plain composer with a recipient
@@ -260,7 +261,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await loadDemo(page);
     await clearDefaultRecipients(page);
     await chooseRecipient(page, {label: "Codex 01a0b89d"});
-    const message = row(page, "msg_079");
+    const message = await reachMessage(page, "msg_079");
     await (await actionControl(page, message, "Copy text")).focus();
     await openPeople(page);
     const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});

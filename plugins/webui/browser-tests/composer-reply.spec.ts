@@ -3,6 +3,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
+import {reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const target = "msg_077";
@@ -12,7 +13,7 @@ async function load(page: Page) {
   await expectPageConnected(page);
 }
 async function reply(page: Page, id = target) {
-  const row = page.locator(`[data-message-id="${id}"]`);
+  const row = await reachMessage(page, id);
   await messageAction(page, row, "Reply");
   await expect(page.getByRole("textbox", {name: "Message", exact: true})).toBeFocused();
 }

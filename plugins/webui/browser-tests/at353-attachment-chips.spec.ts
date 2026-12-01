@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page, type Locator, type APIRequestContext} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {boundsFindings} from "./bounds";
+import {reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const long = "quarterly-financial-review-with-the-complete-unabridged-attachment-name.pdf";
@@ -14,6 +15,7 @@ async function seed(request: APIRequestContext, names: string[]) {
 }
 async function load(page: Page, names: string[]) {
   await openPaired(page); await expectPageConnected(page); await page.evaluate(() => document.fonts.ready);
+  await reachMessage(page, "msg_at353");
   await expect(page.locator(message).locator(":scope > li")).toHaveCount(names.length);
   await page.getByLabel("Choose attachments", {exact: true}).setInputFiles(names.map(name => ({name, mimeType: name.endsWith("png") ? "image/png" : "application/octet-stream", buffer: name.endsWith("png") ? Buffer.from(png, "base64") : Buffer.from("attachment")})));
   await expect(page.locator(".attachment-chips > li")).toHaveCount(names.length);

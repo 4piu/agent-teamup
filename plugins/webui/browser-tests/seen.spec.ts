@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {p5Receipt} from "./p5-receipt-fixture";
+import {reachMessage} from "./conversation-window";
 
 // P5 R-22/R-35: presentation has one Seen fact; acknowledgment/Read is removed.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -21,8 +22,7 @@ test("an unseen message becomes Seen live", async ({page, request}) => {
   await request.post(`${mock}/test/append-message`, {data: message([p5Receipt("mem_codex")])});
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
-  const row = page.locator('#message-scroller li[data-message-id="msg_seen"]');
-  await expect(row).toBeVisible();
+  const row = await reachMessage(page, "msg_seen");
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Sent; show who");
   const sent = await receiptList(page, row);
   await expect(sent.locator("li")).toContainText("Sent");
@@ -40,7 +40,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme});
     await request.post(`${mock}/test/append-message`, {data: message([p5Receipt("mem_codex", at)])});
     await openPaired(page);
-    await expect(page.locator('#message-scroller li[data-message-id="msg_seen"]').getByRole("button", {name: "Seen by Codex 01a0b89d; show who"})).toBeVisible();
+    const row = await reachMessage(page, "msg_seen");
+    await expect(row.getByRole("button", {name: "Seen by Codex 01a0b89d; show who"})).toBeVisible();
     const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include("#message-scroller").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });

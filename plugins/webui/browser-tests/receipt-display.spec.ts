@@ -6,6 +6,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
+import {reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const key = 'teamup.webui.v1:["prj_browser_test","/test-launch/","show-read-receipts"]';
@@ -15,6 +16,7 @@ const row = (page: Page) => page.locator(`[data-message-id="${id}"]`);
 async function load(page: Page) {
   await openPaired(page);
   await expectPageConnected(page);
+  await reachMessage(page, id);
 }
 async function settings(page: Page) {
   await openRoomSettings(page);
@@ -55,6 +57,7 @@ test("receipts default on, hide locally across reload, and leave failure warning
   expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe("false");
   await page.reload();
   await expectPageConnected(page);
+  await reachMessage(page, id);
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: Removed");
   await setDisplay(page, true);

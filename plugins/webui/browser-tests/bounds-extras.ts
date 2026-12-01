@@ -1,13 +1,13 @@
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import {messageAction, openChannelDetails} from "./message-actions";
+import {reachMessage} from "./conversation-window";
 
 // The BOUNDS walk's own screens, beyond the catalog's surfaces; shared by the walk and the accessibility walk (DSYS-1 A-3).
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 /** BD-6(a) screens the catalog has no scene for: the composer with a reply (and with Reply all's recipients) and channel details as a reader. */
 const phoneWidth = (page: Page) => page.viewportSize()!.width < 600;
 const replyScene = (action: "Reply" | "Reply all") => async (page: Page) => {
-  const row = page.locator('[data-message-id="msg_real_eight"]');
-  await row.scrollIntoViewIfNeeded();
+  const row = await reachMessage(page, "msg_real_eight");
   await messageAction(page, row, action);
   await expect(page.locator(".composer-reply")).toBeVisible();
   await page.waitForTimeout(300);

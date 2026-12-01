@@ -6,6 +6,7 @@ import {expect, type APIRequestContext, type Page} from "@playwright/test";
 import {openPaired} from "./auth-helpers";
 import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 import {openChannelDetails} from "./message-actions";
+import {reachMessage} from "./conversation-window";
 
 // The catalog's surfaces (UI-7 7.3), shared by the catalog (screenshots) and the BOUNDS walk (layout bounds, in the default suite).
 // Each suite calls useMock(origin) with its own mock server before opening a surface.
@@ -96,9 +97,8 @@ const openCatalogChannel = async (page: Page, name: string, firstUnread: string)
 };
 /** Scrolls one of the seed's awkward messages into view. */
 const message = (id: string) => async (page: Page) => {
-  const row = page.locator(`[data-message-id="${id}"]`);
   await settleOpening(page);
-  await row.scrollIntoViewIfNeeded();
+  const row = await reachMessage(page, id);
   await expect(row).toBeVisible();
   // W5: settle after this scroll, before a receipt/reaction/action interaction.
   await settleSeen(page);

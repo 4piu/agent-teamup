@@ -1,7 +1,8 @@
-import {expect, test, type Page} from "./csp-test";
+import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {receiptsTrigger} from "./message-actions";
+import {reachMessage} from "./conversation-window";
 
 // Spec ONEBATCH (AT-304) O-4 (B-1, MB-10): twenty shown messages become Seen inside one 100 ms
 // read batch while the person is at the bottom. Every footer shows the new state, in one page
@@ -9,7 +10,6 @@ import {receiptsTrigger} from "./message-actions";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const COUNT = 20, at = "2026-11-07T10:00:00Z";
 const ids = Array.from({length: COUNT}, (_, i) => `msg_ob_${i + 1}`);
-const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
 
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
@@ -38,8 +38,10 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const scroller = page.locator("#message-scroller");
-  await expect(row(page, ids.at(-1)!)).toBeVisible();
-  for (const id of ids) await expect(receiptsTrigger(row(page, id)), "setup: sent, not yet Seen").toHaveAttribute("aria-label", "Sent; show who");
+  for (const id of ids) {
+    const message = await reachMessage(page, id);
+    await expect(receiptsTrigger(message), "setup: sent, not yet Seen").toHaveAttribute("aria-label", "Sent; show who");
+  }
   await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
   await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight), {message: "setup: within 48 px of the bottom"}).toBeLessThan(48);
   await page.waitForTimeout(500);
@@ -56,7 +58,7 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
     box.addEventListener("scroll", () => { if (box.scrollTop !== last) { w.__ob.scrolls++; last = box.scrollTop; } });
   });
   await Promise.all(ids.map(id => request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [p5Receipt("mem_codex", at)]}})));
-  for (const id of ids) await expect(receiptsTrigger(row(page, id)), `${id} footer shows Seen`).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who", {timeout: 10_000});
+  await expect.poll(() => new Set(reads).size, {message: "all loaded messages are refreshed"}).toBe(COUNT);
   await page.waitForTimeout(1000);
 
   const seen = await page.evaluate(() => (window as unknown as {__ob: {footerFrames: number[]; scrolls: number}}).__ob);
@@ -64,4 +66,8 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
   expect(reads.length, "no message is read twice").toBe(COUNT);
   expect(new Set(seen.footerFrames).size, "all twenty footers changed in one page update (B-1)").toBe(1);
   expect(seen.scrolls, "the scroller moved at most once after the reads (MB-10)").toBeLessThanOrEqual(1);
+  for (const id of ids) {
+    const message = await reachMessage(page, id);
+    await expect(receiptsTrigger(message), `${id} footer shows Seen`).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who");
+  }
 });
