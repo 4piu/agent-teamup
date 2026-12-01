@@ -39,7 +39,7 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
     popup.current = element;
     if (element) registerFocusPopup(element, focusTarget());
   }, [focusTarget]);
-  useReturnFocusAtClose(open, popup, focusTarget);
+  useReturnFocusAtClose(open, popup, link);
   const openFromRow = (x: number, y: number) => {
     setKeyboardOpen(false);
     setPoint({x, y});
@@ -78,7 +78,8 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
       </span>
       {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={()=>setExplain(undefined)}/></p>}
     </li>
-    <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner z-toast" align="start" sideOffset={point?0:4} collisionPadding={8}
+    {/* The positioner also contains Base UI's focus guards. A queued focus must not reach them after the menu leaves. */}
+    <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner z-toast [&:not(:has(>[role=menu]))]:hidden" align="start" sideOffset={point?0:4} collisionPadding={8}
       anchor={point ? {getBoundingClientRect:()=>new DOMRect(point.x,point.y,0,0)} : undefined}>
       <BaseMenu.Popup ref={setPopup} tabIndex={0} className={`ui-popup ui-menu max-w-(--available-width) min-w-48 ${menuPopupClass}`} finalFocus={false}>
         {items.map(item=><BaseMenu.Item key={item.id} className={`ui-menu-item ${menuItemClass}`} disabled={item.disabled} aria-disabled={Boolean(item.unavailable)}
