@@ -182,6 +182,33 @@ test("AT412 A-4 an admitted send removes the draft, and a reload shows an empty 
   await expect(text(page)).toHaveValue("");
 });
 
+test("AT421 A-4 two tabs store the last draft write without changing each other's composers", async ({page, context, room}) => {
+  const h = await operator(room);
+  await channelNamed(room, h, "alpha");
+  await openRoom(page, room);
+  await select(page, "alpha");
+
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await select(other, "alpha");
+
+  await text(page).fill("first tab draft");
+  await text(page).blur();
+  await expect.poll(async () => JSON.stringify(Object.values(await stored(page)))).toContain('"text":"first tab draft"');
+
+  await text(other).fill("second tab draft");
+  await text(other).blur();
+  await expect.poll(async () => JSON.stringify(Object.values(await stored(other)))).toContain('"text":"second tab draft"');
+  await expect(text(page), "another tab's write does not replace this tab's open composer").toHaveValue("first tab draft");
+
+  await text(page).fill("first tab writes last");
+  await text(page).blur();
+  await expect.poll(async () => JSON.stringify(Object.values(await stored(page)))).toContain('"text":"first tab writes last"');
+  await expect(text(other), "the other tab keeps its own open composer until it writes again").toHaveValue("second tab draft");
+  await other.close();
+});
+
 // V-1 captures: both notices at 1440, 900 and 390, light and dark.
 const sizes = [{w: 1440, h: 900}, {w: 900, h: 800}, {w: 390, h: 844}];
 test("AT412 V-1 captures of the files note and the may-have-been-sent note", async ({page, room}, info) => {
