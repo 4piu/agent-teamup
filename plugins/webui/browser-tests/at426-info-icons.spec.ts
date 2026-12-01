@@ -135,9 +135,9 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   await expect(panel.getByText("Version 2.0.0 (running 1.0.0)", {exact: true})).toBeVisible();
   await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
   for (const [plugin, description] of [["Managed agents", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
-    const card = panel.locator("details.runtime-card").filter({has: panel.locator("summary").getByText(plugin, {exact: true})});
+    const card = panel.locator("details.runtime-card").filter({has: page.locator("summary").getByText(plugin, {exact: true})});
     const name = `Why ${plugin} is unavailable`;
-    const warning = tip(card, name);
+    const warning = tip(panel, name);
     await warning.click();
     await assertBubble(page, warning, name, description);
     await expect(card).not.toHaveAttribute("open", "");
