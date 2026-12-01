@@ -106,7 +106,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .messages-region:has(> .virtual-message-list) { overflow-anchor: none; }
 .virtual-message-list { display: block; position: relative; }
 .virtual-message-list > li { position: absolute; inset-inline: 0; display: flow-root; }
-.virtual-message-list > li:not([data-window-last]) { padding-block-end: var(--virtual-message-gap, 0); }
+/* Where no --virtual-message-gap is set the declaration is invalid at computed-value time and the padding is its initial value, none. */
+.virtual-message-list > li:not([data-window-last]) { padding-block-end: var(--virtual-message-gap); }
 /* Compact message rows (polish phase 2). */
 .message-row { padding: var(--space-1_5) var(--space-2_5); border-radius: var(--radius-md); }
 /* The highlight is inset 2px top and bottom so two highlighted neighbours never touch (PAGEPOLISH M-1). */
