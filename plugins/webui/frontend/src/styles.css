@@ -1268,5 +1268,5 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 
 /* AT-426: under the Settings h2 these are h3 (heading order); "Available" keeps the 14 px size it had as an h4. */
 .runtime-subheading { font-size: var(--text-sm); line-height: var(--leading-sm); }
-/* AT-426: a warned card keeps room after its name for the ⚠, so a name that wraps never pushes the icon onto the state badge. */
-.runtime-card-warned > details > .ui-details-summary > strong { padding-inline-end: calc(var(--info-tip-size) + var(--space-0_5)); }
+/* AT-426: a warned card keeps room after its name for the ⚠ and the overhang of its 44 px tap target, so a name that wraps never puts the icon or its target on the state badge. */
+.runtime-card-warned > details > .ui-details-summary > strong { padding-inline-end: var(--info-tip-reserve); }
