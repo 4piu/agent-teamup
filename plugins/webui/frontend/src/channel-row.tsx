@@ -32,27 +32,40 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
   const items = channelMenuItems(administrator,unread,marking,order);
   const popup = useRef<HTMLDivElement>(null);
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
-  const fromRow = point !== undefined;
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const link = useCallback(() => row.current?.querySelector<HTMLElement>(".channel-button") ?? null, []);
+  const focusTarget = useCallback(() => keyboardOpen ? trigger : link(), [keyboardOpen, link, trigger]);
   const setPopup = useCallback((element: HTMLDivElement | null) => {
     popup.current = element;
-    if (element) registerFocusPopup(element, fromRow ? link() : trigger);
-  }, [fromRow, link, trigger]);
-  useReturnFocusAtClose(open, popup, link);
+    if (element) registerFocusPopup(element, focusTarget());
+  }, [focusTarget]);
+  useReturnFocusAtClose(open, popup, focusTarget);
+  const openFromRow = (x: number, y: number) => {
+    setKeyboardOpen(false);
+    setPoint({x, y});
+    setOpen(true);
+  };
   const choose = (action: string) => {
     if (action === "edit") onEdit(link() ?? undefined);
     else if (action === "read") onMarkRead();
     else setExplain(chooseMove(order,action));
     setOpen(false);
   };
-  return <BaseMenu.Root open={open} modal={false} onOpenChange={next=>{setOpen(next);if (!next) setPoint(undefined);}}>
+  return <BaseMenu.Root open={open} modal={false} onOpenChange={(next, details) => {
+    if (next) {
+      // Base UI reports arrow-key opens as navigation and keyboard activation as a press with no pointer detail.
+      setKeyboardOpen(details.reason === "list-navigation" || (details.reason === "trigger-press" && details.event.detail === 0));
+    }
+    setPoint(undefined);
+    setOpen(next);
+  }}>
     <li ref={row} className="orderable channel-row" data-current={current} data-menu-open={open || undefined} {...reorder.rowProps(id)}
-      onContextMenu={event=>{event.preventDefault();if (press.current) suppressClick.current=true;cancelPress();setPoint({x:event.clientX,y:event.clientY});setOpen(true);}}
+      onContextMenu={event=>{event.preventDefault();if (press.current) suppressClick.current=true;cancelPress();openFromRow(event.clientX,event.clientY);}}
       onPointerDown={event=>{
         if (event.pointerType !== "touch" || (event.target as HTMLElement).closest(".channel-actions")) return;
         cancelPress();suppressClick.current=false;
         const {clientX:x,clientY:y}=event;
-        press.current={x,y,timer:setTimeout(()=>{suppressClick.current=true;setPoint({x,y});setOpen(true);press.current=undefined;},500)};
+        press.current={x,y,timer:setTimeout(()=>{suppressClick.current=true;openFromRow(x,y);press.current=undefined;},500)};
       }}
       onPointerMove={event=>{if (press.current && Math.hypot(event.clientX-press.current.x,event.clientY-press.current.y)>=10) cancelPress();}}
       onPointerUp={cancelPress} onPointerCancel={cancelPress}
