@@ -796,7 +796,8 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 /* Head line: the facts follow the channel and wrap under the sender by the row's own width; sender and channel are never cut to make room. */
 .ui-list-row.search-result .ui-list-title-line { flex-wrap: wrap; }
 .ui-list-title-line > .search-result-channel { color: var(--muted-foreground); font-weight: 400; }
-.ui-list-title-line > .search-result-facts { position: relative; flex: 0 1 auto; min-width: 0; margin-inline-start: .9em; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-xs); font-weight: 400; }
+.ui-list-title-line > .search-result-facts { position: relative; flex: 0 1 auto; min-width: 0; margin-inline-start: calc(var(--text-xs) * 0.9); white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-xs); font-weight: 400; }
+/* The gap is .9em of the facts' own size (--text-xs), 10.8px; the separator and the wrapped shift below keep their em units. */
 /* The separator sits in the facts' own margin, so hiding it when the facts wrap never changes the layout (no flip-flop between fitting and wrapping). */
 .search-result-facts::before { content: "\00b7"; position: absolute; inset-inline-start: -.55em; }
 .search-result-facts[data-wrapped] { translate: -.9em 0; }
