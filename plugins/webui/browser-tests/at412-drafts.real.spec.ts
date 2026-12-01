@@ -5,6 +5,7 @@ import {test, expect, openRoom, navigation} from "./s1s2-fixture";
 import type {W6RealRoom} from "./w6-real-fixture";
 import {messageAction} from "./message-actions";
 import {clearDefaultRecipients, chooseRecipient} from "./composer-helpers";
+import {openSettings} from "./phone-controls";
 
 // AT-412 A-1 to A-4 on a real room (tester-owned). The screenshot case
 // saves V-1's two notices for the design review; it asserts the notices'
@@ -52,6 +53,49 @@ async function sendOwn(page: Page, body: string) {
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   return (await (await answer).json()).message.id as string;
 }
+
+async function saveFileLimit(page: Page, megabytes: number) {
+  await openSettings(page);
+  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  await panel.getByRole("tab", {name: "Room", exact: true}).click();
+  const row = panel.locator('[data-config-key="max_attachment_bytes"]');
+  await expect(row.getByRole("combobox", {name: "Unit for Largest attached file", exact: true})).toHaveValue("MB");
+  await row.getByRole("spinbutton", {name: "Largest attached file", exact: true}).fill(String(megabytes));
+  const saved = page.waitForResponse(response => response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith("/api/v1/config/settings"));
+  await row.getByRole("button", {name: "Save", exact: true}).click();
+  expect((await saved).status(), "the real Settings save is admitted").toBe(200);
+  await expect(row.getByText("Saved", {exact: true})).toBeVisible();
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+}
+
+test("AT425 A-1 a saved file-size limit rechecks the chosen file without a reload", async ({page, room, agent}) => {
+  const h = await operator(room);
+  const config = await room.coreCall<{revision: string}>("GET", "/v1/config", undefined, h);
+  expect(config.status, "setup: the real room exposes its current settings").toBe(200);
+  const seeded = await room.coreCall("PUT", "/v1/config/settings", {expected_revision: config.body.revision, values: {max_attachment_bytes: 1024 * 1024}}, h);
+  expect(seeded.status, "setup: the real room starts the page at a 1 MB file limit").toBe(200);
+  await channelNamed(room, h, "limits", agent.id);
+  await openRoom(page, room);
+  await select(page, "limits");
+  await addressTo(page, agent.id);
+  await text(page).fill("The chosen file follows the room limit");
+  await picker(page).setInputFiles(file("too-large.log", Buffer.alloc(1024 * 1024 + 1, 1)));
+
+  const error = page.getByRole("alert").filter({hasText: "too-large.log is over the 1 MB limit."});
+  const send = page.getByRole("button", {name: "Send message", exact: true});
+  await expect(error).toBeVisible();
+  await expect(send).toBeDisabled();
+  await page.evaluate(() => { (window as typeof window & {__at425Page?: string}).__at425Page = "same-page"; });
+
+  await saveFileLimit(page, 2);
+  await expect(error, "the higher saved limit rechecks the chosen file within one second").toHaveCount(0, {timeout: 1000});
+  await expect(send).toBeEnabled();
+  expect(await page.evaluate(() => (window as typeof window & {__at425Page?: string}).__at425Page), "the page was not reloaded").toBe("same-page");
+
+  await saveFileLimit(page, 1);
+  await expect(error, "lowering the saved limit rechecks the chosen file").toBeVisible({timeout: 1000});
+  await expect(send).toBeDisabled();
+});
 
 test("AT412 A-1 each channel keeps its own draft in this tab", async ({page, room, agent}) => {
   const h = await operator(room);
@@ -116,7 +160,7 @@ test("AT412 A-3 attached files are not kept across a reload and a note names the
   await page.reload();
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   await select(page, "alpha");
-  await expect(status(page, "2 attached files weren't kept: one.log, two.log. Attach them again.")).toBeVisible();
+  await expect(status(page, "Attach again: one.log, two.log")).toBeVisible();
   await expect(page.locator(".attachment-chips li")).toHaveCount(0);
   await expect(text(page)).toHaveValue("with two files");
 });
