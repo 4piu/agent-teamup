@@ -3,7 +3,7 @@ import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {arrive, expectConnected, mock, paint, readLog, rows, scroller, seedBusyRoom, type Seeded} from "./pagescale-helpers";
 import {topAligned} from "./readscroll-fixture";
-import {windowCount} from "./conversation-window";
+import {reachMessage, windowCount} from "./conversation-window";
 
 // Spec PAGESCALE acceptance A-3..A-6 (page.md MB-11 window, PS-1..PS-6, PS-9).
 // The soak cases A-1, A-2 and A-7 are in pagescale-soak.spec.ts. Desktop only:
@@ -63,8 +63,9 @@ async function open(page: Page, request: APIRequestContext, total: number, read 
 test("A-3 320 messages, scrolled up to the 10th, then 30 live arrivals: the reader stays put, newer pages load on demand within the window", async ({page, request}) => {
   test.setTimeout(120_000);
   const room = await open(page, request, 320);
-  await loadOlderUntil(page, () => rowOf(page, 10));
-  const anchor = rowOf(page, 10);
+  // This message is already in A-3's loaded window; reach its virtual row
+  // without asking the room for history beyond that window.
+  const anchor = await reachMessage(page, "msg_bulk_10");
   await anchor.scrollIntoViewIfNeeded();
   await paint(page);
   const before = (await offset(page, "msg_bulk_10"))!;
