@@ -18,3 +18,20 @@ it("AT-404 the SDK's envelope names the DSN in its header, so the launcher accep
   for (const body of posted) expect(JSON.parse(body.split("\n")[0]).dsn).toBe(dsn);
   sentryPort.stop();
 });
+
+// ER-1: what is logged while reporting is off is not kept for the next start.
+it("AT-406 ER-1: console errors logged while off are not captured, kept as breadcrumbs or marked as seen for the next start", async () => {
+  const dsn = "https://0123456789abcdef@sentry.invalid/42";
+  const posted: string[] = [];
+  const options = {dsn, tunnel: "/p/c/n/error-reports", post: async (body: string) => { posted.push(body); return 202; }};
+  sentryPort.start(options); sentryPort.stop();
+  const again = new TypeError("logged again after on");
+  console.error("OFF-PERIOD-TEXT"); console.error(again);
+  await new Promise((done) => setTimeout(done, 300));
+  expect(posted.join("\n")).not.toContain("OFF-PERIOD-TEXT");
+  sentryPort.start(options);
+  console.error(again); console.error("ON-PERIOD-TEXT");
+  await expect.poll(() => posted.join("\n").includes("ON-PERIOD-TEXT") && posted.join("\n").includes("logged again after on"), {timeout: 5000}).toBe(true);
+  expect(posted.join("\n")).not.toContain("OFF-PERIOD-TEXT");
+  sentryPort.stop();
+});

@@ -28,10 +28,18 @@ function watchLongFrames() {
 // started at most once per page load. Off only detaches `current`: events, spans and queued envelopes are dropped until the next start.
 let current: SdkOptions | undefined;
 let started = false;
+// ER-1: the SDK's console capture and breadcrumbs stay on the page after Off, so what is logged while off must not wait for the next start. The capture reads
+// this array on every console call (an empty one captures nothing and marks no Error as seen), and every start clears the breadcrumbs gathered before it.
+const consoleLevels: ("error")[] = [];
+function forgetBreadcrumbs() {
+  for (const scope of [Sentry.getGlobalScope(), Sentry.getIsolationScope(), Sentry.getCurrentScope()]) scope.clearBreadcrumbs();
+}
 
 export const sentryPort: SdkPort = {
   start(options: SdkOptions) {
     current = options;
+    forgetBreadcrumbs();
+    consoleLevels.splice(0, consoleLevels.length, "error");
     watchLongFrames();
     if (started) return;
     started = true;
@@ -43,7 +51,7 @@ export const sentryPort: SdkPort = {
       dataCollection: {userInfo: false, cookies: false},
       // ER-2: console.error goes through the SDK's own console capture (the call's own text, an Error argument as its exception) with the call's stack.
       attachStacktrace: true,
-      integrations: [Sentry.captureConsoleIntegration({levels: ["error"]}), Sentry.browserTracingIntegration({
+      integrations: [Sentry.captureConsoleIntegration({levels: consoleLevels}), Sentry.browserTracingIntegration({
         instrumentPageLoad: false, instrumentNavigation: false, instrumentBfcacheRestore: false,
         enableLongTask: false, enableLongAnimationFrame: true, enableInp: true,
         traceFetch: false, traceXHR: false, enableHTTPTimings: false,
@@ -62,5 +70,5 @@ export const sentryPort: SdkPort = {
       })
     });
   },
-  stop() { current = undefined; frames?.disconnect(); frames = undefined; }
+  stop() { current = undefined; consoleLevels.length = 0; frames?.disconnect(); frames = undefined; }
 };

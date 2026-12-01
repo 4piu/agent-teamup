@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {beforeEach, expect, it, vi} from "vitest";
 
-const sdk = vi.hoisted(() => ({init: vi.fn(), captureConsoleIntegration: vi.fn((options: object) => ({name: "CaptureConsole", options})), browserTracingIntegration: vi.fn(() => ({})), createTransport: vi.fn(), startInactiveSpan: vi.fn()}));
+const sdk = vi.hoisted(() => ({getGlobalScope: vi.fn(() => ({clearBreadcrumbs: vi.fn()})), getIsolationScope: vi.fn(() => ({clearBreadcrumbs: vi.fn()})), getCurrentScope: vi.fn(() => ({clearBreadcrumbs: vi.fn()})), init: vi.fn(), captureConsoleIntegration: vi.fn((options: object) => ({name: "CaptureConsole", options})), browserTracingIntegration: vi.fn(() => ({})), createTransport: vi.fn(), startInactiveSpan: vi.fn()}));
 vi.mock("@sentry/react", () => sdk);
 
 const options = (post = vi.fn(async (_body: string) => 202)) => ({dsn: "https://k@h.io/1", tunnel: "/p/c/n/error-reports", post});
@@ -28,6 +28,9 @@ it("AT-406 ER-2: console.error goes through the SDK's own console capture, with 
   sentryPort.start(options());
   const init = sdk.init.mock.calls[0][0] as {attachStacktrace: boolean; integrations: {name?: string}[]};
   expect(sdk.captureConsoleIntegration).toHaveBeenCalledWith({levels: ["error"]});
+  const levels = sdk.captureConsoleIntegration.mock.calls[0][0] as {levels: string[]};
+  sentryPort.stop(); expect(levels.levels).toEqual([]);
+  sentryPort.start(options()); expect(levels.levels).toEqual(["error"]);
   expect(init.attachStacktrace).toBe(true);
   expect(init.integrations.some((integration) => integration.name === "CaptureConsole")).toBe(true);
   expect("capture" in sentryPort).toBe(false);
