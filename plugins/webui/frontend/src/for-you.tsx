@@ -1,5 +1,5 @@
 import {messageSenderName} from "./composition";
-import {useRef, useState} from "react";
+import {useLayoutEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Avatar} from "./avatar";
 import {type RoomController} from "./state";
@@ -51,7 +51,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
       {results?.messages.map((message) => {const sender=messageSenderName(message, memberByID);
         const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";
         return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
-          meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}<RowFacts message={message} attachments="plural"/></>}
+          meta={<><RowChannel name={channel}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}<RowFacts message={message}/></>}
           time={<Time value={message.created_at}/>} unread={unreadFor(message,memberID)} summary={message.content.text} onActivate={()=>void activate(message)}
           body={message.mentions?.length?<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={memberID} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}
           footer={rowFooter(message,rowNote,activate)}/>;})}
@@ -60,14 +60,31 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   </section>;
 }
 
-/** The row's facts, after the channel name in the head line, joined by " · ". Each view keeps the facts and wording it already had: `attachments` is "plural" ("1 attachments", For you), "counted" (singular for one, search) or absent (Mentions). */
-export function rowFactsText(message: Message, attachments?: "plural" | "counted"): string {
+/** The row's facts, after the channel name in the head line, joined by " · ": "Reply to a message", "1 attachment" / "<n> attachments". */
+export function rowFactsText(message: Message): string {
   const count = message.attachments?.length ?? 0;
-  return [message.reply_to_message_id?"Reply to a message":"", attachments && count > 0 ? `${count} ${attachments === "counted" && count === 1 ? "attachment" : "attachments"}` : ""].filter(Boolean).join(" · ");
+  return [message.reply_to_message_id?"Reply to a message":"", count > 0 ? `${count} ${count === 1 ? "attachment" : "attachments"}` : ""].filter(Boolean).join(" · ");
 }
-export function RowFacts({message, attachments}: {message: Message; attachments?: "plural" | "counted"}) {
-  const text = rowFactsText(message, attachments);
-  return text ? <span className="search-result-facts">{text}</span> : null;
+/** `# channel`, regular weight in the muted colour: the sender is the only bold name in the head line. */
+export function RowChannel({name}: {name: string}) {
+  return <span className="search-result-channel"><TruncatedText text={`# ${name}`}/></span>;
+}
+/** The facts follow the channel on the head line; when they don't fit beside the sender and channel they wrap under them, and the separator goes with the line break. */
+export function RowFacts({message}: {message: Message}) {
+  const text = rowFactsText(message);
+  const node = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const facts = node.current, head = facts?.parentElement;
+    if (!facts || !head || typeof ResizeObserver === "undefined") return;
+    const check = () => { const before = facts.previousElementSibling as HTMLElement | null; if (before) facts.toggleAttribute("data-wrapped", facts.offsetTop >= before.offsetTop + before.offsetHeight - 2); };
+    check();
+    const observer = new ResizeObserver(check); observer.observe(head); observer.observe(facts);
+    for (const child of Array.from(head.children)) observer.observe(child);
+    // Webfonts change the widths after the first layout.
+    let live = true; void document.fonts?.ready.then(() => { if (live) check(); });
+    return () => { live = false; observer.disconnect(); };
+  }, [text]);
+  return text ? <span ref={node} className="search-result-facts">{text}</span> : null;
 }
 
 /** Only the open failure and its Retry stay under the excerpt. */

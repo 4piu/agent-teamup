@@ -45,14 +45,12 @@ describe("row facts in the head line (AT-417)", () => {
   const attachment = (n: number) => ({id: `att_${n}`}) as unknown as NonNullable<Message["attachments"]>[number];
   it("joins a reply and its attachment count with a middle dot, and is empty for a plain row", () => {
     const base = message(1);
-    expect(rowFactsText(base, "plural")).toBe("");
-    expect(rowFactsText({...base, reply_to_message_id: "msg_0"}, "plural")).toBe("Reply to a message");
-    expect(rowFactsText({...base, reply_to_message_id: "msg_0", attachments: [attachment(1), attachment(2)]}, "plural")).toBe("Reply to a message · 2 attachments");
+    expect(rowFactsText(base)).toBe("");
+    expect(rowFactsText({...base, reply_to_message_id: "msg_0"})).toBe("Reply to a message");
+    expect(rowFactsText({...base, reply_to_message_id: "msg_0", attachments: [attachment(1), attachment(2)]})).toBe("Reply to a message · 2 attachments");
   });
-  it("keeps each view's own wording: For you says attachments for one, search says attachment, Mentions has no count", () => {
-    const one = {...message(1), attachments: [attachment(1)]};
-    expect(rowFactsText(one, "plural")).toBe("1 attachments");
-    expect(rowFactsText(one, "counted")).toBe("1 attachment");
-    expect(rowFactsText({...one, reply_to_message_id: "msg_0"})).toBe("Reply to a message");
+  it("reads 1 attachment for one and <n> attachments otherwise, the same in every view", () => {
+    expect(rowFactsText({...message(1), attachments: [attachment(1)]})).toBe("1 attachment");
+    expect(rowFactsText({...message(1), attachments: [attachment(1), attachment(2), attachment(3)]})).toBe("3 attachments");
   });
 });

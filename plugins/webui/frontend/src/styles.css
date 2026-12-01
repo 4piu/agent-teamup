@@ -792,14 +792,17 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .search-result { width: 100%; text-align: left; color: inherit; font: inherit; }
 /* AT-417: personal message lists fill the content area; the 40rem cap stays on other .ui-list users. */
 .search-results.ui-list { max-width: none; }
-/* The row's facts ("Reply to a message", "<n> attachments") sit in the head line after the channel. */
-.ui-list-title-line > .search-result-facts { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-xs); font-weight: 400; }
-.search-result-facts::before { content: " · "; white-space: pre; }
-@media (max-width: 640px) {
-  .ui-list-row.search-result .ui-list-title-line { flex-wrap: wrap; }
-  .ui-list-title-line > .search-result-facts { flex-basis: 100%; }
-  .search-result-facts::before { content: none; }
-}
+/* Head line: the facts follow the channel and wrap under the sender by the row's own width; sender and channel are never cut to make room. */
+.ui-list-row.search-result .ui-list-title-line { flex-wrap: wrap; }
+.ui-list-title-line > .search-result-channel { color: var(--muted-foreground); font-weight: 400; }
+.ui-list-title-line > .search-result-facts { position: relative; flex: 0 1 auto; min-width: 0; margin-inline-start: .9em; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-xs); font-weight: 400; }
+/* The separator sits in the facts' own margin, so hiding it when the facts wrap never changes the layout (no flip-flop between fitting and wrapping). */
+.search-result-facts::before { content: "\00b7"; position: absolute; inset-inline-start: -.55em; }
+.search-result-facts[data-wrapped] { translate: -.9em 0; }
+.search-result-facts[data-wrapped]::before { content: none; }
+/* Rows keep search's rhythm: the excerpt directly under the head line, rows without extra space between them. */
+.search-result .ui-list-body { margin-block: 0; }
+.for-you .search-results, .mentions-view .search-results { gap: 0; }
 .search-result-body { display: grid; gap: var(--space-1); min-width: 0; }
 .search-result-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); }
 .search-result-head strong { color: var(--foreground); }
