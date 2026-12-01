@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {act} from "react";
 import {createRoot} from "react-dom/client";
+import styles from "./styles.css?raw";
 import {expect, it, vi} from "vitest";
 import {ChannelRow} from "./channel-row";
 import {FocusKeeper} from "./focus-keeper";
@@ -9,7 +10,7 @@ import type {Reorder} from "./sidebar-order-ui";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
 it.each([
-  ["keyboard", "remove", "channel-actions"],
+  ["keyboard", "remove-before-queued-focus", "channel-actions"],
   ["row-context-menu", "remove", "channel-button"],
   ["pointer-on-actions", "remove", "channel-button"],
   ["keyboard", "escape", "channel-button"],
@@ -23,6 +24,9 @@ it.each([
   const root = createRoot(host);
   const frames: (() => void)[] = [];
   const keeper = new FocusKeeper(document, {frame: (run) => frames.push(run), rendered: () => true});
+  const sheet = document.createElement("style");
+  sheet.textContent = styles;
+  if (close === "remove-before-queued-focus") document.head.append(sheet);
   const settle = async () => {
     await act(async () => { await new Promise((done) => setTimeout(done, 35)); });
     await act(async () => { for (const frame of frames.splice(0)) frame(); });
@@ -33,7 +37,8 @@ it.each([
   try {
     await act(async () => root.render(<><main><button>Main control</button></main>
       <aside data-focus-region><ul><ChannelRow id="channel" name="# ops" current administrator unread={false} marking={false}
-        reorder={reorder} onEdit={vi.fn()} onMarkRead={vi.fn()}><button className="channel-button">ops</button></ChannelRow></ul></aside></>));
+        reorder={reorder} onEdit={vi.fn()} onMarkRead={vi.fn()}><button className="channel-button">ops</button></ChannelRow>
+        <li><button data-next-channel>Next channel</button></li></ul></aside></>));
     const actions = host.querySelector<HTMLButtonElement>(".channel-actions")!;
     await act(async () => {
       if (how === "row-context-menu") {
@@ -62,12 +67,20 @@ it.each([
       await settle();
       expect(document.activeElement).toBe(host.querySelector("." + expectedClass));
     } else {
-      const parent = popup.parentNode!;
+      const parent = popup.parentElement!;
       const next = popup.nextSibling;
+      const guard = parent.querySelector<HTMLElement>("[data-base-ui-focus-guard]");
       // Remove only the portal to model its owner closing without an Escape.
       popup.remove();
       try {
         await settle();
+        if (close === "remove-before-queued-focus") {
+          expect(document.activeElement).toBe(actions);
+          expect(guard?.isConnected).toBe(true);
+          // jsdom lets scripts focus display:none descendants. Model the browser's
+          // layout gate before the queued initial focus reaches the surviving guard.
+          if (getComputedStyle(parent).display !== "none") host.querySelector<HTMLButtonElement>("[data-next-channel]")!.focus();
+        }
         expect(document.activeElement).toBe(host.querySelector("." + expectedClass));
       } finally {
         parent.insertBefore(popup, next);
@@ -77,6 +90,7 @@ it.each([
     keeper.stop();
     await act(async () => root.unmount());
     host.remove();
+    sheet.remove();
     Element.prototype.scrollIntoView = scrollIntoView;
     vi.unstubAllGlobals();
   }
