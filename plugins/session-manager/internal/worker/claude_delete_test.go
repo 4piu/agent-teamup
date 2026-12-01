@@ -1,12 +1,15 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
 	"github.com/google/uuid"
 )
@@ -73,4 +76,81 @@ func TestClaudeRemoveUsesStoredFolder(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClaudeCreateUndoDeletesAfterExit(t *testing.T) {
+	ctx := t.Context()
+	store, _ := openActorStore(t)
+	w := sampleWorker()
+	w.Folder = "/stored/project"
+	if err := store.save(ctx, &w, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	app := &claudeadapter.Adapter{ConfigDir: t.TempDir(), Project: "/host-root"}
+	targetDir := filepath.Join(app.ConfigDir, "projects", "-stored-project")
+	otherDir := filepath.Join(app.ConfigDir, "projects", "-host-root")
+	for _, dir := range []string{targetDir, otherDir} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	native := &claudeUndoNative{done: make(chan struct{})}
+	app.Launch = func(_ context.Context, opts claude.LaunchOptions) (claudeadapter.Native, error) {
+		// Claude may write its transcript at exit, even if launch never joined.
+		native.transcript = filepath.Join(targetDir, opts.ExpectedSessionID+".jsonl")
+		return native, os.WriteFile(filepath.Join(otherDir, opts.ExpectedSessionID+".jsonl"), []byte("{}\n"), 0600)
+	}
+
+	room := &actorRoom{}
+	bound := time.Minute
+	a, err := NewActor(ctx, store, w.MemberID, app, room, ActorOptions{
+		AppName:     "Claude Code",
+		JoinTimeout: func() time.Duration { return bound },
+		Wait:        func(context.Context, time.Duration) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+
+	c := cmd("create", "create")
+	v := mustEvent(t, a, ActorEvent{Command: &c})
+	if v.Worker.LaunchNonce == nil || native.transcript == "" {
+		t.Fatalf("Create did not reach its launched, unjoined state: %+v", v)
+	}
+	mustEvent(t, a, ActorEvent{LinkLost: &LinkLost{Nonce: *v.Worker.LaunchNonce}})
+	room.mu.Lock()
+	result := room.results[c.ID]
+	room.mu.Unlock()
+	if result.Outcome != "failed" || result.Text != joinFailureText(bound) {
+		t.Errorf("Create result = %+v, want only the join failure", result)
+	}
+	select {
+	case <-native.done:
+	default:
+		t.Error("Claude process did not exit")
+	}
+	if _, err := os.Stat(native.transcript); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("undo left Claude's exit transcript: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(otherDir, filepath.Base(native.transcript))); err != nil {
+		t.Errorf("undo touched the transcript outside the worker's folder: %v", err)
+	}
+}
+
+type claudeUndoNative struct {
+	claudeadapter.Native
+	done       chan struct{}
+	transcript string
+}
+
+func (n *claudeUndoNative) Done() <-chan struct{} { return n.done }
+
+func (n *claudeUndoNative) Close(context.Context) error {
+	if err := os.WriteFile(n.transcript, []byte("{}\n"), 0600); err != nil {
+		return err
+	}
+	close(n.done)
+	return nil
 }
