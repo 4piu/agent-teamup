@@ -18,9 +18,11 @@ import (
 )
 
 func TestDeleteSessionAlreadyGone(t *testing.T) {
-	a := fakeDeleteAdapter(t, `printf '{"jsonrpc":"2.0","id":1,"result":{"success":true}}' > answer
+	a := fakeDeleteAdapter(t, `notice='{"jsonrpc":"2.0","method":"session.idle","params":{}}'
+printf 'Content-Length: %s\r\n\r\n%s' "${#notice}" "$notice"
+printf '{"jsonrpc":"2.0","id":1,"result":{"success":true}}' > answer
 if [ -f deleted ]; then
-	printf '{"jsonrpc":"2.0","id":1,"result":{"success":false,"error":"Session example-id not found."}}' > answer
+	printf '{"jsonrpc":"2.0","id":1,"result":{"success":false,"error":"Session file not found for example-id"}}' > answer
 fi
 touch deleted
 printf 'Content-Length: %s\r\n\r\n' "$(wc -c < answer)"
@@ -62,6 +64,7 @@ func TestDeleteSessionInUse(t *testing.T) {
 
 func TestDeleteSessionOtherFailures(t *testing.T) {
 	const refusal = `{"jsonrpc":"2.0","id":1,"result":{"success":false,"error":"Cannot delete session example-id: lock file not found."}}`
+	const missingOtherSession = `{"jsonrpc":"2.0","id":1,"result":{"success":false,"error":"Session file not found for other-id"}}`
 	const rpcError = `{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}}`
 	for _, tc := range []struct {
 		name   string
@@ -70,6 +73,7 @@ func TestDeleteSessionOtherFailures(t *testing.T) {
 		want   string
 	}{
 		{name: "native failure", body: refusal, want: "lock file not found"},
+		{name: "different session missing", body: missingOtherSession, want: "Session file not found for other-id"},
 		{name: "RPC error", body: rpcError, want: "Method not found"},
 		{name: "early exit", script: "exit 42\n", want: "exit status 42"},
 		{name: "signaled exit", script: "kill -TERM $$\n", want: "signal: terminated"},

@@ -41,7 +41,7 @@ func (a *Adapter) DeleteSession(ctx context.Context, subject adapter.Subject) er
 	if err := json.Unmarshal(result, &answer); err != nil || answer.Success == nil {
 		return fmt.Errorf("Copilot session.delete returned an invalid result: %s", result)
 	}
-	if *answer.Success || sessionNotFound(answer.Error, subject.Value) {
+	if *answer.Success || answer.Error == "Session file not found for "+subject.Value {
 		return nil
 	}
 	nativeErr := fmt.Errorf("Copilot session.delete refused: %s", result)
@@ -51,19 +51,6 @@ func (a *Adapter) DeleteSession(ctx context.Context, subject adapter.Subject) er
 		return &adapter.UserActionError{Text: "Copilot is still using this conversation.", Err: nativeErr}
 	}
 	return nativeErr
-}
-
-func sessionNotFound(message, sessionID string) bool {
-	message = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(message), "."))
-	id := strings.ToLower(sessionID)
-	message = strings.TrimPrefix(message, "cannot delete session "+id+": ")
-	switch message {
-	case "not found", "session not found", "session was not found",
-		"session " + id + " not found", "session " + id + " was not found", "session not found: " + id:
-		return true
-	default:
-		return false
-	}
 }
 
 func deleteSession(ctx context.Context, binary, project, sessionID string) (_ json.RawMessage, err error) {
