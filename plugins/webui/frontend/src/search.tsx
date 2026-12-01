@@ -6,6 +6,7 @@ import {ScrollMore} from "./scroll-more";
 import {isMarkdown, plainMarkdownExcerpt} from "./markdown";
 import type {RoomController} from "./state";
 import type {Member, Message, RoomView, SearchExcerpt} from "./types";
+import {RowFacts} from "./for-you";
 import {MentionSearchExcerpt} from "./mentions";
 import {EXCERPT_LEAD_PHONE, excerptLead, shownExcerpt} from "./search-excerpt";
 import {unreadFor} from "./composition";
@@ -177,9 +178,9 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       {results.messages.map((message) => {const activate=()=>openResult(message);const sender=messageSenderName(message, memberByID);
         const excerpt=message.search_excerpt?.text??message.content.text;
         return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
-          meta={<><TruncatedText text={`# ${channelName(message.channel_id)}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
+          meta={<><TruncatedText text={`# ${channelName(message.channel_id)}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}<RowFacts message={message} attachments="counted"/></>}
           time={<Time value={message.created_at}/>} unread={unreadFor(message,room.snapshot?.caller.member_id)} summary={message.content.text ? excerpt : message.attachments?.find(file => file.id === message.search_files?.[0]?.attachment_id)?.file_name ?? ""} onActivate={()=>void activate()}
-          body={<SearchResultBody message={message} excerpt={message.mentions?.length?<MentionSearchExcerpt interactive={false} message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt lead={excerptLead(phone)} excerpt={message.search_excerpt} format={message.content.format}/>}/>} footer={[message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} ${message.attachments!.length === 1 ? "attachment" : "attachments"}`:""].filter(Boolean).join(" · ")||undefined}/>;})}
+          body={<SearchResultBody message={message} excerpt={message.mentions?.length?<MentionSearchExcerpt interactive={false} message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt lead={excerptLead(phone)} excerpt={message.search_excerpt} format={message.content.format}/>}/>}/>;})}
     </ol>}
     {error && <Alert tone="error" title={results&&!stale?"Couldn’t load more results.":"Couldn’t search messages."} detail={error} action={{label:"Retry",onClick:()=>void run(Boolean(results?.hasMore&&!stale))}} />}
     {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}

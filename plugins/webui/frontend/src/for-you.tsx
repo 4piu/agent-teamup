@@ -51,7 +51,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
       {results?.messages.map((message) => {const sender=messageSenderName(message, memberByID);
         const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";
         return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
-          meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
+          meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}<RowFacts message={message} attachments="plural"/></>}
           time={<Time value={message.created_at}/>} unread={unreadFor(message,memberID)} summary={message.content.text} onActivate={()=>void activate(message)}
           body={message.mentions?.length?<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={memberID} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}
           footer={rowFooter(message,rowNote,activate)}/>;})}
@@ -60,10 +60,20 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   </section>;
 }
 
+/** The row's facts, after the channel name in the head line, joined by " · ". Each view keeps the facts and wording it already had: `attachments` is "plural" ("1 attachments", For you), "counted" (singular for one, search) or absent (Mentions). */
+export function rowFactsText(message: Message, attachments?: "plural" | "counted"): string {
+  const count = message.attachments?.length ?? 0;
+  return [message.reply_to_message_id?"Reply to a message":"", attachments && count > 0 ? `${count} ${attachments === "counted" && count === 1 ? "attachment" : "attachments"}` : ""].filter(Boolean).join(" · ");
+}
+export function RowFacts({message, attachments}: {message: Message; attachments?: "plural" | "counted"}) {
+  const text = rowFactsText(message, attachments);
+  return text ? <span className="search-result-facts">{text}</span> : null;
+}
+
+/** Only the open failure and its Retry stay under the excerpt. */
 function rowFooter(message: Message, note: {id: string; gone: boolean} | undefined, retry: (message: Message) => unknown): React.ReactNode {
-  const text = [message.reply_to_message_id?"Reply to a message":"",(message.attachments?.length??0)>0?`${message.attachments!.length} attachments`:""].filter(Boolean).join(" · ");
-  if (note?.id !== message.id) return text || undefined;
-  return <>{text && <span>{text} · </span>}<span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={() => void retry(message)}>Retry</Button></>;
+  if (note?.id !== message.id) return undefined;
+  return <><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={() => void retry(message)}>Retry</Button></>;
 }
 
 // Display summary only (not truncating a full read): 200 code points keeps

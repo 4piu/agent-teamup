@@ -4,6 +4,7 @@ import {Avatar} from "./avatar";
 import {unreadFor} from "./composition";
 import {MentionPreview} from "./mentions";
 import type {Member,Message,RoomSnapshot} from "./types";
+import {RowFacts} from "./for-you";
 import {type RoomController} from "./state";
 import {Alert,Badge,Button,ListRow,Time,TruncatedText} from "./ui";
 import {usePersonalWindow} from "./personal-window";
@@ -21,9 +22,9 @@ export function MentionsView({snapshot,feed,head,refresh,controller,memberByID,o
   {goneNotice&&<p role="alert" className="field-note">This message isn't available.</p>}
   {error&&<Alert tone="error" title="Couldn’t load mentions" detail={error} action={{label:"Retry",onClick:()=>void load(false)}}/>}
   <ol className="search-results ui-list">{messages?.map(message=>{const sender=messageSenderName(message, memberByID);const channel=snapshot.channels.find(c=>c.id===message.channel_id)?.name??"deleted channel";return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
-    meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}</>}
+    meta={<><TruncatedText text={`# ${channel}`}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}<RowFacts message={message}/></>}
     time={<Time value={message.created_at}/>} unread={unreadFor(message,id)} summary={message.content.text} onActivate={()=>void activate(message)}
-    footer={rowNote?.id===message.id?<>{message.reply_to_message_id&&<span>Reply to a message · </span>}<><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={()=>void activate(message)}>Retry</Button></></>:message.reply_to_message_id?"Reply to a message":undefined} body={<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={id} controller={controller} onChannel={onChannel}/>}/>})}</ol>
+    footer={rowNote?.id===message.id?<><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={()=>void activate(message)}>Retry</Button></>:undefined} body={<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={id} controller={controller} onChannel={onChannel}/>}/>})}</ol>
   {more&&<Button variant="outline" className="load-older" disabled={busy} onClick={()=>void load(true)}>Load older mentions</Button>}
  </section>;
 }

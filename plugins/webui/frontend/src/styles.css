@@ -790,6 +790,16 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .search-scope { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); font-size: var(--text-sm); }
 .search-results { list-style: none; padding: 0; margin: var(--space-2) 0; display: grid; gap: var(--space-1); }
 .search-result { width: 100%; text-align: left; color: inherit; font: inherit; }
+/* AT-417: personal message lists fill the content area; the 40rem cap stays on other .ui-list users. */
+.search-results.ui-list { max-width: none; }
+/* The row's facts ("Reply to a message", "<n> attachments") sit in the head line after the channel. */
+.ui-list-title-line > .search-result-facts { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--text-xs); font-weight: 400; }
+.search-result-facts::before { content: " · "; white-space: pre; }
+@media (max-width: 640px) {
+  .ui-list-row.search-result .ui-list-title-line { flex-wrap: wrap; }
+  .ui-list-title-line > .search-result-facts { flex-basis: 100%; }
+  .search-result-facts::before { content: none; }
+}
 .search-result-body { display: grid; gap: var(--space-1); min-width: 0; }
 .search-result-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); }
 .search-result-head strong { color: var(--foreground); }
