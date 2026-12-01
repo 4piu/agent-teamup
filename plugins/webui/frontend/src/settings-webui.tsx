@@ -62,7 +62,7 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
     {errorReports && <FormSection title="Error reports">
       <FormRow label="Send error reports from this browser" htmlFor="settings-error-reports">
         <Switch id="settings-error-reports" checked={errorReports.enabled} onChange={() => errorReports.set(!errorReports.enabled)} label={null} />
-        <p className="settings-note" role="status">Sends this page's errors and slow moments to the Teamup developers. Never your messages or names.</p>
+        <p className="settings-note" role="status">Sends this page's errors and slow moments to the Teamup developers.</p>
       </FormRow>
     </FormSection>}
   </div>;

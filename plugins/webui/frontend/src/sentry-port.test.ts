@@ -4,7 +4,7 @@ import {beforeEach, expect, it, vi} from "vitest";
 const sdk = vi.hoisted(() => ({init: vi.fn(), captureException: vi.fn(), browserTracingIntegration: vi.fn(() => ({})), createTransport: vi.fn(), startInactiveSpan: vi.fn()}));
 vi.mock("@sentry/react", () => sdk);
 
-const options = (post = vi.fn(async () => 202)) => ({dsn: "https://k@h.io/1", beforeSend: vi.fn((event: Record<string, unknown>) => event), beforeSendTransaction: vi.fn((event: Record<string, unknown>) => event), post});
+const options = (post = vi.fn(async (_body: string) => 202)) => ({dsn: "https://k@h.io/1", tunnel: "/p/c/n/error-reports", post});
 beforeEach(() => { vi.resetModules(); Object.values(sdk).forEach((fn) => fn.mockClear()); });
 
 it("AT-400 ER-1: the SDK is started once per page load across on, off, on", async () => {
@@ -13,25 +13,51 @@ it("AT-400 ER-1: the SDK is started once per page load across on, off, on", asyn
   expect(sdk.init).toHaveBeenCalledTimes(1);
 });
 
-it("AT-400 ER-1: after stop nothing is captured, filtered through or posted, and a new start sends through its own options", async () => {
+it("AT-404 ER-3: the SDK runs with its own defaults and no user, cookie or IP data, and the page sets no filter of its own", async () => {
+  const {sentryPort, release} = await import("./sentry-port");
+  sentryPort.start(options());
+  const init = sdk.init.mock.calls[0][0] as Record<string, unknown>;
+  expect(init).toMatchObject({dsn: "https://k@h.io/1", release, environment: "owner", dataCollection: {userInfo: false, cookies: false}});
+  expect(init.tunnel).toBe("/p/c/n/error-reports");
+  for (const key of ["beforeSend", "beforeSendTransaction", "beforeSendSpan", "beforeBreadcrumb", "defaultIntegrations", "maxBreadcrumbs", "sendDefaultPii"]) expect(init[key]).toBeUndefined();
+  expect(sdk.browserTracingIntegration).toHaveBeenCalledWith(expect.objectContaining({instrumentPageLoad: false, instrumentNavigation: false}));
+});
+
+it("AT-404 ER-3: the transport posts the SDK's envelope unchanged, and after stop drops it and captures nothing; a new start sends through its own options", async () => {
   const {sentryPort} = await import("./sentry-port");
   const first = options(); sentryPort.start(first);
-  const init = sdk.init.mock.calls[0][0] as {beforeSend: (event: object) => unknown; transport: (o: object) => unknown};
+  const init = sdk.init.mock.calls[0][0] as {transport: (o: object) => unknown};
+  init.transport({}); const make = sdk.createTransport.mock.calls[0][1] as (request: {body: string | Uint8Array}) => Promise<{statusCode: number}>;
   sentryPort.capture(new Error("on")); expect(sdk.captureException).toHaveBeenCalledTimes(1);
+  const body = '{"dsn":"x"}\n{"type":"event"}\n{"user":{"id":"u"}}\n';
+  expect(await make({body})).toEqual({statusCode: 202}); expect(first.post).toHaveBeenCalledWith(body);
+  expect(await make({body: new TextEncoder().encode(body)})).toEqual({statusCode: 202}); expect(first.post).toHaveBeenLastCalledWith(body);
   sentryPort.stop();
   sentryPort.capture(new Error("off")); expect(sdk.captureException).toHaveBeenCalledTimes(1);
-  expect(init.beforeSend({})).toBeNull(); expect(first.beforeSend).not.toHaveBeenCalled();
+  expect(await make({body})).toEqual({statusCode: 202}); expect(first.post).toHaveBeenCalledTimes(2);
   const second = options(); sentryPort.start(second);
-  expect(init.beforeSend({exception: {}})).toEqual({exception: {}}); expect(second.beforeSend).toHaveBeenCalledTimes(1); expect(first.beforeSend).not.toHaveBeenCalled();
+  await make({body}); expect(second.post).toHaveBeenCalledTimes(1); expect(first.post).toHaveBeenCalledTimes(2);
   expect(sdk.init).toHaveBeenCalledTimes(1);
 });
 
-it("AT-400 ER-1: a queued envelope is dropped when it reaches the transport after stop", async () => {
+it("AT-404 ER-5: a failing post is a status of 0, and nothing is thrown", async () => {
   const {sentryPort} = await import("./sentry-port");
-  const o = options(); sentryPort.start(o);
-  const init = sdk.init.mock.calls[0][0] as {transport: (o: object) => unknown};
-  init.transport({}); const make = sdk.createTransport.mock.calls[0][1] as (request: {body: string}) => Promise<{statusCode: number}>;
-  expect(await make({body: "x"})).toEqual({statusCode: 202}); expect(o.post).toHaveBeenCalledTimes(1);
-  sentryPort.stop();
-  expect(await make({body: "y"})).toEqual({statusCode: 202}); expect(o.post).toHaveBeenCalledTimes(1);
+  sentryPort.start(options(vi.fn(async () => { throw new Error("offline"); })));
+  (sdk.init.mock.calls[0][0] as {transport: (o: object) => unknown}).transport({});
+  const make = sdk.createTransport.mock.calls[0][1] as (request: {body: string}) => Promise<{statusCode: number}>;
+  expect(await make({body: "x"})).toEqual({statusCode: 0});
+});
+
+it("AT-400 ER-2.3: the long-frame observer starts with a start, only reports frames over 50 ms, and stop disconnects it", async () => {
+  const made: {callback: (list: {getEntries: () => unknown[]}) => void; disconnect: ReturnType<typeof vi.fn>}[] = [];
+  class Observer { static supportedEntryTypes = ["long-animation-frame"]; disconnect = vi.fn(); constructor(public callback: (list: {getEntries: () => unknown[]}) => void) { made.push(this as never); } observe() {} }
+  vi.stubGlobal("PerformanceObserver", Observer);
+  sdk.startInactiveSpan.mockReturnValue({end: vi.fn()});
+  const {sentryPort} = await import("./sentry-port");
+  sentryPort.start(options()); sentryPort.start(options());
+  expect(made).toHaveLength(1);
+  made[0].callback({getEntries: () => [{startTime: 1, duration: 40}, {startTime: 2, duration: 50}, {startTime: 3, duration: 300}]});
+  expect(sdk.startInactiveSpan).toHaveBeenCalledTimes(1);
+  sentryPort.stop(); expect(made[0].disconnect).toHaveBeenCalledTimes(1);
+  vi.unstubAllGlobals();
 });

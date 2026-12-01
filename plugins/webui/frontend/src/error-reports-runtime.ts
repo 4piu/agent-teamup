@@ -1,20 +1,22 @@
 // AT-400: connects error-reports.ts to the page: the launcher's DSN, this browser's switch and the real SDK. App uses one hook and one prop.
 import {useEffect, useRef, useState} from "react";
 import {usePreference} from "./browser-storage";
-import {ErrorReports, readPageFacts, validAddress} from "./error-reports";
-import {release, sentryPort} from "./sentry-port";
+import {ErrorReports, validAddress} from "./error-reports";
+import {sentryPort} from "./sentry-port";
 import {browserURL, type BrowserSession} from "./transport";
 import type {BrowserAccess} from "./browser-session";
 
 type Sender = (body: string) => Promise<number>;
 let sender: Sender = async () => 0;
+let tunnel = "error-reports";
 
 /** ER-5: the page's one way out. Any failure is a status of 0, and nothing is shown for it. */
 export function setErrorReportSender(session: BrowserSession, base: string): void {
+  tunnel = browserURL("error-reports", base);
   sender = async (body) => {
     try {
       await session.wait();
-      const response = await fetch(browserURL("error-reports", base), {method: "POST", credentials: "same-origin", keepalive: body.length < 60_000, body,
+      const response = await fetch(tunnel, {method: "POST", credentials: "same-origin", keepalive: body.length < 60_000, body,
         headers: {"Content-Type": "text/plain;charset=UTF-8"}});
       return response.status;
     } catch { return 0; }
@@ -47,10 +49,7 @@ export function useErrorReports(access: BrowserAccess | undefined) {
     return () => { live = false; };
   }, [access, enabled, dsn]);
   useEffect(() => {
-    reports.current ??= new ErrorReports({
-      sdk: sentryPort, post: (body) => sender(body), window, console,
-      facts: () => readPageFacts(release, window, document.documentElement.dataset.theme === "dark" || (document.documentElement.dataset.theme !== "light" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) ? "dark" : "light")
-    });
+    reports.current ??= new ErrorReports({sdk: sentryPort, post: (body) => sender(body), tunnel: () => tunnel, console});
     reports.current.apply(dsn, enabled);
   }, [dsn, enabled]);
   useEffect(() => () => reports.current?.apply("", false), []);

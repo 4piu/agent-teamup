@@ -1,5 +1,5 @@
-// AT-400: the one place the page imports the Sentry SDK. Everything it may send is decided in error-reports.ts; this file only starts the SDK
-// with nothing switched on that the spec doesn't name, and hands every envelope to the page's own sender (ER-5: any answer but 202 is dropped).
+// AT-400/AT-404: the one place the page imports the Sentry SDK. The SDK's own report goes out unchanged (ER-3); this file starts it, keeps page load
+// and navigation traces off, and hands every envelope to the page's own sender (ER-5: any answer but 202 is dropped).
 import * as Sentry from "@sentry/react";
 import pkg from "../../package.json";
 import type {SdkOptions, SdkPort} from "./error-reports";
@@ -39,7 +39,8 @@ export const sentryPort: SdkPort = {
       dsn: options.dsn,
       release,
       environment: "owner",
-      defaultIntegrations: false,
+      // ER-3: the SDK's own report, with no user, cookie or IP data (v11 replaced `sendDefaultPii` with `dataCollection`) and its default breadcrumbs and integrations.
+      dataCollection: {userInfo: false, cookies: false},
       integrations: [Sentry.browserTracingIntegration({
         instrumentPageLoad: false, instrumentNavigation: false, instrumentBfcacheRestore: false,
         enableLongTask: false, enableLongAnimationFrame: true, enableInp: true,
@@ -49,9 +50,9 @@ export const sentryPort: SdkPort = {
         linkPreviousTrace: "off"
       })],
       tracesSampleRate: 1,
-      maxBreadcrumbs: 0,
-      beforeSend: (event) => (current ? current.beforeSend(event as unknown as Record<string, unknown>) : null) as typeof event | null,
-      beforeSendTransaction: (event) => (current ? current.beforeSendTransaction(event as unknown as Record<string, unknown>) : null) as typeof event | null,
+      // With a tunnel the SDK writes the DSN into each envelope's header, which the launcher's check needs (AT-404). The transport below is the page's own, so the
+      // SDK never fetches this URL itself; the launcher's `POST /error-reports` is where the page sends.
+      tunnel: options.tunnel,
       transport: (transportOptions) => Sentry.createTransport(transportOptions, async (request) => {
         const body = typeof request.body === "string" ? request.body : decoder.decode(request.body);
         const options = current;
