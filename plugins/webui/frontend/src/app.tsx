@@ -707,7 +707,8 @@ export function App({controller, browserAccess}: AppProps) {
     open:(id,channel)=>rowActionRef.current.openSearchResult({id,channel_id:channel}),channel:id=>rowActionRef.current.onChannel(id)}),[]);
   const rowSettings=useMemo<RowSettings>(()=>({members:rowMembers.map as Map<string,Member>,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,
     owner:snapshot?.caller.role==="operator",showReceipts:receiptDisplay.show,hideOwn:receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked}),
-    [rowMembers.map,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,controller,questionStore,composeLocked]);
+    // retainedRevision: a lookup that ends (also in failure, which adds no member) changes what a row's receipts show, so the rows render once more (W5-1).
+    [rowMembers.map,snapshot?.channels,snapshot?.caller.member_id,snapshot?.caller.role,receiptDisplay.show,receiptDisplay.hideOwn,retained,retainedRevision,controller,questionStore,composeLocked]);
   const newMessageCount=room.hasNewer?(room.newerCount??0):scroll.unseen;
   // KEEPFOCUS K-1: Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
   const [latestFocused,setLatestFocused]=useState(false);

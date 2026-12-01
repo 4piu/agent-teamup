@@ -76,4 +76,25 @@ describe("P5 R-14 real reader shape",()=>{
     await reread();expect(read).toHaveBeenCalledTimes(2);expect(warning()).toBeUndefined();
     await reread();expect(read).toHaveBeenCalledTimes(2);
   });
+  it("AT-399: a lookup that finishes with a failure still shows the row's receipt, though no member entry was added",async()=>{
+    vi.spyOn(console,"error").mockImplementation(()=>undefined);
+    const unknown="mem_unknown";
+    state={...state,messages:[{...message,id:"msg_unknown",sender_member_id:owner.id,recipient_member_ids:[unknown],read_state:[{member_id:unknown,seen_at:null,replied_at:null} as never]}]};
+    let fail!: () => void;
+    const fetchJSON=vi.fn(async (path:string) => {
+      if(path===`/api/v1/members/${unknown}`)return new Promise((_,reject)=>{fail=()=>reject(new HTTPError(503));});
+      if(path.includes("sidebar-order"))return {revision:0,channels:[],members:[]};
+      if(path.includes("unread"))return {entries:[]};
+      return {};
+    });
+    controller=new RoomController({fetchJSON,later:()=>1,cancelLater:()=>undefined} as unknown as RoomTransport);
+    vi.spyOn(controller,"current").mockImplementation(()=>state);
+    vi.spyOn(controller,"subscribe").mockImplementation(listener=>{notify=listener;listener(state);return ()=>undefined;});
+    vi.spyOn(controller,"markPresentedSeen").mockResolvedValue();
+    const store=new BrowserPreferenceStore({projectID:"prj_test",publicPrefix:"/test/"},()=>({getItem:()=>null,setItem:()=>undefined} as unknown as Storage));
+    await act(async()=>root.render(<BrowserStorageProvider store={store}><App controller={controller}/></BrowserStorageProvider>));
+    expect(host.querySelector(".read-state")).toBeNull();
+    await act(async()=>fail());
+    expect(host.querySelector(".read-state .receipt-trigger")?.getAttribute("aria-label")).toBe("Sent; show who");
+  });
 });
