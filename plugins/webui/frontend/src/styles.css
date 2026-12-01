@@ -730,7 +730,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
   /* Keep the scroll extent fixed when a cue appears or disappears. */
   .settings-panel .settings-tabs {
     padding-inline: var(--space-2);
-    scroll-padding-inline: 0;
+    scroll-padding-inline: var(--space-2);
   }
   .settings-panel > .settings-tabs-wrap:has(> .settings-tab-cue[data-side="left"]) > .settings-tabs {
     scroll-padding-inline-start: var(--settings-tab-cue-width);
