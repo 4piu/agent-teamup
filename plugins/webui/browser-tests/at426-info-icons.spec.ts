@@ -3,7 +3,7 @@ import {expect, test, type Locator, type Page} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {boundsFindings} from "./bounds";
 import {roomSettings} from "./catalog-surfaces";
-import {openSettings} from "./phone-controls";
+import {openSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 
 const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const instructions = "Every member reads these when it joins.";
@@ -168,7 +168,8 @@ for (const width of [1440, 900, 390]) {
       });
       const panel = await settings(page);
       const themeLabel = theme === "light" ? "Light" : "Dark";
-      await panel.getByRole("radiogroup", {name: "Theme", exact: true}).getByText(themeLabel, {exact: true}).click();
+      const themeChoice = panel.getByRole("radiogroup", {name: "Theme", exact: true}).getByRole("radio", {name: themeLabel, exact: true});
+      await toggleChoiceAtPaintedCenter(page, themeChoice);
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
       async function bounds(surface: string, scope: string) {
         const findings = await boundsFindings(page, surface, scope);
