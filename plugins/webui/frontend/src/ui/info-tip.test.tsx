@@ -111,3 +111,16 @@ describe("AT-426 InfoTip focus rules", () => {
     expect(document.activeElement).toBe(document.getElementById("after"));
   });
 });
+
+describe("AT-429 the bubble takes no Tab stop", () => {
+  it("closes on Tab and on Shift+Tab before focus moves, so none of its focus guards catches the key", async () => {
+    await act(async () => root.render(<InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip>));
+    for (const shiftKey of [false, true]) {
+      await act(async () => icon().focus());
+      expect(icon().getAttribute("aria-expanded")).toBe("true");
+      await act(async () => { icon().dispatchEvent(new KeyboardEvent("keydown", {key: "Tab", shiftKey, bubbles: true, cancelable: true})); });
+      expect(icon().getAttribute("aria-expanded")).toBe("false");
+      await act(async () => icon().blur());
+    }
+  });
+});
