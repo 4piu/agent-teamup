@@ -3,13 +3,20 @@ package chat
 import (
 	"errors"
 	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/session"
 )
 
 func TestHumanStatusTransitions(t *testing.T) {
-	room := newRoomFixture(t)
+	room := newRoomFixtureWithSessions(t, Config{}, session.Config{LeaseDuration: time.Hour})
 	set := func(state string, automatic bool) HumanStatus {
 		t.Helper()
-		status, err := room.repo.SetHumanStatus(room.ctx, room.actor, state, automatic)
+		idleMinutes := 0
+		if state == HumanAway && automatic {
+			idleMinutes = 5
+		}
+		status, err := room.repo.SetHumanStatus(room.ctx, room.actor, state, automatic, idleMinutes)
 		if err != nil {
 			t.Fatalf("set %s automatic=%v: %v", state, automatic, err)
 		}
@@ -40,7 +47,8 @@ func TestHumanStatusTransitions(t *testing.T) {
 	if got := set(HumanAvailable, true); got.State != HumanAway {
 		t.Fatalf("automatic available over manual away = %+v", got)
 	}
-	// Best effort: a late automatic away after a manual available lands.
+	// A manual available does not prevent automatic away after the idle time.
+	room.clock.Advance(5 * time.Minute)
 	set(HumanAvailable, false)
 	if got := set(HumanAway, true); got.State != HumanAway || !got.Automatic {
 		t.Fatalf("automatic away from available = %+v", got)
@@ -57,10 +65,10 @@ func TestHumanStatusTransitions(t *testing.T) {
 	if got := events() - before; got != 5 {
 		t.Fatalf("no-op emitted an event: %d", got)
 	}
-	if _, err := room.repo.SetHumanStatus(room.ctx, room.actor, HumanBusy, true); !errors.Is(err, ErrInvalidRequest) {
+	if _, err := room.repo.SetHumanStatus(room.ctx, room.actor, HumanBusy, true, 0); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("automatic busy = %v", err)
 	}
-	if _, err := room.repo.SetHumanStatus(room.ctx, room.actor, "lunch", false); !errors.Is(err, ErrInvalidRequest) {
+	if _, err := room.repo.SetHumanStatus(room.ctx, room.actor, "lunch", false, 0); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("unknown state = %v", err)
 	}
 	// Durable across a restart.
@@ -73,4 +81,69 @@ func TestHumanStatusTransitions(t *testing.T) {
 	if err != nil || member.HumanStatus.State != HumanBusy {
 		t.Fatalf("after reopen = %+v, %v", member.HumanStatus, err)
 	}
+}
+
+func TestAutomaticAwayUsesRoomActivity(t *testing.T) {
+	room := newRoomFixtureWithSessions(t, Config{}, session.Config{LeaseDuration: time.Hour})
+	other, err := room.repo.IssueOperatorSession(room.ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tryAway := func(repo *Repository, minutes int) (HumanStatus, error) {
+		t.Helper()
+		return repo.SetHumanStatus(room.ctx, ActorFromSession(other.Session), HumanAway, true, minutes)
+	}
+	expectRefusal := func(repo *Repository, minutes int, retryAfter time.Duration) {
+		t.Helper()
+		before, err := repo.GetMember(room.ctx, room.boot.Human.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.updated'")
+		var refusal *HumanActiveElsewhereError
+		if _, err := tryAway(repo, minutes); !errors.As(err, &refusal) || refusal.RetryAfter != retryAfter {
+			t.Fatalf("automatic away refusal = %v (%+v), want %v", err, refusal, retryAfter)
+		}
+		after, err := repo.GetMember(room.ctx, room.boot.Human.ID)
+		if err != nil || after.Revision != before.Revision || *after.HumanStatus != *before.HumanStatus {
+			t.Fatalf("refusal changed status/revision: before=%+v after=%+v err=%v", before.HumanStatus, after.HumanStatus, err)
+		}
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.updated'", events)
+	}
+	expectAway := func(repo *Repository, minutes int) {
+		t.Helper()
+		events := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.updated'")
+		if status, err := tryAway(repo, minutes); err != nil || status.State != HumanAway || !status.Automatic {
+			t.Fatalf("automatic away = %+v %v", status, err)
+		}
+		assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.updated'", events+1)
+	}
+
+	room.clock.Advance(4 * time.Minute)
+	expectRefusal(room.repo, 5, time.Minute)
+	room.clock.Advance(time.Minute)
+	expectAway(room.repo, 5)
+
+	if _, err := room.repo.SetHumanStatus(room.ctx, room.actor, HumanAvailable, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	events := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.updated'")
+	if err := room.repo.RecordHumanActivity(room.ctx, room.actor); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(t, room.store.DB(), "SELECT count(*) FROM durable_events WHERE event_type = 'member.updated'", events)
+	room.clock.Advance(9 * time.Minute)
+	expectRefusal(room.repo, 10, time.Minute)
+	room.clock.Advance(time.Minute)
+	expectAway(room.repo, 10)
+
+	if _, err := room.repo.SetHumanStatus(room.ctx, room.actor, HumanAvailable, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := New(room.ctx, room.store, room.sessions, Config{Clock: room.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reopened.BeginDrain() })
+	expectRefusal(reopened, 5, 5*time.Minute)
 }

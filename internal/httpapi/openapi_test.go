@@ -118,9 +118,10 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/service-commands/{command_id}:report-result": {"post"},
 		"/v1/session/service-context":                     {"get"},
 		"/v1/session/agent-status":                        {"put"}, "/v1/events": {"get"},
-		"/v1/session/human-status": {"put"},
-		"/v1/activity":             {"post"},
-		"/health/live":             {"get"}, "/health/ready": {"get"},
+		"/v1/session/human-status":   {"put"},
+		"/v1/session/human-activity": {"post"},
+		"/v1/activity":               {"post"},
+		"/health/live":               {"get"}, "/health/ready": {"get"},
 	}
 	if len(document.Paths) != len(expected) {
 		t.Fatalf("artifact path count=%d want=%d", len(document.Paths), len(expected))

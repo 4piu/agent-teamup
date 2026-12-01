@@ -360,6 +360,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/service-commands/{command_action}", server.serviceCommandActionRoute)
 	mux.HandleFunc("PUT /v1/session/agent-status", server.authenticatedNoQuery(server.putAgentStatus))
 	mux.HandleFunc("PUT /v1/session/human-status", server.authenticatedNoQuery(server.putHumanStatus))
+	mux.HandleFunc("POST /v1/session/human-activity", server.authenticatedNoQuery(server.postHumanActivity))
 	mux.HandleFunc("GET /v1/events", server.events)
 
 	// Methodless twins let the public API keep a JSON error envelope for method
@@ -377,7 +378,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor", "/v1/members/{member_id}/unread",
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
-		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/events",
+		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/session/human-activity", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}",
 		"/v1/plugin-packages", "/v1/plugin-packages/{package_id}", "/v1/backup", "/v1/diagnostics/storage", "/v1/plugin-releases", "/v1/plugin-releases:install", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",

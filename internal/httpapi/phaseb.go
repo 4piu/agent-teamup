@@ -515,19 +515,54 @@ func (server *Server) writeSSE(writer http.ResponseWriter, data []byte) bool {
 	return true
 }
 
+func (server *Server) postHumanActivity(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
+	if err := requireEmptyBody(request); err != nil {
+		writeError(writer, invalidRequest(err))
+		return
+	}
+	if err := server.repository.RecordHumanActivity(request.Context(), actor); err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
+}
+
 // putHumanStatus applies one transition to the attached human's status. The
 // result is the status afterwards, whether the transition applied or, for an
 // automatic one that no longer applies, did nothing.
 func (server *Server) putHumanStatus(writer http.ResponseWriter, request *http.Request, _ session.Session, actor chat.Actor) {
 	var body struct {
-		State     string `json:"state"`
-		Automatic bool   `json:"automatic"`
+		State       string          `json:"state"`
+		Automatic   bool            `json:"automatic"`
+		IdleMinutes json.RawMessage `json:"idle_minutes"`
 	}
 	if err := decodeStrictRequired(request, &body, maxRequestBodyBytes, "state", "automatic"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
-	status, err := server.repository.SetHumanStatus(request.Context(), actor, body.State, body.Automatic)
+	var idleMinutes int
+	if body.Automatic && body.State == chat.HumanAway {
+		if body.IdleMinutes == nil {
+			writeError(writer, invalidRequest(errors.New("idle_minutes is required for an automatic away")))
+			return
+		}
+		err := json.Unmarshal(body.IdleMinutes, &idleMinutes)
+		if err != nil || (idleMinutes != 5 && idleMinutes != 10 && idleMinutes != 15 && idleMinutes != 30 && idleMinutes != 60) {
+			writeError(writer, invalidRequest(errors.New("idle_minutes must be one of 5, 10, 15, 30, or 60")))
+			return
+		}
+	} else if body.IdleMinutes != nil {
+		writeError(writer, invalidRequest(errors.New("idle_minutes is only for an automatic away")))
+		return
+	}
+	status, err := server.repository.SetHumanStatus(request.Context(), actor, body.State, body.Automatic, idleMinutes)
+	var activeElsewhere *chat.HumanActiveElsewhereError
+	if errors.As(err, &activeElsewhere) {
+		// Round up so the retry cannot come before the room's idle threshold.
+		retryAfterMS := 1 + (activeElsewhere.RetryAfter - 1).Milliseconds()
+		writeJSON(writer, http.StatusConflict, map[string]any{"error": "active_elsewhere", "retry_after_ms": retryAfterMS})
+		return
+	}
 	if err != nil {
 		writeError(writer, mapError(err))
 		return

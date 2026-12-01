@@ -33,6 +33,8 @@ type Repository struct {
 	store                      *storage.Store
 	sessions                   *session.Manager
 	clock                      Clock
+	startedAt                  time.Time
+	humanActivity              map[string]time.Time
 	entropy                    io.Reader
 	live                       *liveHub
 	mu                         sync.Mutex
@@ -116,12 +118,14 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if config.Entropy == nil {
 		config.Entropy = rand.Reader
 	}
+	startedAt := config.Clock.Now().UTC()
 	live, err := newLiveHub(config.Clock, config.Live)
 	if err != nil {
 		return nil, err
 	}
 	repository := &Repository{
 		store: store, sessions: sessions, clock: config.Clock,
+		startedAt: startedAt, humanActivity: make(map[string]time.Time),
 		entropy: config.Entropy,
 		live:    live, pendingTerminals: make(map[string]session.Session),
 		deletingChannels:         make(map[string]struct{}),
