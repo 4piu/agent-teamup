@@ -14,7 +14,27 @@ const dsn = `https://at400fakepublickey@${host}/400`;
 const reportsInitiallyEnabled = false;
 const disclosure = "Sends this page's errors and slow moments to the Teamup developers. Never your messages or names.";
 const switchName = "Send error reports from this browser";
-type Report = {path: string; auth: string; body: string};
+const traceFields = ["trace_id", "public_key", "release", "environment", "sample_rate", "sampled"];
+type Report = {path: string; auth: string; body: string; status: number; refusal?: string};
+
+function traceRefusal(body: string): string | undefined {
+  const lines = body.trimEnd().split("\n");
+  try {
+    const header = JSON.parse(lines[0]);
+    const hasTimingItem = lines.slice(1).some((line, index) => {
+      if (index % 2 !== 0) return false;
+      const {type} = JSON.parse(line);
+      return type === "span" || type === "transaction";
+    });
+    if (!hasTimingItem) return;
+    const trace = header?.trace;
+    if (typeof trace !== "object" || trace === null || Array.isArray(trace)) return "missing trace context";
+    const missing = traceFields.filter(field => trace[field] == null || trace[field] === "");
+    if (missing.length) return `incomplete trace context: ${missing.join(", ")}`;
+  } catch {
+    return "invalid envelope JSON";
+  }
+}
 let launcher: ProtocolMismatchLaunch | undefined;
 let nonOperatorID: string | undefined;
 let room: W6RealRoom, ingest: Server, operator: string, reports: Report[], ingestStatus: number;
@@ -29,8 +49,11 @@ test.beforeEach(async ({}, info) => {
     const chunks: Buffer[] = [];
     req.on("data", chunk => chunks.push(chunk));
     req.on("end", () => {
-      reports.push({path: req.url ?? "", auth: String(req.headers["x-sentry-auth"] ?? ""), body: Buffer.concat(chunks).toString()});
-      res.writeHead(ingestStatus).end();
+      const body = Buffer.concat(chunks).toString();
+      const refusal = traceRefusal(body);
+      const status = refusal ? 400 : ingestStatus;
+      reports.push({path: req.url ?? "", auth: String(req.headers["x-sentry-auth"] ?? ""), body, status, refusal});
+      res.writeHead(status).end(refusal);
     });
   });
   await new Promise<void>((ok, fail) => { ingest.once("error", fail); ingest.listen(443, "127.0.0.1", ok); });
@@ -166,8 +189,8 @@ async function sdkActive(page: Page) {
 }
 
 type EventPayload = {release?: string; environment?: string; exception?: {values?: {type?: string; value?: string; stacktrace?: {frames?: unknown[]}}[]}};
-function payloads(): EventPayload[] {
-  return reports.flatMap(report => report.body.split("\n").flatMap(line => {
+function payloads(source = reports.filter(report => report.status >= 200 && report.status < 300)): EventPayload[] {
+  return source.flatMap(report => report.body.split("\n").flatMap(line => {
     try {
       const value = JSON.parse(line);
       return value && typeof value === "object" ? [value] : [];
@@ -188,8 +211,8 @@ type ReportSpan = {
   attributes?: {"sentry.op"?: {value?: string}};
 };
 
-function forcedLongFrameCount() {
-  return payloads().flatMap(event => {
+function forcedLongFrameCount(source?: Report[]) {
+  return payloads(source).flatMap(event => {
     const entry = event as EventPayload & ReportSpan & {spans?: ReportSpan[]; items?: ReportSpan[]};
     return [...(entry.spans ?? []), ...(entry.items ?? []), entry];
   }).filter(span => {
@@ -255,6 +278,20 @@ test("AT402 A-2 a non-operator sends reports through the real launcher", async (
     expect(report.auth).toContain("sentry_key=at400fakepublickey");
     expect(requests).toContain(report.body);
   }
+});
+
+// Missed by tests: the integration fake accepted envelopes that Sentry refused.
+test("AT404 a real long frame arrives with the six ER-3 trace fields", async ({page}) => {
+  await launch(page, {asNonOperator: true});
+  await enable(page, true);
+  await longFrame(page);
+
+  const findEnvelope = () => reports.find(report => forcedLongFrameCount([report]) > 0);
+  await expect.poll(findEnvelope).toBeDefined();
+  const envelope = findEnvelope()!;
+  expect(envelope.status, envelope.refusal).toBe(200);
+  const {trace} = JSON.parse(envelope.body.split("\n")[0]);
+  expect(Object.keys(trace).sort()).toEqual([...traceFields].sort());
 });
 
 test("AT402 A-3 a non-operator cannot forward private text, names or IDs", async ({page}) => {
