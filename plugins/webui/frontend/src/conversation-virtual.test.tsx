@@ -13,11 +13,15 @@ const messages = Array.from({length: 450}, (_, index) => ({
   id: `m${index}`, accepted_sequence: index, sender_member_id: "other",
 } as Message));
 const windowAt = (start: number) => messages.slice(start, start + 300);
-const size = (element: HTMLElement) => element.matches("li") ? 135 + Number(element.dataset.messageId?.slice(1)) % 3 * 12 : height;
+let addedHeight = 0;
+const size = (element: HTMLElement) => element.matches("li")
+  ? 135 + Number(element.dataset.messageId?.slice(1)) % 3 * 12 + addedHeight
+  : height;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 beforeEach(() => {
+  addedHeight = 0;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {escape: (value: string) => value});
   host = document.body.appendChild(document.createElement("div"));
@@ -112,6 +116,15 @@ test("mounts only the view and overscan, holds two capped prepends, and mounts a
   await act(async () => expect(conversation.scrollToMessage("m320", "center")).toBe(true));
   expect(row("m320")?.getBoundingClientRect().top).toBeGreaterThan(0);
   expect(row("m320")?.getBoundingClientRect().bottom).toBeLessThan(height);
+
+  // Rows near m120 were measured at the previous width and have unmounted.
+  // Their next placement must use new geometry even before a ResizeObserver delivery.
+  expect(row("m120")).toBeNull();
+  addedHeight = 40;
+  await act(async () => expect(conversation.scrollToMessage("m120", "center")).toBe(true));
+  const target = row("m120")!;
+  const next = row("m121")!;
+  expect(Math.abs(next.getBoundingClientRect().top - target.getBoundingClientRect().bottom)).toBeLessThanOrEqual(1);
 });
 
 test("moves focus to the scroller when a portalled row menu unmounts", async () => {

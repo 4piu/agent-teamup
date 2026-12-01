@@ -1,4 +1,4 @@
-import {measureElement, observeElementRect, useVirtualizer} from "@tanstack/react-virtual";
+import {observeElementRect, useVirtualizer} from "@tanstack/react-virtual";
 import {useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type RefObject} from "react";
 import type {Message} from "./types";
 
@@ -28,8 +28,8 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     initialRect: {width: 0, height: 1},
     observeElementRect: (instance, update) =>
       observeElementRect(instance, rect => update({...rect, height: Math.max(1, rect.height)})),
-    measureElement: (node, entry, instance) =>
-      entry?.borderBoxSize?.[0]?.blockSize || measureElement(node, entry, instance) || estimatedHeight,
+    measureElement: (node, entry) =>
+      entry?.borderBoxSize?.[0]?.blockSize || node.getBoundingClientRect().height || estimatedHeight,
     // Resolve a retained key against the new window before selecting the mounted range.
     anchorTo: "end",
     scrollEndThreshold: 0,
