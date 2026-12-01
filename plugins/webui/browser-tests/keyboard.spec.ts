@@ -431,7 +431,6 @@ for (const size of sizes) {
   test(`a message is replied to and sent with Tab and Enter alone at ${size.width}×${size.height}`, async ({page, request}) => {
     await page.setViewportSize(size);
     await loadDemo(page);
-    await reachMessage(page, "msg_079");
     await page.keyboard.press("Tab");
     // Chromium can pass focus through the document before entering the page.
     // The skip link must still be the first actual control in the Tab order.
@@ -442,7 +441,12 @@ for (const size of sizes) {
     }
     await expect(skipMessages).toBeFocused();
     await page.keyboard.press("Enter");
-    const message = page.locator('#message-scroller li[data-message-id="msg_079"]');
+    const scroller = page.locator("#message-scroller");
+    await expect(scroller).toBeFocused();
+    // The skip link returns to the latest virtual range. Reach the target
+    // after that navigation so the row stays mounted for the keyboard walk.
+    const message = await reachMessage(page, "msg_079");
+    await expect(scroller).toBeFocused();
     // With a pointer the Reply button is a Tab stop of the row; on touch the row's one stop is the overflow button, whose sheet opens on Enter with Reply first.
     const touch = await touchDevice(page);
     await tabTo(page, message.getByRole("button", {name: touch ? "Message actions" : "Reply", exact: true}));

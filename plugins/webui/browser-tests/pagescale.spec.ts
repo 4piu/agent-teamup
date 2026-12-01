@@ -34,8 +34,12 @@ async function loadOlderUntil(page: Page, wanted: () => ReturnType<Page["locator
       const url = new URL(reply.url());
       return url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("at_or_before_sequence") && reply.request().method() === "GET";
     });
-    await scroller(page).hover(); await page.mouse.wheel(0, -10000);
-    if (await older(page).isVisible()) await older(page).click();
+    const control = older(page);
+    await expect(control, "Load older messages is available for the next virtual page").toBeVisible();
+    // Resolve the current control and invoke it directly. A wheel can start
+    // virtual autoload and replace this button between actionability and the
+    // click; this helper is specifically exercising the manual paging route.
+    await control.evaluate((button: HTMLButtonElement) => button.click());
     const body = await (await response).json() as {messages: Array<{id: string}>};
     expect(body.messages.length, "an older page arrives").toBeGreaterThan(0);
     await paint(page);

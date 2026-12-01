@@ -13,6 +13,13 @@ import {reachMessage} from "./conversation-window";
 // and successful image decoding, not merely the existence of CSS/classes.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+async function settleFiniteAnimations(page: Page) {
+  await page.evaluate(async () => {
+    await Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+      .map(animation => animation.finished.catch(() => undefined)));
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  });
+}
 async function loadDemo(page: Page) {
   await openPaired(page);
   await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
@@ -410,15 +417,21 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.locator("#recipient-error.error-balloon")).toBeVisible();
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
     await page.getByRole("button", {name: "Edit channel", exact: true}).click();
+    await settleFiniteAnimations(page);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
     await page.keyboard.press("Escape");
+    await settleFiniteAnimations(page);
     await members(page);
     await page.getByRole("button", {name: "Add agent", exact: true}).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
-    await expect(page.getByRole("dialog", {name: "Create agent", exact: true}).getByRole("combobox", {name: "Template", exact: true})).toHaveValue("claude");
+    const create = page.getByRole("dialog", {name: "Create agent", exact: true});
+    await expect(create.getByRole("combobox", {name: "Template", exact: true})).toHaveValue("claude");
+    await settleFiniteAnimations(page);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
-    await page.getByRole("dialog", {name: "Create agent", exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
+    await create.getByRole("button", {name: "Cancel", exact: true}).click();
+    await settleFiniteAnimations(page);
     const details = await editCodex(page);
     await expect(details.getByRole("group", {name: "Picture", exact: true})).toBeVisible();
+    await settleFiniteAnimations(page);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(tags).analyze()).violations).toEqual([]);
   });
 }

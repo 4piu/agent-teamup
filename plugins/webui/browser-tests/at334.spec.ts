@@ -73,6 +73,8 @@ for (const theme of ["light", "dark"] as const) {
     await card.getByRole("button", {name:/^Model: /}).click();
     const dialog = page.getByRole("dialog", {name:"Change opencode-worker a1b2c3's model", exact:true});
     await expect(dialog).toContainText("Applies when it next starts.");
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
+    await expect(page.locator(".member-sheet[data-ending-style], .member-sheet[data-closed]")).toHaveCount(0);
     await expectLayoutBounds(page, info, `${info.title} dialog`);
     expect((await new AxeBuilder({page}).options({resultTypes:["violations"]}).include('[role="dialog"]').withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa","wcag22aa"]).analyze()).violations).toEqual([]);
     await dialog.screenshot({path:info.outputPath(`change-model-${theme}.png`)});

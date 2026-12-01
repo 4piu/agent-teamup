@@ -87,10 +87,12 @@ test("a reconnect announces a missed arrival once and counts it as new", async (
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "Sent while the stream was down"}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:32:00Z", read_state: [p5Receipt("human_self")]}});
   await request.post(`${mock}/test/core-up`);
-  await expect(page.locator('#message-scroller li[data-message-id="msg_while_down"]')).toHaveCount(1, {timeout: 15_000});
   // ca46296 M-099 / owner (b), P7 R-34: missed arrivals count after reconnect.
   await expect(page.locator("main .visually-hidden[role=status]").filter({hasText: /new message/})).toHaveText("1 new message in # global");
-  await expect(page.getByRole("button", {name: /1 new message/})).toHaveCount(1);
+  const arrival = page.getByRole("button", {name: /1 new message/});
+  await expect(arrival).toHaveCount(1);
+  await arrival.click();
+  await expect(page.locator('#message-scroller li[data-message-id="msg_while_down"]')).toBeVisible({timeout: 15_000});
 });
 
 test("the conversation opens at the latest message", async ({page}) => {
