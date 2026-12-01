@@ -1,9 +1,9 @@
+import {armNativeTabScroll, expectNativeTabScroll} from "./native-tab-scroll";
 import {settleSeen, watchSeen} from "./seen-helpers";
 import {reachMessage} from "./conversation-window";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
-import {firstVisibleArticle} from "./conversation-window";
 import {touchDevice} from "./message-actions";
 import {latestBeforeUnread, seedDemoRead, seedLongDemo} from "./readscroll-test-setup";
 import {topAligned} from "./readscroll-fixture";
@@ -72,7 +72,7 @@ async function tabTo(page: Page, target: ReturnType<Page["locator"]>) {
   throw new Error(`not reached with ${bound} Tab presses: ${target}`);
 }
 
-test("native Tab focus leaves the in-flow unread bar in place, before deferred scroll-handler delivery", async ({page, request}, info) => {
+test("native Tab focus leaves the in-flow unread bar in place, after the browser scrolls", async ({page, request}, info) => {
   await page.setViewportSize({width: 833, height: 700});
   await seedLongDemo(request); await latestBeforeUnread(page);
   await loadDemo(page);
@@ -81,53 +81,24 @@ test("native Tab focus leaves the in-flow unread bar in place, before deferred s
   const count = await banner.textContent();
   const scroller = page.locator("#message-scroller");
   await scroller.focus();
-  expect(await scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  const beforeTab = await scroller.evaluate(element => element.scrollTop);
+  expect(beforeTab).toBeGreaterThan(0);
   let olderReads = 0;
   await page.route(messagesURL, route => {
     if (Number(new URL(route.request().url()).searchParams.get("at_or_before_sequence")) <= 100) olderReads++;
     return route.continue();
   });
-  await page.evaluate(() => {
-    const host = window as unknown as {__deferFocusScroll: boolean; __nativeFocusScrolls: number; __deliverFocusScroll: () => void};
-    host.__deferFocusScroll = true; host.__nativeFocusScrolls = 0;
-    window.addEventListener("scroll", event => {
-      if (host.__deferFocusScroll && (event.target as Element).id === "message-scroller") {
-        if (event.isTrusted) host.__nativeFocusScrolls++;
-        event.stopImmediatePropagation();
-      }
-    }, true);
-    host.__deliverFocusScroll = () => {
-      host.__deferFocusScroll = false;
-      document.querySelector("#message-scroller")!.dispatchEvent(new Event("scroll", {bubbles: false}));
-    };
-  });
+  await armNativeTabScroll(page);
   await page.keyboard.press("Tab");
+  const frame = await expectNativeTabScroll(page, beforeTab, info);
   const older = page.getByRole("button", {name: "Load older messages", exact: true});
   await expect(older).toBeFocused();
-  await expect.poll(() => page.evaluate(() => (window as unknown as {__nativeFocusScrolls: number}).__nativeFocusScrolls)).toBeGreaterThan(0);
-  // Focus dispatch has completed; only native scroll-handler delivery is held.
-  const centerHit = () => older.evaluate(element => {
-    const box = element.getBoundingClientRect();
-    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-    return {control: Boolean(hit && element.contains(hit)), hit: hit?.tagName + "." + hit?.className,
-      button: box.toJSON(), paging: element.parentElement!.getBoundingClientRect().toJSON()};
-  });
-  const hit = await centerHit();
-  const stop = await focusedStop(page);
-  await info.attach("post-focus-hit.json", {body: JSON.stringify({stop, hit}), contentType: "application/json"});
-  expect(hit.control).toBe(true);
-  expect(stop).toMatchObject({visible: true, covered: false, indicator: true});
-  const visible = await firstVisibleArticle(page);
-  const anchor = page.locator(`#message-scroller [data-message-id="${visible.id}"] article`);
-  const y = visible.top;
-  const relative = y - (await scroller.boundingBox())!.y;
-  await page.evaluate(() => (window as unknown as {__deliverFocusScroll: () => void}).__deliverFocusScroll());
-  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-  await expect(older).toBeFocused();
-  expect(await focusedStop(page)).toMatchObject({visible: true, covered: false});
-  expect((await centerHit()).control).toBe(true);
-  expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThan(4);
-  expect(Math.abs((await anchor.boundingBox())!.y - (await scroller.boundingBox())!.y - relative)).toBeLessThan(4);
+  expect(await focusedStop(page)).toMatchObject({visible: true, covered: false, indicator: true});
+  const anchor = page.locator(`#message-scroller [data-message-id="${frame.article}"] article`);
+  const anchorBox = await anchor.boundingBox();
+  expect(anchorBox).not.toBeNull();
+  expect(Math.abs(anchorBox!.y - frame.articleTop!)).toBeLessThan(4);
+  expect(Math.abs(anchorBox!.y - (await scroller.boundingBox())!.y - (frame.articleTop! - frame.viewportTop))).toBeLessThan(4);
   expect(olderReads).toBe(0);
   await scroller.evaluate(element => { element.scrollTop = 220; });
   await expect(banner).toBeVisible();
