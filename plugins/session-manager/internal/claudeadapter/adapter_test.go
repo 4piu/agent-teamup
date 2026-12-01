@@ -130,7 +130,7 @@ func TestClaudeLifecycleHasNoCreateEffectAndAttachNeverLaunches(t *testing.T) {
 	if last[len(last)-2] != "--resume" {
 		t.Fatal(last)
 	}
-	for _, call := range []func(context.Context, adapter.Subject) error{a.DeleteSession, a.ArchiveSession, a.Compact} {
+	for _, call := range []func(context.Context, adapter.Subject) error{a.ArchiveSession, a.Compact} {
 		if !errors.Is(call(context.Background(), s), adapter.ErrUnsupported) {
 			t.Fatal("unsupported operation had an effect")
 		}

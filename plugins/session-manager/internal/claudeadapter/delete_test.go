@@ -1,0 +1,113 @@
+package claudeadapter
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
+	"github.com/google/uuid"
+)
+
+func writeConversation(t *testing.T, dir, id string) (string, string) {
+	t.Helper()
+	transcript := filepath.Join(dir, id+".jsonl")
+	children := filepath.Join(dir, id)
+	if err := os.MkdirAll(children, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{transcript, filepath.Join(children, "agent.jsonl")} {
+		if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return transcript, children
+}
+
+func assertConversationPaths(t *testing.T, exists bool, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		_, err := os.Lstat(path)
+		if exists && err != nil || !exists && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("path %q: want exists=%t, stat error=%v", path, exists, err)
+		}
+	}
+}
+
+func TestDeleteSessionRequiresStop(t *testing.T) {
+	project := t.TempDir()
+	config := t.TempDir()
+	native := &fakeNative{done: make(chan struct{})}
+	a := &Adapter{Project: project, ConfigDir: config, Launch: func(_ context.Context, _ claude.LaunchOptions) (Native, error) {
+		return native, nil
+	}}
+	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+	transcript, children := writeConversation(t, filepath.Join(config, "projects", folderSlug(project)), subject.Value)
+	if _, err := a.Start(t.Context(), adapter.Launch{Subject: subject, Folder: project}); err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop(t.Context(), subject)
+	if err := a.DeleteSession(t.Context(), subject); err == nil {
+		t.Error("DeleteSession succeeded while the process was running")
+	}
+	assertConversationPaths(t, true, transcript, children, filepath.Join(children, "agent.jsonl"))
+	if err := a.Stop(t.Context(), subject); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.DeleteSession(t.Context(), subject); err != nil {
+		t.Fatalf("DeleteSession after Stop: %v", err)
+	}
+	assertConversationPaths(t, false, transcript, children)
+}
+
+func TestDeleteSessionOnlyItsFiles(t *testing.T) {
+	a := &Adapter{Project: "/preferred/project", ConfigDir: t.TempDir()}
+	projects := filepath.Join(a.ConfigDir, "projects")
+	preferred := filepath.Join(projects, folderSlug(a.Project))
+	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+	transcript, children := writeConversation(t, preferred, subject.Value)
+	otherTranscript, otherChildren := writeConversation(t, preferred, uuid.NewString())
+	duplicateTranscript, duplicateChildren := writeConversation(t, filepath.Join(projects, "!earlier"), subject.Value)
+	bad := adapter.Subject{Namespace: Namespace, Value: "../invalid"}
+	badTranscript, badChildren := writeConversation(t, preferred, bad.Value)
+	if err := a.DeleteSession(t.Context(), bad); err == nil {
+		t.Error("DeleteSession accepted a non-UUID subject")
+	}
+	assertConversationPaths(t, true, transcript, children, badTranscript, badChildren, otherTranscript, otherChildren, duplicateTranscript, duplicateChildren)
+	if err := a.DeleteSession(t.Context(), subject); err != nil {
+		t.Fatal(err)
+	}
+	assertConversationPaths(t, false, transcript, children)
+	assertConversationPaths(t, true, badTranscript, badChildren, otherTranscript, otherChildren, duplicateTranscript, duplicateChildren)
+}
+
+func TestDeleteSessionFallbackAndAlreadyGone(t *testing.T) {
+	a := &Adapter{Project: "/another/project", ConfigDir: t.TempDir()}
+	subject := adapter.Subject{Namespace: Namespace, Value: uuid.NewString()}
+	transcript, children := writeConversation(t, filepath.Join(a.ConfigDir, "projects", "another-project"), subject.Value)
+	for i := 1; i <= 2; i++ {
+		if err := a.DeleteSession(t.Context(), subject); err != nil {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+		assertConversationPaths(t, false, transcript, children)
+	}
+}
+
+func TestDeleteSessionCapability(t *testing.T) {
+	a := &Adapter{ConfigDir: t.TempDir(), Launch: func(_ context.Context, _ claude.LaunchOptions) (Native, error) {
+		return &fakeNative{done: make(chan struct{})}, nil
+	}}
+	live, err := a.Capabilities(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, caps := range []adapter.Capabilities{a.Static(), live} {
+		if !slices.Equal(caps.RemoveOptions, []string{"keep", "delete"}) {
+			t.Errorf("RemoveOptions = %v, want keep and delete", caps.RemoveOptions)
+		}
+	}
+}
