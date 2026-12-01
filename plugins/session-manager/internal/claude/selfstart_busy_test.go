@@ -66,3 +66,52 @@ func TestP413LandedTurnReportsBusyOnce(t *testing.T) {
 		t.Fatalf("landed turn callbacks = %v, want [busy idle]", kinds)
 	}
 }
+
+func TestP413QueuedLandingAcrossSelfStartedResult(t *testing.T) {
+	for _, anotherSelfStart := range []bool{false, true} {
+		name := "queued prompt starts next"
+		if anotherSelfStart {
+			name = "another self-start before queued prompt"
+		}
+		t.Run(name, func(t *testing.T) {
+			const queuedID = "33333333-3333-4333-8333-333333333333"
+			frames := recording(t, "p413-background-turn.jsonl")
+			c := runtimeController()
+			c.managed = true
+			c.stdin = &boundedWriter{count: -1}
+
+			var kinds []string
+			c.observe = func(kind string, _ error) { kinds = append(kinds, kind) }
+			if err := c.Land(context.Background(), p413PromptID, "Run sleep 20 in the background"); err != nil {
+				t.Fatal(err)
+			}
+
+			line := 2
+			c.frame = func(json.RawMessage) {
+				line++
+				if line == 14 {
+					// Land arrives just before Claude reports the self-started init.
+					if err := c.Land(context.Background(), queuedID, "Queued mail"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+
+			queuedInit := strings.ReplaceAll(frames[0], p413PromptID, queuedID)
+			queuedResult := strings.ReplaceAll(frames[7], p413PromptID, queuedID)
+			want := []string{"busy", "idle", "busy", "idle"}
+			if anotherSelfStart {
+				// This init has no caller UUID, despite the queued prompt.
+				frames = append(frames, frames[12:15]...)
+				want = append(want, "busy", "idle")
+			}
+			frames = append(frames, queuedInit, queuedResult)
+			want = append(want, "idle")
+
+			c.readLoop(strings.NewReader(strings.Join(frames, "\n")))
+			if !slices.Equal(kinds, want) {
+				t.Fatalf("callbacks = %v, want %v", kinds, want)
+			}
+		})
+	}
+}

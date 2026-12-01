@@ -120,6 +120,8 @@ type streamEnvelope struct {
 	NumTurns        json.RawMessage `json:"num_turns"`
 	Message         json.RawMessage `json:"message"`
 	Response        json.RawMessage `json:"response"`
+	// An optional init marker. Keep it raw so malformed markers do not end the stream.
+	UserMessageUUIDs json.RawMessage `json:"user_message_uuids"`
 	// Telemetry stays raw here and is decoded per item by the observe
 	// functions below, so a malformed value never fails this decode and
 	// ends the stream.
@@ -865,9 +867,10 @@ func (c *Controller) accept(event streamEnvelope) error {
 			c.capabilities[capability] = true
 		}
 		// A later init with no identified delivery running opens a turn
-		// Claude started itself. Managed Land already marks its turns busy.
+		// Claude started itself unless the init names a landed prompt. Land
+		// already reported Busy for that prompt, even if a result intervened.
 		if c.initialized && !c.callerTurnStartedLocked() {
-			busy = c.managed && !c.nativeTurn
+			busy = c.managed && !c.nativeTurn && !c.initNamesLandedPromptLocked(event)
 			c.nativeTurn = true
 		}
 		c.initialized = true
@@ -1019,6 +1022,22 @@ func advance(d *delivery, state, sessionID string) error {
 	d.state = state
 	d.sessionID = sessionID
 	return nil
+}
+
+func (c *Controller) initNamesLandedPromptLocked(event streamEnvelope) bool {
+	if len(c.turn.pending) == 0 || len(event.UserMessageUUIDs) == 0 {
+		return false
+	}
+	var ids []string
+	if json.Unmarshal(event.UserMessageUUIDs, &ids) != nil {
+		return false
+	}
+	for _, id := range ids {
+		if c.turn.pending[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // callerTurnStartedLocked reports whether an identified delivery is running,
