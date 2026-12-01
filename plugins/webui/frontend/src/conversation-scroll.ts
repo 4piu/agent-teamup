@@ -210,6 +210,13 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     previous.current = {channelID, lastSequence: last?.accepted_sequence, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, serial: change?.serial};
   }, [messages, change, channelID, channelName, selfID, scrollToBottom, recordPosition, restoreAnchor, announce]);
 
+  // A large native scroll can arrive before the virtual range commits. If
+  // none of the old articles intersected the viewport, capture the new range
+  // as it mounts, before an automatic history response needs the anchor.
+  useLayoutEffect(() => {
+    if (virtualState.current && !anchor.current) recordPosition();
+  });
+
   // A resize (window, zoom, phone keyboard, composer growth) keeps a reader at
   // the bottom there, and otherwise keeps the anchored message in place.
   const observed = useRef<{element: HTMLElement; list?: HTMLOListElement | null; observer: ResizeObserver}>(undefined);

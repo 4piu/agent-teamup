@@ -342,3 +342,22 @@ test("a prepend holds the visible article when its day heading moves to the olde
   expect(row("m100")!.querySelector("h3")).toBeNull();
   expect(Math.abs(article.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
 });
+
+test("a native scroll across a virtual range records the newly mounted article before autoload", async () => {
+  const {Harness, row, viewport} = setupVirtualHarness({deferScroll: true, showDayHeading: true});
+  await act(async () => root.render(<Harness start={100} />));
+  await act(async () => viewport().dispatchEvent(new Event("scroll")));
+  expect(row("m100")).toBeNull();
+
+  await act(async () => {
+    viewport().scrollTop = 0;
+    viewport().dispatchEvent(new Event("scroll"));
+  });
+  const article = row("m100")!.querySelector("article")!;
+  const top = article.getBoundingClientRect().top;
+
+  await act(async () => root.render(<Harness start={70} serial={1} />));
+
+  expect(article.isConnected).toBe(true);
+  expect(Math.abs(article.getBoundingClientRect().top - top)).toBeLessThanOrEqual(1);
+});
