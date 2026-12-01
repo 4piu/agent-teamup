@@ -1,0 +1,219 @@
+import AxeBuilder from "@axe-core/playwright";
+import {expect, test, type Locator, type Page} from "./csp-test";
+import {expectPageConnected, openPaired} from "./auth-helpers";
+import {expectLayoutBounds} from "./bounds";
+import {openSettings} from "./phone-controls";
+
+const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+const instructions = "Every member reads these when it joins.";
+const reports = "Sends this page's errors and slow moments to the Teamup developers.";
+const insecure = "Notifications need HTTPS or localhost. Open the page at localhost on this computer to turn them on.";
+const leftover = "Check for a leftover process, then Restart again.";
+
+test.beforeEach(async ({request}) => {
+  expect((await request.post(`${origin}/test/reset`)).ok()).toBe(true);
+  expect((await request.post(`${origin}/test/seed-demo`)).ok()).toBe(true);
+});
+
+async function settings(page: Page) {
+  await openPaired(page);
+  await expectPageConnected(page);
+  await openSettings(page);
+  return page.getByRole("dialog", {name: "Settings", exact: true});
+}
+
+function tip(scope: Locator, name: string) {
+  return scope.getByRole("button", {name, exact: true});
+}
+
+function bubble(page: Page, name: string) {
+  return page.getByRole("dialog", {name, exact: true});
+}
+
+async function assertBubble(page: Page, trigger: Locator, name: string, description: string) {
+  const popup = bubble(page, name);
+  await expect(popup).toBeVisible();
+  await expect(popup.getByText(description, {exact: true})).toBeVisible();
+  await expect(trigger).toHaveAccessibleDescription(description);
+  return popup;
+}
+
+async function plugins(page: Page) {
+  await page.route(url => url.pathname.endsWith("/api/v1/plugins"), route => route.fulfill({json: {plugins: [
+    {plugin_id: "teamup.session-manager", component_kind: "service", state: "running", enabled: true,
+      restart_needed: true, observed_version: "2.0.0", running_version: "1.0.0", managed_adapters: []},
+    {plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false,
+      restart_needed: false, runtime_state: "stopping", runtime_reason: "stop_unconfirmed", managed_adapters: []},
+  ]}}));
+}
+
+for (const [state, description] of [
+  ["insecure", insecure],
+  ["denied", "Your browser blocked notifications for this page."],
+  ["unsupported", "This browser cannot show notifications."],
+  ["sound", "This browser didn't allow sound."],
+] as const) {
+  test(`AT-426 A-3/A-4: ${state} warning replaces inline help and describes its icon`, async ({page}) => {
+    await page.addInitScript(state => {
+      if (state === "insecure") Object.defineProperty(window, "isSecureContext", {value: false});
+      if (state === "unsupported") Object.defineProperty(window, "Notification", {value: undefined});
+      if (state === "denied") Object.defineProperty(Notification, "permission", {value: "denied"});
+      if (state === "sound") AudioContext.prototype.resume = () => Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+    }, state);
+    const panel = await settings(page);
+    const label = state === "sound" ? "Message sound" : "Desktop notifications";
+    const name = `Why ${label} is unavailable`;
+    await expect(panel.getByRole("switch", {name: label, exact: true})).toBeVisible();
+    const warning = tip(panel, name);
+    await expect(warning).toBeVisible({timeout: 4000});
+    await expect(panel.getByText(description, {exact: true})).toBeHidden();
+    await warning.click();
+    await assertBubble(page, warning, name, description);
+  });
+}
+
+test("AT-426 A-2: hover leave, keyboard focus and Escape restore focus", async ({page}, info) => {
+  test.skip(info.project.name === "phone", "Hover and desktop keyboard navigation.");
+  const panel = await settings(page);
+  await panel.getByRole("tab", {name: "Room", exact: true}).click();
+  const name = "About Room instructions";
+  const trigger = tip(panel, name);
+  await expect(trigger).toBeVisible({timeout: 4000});
+  await trigger.hover();
+  const popup = await assertBubble(page, trigger, name, instructions);
+  await page.mouse.move(0, 0);
+  await expect(popup).toBeHidden();
+
+  // Move backwards through the real Tab order from within the row.
+  await panel.getByRole("textbox", {name: "Room instructions", exact: true}).focus();
+  for (let step = 0; step < 5; step++) {
+    await page.keyboard.press("Shift+Tab");
+    if (await trigger.evaluate(element => element === document.activeElement)) break;
+  }
+  await expect(trigger).toBeFocused();
+  await assertBubble(page, trigger, name, instructions);
+  await page.keyboard.press("Escape");
+  await expect(popup).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test("AT-426 A-2: phone tap, second tap and outside dismissal", async ({page}, info) => {
+  test.skip(info.project.name !== "phone", "Touch input.");
+  const panel = await settings(page);
+  await panel.getByRole("tab", {name: "Room", exact: true}).tap();
+  const name = "About Room instructions";
+  const trigger = tip(panel, name);
+  await expect(trigger).toBeVisible({timeout: 4000});
+  await trigger.tap();
+  const popup = await assertBubble(page, trigger, name, instructions);
+  await trigger.tap();
+  await expect(popup).toBeHidden();
+  await trigger.tap();
+  await expect(popup).toBeVisible();
+  await panel.getByRole("heading", {name: "Settings", exact: true}).tap();
+  await expect(popup).toBeHidden();
+});
+
+test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) => {
+  await plugins(page);
+  const panel = await settings(page);
+  await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
+  for (const [plugin, description] of [["Session manager", "Update installed — Restart to apply"], ["Discord bridge", leftover]]) {
+    const name = `Why ${plugin} is unavailable`;
+    const warning = tip(panel, name);
+    await expect(warning).toBeVisible({timeout: 4000});
+    await expect(panel.getByText(description, {exact: true})).toBeHidden();
+    await warning.click();
+    await assertBubble(page, warning, name, description);
+    await page.keyboard.press("Escape");
+    await expect(bubble(page, name)).toBeHidden();
+  }
+  await expect(panel.getByText("Version 2.0.0 (running 1.0.0)", {exact: true})).toBeVisible();
+  await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+  for (const [plugin, description] of [["Session manager", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
+    const card = panel.locator("details.runtime-card").filter({has: panel.locator("summary").getByText(plugin, {exact: true})});
+    const name = `Why ${plugin} is unavailable`;
+    const warning = tip(card, name);
+    await warning.click();
+    await assertBubble(page, warning, name, description);
+    await expect(card).not.toHaveAttribute("open", "");
+    await page.keyboard.press("Escape");
+    await expect(bubble(page, name)).toBeHidden();
+    await card.locator("summary").getByText(plugin, {exact: true}).click();
+    await expect(card).toHaveAttribute("open", "");
+  }
+});
+
+for (const width of [1440, 900, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`AT-426 A-6: Settings and plugin bounds and axe at ${width} ${theme}`, async ({page}, info) => {
+      test.skip((info.project.name === "phone") !== (width === 390), "Use the matching input profile for the width.");
+      await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+      await page.emulateMedia({colorScheme: theme});
+      await page.addInitScript(() => Object.defineProperty(window, "isSecureContext", {value: false}));
+      await plugins(page);
+      const panel = await settings(page);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      async function scan(surface: string, name?: string) {
+        await expectLayoutBounds(page, info, surface, ".settings-panel");
+        const axe = new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel");
+        if (name) {
+          const popup = bubble(page, name);
+          await expect(popup).toBeVisible();
+          await popup.evaluate(async element => {
+            await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+          });
+          const box = await popup.boundingBox();
+          expect(box, surface).not.toBeNull();
+          const gutter = width === 390 ? 16 : 0;
+          expect.soft(box!.width, surface).toBeLessThanOrEqual(Math.min(280, width - 2 * gutter) + 0.5);
+          expect.soft(box!.x, surface).toBeGreaterThanOrEqual(gutter - 0.5);
+          expect.soft(box!.x + box!.width, surface).toBeLessThanOrEqual(width - gutter + 0.5);
+          expect.soft(box!.y, surface).toBeGreaterThanOrEqual(-0.5);
+          expect.soft(box!.y + box!.height, surface).toBeLessThanOrEqual(page.viewportSize()!.height + 0.5);
+          await expectLayoutBounds(page, info, `${surface} bubble`, ".ui-info-bubble[data-open]");
+          axe.include(".ui-info-bubble[data-open]");
+        }
+        expect((await axe.analyze()).violations, surface).toEqual([]);
+        if (name) {
+          await page.keyboard.press("Escape");
+          await expect(bubble(page, name)).toBeHidden();
+        }
+      }
+
+      const reportName = "About Send error reports from this browser";
+      const report = tip(panel, reportName);
+      await expect(report).toBeVisible({timeout: 4000});
+      await report.click();
+      await assertBubble(page, report, reportName, reports);
+      await scan("General", reportName);
+
+      await panel.getByRole("tab", {name: "Room", exact: true}).click();
+      const roomInfo = "About Room instructions";
+      await tip(panel, roomInfo).click();
+      await scan("Room", roomInfo);
+      const advanced = panel.getByRole("button", {name: "Advanced", exact: true});
+      await tip(panel, "About Advanced").click();
+      await expect(advanced).toHaveAttribute("aria-expanded", "false");
+      await page.keyboard.press("Escape");
+      await advanced.click();
+      await expect(advanced).toHaveAttribute("aria-expanded", "true");
+      await tip(panel, "About Advanced").click();
+      await scan("Advanced", "About Advanced");
+
+      await panel.getByRole("tab", {name: "Access", exact: true}).click();
+      await expect(panel.getByText("Pair a browser", {exact: true})).toBeVisible();
+      await scan("Access");
+
+      await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
+      const pluginWarning = "Why Session manager is unavailable";
+      await tip(panel, pluginWarning).click();
+      await scan("Plugins list", pluginWarning);
+
+      await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+      await panel.locator("details.runtime-card summary").getByText("Discord bridge", {exact: true}).click();
+      await tip(panel, "About Enable").click();
+      await scan("Plugin details", "About Enable");
+    });
+  }
+}
