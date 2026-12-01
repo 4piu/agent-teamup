@@ -12,7 +12,7 @@ function setup() {
   vi.useFakeTimers();vi.setSystemTime(100_000);
   let shared = 0;
   const write = vi.fn((time: number) => {shared = time;});
-  const clock: AwayClock = {now:Date.now,later:(fn,ms)=>Number(setTimeout(fn,ms)),cancel:clearTimeout,readActivity:()=>shared,writeActivity:write};
+  const clock: AwayClock = {report:async()=>{},now:Date.now,later:(fn,ms)=>Number(setTimeout(fn,ms)),cancel:clearTimeout,readActivity:()=>shared,writeActivity:write};
   const send = vi.fn(async (state: HumanStatusState) => status(state,true));
   const auto = new AutoAway(clock,send);auto.observe(status("available"));auto.configure(5);
   return {auto,send,write};

@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {AutoAway, type AwayClock} from "./human-status";
+import {HTTPError} from "./transport";
 import {RoomController, type RoomTransport} from "./state";
 import type {HumanStatus, HumanStatusState} from "./types";
 
@@ -9,12 +10,13 @@ afterEach(() => vi.useRealTimers());
 function setup() {
   let shared = 0;
   const writes = vi.fn((time: number) => { shared = time; });
-  const clock: AwayClock = {now: Date.now, later: (callback, ms) => Number(setTimeout(callback, ms)), cancel: clearTimeout,
+  const report = vi.fn(async () => {});
+  const clock: AwayClock = {report, now: Date.now, later: (callback, ms) => Number(setTimeout(callback, ms)), cancel: clearTimeout,
     readActivity: () => shared, writeActivity: writes};
-  const send = vi.fn(async (state: HumanStatusState, _signal: AbortSignal) => status(state, state === "away"));
+  const send = vi.fn(async (state: HumanStatusState, _signal: AbortSignal, _idle?: number) => status(state, state === "away"));
   const machine = new AutoAway(clock, send);
   machine.observe(status()); machine.configure(5);
-  return {machine, send, writes, setShared: (time: number) => { shared = time; }};
+  return {machine, send, writes, report, setShared: (time: number) => { shared = time; }};
 }
 it("coalesces a burst into immediate and trailing writes of the latest activity", async () => {
   const {machine, writes} = setup();
@@ -36,7 +38,7 @@ it("restores automatic Available immediately while an activity write is queued",
 it("marks idle away and restores only on real activity", async () => {
   const {machine, send} = setup();
   await vi.advanceTimersByTimeAsync(299_999); expect(send).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1); expect(send).toHaveBeenCalledWith("away", expect.any(AbortSignal));
+  await vi.advanceTimersByTimeAsync(1); expect(send).toHaveBeenCalledWith("away", expect.any(AbortSignal), 5);
   machine.observe(status("away", true));
   expect(send).toHaveBeenCalledTimes(1);
   machine.activity(); await Promise.resolve(); expect(send).toHaveBeenLastCalledWith("available", expect.any(AbortSignal));
@@ -88,4 +90,35 @@ it("the controller uses activity only for a manual choice, before the passive PU
   fetchJSON.mockClear(); fetchJSON.mockRejectedValueOnce(new Error("activity refused"));
   await expect(controller.setHumanStatus("available", false)).rejects.toThrow("activity refused");
   expect(fetchJSON).toHaveBeenCalledTimes(1);
+});
+
+it("A-5: continuous activity reports at once, then at most once a minute, the last after the last activity", async () => {
+  const {machine, report} = setup();
+  for (let second = 0; second < 300; second++) { machine.activity(); await vi.advanceTimersByTimeAsync(1000); }
+  expect(report.mock.calls.length).toBeGreaterThanOrEqual(5); expect(report.mock.calls.length).toBeLessThanOrEqual(6);
+  machine.activity(); await vi.advanceTimersByTimeAsync(60_000);
+  const count = report.mock.calls.length; await vi.advanceTimersByTimeAsync(600_000); expect(report).toHaveBeenCalledTimes(count); machine.stop();
+});
+it("a failed activity report is not retried; the next activity reports again", async () => {
+  const {machine, report} = setup(); report.mockRejectedValueOnce(new Error("down"));
+  machine.activity(); await vi.advanceTimersByTimeAsync(120_000); expect(report).toHaveBeenCalledTimes(1);
+  machine.activity(); expect(report).toHaveBeenCalledTimes(2); machine.stop();
+});
+it("A-6: active_elsewhere re-arms the away after the named time, not before; the away carries idle_minutes", async () => {
+  const {machine, send} = setup();
+  send.mockRejectedValueOnce(new HTTPError(409, {error: "active_elsewhere", retry_after_ms: 120_000}));
+  await vi.advanceTimersByTimeAsync(300_000); expect(send).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(0); expect(send.mock.calls[0][2]).toBe(5);
+  await vi.advanceTimersByTimeAsync(119_999); expect(send).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(2); expect(send).toHaveBeenCalledTimes(2); machine.stop();
+});
+it("the controller reports activity with a bare POST and sends idle_minutes only for an automatic away", async () => {
+  const fetchJSON = vi.fn(async (path: string) => path.endsWith("human-status") ? {human_status: status("away", true)} : undefined);
+  const controller = new RoomController({fetchJSON} as unknown as RoomTransport); controller.stop();
+  await controller.reportHumanActivity();
+  expect(fetchJSON).toHaveBeenLastCalledWith("/api/v1/session/human-activity", {method: "POST", signal: undefined});
+  await controller.setHumanStatus("away", true, undefined, 10);
+  expect(JSON.parse((fetchJSON.mock.lastCall as unknown as [string, {body: string}])[1].body)).toEqual({state: "away", automatic: true, idle_minutes: 10});
+  await controller.setHumanStatus("available", true);
+  expect(JSON.parse((fetchJSON.mock.lastCall as unknown as [string, {body: string}])[1].body)).toEqual({state: "available", automatic: true});
 });

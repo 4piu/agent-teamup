@@ -234,7 +234,11 @@ export class RoomController {
 
   current(): RoomView { return this.state; }
 
-  async setHumanStatus(state: HumanStatusState, automatic: boolean, signal?: AbortSignal): Promise<HumanStatus> {
+  /** The person was active in this browser; the room keeps its own time (AT-415). */
+  async reportHumanActivity(signal?: AbortSignal): Promise<void> {
+    await this.transport.fetchJSON("/api/v1/session/human-activity", {method: "POST", signal});
+  }
+  async setHumanStatus(state: HumanStatusState, automatic: boolean, signal?: AbortSignal, idleMinutes?: number): Promise<HumanStatus> {
     // Decision: the status PUT is always passive; manual choices separately
     // record use, like explicit mailbox handling. Serves: active choices wake
     // the room, timers do not. Alternative: inspect the body in the proxy.
@@ -242,7 +246,7 @@ export class RoomController {
     if (!automatic) await this.transport.fetchJSON("/api/v1/session:use", {method: "POST", signal});
     if (signal?.aborted) throw new DOMException("Status choice retired", "AbortError");
     const result = await this.transport.fetchJSON<{human_status: HumanStatus}>("/api/v1/session/human-status", {
-      method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify({state, automatic}), signal
+      method: "PUT", headers: {"Content-Type": "application/json"}, body: JSON.stringify(automatic && state === "away" ? {state, automatic, idle_minutes: idleMinutes} : {state, automatic}), signal
     });
     // Member/live events are authoritative: a late PUT response cannot roll back a newer manual choice in the view.
     return result.human_status;

@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState} from "react";
 import type {HumanStatus, HumanStatusState} from "./types";
 import type {RoomController} from "./state";
+import {HTTPError} from "./transport";
 import {preferenceKey, useBrowserStorage, usePreference} from "./browser-storage";
 
 export const awayChoices = [5, 10, 15, 30, 60, 0] as const;
-export interface AwayClock {now(): number; later(callback: () => void, ms: number): number; cancel(handle: number): void; readActivity(): number; writeActivity(time: number): void}
+export interface AwayClock {report(): Promise<void>; now(): number; later(callback: () => void, ms: number): number; cancel(handle: number): void; readActivity(): number; writeActivity(time: number): void}
 
 // Decision: one inactivity timer per tab, sharing activity via storage.
 // Serves: automatic away without keeping the room running. Evidence: only
@@ -19,9 +20,11 @@ export class AutoAway {
   private lastActivity: number;
   private lastActivityWrite?: number;
   private activityWrite?: number;
+  private lastReport?: number;
+  private trailingReport?: number;
   private restore = false;
   private stopped = false;
-  constructor(private readonly clock: AwayClock, private readonly send: (state: HumanStatusState, signal: AbortSignal) => Promise<HumanStatus>) {
+  constructor(private readonly clock: AwayClock, private readonly send: (state: HumanStatusState, signal: AbortSignal, idleMinutes?: number) => Promise<HumanStatus>) {
     this.lastActivity = clock.now();
   }
   configure(minutes: number) {
@@ -36,9 +39,26 @@ export class AutoAway {
   activity() {
     if (this.stopped) return;
     this.lastActivity = this.clock.now();
+    this.reportActivity();
     this.shareActivity();
     this.restoreOnActivity();
     this.arm();
+  }
+  // One report to the room at once, then at most one a minute; the latest
+  // activity is always reported by the trailing one. A failed report is not
+  // retried: the next activity reports again.
+  private reportActivity() {
+    const now = this.clock.now();
+    if (this.lastReport === undefined || now - this.lastReport >= 60_000) {
+      if (this.trailingReport !== undefined) this.clock.cancel(this.trailingReport);
+      this.trailingReport = undefined; this.sendReport();
+    } else if (this.trailingReport === undefined) {
+      this.trailingReport = this.clock.later(() => { this.trailingReport = undefined; this.sendReport(); }, this.lastReport + 60_000 - now);
+    }
+  }
+  private sendReport() {
+    this.lastReport = this.clock.now();
+    this.clock.report().catch(() => { /* the next activity reports again */ });
   }
   private shareActivity() {
     const now = this.clock.now();
@@ -62,7 +82,7 @@ export class AutoAway {
   }
   // A queued storage-only write completes at its deadline so the final
   // activity is shared without an early extra write. It sends no request.
-  stop() { this.stopped = true; this.epoch++; this.pending?.abort.abort(); if (this.timer !== undefined) this.clock.cancel(this.timer); }
+  stop() { this.stopped = true; if (this.trailingReport !== undefined) this.clock.cancel(this.trailingReport); this.trailingReport = undefined; this.epoch++; this.pending?.abort.abort(); if (this.timer !== undefined) this.clock.cancel(this.timer); }
   private arm() {
     if (this.timer !== undefined) this.clock.cancel(this.timer);
     this.timer = undefined;
@@ -77,10 +97,14 @@ export class AutoAway {
       else this.request("away");
     }, remaining);
   }
+  private retryAfter(ms: number) {
+    if (this.timer !== undefined) this.clock.cancel(this.timer);
+    this.timer = this.clock.later(() => { this.timer = undefined; this.arm(); }, ms);
+  }
   private request(state: HumanStatusState) {
     const epoch = this.epoch, abort = new AbortController();
     this.pending = {state, abort};
-    void this.send(state, abort.signal).then((status) => {
+    void (state === "away" ? this.send(state, abort.signal, this.minutes) : this.send(state, abort.signal)).then((status) => {
       if (epoch !== this.epoch || this.stopped) return;
       this.status = status;
       this.pending = undefined;
@@ -89,10 +113,19 @@ export class AutoAway {
     }).catch((error) => {
       if (epoch !== this.epoch || this.stopped) return;
       this.pending = undefined; this.restore = false;
+      // The room saw this person active in another browser: wait for the time it names.
+      const wait = activeElsewhere(error);
+      if (wait !== undefined) { this.retryAfter(wait); return; }
       console.warn("Automatic status change was refused.", error);
       // No retry loop; activity/status changes re-evaluate.
     });
   }
+}
+
+function activeElsewhere(error: unknown): number | undefined {
+  if (!(error instanceof HTTPError) || error.status !== 409) return undefined;
+  const body = error.document as {error?: unknown; retry_after_ms?: unknown} | null | undefined;
+  return body?.error === "active_elsewhere" && typeof body.retry_after_ms === "number" && body.retry_after_ms > 0 ? body.retry_after_ms : undefined;
 }
 
 export function useHumanStatus(controller: RoomController, memberID: string | undefined, status?: HumanStatus | null) {
@@ -107,10 +140,10 @@ export function useHumanStatus(controller: RoomController, memberID: string | un
     if (!memberID) return;
     // Native browser methods need their Window receiver. The fake-clock
     // equivalents don't, so the real-room gate also exercises native time.
-    const clock: AwayClock = {now: Date.now, later: (cb, ms) => window.setTimeout(cb, ms), cancel: (handle) => window.clearTimeout(handle),
+    const clock: AwayClock = {report: () => controller.reportHumanActivity(), now: Date.now, later: (cb, ms) => window.setTimeout(cb, ms), cancel: (handle) => window.clearTimeout(handle),
       readActivity: () => store.read("last-human-activity", memberID),
       writeActivity: (time) => store.write("last-human-activity", time, memberID)};
-    const auto = new AutoAway(clock, (state, signal) => controller.setHumanStatus(state, true, signal));
+    const auto = new AutoAway(clock, (state, signal, idle) => controller.setHumanStatus(state, true, signal, idle));
     machine.current = auto; auto.observe(statusRef.current); auto.configure(store.read("auto-away-minutes"));
     const activity = () => auto.activity();
     const storage = (event: StorageEvent) => {

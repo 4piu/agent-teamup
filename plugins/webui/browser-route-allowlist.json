@@ -15,6 +15,7 @@
     ["GET", "/v1/snapshot"],
     ["GET", "/v1/events"],
     ["PUT", "/v1/session/human-status"],
+    ["POST", "/v1/session/human-activity"],
     ["GET", "/v1/members"],
     ["GET", "/v1/members/{}"],
     ["PATCH", "/v1/members/{}"],

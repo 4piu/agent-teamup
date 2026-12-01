@@ -21,7 +21,7 @@ it.each(["involving","mentions"] as const)("A-7 default auto-away snapshot reads
   };
   const controller={involvingMessages:read,mentionedMessages:read,retainMessageWindow(){},releaseMessageWindow(){}} as unknown as RoomController;
   function View(){const [snapshot,setSnapshot]=useState(initial);replace=setSnapshot;const {results,run}=usePersonalWindow(snapshot,0,160,controller,kind);return <><button onClick={()=>void run(true)}>Older</button><output>{results?.messages.length}</output></>;}
-  const clock:AwayClock={now:Date.now,later:(fn,ms)=>setTimeout(fn,ms) as unknown as number,cancel:id=>clearTimeout(id),readActivity:()=>0,writeActivity(){}};
+  const clock:AwayClock={report:async()=>{},now:Date.now,later:(fn,ms)=>setTimeout(fn,ms) as unknown as number,cancel:id=>clearTimeout(id),readActivity:()=>0,writeActivity(){}};
   const machine=new AutoAway(clock,async(state)=>{
     sends.push(state);
     // The real mock publishes a new snapshot on this PUT; this probe supplies
