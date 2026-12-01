@@ -677,14 +677,15 @@ func ensurePluginConfigActive(projectRoot, pluginID, configPath string) error {
 }
 
 // bootstrapEnvironment gives a service plugin a clean, predictable
-// environment: the locale, time zone, home and XDG directories, PATH and
-// CODEX_HOME it needs, plus the bootstrap descriptor. Anything else in the
-// core's environment would make plugin behaviour depend on how the core
-// happened to be started.
+// environment: locale, time zone, home and XDG directories, PATH, and the
+// Claude and Codex store overrides, plus the bootstrap descriptor. Passing
+// the rest of the core's environment would make plugin behaviour depend on
+// how the core happened to be started.
 func bootstrapEnvironment(environment []string) []string {
 	allowed := map[string]struct{}{
 		"HOME": {}, "PATH": {}, "LANG": {}, "LC_ALL": {}, "LC_CTYPE": {}, "TZ": {}, "TMPDIR": {},
-		"CODEX_HOME": {}, "XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_RUNTIME_DIR": {},
+		"CLAUDE_CONFIG_DIR": {}, "CODEX_HOME": {},
+		"XDG_CONFIG_HOME": {}, "XDG_DATA_HOME": {}, "XDG_CACHE_HOME": {}, "XDG_RUNTIME_DIR": {},
 	}
 	result := make([]string, 0, len(allowed)+1)
 	for _, value := range environment {
