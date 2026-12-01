@@ -1261,6 +1261,26 @@ func waitFor(t *testing.T, timeout time.Duration, condition func() bool) {
 	t.Fatal("condition did not become true")
 }
 
+func TestLauncherDoesNotServeSourceMaps(t *testing.T) {
+	fixture := newCoreFixture(t)
+	running := startTestLauncher(t, fixture, Options{})
+	cookie := pairTestBrowser(t, running, "Source map check")
+
+	for _, asset := range []struct {
+		name string
+		want int
+	}{{"app.js", http.StatusOK}, {"app.js.map", http.StatusNotFound}} {
+		response, err := http.DefaultClient.Do(browserRequest(t, http.MethodGet, running.baseURL+"/"+asset.name, cookie, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != asset.want {
+			t.Errorf("GET %s returned %d, want %d", asset.name, response.StatusCode, asset.want)
+		}
+	}
+}
+
 func TestMainPackageBuildInputsRemainCredentialFree(t *testing.T) {
 	data, err := os.ReadFile("assets/app.js")
 	if err != nil {

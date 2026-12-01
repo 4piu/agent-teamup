@@ -8,14 +8,15 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && node frontend/tools/build.mjs",
     "test": "node frontend/tools/run-unit-tests.mjs",
     "test:browser": "node browser-tests/run-browser-container.mjs browser",
     "test:browser:at367": "node browser-tests/run-browser-container.mjs at367",
     "test:browser:at367:touch": "node browser-tests/run-browser-container.mjs at367-touch",
     "test:browser:real": "playwright test --config playwright.real.config.ts",
     "test:browser:catalog": "node browser-tests/run-browser-container.mjs catalog",
-    "gen:emoji": "node frontend/tools/emoji-data.mjs"
+    "gen:emoji": "node frontend/tools/emoji-data.mjs",
+    "check:sourcemaps": "node frontend/tools/check-sourcemaps.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -40,6 +41,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
     "@playwright/test": "1.63.0",
+    "@sentry/cli": "3.8.2",
     "@tailwindcss/vite": "4.3.5",
     "@types/markdown-it": "14.1.2",
     "@types/react": "19.1.12",
