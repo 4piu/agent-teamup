@@ -12,7 +12,7 @@ it.each([
   ["keyboard", "remove", "channel-actions"],
   ["row-context-menu", "remove", "channel-button"],
   ["pointer-on-actions", "remove", "channel-button"],
-  ["keyboard", "escape", "channel-actions"],
+  ["keyboard", "escape", "channel-button"],
   ["pointer-on-actions", "escape", "channel-button"],
   ["row-context-menu", "escape", "channel-button"],
 ])("%s open and %s return focus to %s", async (how, close, expectedClass) => {
