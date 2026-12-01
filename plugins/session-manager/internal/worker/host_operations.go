@@ -495,10 +495,7 @@ func (a *Actor) undoEffect(ctx context.Context, step string) error {
 	case "reserve", "rebind", "adopt", "await_join", "report_running", "snapshot", "read_back", "archive_old":
 		return nil
 	case "create_conversation":
-		if a.app.ID() == "claude-stream-json" {
-			return nil
-		}
-		err := a.app.DeleteSession(ctx, a.subject())
+		err := deleteSession(ctx, a.app, a.subject(), a.worker.Folder)
 		if op.Kind == "create" && errors.Is(err, adapter.ErrUnsupported) {
 			return a.app.ArchiveSession(ctx, a.subject())
 		}
