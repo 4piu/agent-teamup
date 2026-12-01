@@ -8,7 +8,7 @@ import {WebUISettings} from "./settings-webui";
 import type {BrowserAccess} from "./browser-session";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
-const sentry = vi.hoisted(() => ({start: vi.fn(), capture: vi.fn(), stop: vi.fn()}));
+const sentry = vi.hoisted(() => ({start: vi.fn(), stop: vi.fn()}));
 vi.mock("./sentry-port", () => ({release: "teamup-webui@test", sentryPort: sentry}));
 
 let host: HTMLDivElement, root: Root;

@@ -37,44 +37,37 @@ describe("AT-400 volume (ER-4)", () => {
 });
 
 function fake() {
-  const calls = {start: [] as SdkOptions[], capture: [] as unknown[], stop: 0};
-  const sdk: SdkPort = {start: (options) => { calls.start.push(options); }, capture: (error) => { calls.capture.push(error); }, stop: () => { calls.stop += 1; }};
-  const original = vi.fn(); const consoleLike = {error: original as (...args: unknown[]) => void};
+  const calls = {start: [] as SdkOptions[], stop: 0};
+  const sdk: SdkPort = {start: (options) => { calls.start.push(options); }, stop: () => { calls.stop += 1; }};
   const post = vi.fn(async (_body: string) => 202);
-  const reports = new ErrorReports({sdk, post, tunnel: () => "/p/c/n/error-reports", console: consoleLike});
-  return {reports, calls, consoleLike, original, post};
+  const reports = new ErrorReports({sdk, post, tunnel: () => "/p/c/n/error-reports"});
+  return {reports, calls, post};
 }
 
 describe("AT-400 switch and stop (ER-1)", () => {
   it("starts nothing while the address is empty or invalid or the switch is off", () => {
     const f = fake();
     f.reports.apply("", true); f.reports.apply("http://nope", true); f.reports.apply(dsn, false);
-    expect(f.calls.start).toHaveLength(0); expect(f.consoleLike.error).toBe(f.original); expect(f.reports.active).toBe(false);
+    expect(f.calls.start).toHaveLength(0); expect(f.reports.active).toBe(false);
   });
-  it("starts when both are on, without a reload, and reports console.error once per call as ER-2.2 says", () => {
+  it("starts when both are on, without a reload", () => {
     const f = fake();
     f.reports.apply(dsn, true);
     expect(f.calls.start).toHaveLength(1); expect(f.calls.start[0].dsn).toBe(dsn); expect(f.calls.start[0].tunnel).toBe("/p/c/n/error-reports");
     f.reports.apply(dsn, true);
     expect(f.calls.start).toHaveLength(1);
-    const wrapped = f.consoleLike.error;
-    wrapped("a", canary); wrapped(new TypeError("t"));
-    expect(f.calls.capture).toHaveLength(2);
-    expect((f.calls.capture[0] as Error).message).toBe("console.error"); expect((f.calls.capture[0] as Error).name).toBe("console.error");
-    expect(f.calls.capture[1]).toBeInstanceOf(TypeError);
-    expect(f.original).toHaveBeenCalledTimes(2);
   });
-  it.each([["switch off"], ["address cleared"]])("%s stops at once: sdk stopped, console restored", (name) => {
+  it.each([["switch off"], ["address cleared"]])("%s stops at once: sdk stopped", (name) => {
     const f = fake(); f.reports.apply(dsn, true);
     if (name === "switch off") f.reports.apply(dsn, false); else f.reports.apply("", true);
-    expect(f.calls.stop).toBe(1); expect(f.consoleLike.error).toBe(f.original); expect(f.reports.active).toBe(false);
+    expect(f.calls.stop).toBe(1); expect(f.reports.active).toBe(false);
     f.reports.apply(dsn, true);
     expect(f.calls.start).toHaveLength(2);
   });
   it("on, off, on starts and stops once each time", () => {
     const f = fake();
     f.reports.apply(dsn, true); f.reports.apply(dsn, false); f.reports.apply(dsn, true); f.reports.apply("", true);
-    expect(f.calls.start).toHaveLength(2); expect(f.calls.stop).toBe(2); expect(f.consoleLike.error).toBe(f.original);
+    expect(f.calls.start).toHaveLength(2); expect(f.calls.stop).toBe(2);
   });
   it("a changed address restarts against the new one", () => {
     const f = fake(); f.reports.apply(dsn, true); f.reports.apply("https://k@h.io/7", true);

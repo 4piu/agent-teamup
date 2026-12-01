@@ -41,7 +41,9 @@ export const sentryPort: SdkPort = {
       environment: "owner",
       // ER-3: the SDK's own report, with no user, cookie or IP data (v11 replaced `sendDefaultPii` with `dataCollection`) and its default breadcrumbs and integrations.
       dataCollection: {userInfo: false, cookies: false},
-      integrations: [Sentry.browserTracingIntegration({
+      // ER-2: console.error goes through the SDK's own console capture (the call's own text, an Error argument as its exception) with the call's stack.
+      attachStacktrace: true,
+      integrations: [Sentry.captureConsoleIntegration({levels: ["error"]}), Sentry.browserTracingIntegration({
         instrumentPageLoad: false, instrumentNavigation: false, instrumentBfcacheRestore: false,
         enableLongTask: false, enableLongAnimationFrame: true, enableInp: true,
         traceFetch: false, traceXHR: false, enableHTTPTimings: false,
@@ -60,6 +62,5 @@ export const sentryPort: SdkPort = {
       })
     });
   },
-  capture(error) { if (current) Sentry.captureException(error); },
   stop() { current = undefined; frames?.disconnect(); frames = undefined; }
 };

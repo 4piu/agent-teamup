@@ -49,7 +49,7 @@ export function useErrorReports(access: BrowserAccess | undefined) {
     return () => { live = false; };
   }, [access, enabled, dsn]);
   useEffect(() => {
-    reports.current ??= new ErrorReports({sdk: sentryPort, post: (body) => sender(body), tunnel: () => tunnel, console});
+    reports.current ??= new ErrorReports({sdk: sentryPort, post: (body) => sender(body), tunnel: () => tunnel});
     reports.current.apply(dsn, enabled);
   }, [dsn, enabled]);
   useEffect(() => () => reports.current?.apply("", false), []);

@@ -1,4 +1,4 @@
-// AT-400/AT-404: opt-in error reports. The page decides only when reporting runs (ER-1), what it captures beyond the SDK's own handlers (ER-2.2)
+// AT-400/AT-404: opt-in error reports. The page decides only when reporting runs (ER-1), what it captures beyond the SDK's own handlers (ER-2.3)
 // and how much it sends (ER-4). What a report contains is the Sentry SDK's own, unchanged by the page (ER-3); the SDK itself is in sentry-port.ts.
 
 /** A Sentry DSN the launcher may forward to: https, a public key, a host with no port, and one decimal project ID. */
@@ -45,7 +45,6 @@ export interface SdkOptions {
 export interface SdkPort {
   /** Starts sending with these options. The SDK itself is started at most once per page load (it can't be torn down); a later start re-enables it. */
   start(options: SdkOptions): void;
-  capture(error: unknown): void;
   /** Nothing is sent from this call on; anything queued is dropped. */
   stop(): void;
 }
@@ -53,13 +52,12 @@ export interface ReportsEnv {
   sdk: SdkPort;
   post: (body: string) => Promise<number>;
   tunnel: () => string;
-  console: {error: (...args: unknown[]) => void};
   now?: () => number;
 }
 
 /** ER-1: starts and stops reporting as the DSN and the switch change. */
 export class ErrorReports {
-  private running?: {address: string; restore: () => void};
+  private running?: {address: string};
   constructor(private readonly env: ReportsEnv) {}
   get active(): boolean { return this.running !== undefined; }
 
@@ -73,28 +71,17 @@ export class ErrorReports {
   private start(address: string): void {
     const {env} = this;
     const limit = new VolumeLimit(env.now);
-    // ER-2.2: one event per console.error call, the first argument only when it is an Error; otherwise the fixed value `console.error` with the call's stack.
-    const original = env.console.error;
-    env.console.error = (...args: unknown[]) => {
-      try {
-        if (args[0] instanceof Error) env.sdk.capture(args[0]);
-        else { const fixed = new Error("console.error"); fixed.name = "console.error"; env.sdk.capture(fixed); }
-      } catch { /* reporting never changes what the page does (ER-5) */ }
-      return original.apply(env.console, args);
-    };
     env.sdk.start({dsn: address, tunnel: env.tunnel(), post: async (body) => {
       // ER-4: an envelope over the minute's allowance is dropped whole; nothing in it is rewritten.
       const cost = envelopeCost(body);
       if ((cost.events && !limit.allowEvents(cost.events)) || (cost.spans && !limit.allowSpans(cost.spans))) return 202;
       return env.post(body);
     }});
-    this.running = {address, restore: () => { env.console.error = original; }};
+    this.running = {address};
   }
 
   private stop(): void {
-    const running = this.running;
     this.running = undefined;
-    running?.restore();
     this.env.sdk.stop();
   }
 }
