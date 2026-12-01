@@ -45,7 +45,7 @@ func TestClassify(t *testing.T) {
 func TestStaticAndStopped(t *testing.T) {
 	a := &Adapter{}
 	c := a.Static()
-	if !c.AbortTurn || c.Compact || c.ChangeModel || c.Autocompact != nil || len(c.RemoveOptions) != 1 || c.RemoveOptions[0] != "keep" {
+	if !c.AbortTurn || c.Compact || c.ChangeModel || c.Autocompact != nil || !reflect.DeepEqual(c.RemoveOptions, []string{"keep", "delete"}) {
 		t.Fatalf("static=%+v", c)
 	}
 }
@@ -302,6 +302,9 @@ func TestCreateSetupAndCapabilityRead(t *testing.T) {
 	c, err := a.Capabilities(ctx)
 	if err != nil || c.DefaultModel == nil || *c.DefaultModel != "auto" {
 		t.Fatalf("caps=%+v err=%v", c, err)
+	}
+	if !reflect.DeepEqual(c.RemoveOptions, []string{"keep", "delete"}) {
+		t.Fatalf("reported remove options = %v, want keep and delete", c.RemoveOptions)
 	}
 	data, _ := os.ReadFile(log)
 	if bytes.Contains(data, []byte("session/new")) {

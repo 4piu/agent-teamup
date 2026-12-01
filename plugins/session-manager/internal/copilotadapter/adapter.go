@@ -89,7 +89,7 @@ func (a *Adapter) launch(ctx context.Context, folder string, observers ...func(j
 	return acp.Launch(ctx, o)
 }
 func (a *Adapter) Static() adapter.Capabilities {
-	return adapter.Capabilities{RemoveOptions: []string{"keep"}, AbortTurn: true}
+	return adapter.Capabilities{RemoveOptions: []string{"keep", "delete"}, AbortTurn: true}
 }
 func (a *Adapter) Capabilities(ctx context.Context) (adapter.Capabilities, error) {
 	n, err := a.launch(ctx, a.Project)
@@ -427,7 +427,6 @@ func (*Adapter) Compact(context.Context, adapter.Subject) error { return adapter
 func (*Adapter) SetModel(context.Context, adapter.Subject, string, adapter.Effort) error {
 	return adapter.ErrUnsupported
 }
-func (*Adapter) DeleteSession(context.Context, adapter.Subject) error  { return adapter.ErrUnsupported }
 func (*Adapter) ArchiveSession(context.Context, adapter.Subject) error { return adapter.ErrUnsupported }
 func (*Adapter) ReadModel(context.Context, adapter.Subject) (string, adapter.Effort, error) {
 	return "auto", nil, nil

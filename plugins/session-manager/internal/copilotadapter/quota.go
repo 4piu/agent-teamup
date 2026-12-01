@@ -83,7 +83,7 @@ func quotaTransportError(ctx context.Context, err error) error {
 
 func quotaResponse(reader *bufio.Reader) (json.RawMessage, error) {
 	for {
-		body, err := readQuotaFrame(reader)
+		body, err := readSDKFrame(reader)
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +108,7 @@ func quotaResponse(reader *bufio.Reader) (json.RawMessage, error) {
 	}
 }
 
-func readQuotaFrame(reader *bufio.Reader) ([]byte, error) {
+func readSDKFrame(reader *bufio.Reader) ([]byte, error) {
 	length := 0
 	for {
 		line, err := reader.ReadSlice('\n')
