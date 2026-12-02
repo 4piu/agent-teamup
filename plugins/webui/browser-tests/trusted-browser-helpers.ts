@@ -20,7 +20,10 @@ export async function chooseBrowserExpiry(page: Page, name: string, days: string
     if (!await enabled.isChecked()) await enabled.click();
     await popover.getByRole("combobox", {name: "After", exact: true}).selectOption(days);
   }
-  await page.keyboard.press("Escape");
+  // Close only this popover. A page-level Escape can also close the Settings
+  // dialog before its bounds and accessibility checks run.
+  await trustedBrowserRow(page, name).getByRole("button", {name: "Change", exact: true}).click();
+  await expect(popover).toHaveCount(0);
 }
 // The menu has no selected-value control. Check the same exact saved value at
 // the fixture's public document seam, and its user-visible expiry on the row.
