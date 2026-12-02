@@ -77,13 +77,13 @@ func TestProbeNeverActivatesLocksOrCleans(t *testing.T) {
 	if after := runtimeListing(t, runtimeDir); len(after) != len(before) {
 		t.Fatalf("probe wrote runtime files: before=%v after=%v", before, after)
 	}
-	if statusField(harness.mustRun(t, absent, "server", "status"), "State") != "not_running" {
+	if statusField(harness.mustRun(t, absent, "status"), "State") != "not_running" {
 		t.Fatal("probe started a server")
 	}
 
 	// Running, while another process holds the lifecycle lock.
 	running := harness.newProject(t, "probe-running")
-	harness.mustRun(t, running, "server", "up", "-d")
+	harness.mustRun(t, running, "start")
 	harness.deferDown(t, running)
 	runningPaths := probePaths(t, running)
 	lock, err := localruntime.AcquireLifecycleLock(context.Background(), runningPaths.LifecycleLock)
@@ -125,11 +125,11 @@ func TestProbeNeverActivatesLocksOrCleans(t *testing.T) {
 
 	// Stopping: a delayed shutdown keeps the descriptor in stopping.
 	stopping := harness.newProject(t, "probe-stopping")
-	if output, err := harness.run(stopping, []string{"TEAMUP_TEST_SHUTDOWN_DELAY=600ms"}, "server", "up", "-d"); err != nil {
+	if output, err := harness.run(stopping, []string{"TEAMUP_TEST_SHUTDOWN_DELAY=600ms"}, "start"); err != nil {
 		t.Fatalf("start delayed server: %v\n%s", err, output)
 	}
 	stoppingPaths := probePaths(t, stopping)
-	down := harness.command(stopping, nil, "server", "down")
+	down := harness.command(stopping, nil, "stop")
 	if err := down.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestProbeNeverActivatesLocksOrCleans(t *testing.T) {
 
 	// Stale: a killed server leaves its descriptor, and Probe leaves it too.
 	stale := harness.newProject(t, "probe-stale")
-	harness.mustRun(t, stale, "server", "up", "-d")
+	harness.mustRun(t, stale, "start")
 	stalePaths := probePaths(t, stale)
 	staleDescriptor, err := localruntime.ReadDescriptor(stalePaths.DescriptorPath)
 	if err != nil {
@@ -161,5 +161,5 @@ func TestProbeNeverActivatesLocksOrCleans(t *testing.T) {
 	if _, err := os.Stat(stalePaths.DescriptorPath); err != nil {
 		t.Fatalf("probe cleaned the stale descriptor: %v", err)
 	}
-	harness.mustRun(t, stale, "server", "status") // status may clean up; Probe did not
+	harness.mustRun(t, stale, "status") // status may clean up; Probe did not
 }

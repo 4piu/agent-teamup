@@ -59,17 +59,17 @@ func prepareFirstPartySetup(pluginID string, jsonOutput bool, stdin io.Reader, s
 	path := filepath.Join(active, "config.json")
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-			return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge settings are not a private regular file; run teamup configure explicitly", "check plugin settings", errors.New("invalid active configuration file"))
+			return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge settings are not a private regular file; run teamup plugin configure explicitly", "check plugin settings", errors.New("invalid active configuration file"))
 		}
 		if err := validateDiscordSetup(path); err != nil {
-			return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge settings are invalid; run teamup configure explicitly", "check plugin settings", err)
+			return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge settings are invalid; run teamup plugin configure explicitly", "check plugin settings", err)
 		}
 		return ExitOK
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge settings could not be read", "check plugin settings", err)
 	}
 	if jsonOutput || !interactiveInput(stdin) {
-		return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge setup requires a terminal; run teamup configure teamup.discord-bridge before enabling", "configure plugin", errors.New("missing active/config.json"))
+		return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge setup requires a terminal; run teamup plugin configure teamup.discord-bridge before enabling", "configure plugin", errors.New("missing active/config.json"))
 	}
 	return runDiscordSetup(active, stdin, stdout, stderr)
 }
@@ -134,7 +134,7 @@ func runFirstPartyConfigure(pluginID string, jsonOutput bool, stdin io.Reader, s
 		return ExitOK
 	}
 	if jsonOutput || !interactiveInput(stdin) {
-		return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge guided setup requires a terminal", "configure plugin", errors.New("run teamup configure teamup.discord-bridge in a terminal"))
+		return pluginRuntimeError(stderr, jsonOutput, "setup_required", "Discord bridge guided setup requires a terminal", "configure plugin", errors.New("run teamup plugin configure teamup.discord-bridge in a terminal"))
 	}
 	return runDiscordSetup(active, stdin, stdout, stderr)
 }

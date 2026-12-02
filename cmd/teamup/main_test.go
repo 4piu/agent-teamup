@@ -84,10 +84,10 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "help", "install"); err != nil || !strings.Contains(output, "teamup install") || !strings.Contains(output, "--sha256") {
 		t.Fatalf("standalone help: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup enable") || strings.Contains(output, "--startup") || strings.Contains(output, "--config") {
+	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup plugin enable") || strings.Contains(output, "--startup") || strings.Contains(output, "--config") {
 		t.Fatalf("standalone enable help: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "help", "configure"); err != nil || !strings.Contains(output, "teamup configure") || !strings.Contains(output, "first-party") {
+	if output, err := run(projectRoot, manager, "help", "configure"); err != nil || !strings.Contains(output, "teamup plugin configure") || !strings.Contains(output, "first-party") {
 		t.Fatalf("standalone configure help: %v\n%s", err, output)
 	}
 	if output, err := run(projectRoot, manager, "help", "disable"); err != nil || !strings.Contains(output, "--yes") || !strings.Contains(output, "session manager") {
@@ -207,10 +207,10 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "configure", "fixture.client"); err != nil || !strings.Contains(output, "No guided setup") || !strings.Contains(output, ".teamup/plugin-config/fixture.client/active") {
 		t.Fatalf("manager did not delegate project-local configure: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "help", "worker", "create"); err != nil || !strings.Contains(output, "--template") || !strings.Contains(output, "--model") {
+	if output, err := run(projectRoot, manager, "help", "agent", "create"); err != nil || !strings.Contains(output, "--template") || !strings.Contains(output, "--model") {
 		t.Fatalf("manager did not dispatch worker help: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "worker", "create"); err == nil || !strings.Contains(output, "--template is required") {
+	if output, err := run(projectRoot, manager, "agent", "create"); err == nil || !strings.Contains(output, "--template is required") {
 		t.Fatalf("manager did not dispatch non-interactive worker usage: %v\n%s", err, output)
 	}
 	coreBytes, err := os.ReadFile(bootstrap)

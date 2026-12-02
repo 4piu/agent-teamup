@@ -23,7 +23,7 @@ func TestDiagnosticsProfileGating(t *testing.T) {
 			response.Code != wantStatus || result.Error.Code != wantCode {
 			t.Fatalf("profile %s: got %d %s, want %d %s", path, response.Code, response.Body.String(), wantStatus, wantCode)
 		}
-		if wantCode == "profiling_off" && result.Error.Message != "Profiling is off. Restart the server with TEAMUP_PROFILING=1: teamup server down, then TEAMUP_PROFILING=1 teamup server up -d." {
+		if wantCode == "profiling_off" && result.Error.Message != "Profiling is off. Restart the server with TEAMUP_PROFILING=1: teamup stop, then TEAMUP_PROFILING=1 teamup start." {
 			t.Fatalf("unexpected restart hint: %q", result.Error.Message)
 		}
 	}

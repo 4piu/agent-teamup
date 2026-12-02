@@ -158,7 +158,7 @@ func p4eRoomStart(t *testing.T, delay int64, capacity bool) *p4eRoom {
 		setConfigInt(t, path, "max_tool_result_bytes", 262144)
 		setConfigInt(t, path, "max_message_bytes", 32768)
 	}
-	h.mustRun(t, path, "server", "up", "-d")
+	h.mustRun(t, path, "start")
 	r := &p4eRoom{t: t, h: h, path: path}
 	r.resume()
 	r.channel = blackboxChannelID(t, h, path, "global")
@@ -188,7 +188,7 @@ func (r *p4eRoom) resume() {
 }
 func (r *p4eRoom) send(text, priority string) string {
 	r.t.Helper()
-	args := []string{"chat", "send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
+	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
 		args = append(args, "--priority", priority)
 	}

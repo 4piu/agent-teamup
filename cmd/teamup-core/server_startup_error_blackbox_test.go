@@ -19,8 +19,8 @@ func TestServerStartupFailureReportsTheServersReason(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	project := harness.newProject(t, "startup-error")
 	harness.deferDown(t, project)
-	harness.mustRun(t, project, "server", "up", "-d")
-	harness.mustRun(t, project, "server", "down")
+	harness.mustRun(t, project, "start")
+	harness.mustRun(t, project, "stop")
 
 	// Make the database one migration behind the executable.
 	databasePath := filepath.Join(project, ".teamup", "data", "room.sqlite3")
@@ -36,7 +36,7 @@ func TestServerStartupFailureReportsTheServersReason(t *testing.T) {
 	}
 
 	started := time.Now()
-	output, err := harness.run(project, nil, "server", "up", "-d")
+	output, err := harness.run(project, nil, "start")
 	elapsed := time.Since(started)
 	if err == nil || !strings.Contains(output, "the server exited during startup") || !strings.Contains(output, "unsupported older format") ||
 		strings.Contains(output, "context deadline exceeded") || strings.Contains(output, "teamup: teamup:") {

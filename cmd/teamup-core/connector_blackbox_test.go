@@ -96,8 +96,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		encoded, _ := json.Marshal(result)
 		t.Fatalf("real API attach failed: err=%v result=%s", err, encoded)
 	}
-	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
-	beforeJoin := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	harness.mustRun(t, projectPath, "start") // hold the server: reads never start it or extend its 200ms test idle timeout
+	beforeJoin := harness.mustRun(t, projectPath, "members", "--json")
 	if strings.Contains(beforeJoin, "Codex "+threadID[:8]) {
 		t.Fatalf("SessionStart enrolled a member: %s", beforeJoin)
 	}
@@ -106,7 +106,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Fatalf("unjoined status: %v %+v", err, unjoined)
 	}
 	joinCodexMCP(t, session, threadID, "blackbox-join")
-	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	membersOutput := harness.mustRun(t, projectPath, "members", "--json")
 	var membersEnvelope struct {
 		Members []struct {
 			ID          string `json:"id"`
@@ -134,7 +134,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil || snapshot.IsError {
 		t.Fatalf("room snapshot failed: err=%v result=%+v", err, snapshot)
 	}
-	channelsOutput := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	channelsOutput := harness.mustRun(t, projectPath, "channels", "--json")
 	var channelsEnvelope struct {
 		Channels []struct {
 			ID   string `json:"id"`
@@ -212,7 +212,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil || secondStatus.IsError || !bytes.Contains(secondStatusJSON, []byte("Review changes before reporting completion.")) {
 		t.Fatalf("second thread lost instructions: %v %s", err, secondStatusJSON)
 	}
-	twoMembers := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	twoMembers := harness.mustRun(t, projectPath, "members", "--json")
 	if !strings.Contains(twoMembers, "Codex "+threadID[:8]) || !strings.Contains(twoMembers, "Codex "+secondThreadID[:8]) {
 		t.Fatalf("two connector threads were not distinct: %s", twoMembers)
 	}
@@ -231,11 +231,11 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err := subagentSession.Close(); err != nil {
 		t.Fatal(err)
 	}
-	membersAfterSubagent := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	membersAfterSubagent := harness.mustRun(t, projectPath, "members", "--json")
 	if strings.Contains(membersAfterSubagent, "Codex "+subagentThreadID[:8]) {
 		t.Fatalf("rejected subagent created a Teamup member: %s", membersAfterSubagent)
 	}
-	sentOutput := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+	sentOutput := harness.mustRun(t, projectPath, "send", "--channel", channelID, "--to", memberID,
 		"--text", "Review the current change.", "--priority", "normal", "--json")
 	var sent struct {
 		Message struct {
@@ -308,7 +308,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if err != nil || replayedReply == nil || replayedReply.IsError || !bytes.Contains(replayedJSON, []byte(`"idempotency_replayed":true`)) {
 		t.Fatalf("idempotent reply replay failed: err=%v result=%s", err, replayedJSON)
 	}
-	humanInbox := harness.mustRun(t, projectPath, "chat", "inbox", "--after", "0", "--limit", "10", "--json")
+	humanInbox := harness.mustRun(t, projectPath, "inbox", "--after", "0", "--limit", "10", "--json")
 	if strings.Count(humanInbox, "Acknowledged through Teamup.") != 1 {
 		t.Fatalf("human inbox omitted reply: %s", humanInbox)
 	}
@@ -335,7 +335,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	if !runtimeStatus.OnDemand {
 		t.Fatal("bootstrap recovery fixture requires on-demand enabled")
 	}
-	harness.mustRun(t, projectPath, "server", "down", "--force")
+	harness.mustRun(t, projectPath, "stop", "--force")
 	reconnectStarted := time.Now()
 	reconnectContext, reconnectCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer reconnectCancel()
@@ -356,7 +356,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	membersAfterRestart := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	membersAfterRestart := harness.mustRun(t, projectPath, "members", "--json")
 	if !strings.Contains(membersAfterRestart, memberID) || strings.Count(membersAfterRestart, "Codex "+threadID[:8]) != 1 {
 		t.Fatalf("same native subject did not recover as one stable member: %s", membersAfterRestart)
 	}

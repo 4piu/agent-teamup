@@ -22,7 +22,7 @@ type workerCommand struct {
 }
 
 func parseWorkerCommand(args []string) (workerCommand, error) {
-	usage := errors.New("usage: teamup worker list | hosts | create | add | start | stop | pause | resume | clear | compact | stop-task | model | remove | history")
+	usage := errors.New("usage: teamup agent list | hosts | create | add | start | stop | pause | resume | clear | compact | stop-task | model | remove | history")
 	if len(args) == 0 {
 		return workerCommand{}, usage
 	}

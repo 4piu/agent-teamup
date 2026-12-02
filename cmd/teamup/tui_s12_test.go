@@ -45,7 +45,7 @@ func TestS12TUIPanelActionsRespectHostAndOwnership(t *testing.T) {
 		ids := []string{}
 		for _, action := range actions {
 			ids = append(ids, action.ID)
-			if len(action.Argv) > 0 && (action.Argv[0] != "worker" || action.Argv[2] != "mem_worker") {
+			if len(action.Argv) > 0 && (action.Argv[0] != "agent" || action.Argv[2] != "mem_worker") {
 				t.Fatalf("old route: %v", action.Argv)
 			}
 		}

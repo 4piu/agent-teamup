@@ -50,10 +50,10 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 	if repeated := harness.mustRun(t, projectPath, "connector", "opencode", "install"); !strings.Contains(repeated, "0 project file changes") {
 		t.Fatalf("repeat install = %s", repeated)
 	}
-	if diagnostic := harness.mustRun(t, projectPath, "diagnostics", "--json"); !strings.Contains(diagnostic, `"adapter_id":"teamup.opencode"`) || !strings.Contains(diagnostic, `"install_state":"installed"`) {
+	if diagnostic := harness.mustRun(t, projectPath, "check", "--json"); !strings.Contains(diagnostic, `"adapter_id":"teamup.opencode"`) || !strings.Contains(diagnostic, `"install_state":"installed"`) {
 		t.Fatalf("diagnostics = %s", diagnostic)
 	}
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 
 	const firstSubject = "ses_0123456789abcdefghijklmnop"
 	const secondSubject = "ses_zyxwvutsrqponmlkjihgfedcba"
@@ -116,7 +116,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 	if !ok || message["id"] == "" {
 		t.Fatalf("send = %#v", sent)
 	}
-	history := harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json")
+	history := harness.mustRun(t, projectPath, "history", "--limit", "100", "--json")
 	if !strings.Contains(history, "OPENCODE_PULL_ON_CALL_REPLY") {
 		t.Fatalf("history = %s", history)
 	}

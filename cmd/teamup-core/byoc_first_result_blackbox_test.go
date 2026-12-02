@@ -25,10 +25,10 @@ func TestCodexAndCopilotFirstToolPresentsChannelInstructions(t *testing.T) {
 				harness.deferDown(t, projectPath)
 				// Hold the fixture server before short-lived CLI roster reads.
 				// Its 200 ms idle grace can otherwise race a later manual up.
-				harness.mustRun(t, projectPath, "server", "up", "-d")
+				harness.mustRun(t, projectPath, "start")
 				roster, err := decodeLiveRoster(
-					[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-					[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
+					[]byte(harness.mustRun(t, projectPath, "members", "--json")),
+					[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false)
 				if err != nil {
 					t.Fatal(err)
 				}

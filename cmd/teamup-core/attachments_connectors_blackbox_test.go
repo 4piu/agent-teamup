@@ -25,7 +25,7 @@ func TestFourHarnessAttachmentsBlackBox(t *testing.T) {
 			harness := newRuntimeHarness(t)
 			root := harness.newProject(t, "attachments-"+name)
 			harness.deferDown(t, root)
-			harness.mustRun(t, root, "server", "up", "-d")
+			harness.mustRun(t, root, "start")
 			selected, err := project.Discover(context.Background(), root)
 			if err != nil {
 				t.Fatal(err)
@@ -54,7 +54,7 @@ func TestFourHarnessAttachmentsBlackBox(t *testing.T) {
 			if identity.MemberID == "" {
 				identity.MemberID = identity.Attachment.MemberID
 			}
-			roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "chat", "members", "--json")), []byte(harness.mustRun(t, root, "chat", "channels", "--json")), true)
+			roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "members", "--json")), []byte(harness.mustRun(t, root, "channels", "--json")), true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,13 +118,13 @@ func TestFourHarnessAttachmentsBlackBox(t *testing.T) {
 					ID string `json:"id"`
 				} `json:"attachments"`
 			}
-			if err := json.Unmarshal([]byte(harness.mustRun(t, root, "chat", "attachments", "--channel", roster.globalID, "--json")), &listed); err != nil {
+			if err := json.Unmarshal([]byte(harness.mustRun(t, root, "attachments", "--channel", roster.globalID, "--json")), &listed); err != nil {
 				t.Fatal(err)
 			}
 			if len(listed.Attachments) != 2 || listed.TotalBytes != fmt.Sprint(len(logData)+len(pngData)) || listed.Attachments[0].ID != got[0].ID {
 				t.Fatalf("listed: %+v", listed)
 			}
-			harness.mustRun(t, root, "chat", "remove-attachment", got[0].ID, "--yes")
+			harness.mustRun(t, root, "remove-attachment", got[0].ID, "--yes")
 			read, failure = call("message", map[string]any{"id": receipt.Message.ID})
 			if failure != "" || !strings.Contains(read, "[attachment "+got[0].ID+" · server.log · removed by the owner]") {
 				t.Fatalf("after removal: %s %s", read, failure)

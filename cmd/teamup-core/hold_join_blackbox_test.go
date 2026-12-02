@@ -78,7 +78,7 @@ func TestOpenCodeMailboxWholeReadAndExcerptBlackBox(t *testing.T) {
 	path := h.newProject(t, "mailbox-reads")
 	h.deferDown(t, path)
 	h.mustRun(t, path, "connector", "opencode", "install")
-	h.mustRun(t, path, "server", "up", "-d")
+	h.mustRun(t, path, "start")
 	const subject = "ses_readwhole0123456789abcdefghijkl"
 	client := newExternalAPIClient(externalStatus(t, h, path).SocketPath)
 	body, _ := json.Marshal(map[string]any{"connector_protocol": 1, "adapter_id": "teamup.opencode", "adapter_version": "1", "subject_namespace": "opencode", "subject_value": subject, "display_name": "Mailbox reader", "idempotency_key": "read-join"})
@@ -102,7 +102,7 @@ func TestOpenCodeMailboxWholeReadAndExcerptBlackBox(t *testing.T) {
 	}
 	channel := blackboxChannelID(t, h, path, "global")
 	send := func(text string) string {
-		return decodeBlackboxAdmission(t, h.mustRun(t, path, "chat", "send", "--channel", channel, "--to", member, "--text", text, "--json"), member).Message.ID
+		return decodeBlackboxAdmission(t, h.mustRun(t, path, "send", "--channel", channel, "--to", member, "--text", text, "--json"), member).Message.ID
 	}
 	short := send("Short body read whole in the inbox.")
 	long := send(strings.Repeat("x", 3000) + " tail-of-long")
@@ -127,7 +127,7 @@ func TestOpenCodeMailboxWholeReadAndExcerptBlackBox(t *testing.T) {
 // its Seen is set.
 func blackboxSeen(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID string) bool {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "show", messageID, "--json")
+	output := harness.mustRun(t, projectPath, "show", messageID, "--json")
 	type readState struct {
 		MemberID string  `json:"member_id"`
 		SeenAt   *string `json:"seen_at"`

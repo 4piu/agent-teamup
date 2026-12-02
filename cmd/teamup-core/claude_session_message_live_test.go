@@ -119,7 +119,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 	}
 	failWith := func(format string, args ...any) {
 		t.Helper()
-		snapshot, _ := harness.run(projectPath, nil, "chat", "snapshot", "--json")
+		snapshot, _ := harness.run(projectPath, nil, "snapshot", "--json")
 		debug, _ := os.ReadFile(debugLog)
 		t.Fatalf(format+"\nsnapshot=%s\nlogs=%s\ndebug tail=%s", append(args, snapshot,
 			claudeBackgroundLogs(claudeBinary, handle, claudeEnvironment), tailBytes(debug, 8<<10))...)
@@ -147,7 +147,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 		failWith("the joined Claude member %s did not become idle while attached", joined.MemberID)
 	}
 	channelID := claudeBYOCLiveChannel(t, harness, projectPath)
-	sentJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", joined.MemberID,
+	sentJSON := harness.mustRun(t, projectPath, "send", "--channel", channelID, "--to", joined.MemberID,
 		"--text", "Teamup probe: call the Teamup send tool once, with your session_id, to reply to this exact message (reply_to_message_id set to its ID) to its sender in the same channel, with text exactly CLAUDE_NATIVE_CONSUMED and idempotency_key claude-native-consumed.",
 		"--priority", "normal", "--idempotency-key", "claude-native-probe", "--json")
 	var sent struct {
@@ -161,11 +161,11 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 	}
 	deadline = time.Now().Add(120 * time.Second)
 	for {
-		history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "50", "--json"))
+		history := []byte(harness.mustRun(t, projectPath, "history", "--limit", "50", "--json"))
 		if _, err := findLiveMessage(history, "CLAUDE_NATIVE_CONSUMED", joined.MemberID, channelID, []string{sent.Message.SenderMemberID}, &sent.Message.ID); err == nil {
 			break
 		} else if time.Now().After(deadline) {
-			deliveries, _ := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", joined.MemberID, "--json")
+			deliveries, _ := harness.run(projectPath, nil, "deliveries", "--recipient", joined.MemberID, "--json")
 			failWith("no attributed reply to the pushed probe %s: %v\ndeliveries=%s", sent.Message.ID, err, deliveries)
 		}
 		time.Sleep(500 * time.Millisecond)
@@ -180,7 +180,7 @@ func TestLiveClaudeNativeSessionMessageDelivery(t *testing.T) {
 func waitForClaudeWorkState(harness *runtimeHarness, projectPath, state string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		snapshot, err := harness.run(projectPath, nil, "chat", "snapshot", "--json")
+		snapshot, err := harness.run(projectPath, nil, "snapshot", "--json")
 		if err == nil && strings.Contains(snapshot, state) {
 			return true
 		}
@@ -193,7 +193,7 @@ func waitForClaudeConnectedMember(t *testing.T, harness *runtimeHarness, project
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		membersOutput, err := harness.run(projectPath, nil, "chat", "members", "--json")
+		membersOutput, err := harness.run(projectPath, nil, "members", "--json")
 		if err == nil {
 			var page struct {
 				Members []struct {
@@ -206,7 +206,7 @@ func waitForClaudeConnectedMember(t *testing.T, harness *runtimeHarness, project
 					if !strings.HasPrefix(member.DisplayName, "Claude ") {
 						continue
 					}
-					snapshot, snapshotErr := harness.run(projectPath, nil, "chat", "snapshot", "--json")
+					snapshot, snapshotErr := harness.run(projectPath, nil, "snapshot", "--json")
 					if snapshotErr == nil && strings.Contains(snapshot, member.ID) && strings.Contains(snapshot, `"membership":"active"`) && !strings.Contains(snapshot, `"methods"`) {
 						return member.ID
 					}
@@ -229,7 +229,7 @@ func waitForMemberIdle(t *testing.T, harness *runtimeHarness, projectPath, membe
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		snapshot, err := harness.run(projectPath, nil, "chat", "snapshot", "--json")
+		snapshot, err := harness.run(projectPath, nil, "snapshot", "--json")
 		if err == nil {
 			var document struct {
 				Live struct {

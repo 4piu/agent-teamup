@@ -11,8 +11,8 @@ import (
 
 func TestCopyguardDiscoveryRefusalStopsAttachment(t *testing.T) {
 	for _, text := range []string{
-		"Another copy of this room is running from /original. Stop it there with teamup server down before using this copy.",
-		"This room's folder was moved from /original while its server ran. Stop it with teamup server down, then use it again.",
+		"Another copy of this room is running from /original. Stop it there with teamup stop before using this copy.",
+		"This room's folder was moved from /original while its server ran. Stop it with teamup stop, then use it again.",
 	} {
 		t.Run(text, func(t *testing.T) {
 			refusal := &localruntime.RootRefusalError{Message: text}

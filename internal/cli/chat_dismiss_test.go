@@ -46,7 +46,7 @@ func TestChatDismissPrintsTheReproducibleRetryBeforeSending(t *testing.T) {
 
 	first, _ := parseChat([]string{"dismiss", "mem_x", "--yes", "--idempotency-key", "dismiss-k"})
 	_, err := client.dismiss(context.Background(), first, chatSession{Handle: "private"}, &retry)
-	if err == nil || !strings.Contains(err.Error(), "teamup chat dismiss mem_x --yes --expected-revision 7 --idempotency-key dismiss-k") {
+	if err == nil || !strings.Contains(err.Error(), "teamup dismiss mem_x --yes --expected-revision 7 --idempotency-key dismiss-k") {
 		t.Fatalf("lost response error = %v", err)
 	}
 

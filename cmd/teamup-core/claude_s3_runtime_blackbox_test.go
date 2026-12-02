@@ -23,7 +23,7 @@ func TestClaudeS3HooksReachTheMemberBlackBox(t *testing.T) {
 	projectPath := harness.newProject(t, "claude-s3-runtime")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "claude", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	selected, err := project.Discover(context.Background(), projectPath)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestClaudeS3HooksReachTheMemberBlackBox(t *testing.T) {
 				} `json:"runtime"`
 			} `json:"members"`
 		}
-		output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+		output := harness.mustRun(t, projectPath, "members", "--json")
 		if err := json.Unmarshal([]byte(output), &roster); err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +89,7 @@ func TestClaudeS3HooksReachTheMemberBlackBox(t *testing.T) {
 			if runtime.Subagents != nil && runtime.Subagents.Running == 2 && runtime.Compaction != nil && runtime.Compaction.InProgress != nil &&
 				*runtime.Compaction.InProgress && runtime.Title != nil && runtime.Title.Text != nil && *runtime.Title.Text == "Release review" &&
 				runtime.Title.Kind != nil && *runtime.Title.Kind == "custom" {
-				table := harness.mustRun(t, projectPath, "chat", "members")
+				table := harness.mustRun(t, projectPath, "members")
 				if !strings.Contains(table, "SUBAGENTS") || !strings.Contains(table, "compacting") {
 					t.Fatalf("default table lacks the S3 items:\n%s", table)
 				}

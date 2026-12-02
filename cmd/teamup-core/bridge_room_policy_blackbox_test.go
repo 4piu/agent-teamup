@@ -24,7 +24,7 @@ func TestBridgeRoomPolicyJoinReadAndReplayBlackBox(t *testing.T) {
 			project := harness.newProject(t, "bridge-policy-"+adapter)
 			harness.deferDown(t, project)
 			harness.mustRun(t, project, "connector", adapter, "install")
-			harness.mustRun(t, project, "server", "up", "-d")
+			harness.mustRun(t, project, "start")
 			status := externalStatus(t, harness, project)
 			client := newExternalAPIClient(status.SocketPath)
 			handle, _ := externalOperator(t, client, false)

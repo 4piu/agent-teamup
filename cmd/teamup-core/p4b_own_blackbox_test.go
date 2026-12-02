@@ -67,7 +67,7 @@ func newP4bRoom(t *testing.T, name string, route p4bRoute) *p4bRoom {
 		setConfigInt(t, r.project, k, v)
 	}
 	harness.mustRun(t, r.project, "connector", "claude", "install")
-	harness.mustRun(t, r.project, "server", "up", "-d")
+	harness.mustRun(t, r.project, "start")
 	selected, err := project.Discover(context.Background(), r.project)
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +191,7 @@ func (r *p4bRoom) waitPrompts(n int, within time.Duration) []string {
 
 func (r *p4bRoom) send(text, priority string) string {
 	r.t.Helper()
-	args := []string{"chat", "send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
+	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
 		args = append(args, "--priority", priority)
 	}

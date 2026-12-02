@@ -50,7 +50,7 @@ func TestR8MultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 		starters.Add(1)
 		go func(index int) {
 			defer starters.Done()
-			output, err := harness.run(projects[index].path, nil, "server", "up", "-d")
+			output, err := harness.run(projects[index].path, nil, "start")
 			started <- startResult{index: index, output: output, err: err}
 		}(index)
 	}
@@ -84,7 +84,7 @@ func TestR8MultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 				t.Fatalf("round %d kill project %d: %v", round, index, err)
 			}
 			waitForProcessExit(t, oldPID)
-			harness.mustRun(t, projects[index].path, "server", "up", "-d")
+			harness.mustRun(t, projects[index].path, "start")
 			startedStatus := externalStatus(t, harness, projects[index].path)
 			newPID := startedStatus.PID
 			if newPID == oldPID || seenPIDs[newPID] {
@@ -136,7 +136,7 @@ func TestR8MultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 
 	for index := range projects {
 		pid := projects[index].pid
-		harness.mustRun(t, projects[index].path, "server", "down", "--force")
+		harness.mustRun(t, projects[index].path, "stop", "--force")
 		waitForProcessExit(t, pid)
 	}
 	for pid := range seenPIDs {

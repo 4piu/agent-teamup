@@ -38,7 +38,7 @@ func TestClaudeStatusLineRuntimeReachesTheMemberBlackBox(t *testing.T) {
 	if output, err := harness.run(projectPath, []string{"TEAMUP_MANAGER_EXECUTABLE=" + testTeamupManager(t)}, "connector", "claude", "install"); err != nil {
 		t.Fatalf("install: %v\n%s", err, output)
 	}
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	settings, err := os.ReadFile(filepath.Join(projectPath, ".claude", "settings.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestClaudeStatusLineRuntimeReachesTheMemberBlackBox(t *testing.T) {
 				} `json:"runtime"`
 			} `json:"members"`
 		}
-		output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+		output := harness.mustRun(t, projectPath, "members", "--json")
 		if err := json.Unmarshal([]byte(output), &roster); err != nil {
 			t.Fatal(err)
 		}

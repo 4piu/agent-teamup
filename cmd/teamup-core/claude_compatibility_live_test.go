@@ -68,12 +68,12 @@ func TestLiveClaudeTmuxCompatibilityDelivery(t *testing.T) {
 
 	memberID := waitForClaudeCompatibilityMember(t, harness, projectPath, tmuxBinary, serverName, claudeEnvironment, debugLog)
 	channelID := claudeBYOCLiveChannel(t, harness, projectPath)
-	harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+	harness.mustRun(t, projectPath, "send", "--channel", channelID, "--to", memberID,
 		"--text", "Read this compatibility-delivery probe.", "--priority", "normal", "--json")
 
 	deadline := time.Now().Add(40 * time.Second)
 	for time.Now().Before(deadline) {
-		output, runErr := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
+		output, runErr := harness.run(projectPath, nil, "deliveries", "--recipient", memberID, "--state", "succeeded", "--json")
 		if runErr == nil && strings.Contains(output, `"state":"succeeded"`) {
 			return
 		}
@@ -87,7 +87,7 @@ func TestLiveClaudeTmuxCompatibilityDelivery(t *testing.T) {
 	if len(capturedPrompt) > 4<<10 {
 		capturedPrompt = capturedPrompt[len(capturedPrompt)-(4<<10):]
 	}
-	deliveries, _ := harness.run(projectPath, nil, "chat", "deliveries", "--recipient", memberID, "--json")
+	deliveries, _ := harness.run(projectPath, nil, "deliveries", "--recipient", memberID, "--json")
 	t.Fatalf("compatibility delivery did not receive its exact hook receipt\n%s\nClaude hook input:\n%s\nClaude debug tail:\n%s",
 		captureClaudeTmux(t, tmuxBinary, serverName, claudeEnvironment), capturedPrompt,
 		"deliveries: "+deliveries+"\n"+string(debug))
@@ -220,7 +220,7 @@ func waitForClaudeCompatibilityMember(t *testing.T, harness *runtimeHarness, pro
 	t.Helper()
 	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
-		output, err := harness.run(projectPath, nil, "chat", "members", "--json")
+		output, err := harness.run(projectPath, nil, "members", "--json")
 		if err == nil {
 			var document struct {
 				Members []struct {
@@ -231,7 +231,7 @@ func waitForClaudeCompatibilityMember(t *testing.T, harness *runtimeHarness, pro
 			if json.Unmarshal([]byte(output), &document) == nil {
 				for _, member := range document.Members {
 					if strings.HasPrefix(member.DisplayName, "Claude ") {
-						snapshot, snapshotErr := harness.run(projectPath, nil, "chat", "snapshot", "--json")
+						snapshot, snapshotErr := harness.run(projectPath, nil, "snapshot", "--json")
 						if snapshotErr == nil && strings.Contains(snapshot, member.ID) && strings.Contains(snapshot, `"membership":"active"`) && !strings.Contains(snapshot, `"methods"`) {
 							return member.ID
 						}
@@ -251,7 +251,7 @@ func waitForClaudeCompatibilityMember(t *testing.T, harness *runtimeHarness, pro
 
 func claudeBYOCLiveChannel(t *testing.T, harness *runtimeHarness, projectPath string) string {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	output := harness.mustRun(t, projectPath, "channels", "--json")
 	var document struct {
 		Channels []struct {
 			ID   string `json:"id"`

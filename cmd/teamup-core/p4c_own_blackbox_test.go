@@ -205,7 +205,7 @@ func (r *p4cOwnRoom) memberID() string {
 			Name string `json:"display_name"`
 		}
 	}
-	if err := json.Unmarshal([]byte(r.harness.mustRun(r.t, r.project, "chat", "members", "--json")), &roster); err != nil {
+	if err := json.Unmarshal([]byte(r.harness.mustRun(r.t, r.project, "members", "--json")), &roster); err != nil {
 		r.t.Fatal(err)
 	}
 	for _, m := range roster.Members {
@@ -243,7 +243,7 @@ func (r *p4cOwnRoom) waitActivity(want string) {
 				} `json:"activity"`
 			}
 		}
-		data := r.harness.mustRun(r.t, r.project, "chat", "members", "--json")
+		data := r.harness.mustRun(r.t, r.project, "members", "--json")
 		if err := json.Unmarshal([]byte(data), &current); err != nil {
 			r.t.Fatal(err)
 		}
@@ -261,7 +261,7 @@ func (r *p4cOwnRoom) waitActivity(want string) {
 
 func (r *p4cOwnRoom) send(text, priority string) string {
 	r.t.Helper()
-	args := []string{"chat", "send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
+	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
 		args = append(args, "--priority", priority)
 	}

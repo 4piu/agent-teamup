@@ -26,7 +26,7 @@ func TestClaudeFirstCallAfterServerStartShowsRecordedActivityBlackBox(t *testing
 	projectPath := harness.newProject(t, "claude-bind-record")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "claude", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	selected, err := project.Discover(context.Background(), projectPath)
 	if err != nil {
 		t.Fatal(err)
@@ -54,11 +54,11 @@ func TestClaudeFirstCallAfterServerStartShowsRecordedActivityBlackBox(t *testing
 	if output, err := hook.CombinedOutput(); err != nil {
 		t.Fatalf("hook: %v %s", err, output)
 	}
-	harness.mustRun(t, projectPath, "server", "down", "--force")
+	harness.mustRun(t, projectPath, "stop", "--force")
 
 	second := connect()
 	t.Cleanup(func() { _ = second.Close() })
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	result, err := second.CallTool(context.Background(), &mcp.CallToolParams{Name: "room_snapshot", Arguments: map[string]any{"session_id": sessionID}})
 	if err != nil || result.IsError {
 		t.Fatalf("room_snapshot = %+v, %v", result, err)

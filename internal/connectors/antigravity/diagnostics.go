@@ -18,7 +18,7 @@ type ProfileEvidence struct {
 	NativeRoutes     []NativeRoute `json:"native_routes"`
 }
 
-// Profile evidence for `teamup diagnostics` (AB-20).
+// Profile evidence for `teamup check` (AB-20).
 var profileEvidence = ProfileEvidence{
 	AdapterID: ByocAdapterID, AdapterVersion: ByocAdapterVersion, SubjectNamespace: "antigravity",
 	Harness: "Antigravity", HarnessVersion: "1.5.19", Platform: "linux/amd64",

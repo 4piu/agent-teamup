@@ -17,7 +17,7 @@ import (
 // request's fingerprint, and the first dismissal changes the member's
 // revision, so a retry that refreshed it would conflict.
 func dismissInvocation(memberID string, revision int64, key string) string {
-	return fmt.Sprintf("teamup chat dismiss %s --yes --expected-revision %d --idempotency-key %s", memberID, revision, key)
+	return fmt.Sprintf("teamup dismiss %s --yes --expected-revision %d --idempotency-key %s", memberID, revision, key)
 }
 
 // dismiss finally dismisses a member. A first run reads the current revision;

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	"github.com/4piu/agent-teamup/internal/management"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -16,6 +17,11 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var unknown unknownCommandError
+		if errors.As(err, &unknown) {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
 		var invalid usageError
 		if errors.As(err, &invalid) {
@@ -28,6 +34,11 @@ func main() {
 type usageError string
 
 func (err usageError) Error() string { return string(err) }
+
+type unknownCommandError struct{ name string }
+
+func (err unknownCommandError) Error() string { return commandset.Unknown(err.name) }
+func (err unknownCommandError) Unwrap() error { return usageError(err.Error()) }
 
 func run(args []string) error {
 	if len(args) == 0 {
@@ -50,13 +61,28 @@ func run(args []string) error {
 		return runInit(args[1:])
 	case "install":
 		return runInstall(args[1:])
-	case "destroy":
+	case "update":
+		if len(args) != 1 {
+			return usageError("usage: teamup update")
+		}
+		return runInstall([]string{"core@latest"})
+	case "delete":
 		return runDestroy(args[1:])
-	case "enable", "disable":
-		return dispatch(append([]string{"plugin"}, args...))
-	case "configure":
+	case "server":
+		if len(args) == 1 || args[1] != "ensure" {
+			name := args[0]
+			if len(args) > 1 {
+				name += " " + args[1]
+			}
+			return unknownCommandError{name}
+		}
+		return dispatch(args)
+	case "__server-child", "__management", "__test":
 		return dispatch(args)
 	default:
+		if !commandset.Has(args[0]) {
+			return unknownCommandError{args[0]}
+		}
 		return dispatch(args)
 	}
 }

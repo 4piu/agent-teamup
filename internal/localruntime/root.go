@@ -55,7 +55,7 @@ func CheckProjectRoot(caller, server string, device, inode uint64, stopping bool
 		if stopping {
 			return nil
 		}
-		return &RootRefusalError{Message: fmt.Sprintf("This room's folder was moved from %s while its server ran. Stop it with teamup server down, then use it again.", server)}
+		return &RootRefusalError{Message: fmt.Sprintf("This room's folder was moved from %s while its server ran. Stop it with teamup stop, then use it again.", server)}
 	}
-	return &RootRefusalError{Message: fmt.Sprintf("Another copy of this room is running from %s. Stop it there with teamup server down before using this copy.", server)}
+	return &RootRefusalError{Message: fmt.Sprintf("Another copy of this room is running from %s. Stop it there with teamup stop before using this copy.", server)}
 }

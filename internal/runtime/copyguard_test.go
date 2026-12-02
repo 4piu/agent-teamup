@@ -112,9 +112,9 @@ func TestCopyguardLifecycleRoots(t *testing.T) {
 					if errors.Is(err, ErrNotRunning) {
 						t.Fatal("root refusal classified as not running")
 					}
-					want := "Another copy of this room is running from " + descriptor.ProjectRoot + ". Stop it there with teamup server down before using this copy."
+					want := "Another copy of this room is running from " + descriptor.ProjectRoot + ". Stop it there with teamup stop before using this copy."
 					if relation == "moved" {
-						want = "This room's folder was moved from " + descriptor.ProjectRoot + " while its server ran. Stop it with teamup server down, then use it again."
+						want = "This room's folder was moved from " + descriptor.ProjectRoot + " while its server ran. Stop it with teamup stop, then use it again."
 					}
 					if err == nil || !strings.Contains(err.Error(), want) {
 						t.Fatalf("error=%v, want %s", err, want)
@@ -195,7 +195,7 @@ func TestCopyguardUnpublishedAndStaleEndpoints(t *testing.T) {
 					want = "stale descriptor points at a responding socket; refusing cleanup"
 				}
 				if foreign {
-					want = "Another copy of this room is running from " + descriptor.ProjectRoot + ". Stop it there with teamup server down before using this copy."
+					want = "Another copy of this room is running from " + descriptor.ProjectRoot + ". Stop it there with teamup stop before using this copy."
 				}
 				if err == nil || err.Error() != want {
 					t.Fatalf("Ensure = %v, want %s", err, want)
@@ -236,7 +236,7 @@ func TestCopyguardHungForeignDescriptorForce(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = Down(ctx, root, true)
-	want := "Another copy of this room is running from " + descriptor.ProjectRoot + ". Stop it there with teamup server down before using this copy."
+	want := "Another copy of this room is running from " + descriptor.ProjectRoot + ". Stop it there with teamup stop before using this copy."
 	if err == nil || err.Error() != want {
 		t.Fatalf("force = %v, want %s", err, want)
 	}

@@ -70,7 +70,7 @@ func (err *cliAPIError) Error() string {
 	return fmt.Sprintf("local API returned HTTP %d", err.Status)
 }
 
-func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Writer) int {
+func runChat(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	options, err := parseChat(args)
 	if err != nil {
 		return chatUsageError(stderr, hasJSONFlag(args), err.Error())
@@ -99,7 +99,7 @@ func runChat(args []string, _ Environment, stdin io.Reader, stdout, stderr io.Wr
 
 func parseChat(args []string) (chatOptions, error) {
 	if len(args) == 0 {
-		return chatOptions{}, errors.New("usage: teamup chat members|channels|delete-channel|snapshot|history|inbox|show|seen|send|dismiss|watch")
+		return chatOptions{}, errors.New("a message command is required")
 	}
 	result := chatOptions{command: args[0], values: make(map[string][]string)}
 	positional := make([]string, 0, 1)
@@ -153,12 +153,12 @@ func validateChatOptions(options chatOptions) error {
 	switch options.command {
 	case "members", "channels", "snapshot":
 		if len(options.args) != 0 {
-			return fmt.Errorf("teamup chat %s accepts no arguments", options.command)
+			return fmt.Errorf("teamup %s accepts no arguments", options.command)
 		}
 		return allowed()
 	case "delete-channel":
 		if len(options.args) != 1 {
-			return errors.New("usage: teamup chat delete-channel CHANNEL [--yes] [--json]")
+			return errors.New("usage: teamup delete-channel CHANNEL [--yes] [--json]")
 		}
 		if options.json && one(options, "yes") == "" {
 			return errors.New("--json deletion requires --yes")
@@ -166,7 +166,7 @@ func validateChatOptions(options chatOptions) error {
 		return allowed("yes")
 	case "history":
 		if len(options.args) != 0 {
-			return errors.New("teamup chat history accepts no positional arguments")
+			return errors.New("teamup history accepts no positional arguments")
 		}
 		if err := allowed("after", "at-or-before", "limit", "channel", "sender", "recipient", "reply-to", "priority", "created-at-or-after", "created-before"); err != nil {
 			return err
@@ -177,7 +177,7 @@ func validateChatOptions(options chatOptions) error {
 		return validateCursorOptions(options)
 	case "inbox":
 		if len(options.args) != 0 {
-			return errors.New("teamup chat inbox accepts no positional arguments")
+			return errors.New("teamup inbox accepts no positional arguments")
 		}
 		if err := allowed("after", "channel", "limit"); err != nil {
 			return err
@@ -185,12 +185,12 @@ func validateChatOptions(options chatOptions) error {
 		return validateCursorOptions(options)
 	case "show":
 		if len(options.args) != 1 || !validMailboxID(options.args[0]) {
-			return errors.New("usage: teamup chat show msg_ID [--json]")
+			return errors.New("usage: teamup show msg_ID [--json]")
 		}
 		return allowed()
 	case "seen":
 		if len(options.args) < 1 || len(options.args) > maxSeenIDs {
-			return fmt.Errorf("usage: teamup chat seen ID [ID...] [--json] (1 to %d msg_ IDs)", maxSeenIDs)
+			return fmt.Errorf("usage: teamup seen ID [ID...] [--json] (1 to %d msg_ IDs)", maxSeenIDs)
 		}
 		for _, id := range options.args {
 			if !validMailboxID(id) {
@@ -200,7 +200,7 @@ func validateChatOptions(options chatOptions) error {
 		return allowed()
 	case "send":
 		if len(options.args) != 0 {
-			return errors.New("teamup chat send accepts no positional arguments")
+			return errors.New("teamup send accepts no positional arguments")
 		}
 		if err := allowed("channel", "to", "text", "text-file", "format", "priority", "reply-to", "idempotency-key"); err != nil {
 			return err
@@ -220,20 +220,20 @@ func validateChatOptions(options chatOptions) error {
 		}
 	case "dismiss":
 		if len(options.args) != 1 {
-			return errors.New("usage: teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]")
+			return errors.New("usage: teamup dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]")
 		}
 		if err := allowed("yes", "expected-revision", "idempotency-key"); err != nil {
 			return err
 		}
 		if one(options, "yes") == "" {
-			return errors.New("teamup chat dismiss is final and requires --yes")
+			return errors.New("teamup dismiss is final and requires --yes")
 		}
 		if key := one(options, "idempotency-key"); key != "" && !validCLIIdempotencyKey(key) {
 			return errors.New("invalid --idempotency-key")
 		}
-	case "status":
+	case "presence":
 		if len(options.args) > 1 {
-			return errors.New("usage: teamup chat status [available|busy|away] [--json]")
+			return errors.New("usage: teamup presence [available|busy|away] [--json]")
 		}
 		if len(options.args) == 1 && options.args[0] != "available" && options.args[0] != "busy" && options.args[0] != "away" {
 			return errors.New("status must be available, busy or away")
@@ -241,7 +241,7 @@ func validateChatOptions(options chatOptions) error {
 		return allowed()
 	case "attachments":
 		if len(options.args) != 0 {
-			return errors.New("usage: teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]")
+			return errors.New("usage: teamup attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]")
 		}
 		if err := allowed("order", "channel", "limit", "cursor"); err != nil {
 			return err
@@ -251,7 +251,7 @@ func validateChatOptions(options chatOptions) error {
 		}
 	case "remove-attachment":
 		if len(options.args) < 1 {
-			return errors.New("usage: teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]")
+			return errors.New("usage: teamup remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]")
 		}
 		for _, id := range options.args {
 			if identity.Validate(id, "att") != nil {
@@ -266,7 +266,7 @@ func validateChatOptions(options chatOptions) error {
 		}
 	case "watch":
 		if len(options.args) != 0 {
-			return errors.New("teamup chat watch accepts no positional arguments")
+			return errors.New("teamup watch accepts no positional arguments")
 		}
 		if err := allowed("after"); err != nil {
 			return err

@@ -44,8 +44,8 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 
 	// Teamup's own records are the oracle; model text is checked last.
 	initial, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
+		[]byte(harness.mustRun(t, projectPath, "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false)
 	if err != nil {
 		t.Fatalf("disposable room before attach: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	}
 	createdNativeSessionID = joined.SessionID
 	attached := liveRosterAfterAttach(t, harness, projectPath, initial)
-	if members := harness.mustRun(t, projectPath, "chat", "members", "--json"); !strings.Contains(members, `"display_name":"Claude `+joined.SessionID[:8]+`"`) {
+	if members := harness.mustRun(t, projectPath, "members", "--json"); !strings.Contains(members, `"display_name":"Claude `+joined.SessionID[:8]+`"`) {
 		t.Fatalf("the joined member is not this Claude session %s:\n%s", joined.SessionID, members)
 	}
 
@@ -82,7 +82,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	if again := liveRosterAfterAttach(t, harness, projectPath, initial); again.agentID != attached.agentID {
 		t.Fatalf("a resumed call changed the member: %s -> %s", attached.agentID, again.agentID)
 	}
-	history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json"))
+	history := []byte(harness.mustRun(t, projectPath, "history", "--limit", "20", "--json"))
 	if _, err := findLiveMessage(history, "CLAUDE_BYOC_LIVE_REPLY", attached.agentID, attached.globalID, []string{attached.humanID}, nil); err != nil {
 		t.Fatalf("first Claude send: %v\n%s", err, history)
 	}
@@ -91,7 +91,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	}
 
 	waitForClaudeBYOCOffline(t, harness, projectPath, attached.agentID)
-	queuedJSON := harness.mustRun(t, projectPath, "chat", "send", "--channel", attached.globalID, "--to", attached.agentID,
+	queuedJSON := harness.mustRun(t, projectPath, "send", "--channel", attached.globalID, "--to", attached.agentID,
 		"--text", "CLAUDE_BYOC_INBOX_REQUEST", "--priority", "normal",
 		"--idempotency-key", "claude-byoc-offline-normal", "--json")
 	var queued struct {
@@ -130,7 +130,7 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 	if resumed.agentID != attached.agentID {
 		t.Fatalf("resume changed the room member: before=%s after=%s", attached.agentID, resumed.agentID)
 	}
-	history = []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "20", "--json"))
+	history = []byte(harness.mustRun(t, projectPath, "history", "--limit", "20", "--json"))
 	if _, err := findLiveMessage(history, "CLAUDE_BYOC_RESUME_REPLY", resumed.agentID, resumed.globalID, []string{resumed.humanID}, &requestID); err != nil {
 		t.Fatalf("resumed Claude reply: %v\n%s", err, history)
 	}
@@ -146,9 +146,9 @@ func TestLiveClaudeBYOCRoundTripAndResume(t *testing.T) {
 // human and global channel recorded before the agent attached.
 func liveRosterAfterAttach(t *testing.T, harness *runtimeHarness, projectPath string, initial liveRoster) liveRoster {
 	t.Helper()
-	members := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	members := harness.mustRun(t, projectPath, "members", "--json")
 	roster, err := decodeLiveRoster([]byte(members),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), true)
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), true)
 	if err != nil || roster.humanID != initial.humanID || roster.globalID != initial.globalID {
 		t.Fatalf("attached room = %+v, %v; initial = %+v\n%s", roster, err, initial, members)
 	}
@@ -159,7 +159,7 @@ func waitForClaudeBYOCOffline(t *testing.T, harness *runtimeHarness, projectPath
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+		output := harness.mustRun(t, projectPath, "members", "--json")
 		var page struct {
 			Members []struct {
 				ID       string `json:"id"`

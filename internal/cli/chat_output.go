@@ -18,7 +18,7 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 	}
 	object, _ := value.(map[string]any)
 	switch command {
-	case "status":
+	case "presence":
 		status, _ := object["human_status"].(map[string]any)
 		_, err := fmt.Fprintf(writer, "Your status: %v\n", status["state"])
 		return err
@@ -124,7 +124,7 @@ func writeHumanInbox(writer io.Writer, page map[string]any) error {
 		if value, ok := page["channel_filter"].(string); ok {
 			channel = " --channel " + value
 		}
-		if _, err := fmt.Fprintf(writer, "More unseen messages follow: teamup chat inbox --after %v%s\n", page["next_after_sequence"], channel); err != nil {
+		if _, err := fmt.Fprintf(writer, "More unseen messages follow: teamup inbox --after %v%s\n", page["next_after_sequence"], channel); err != nil {
 			return err
 		}
 	}

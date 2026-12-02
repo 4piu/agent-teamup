@@ -583,7 +583,7 @@ func atomicWriteSetup(path string, data []byte, mode, dirMode os.FileMode) error
 	return directory.Sync()
 }
 
-// SetupInspection is what `teamup diagnostics` shows about the setup (AB-20).
+// SetupInspection is what `teamup check` shows about the setup (AB-20).
 type SetupInspection struct {
 	State       InstallState
 	RuleFile    string

@@ -118,7 +118,7 @@ type externalRuntimeStatus struct {
 
 func externalStatus(t *testing.T, harness *runtimeHarness, project string) externalRuntimeStatus {
 	t.Helper()
-	output := harness.mustRun(t, project, "server", "status", "--json")
+	output := harness.mustRun(t, project, "status", "--json")
 	var status externalRuntimeStatus
 	if err := json.Unmarshal([]byte(output), &status); err != nil {
 		t.Fatalf("decode server status: %v; output=%q", err, output)
@@ -159,8 +159,8 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	second := harness.newProject(t, "api-second")
 	harness.deferDown(t, first)
 	harness.deferDown(t, second)
-	harness.mustRun(t, first, "server", "up", "-d")
-	harness.mustRun(t, second, "server", "up", "-d")
+	harness.mustRun(t, first, "start")
+	harness.mustRun(t, second, "start")
 	firstStatus := externalStatus(t, harness, first)
 	secondStatus := externalStatus(t, harness, second)
 	if firstStatus.ProjectID == secondStatus.ProjectID || firstStatus.SocketPath == secondStatus.SocketPath {
@@ -343,8 +343,8 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	}
 	streamResponse.Body.Close()
 
-	harness.mustRun(t, first, "server", "down")
-	harness.mustRun(t, first, "server", "up", "-d")
+	harness.mustRun(t, first, "stop")
+	harness.mustRun(t, first, "start")
 	restarted := externalStatus(t, harness, first)
 	restartedClient := newExternalAPIClient(restarted.SocketPath)
 	code, _ = restartedClient.request(t, http.MethodGet, "/v1/members", "", attached, nil)
@@ -371,7 +371,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	passive := map[string]string{"Teamup-Intent": "passive"}
 	stopped := false
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if output, err := harness.run(onDemand, nil, "server", "status"); err == nil && statusField(output, "State") == "not_running" {
+		if output, err := harness.run(onDemand, nil, "status"); err == nil && statusField(output, "State") == "not_running" {
 			stopped = true
 			break
 		}

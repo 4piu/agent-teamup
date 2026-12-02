@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	teamupantigravity "github.com/4piu/agent-teamup/internal/connectors/antigravity"
 	"github.com/4piu/agent-teamup/internal/connectors/claude"
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
@@ -53,7 +54,7 @@ func Run(args []string, getenv Environment, stdout, stderr io.Writer) int {
 }
 
 // RunWithIO is the testable command entry point, including standard input for
-// commands such as `chat send --text-file -`.
+// commands such as `send --text-file -`.
 func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		writeUsage(stderr)
@@ -65,7 +66,7 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runHelp(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
-	case "diagnostics":
+	case "check":
 		return runDiagnostics(args[1:], stdout, stderr)
 	case "backup":
 		return runBackup(args[1:], getenv, stdout, stderr)
@@ -73,21 +74,28 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runLicenses(args[1:], stdout, stderr)
 	case "init":
 		return runInit(args[1:], stdout, stderr)
-	case "destroy":
+	case "delete":
 		return runDestroy(args[1:], stdin, stdout, stderr)
+	case "start", "stop", "status":
+		return runServer(args, stdout, stderr)
 	case "server":
-		return runServer(args[1:], stdout, stderr)
+		if len(args) > 1 && args[1] == "ensure" {
+			return runServer(args[1:], stdout, stderr)
+		}
+		name := args[0]
+		if len(args) > 1 {
+			name += " " + args[1]
+		}
+		return unknownCommand(stderr, name)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
-	case "chat":
-		return runChat(args[1:], getenv, stdin, stdout, stderr)
+	case "inbox", "send", "history", "channels", "show", "seen", "members", "presence", "watch", "snapshot", "attachments", "remove-attachment", "delete-channel", "dismiss":
+		return runChat(args, stdin, stdout, stderr)
 	case "connector":
 		return runConnector(args[1:], stdin, stdout, stderr)
 	case "plugin":
 		return runPlugin(args[1:], stdin, stdout, stderr)
-	case "configure":
-		return runPlugin(append([]string{"configure"}, args[1:]...), stdin, stdout, stderr)
-	case "webui":
+	case "open":
 		clientArgs, err := webuiArguments(args[1:])
 		if err != nil {
 			return usageError(stderr, err.Error())
@@ -95,7 +103,7 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return runRegisteredClientCommand("teamup.webui", false, clientArgs, stdout, stderr)
 	case "service":
 		return runService(args[1:], stdin, stdout, stderr)
-	case "worker":
+	case "agent":
 		return runWorker(args[1:], stdin, stdout, stderr)
 	case "__server-child":
 		if len(args) != 1 {
@@ -108,12 +116,17 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return ExitOK
 	case "__test":
 		if getenv == nil || getenv(testCommandsEnvironment) != "1" {
-			return usageError(stderr, "unknown command %q", args[0])
+			return unknownCommand(stderr, args[0])
 		}
 		return runTestCommand(args[1:], stdout, stderr)
 	default:
-		return usageError(stderr, "unknown command %q", args[0])
+		return unknownCommand(stderr, args[0])
 	}
+}
+
+func unknownCommand(stderr io.Writer, name string) int {
+	_, _ = fmt.Fprintln(stderr, commandset.Unknown(name))
+	return ExitUsage
 }
 
 func runConnector(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -745,19 +758,16 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 }
 
 func runServer(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
-		return usageError(stderr, "usage: teamup server status|ensure|up|down")
-	}
 	ctx := context.Background()
 	switch args[0] {
 	case "status":
 		jsonOutput := len(args) == 2 && args[1] == "--json"
 		if len(args) > 2 || len(args) == 2 && !jsonOutput {
-			return usageError(stderr, "usage: teamup server status [--json]")
+			return usageError(stderr, "usage: teamup status [--json]")
 		}
 		status, err := runtimecore.GetStatus(ctx, "")
 		if err != nil {
-			return commandError(stderr, "server status", err)
+			return commandError(stderr, "room status", err)
 		}
 		if !writeServerStatus(stdout, stderr, status, jsonOutput) {
 			return ExitFailure
@@ -780,24 +790,24 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 			return ExitFailure
 		}
 		return ExitOK
-	case "up":
-		detached := len(args) == 2 && args[1] == "-d"
-		if len(args) > 2 || (len(args) == 2 && !detached) {
-			return usageError(stderr, "usage: teamup server up [-d]")
+	case "start":
+		foreground := len(args) == 2 && args[1] == "--foreground"
+		if len(args) > 2 || (len(args) == 2 && !foreground) {
+			return usageError(stderr, "usage: teamup start [--foreground]")
 		}
-		if !detached {
+		if foreground {
 			_, _ = io.WriteString(stdout, "Starting project server in the foreground...\n")
 		}
-		status, err := runtimecore.Up(ctx, "", !detached)
+		status, err := runtimecore.Up(ctx, "", foreground)
 		if err != nil {
 			return commandError(stderr, "start server", err)
 		}
 		writeServerStatus(stdout, stderr, status, false)
 		return ExitOK
-	case "down":
+	case "stop":
 		force := len(args) == 2 && args[1] == "--force"
 		if len(args) > 2 || (len(args) == 2 && !force) {
-			return usageError(stderr, "usage: teamup server down [--force]")
+			return usageError(stderr, "usage: teamup stop [--force]")
 		}
 		status, err := runtimecore.Down(ctx, "", force)
 		if err != nil {
@@ -807,7 +817,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		writeDownFooter(stdout, status)
 		return ExitOK
 	default:
-		return usageError(stderr, "unknown server command %q", args[0])
+		return unknownCommand(stderr, args[0])
 	}
 }
 
@@ -818,7 +828,7 @@ func writeDownFooter(writer io.Writer, status runtimecore.Status) {
 	if status.OnDemand {
 		_, _ = io.WriteString(writer, "On-demand is on: the next Teamup use starts it again; `teamup config set on_demand false` keeps it stopped.\n")
 	} else {
-		_, _ = io.WriteString(writer, "On-demand is off: only `teamup server up` starts it.\n")
+		_, _ = io.WriteString(writer, "On-demand is off: only `teamup start` starts it.\n")
 	}
 }
 
@@ -835,7 +845,7 @@ func writeServerStatus(writer, stderr io.Writer, status runtimecore.Status, json
 			value = document
 		}
 		if err := encoder.Encode(value); err != nil {
-			_, _ = fmt.Fprintf(stderr, "teamup: write server status: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "teamup: write room status: %v\n", err)
 			return false
 		}
 		return true

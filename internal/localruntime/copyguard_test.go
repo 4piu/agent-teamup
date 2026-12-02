@@ -47,7 +47,7 @@ func TestCopyguardRootComparison(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := CheckProjectRoot(other, root, device, inode, stopping)
-		want := "Another copy of this room is running from " + root + ". Stop it there with teamup server down before using this copy."
+		want := "Another copy of this room is running from " + root + ". Stop it there with teamup stop before using this copy."
 		if err == nil || err.Error() != want {
 			t.Fatalf("copy: %v, want %s", err, want)
 		}
@@ -60,7 +60,7 @@ func TestCopyguardRootComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = CheckProjectRoot(moved, root, device, inode, false)
-	want := "This room's folder was moved from " + root + " while its server ran. Stop it with teamup server down, then use it again."
+	want := "This room's folder was moved from " + root + " while its server ran. Stop it with teamup stop, then use it again."
 	if err == nil || err.Error() != want {
 		t.Fatalf("moved: %v, want %s", err, want)
 	}

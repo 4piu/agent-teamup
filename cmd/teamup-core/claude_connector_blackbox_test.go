@@ -88,7 +88,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 		t.Fatalf("install output = %s", installed)
 	}
 	firstConfig := configTreeSnapshot(t, configDir)
-	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "installed")
+	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "check", "--json"), "installed")
 	firstMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
 	if err != nil || !bytes.Contains(firstMCP, []byte(`"TEAMUP_CLAUDE_CONNECTOR": "byoc-v1"`)) || !bytes.Contains(firstMCP, []byte(`"TEAMUP_EXPECTED_ROOM_ID": "`+selected.Binding.ProjectID+`"`)) || !bytes.Contains(firstMCP, []byte(`"command": "`+manager+`"`)) {
 		t.Fatalf("Claude MCP bootstrap = %s, %v", firstMCP, err)
@@ -131,7 +131,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	if !strings.Contains(uninstalled, "Claude connector uninstalled for project "+selected.Binding.ProjectID) {
 		t.Fatalf("uninstall output = %s", uninstalled)
 	}
-	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "diagnostics", "--json"), "not_installed")
+	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "check", "--json"), "not_installed")
 	removedMCP, err := os.ReadFile(filepath.Join(projectPath, ".mcp.json"))
 	if err != nil || bytes.Contains(removedMCP, []byte(`"teamup"`)) {
 		t.Fatalf("Claude MCP uninstall = %s, %v", removedMCP, err)
@@ -183,7 +183,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	harness.mustRun(t, projectPath, "connector", "claude", "install")
 	// Hold the server: the mailbox checks below are reads, and reads never
 	// start it or extend its short test idle timeout.
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	selected, err := project.Discover(context.Background(), projectPath)
 	if err != nil {
 		t.Fatal(err)
@@ -228,7 +228,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	if !hasProblems || !strings.Contains(problems, "Claude Code offers no way to receive mail in this session; read it with the inbox tool.") {
 		t.Fatalf("with no route the status shows the no-route diagnostic under Recent problems: %s", statusText)
 	}
-	membersOutput := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	membersOutput := harness.mustRun(t, projectPath, "members", "--json")
 	var members struct {
 		Members []struct {
 			ID          string `json:"id"`
@@ -259,7 +259,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 			memberID = member.ID
 		}
 	}
-	channelsOutput := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	channelsOutput := harness.mustRun(t, projectPath, "channels", "--json")
 	var channels struct {
 		Channels []struct {
 			ID   string `json:"id"`
@@ -281,7 +281,7 @@ func TestClaudeBYOCConnectorUsesHarnessEnvironmentAndAdvertisesNoDelivery(t *tes
 	// Without a native route the message waits in the recipient's mailbox
 	// (connector.md §4.3: route none). P4b-own removed the unread summary in
 	// the prompt hook's additionalContext, so the hook adds nothing.
-	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "send", "--channel", channelID, "--to", memberID,
 		"--text", "pull-only instruction", "--priority", "normal", "--json"), memberID)
 	assertClaudePromptContext(t, session, sessionID, "")
 	inbox, err := session.CallTool(context.Background(), &mcp.CallToolParams{
@@ -435,7 +435,7 @@ func waitBlackboxReadState(t *testing.T, harness *runtimeHarness, projectPath, m
 // blackboxReadState returns one recipient's mailbox state for a message.
 func blackboxReadState(t *testing.T, harness *runtimeHarness, projectPath, messageID, memberID string) string {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "show", messageID, "--json")
+	output := harness.mustRun(t, projectPath, "show", messageID, "--json")
 	type readState struct {
 		MemberID string  `json:"member_id"`
 		SeenAt   *string `json:"seen_at"`
@@ -469,7 +469,7 @@ func blackboxReadState(t *testing.T, harness *runtimeHarness, projectPath, messa
 // given sender, as connectorchat.FormatMailboxSummary renders it.
 func blackboxUnreadSummary(t *testing.T, harness *runtimeHarness, projectPath, senderID string) string {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	output := harness.mustRun(t, projectPath, "members", "--json")
 	var page struct {
 		Members []struct {
 			ID          string `json:"id"`
@@ -508,7 +508,7 @@ func expectBlackboxActivity(t *testing.T, harness *runtimeHarness, projectPath, 
 				} `json:"activity"`
 			} `json:"members"`
 		}
-		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &page); err != nil {
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &page); err != nil {
 			t.Fatal(err)
 		}
 		for _, member := range page.Members {
@@ -526,7 +526,7 @@ func expectBlackboxActivity(t *testing.T, harness *runtimeHarness, projectPath, 
 
 func blackboxMemberID(t *testing.T, harness *runtimeHarness, projectPath, displayName string) string {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	output := harness.mustRun(t, projectPath, "members", "--json")
 	var page struct {
 		Members []struct {
 			ID          string `json:"id"`
@@ -547,7 +547,7 @@ func blackboxMemberID(t *testing.T, harness *runtimeHarness, projectPath, displa
 
 func blackboxChannelID(t *testing.T, harness *runtimeHarness, projectPath, name string) string {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	output := harness.mustRun(t, projectPath, "channels", "--json")
 	var page struct {
 		Channels []struct {
 			ID   string `json:"id"`

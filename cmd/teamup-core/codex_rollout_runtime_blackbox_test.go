@@ -99,7 +99,7 @@ func TestCodexBYOCRuntimeFollowsNativeRolloutBlackBox(t *testing.T) {
 					Runtime     json.RawMessage `json:"runtime"`
 				} `json:"members"`
 			}
-			if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &roster); err != nil {
+			if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &roster); err != nil {
 				t.Fatal(err)
 			}
 			for _, member := range roster.Members {

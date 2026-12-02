@@ -67,7 +67,7 @@ func TestQuoteArgvIsLosslessAndUsesOneCommand(t *testing.T) {
 
 func TestNothingRunsBeforeConfirmation(t *testing.T) {
 	m := newTUIModel("/definitely/not/executed")
-	m.setAction(tuiAction{ID: "server-up", Argv: []string{"server", "up", "-d"}})
+	m.setAction(tuiAction{ID: "server-up", Argv: []string{"start"}})
 	if m.runner != nil || m.screen != screenConfirm {
 		t.Fatal("action ran before confirmation")
 	}
@@ -81,7 +81,7 @@ func TestNothingRunsBeforeConfirmation(t *testing.T) {
 func TestDestroyNeedsTypedYesAndSuccessfulDestroyQuits(t *testing.T) {
 	m := newTUIModel("teamup")
 	m.status.Initialized = true
-	m.setAction(tuiAction{Destructive: true, Argv: []string{"destroy", "--yes"}, ExitOnSuccess: true})
+	m.setAction(tuiAction{Destructive: true, Argv: []string{"delete", "--yes"}, ExitOnSuccess: true})
 	if m.screen != screenTypedConfirm {
 		t.Fatal("destroy skipped typed confirmation")
 	}
@@ -109,8 +109,8 @@ func TestCancellationReportActionTableCoversFrozenRows(t *testing.T) {
 }
 
 func TestActionMappingsResolveThroughRealCLIHelpParser(t *testing.T) {
-	core := map[string]bool{"connector": true, "worker": true, "service": true, "server": true, "plugin": true, "diagnostics": true, "webui": true}
-	manager := map[string]bool{"init": true, "install": true, "configure": true, "version": true, "help": true, "destroy": true}
+	core := map[string]bool{"connector": true, "agent": true, "service": true, "start": true, "stop": true, "status": true, "plugin": true, "check": true, "open": true}
+	manager := map[string]bool{"init": true, "install": true, "version": true, "help": true, "delete": true}
 	for id, argv := range actionCommandSamples {
 		if len(argv) == 0 {
 			t.Fatalf("%s has no argv", id)

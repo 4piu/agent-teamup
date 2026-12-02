@@ -37,7 +37,7 @@ func TestMailHeadingIDsBlackBox(t *testing.T) {
 	projectPath := harness.newProject(t, "mail-heading-ids")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "opencode", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 
 	room := externalStatus(t, harness, projectPath)
 	sender := startOpenCodeBridge(t, harness, projectPath, "ses_sender0123456789abcdefghijkl", room.ProjectID)
@@ -161,7 +161,7 @@ func blackboxMemberNameByID(t *testing.T, harness *runtimeHarness, projectPath, 
 			DisplayName string `json:"display_name"`
 		} `json:"members"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &page); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &page); err != nil {
 		t.Fatal(err)
 	}
 	for _, member := range page.Members {

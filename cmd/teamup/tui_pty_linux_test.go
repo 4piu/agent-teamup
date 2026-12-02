@@ -140,7 +140,7 @@ func TestAT441TerminalMenuPTY(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			command := exec.CommandContext(ctx, launcher, "server", "down", "--force")
+			command := exec.CommandContext(ctx, launcher, "stop", "--force")
 			command.Dir, command.Env = dir, env
 			if output, err := command.CombinedOutput(); err != nil {
 				t.Errorf("stop scratch room: %v\n%s", err, output)
@@ -157,7 +157,7 @@ func TestAT441TerminalMenuPTY(t *testing.T) {
 		pty.resumeSetup("→ Connect coding tools")
 		pty.await(pty.send("s"), "skip connecting coding tools", "→ Start the server")
 		start := pty.send("\r")
-		pty.confirm(start, "server up -d")
+		pty.confirm(start, "start")
 		pty.resumeSetup("→ Open the Web UI")
 		pty.await(pty.send("s"), "show the setup summary", "Setup summary")
 		pty.await(pty.send("\r"), "return Home with the room running", "Stop the room")

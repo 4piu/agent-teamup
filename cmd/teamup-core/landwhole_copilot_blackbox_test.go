@@ -30,7 +30,7 @@ func TestLandwholeA5CopilotCapacity(t *testing.T) {
 	setConfigInt(t, projectPath, "max_message_bytes", 262144)
 	setConfigInt(t, projectPath, "land_message_count", 20)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "33333333-3333-4333-8333-333333333333")
 	defer peer.close(t)
 	member := peer.onboard(t)
@@ -40,7 +40,7 @@ func TestLandwholeA5CopilotCapacity(t *testing.T) {
 	}
 	send := func(body string) {
 		t.Helper()
-		harness.mustRun(t, projectPath, "chat", "send", "--channel", channel, "--to", member, "--text", body, "--json")
+		harness.mustRun(t, projectPath, "send", "--channel", channel, "--to", member, "--text", body, "--json")
 	}
 	land := func() (string, string) {
 		t.Helper()

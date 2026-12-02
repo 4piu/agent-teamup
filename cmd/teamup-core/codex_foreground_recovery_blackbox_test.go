@@ -49,12 +49,12 @@ func TestCodexConnectorForegroundRecoveryBlackBox(t *testing.T) {
 		encoded, _ := json.Marshal(attached)
 		t.Fatalf("initial attach: err=%v result=%s", err, encoded)
 	}
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	joinCodexMCP(t, session, threadID, "fgr-join")
 	memberID := ""
 	readMember := func() string {
 		t.Helper()
-		output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+		output := harness.mustRun(t, projectPath, "members", "--json")
 		var envelope struct {
 			Members []struct {
 				ID          string `json:"id"`
@@ -89,7 +89,7 @@ func TestCodexConnectorForegroundRecoveryBlackBox(t *testing.T) {
 	if !status.OnDemand {
 		t.Fatal("foreground recovery fixture requires on-demand enabled")
 	}
-	harness.mustRun(t, projectPath, "server", "down", "--force")
+	harness.mustRun(t, projectPath, "stop", "--force")
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()

@@ -124,11 +124,11 @@ type tuiAction struct {
 }
 
 func homeActions(status tuiStatus) []tuiAction {
-	open := tuiAction{ID: "webui", Label: "Open the room in your browser", Argv: []string{"webui"}, WebUI: true}
-	room := tuiAction{ID: "server-up", Label: "Start the room", Argv: []string{"server", "up", "-d"}}
+	open := tuiAction{ID: "webui", Label: "Open the room in your browser", Argv: []string{"open"}, WebUI: true}
+	room := tuiAction{ID: "server-up", Label: "Start the room", Argv: []string{"start"}}
 	switch status.Server {
 	case "running":
-		room = tuiAction{ID: "server-down", Label: "Stop the room", Argv: []string{"server", "down"}}
+		room = tuiAction{ID: "server-down", Label: "Stop the room", Argv: []string{"stop"}}
 	case "stopped":
 		open.DisabledReason = "Start the room first"
 	case "starting", "stopping":
@@ -140,19 +140,19 @@ func homeActions(status tuiStatus) []tuiAction {
 
 var actionCommandSamples = map[string][]string{
 	"init": {"init"}, "install": {"install", "core@latest"}, "connector": {"connector", "claude", "install"},
-	"pause":  {"worker", "pause", "mem_worker"},
-	"resume": {"worker", "resume", "mem_worker"}, "stop-task": {"worker", "stop-task", "mem_worker"},
-	"configure-worker": {"worker", "model", "mem_worker", "--model", "model"},
-	"server-up":        {"server", "up", "-d"}, "server-down": {"server", "down"}, "server-status": {"server", "status"},
-	"plugin-enable": {"plugin", "enable", "id"}, "plugin-disable": {"plugin", "disable", "id"}, "configure": {"configure", "id"},
-	"diagnostics": {"diagnostics"}, "version": {"version"}, "help": {"help"}, "destroy": {"destroy", "--yes"}, "webui": {"webui"},
+	"pause":  {"agent", "pause", "mem_worker"},
+	"resume": {"agent", "resume", "mem_worker"}, "stop-task": {"agent", "stop-task", "mem_worker"},
+	"configure-worker": {"agent", "model", "mem_worker", "--model", "model"},
+	"server-up":        {"start"}, "server-down": {"stop"}, "server-status": {"status"},
+	"plugin-enable": {"plugin", "enable", "id"}, "plugin-disable": {"plugin", "disable", "id"}, "configure": {"plugin", "configure", "id"},
+	"diagnostics": {"check"}, "version": {"version"}, "help": {"help"}, "destroy": {"delete", "--yes"}, "webui": {"open"},
 }
 
 func configureWorkerArgv(member, model, effort string) ([]string, error) {
 	if member == "" || model == "" {
 		return nil, errors.New("member and model are required")
 	}
-	argv := []string{"worker", "model", member, "--model", model}
+	argv := []string{"agent", "model", member, "--model", model}
 	if effort != "" {
 		argv = append(argv, "--effort", effort)
 	}

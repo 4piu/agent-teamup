@@ -117,7 +117,7 @@ func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testin
 	projectPath := harness.newProject(t, "copilot-ready-unenrolled")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	const subject = "99999999-9999-4999-8999-999999999999"
 	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, subject)
 	defer peer.close(t)
@@ -148,7 +148,7 @@ func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testin
 			Presence string `json:"presence"`
 		} `json:"members"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &members); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range members.Members {
@@ -156,11 +156,11 @@ func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testin
 			t.Fatalf("readiness/private calls enrolled a member: %+v", m)
 		}
 	}
-	harness.mustRun(t, projectPath, "server", "down", "--force")
+	harness.mustRun(t, projectPath, "stop", "--force")
 	for i := 0; i < 3; i++ {
 		peer.request(t, "session.signal", map[string]any{"kind": "idle"})
 		peer.request(t, "chat.instruction_updates", map[string]any{})
-		if status := harness.mustRun(t, projectPath, "server", "status"); statusField(status, "State") != "not_running" {
+		if status := harness.mustRun(t, projectPath, "status"); statusField(status, "State") != "not_running" {
 			t.Fatalf("unattached poll restarted core: %s", status)
 		}
 	}
@@ -172,7 +172,7 @@ func TestCopilotBridgeReadyBeforeEnrollmentAndLookupOnlyResumeBlackBox(t *testin
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		members.Members = nil
-		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &members); err != nil {
 			t.Fatal(err)
 		}
 		for _, m := range members.Members {
@@ -193,7 +193,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	projectPath := harness.newProject(t, "copilot-identities")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 
 	firstSubject := "11111111-1111-4111-8111-111111111111"
 	secondSubject := "22222222-2222-4222-8222-222222222222"
@@ -243,7 +243,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 			DisplayName string `json:"display_name"`
 		} `json:"members"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &members); err != nil {
 		t.Fatal(err)
 	}
 	ownerID := ""
@@ -258,7 +258,7 @@ func TestCopilotBridgeTwoSubjectsAndResumeBlackBox(t *testing.T) {
 	var channels struct {
 		Channels []struct{ ID, Name string } `json:"channels"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "channels", "--json")), &channels); err != nil {
 		t.Fatal(err)
 	}
 	channelID := ""
@@ -381,7 +381,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	projectPath := harness.newProject(t, "copilot-generated-composition")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 
 	moduleDirectory := filepath.Join(projectPath, "node_modules", "@github", "copilot-sdk")
 	if err := os.MkdirAll(moduleDirectory, 0o755); err != nil {
@@ -466,7 +466,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 				DisplayName string `json:"display_name"`
 			} `json:"members"`
 		}
-		output, runErr := harness.run(projectPath, nil, "chat", "members", "--json")
+		output, runErr := harness.run(projectPath, nil, "members", "--json")
 		if runErr == nil && json.Unmarshal([]byte(output), &members) == nil {
 			for _, member := range members.Members {
 				if member.DisplayName == "Copilot worker" {
@@ -486,7 +486,7 @@ func TestGeneratedCopilotExtensionRealBridgeNativeEnqueueBlackBox(t *testing.T) 
 	var channels struct {
 		Channels []struct{ ID, Name string } `json:"channels"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "channels", "--json")), &channels); err != nil {
 		t.Fatal(err)
 	}
 	channelID := ""
@@ -543,7 +543,7 @@ func TestCopilotBridgeExitsWhenOutputReaderClosesBlackBox(t *testing.T) {
 	projectPath := harness.newProject(t, "copilot-output-close")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 
 	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "33333333-3333-4333-8333-333333333333")
 	if err := peer.stdout.Close(); err != nil {
@@ -573,23 +573,23 @@ func TestCopilotBridgeBackgroundRecoveryLeavesIntentionalShutdownStoppedBlackBox
 	projectPath := harness.newProject(t, "copilot-stays-down")
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "connector", "copilot", "install")
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 
 	peer := startCopilotBridgePeer(t, harness.projectBinary(projectPath), projectPath, "44444444-4444-4444-8444-444444444444")
 	defer peer.closeWithOptionalCleanupError(t, "delete Teamup session: Teamup API transport failed")
 	peer.onboard(t)
-	harness.mustRun(t, projectPath, "server", "down", "--force")
+	harness.mustRun(t, projectPath, "stop", "--force")
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		status := harness.mustRun(t, projectPath, "server", "status")
+		status := harness.mustRun(t, projectPath, "status")
 		if statusField(status, "State") != "not_running" {
 			t.Fatalf("background connector restarted an intentionally stopped server:\n%s", status)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	peer.closeWithOptionalCleanupError(t, "delete Teamup session: Teamup API transport failed")
-	if status := harness.mustRun(t, projectPath, "server", "status"); statusField(status, "State") != "not_running" {
+	if status := harness.mustRun(t, projectPath, "status"); statusField(status, "State") != "not_running" {
 		t.Fatalf("connector cleanup restarted an intentionally stopped server:\n%s", status)
 	}
 }

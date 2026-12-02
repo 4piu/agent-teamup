@@ -94,7 +94,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 	t.Chdir(root)
 	before := snapshotTrees(t, root)
 
-	code, stdout, stderr := invoke(t, []string{"diagnostics", "--json"}, nil)
+	code, stdout, stderr := invoke(t, []string{"check", "--json"}, nil)
 	if code != ExitOK || stderr != "" {
 		t.Fatalf("exit=%d stderr=%q", code, stderr)
 	}
@@ -162,7 +162,7 @@ func TestDiagnosticsReportsExactInstalledProfilesWithoutMutation(t *testing.T) {
 		t.Fatalf("diagnostics mutated inspected trees\nbefore=%#v\nafter=%#v", before, after)
 	}
 
-	code, human, stderr := invoke(t, []string{"diagnostics"}, nil)
+	code, human, stderr := invoke(t, []string{"check"}, nil)
 	if code != ExitOK || stderr != "" {
 		t.Fatalf("human exit=%d stderr=%q", code, stderr)
 	}
@@ -205,7 +205,7 @@ func TestDiagnosticsOutsideProjectIsRedactedAndCreatesNothing(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", configRoot)
 	t.Chdir(root)
 
-	code, stdout, stderr := invoke(t, []string{"diagnostics", "--json"}, nil)
+	code, stdout, stderr := invoke(t, []string{"check", "--json"}, nil)
 	if code != ExitNotFoundConflict || stderr != "teamup: diagnostics: no valid Teamup project was detected\n" {
 		t.Fatalf("exit=%d stderr=%q", code, stderr)
 	}
@@ -247,7 +247,7 @@ func TestDiagnosticsDoesNotReadMalformedRuntimeConfig(t *testing.T) {
 	}
 	t.Chdir(root)
 
-	code, stdout, stderr := invoke(t, []string{"diagnostics", "--json"}, nil)
+	code, stdout, stderr := invoke(t, []string{"check", "--json"}, nil)
 	if code != ExitOK || stderr != "" {
 		t.Fatalf("exit=%d stderr=%q", code, stderr)
 	}
@@ -264,12 +264,12 @@ func TestDiagnosticsDoesNotReadMalformedRuntimeConfig(t *testing.T) {
 }
 
 func TestDiagnosticsUsageAndWriteFailure(t *testing.T) {
-	code, stdout, stderr := invoke(t, []string{"diagnostics", "--bad"}, nil)
-	if code != ExitUsage || stdout != "" || stderr != "teamup: usage: teamup diagnostics [--json]\n" {
+	code, stdout, stderr := invoke(t, []string{"check", "--bad"}, nil)
+	if code != ExitUsage || stdout != "" || stderr != "teamup: usage: teamup check [--json]\n" {
 		t.Fatalf("bad args exit=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	var errorsOut strings.Builder
-	code = Run([]string{"diagnostics", "--json"}, nil, failingWriter{}, &errorsOut)
+	code = Run([]string{"check", "--json"}, nil, failingWriter{}, &errorsOut)
 	if code != ExitFailure || errorsOut.String() != "teamup: diagnostics: could not write output\n" {
 		t.Fatalf("write failure exit=%d stderr=%q", code, errorsOut.String())
 	}
@@ -325,7 +325,7 @@ func TestDiagnosticsAntigravityStatesAndRuleLine(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // no launcher on PATH: the setup points to `teamup`
 	t.Chdir(root)
 	ruleLine := func() (string, string) {
-		_, human, _ := invoke(t, []string{"diagnostics"}, nil)
+		_, human, _ := invoke(t, []string{"check"}, nil)
 		for _, line := range strings.Split(human, "\n") {
 			if strings.Contains(line, "Permission rule:") {
 				return line, human

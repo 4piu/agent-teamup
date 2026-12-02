@@ -30,7 +30,7 @@ func TestDestroyCLIRequiresConfirmationAndPreservesOutsideFile(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(previous) })
 	var out, diagnostic bytes.Buffer
-	if code := RunWithIO([]string{"destroy", "--dry-run"}, os.Getenv, strings.NewReader(""), &out, &diagnostic); code != ExitOK {
+	if code := RunWithIO([]string{"delete", "--dry-run"}, os.Getenv, strings.NewReader(""), &out, &diagnostic); code != ExitOK {
 		t.Fatalf("dry run exit %d: %s", code, diagnostic.String())
 	}
 	if !strings.Contains(out.String(), "Dry run only") {
@@ -44,7 +44,7 @@ func TestDestroyCLIRequiresConfirmationAndPreservesOutsideFile(t *testing.T) {
 	for _, answer := range []string{"wrong\n", project.Binding.ProjectID + "\n"} {
 		out.Reset()
 		diagnostic.Reset()
-		if code := RunWithIO([]string{"destroy"}, os.Getenv, strings.NewReader(answer), &out, &diagnostic); code != ExitOperationFailed {
+		if code := RunWithIO([]string{"delete"}, os.Getenv, strings.NewReader(answer), &out, &diagnostic); code != ExitOperationFailed {
 			t.Fatalf("mismatched confirmation %q exit %d: %s", answer, code, diagnostic.String())
 		}
 		if !strings.Contains(out.String(), "Type yes to destroy") {
@@ -56,7 +56,7 @@ func TestDestroyCLIRequiresConfirmationAndPreservesOutsideFile(t *testing.T) {
 	}
 	out.Reset()
 	diagnostic.Reset()
-	if code := RunWithIO([]string{"destroy"}, os.Getenv, strings.NewReader("yes\n"), &out, &diagnostic); code != ExitOK {
+	if code := RunWithIO([]string{"delete"}, os.Getenv, strings.NewReader("yes\n"), &out, &diagnostic); code != ExitOK {
 		t.Fatalf("confirmed destroy exit %d: %s", code, diagnostic.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, ".teamup")); !os.IsNotExist(err) {
@@ -87,7 +87,7 @@ func TestDestroyCLIWarnsAboutAndKeepsUnrecognizedState(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chdir(previous) })
 	var out, diagnostic bytes.Buffer
-	if code := RunWithIO([]string{"destroy", "--yes"}, os.Getenv, strings.NewReader(""), &out, &diagnostic); code != ExitOK {
+	if code := RunWithIO([]string{"delete", "--yes"}, os.Getenv, strings.NewReader(""), &out, &diagnostic); code != ExitOK {
 		t.Fatalf("destroy exit %d: %s", code, diagnostic.String())
 	}
 	if !strings.Contains(diagnostic.String(), "warning: "+backup+" is not Teamup state; destroy keeps it") ||

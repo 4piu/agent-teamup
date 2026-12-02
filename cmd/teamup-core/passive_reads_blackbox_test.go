@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-// AT-162 case 1: `chat watch` started while the server is stopped only
+// AT-162 case 1: `watch` started while the server is stopped only
 // waits. It never starts the server (same oracle as
-// TestReadOnlyCommandsNeverStartTheServer: `server status` stays
+// TestReadOnlyCommandsNeverStartTheServer: `status` stays
 // not_running) and it does not return; it tells the user on stderr that it
 // is waiting, and ends cleanly on interrupt.
 func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
@@ -24,10 +24,10 @@ func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
 	harness.deferDown(t, project)
 	harness.mustRun(t, project, "config", "set", "on_demand", "true")
 	harness.mustRun(t, project, "server", "ensure")
-	harness.mustRun(t, project, "server", "down")
+	harness.mustRun(t, project, "stop")
 	starts := serverStarts(t, project)
 
-	watch := harness.command(project, nil, "chat", "watch")
+	watch := harness.command(project, nil, "watch")
 	var stdout, stderr bytes.Buffer
 	watch.Stdout, watch.Stderr = &stdout, &stderr
 	if err := watch.Start(); err != nil {
@@ -49,11 +49,11 @@ func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
 		t.Fatalf("watch returned on a stopped server (%v); it must keep waiting\nstdout=%q stderr=%q", err, stdout.String(), stderr.String())
 	case <-time.After(1500 * time.Millisecond):
 	}
-	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
-		t.Fatalf("chat watch started the server: state=%s", state)
+	if state := statusField(harness.mustRun(t, project, "status"), "State"); state != "not_running" {
+		t.Fatalf("watch started the server: state=%s", state)
 	}
 	if got := serverStarts(t, project); got != starts {
-		t.Fatalf("chat watch started the server (start count changed): %d -> %d", starts, got)
+		t.Fatalf("watch started the server (start count changed): %d -> %d", starts, got)
 	}
 	if err := watch.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestWatchOnStoppedServerNeverStartsIt(t *testing.T) {
 	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "the project server is not running; waiting for it to start") {
 		t.Fatalf("watch output: stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
-	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
+	if state := statusField(harness.mustRun(t, project, "status"), "State"); state != "not_running" {
 		t.Fatalf("server state after the watch ended: %s", state)
 	}
 	if got := serverStarts(t, project); got != starts {
@@ -96,7 +96,7 @@ func TestPassiveReadPollingDoesNotKeepServerUp(t *testing.T) {
 	stoppedAt := time.Duration(-1)
 	begin := time.Now()
 	for time.Since(begin) < 2*time.Second {
-		output, err := harness.run(project, nil, "chat", "members")
+		output, err := harness.run(project, nil, "members")
 		if err != nil {
 			if !strings.Contains(output, "the project server is not running") {
 				t.Fatalf("a read failed for a reason other than the server being stopped: %v\n%s", err, output)
@@ -115,7 +115,7 @@ func TestPassiveReadPollingDoesNotKeepServerUp(t *testing.T) {
 	if got := serverStarts(t, project); got != starts {
 		t.Fatalf("a read restarted the server (start count changed): %d -> %d", starts, got)
 	}
-	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
+	if state := statusField(harness.mustRun(t, project, "status"), "State"); state != "not_running" {
 		t.Fatalf("server did not stop after its idle time: state=%s", state)
 	}
 }

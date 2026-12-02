@@ -32,8 +32,8 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 
 	first := harness.newProject(t, "first")
 	second := harness.newProject(t, "second")
-	firstStatus := harness.mustRun(t, first, "server", "up", "-d")
-	secondStatus := harness.mustRun(t, second, "server", "up", "-d")
+	firstStatus := harness.mustRun(t, first, "start")
+	secondStatus := harness.mustRun(t, second, "start")
 	firstPID := statusPID(t, firstStatus)
 	secondPID := statusPID(t, secondStatus)
 	if firstPID == secondPID {
@@ -57,7 +57,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err := os.Mkdir(nested, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	detachedCommand := exec.Command("sh", "-c", `"$1" server up -d && exec sleep 30`,
+	detachedCommand := exec.Command("sh", "-c", `"$1" start && exec sleep 30`,
 		"runtime-detached-launcher", harness.projectBinary(detached))
 	detachedCommand.Dir = nested
 	detachedCommand.Env = append([]string{}, harness.env...)
@@ -76,7 +76,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		}
 	})
 	waitForState(t, harness, detached, "running")
-	detachedStatus := harness.mustRun(t, detached, "server", "status")
+	detachedStatus := harness.mustRun(t, detached, "status")
 	detachedPID := statusPID(t, detachedStatus)
 	if cwd, err := os.Readlink(fmt.Sprintf("/proc/%d/cwd", detachedPID)); err != nil || cwd != detached {
 		t.Fatalf("detached child cwd=%q err=%v, want %q", cwd, err, detached)
@@ -90,13 +90,13 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		t.Fatal("signalled detached launcher exited successfully")
 	}
 	time.Sleep(250 * time.Millisecond)
-	if after := harness.mustRun(t, detached, "server", "status"); statusPID(t, after) != detachedPID || statusField(after, "State") != "running" {
+	if after := harness.mustRun(t, detached, "status"); statusPID(t, after) != detachedPID || statusField(after, "State") != "running" {
 		t.Fatalf("activator process-group signal stopped detached child: %s", after)
 	}
 	harness.deferDown(t, detached)
 
-	harness.mustRun(t, first, "server", "down")
-	secondAfterFirstStop := harness.mustRun(t, second, "server", "status")
+	harness.mustRun(t, first, "stop")
+	secondAfterFirstStop := harness.mustRun(t, second, "status")
 	if statusPID(t, secondAfterFirstStop) != secondPID {
 		t.Fatal("stopping first project affected second project")
 	}
@@ -112,7 +112,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		go func() {
 			defer group.Done()
 			<-start
-			output, err := harness.run(racing, nil, "server", "up", "-d")
+			output, err := harness.run(racing, nil, "start")
 			if err != nil {
 				errorsFound <- fmt.Errorf("%w: %s", err, output)
 				return
@@ -146,14 +146,14 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForProcessExit(t, winnerPID)
-	recovered := harness.mustRun(t, racing, "server", "up", "-d")
+	recovered := harness.mustRun(t, racing, "start")
 	recoveredPID := statusPID(t, recovered)
 	if recoveredPID == winnerPID {
 		t.Fatal("crashed server PID was reused as healthy")
 	}
 
 	hung := harness.newProject(t, "hung-force-down")
-	hungStatus := harness.mustRun(t, hung, "server", "up", "-d")
+	hungStatus := harness.mustRun(t, hung, "start")
 	hungPID := statusPID(t, hungStatus)
 	hungTicks, err := localruntime.ProcessStartTicks(hungPID)
 	if err != nil {
@@ -167,14 +167,14 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 			_ = syscall.Kill(hungPID, syscall.SIGKILL)
 		}
 	})
-	if output, err := harness.run(hung, nil, "server", "down"); err == nil || !strings.Contains(output, "health is unavailable") {
+	if output, err := harness.run(hung, nil, "stop"); err == nil || !strings.Contains(output, "health is unavailable") {
 		t.Fatalf("ordinary down of stopped server err=%v output=%q", err, output)
 	}
-	if _, err := harness.run(hung, nil, "server", "down", "--force"); err != nil {
+	if _, err := harness.run(hung, nil, "stop", "--force"); err != nil {
 		t.Fatalf("force down of stopped owned server: %v", err)
 	}
 	waitForProcessExit(t, hungPID)
-	restarted := harness.mustRun(t, hung, "server", "up", "-d")
+	restarted := harness.mustRun(t, hung, "start")
 	restartedPID := statusPID(t, restarted)
 	if restartedPID == hungPID {
 		t.Fatal("clean restart reused the forced-down process")
@@ -206,7 +206,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	mismatchedStart := restartedDescriptor
 	mismatchedStart.ProcessStartTicks++
 	writeDescriptor(mismatchedStart)
-	if output, err := harness.run(hung, nil, "server", "down", "--force"); err == nil || !strings.Contains(output, "stale descriptor") {
+	if output, err := harness.run(hung, nil, "stop", "--force"); err == nil || !strings.Contains(output, "stale descriptor") {
 		t.Fatalf("force accepted mismatched start identity err=%v output=%q", err, output)
 	}
 	if !processAlive(restartedPID) {
@@ -215,7 +215,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	respondingConflict := restartedDescriptor
 	respondingConflict.InstanceNonce = strings.Repeat("b", 32)
 	writeDescriptor(respondingConflict)
-	if output, err := harness.run(hung, nil, "server", "down", "--force"); err == nil || !strings.Contains(output, "health identity does not match") {
+	if output, err := harness.run(hung, nil, "stop", "--force"); err == nil || !strings.Contains(output, "health identity does not match") {
 		t.Fatalf("force accepted responding identity conflict err=%v output=%q", err, output)
 	}
 	if !processAlive(restartedPID) {
@@ -258,7 +258,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err := os.WriteFile(paths.DescriptorPath, append(encoded, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	staleRecovered := harness.mustRun(t, stale, "server", "up", "-d")
+	staleRecovered := harness.mustRun(t, stale, "start")
 	if statusPID(t, staleRecovered) == os.Getpid() {
 		t.Fatal("stale PID-start descriptor was adopted")
 	}
@@ -284,19 +284,19 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err := os.WriteFile(incompatiblePaths.DescriptorPath, append(encoded, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	incompatibleStatus := harness.mustRun(t, incompatible, "server", "status", "--json")
+	incompatibleStatus := harness.mustRun(t, incompatible, "status", "--json")
 	var incompatibleDocument struct {
 		State string `json:"state"`
 	}
 	if err := json.Unmarshal([]byte(incompatibleStatus), &incompatibleDocument); err != nil || incompatibleDocument.State != "incompatible" {
 		t.Fatalf("incompatible status=%q decoded=%#v err=%v", incompatibleStatus, incompatibleDocument, err)
 	}
-	if output, err := harness.run(incompatible, nil, "server", "up", "-d"); err == nil || !strings.Contains(output, "unsupported protocol_version") {
+	if output, err := harness.run(incompatible, nil, "start"); err == nil || !strings.Contains(output, "unsupported protocol_version") {
 		t.Fatalf("incompatible start err=%v output=%q", err, output)
 	}
 
 	window := harness.newProject(t, "publication-window")
-	output, err := harness.run(window, []string{"TEAMUP_TEST_CRASH_BEFORE_PUBLISH=1"}, "server", "up", "-d")
+	output, err := harness.run(window, []string{"TEAMUP_TEST_CRASH_BEFORE_PUBLISH=1"}, "start")
 	if err == nil {
 		t.Fatalf("crash-window activator succeeded: %s", output)
 	}
@@ -312,11 +312,11 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if _, err := os.Stat(windowPaths.DescriptorPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("pre-publication crash left descriptor: %v", err)
 	}
-	harness.mustRun(t, window, "server", "up", "-d")
+	harness.mustRun(t, window, "start")
 	harness.deferDown(t, window)
 	for attempt := range 5 {
 		ackWindow := harness.newProject(t, fmt.Sprintf("ack-window-%d", attempt))
-		output, err = harness.run(ackWindow, []string{"TEAMUP_TEST_CRASH_BEFORE_HANDSHAKE=1"}, "server", "up", "-d")
+		output, err = harness.run(ackWindow, []string{"TEAMUP_TEST_CRASH_BEFORE_HANDSHAKE=1"}, "start")
 		if err == nil {
 			t.Fatalf("ack-window activator succeeded: %s", output)
 		}
@@ -329,19 +329,19 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 			t.Fatal(pathsErr)
 		}
 		waitForAbsent(t, ackPaths.SocketPath)
-		harness.mustRun(t, ackWindow, "server", "up", "-d")
+		harness.mustRun(t, ackWindow, "start")
 		harness.deferDown(t, ackWindow)
 	}
 
 	onDemand := harness.newProject(t, "on-demand")
 	harness.mustRun(t, onDemand, "config", "set", "on_demand", "false")
-	held := harness.mustRun(t, onDemand, "server", "up", "-d")
+	held := harness.mustRun(t, onDemand, "start")
 	heldPID := statusPID(t, held)
 	reusedWhileOff := harness.mustRun(t, onDemand, "server", "ensure")
 	if statusPID(t, reusedWhileOff) != heldPID || statusField(reusedWhileOff, "On-demand") != "false" {
 		t.Fatalf("disabled ensure did not reuse healthy server: %s", reusedWhileOff)
 	}
-	harness.mustRun(t, onDemand, "server", "down")
+	harness.mustRun(t, onDemand, "stop")
 	if output, err := harness.run(onDemand, nil, "server", "ensure"); err == nil || !strings.Contains(output, "disabled") {
 		t.Fatalf("cold disabled ensure: err=%v output=%q", err, output)
 	}
@@ -349,7 +349,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	harness.mustRun(t, onDemand, "server", "ensure")
 	harness.mustRun(t, onDemand, "__test", "hold", "on")
 	time.Sleep(350 * time.Millisecond)
-	heldStatus := harness.mustRun(t, onDemand, "server", "status")
+	heldStatus := harness.mustRun(t, onDemand, "status")
 	if statusField(heldStatus, "State") == "not_running" {
 		t.Fatal("a work hold did not keep the server up")
 	}
@@ -357,7 +357,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	waitForState(t, harness, onDemand, "not_running")
 
 	foreground := harness.newProject(t, "foreground")
-	command := harness.command(foreground, nil, "server", "up")
+	command := harness.command(foreground, nil, "start", "--foreground")
 	var foregroundOutput strings.Builder
 	command.Stdout = &foregroundOutput
 	command.Stderr = &foregroundOutput
@@ -365,7 +365,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForState(t, harness, foreground, "running")
-	harness.mustRun(t, foreground, "server", "down")
+	harness.mustRun(t, foreground, "stop")
 	if err := command.Wait(); err != nil {
 		t.Fatalf("foreground up exit: %v; output=%s", err, foregroundOutput.String())
 	}
@@ -374,7 +374,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 
 	serialized := harness.newProject(t, "serialized-stop")
-	started, err := harness.run(serialized, []string{"TEAMUP_TEST_SHUTDOWN_DELAY=300ms"}, "server", "up", "-d")
+	started, err := harness.run(serialized, []string{"TEAMUP_TEST_SHUTDOWN_DELAY=300ms"}, "start")
 	if err != nil {
 		t.Fatalf("start delayed-shutdown server: %v\n%s", err, started)
 	}
@@ -386,7 +386,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	downCommand := harness.command(serialized, nil, "server", "down")
+	downCommand := harness.command(serialized, nil, "stop")
 	var downOutput strings.Builder
 	downCommand.Stdout = &downOutput
 	downCommand.Stderr = &downOutput
@@ -396,7 +396,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	waitForDescriptorState(t, serializedPaths.DescriptorPath, localruntime.StateStopping)
 	upDone := make(chan error, 1)
 	go func() {
-		_, upErr := harness.run(serialized, nil, "server", "up", "-d")
+		_, upErr := harness.run(serialized, nil, "start")
 		upDone <- upErr
 	}()
 	select {
@@ -424,7 +424,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		}
 		time.Sleep(65 * time.Millisecond)
 		startedAt := time.Now()
-		if output, err := harness.run(idleRace, nil, "server", "down"); err != nil {
+		if output, err := harness.run(idleRace, nil, "stop"); err != nil {
 			t.Fatalf("down racing idle shutdown: %v\n%s", err, output)
 		}
 		if elapsed := time.Since(startedAt); elapsed > time.Second {
@@ -444,11 +444,11 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		harness.mustRun(t, timerRace, "__test", "hold", "on")
 		time.Sleep(350 * time.Millisecond)
-		status := harness.mustRun(t, timerRace, "server", "status")
+		status := harness.mustRun(t, timerRace, "status")
 		if statusField(status, "State") == "not_running" {
 			t.Fatal("idle drain beat a work hold")
 		}
-		harness.mustRun(t, timerRace, "server", "down")
+		harness.mustRun(t, timerRace, "stop")
 	}
 }
 
@@ -467,13 +467,13 @@ func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 		Reachable     bool   `json:"reachable"`
 		Compatibility string `json:"compatibility"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "server", "status", "--json")), &before); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "status", "--json")), &before); err != nil {
 		t.Fatal(err)
 	}
 	if before.State != "not_running" || before.Reachable || before.Compatibility != "unknown" {
 		t.Fatalf("offline status = %#v", before)
 	}
-	harness.mustRun(t, root, "server", "up", "-d")
+	harness.mustRun(t, root, "start")
 	harness.deferDown(t, root)
 	var running struct {
 		ProjectID         string `json:"project_id"`
@@ -486,7 +486,7 @@ func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 		LiveDataAvailable bool   `json:"live_data_available"`
 		ManualHold        bool   `json:"manual_hold"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "server", "status", "--json")), &running); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "status", "--json")), &running); err != nil {
 		t.Fatal(err)
 	}
 	if running.ProjectID != selected.Binding.ProjectID || running.State != "running" || running.PID <= 0 ||
@@ -523,7 +523,7 @@ func TestRuntimeStatusAndCurrentServerLog(t *testing.T) {
 }
 
 // Answer to Q2 (accepted): if logs/server.log cannot be created the room still
-// starts, `server up` exits 0 and says on stderr "Couldn't write
+// starts, `start` exits 0 and says on stderr "Couldn't write
 // logs/server.log: <reason>. Teamup is running without a log." This replaces
 // the retired TestDiagnosticFailureDoesNotBlockStartup.
 func TestServerLogFailureDoesNotBlockStartup(t *testing.T) {
@@ -539,7 +539,7 @@ func TestServerLogFailureDoesNotBlockStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The streams are captured separately: the warning must be on stderr.
-	up := harness.command(root, nil, "server", "up", "-d")
+	up := harness.command(root, nil, "start")
 	var stdout, stderr bytes.Buffer
 	up.Stdout, up.Stderr = &stdout, &stderr
 	if err := up.Run(); err != nil {
@@ -553,7 +553,7 @@ func TestServerLogFailureDoesNotBlockStartup(t *testing.T) {
 	if warning.MatchString(stdout.String()) {
 		t.Fatalf("the warning must be on stderr, not stdout: stdout %q", stdout.String())
 	}
-	if !strings.Contains(harness.mustRun(t, root, "server", "status"), "Reachable: true") {
+	if !strings.Contains(harness.mustRun(t, root, "status"), "Reachable: true") {
 		t.Fatal("server was not reachable after the server log failure")
 	}
 }
@@ -707,7 +707,7 @@ func (harness *runtimeHarness) mustRun(t *testing.T, directory string, arguments
 
 func (harness *runtimeHarness) deferDown(t *testing.T, projectPath string) {
 	t.Helper()
-	t.Cleanup(func() { _, _ = harness.run(projectPath, nil, "server", "down", "--force") })
+	t.Cleanup(func() { _, _ = harness.run(projectPath, nil, "stop", "--force") })
 }
 
 func statusField(output, name string) string {
@@ -772,7 +772,7 @@ func waitForState(t *testing.T, harness *runtimeHarness, projectPath, want strin
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		output, err := harness.run(projectPath, nil, "server", "status")
+		output, err := harness.run(projectPath, nil, "status")
 		if err == nil && statusField(output, "State") == want {
 			return
 		}
@@ -808,22 +808,22 @@ func TestReadOnlyCommandsNeverStartTheServer(t *testing.T) {
 	harness.deferDown(t, projectPath)
 	harness.mustRun(t, projectPath, "config", "set", "on_demand", "true")
 	harness.mustRun(t, projectPath, "server", "ensure")
-	harness.mustRun(t, projectPath, "server", "down")
+	harness.mustRun(t, projectPath, "stop")
 	for _, command := range [][]string{
-		{"chat", "members"}, {"chat", "channels"}, {"chat", "snapshot"}, {"chat", "history"},
-		{"chat", "inbox"}, {"chat", "deliveries"},
+		{"members"}, {"channels"}, {"snapshot"}, {"history"},
+		{"inbox"}, {"deliveries"},
 		{"plugin", "status", "teamup.session-manager"}, {"service", "operations", "teamup.session-manager"},
 	} {
 		output, err := harness.run(projectPath, nil, command...)
 		if err == nil {
 			t.Fatalf("%v succeeded on a stopped server: %s", command, output)
 		}
-		if state := statusField(harness.mustRun(t, projectPath, "server", "status"), "State"); state != "not_running" {
+		if state := statusField(harness.mustRun(t, projectPath, "status"), "State"); state != "not_running" {
 			t.Fatalf("%v started the server (state %s): %s", command, state, output)
 		}
 	}
-	harness.mustRun(t, projectPath, "chat", "status", "available")
-	if state := statusField(harness.mustRun(t, projectPath, "server", "status"), "State"); state != "running" {
+	harness.mustRun(t, projectPath, "presence", "available")
+	if state := statusField(harness.mustRun(t, projectPath, "status"), "State"); state != "running" {
 		t.Fatalf("a settings change did not start the server: state %s", state)
 	}
 }

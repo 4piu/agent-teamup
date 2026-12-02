@@ -17,26 +17,26 @@ func TestHumanStatusReachesAgentsBlackBox(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	root := harness.newProject(t, "human-status")
 	harness.deferDown(t, root)
-	harness.mustRun(t, root, "server", "up", "-d")
+	harness.mustRun(t, root, "start")
 	selected, err := project.Discover(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	call := roomAdminHarness(t, harness, root, "claude", selected.Binding.ProjectID)
-	if strings.TrimSpace(harness.mustRun(t, root, "chat", "status")) != "Your status: available" {
+	if strings.TrimSpace(harness.mustRun(t, root, "presence")) != "Your status: available" {
 		t.Fatal("initial status is not available")
 	}
-	harness.mustRun(t, root, "chat", "status", "busy")
+	harness.mustRun(t, root, "presence", "busy")
 	var shown struct {
 		HumanStatus struct {
 			State     string `json:"state"`
 			Automatic bool   `json:"automatic"`
 		} `json:"human_status"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "chat", "status", "--json")), &shown); err != nil || shown.HumanStatus.State != "busy" || shown.HumanStatus.Automatic {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, root, "presence", "--json")), &shown); err != nil || shown.HumanStatus.State != "busy" || shown.HumanStatus.Automatic {
 		t.Fatalf("status --json: %+v %v", shown, err)
 	}
-	roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "chat", "members", "--json")), []byte(harness.mustRun(t, root, "chat", "channels", "--json")), true)
+	roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "members", "--json")), []byte(harness.mustRun(t, root, "channels", "--json")), true)
 	if err != nil {
 		t.Fatal(err)
 	}

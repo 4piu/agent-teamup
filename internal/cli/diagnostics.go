@@ -71,7 +71,7 @@ func runDiagnostics(args []string, stdout, stderr io.Writer) int {
 	}
 	jsonOutput := len(args) == 1 && args[0] == "--json"
 	if len(args) > 1 || len(args) == 1 && !jsonOutput {
-		return usageError(stderr, "usage: teamup diagnostics [--json]")
+		return usageError(stderr, "usage: teamup check [--json]")
 	}
 	report, detected := collectDiagnostics(context.Background(), ".")
 	if err := writeDiagnostics(stdout, report, jsonOutput); err != nil {

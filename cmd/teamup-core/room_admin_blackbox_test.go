@@ -23,7 +23,7 @@ func TestFourHarnessCoordinatorRoomAdministrationBlackBox(t *testing.T) {
 			harness := newRuntimeHarness(t)
 			root := harness.newProject(t, "room-admin-"+name)
 			harness.deferDown(t, root)
-			harness.mustRun(t, root, "server", "up", "-d")
+			harness.mustRun(t, root, "start")
 			selected, err := project.Discover(context.Background(), root)
 			if err != nil {
 				t.Fatal(err)
@@ -51,7 +51,7 @@ func TestFourHarnessCoordinatorRoomAdministrationBlackBox(t *testing.T) {
 			api := newExternalAPIClient(externalStatus(t, harness, root).SocketPath)
 			operator, _ := externalOperator(t, api, true)
 			defer api.request(t, http.MethodDelete, "/v1/session", "", operator, nil)
-			roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "chat", "members", "--json")), []byte(harness.mustRun(t, root, "chat", "channels", "--json")), true)
+			roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "members", "--json")), []byte(harness.mustRun(t, root, "channels", "--json")), true)
 			if err != nil {
 				t.Fatal(err)
 			}

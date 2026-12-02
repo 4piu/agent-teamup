@@ -151,7 +151,7 @@ func TestChatWatchPassesNewServiceEventsThroughWithoutPolling(t *testing.T) {
 
 func TestChatUsageAndRedactedDiagnostics(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := RunWithIO([]string{"chat", "send", "--json", "--channel", "/secret/socket"}, nil, strings.NewReader(""), &stdout, &stderr)
+	code := RunWithIO([]string{"send", "--json", "--channel", "/secret/socket"}, nil, strings.NewReader(""), &stdout, &stderr)
 	if code != ExitUsage || stdout.Len() != 0 {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
@@ -461,7 +461,7 @@ func TestContextualHelp(t *testing.T) {
 	}{
 		{
 			args:      []string{"help"},
-			want:      []string{"teamup help [command [subcommand]]", "connector    Install or remove", "destroy      Preview", "teamup install SOURCE"},
+			want:      []string{"Usage: teamup <command> [options]", "Start and stop", "Remove Teamup from this project", "teamup help --all"},
 			doNotWant: []string{"connector codex mcp", "compatibility-submit"},
 			wantCode:  ExitOK,
 		},
@@ -471,8 +471,8 @@ func TestContextualHelp(t *testing.T) {
 			wantCode: ExitOK,
 		},
 		{
-			args:     []string{"help", "destroy"},
-			want:     []string{"teamup destroy [--dry-run|--yes]", "init-only project", "native harness conversations"},
+			args:     []string{"help", "delete"},
+			want:     []string{"teamup delete [--dry-run|--yes]", "init-only project", "native harness conversations"},
 			wantCode: ExitOK,
 		},
 		{
@@ -498,13 +498,13 @@ func TestContextualHelp(t *testing.T) {
 			wantCode: ExitOK,
 		},
 		{
-			args:     []string{"help", "server", "status"},
-			want:     []string{"teamup server status [--json]", "without starting it"},
+			args:     []string{"help", "status"},
+			want:     []string{"teamup status [--json]", "without starting it"},
 			wantCode: ExitOK,
 		},
 		{
-			args:      []string{"help", "chat", "send"},
-			want:      []string{"teamup chat send", "--priority urgent|normal|low", "lands unread in each recipient's mailbox"},
+			args:      []string{"help", "send"},
+			want:      []string{"teamup send", "--priority urgent|normal|low", "lands unread in each recipient's mailbox"},
 			doNotWant: []string{"delivery results", "queue"},
 			wantCode:  ExitOK,
 		},

@@ -19,7 +19,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/project"
 )
 
-const profileUsage = "teamup diagnostics profile KIND [--seconds N] [--out PATH] [--json]"
+const profileUsage = "teamup check profile KIND [--seconds N] [--out PATH] [--json]"
 
 func runDiagnosticsProfile(args []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
@@ -70,7 +70,7 @@ func runDiagnosticsProfile(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if client == nil {
-		return fail(errors.New("The room server isn't running. Start it with `teamup server up -d`."))
+		return fail(errors.New("The room server isn't running. Start it with `teamup start`."))
 	}
 	defer client.close()
 	defer client.closeSession(context.Background(), chatSession{Handle: handle})

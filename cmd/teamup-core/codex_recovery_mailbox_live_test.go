@@ -122,7 +122,7 @@ func TestLiveCodexAutomaticRecoveryAndMailboxReading(t *testing.T) {
 	nativeCreationAttempts := 0
 	t.Cleanup(func() {
 		var cleanupFailures []string
-		if output, downErr := harness.run(projectPath, nil, "server", "down", "--force"); downErr != nil && !strings.Contains(output, "not_running") {
+		if output, downErr := harness.run(projectPath, nil, "stop", "--force"); downErr != nil && !strings.Contains(output, "not_running") {
 			cleanupFailures = append(cleanupFailures, fmt.Sprintf("server teardown: %v (%s)", downErr, strings.TrimSpace(output)))
 		}
 		seen := make(map[string]struct{}, len(createdNativeIDs))
@@ -166,7 +166,7 @@ func TestLiveCodexAutomaticRecoveryAndMailboxReading(t *testing.T) {
 	codexRecoveryTrustProjectHook(t, codexBinary, projectPath, codexHome, harness.env)
 	installedManager := codexRecoveryInstallManager(t, harness, projectPath, codexBinary)
 
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	enableOutput := harness.mustRun(t, projectPath, "plugin", "enable", "teamup.session-manager", "--json")
 	serviceID := codexRecoveryServiceID(t, enableOutput)
 	codexRecoveryWaitServiceReady(t, harness, projectPath)
@@ -189,7 +189,7 @@ func TestLiveCodexAutomaticRecoveryAndMailboxReading(t *testing.T) {
 		t.Fatalf("spawn did not establish one durable running acquisition: %+v", before)
 	}
 
-	serverPID := statusPID(t, harness.mustRun(t, projectPath, "server", "status"))
+	serverPID := statusPID(t, harness.mustRun(t, projectPath, "status"))
 	managerPID := codexRecoveryWaitExactManagerPID(t, installedManager, serverPID, 30*time.Second, 0, 0)
 	managerTicks, managerParent, err := codexRecoveryProcessIdentity(managerPID)
 	if err != nil || managerParent != serverPID {
@@ -686,7 +686,7 @@ func codexRecoveryWaitNativeAbsent(t *testing.T, identity codexRecoveryNativeIde
 
 func codexRecoveryGlobalChannel(t *testing.T, harness *runtimeHarness, projectPath string) string {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "channels", "--json")
+	output := harness.mustRun(t, projectPath, "channels", "--json")
 	var page struct {
 		Channels []struct {
 			ID   string `json:"id"`
@@ -707,7 +707,7 @@ func codexRecoveryGlobalChannel(t *testing.T, harness *runtimeHarness, projectPa
 
 func codexRecoveryAssertMemberPaused(t *testing.T, harness *runtimeHarness, projectPath, memberID string) {
 	t.Helper()
-	output := harness.mustRun(t, projectPath, "chat", "members", "--json")
+	output := harness.mustRun(t, projectPath, "members", "--json")
 	var page struct {
 		Members []struct {
 			ID             string `json:"id"`
@@ -732,7 +732,7 @@ func codexRecoveryAssertMemberPaused(t *testing.T, harness *runtimeHarness, proj
 func codexRecoverySendPaused(t *testing.T, harness *runtimeHarness, projectPath, channelID, memberID, marker, key string) codexRecoveryMailboxMessage {
 	t.Helper()
 	text := "Read this Teamup message in full with the Teamup inbox or message tool. Marker: " + marker + ". Do not send a reply."
-	output := harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID, "--to", memberID,
+	output := harness.mustRun(t, projectPath, "send", "--channel", channelID, "--to", memberID,
 		"--text", text, "--priority", "normal", "--idempotency-key", key, "--json")
 	var admission struct {
 		Message struct {
@@ -756,7 +756,7 @@ func codexRecoveryWaitAcknowledged(t *testing.T, harness *runtimeHarness, projec
 	deadline := time.Now().Add(timeout)
 	var last string
 	for time.Now().Before(deadline) {
-		output, err := harness.run(projectPath, nil, "chat", "show", messageID, "--json")
+		output, err := harness.run(projectPath, nil, "show", messageID, "--json")
 		last = output
 		if err == nil {
 			var message struct {

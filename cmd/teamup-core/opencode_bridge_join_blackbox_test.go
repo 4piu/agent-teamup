@@ -186,7 +186,7 @@ func agentMemberCount(t *testing.T, harness *runtimeHarness, projectPath string)
 			Kind string `json:"kind"`
 		} `json:"members"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "snapshot", "--json")), &snapshot); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "snapshot", "--json")), &snapshot); err != nil {
 		t.Fatal(err)
 	}
 	count := 0
@@ -218,7 +218,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 		t.Fatal("installed plugin has no room ID")
 	}
 	roomID := string(match[1])
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	const sessionID = "ses_join0123456789abcdefghij"
 	const otherID = "ses_other0123456789abcdefghi"
 
@@ -258,7 +258,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	// Explicit read, Seen and agent-send properties remain independent
 	// of the retired summary-wake protocol; delivery is tested in P4dOwn.
 	channelID := blackboxChannelID(t, harness, projectPath, "global")
-	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+	sent := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "send", "--channel", channelID,
 		"--to", memberID, "--text", "Run the OpenCode mailbox fixture.", "--priority", "normal", "--json"), memberID)
 	if state := blackboxReadState(t, harness, projectPath, sent.Message.ID, memberID); state != "unseen" {
 		t.Fatalf("read state before an accepted landing = %q", state)
@@ -281,7 +281,7 @@ func TestOpenCodeBridgeExplicitJoinAndResumeBlackBox(t *testing.T) {
 	if receipt, message := openCodeIdentityTool(first, "chat.send", string(reply)); message != "" || !strings.Contains(receipt, `"message"`) {
 		t.Fatalf("agent send = %q %q", receipt, message)
 	}
-	if history := harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"); !strings.Contains(history, "OPENCODE_MAILBOX_REPLY") {
+	if history := harness.mustRun(t, projectPath, "history", "--limit", "100", "--json"); !strings.Contains(history, "OPENCODE_MAILBOX_REPLY") {
 		t.Fatalf("history = %s", history)
 	}
 

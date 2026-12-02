@@ -11,7 +11,7 @@ import (
 )
 
 func (m *tuiModel) workerActions() []tuiAction {
-	output, err := queryJSON(m.executable, m.cwd, "worker", "list", "--json")
+	output, err := queryJSON(m.executable, m.cwd, "agent", "list", "--json")
 	if err != nil {
 		return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: err.Error()}}
 	}
@@ -40,7 +40,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 	if json.Unmarshal(output, &page) != nil {
 		return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: "invalid worker list"}}
 	}
-	output, err = queryJSON(m.executable, m.cwd, "worker", "hosts", "--json")
+	output, err = queryJSON(m.executable, m.cwd, "agent", "hosts", "--json")
 	if err != nil {
 		return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: err.Error()}}
 	}
@@ -103,7 +103,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 			}
 		} else if member.ControlMode == "managed" {
 			badge = "Not reported yet"
-			output, err = queryJSON(m.executable, m.cwd, "worker", "history", member.ID, "--limit", "1", "--json")
+			output, err = queryJSON(m.executable, m.cwd, "agent", "history", member.ID, "--limit", "1", "--json")
 			if err != nil {
 				return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: err.Error()}}
 			}
@@ -144,10 +144,10 @@ func workerPanelActions(member string, selected tuiAction) []tuiAction {
 		pause = "resume"
 		label = "Resume messages"
 	}
-	actions := []tuiAction{{ID: pause, Label: label, Argv: []string{"worker", pause, member}}}
+	actions := []tuiAction{{ID: pause, Label: label, Argv: []string{"agent", pause, member}}}
 	if selected.Managed && !selected.HostOffline {
 		for _, a := range []struct{ kind, label string }{{"start", "Start"}, {"stop", "Stop"}, {"clear", "Clear"}, {"compact", "Compact"}, {"stop-task", "Stop current task"}} {
-			actions = append(actions, tuiAction{ID: a.kind, Label: a.label, Argv: []string{"worker", a.kind, member}})
+			actions = append(actions, tuiAction{ID: a.kind, Label: a.label, Argv: []string{"agent", a.kind, member}})
 		}
 		actions = append(actions, tuiAction{ID: "model", Label: "Change model"})
 	}

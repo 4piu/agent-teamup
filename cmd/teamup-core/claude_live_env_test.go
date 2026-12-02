@@ -257,10 +257,10 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 
 	// P1b containment: MCP initialization alone enrolls nothing. Listing the
 	// room through the CLI must show no agent member.
-	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
+	harness.mustRun(t, projectPath, "start") // hold the server: reads never start it or extend its 200ms test idle timeout
 	if _, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
+		[]byte(harness.mustRun(t, projectPath, "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false); err != nil {
 		t.Fatalf("initialization alone enrolled a member: %v; stderr=%s", err, stderr.String())
 	}
 	// P6: an unjoined conversation is refused and creates no member; an
@@ -282,8 +282,8 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 		t.Fatalf("unjoined status = %s", refused)
 	}
 	if _, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
+		[]byte(harness.mustRun(t, projectPath, "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false); err != nil {
 		t.Fatalf("an unjoined call enrolled a member: %v; stderr=%s", err, stderr.String())
 	}
 	write(fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"join","arguments":{"session_id":%q,"idempotency_key":"live-join"}}}`, liveSessionID))
@@ -293,9 +293,9 @@ func TestClaudeInstalledMCPLaunchesTestOwnedManager(t *testing.T) {
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
 	// S1: after an explicit down, an attached connector's background traffic
 	// (heartbeat, events, status) never restarts the server; it waits dormant.
-	harness.mustRun(t, projectPath, "server", "down")
+	harness.mustRun(t, projectPath, "stop")
 	time.Sleep(1500 * time.Millisecond)
-	if status := harness.mustRun(t, projectPath, "server", "status"); statusField(status, "State") != "not_running" {
+	if status := harness.mustRun(t, projectPath, "status"); statusField(status, "State") != "not_running" {
 		t.Fatalf("background connector traffic restarted the server: %s; stderr=%s", status, stderr.String())
 	}
 	// A tool call is a use: it starts the server and the member reattaches.
@@ -313,10 +313,10 @@ func waitForLiveRoster(t *testing.T, harness *runtimeHarness, projectPath string
 	deadline := time.Now().Add(10 * time.Second)
 	var last string
 	for time.Now().Before(deadline) {
-		status, statusErr := harness.run(projectPath, nil, "server", "status", "--json")
+		status, statusErr := harness.run(projectPath, nil, "status", "--json")
 		if statusErr == nil && strings.Contains(status, `"state":"running"`) {
-			members, membersErr := harness.run(projectPath, nil, "chat", "members", "--json")
-			channels, channelsErr := harness.run(projectPath, nil, "chat", "channels", "--json")
+			members, membersErr := harness.run(projectPath, nil, "members", "--json")
+			channels, channelsErr := harness.run(projectPath, nil, "channels", "--json")
 			if membersErr == nil && channelsErr == nil {
 				if _, err := decodeLiveRoster([]byte(members), []byte(channels), wantAgent); err == nil {
 					return
@@ -376,7 +376,7 @@ func TestClaudeEarlyBindCleansUpOnImmediateClose(t *testing.T) {
 	// failed or undecodable status, is not evidence of cleanup.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		output, statusErr := harness.run(projectPath, nil, "server", "status", "--json")
+		output, statusErr := harness.run(projectPath, nil, "status", "--json")
 		var status struct {
 			State string `json:"state"`
 		}
@@ -403,14 +403,14 @@ func TestClaudeFirstSendPresentsChannelInstructions(t *testing.T) {
 	projectPath := harness.newProject(t, "claude-first-send")
 	harness.deferDown(t, projectPath)
 	installClaudeConnector(t, harness, projectPath)
-	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
+	harness.mustRun(t, projectPath, "start") // hold the server: reads never start it or extend its 200ms test idle timeout
 	roster, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
+		[]byte(harness.mustRun(t, projectPath, "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	apiClient := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
 	operatorHandle, _ := externalOperator(t, apiClient, true)
 	const instruction = "Reply in one sentence."
@@ -582,8 +582,8 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 	}
 	waitForLiveRoster(t, harness, projectPath, true, stderr)
 	before, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), true)
+		[]byte(harness.mustRun(t, projectPath, "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,7 +602,7 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 	// pump's polling and reconnect backoff, with no presence demand held and
 	// no replacement agent member created.
 	offline := func() (bool, string) {
-		members, err := harness.run(projectPath, nil, "chat", "members", "--json")
+		members, err := harness.run(projectPath, nil, "members", "--json")
 		if err != nil {
 			return false, err.Error()
 		}
@@ -654,7 +654,7 @@ func TestClaudeConversationSwitchLeavesNoZombieMember(t *testing.T) {
 // noAgentOnline reports whether every agent member is offline, read through
 // the CLI against an already running server.
 func noAgentOnline(harness *runtimeHarness, projectPath string) bool {
-	output, err := harness.run(projectPath, nil, "chat", "members", "--json")
+	output, err := harness.run(projectPath, nil, "members", "--json")
 	if err != nil {
 		return false
 	}
@@ -759,7 +759,7 @@ func (process *claudeMCPProcess) stop() {
 
 // agentOnline reports whether some agent member is present (not offline).
 func agentOnline(harness *runtimeHarness, projectPath string) bool {
-	output, err := harness.run(projectPath, nil, "chat", "members", "--json")
+	output, err := harness.run(projectPath, nil, "members", "--json")
 	if err != nil {
 		return false
 	}
@@ -828,10 +828,10 @@ func TestClaudeStartupReattachNeverEnrolls(t *testing.T) {
 	harness.mustRun(t, projectPath, "server", "ensure")
 	process := startClaudeMCP(t, harness, projectPath, uuid.NewString())
 	time.Sleep(3 * time.Second)
-	harness.mustRun(t, projectPath, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
+	harness.mustRun(t, projectPath, "start") // hold the server: reads never start it or extend its 200ms test idle timeout
 	if _, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false); err != nil {
+		[]byte(harness.mustRun(t, projectPath, "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false); err != nil {
 		t.Fatalf("startup enrolled an unjoined conversation: %v; stderr=%s", err, process.stderr.String())
 	}
 }

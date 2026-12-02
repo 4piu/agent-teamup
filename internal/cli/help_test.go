@@ -7,7 +7,7 @@ import (
 )
 
 func TestWebUIHelpDescribesSavedDefaultPort(t *testing.T) {
-	page, ok := resolveHelp([]string{"webui"})
+	page, ok := resolveHelp([]string{"open"})
 	if !ok {
 		t.Fatal("Web UI help is unavailable")
 	}
@@ -23,8 +23,8 @@ func TestWebUIHelpDescribesSavedDefaultPort(t *testing.T) {
 
 func TestCommandGroupHelpListsEveryCommandOnce(t *testing.T) {
 	groups := map[string]map[string]helpCommand{
-		"server": serverHelp, "chat": chatHelp, "plugin": pluginHelp,
-		"service": serviceHelp, "worker": workerHelp,
+		"plugin":  pluginHelp,
+		"service": serviceHelp, "agent": workerHelp,
 	}
 	for group, commands := range groups {
 		order := commandOrder(group)

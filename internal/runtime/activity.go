@@ -17,7 +17,7 @@ import (
 
 // ErrUseStatusUnavailable means the use was admitted and recorded, but the
 // status read afterwards failed. The returned status predates the use.
-var ErrUseStatusUnavailable = errors.New("the use was recorded, but the server status could not be read afterwards")
+var ErrUseStatusUnavailable = errors.New("the use was recorded, but the room status could not be read afterwards")
 
 // EnsureUse starts or reuses the server and records one use, so an explicit
 // `teamup server ensure` leaves startup grace. Only a refusal proving the use

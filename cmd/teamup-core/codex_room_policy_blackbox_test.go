@@ -19,7 +19,7 @@ func TestCodexRoomPolicyBlackBox(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "codex-room-policy")
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	api := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
 	operator, _ := externalOperator(t, api, true)
 	const subject = "123e4567-e89b-12d3-a456-426614174000"

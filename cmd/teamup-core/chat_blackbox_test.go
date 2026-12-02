@@ -24,7 +24,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	project := harness.newProject(t, "chat-cli")
 	harness.deferDown(t, project)
 
-	usage := harness.command(project, nil, "chat", "send", "--json", "--channel", "missing-recipients")
+	usage := harness.command(project, nil, "send", "--json", "--channel", "missing-recipients")
 	var usageStdout, usageStderr bytes.Buffer
 	usage.Stdout, usage.Stderr = &usageStdout, &usageStderr
 	err := usage.Run()
@@ -33,8 +33,8 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		t.Fatalf("usage exit=%v stdout=%q stderr=%q", err, usageStdout.String(), usageStderr.String())
 	}
 
-	harness.mustRun(t, project, "server", "up", "-d") // hold the server: reads never start it or extend its 200ms test idle timeout
-	membersOutput := harness.mustRun(t, project, "chat", "members", "--json")
+	harness.mustRun(t, project, "start") // hold the server: reads never start it or extend its 200ms test idle timeout
+	membersOutput := harness.mustRun(t, project, "members", "--json")
 	var members struct {
 		Members []struct {
 			ID          string `json:"id"`
@@ -46,7 +46,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	}
 	assertCLIOutputRedacted(t, membersOutput)
 
-	channelsOutput := harness.mustRun(t, project, "chat", "channels", "--json")
+	channelsOutput := harness.mustRun(t, project, "channels", "--json")
 	var channels struct {
 		Channels []struct {
 			ID   string `json:"id"`
@@ -68,7 +68,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		{"members", human, members.Members[0].DisplayName, []string{"NAME", "KIND", "STATE", "PRESENCE", "ACTIVITY", "MODEL", "CONTEXT", "LIMITS", "BRANCH", "LAST ONLINE"}},
 		{"channels", channel, channels.Channels[0].Name, []string{"NAME", "STATE", "GLOBAL"}},
 	} {
-		output := harness.mustRun(t, project, "chat", check.command)
+		output := harness.mustRun(t, project, check.command)
 		lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
 		if len(lines) != 2 || check.name == "" || !strings.Contains(lines[1], check.name) || strings.Contains(output, check.id) || strings.Contains(lines[0], "ID") {
 			t.Fatalf("%s is not a header and one name-only row: %q", check.command, output)
@@ -79,7 +79,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 			}
 		}
 	}
-	sendOutput := harness.mustRun(t, project, "chat", "send", "--channel", channel,
+	sendOutput := harness.mustRun(t, project, "send", "--channel", channel,
 		"--to", human, "--text", "first CLI message", "--json")
 	sent := decodeCLISend(t, sendOutput)
 	if sent.IdempotencyKey == "" || sent.Replayed || sent.Message.ID == "" || sent.Message.AcceptedSequence == 0 ||
@@ -90,7 +90,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	assertCLIOutputRedacted(t, sendOutput)
 
 	// Text output reports the admission and read state, never receipts.
-	textSend := harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "second CLI message")
+	textSend := harness.mustRun(t, project, "send", "--channel", channel, "--to", human, "--text", "second CLI message")
 	if !strings.HasPrefix(textSend, "Sent msg_") || !strings.Contains(textSend, "  "+human+": not seen\n") {
 		t.Fatalf("text send=%q", textSend)
 	}
@@ -101,11 +101,11 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	}
 
 	for _, command := range [][]string{
-		{"chat", "snapshot", "--json"},
-		{"chat", "history", "--limit", "1", "--json"},
-		{"chat", "history", "--at-or-before", fmt.Sprint(sent.Message.AcceptedSequence), "--json"},
-		{"chat", "inbox", "--limit", "1", "--json"},
-		{"chat", "show", sent.Message.ID, "--json"},
+		{"snapshot", "--json"},
+		{"history", "--limit", "1", "--json"},
+		{"history", "--at-or-before", fmt.Sprint(sent.Message.AcceptedSequence), "--json"},
+		{"inbox", "--limit", "1", "--json"},
+		{"show", sent.Message.ID, "--json"},
 	} {
 		output := harness.mustRun(t, project, command...)
 		if !json.Valid([]byte(output)) {
@@ -116,26 +116,26 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 
 	// The human's inbox holds both unread sends, oldest first. A one-item
 	// page continues forward from its next_after_sequence.
-	first := decodeCLIInbox(t, harness.mustRun(t, project, "chat", "inbox", "--limit", "1", "--json"))
+	first := decodeCLIInbox(t, harness.mustRun(t, project, "inbox", "--limit", "1", "--json"))
 	if len(first.Messages) != 1 || first.Messages[0].ID != sent.Message.ID || !first.HasMore || first.UnseenTotal != 2 ||
 		first.NextAfterSequence != sent.Message.AcceptedSequence {
 		t.Fatalf("first inbox page=%+v", first)
 	}
-	second := decodeCLIInbox(t, harness.mustRun(t, project, "chat", "inbox", "--after", fmt.Sprint(first.NextAfterSequence), "--json"))
+	second := decodeCLIInbox(t, harness.mustRun(t, project, "inbox", "--after", fmt.Sprint(first.NextAfterSequence), "--json"))
 	if len(second.Messages) != 1 || second.Messages[0].ID == sent.Message.ID || second.HasMore {
 		t.Fatalf("second inbox page=%+v", second)
 	}
-	textInbox := harness.mustRun(t, project, "chat", "inbox", "--limit", "1")
+	textInbox := harness.mustRun(t, project, "inbox", "--limit", "1")
 	if !strings.Contains(textInbox, sent.Message.ID) || !strings.Contains(textInbox, "first CLI message") ||
-		!strings.Contains(textInbox, "Unseen: 2 (0 urgent)") || !strings.Contains(textInbox, fmt.Sprintf("More unseen messages follow: teamup chat inbox --after %d", sent.Message.AcceptedSequence)) {
+		!strings.Contains(textInbox, "Unseen: 2 (0 urgent)") || !strings.Contains(textInbox, fmt.Sprintf("More unseen messages follow: teamup inbox --after %d", sent.Message.AcceptedSequence)) {
 		t.Fatalf("text inbox=%q", textInbox)
 	}
 	// Reading never marks a message seen.
-	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", sent.Message.ID, "--json"), human); state.SeenAt != nil {
+	if state := cliReadState(t, harness.mustRun(t, project, "show", sent.Message.ID, "--json"), human); state.SeenAt != nil {
 		t.Fatalf("an inbox read marked the message seen: %+v", state)
 	}
 
-	seenOutput := harness.mustRun(t, project, "chat", "seen", sent.Message.ID, "--json")
+	seenOutput := harness.mustRun(t, project, "seen", sent.Message.ID, "--json")
 	var seen struct {
 		Items []struct {
 			ID     string `json:"id"`
@@ -148,28 +148,28 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 		t.Fatalf("seen=%s err=%v", seenOutput, err)
 	}
 	assertCLIOutputRedacted(t, seenOutput)
-	shown := cliReadState(t, harness.mustRun(t, project, "chat", "show", sent.Message.ID, "--json"), human)
+	shown := cliReadState(t, harness.mustRun(t, project, "show", sent.Message.ID, "--json"), human)
 	if shown.SeenAt == nil || *shown.SeenAt != seen.Items[0].SeenAt {
 		t.Fatalf("show after seen=%+v", shown)
 	}
-	textShow := harness.mustRun(t, project, "chat", "show", sent.Message.ID)
+	textShow := harness.mustRun(t, project, "show", sent.Message.ID)
 	if !strings.Contains(textShow, "  "+human+": seen at "+seen.Items[0].SeenAt) {
 		t.Fatalf("text show=%q", textShow)
 	}
 	// A repeat keeps the first time; an unknown ID is reported, not fatal.
 	const unknownMessageID = "msg_k9pztcj956za2r5krxyrda3skw"
-	repeat := harness.mustRun(t, project, "chat", "seen", sent.Message.ID, unknownMessageID)
+	repeat := harness.mustRun(t, project, "seen", sent.Message.ID, unknownMessageID)
 	if !strings.Contains(repeat, sent.Message.ID+": seen at "+seen.Items[0].SeenAt) || !strings.Contains(repeat, unknownMessageID+": not found in your mailbox") {
 		t.Fatalf("repeat seen=%q", repeat)
 	}
-	remaining := decodeCLIInbox(t, harness.mustRun(t, project, "chat", "inbox", "--json"))
+	remaining := decodeCLIInbox(t, harness.mustRun(t, project, "inbox", "--json"))
 	if remaining.UnseenTotal != 1 || len(remaining.Messages) != 1 || remaining.Messages[0].ID == sent.Message.ID {
 		t.Fatalf("inbox after seen=%+v", remaining)
 	}
 
 	// An exact replay with the same key and content returns the same message.
 	stdinSend := func(text string) (string, error) {
-		command := harness.command(project, nil, "chat", "send", "--channel", channel,
+		command := harness.command(project, nil, "send", "--channel", channel,
 			"--to", human, "--text-file", "-", "--idempotency-key", "stdin-fixed-key", "--json")
 		command.Stdin = strings.NewReader(text)
 		output, err := command.CombinedOutput()
@@ -194,26 +194,33 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 
 	// The removed delivery commands and the backward inbox are usage errors.
 	for _, command := range [][]string{
-		{"chat", "deliveries", "--json"},
-		{"chat", "delivery", "del_x", "--json"},
-		{"chat", "redeliver", sent.Message.ID, "--recipient", human, "--predecessor", "del_x", "--json"},
-		{"chat", "clear-queue", "--recipient", human, "--yes", "--json"},
-		{"chat", "inbox", "--at-or-before", "1", "--json"},
-		{"chat", "acknowledge", "17", "--json"},
-		{"chat", "inbox", "--summary", "--json"},
+		{"deliveries", "--json"},
+		{"delivery", "del_x", "--json"},
+		{"redeliver", sent.Message.ID, "--recipient", human, "--predecessor", "del_x", "--json"},
+		{"clear-queue", "--recipient", human, "--yes", "--json"},
+		{"inbox", "--at-or-before", "1", "--json"},
+		{"acknowledge", "17", "--json"},
+		{"inbox", "--summary", "--json"},
 	} {
 		rejected := harness.command(project, nil, command...)
 		var rejectedStdout, rejectedStderr bytes.Buffer
 		rejected.Stdout, rejected.Stderr = &rejectedStdout, &rejectedStderr
 		err := rejected.Run()
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 2 || rejectedStdout.Len() != 0 || !json.Valid(rejectedStderr.Bytes()) {
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 || rejectedStdout.Len() != 0 {
 			t.Fatalf("%v exit=%v stdout=%q stderr=%q", command, err, rejectedStdout.String(), rejectedStderr.String())
+		}
+		if command[0] == "inbox" {
+			if !json.Valid(rejectedStderr.Bytes()) {
+				t.Fatalf("%v: expected JSON diagnostic, got %q", command, rejectedStderr.String())
+			}
+		} else if want := fmt.Sprintf("Unknown command %q. See \"teamup help\".\n", command[0]); rejectedStderr.String() != want {
+			t.Fatalf("%v: expected %q, got %q", command, want, rejectedStderr.String())
 		}
 	}
 
 	// A second member's mailbox: the CLI's send lands unseen for an agent,
-	// whose own inbox lists it; its Seen mark shows through chat show.
+	// whose own inbox lists it; its Seen mark shows through show.
 	ensureOutput := harness.mustRun(t, project, "server", "ensure", "--json")
 	var runtimeStatus externalRuntimeStatus
 	if err := json.Unmarshal([]byte(ensureOutput), &runtimeStatus); err != nil || runtimeStatus.SocketPath == "" {
@@ -231,7 +238,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if code != http.StatusCreated || json.Unmarshal(agentBody, &agent) != nil || agent.Member.ID == "" {
 		t.Fatalf("mailbox CLI agent status=%d body=%s", code, agentBody)
 	}
-	agentSend := harness.mustRun(t, project, "chat", "send", "--channel", channel,
+	agentSend := harness.mustRun(t, project, "send", "--channel", channel,
 		"--to", agent.Member.ID, "--text", "mail from CLI", "--priority", "urgent", "--json")
 	toAgent := decodeCLISend(t, agentSend)
 	if len(toAgent.Message.ReadState) != 1 || toAgent.Message.ReadState[0].MemberID != agent.Member.ID || toAgent.Message.ReadState[0].SeenAt != nil {
@@ -242,7 +249,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if code != http.StatusOK || !bytes.Contains(agentInbox, []byte(toAgent.Message.ID)) || !bytes.Contains(agentInbox, []byte(`"unseen_urgent":1`)) {
 		t.Fatalf("agent inbox=%d %s", code, agentInbox)
 	}
-	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.SeenAt != nil {
+	if state := cliReadState(t, harness.mustRun(t, project, "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.SeenAt != nil {
 		t.Fatalf("agent read state before seen=%+v", state)
 	}
 	code, agentSeen := client.request(t, http.MethodPost, "/v1/members/"+agent.Member.ID+"/inbox:seen",
@@ -250,7 +257,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if code != http.StatusOK || !bytes.Contains(agentSeen, []byte(`"state":"seen"`)) {
 		t.Fatalf("agent seen=%d %s", code, agentSeen)
 	}
-	if state := cliReadState(t, harness.mustRun(t, project, "chat", "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.SeenAt == nil {
+	if state := cliReadState(t, harness.mustRun(t, project, "show", toAgent.Message.ID, "--json"), agent.Member.ID); state.SeenAt == nil {
 		t.Fatalf("agent read state after seen=%+v", state)
 	}
 	code, _ = client.request(t, http.MethodDelete, "/v1/session", "", agent.SessionHandle, nil)
@@ -263,10 +270,10 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	var watermark struct {
 		Through int64 `json:"through_sequence"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, project, "chat", "snapshot", "--json")), &watermark); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, project, "snapshot", "--json")), &watermark); err != nil {
 		t.Fatal(err)
 	}
-	resetWatch := harness.command(project, nil, "chat", "watch", "--after", "9223372036854775807", "--json")
+	resetWatch := harness.command(project, nil, "watch", "--after", "9223372036854775807", "--json")
 	resetOut, err := resetWatch.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -312,9 +319,9 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 
 	// The known interval contains two newly admitted messages, with no other
 	// writes. Replay must preserve both published sequences before going live.
-	replayFirst := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "cursor replay first", "--json"))
-	replayLast := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "cursor replay last", "--json"))
-	watch := harness.command(project, nil, "chat", "watch", "--after", fmt.Sprint(watermark.Through), "--json")
+	replayFirst := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel, "--to", human, "--text", "cursor replay first", "--json"))
+	replayLast := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel, "--to", human, "--text", "cursor replay last", "--json"))
+	watch := harness.command(project, nil, "watch", "--after", fmt.Sprint(watermark.Through), "--json")
 	stdout, err := watch.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -401,19 +408,19 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if snapshots != 1 {
 		t.Fatalf("a valid-cursor stream must start with exactly one live.snapshot (LIVEFIRST L-2), got %d", snapshots)
 	}
-	live := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel, "--to", human, "--text", "cursor live boundary", "--json"))
+	live := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel, "--to", human, "--text", "cursor live boundary", "--json"))
 	expectDurables(live)
 
-	harness.mustRun(t, project, "server", "down")
+	harness.mustRun(t, project, "stop")
 	// S1: the watch's reconnect is passive. It waits for a server and never
 	// starts one, so the room stays down until the next use.
 	time.Sleep(600 * time.Millisecond)
-	if state := statusField(harness.mustRun(t, project, "server", "status"), "State"); state != "not_running" {
+	if state := statusField(harness.mustRun(t, project, "status"), "State"); state != "not_running" {
 		t.Fatalf("a passive watch reconnect restarted the server: state=%s", state)
 	}
-	afterRestart := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel,
+	afterRestart := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel,
 		"--to", human, "--text", "after restart first", "--json"))
-	lastRestart := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel,
+	lastRestart := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel,
 		"--to", human, "--text", "after restart last", "--json"))
 	// The send started the server; the watch resumes after its last published
 	// sequence, with no reset or duplicate. A further send checks live again.
@@ -423,7 +430,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	if snapshots != 2 {
 		t.Fatalf("the resumed stream must start with exactly one live.snapshot (LIVEFIRST L-2), %d in all", snapshots)
 	}
-	resumedLive := decodeCLISend(t, harness.mustRun(t, project, "chat", "send", "--channel", channel,
+	resumedLive := decodeCLISend(t, harness.mustRun(t, project, "send", "--channel", channel,
 		"--to", human, "--text", "live after reconnect", "--json"))
 	expectDurables(resumedLive)
 

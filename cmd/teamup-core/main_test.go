@@ -80,10 +80,10 @@ func TestExecutableBlackBox(t *testing.T) {
 	if output, err := runInProject("init", "."); err != nil {
 		t.Fatalf("init unpinned project: %v\n%s", err, output)
 	}
-	if output, err := runInProject("destroy", "--dry-run"); err != nil || !strings.Contains(output, "Dry run only") {
+	if output, err := runInProject("delete", "--dry-run"); err != nil || !strings.Contains(output, "Dry run only") {
 		t.Fatalf("dry-run unpinned project: %v\n%s", err, output)
 	}
-	if output, err := runInProject("destroy", "--yes"); err != nil || !strings.Contains(output, "project destroyed") {
+	if output, err := runInProject("delete", "--yes"); err != nil || !strings.Contains(output, "project destroyed") {
 		t.Fatalf("destroy unpinned project: %v\n%s", err, output)
 	}
 	if _, err := os.Lstat(filepath.Join(projectRoot, ".teamup")); !errors.Is(err, os.ErrNotExist) {
@@ -99,7 +99,7 @@ func TestExecutableBlackBox(t *testing.T) {
 	if err := os.WriteFile(roomPath, []byte("state"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := runInProject("destroy", "--dry-run"); err == nil || !strings.Contains(output, "selected executable is unavailable") {
+	if output, err := runInProject("delete", "--dry-run"); err == nil || !strings.Contains(output, "selected executable is unavailable") {
 		t.Fatalf("unpinned room state must block unselected destroy: %v\n%s", err, output)
 	}
 	if err := os.Remove(roomPath); err != nil {
@@ -108,7 +108,7 @@ func TestExecutableBlackBox(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projectRoot, ".teamup", "toolchain.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := runInProject("destroy", "--dry-run"); err == nil || !strings.Contains(output, "selected executable is unavailable") {
+	if output, err := runInProject("delete", "--dry-run"); err == nil || !strings.Contains(output, "selected executable is unavailable") {
 		t.Fatalf("partial pin must block unselected destroy: %v\n%s", err, output)
 	}
 }

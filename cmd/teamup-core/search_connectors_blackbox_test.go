@@ -21,7 +21,7 @@ func TestFourHarnessHistorySearchBlackBox(t *testing.T) {
 			harness := newRuntimeHarness(t)
 			root := harness.newProject(t, "history-search-"+name)
 			harness.deferDown(t, root)
-			harness.mustRun(t, root, "server", "up", "-d")
+			harness.mustRun(t, root, "start")
 			selected, err := project.Discover(context.Background(), root)
 			if err != nil {
 				t.Fatal(err)
@@ -51,7 +51,7 @@ func TestFourHarnessHistorySearchBlackBox(t *testing.T) {
 			if identity.MemberID == "" {
 				t.Fatalf("missing identity: %s", status)
 			}
-			roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "chat", "members", "--json")), []byte(harness.mustRun(t, root, "chat", "channels", "--json")), true)
+			roster, err := decodeLiveRoster([]byte(harness.mustRun(t, root, "members", "--json")), []byte(harness.mustRun(t, root, "channels", "--json")), true)
 			if err != nil {
 				t.Fatal(err)
 			}

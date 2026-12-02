@@ -29,7 +29,7 @@ func runDestroy(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			yes = true
 		default:
-			return usageError(stderr, "usage: teamup destroy [--dry-run|--yes]")
+			return usageError(stderr, "usage: teamup delete [--dry-run|--yes]")
 		}
 	}
 	if dryRun && yes {

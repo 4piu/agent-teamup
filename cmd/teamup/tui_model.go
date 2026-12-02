@@ -208,7 +208,7 @@ func (m *tuiModel) chooseSelected(a tuiAction) tea.Cmd {
 		for _, option := range a.RemoveOptions {
 			label := map[string]string{"keep": "Keep conversation", "archive": "Archive conversation", "delete": "Delete conversation"}[option]
 			if label != "" {
-				options = append(options, tuiAction{ID: "remove-" + option, Label: label, Argv: []string{"worker", "remove", m.formBinding, "--conversation", option, "--yes"}})
+				options = append(options, tuiAction{ID: "remove-" + option, Label: label, Argv: []string{"agent", "remove", m.formBinding, "--conversation", option, "--yes"}})
 			}
 		}
 		m.openSelect("worker-remove", "Remove worker", options)
@@ -242,10 +242,10 @@ func (m *tuiModel) normalActions() []tuiAction {
 		return m.plugins
 	case helpTab:
 		return []tuiAction{
-			{ID: "diagnostics", Label: "Find problems", Argv: []string{"diagnostics"}, ReadOnly: true},
+			{ID: "diagnostics", Label: "Find problems", Argv: []string{"check"}, ReadOnly: true},
 			{ID: "version", Label: "Version", Argv: []string{"version"}, ReadOnly: true},
 			{ID: "help", Label: "All commands", Argv: []string{"help"}, ReadOnly: true},
-			{ID: "destroy", Label: "Remove Teamup from this project", Argv: []string{"destroy", "--yes"}, Destructive: true, ExitOnSuccess: true},
+			{ID: "destroy", Label: "Remove Teamup from this project", Argv: []string{"delete", "--yes"}, Destructive: true, ExitOnSuccess: true},
 		}
 	}
 	return nil
@@ -435,10 +435,10 @@ func (m *tuiModel) setupKey(key string) tea.Cmd {
 			}
 		case 3:
 			m.inSetupAction = true
-			return m.setAction(tuiAction{ID: "server-up", Label: "Start server", Argv: []string{"server", "up", "-d"}})
+			return m.setAction(tuiAction{ID: "server-up", Label: "Start server", Argv: []string{"start"}})
 		case 4:
 			m.inSetupAction = true
-			return m.setAction(tuiAction{ID: "webui", Label: "Open Web UI", Argv: []string{"webui"}, WebUI: true})
+			return m.setAction(tuiAction{ID: "webui", Label: "Open Web UI", Argv: []string{"open"}, WebUI: true})
 		}
 	}
 	return nil
@@ -689,7 +689,7 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		case " ":
 			return m.setAction(pluginToggle(a))
 		case "enter":
-			return m.setAction(tuiAction{ID: "configure", Label: "Configure " + a.Label, Argv: []string{"configure", a.Label}})
+			return m.setAction(tuiAction{ID: "configure", Label: "Configure " + a.Label, Argv: []string{"plugin", "configure", a.Label}})
 		}
 	} else if key == "enter" {
 		return m.chooseSelected(a)

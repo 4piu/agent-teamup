@@ -78,7 +78,7 @@ func TestAcknowledgeValidatesIDsBeforeAnyRequest(t *testing.T) {
 		// RunWithIO parses before it looks for a project or server, so a
 		// usage exit proves no request was made.
 		var stdout, stderr bytes.Buffer
-		code := RunWithIO(append([]string{"chat"}, append(arguments, "--json")...), nil, strings.NewReader(""), &stdout, &stderr)
+		code := RunWithIO(append(arguments, "--json"), nil, strings.NewReader(""), &stdout, &stderr)
 		if code != ExitUsage || stdout.Len() != 0 || !json.Valid(stderr.Bytes()) {
 			t.Errorf("acknowledge %v: exit=%d stdout=%q stderr=%q", arguments[1:], code, stdout.String(), stderr.String())
 		}
@@ -93,18 +93,13 @@ func TestRemovedChatCommandsAreUnknown(t *testing.T) {
 		{"clear-queue", "--recipient", "mem_x", "--yes"},
 	} {
 		var stdout, stderr bytes.Buffer
-		code := RunWithIO(append([]string{"chat"}, arguments...), nil, strings.NewReader(""), &stdout, &stderr)
-		want := fmt.Sprintf("unknown chat command %q", arguments[0])
+		code := RunWithIO(arguments, nil, strings.NewReader(""), &stdout, &stderr)
+		want := fmt.Sprintf("Unknown command %q.", arguments[0])
 		if code != ExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), want) {
 			t.Errorf("%s: exit=%d stdout=%q stderr=%q", arguments[0], code, stdout.String(), stderr.String())
 		}
 		if _, ok := chatHelp[arguments[0]]; ok {
 			t.Errorf("%s still has help", arguments[0])
-		}
-		for _, listed := range commandOrder("chat") {
-			if listed == arguments[0] {
-				t.Errorf("%s is still listed", arguments[0])
-			}
 		}
 	}
 }
@@ -232,7 +227,7 @@ func TestInboxAndShowHumanOutput(t *testing.T) {
 	if first < 0 || third < first {
 		t.Fatalf("inbox is not one ascending list: %s", text)
 	}
-	for _, expected := range []string{"Unseen: 5 (1 urgent)", "teamup chat inbox --after 9 --channel chn_x"} {
+	for _, expected := range []string{"Unseen: 5 (1 urgent)", "teamup inbox --after 9 --channel chn_x"} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("inbox output omitted %q: %s", expected, text)
 		}

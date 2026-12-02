@@ -71,7 +71,7 @@ func (r *p4dOwnRoom) signal(kind string) {
 }
 func (r *p4dOwnRoom) send(text, priority string) string {
 	r.t.Helper()
-	args := []string{"chat", "send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
+	args := []string{"send", "--channel", r.channel, "--to", r.member, "--text", text, "--json"}
 	if priority != "" {
 		args = append(args, "--priority", priority)
 	}

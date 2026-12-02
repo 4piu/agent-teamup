@@ -48,7 +48,7 @@ func (server *Server) profile(writer http.ResponseWriter, request *http.Request,
 		writeError(writer, apiError{
 			Status:  http.StatusConflict,
 			Code:    "profiling_off",
-			Message: `Profiling is off. Restart the server with TEAMUP_PROFILING=1: teamup server down, then TEAMUP_PROFILING=1 teamup server up -d.`,
+			Message: `Profiling is off. Restart the server with TEAMUP_PROFILING=1: teamup stop, then TEAMUP_PROFILING=1 teamup start.`,
 		})
 		return
 	}

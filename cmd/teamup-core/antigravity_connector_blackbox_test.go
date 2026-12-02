@@ -23,7 +23,7 @@ func TestAntigravityPersonRunConnectorBlackBox(t *testing.T) {
 	harness := newRuntimeHarness(t)
 	root := harness.newProject(t, "antigravity-byoc")
 	harness.deferDown(t, root)
-	harness.mustRun(t, root, "server", "up", "-d")
+	harness.mustRun(t, root, "start")
 	selected, err := project.Discover(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -86,16 +86,16 @@ func TestAntigravityPersonRunConnectorBlackBox(t *testing.T) {
 		t.Fatalf("unjoined: %q", text)
 	}
 	if _, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, root, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, root, "chat", "channels", "--json")), false); err != nil {
+		[]byte(harness.mustRun(t, root, "members", "--json")),
+		[]byte(harness.mustRun(t, root, "channels", "--json")), false); err != nil {
 		t.Fatalf("an unjoined call enrolled a member: %v", err)
 	}
 	if text, failed := callText(meta, "join", map[string]any{"idempotency_key": "antigravity-join"}); failed || !strings.Contains(text, "joined_ready") {
 		t.Fatalf("join: %q", text)
 	}
 	if _, err := decodeLiveRoster(
-		[]byte(harness.mustRun(t, root, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, root, "chat", "channels", "--json")), true); err != nil {
+		[]byte(harness.mustRun(t, root, "members", "--json")),
+		[]byte(harness.mustRun(t, root, "channels", "--json")), true); err != nil {
 		t.Fatalf("join did not enroll the member: %v", err)
 	}
 	if text, failed := callText(meta, "status", map[string]any{}); failed || !strings.Contains(text, `"attached"`) {

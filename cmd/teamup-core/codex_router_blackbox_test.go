@@ -54,7 +54,7 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 				Presence    string `json:"presence"`
 			} `json:"members"`
 		}
-		data := harness.mustRun(t, projectPath, "chat", "members", "--json")
+		data := harness.mustRun(t, projectPath, "members", "--json")
 		if err := json.Unmarshal([]byte(data), &body); err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +88,7 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 			Global bool   `json:"global"`
 		} `json:"channels"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "channels", "--json")), &channels); err != nil {
 		t.Fatal(err)
 	}
 	global := ""
@@ -100,8 +100,8 @@ func TestCodexLatestEnrolledCallOwnsPushBlackBox(t *testing.T) {
 	if global == "" {
 		t.Fatal("no global channel")
 	}
-	harness.mustRun(t, projectPath, "chat", "send", "--channel", global, "--to", aID, "--text", "for offline A", "--json")
-	harness.mustRun(t, projectPath, "chat", "send", "--channel", global, "--to", bID, "--text", "for selected B", "--json")
+	harness.mustRun(t, projectPath, "send", "--channel", global, "--to", aID, "--text", "for offline A", "--json")
+	harness.mustRun(t, projectPath, "send", "--channel", global, "--to", bID, "--text", "for selected B", "--json")
 	const queueDeadline = 5 * time.Second
 	deadline := time.Now().Add(queueDeadline)
 	for {
@@ -148,7 +148,7 @@ func TestCodexTransientAttachmentChurnHasNoDurableMessageNoiseBlackBox(t *testin
 	harness := newRuntimeHarness(t)
 	projectPath := harness.newProject(t, "codex-transient-presence")
 	harness.deferDown(t, projectPath)
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	client := newExternalAPIClient(externalStatus(t, harness, projectPath).SocketPath)
 	operator, _ := externalOperator(t, client, false)
 	body := `{"adapter_id":"teamup.codex","adapter_version":"1","subject_namespace":"codex","subject_value":"123e4567-e89b-12d3-a456-426614174000","display_name":"Transient Codex","connector_protocol":1}`

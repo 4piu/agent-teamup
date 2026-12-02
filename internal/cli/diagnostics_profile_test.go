@@ -21,7 +21,7 @@ func TestDiagnosticsProfileRejectsInvalidArguments(t *testing.T) {
 		{[]string{"cpu", "--json", "extra"}, "extra"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			args := append([]string{"diagnostics", "profile"}, tc.args...)
+			args := append([]string{"check", "profile"}, tc.args...)
 			code, stdout, stderr := invoke(t, args, nil)
 			if code != ExitFailure || stdout != "" || !strings.Contains(stderr, tc.text) {
 				t.Fatalf("got %d stdout=%q stderr=%q", code, stdout, stderr)

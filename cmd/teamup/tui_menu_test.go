@@ -242,7 +242,7 @@ func TestTerminalMenuHomeStates(t *testing.T) {
 	m = menuFixture()
 	verifyMenuContains(t, m.View(), "Stop the room")
 	menuKey(m, 'o')
-	verifyMenuContains(t, m.View(), "Confirm command", "/bin/true webui")
+	verifyMenuContains(t, m.View(), "Confirm command", "/bin/true open")
 	menuSpecial(m, tea.KeyEsc)
 	m.status.Server = "stopped"
 	view = menuSize(m, 60, 20)
@@ -365,7 +365,7 @@ func TestTerminalMenuKeys(t *testing.T) {
 		for _, shortcut := range []struct {
 			key  rune
 			want string
-		}{{'o', "/bin/true webui"}, {'a', "Create an agent in the room page"}, {'s', "/bin/true server down"}} {
+		}{{'o', "/bin/true open"}, {'a', "Create an agent in the room page"}, {'s', "/bin/true stop"}} {
 			menuKey(m, rune('1'+tab))
 			menuKey(m, shortcut.key)
 			verifyMenuContains(t, m.View(), shortcut.want)
@@ -386,7 +386,7 @@ func TestTerminalMenuKeys(t *testing.T) {
 	}
 	menuSpecial(m, tea.KeyEsc)
 	menuSpecial(m, tea.KeyEnter)
-	if !reflect.DeepEqual(m.action.Argv, []string{"configure", "teamup.discord-bridge"}) || m.screen != screenConfirm {
+	if !reflect.DeepEqual(m.action.Argv, []string{"plugin", "configure", "teamup.discord-bridge"}) || m.screen != screenConfirm {
 		t.Fatalf("Enter did not propose Configure: %v", m.action)
 	}
 	menuSpecial(m, tea.KeyEsc)
@@ -446,7 +446,7 @@ func TestTerminalMenuKeys(t *testing.T) {
 }
 
 func TestTerminalMenuReadOnlyActionsStartDirectly(t *testing.T) {
-	for row, verb := range []string{"diagnostics", "version", "help"} {
+	for row, verb := range []string{"check", "version", "help"} {
 		t.Run(verb, func(t *testing.T) {
 			m := menuFixture()
 			menuKey(m, '4')
@@ -500,7 +500,7 @@ func TestTerminalMenuWorkerFailureLeavesPluginsUsable(t *testing.T) {
 	exe := filepath.Join(dir, "fake-teamup")
 	script := `#!/bin/sh
 case "$1 $2" in
-  "worker list") echo 'worker endpoint refused' >&2; exit 1 ;;
+  "agent list") echo 'worker endpoint refused' >&2; exit 1 ;;
   "plugin list") echo '{"plugins":[{"plugin_id":"test.off"},{"plugin_id":"test.on"},{"plugin_id":"test.new"}]}' ;;
   "plugin status") echo '{"plugins":[{"plugin_id":"test.on","enabled":true},{"plugin_id":"test.off","enabled":false}]}' ;;
   *) exit 2 ;;

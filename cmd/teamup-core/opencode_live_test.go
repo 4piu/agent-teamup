@@ -32,7 +32,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	projectPath := harness.newProject(t, "opencode-native-live")
 	harness.deferDown(t, projectPath)
 	installOpenCodeConnector(t, harness, projectPath)
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -206,7 +206,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	deadline = time.Now().Add(15 * time.Second)
 	for memberID == "" {
 		var members memberDocument
-		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &members); err != nil {
 			t.Fatal(err)
 		}
 		for _, member := range members.Members {
@@ -218,7 +218,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 			if time.Now().After(deadline) {
 				serveLog, _ := os.ReadFile(logFile.Name())
 				t.Fatalf("persistent OpenCode member did not become online\nmembers=%s\nenrolled=%+v\nopencode serve log tail=%s",
-					harness.mustRun(t, projectPath, "chat", "members", "--json"), readJoinedMembers(t, projectPath, "opencode"), tailBytes(serveLog, 8<<10))
+					harness.mustRun(t, projectPath, "members", "--json"), readJoinedMembers(t, projectPath, "opencode"), tailBytes(serveLog, 8<<10))
 			}
 			time.Sleep(25 * time.Millisecond)
 		}
@@ -234,7 +234,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		var members memberDocument
-		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &members); err != nil {
 			t.Fatal(err)
 		}
 		onlineAgents := 0
@@ -257,7 +257,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		var members memberDocument
-		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &members); err != nil {
 			t.Fatal(err)
 		}
 		onlineAgents, firstOnline := 0, false
@@ -280,7 +280,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	var channels struct {
 		Channels []struct{ ID, Name string } `json:"channels"`
 	}
-	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), &channels); err != nil {
+	if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "channels", "--json")), &channels); err != nil {
 		t.Fatal(err)
 	}
 	channelID := ""
@@ -292,7 +292,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	if channelID == "" {
 		t.Fatal("global channel is missing")
 	}
-	snapshot := harness.mustRun(t, projectPath, "chat", "snapshot", "--json")
+	snapshot := harness.mustRun(t, projectPath, "snapshot", "--json")
 	if strings.Contains(snapshot, `"methods"`) || !strings.Contains(snapshot, `"membership":"active"`) {
 		t.Fatalf("noncanonical OpenCode roster: %s", snapshot)
 	}
@@ -307,7 +307,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 		{"urgent", "OpenCode best-effort priority mailbox gate." + handle + " Also call the Teamup send tool once to reply to this exact message (reply_to_message_id set to its ID) to its sender in the same channel, with text exactly OPENCODE_PRIORITY_CONSUMED and idempotency_key opencode-priority-consumed."},
 		{"normal", "OpenCode second normal mailbox gate." + handle + " Do not call any other tool."},
 	} {
-		admission := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "chat", "send", "--channel", channelID,
+		admission := decodeBlackboxAdmission(t, harness.mustRun(t, projectPath, "send", "--channel", channelID,
 			"--to", memberID, "--text", deliveryTest.marker, "--priority", deliveryTest.priority, "--json"), memberID)
 		deadline = time.Now().Add(4 * time.Minute)
 		for blackboxReadState(t, harness, projectPath, admission.Message.ID, memberID) != "seen" {
@@ -320,7 +320,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 					native += fmt.Sprintf("\nGET %s -> %s", path, rawOpenCodeGet(client, baseURL+path, password))
 				}
 				t.Fatalf("OpenCode did not acknowledge the %s message %s\nmembers=%s%s\nopencode serve log tail=%s", deliveryTest.priority, admission.Message.ID,
-					harness.mustRun(t, projectPath, "chat", "members", "--json"), native, tailBytes(serveLog, 24<<10))
+					harness.mustRun(t, projectPath, "members", "--json"), native, tailBytes(serveLog, 24<<10))
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
@@ -329,7 +329,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 		}
 		deadline = time.Now().Add(4 * time.Minute)
 		for {
-			history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"))
+			history := []byte(harness.mustRun(t, projectPath, "history", "--limit", "100", "--json"))
 			if _, err := findLiveMessage(history, "OPENCODE_PRIORITY_CONSUMED", memberID, channelID, []string{admission.Message.SenderMemberID}, &admission.Message.ID); err == nil {
 				break
 			} else if time.Now().After(deadline) {
@@ -352,7 +352,7 @@ func TestLiveOpenCodePersistentNormalPriorityMailbox(t *testing.T) {
 	deadline = time.Now().Add(5 * time.Second)
 	for {
 		var members memberDocument
-		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")), &members); err != nil {
+		if err := json.Unmarshal([]byte(harness.mustRun(t, projectPath, "members", "--json")), &members); err != nil {
 			t.Fatal(err)
 		}
 		offline := false
@@ -385,7 +385,7 @@ func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
 	projectPath := harness.newProject(t, "opencode-live")
 	harness.deferDown(t, projectPath)
 	installOpenCodeConnector(t, harness, projectPath)
-	harness.mustRun(t, projectPath, "server", "up", "-d")
+	harness.mustRun(t, projectPath, "start")
 	// Owned cleanup, registered before any session exists: every session this
 	// test created is deleted on every exit path, and a failed delete fails.
 	created := map[string]bool{}
@@ -434,8 +434,8 @@ func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
 		}
 		return trace
 	}
-	roster, err := decodeLiveRoster([]byte(harness.mustRun(t, projectPath, "chat", "members", "--json")),
-		[]byte(harness.mustRun(t, projectPath, "chat", "channels", "--json")), false)
+	roster, err := decodeLiveRoster([]byte(harness.mustRun(t, projectPath, "members", "--json")),
+		[]byte(harness.mustRun(t, projectPath, "channels", "--json")), false)
 	if err != nil {
 		t.Fatalf("disposable room before join: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
 		t.Fatalf("after the model's join, enrolled OpenCode members = %+v, want one for %s with one join", joined, firstSession)
 	}
 	member := joined[0]
-	history := []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"))
+	history := []byte(harness.mustRun(t, projectPath, "history", "--limit", "100", "--json"))
 	if _, err := findLiveMessage(history, "OPENCODE_LIVE_FIRST", member.MemberID, roster.globalID, []string{roster.humanID}, nil); err != nil {
 		t.Fatalf("first OpenCode send: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation(t *testing.T) {
 	if after := readJoinedMembers(t, projectPath, "opencode"); len(after) != 1 || after[0] != member {
 		t.Fatalf("resume changed the enrolled member or its joins: before=%+v after=%+v", member, after)
 	}
-	history = []byte(harness.mustRun(t, projectPath, "chat", "history", "--limit", "100", "--json"))
+	history = []byte(harness.mustRun(t, projectPath, "history", "--limit", "100", "--json"))
 	if _, err := findLiveMessage(history, "OPENCODE_LIVE_RESUME", member.MemberID, roster.globalID, []string{roster.humanID}, nil); err != nil {
 		t.Fatalf("resumed OpenCode send: %v", err)
 	}

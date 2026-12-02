@@ -105,8 +105,8 @@ func TestCLIFIX2AutocompactUsageAndHelp(t *testing.T) {
 		}
 	}
 	for verb, want := range map[string]string{
-		"create": "teamup worker create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]",
-		"add":    "teamup worker add [--host ID] --template ID --adapter ID --conversation ID [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]",
+		"create": "teamup agent create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]",
+		"add":    "teamup agent add [--host ID] --template ID --adapter ID --conversation ID [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]",
 	} {
 		if got := workerHelp[verb].usage; got != want {
 			t.Errorf("%s help=%q want %q", verb, got, want)

@@ -28,7 +28,7 @@ func TestCodexwaitI1ApprovalActivityBlackBox(t *testing.T) {
 		t.Run(arm, func(t *testing.T) {
 			p := h.newProject(t, "codexwait-"+arm)
 			h.deferDown(t, p)
-			h.mustRun(t, p, "server", "up", "-d")
+			h.mustRun(t, p, "start")
 			thread := fmt.Sprintf("123e4567-e89b-42d3-a456-4266141741%02d", i)
 			writeCodexSessionMeta(t, h, thread, `"cli"`)
 			rollout := filepath.Join(h.root, "home", ".codex", "sessions", "2026", "09", "20", "rollout-2026-09-20T00-00-00-"+thread+".jsonl")
@@ -135,7 +135,7 @@ func TestCodexwaitI1ApprovalActivityBlackBox(t *testing.T) {
 			appendRecord("task_started", "turn-1")
 			waitStatus("busy", time.Now().Add(5*time.Second))
 			if arm == "room-stopped" {
-				h.mustRun(t, p, "server", "down")
+				h.mustRun(t, p, "stop")
 				call("permission_request")
 				call("post_tool_use")
 				call("stop")

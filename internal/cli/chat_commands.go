@@ -26,7 +26,7 @@ func readOnlyChat(options chatOptions) bool {
 	switch options.command {
 	case "members", "channels", "snapshot", "history", "inbox", "show", "attachments":
 		return true
-	case "status":
+	case "presence":
 		return len(options.args) == 0
 	}
 	return false
@@ -36,7 +36,7 @@ func readOnlyChat(options chatOptions) bool {
 // mailbox (inbox, acknowledge, a notice) or a message it sends.
 func attachedChat(options chatOptions) bool {
 	switch options.command {
-	case "inbox", "seen", "send", "status":
+	case "inbox", "seen", "send", "presence":
 		return true
 	}
 	return false
@@ -96,7 +96,7 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.seen(ctx, options.args, session)
 	case "send":
 		output, err = client.send(ctx, options, session, stdin)
-	case "status":
+	case "presence":
 		output, err = client.humanStatus(ctx, options.args, session)
 	case "attachments":
 		output, err = client.attachments(ctx, options, session)

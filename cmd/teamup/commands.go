@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	"github.com/4piu/agent-teamup/internal/coreinstall"
 	"github.com/4piu/agent-teamup/internal/destroy"
 	"github.com/4piu/agent-teamup/internal/localruntime"
@@ -26,38 +27,17 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-const commandIndex = `Teamup manages one project-local agent chatroom.
-
-Usage:
-  teamup <command> [arguments]
-  teamup help [command [subcommand...]]
-
-Manager commands:
-  init       Create the project binding only.
-  install    Install and pin a project core or plugin.
-  self-update Build and atomically replace the user-scope entry.
-  enable     Enable a selected service or connector plugin.
-  disable    Disable a selected service or connector plugin.
-  configure  Guide first-party plugin settings in this project.
-  destroy    Preview or remove Teamup project state.
-  version    Show manager and selected core identity.
-  licenses   Show manager third-party notices.
-  help       Show this index or contextual command help.
-
-Core commands (available after installing a core):
-  server, chat, connector, plugin, worker, webui, service, diagnostics
-
-Start with 'teamup init', then 'teamup install --from /path/to/teamup'.
-`
+var commandIndex = commandset.Index(false, false)
 
 func runHelp(args []string) error {
-	if len(args) == 0 {
-		_, _ = fmt.Fprint(os.Stdout, commandIndex)
+	all := len(args) == 1 && args[0] == "--all"
+	if len(args) == 0 || all {
+		_, _ = fmt.Fprint(os.Stdout, commandset.Index(all, commandset.Color(os.Stdout)))
 		return nil
 	}
-	profileHelp := len(args) == 2 && args[0] == "diagnostics" && args[1] == "profile"
-	if len(args) > 1 && !profileHelp && args[0] != "server" && args[0] != "chat" && args[0] != "connector" && args[0] != "plugin" && args[0] != "service" && args[0] != "worker" {
-		return usageError(fmt.Sprintf("unknown help topic %q", strings.Join(args, " ")))
+	topic := strings.Join(args, " ")
+	if args[0] != "connector" && !commandset.Has(topic) {
+		return usageError(fmt.Sprintf("unknown help topic %q", topic))
 	}
 	var page string
 	switch args[0] {
@@ -81,24 +61,20 @@ selection only; existing enablement and running services are unchanged.
 `
 	case "self-update":
 		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install ~/.local/bin/teamup.\n"
-	case "destroy":
-		page = "Usage: teamup destroy [--dry-run|--yes]\n\nPreview and remove project-owned state after confirmation. Native harness conversations are preserved.\n"
+	case "setup":
+		page = "Usage: teamup setup [--from DIR | --core SOURCE] [--connect LIST|none]\n\nSet up the folder, install Teamup, connect coding tools and start the room. By default, connect the supported tools on PATH.\n"
+	case "update":
+		page = "Usage: teamup update\n\nInstall the latest Teamup core in this project.\n"
+	case "delete":
+		page = "Usage: teamup delete [--dry-run|--yes]\n\nPreview and remove project-owned state after confirmation. Native harness conversations are preserved.\n"
 	case "version":
 		page = "Usage: teamup version [--json]\n\nShow manager identity and selected project core, if any.\n"
 	case "licenses":
 		page = "Usage: teamup licenses\n\nShow manager third-party notices.\n"
 	case "help":
-		page = "Usage: teamup help [command [subcommand...]]\n\nShow manager help without a project or core.\n"
-	case "enable":
-		page = "Usage: teamup enable <plugin-id> [--json]\n\nReview exact plugin permissions and managed adapters, guide missing first-party setup, then enable and start a service once.\n"
-	case "disable":
-		page = "Usage: teamup disable <plugin-id> [--yes] [--json]\n\nRevoke a plugin and stop its service; session manager requires confirmation.\n"
-	case "configure":
-		page = "Usage: teamup configure <plugin-id> [--json]\n\nEdit supported first-party plugin settings without silently restarting a service.\n"
-	case "server", "chat", "connector", "plugin", "worker", "webui", "service", "diagnostics":
-		return dispatch(append([]string{"help"}, args...))
+		page = "Usage: teamup help [--all | command [subcommand]]\n\nShow manager help without a project or core.\n"
 	default:
-		return usageError(fmt.Sprintf("unknown help topic %q", strings.Join(args, " ")))
+		return dispatch(append([]string{"help"}, args...))
 	}
 	_, _ = fmt.Fprint(os.Stdout, page)
 	return nil
@@ -422,7 +398,7 @@ func runDestroy(args []string) error {
 			}
 			yes = true
 		default:
-			return usageError("usage: teamup destroy [--dry-run|--yes]")
+			return usageError("usage: teamup delete [--dry-run|--yes]")
 		}
 	}
 	if dryRun && yes {
@@ -433,7 +409,7 @@ func runDestroy(args []string) error {
 		return err
 	}
 	if _, err := os.Lstat(toolchain.Path(selected.Root)); err == nil {
-		return dispatch(append([]string{"destroy"}, args...))
+		return dispatch(append([]string{"delete"}, args...))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

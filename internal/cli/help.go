@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/4piu/agent-teamup/internal/cli/commandset"
 )
 
 type helpCommand struct {
@@ -12,15 +14,15 @@ type helpCommand struct {
 }
 
 var chatHelp = map[string]helpCommand{
-	"members":        {"teamup chat members [--json]", "List members in a table with names, kind, membership/Pause, presence, last observed activity and runtime. Use --json for full IDs, observation times, sources and reasons."},
-	"channels":       {"teamup chat channels [--json]", "List channels in a table with names, state and global status. Use --json for full IDs and channel documents."},
-	"delete-channel": {"teamup chat delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
-	"snapshot":       {"teamup chat snapshot [--json]", "Read a consistent room snapshot."},
-	"history":        {"teamup chat history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority urgent|normal|low, --created-at-or-after, and --created-before."},
-	"inbox":          {"teamup chat inbox [--after N] [--channel ID] [--limit N] [--json]", "Read the current human member's unseen messages, oldest first. Reading never marks them seen. When more remain, continue with the printed --after value."},
-	"show":           {"teamup chat show msg_ID [--json]", "Show one message with each recipient's read state."},
-	"seen":           {"teamup chat seen ID [ID...] [--json]", "Mark the current human member's messages (1 to 100 msg_ IDs) as seen, and print each one's outcome: seen or not found. A repeat keeps the first time."},
-	"send": {"teamup chat send [--channel ID] [--to ID ...] [--text TEXT | --text-file PATH] [message options] [--json]", `Create one message with explicit recipients. In a terminal, missing channel, recipients, priority and text are guided with selectable choices. Otherwise provide channel, recipients and text explicitly. Use --text-file - to read text from stdin.
+	"members":        {"teamup members [--json]", "List members in a table with names, kind, membership/Pause, presence, last observed activity and runtime. Use --json for full IDs, observation times, sources and reasons."},
+	"channels":       {"teamup channels [--json]", "List channels in a table with names, state and global status. Use --json for full IDs and channel documents."},
+	"delete-channel": {"teamup delete-channel CHANNEL [--yes] [--json]", "Permanently remove a non-global channel and its Teamup-local history. Without --yes, confirm by typing yes. Already delivered external messages cannot be recalled."},
+	"snapshot":       {"teamup snapshot [--json]", "Read a consistent room snapshot."},
+	"history":        {"teamup history [filters] [--json]", "Search durable room messages. Filters include --after, --at-or-before, --limit, --channel, --sender, --recipient, --reply-to, --priority urgent|normal|low, --created-at-or-after, and --created-before."},
+	"inbox":          {"teamup inbox [--after N] [--channel ID] [--limit N] [--json]", "Read the current human member's unseen messages, oldest first. Reading never marks them seen. When more remain, continue with the printed --after value."},
+	"show":           {"teamup show msg_ID [--json]", "Show one message with each recipient's read state."},
+	"seen":           {"teamup seen ID [ID...] [--json]", "Mark the current human member's messages (1 to 100 msg_ IDs) as seen, and print each one's outcome: seen or not found. A repeat keeps the first time."},
+	"send": {"teamup send [--channel ID] [--to ID ...] [--text TEXT | --text-file PATH] [message options] [--json]", `Create one message with explicit recipients. In a terminal, missing channel, recipients, priority and text are guided with selectable choices. Otherwise provide channel, recipients and text explicitly. Use --text-file - to read text from stdin.
 
 Message options:
   --format text/markdown|text/plain   (default text/markdown)
@@ -29,25 +31,32 @@ Message options:
   --idempotency-key KEY
 
 Send returns once the message is stored: it lands unread in each recipient's mailbox. Mail lands with the recipient's next batch. It never waits for reading, task completion or a reply. If the response is lost, retry the identical command with the printed --idempotency-key.`},
-	"dismiss":           {"teamup chat dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is removed while the native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
-	"status":            {"teamup chat status [available|busy|away] [--json]", "Show your status, or set it. Agents see it beside your name; it only informs and is separate from being online."},
-	"attachments":       {"teamup chat attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]", "List the files attached to messages, largest first (or newest first), with their total size; --channel lists one channel's. One page per call; the output ends with the --cursor for the next. Operator only."},
-	"remove-attachment": {"teamup chat remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]", "Delete attached files for good. Each message keeps a note that its file was removed. Copies already opened or downloaded are not recalled. Operator only."},
-	"watch":             {"teamup chat watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
+	"dismiss":           {"teamup dismiss MEMBER --yes [--expected-revision N] [--idempotency-key KEY] [--json]", "Finally dismiss an agent member: its sessions end, its unread mail is closed, and its managed worker is removed while the native conversation is retained. A dismissed member never returns; a rejoin, when the room allows it, is a new member. The full command to retry is printed before the request is sent."},
+	"presence":          {"teamup presence [available|busy|away] [--json]", "Show your status, or set it. Agents see it beside your name; it only informs and is separate from being online."},
+	"attachments":       {"teamup attachments [--order size|newest] [--channel CHANNEL] [--limit N] [--cursor CURSOR] [--json]", "List the files attached to messages, largest first (or newest first), with their total size; --channel lists one channel's. One page per call; the output ends with the --cursor for the next. Operator only."},
+	"remove-attachment": {"teamup remove-attachment ATTACHMENT [ATTACHMENT...] --yes [--json]", "Delete attached files for good. Each message keeps a note that its file was removed. Copies already opened or downloaded are not recalled. Operator only."},
+	"watch":             {"teamup watch [--after N] [--json]", "Follow the room's resumable live event stream until interrupted."},
 }
 
 var serverHelp = map[string]helpCommand{
-	"status": {"teamup server status [--json]", "Inspect project server state without starting it."},
+	"status": {"teamup status [--json]", "Inspect project server state without starting it."},
 	"ensure": {"teamup server ensure [--json]", "Reuse or demand-start the project server according to its on-demand setting, and record one use."},
-	"up":     {"teamup server up [-d]", "Start the server with a runtime-only manual hold. Use -d to detach."},
-	"down":   {"teamup server down [--force]", "Stop the current server without changing its on-demand setting."},
+	"start":  {"teamup start [--foreground]", "Start the room in the background with a runtime-only manual hold. Use --foreground to keep it in this terminal."},
+	"stop":   {"teamup stop [--force]", "Stop the current server without changing its on-demand setting."},
+}
+
+var configHelp = map[string]helpCommand{
+	"show":   {"teamup config show [--json]", "Show saved, running and default settings."},
+	"set":    {"teamup config set <key> <value>", "Save a room setting and apply it if the room is running and the key supports live changes."},
+	"reload": {"teamup config reload", "Apply valid changes from the configuration folder."},
+	"path":   {"teamup config path", "Show the path to the configuration folder."},
 }
 
 var pluginHelp = map[string]helpCommand{
 	"remove":    {"teamup plugin remove <plugin-id> [--json]", "Remove an installed plugin from this project without deleting its bundle files."},
 	"list":      {"teamup plugin list [--json]", "List this project's installed plugins."},
 	"enable":    {"teamup plugin enable <plugin-id> [--json]", "Approve an installed plugin and start its service immediately on the running server. First-party missing setup is guided in a terminal."},
-	"configure": {"teamup configure <plugin-id> [--json]", "Edit guided first-party settings or show a third-party plugin's project-local settings directory."},
+	"configure": {"teamup plugin configure <plugin-id> [--json]", "Edit guided first-party settings or show a third-party plugin's project-local settings directory."},
 	"disable":   {"teamup plugin disable <plugin-id> [--yes] [--json]", "Revoke a plugin immediately and stop its owned service. Session-manager disable requires confirmation."},
 	"status":    {"teamup plugin status [plugin-id] [--json]", "Inspect project plugin state."},
 	"stop":      {"teamup plugin stop <plugin-id> [--json]", "Stop a running project service."},
@@ -60,23 +69,28 @@ var serviceHelp = map[string]helpCommand{
 }
 
 var workerHelp = map[string]helpCommand{
-	"list":      {"teamup worker list [--json]", "List agents with their reported badge, host and model."},
-	"hosts":     {"teamup worker hosts [--json]", "List connected hosts and their offered adapters and models."},
-	"create":    {"teamup worker create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]", "Create a worker. Returns the admitted command without waiting for the host."},
-	"add":       {"teamup worker add [--host ID] --template ID --adapter ID --conversation ID [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]", "Add an existing conversation as a worker."},
-	"start":     {"teamup worker start MEMBER [--json]", "Start a worker."},
-	"stop":      {"teamup worker stop MEMBER [--json]", "Stop a worker."},
-	"pause":     {"teamup worker pause MEMBER [--json]", "Pause room delivery."},
-	"resume":    {"teamup worker resume MEMBER [--json]", "Resume room delivery."},
-	"clear":     {"teamup worker clear MEMBER [--json]", "Clear a worker's conversation."},
-	"compact":   {"teamup worker compact MEMBER [--json]", "Compact a worker's conversation."},
-	"stop-task": {"teamup worker stop-task MEMBER [--json]", "Stop the worker's current task."},
-	"model":     {"teamup worker model MEMBER --model MODEL [--effort LEVEL] [--json]", "Change a worker's model and effort."},
-	"remove":    {"teamup worker remove MEMBER [--conversation keep|archive|delete] --yes [--json]", "Remove a worker. Defaults to keeping its conversation."},
-	"history":   {"teamup worker history MEMBER [--limit 1-100] [--before COMMAND] [--json]", "Read a worker's commands, newest first."},
+	"list":      {"teamup agent list [--json]", "List agents with their reported badge, host and model."},
+	"hosts":     {"teamup agent hosts [--json]", "List connected hosts and their offered adapters and models."},
+	"create":    {"teamup agent create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]", "Create a worker. Returns the admitted command without waiting for the host."},
+	"add":       {"teamup agent add [--host ID] --template ID --adapter ID --conversation ID [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]", "Add an existing conversation as a worker."},
+	"start":     {"teamup agent start MEMBER [--json]", "Start a worker."},
+	"stop":      {"teamup agent stop MEMBER [--json]", "Stop a worker."},
+	"pause":     {"teamup agent pause MEMBER [--json]", "Pause room delivery."},
+	"resume":    {"teamup agent resume MEMBER [--json]", "Resume room delivery."},
+	"clear":     {"teamup agent clear MEMBER [--json]", "Clear a worker's conversation."},
+	"compact":   {"teamup agent compact MEMBER [--json]", "Compact a worker's conversation."},
+	"stop-task": {"teamup agent stop-task MEMBER [--json]", "Stop the worker's current task."},
+	"model":     {"teamup agent model MEMBER --model MODEL [--effort LEVEL] [--json]", "Change a worker's model and effort."},
+	"remove":    {"teamup agent remove MEMBER [--conversation keep|archive|delete] --yes [--json]", "Remove a worker. Defaults to keeping its conversation."},
+	"history":   {"teamup agent history MEMBER [--limit 1-100] [--before COMMAND] [--json]", "Read a worker's commands, newest first."},
 }
 
 func runHelp(args []string, stdout, stderr io.Writer) int {
+	all := len(args) == 1 && args[0] == "--all"
+	if len(args) == 0 || all {
+		_, _ = io.WriteString(stdout, commandset.Index(all, commandset.Color(stdout)))
+		return ExitOK
+	}
 	page, ok := resolveHelp(args)
 	if !ok {
 		return usageError(stderr, "unknown help topic %q; run 'teamup help' for available commands", strings.Join(args, " "))
@@ -89,41 +103,15 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 }
 
 func writeUsage(writer io.Writer) {
-	page, _ := resolveHelp(nil)
-	_, _ = io.WriteString(writer, page)
+	_, _ = io.WriteString(writer, commandset.Index(false, commandset.Color(writer)))
 }
 
 func resolveHelp(args []string) (string, bool) {
 	if len(args) == 0 {
-		return `Teamup coordinates local coding-agent conversations through one project room.
-
-Usage:
-  teamup <command> [arguments]
-  teamup help [command [subcommand]]
-
-Commands:
-  init         Initialize the current Teamup project.
-  backup       Create a restorable project snapshot.
-  destroy      Preview and remove this project's Teamup-owned state.
-  server       Inspect and control the project chat server.
-  config       Show, set and reload the room's configuration.
-  chat         Read the room and communicate with members.
-  connector    Install or remove coding-harness integrations.
-  plugin       Inspect and control optional components.
-  configure    Edit first-party plugin settings or show third-party setup guidance.
-  webui        Start the selected Web UI client.
-  service      Inspect or invoke plugin service operations.
-  worker       List, inspect, and control managed workers.
-  diagnostics  Inspect local build, project, and connector state.
-  version      Print version information.
-  licenses     Print bundled third-party notices.
-  help         Show this index or detailed command help.
-
-Run 'teamup help <command>' for commands, options, and behavior.
-Use the standalone teamup manager to run 'teamup init' and then
-'teamup install SOURCE' before server, chat, connector, plugin, Web UI, or
-service commands. It dispatches these commands to the selected project core.
-`, true
+		return commandset.Index(false, false), true
+	}
+	if entry, ok := chatHelp[args[0]]; ok {
+		return simpleHelp(args, entry.usage, entry.description)
 	}
 
 	switch args[0] {
@@ -131,7 +119,7 @@ service commands. It dispatches these commands to the selected project core.
 		if len(args) != 1 {
 			return "", false
 		}
-		return "Usage:\n  teamup help [command [subcommand]]\n\nShow the command index or contextual help without changing project state.\n", true
+		return "Usage:\n  teamup help [--all | command [subcommand]]\n\nShow the command index or contextual help without changing project state.\n", true
 	case "init":
 		if len(args) != 1 {
 			return "", false
@@ -146,26 +134,36 @@ service commands. Git worktrees use their own worktree root.
 `, true
 	case "backup":
 		return simpleHelp(args, "teamup backup [--to <dir>]", "Create a manifested online snapshot. The default private folder is under ~/.local/share/teamup/backups/<project-id>/.")
-	case "destroy":
-		return simpleHelp(args, "teamup destroy [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove connector
+	case "delete":
+		return simpleHelp(args, "teamup delete [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove connector
 stubs and .teamup. Any room history is deleted; native harness conversations
 are preserved. Files and directories under .teamup with names Teamup does
 not use are kept, with a warning, together with .teamup itself; unknown
-entries inside installed plugin bundles or configuration still stop destroy. Without --yes, type yes to confirm. A dry run
+entries inside installed plugin bundles or configuration still stop deletion. Without --yes, type yes to confirm. A dry run
 changes nothing. An init-only project can be destroyed before executable
 installation.`)
+	case "start", "stop", "status":
+		entry := serverHelp[args[0]]
+		return simpleHelp(args, entry.usage, entry.description)
 	case "server":
-		return resolveCommandGroupHelp("server", "Control the current project's server lifecycle. 'up' and 'down' never change the on-demand setting; use 'teamup config set on_demand false' for that.", serverHelp, args[1:])
-	case "chat":
-		return resolveCommandGroupHelp("chat", "Read and write the durable project room. Channels organize messages; recipients determine whose mailbox receives each message.", chatHelp, args[1:])
+		if len(args) != 2 || args[1] != "ensure" {
+			return "", false
+		}
+		entry := serverHelp[args[1]]
+		return simpleHelp(args[1:], entry.usage, entry.description)
 	case "connector":
 		return resolveConnectorHelp(args[1:])
 	case "plugin":
 		return resolveCommandGroupHelp("plugin", "Inspect and operate plugins for this project. Use 'teamup install SOURCE' to install a bundle.", pluginHelp, args[1:])
 	case "config":
+		if len(args) > 1 {
+			entry, ok := configHelp[args[1]]
+			if !ok {
+				return "", false
+			}
+			return simpleHelp(args[1:], entry.usage, entry.description)
+		}
 		return simpleHelp(args, "teamup config show [--json] | set <key> <value> | reload | path", "Show every setting with its saved, running and default value; set a key; re-read the configuration folder after a hand edit; or print the folder's path. The folder is .teamup/config/. A reload applies every valid change at once or nothing. Start-only keys show '(applies at next start)'. With the room stopped, 'set' writes the file and 'reload' only says the room isn't running.")
-	case "configure":
-		return simpleHelp(args, "teamup configure <plugin-id> [--json]", "Run guided setup for a supported first-party plugin. Settings are project-local; an active service is not restarted automatically.")
 	case "service":
 		if len(args) == 1 {
 			return `Usage:
@@ -177,15 +175,15 @@ effectful operations require confirmation unless --yes is supplied.
 `, true
 		}
 		return resolveCommandGroupHelp("service", "Inspect or invoke public plugin service operations.", serviceHelp, args[1:])
-	case "worker":
-		return resolveCommandGroupHelp("worker", "Workers use the room routes. Commands return at admission; history shows later outcomes.", workerHelp, args[1:])
-	case "webui":
-		return simpleHelp(args, "teamup webui [--listen HOST:PORT] [--public-url URL]", "Start the project's Teamup Web UI server in the foreground. The first default run chooses an available IPv4 loopback port and saves it; subsequent default runs reuse it. --listen overrides the address for this run only; --public-url names the HTTPS or HTTP address and path prefix a reverse proxy serves it at. A new browser pairs with the code the server prints; paired browsers return without one.")
-	case "diagnostics":
+	case "agent":
+		return resolveCommandGroupHelp("agent", "Workers use the room routes. Commands return at admission; history shows later outcomes.", workerHelp, args[1:])
+	case "open":
+		return simpleHelp(args, "teamup open [--listen HOST:PORT] [--public-url URL]", "Start the project's Teamup Web UI server in the foreground. The first default run chooses an available IPv4 loopback port and saves it; subsequent default runs reuse it. --listen overrides the address for this run only; --public-url names the HTTPS or HTTP address and path prefix a reverse proxy serves it at. A new browser pairs with the code the server prints; paired browsers return without one.")
+	case "check":
 		if len(args) == 2 && args[1] == "profile" {
 			return simpleHelp(args[1:], profileUsage, "Save a runtime profile from the running local room server. Kinds: cpu, heap, allocs, goroutine, mutex, block.")
 		}
-		return simpleHelp(args, "teamup diagnostics [--json]", "Report bounded, redacted, read-only build, project, connector, and plugin diagnostics.")
+		return simpleHelp(args, "teamup check [--json]", "Report bounded, redacted, read-only build, project, connector, and plugin diagnostics.")
 	case "version":
 		return simpleHelp(args, "teamup version [--json]", "Print Teamup build version information.")
 	case "licenses":
@@ -226,15 +224,11 @@ func resolveCommandGroupHelp(name, description string, commands map[string]helpC
 
 func commandOrder(group string) []string {
 	switch group {
-	case "server":
-		return []string{"status", "ensure", "up", "down"}
-	case "chat":
-		return []string{"members", "channels", "delete-channel", "snapshot", "history", "inbox", "show", "seen", "send", "dismiss", "status", "attachments", "remove-attachment", "watch"}
 	case "plugin":
 		return []string{"remove", "list", "enable", "configure", "disable", "status", "stop", "restart"}
 	case "service":
 		return []string{"operations", "invoke"}
-	case "worker":
+	case "agent":
 		return []string{"list", "hosts", "create", "add", "start", "stop", "pause", "resume", "clear", "compact", "stop-task", "model", "remove", "history"}
 	default:
 		return nil
