@@ -258,7 +258,7 @@ HELP_ROWS = {
     ("init",): ["Set up this folder as a Teamup project.", "the project setup under path/.teamup."],
     ("delete",): ["remove app connections and .teamup."],
     ("check",): ["project, app connection and plugin diagnostics."],
-    ("connector",): ["project Teamup tools entry"],
+    ("connector", "claude"): ["project Teamup tools entry"],
 }
 
 HELP_ALL_ROWS = ["Show connected agent managers and their apps"]
@@ -299,7 +299,7 @@ def c2_help(run: Run) -> None:
 def c3_outputs(run: Run) -> None:
     project = room(run)
     problems: list[str] = []
-    seen = run.command(project, "seen", "msg_" + "a" * 26, check=False)
+    seen = run.command(project, "seen", "msg_2b78thj6ngz3n9hyqd3c53keag", check=False)
     need("seen", seen.stdout + seen.stderr, ["not among your messages"], problems)
     stop = run.command(project, "agent", "stop", "nobody", check=False)
     need("agent stop", stop.stdout + stop.stderr, ["No single agent is called nobody."], problems)
@@ -311,14 +311,14 @@ def c3_outputs(run: Run) -> None:
     channel = first_id(channels, "chn_")
     member = first_id(members, "mem_")
     if channel and member:
-        sent = run.command(project, "send", "--channel", channel, "--to", member, "hello", check=False)
+        sent = run.command(project, "send", "--channel", channel, "--to", member, "--text", "hello", check=False)
         out = sent.stdout + sent.stderr
         if sent.returncode == 0:
             need("send", out, ["(retry key"], problems)
         big = "x" * (2 * 1024 * 1024)
         long = run.root / "long.txt"
         long.write_text(big)
-        over = run.command(project, "send", "--channel", channel, "--to", member, "--file", str(long), check=False)
+        over = run.command(project, "send", "--channel", channel, "--to", member, "--text-file", str(long), check=False)
         need("send too long", over.stdout + over.stderr, ["Message text is too long or has invalid characters."], problems)
     else:
         problems.append("no channel or member in the scratch room")
