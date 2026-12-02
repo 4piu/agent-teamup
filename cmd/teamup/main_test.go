@@ -259,7 +259,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if err := os.Rename(hiddenBootstrap, bootstrap); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := run(projectRoot, manager, "not-a-command"); err == nil || !strings.Contains(output, "unknown command") {
+	if output, err := run(projectRoot, manager, "plugin", "not-a-command"); err == nil || !strings.Contains(output, "unknown plugin command") {
 		t.Fatalf("manager did not preserve core usage error: %v\n%s", err, output)
 	}
 	tampered := filepath.Join(filepath.Dir(pinned), "tampered")
