@@ -16,6 +16,14 @@ vi.mock("./message-row",async original=>{
     rendered.push(props.message.id);return <article>{props.message.content.text}{props.reply?.snippet}{props.reply?.state}</article>;
   }};
 });
+const renderedChannels = vi.hoisted(() => [] as string[]);
+vi.mock("./channel-row", async original => {
+  const actual = await original<typeof import("./channel-row")>();
+  return {...actual, ChannelRow: (props: Parameters<typeof actual.ChannelRow>[0]) => {
+    renderedChannels.push(props.id);
+    return actual.ChannelRow(props);
+  }};
+});
 let root:Root,host:HTMLDivElement;
 let rowObservers: WeakMap<Element, () => void>;
 
@@ -75,7 +83,7 @@ it.each([true,false])("PAGESCALE updates only dependent rows and keeps mounted i
   const first=message(loaded?1:0),reply={...message(2),reply_to_message_id:first.id},other=message(3);
   let originalRead:Message|HTTPError=first;
   let next=message(4);
-  const snapshot={project:{project_id:"p"},through_sequence:3,members:[member],channels:[{id:"c",kind:"room",name:"global",global:true,status:"active"}],cohorts:[],instructions:[],room_instructions:{room_id:"p",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},caller:{role:"operator",member_id:"me"},live:{members:[],runtime:{state:"ready"}}} as unknown as RoomSnapshot;
+  const snapshot={project:{project_id:"p"},through_sequence:3,members:[member],channels:[{id:"c",kind:"room",name:"global",global:true,status:"active"},{id:"other",kind:"room",name:"other",global:false,status:"active"}],cohorts:[],instructions:[],room_instructions:{room_id:"p",text:"",revision:0,author_role:null,author_member_id:null,updated_at:null},caller:{role:"operator",member_id:"me"},live:{members:[],runtime:{state:"ready"}}} as unknown as RoomSnapshot;
   const timers:Array<{callback:()=>void;delay:number}>=[];
   const transport={events:()=>source,later:(callback:()=>void,delay:number)=>{timers.push({callback,delay});return timers.length-1;},cancelLater(){},fetchJSON:async(path:string)=>{
     if(path==="/api/v1/snapshot")return snapshot;
@@ -113,8 +121,12 @@ it.each([true,false])("PAGESCALE updates only dependent rows and keeps mounted i
     timers.filter(timer=>timer.delay<=100).at(-1)!.callback();
   });
   rendered.length=0;
+  const otherChannel = host.querySelector('[data-order-id="other"] .channel-button');
+  expect(otherChannel?.textContent).toBe("# other");
+  renderedChannels.length = 0;
   await emit(4,"m4","message.accepted");
   expect(rendered).toEqual(["m4"]);
+  expect(renderedChannels.filter(id => id !== "c")).toEqual([]);
   rendered.length=0;originalRead={...first,content:{...first.content,text:"edited original"}};
   await emit(5,first.id,"message.read_state.updated");
   expect(rendered.sort()).toEqual(loaded?["m1","m2"]:["m2"]);

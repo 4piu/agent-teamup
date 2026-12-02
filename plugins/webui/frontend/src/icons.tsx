@@ -1,4 +1,4 @@
-import type {ButtonHTMLAttributes, ReactNode, Ref} from "react";
+import {memo, type ButtonHTMLAttributes, type ReactNode, type Ref} from "react";
 import {Button} from "./ui/button";
 
 /**
@@ -71,10 +71,10 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
-export function Icon({name, percent}: {name: IconName; percent?: number}) {
+export const Icon = memo(function Icon({name, percent}: {name: IconName; percent?: number}) {
   return <svg className="icon" data-icon={name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{paths[name]}{name === "gauge" && percent !== undefined && <path className="usage-gauge-fill" d="M4 19a10 10 0 1 1 16 0" pathLength="100" strokeDasharray={`${Math.min(100, Math.max(0, percent))} 100`}/>}</svg>;
-}
+});
 
 type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
   icon: IconName;

@@ -1,4 +1,4 @@
-import {cloneElement, createContext, useCallback, useContext, useEffect, useReducer, useRef, type ReactElement} from "react";
+import {memo, cloneElement, createContext, useCallback, useContext, useEffect, useReducer, useRef, type ReactElement} from "react";
 import {motionOn} from "./motion";
 
 /** How long a closing part is kept: the longest motion duration plus a margin, read from the page's tokens (they follow the Animations choice). */
@@ -21,7 +21,7 @@ export function useReleaseClosed() { return useContext(Closing).release; }
  * A part wanted again meanwhile is the same element with `reuse` (a popover: its motion reverses from where it is, MO-2); otherwise it is a
  * new one, so a form never comes back with the last opening's state.
  */
-export function Presence({children, closing, reuse = false}: {children: ReactElement | null | false | undefined; closing?: Record<string, unknown>; reuse?: boolean}) {
+export const Presence = memo(function Presence({children, closing, reuse = false}: {children: ReactElement | null | false | undefined; closing?: Record<string, unknown>; reuse?: boolean}) {
   const last = useRef<ReactElement | null>(null);
   const [, render] = useReducer((count: number) => count + 1, 0);
   const wanted = children || null;
@@ -41,4 +41,4 @@ export function Presence({children, closing, reuse = false}: {children: ReactEle
   if (!wanted && (!last.current || !motionOn())) return null;
   const element = last.current!;
   return <Closing.Provider key={epoch.current} value={{closing: !wanted, release}}>{!wanted && closing ? cloneElement(element, closing) : element}</Closing.Provider>;
-}
+});

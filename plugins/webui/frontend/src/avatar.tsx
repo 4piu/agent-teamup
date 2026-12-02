@@ -7,7 +7,7 @@ import * as initials from "@dicebear/initials";
 import * as pixel from "@dicebear/pixel-art-neutral";
 import * as shapes from "@dicebear/shapes";
 import * as thumbs from "@dicebear/thumbs";
-import {createContext, useContext} from "react";
+import {memo, createContext, useContext} from "react";
 import type {Member} from "./types";
 
 function familyStyle(label: string, style: Style<object>) {
@@ -78,11 +78,11 @@ export function randomPictureSeeds(): string[] {
 const pictures = new Map<AvatarFamily, Map<string, string>>();
 
 /** Decorative: the accompanying member name is the accessible text. */
-export function Avatar({memberID, size = 32}: {memberID: string; size?: number}) {
+export const Avatar = memo(function Avatar({memberID, size = 32}: {memberID: string; size?: number}) {
   const member = useContext(AvatarContext).get(memberID);
   const picture = member ? memberPicture(member) : {family: "robots" as const, seed: memberID};
   return <AvatarImage {...picture} name={member?.display_name ?? ""} size={size} />;
-}
+});
 
 export function avatarURI(family: AvatarFamily, seed: string, name: string): string {
   let cache = pictures.get(family);

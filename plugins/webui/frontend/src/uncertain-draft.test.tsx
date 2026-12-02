@@ -7,11 +7,11 @@ import {RoomController, TransportResponseLostError, type RoomTransport} from "./
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 import type {ConfigDocument, Member, RoomSnapshot} from "./types";
 
-const renders = vi.hoisted(() => ({channelRow: 0}));
-// Counts the sidebar's rows: they re-render whenever the page itself does, so they show whether a keystroke reached the page.
-vi.mock("./channel-row", async importOriginal => {
-  const actual = await importOriginal<typeof import("./channel-row")>();
-  return {...actual, ChannelRow: (props: Parameters<typeof actual.ChannelRow>[0]) => { renders.channelRow++; return actual.ChannelRow(props); }};
+const renders = vi.hoisted(() => ({page: 0}));
+// This unmemoized component renders with App, so it records whether a keystroke reached the page.
+vi.mock("./project-name", async importOriginal => {
+  const actual = await importOriginal<typeof import("./project-name")>();
+  return {...actual, ProjectName: (props: Parameters<typeof actual.ProjectName>[0]) => { renders.page++; return actual.ProjectName(props); }};
 });
 
 const config = (name: string | null, revision = "opaque-a"): ConfigDocument => ({revision, templates: {}, plugins: {}, entries: [{key: "display_name", running: name, saved: "Not running"} as ConfigDocument["entries"][number]]});
@@ -221,21 +221,21 @@ describe("CO-25 uncertain retry draft retention", () => {
     it("A-2 rule 1: after the first character a keystroke re-renders only the message box, not the page", async () => {
       const {text, fill} = await mount();
       await fill("a");
-      renders.channelRow = 0;
+      renders.page = 0;
       for (const value of ["ab", "abc", "abcd", "abcde", "abcdef"]) await fill(value);
       expect(text.value).toBe("abcdef");
-      expect(renders.channelRow).toBe(0);
+      expect(renders.page).toBe(0);
     });
     it("A-2 rule 1: typing a mention query keeps the list open and re-renders only the message box and its list", async () => {
       const {text, fill} = await mount();
       await fill("@O");
       expect(text.getAttribute("aria-haspopup")).toBe("listbox");
-      renders.channelRow = 0;
+      renders.page = 0;
       await fill("@Ot");
       await fill("@Oth");
       expect(document.querySelector('[role="listbox"]')?.textContent).toContain("@Other");
       expect(text.getAttribute("aria-activedescendant")).not.toBeNull();
-      expect(renders.channelRow).toBe(0);
+      expect(renders.page).toBe(0);
     });
     it("A-3 rule 3 and 4: nothing is written while typing; one write comes 1 s after the last key", async () => {
       const {fill} = await mount();

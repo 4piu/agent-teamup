@@ -1,4 +1,4 @@
-import {useLayoutEffect, useRef, useState} from "react";
+import {memo, useLayoutEffect, useRef, useState} from "react";
 import {copyText} from "../copy-text";
 import {IconButton} from "./icon-button";
 
@@ -13,7 +13,7 @@ export function splitMiddle(text: string, tail = 14): {head: string; tail: strin
  * and what is copied, and it is the `title`. `copy` adds a Copy action (for a path or an ID). `middle` keeps the end visible (a
  * path, an ID). For a filename, the extension stays visible even when a short name needs clipping.
  */
-export function TruncatedText({text, middle, filename, mono, copyLabel, className}: {text: string; middle?: boolean; filename?: boolean; mono?: boolean; copyLabel?: string; className?: string}) {
+export const TruncatedText = memo(function TruncatedText({text, middle, filename, mono, copyLabel, className}: {text: string; middle?: boolean; filename?: boolean; mono?: boolean; copyLabel?: string; className?: string}) {
   const [copied, setCopied] = useState<"copied" | "failed">();
   const box = useRef<HTMLSpanElement>(null);
   const [fitted, setFitted] = useState<{text: string; label: string}>();
@@ -64,4 +64,4 @@ export function TruncatedText({text, middle, filename, mono, copyLabel, classNam
     {copyLabel && <IconButton icon="copy" label={copyLabel} variant="ghost" onClick={() => void copy()} />}
     {copyLabel && <span className="visually-hidden" role="status">{copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : ""}</span>}
   </span>;
-}
+});

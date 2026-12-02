@@ -6,13 +6,13 @@ import {keepCaretInView} from "./caret-view";
 import {cancelReply, rememberAddressing} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {observeRecipientStrip} from "./recipient-strip";
-import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import {useConversationFocus, useConversationVirtual} from "./conversation-virtual";
 import {jumpToLatestShown, keepRevealed, useConversationScroll} from "./conversation-scroll";
 import {refocusLoadOlder, useHistoryAutoload} from "./history-autoload";
 import {MessageRow, ReplyQuote, type ReplyPreview} from "./message-row";
 import {PriorityField, usePriorityDelays} from "./priority-field";
-import {DragHandle, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-order-ui";
+import {DragHandle, OrderNotice, useReorder, useSidebarOrder, type Reorder} from "./sidebar-order-ui";
 import {ChannelRow} from "./channel-row";
 import {AgentsAfterRestartControl} from "./agents-after-restart";
 import {effectiveOrder} from "./sidebar-order";
@@ -768,6 +768,23 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   // KEEPFOCUS K-1: Jump to latest stays while it has keyboard focus, so reaching the bottom never drops focus to the page.
   const [latestFocused,setLatestFocused]=useState(false);
   const latestWanted=!scroll.atBottom||Boolean(room.hasNewer);
+  // Rows keep their event handlers through arrivals. Read the current navigation
+  // state when an action runs, including whether it came from the phone drawer.
+  const sidebarChannelActions = useMemo<RefObject<SidebarChannelActions | null>>(() => ({current: null}), [controller]);
+  useLayoutEffect(() => {
+    const leaveDrawer = () => {
+      if (!channelsOpen) return;
+      setChannelsOpen(false);
+      requestAnimationFrame(() => messagesHeadingRef.current?.focus());
+    };
+    sidebarChannelActions.current = {
+      open: id => { messageNavigation.current++; setView("channel"); void openChannel(id); leaveDrawer(); },
+      jump: id => void jumpUnread(id),
+      markRead: id => { leaveDrawer(); void channelRead.start(id); },
+      edit: (id, opener) => { setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: id, opener}); },
+    };
+  });
+
   return <AvatarContext.Provider value={rowMembers.map}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label="Skip links">
@@ -830,26 +847,12 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}</div>
       <OrderNotice notice={sidebar.notice} kind="channels" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul aria-labelledby="channels-heading">
-        {channelOrder.sorted(channels).map((channel) => <ChannelRow key={channel.id} id={channel.id} name={channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`} current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
-          unread={(room.inbox?.byChannel[channel.id] ?? 0) > 0} marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id} reorder={channelOrder}
-          onMarkRead={() => { if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); } void channelRead.start(channel.id); }}
-          onEdit={(opener) => { setChannelsOpen(false); setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: channel.id, opener}); }}
-          dragHandle={<DragHandle label={channelLabel(channel.id)} busy={sidebar.busy} {...channelOrder.handleProps(channel.id)} />}
-          badge={(room.inbox?.byChannel[channel.id] ?? 0) > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
-            aria-label={`Jump to first unread in ${channel.kind === "private_mail" ? "Teamup" : `# ${channel.name}`}: ${room.inbox?.byChannel[channel.id]} unread messages`}
-            onClick={() => void jumpUnread(channel.id)}><Badge tone="accent" count>{room.inbox?.byChannel[channel.id]}</Badge></Button>}>
-          <Button variant="ghost" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action" aria-current={view === "channel" && channel.id === selected?.id ? "page" : undefined}
-            data-tooltip={channel.description || channel.name} aria-describedby={channel.description ? `channel-description-${channel.id}` : undefined}
-            onClick={() => {
-              messageNavigation.current++; setView("channel"); void openChannel(channel.id);
-              // From the phone drawer, focus moves to the conversation it opened.
-              if (channelsOpen) { setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }
-            }}>
-            <span><TruncatedText className="channel-label" text={channel.kind === "private_mail" ? "Teamup" : channel.global ? "# global" : `# ${channel.name}`} />
-              </span>
-          </Button>
-          {channel.description && <span id={`channel-description-${channel.id}`} className="visually-hidden">{channel.description}</span>}
-        </ChannelRow>)}
+        {channelOrder.sorted(channels).map(channel => <SidebarChannelRow key={channel.id} id={channel.id}
+          channelName={channel.name} kind={channel.kind} global={channel.global} description={channel.description}
+          current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
+          unread={room.inbox?.byChannel[channel.id] ?? 0}
+          marking={channelRead.state?.sending === true && channelRead.state.channelID === channel.id}
+          reorder={channelOrder} busy={sidebar.busy} actions={sidebarChannelActions} />)}
       </ul>}
       </section>
       </div>
@@ -1279,6 +1282,39 @@ interface RowSettings {
   questionStore?:QuestionStore;composeLocked:boolean;
 }
 /** Stable data and action dispatch let an unchanged row skip the entire subtree. */
+type SidebarChannelActions = {
+  open: (id: string) => void;
+  jump: (id: string) => void;
+  markRead: (id: string) => void;
+  edit: (id: string, opener: HTMLElement | undefined) => void;
+};
+
+const SidebarChannelRow = memo(function SidebarChannelRow({id, channelName, kind, global, description, current, administrator,
+  unread, marking, reorder, busy, actions}: {
+  id: string; channelName: string; kind: Channel["kind"]; global: boolean; description?: string;
+  current: boolean; administrator: boolean; unread: number; marking: boolean;
+  reorder: Reorder; busy: boolean; actions: RefObject<SidebarChannelActions | null>;
+}) {
+  const name = kind === "private_mail" ? "Teamup" : `# ${channelName}`;
+  const dragLabel = global ? "# global" : `# ${channelName}`;
+  return <ChannelRow id={id} name={name} current={current} administrator={administrator} unread={unread > 0} marking={marking} reorder={reorder}
+    onMarkRead={() => actions.current?.markRead(id)} onEdit={opener => actions.current?.edit(id, opener)}
+    dragHandle={<DragHandle label={dragLabel} busy={busy} {...reorder.handleProps(id)} />}
+    badge={unread > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
+      aria-label={`Jump to first unread in ${name}: ${unread} unread messages`} onClick={() => actions.current?.jump(id)}>
+      <Badge tone="accent" count>{unread}</Badge>
+    </Button>}>
+    <Button variant="ghost" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action" aria-current={current ? "page" : undefined}
+      data-tooltip={description || channelName} aria-describedby={description ? `channel-description-${id}` : undefined} onClick={() => actions.current?.open(id)}>
+      <span><TruncatedText className="channel-label" text={kind === "private_mail" ? name : dragLabel} /></span>
+    </Button>
+    {description && <span id={`channel-description-${id}`} className="visually-hidden">{description}</span>}
+  </ChannelRow>;
+}, (before, after) => before.id === after.id && before.channelName === after.channelName &&
+  before.kind === after.kind && before.global === after.global && before.description === after.description && before.current === after.current &&
+  before.administrator === after.administrator && before.unread === after.unread && before.marking === after.marking &&
+  before.reorder.key === after.reorder.key && before.busy === after.busy && before.actions === after.actions);
+
 const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a}:{
   message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string[];unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
 }) {
