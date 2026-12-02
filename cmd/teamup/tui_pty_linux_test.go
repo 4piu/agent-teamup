@@ -175,7 +175,7 @@ func TestAT441TerminalMenuPTY(t *testing.T) {
 		pty.await(0, "first menu frame", "Initialise this folder")
 		pty.quit()
 		raw := pty.output.string()
-		for _, mode := range []string{"1000", "1002", "1003"} {
+		for _, mode := range []string{"1000", "1002", "1003", "1006"} {
 			if strings.Contains(raw, "\x1b[?"+mode+"h") {
 				t.Errorf("launcher enabled mouse reporting (CSI ? %s h)\n%q", mode, raw)
 			}
