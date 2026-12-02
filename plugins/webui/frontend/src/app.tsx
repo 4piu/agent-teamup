@@ -15,6 +15,7 @@ import {DragHandle, OrderNotice, useReorder, useSidebarOrder} from "./sidebar-or
 import {ChannelRow} from "./channel-row";
 import {AgentsAfterRestartControl} from "./agents-after-restart";
 import {effectiveOrder} from "./sidebar-order";
+import {PaneNotes} from "./pane-notes";
 import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, ChannelDraftStore, emptyChannelDraft, readLastPriority, rememberPriority, teamupRefusal, type ChannelDraft, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
@@ -71,7 +72,7 @@ import {roomViewportBox} from "./room-viewport";
 
 const noDraft = emptyChannelDraft({ids: [], aggregate: false}, "normal");
 
-interface AppProps { controller: RoomController; browserAccess?: BrowserAccess }
+interface AppProps { controller: RoomController; browserAccess?: BrowserAccess; /** R-17a: shown first in the overlay over the message list's foot when this browser cannot keep the project address. */ locatorNotice?: string }
 
 export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>, audience: readonly string[] = []): string[] {
   const visible = recipients.filter((id) => activeRecipientIDs.has(id));
@@ -83,7 +84,7 @@ export function recipientPillIDs(recipients: string[], activeRecipientIDs: Reado
   return visible;
 }
 
-export function App({controller, browserAccess}: AppProps) {
+export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const browserStorage = useBrowserStorage();
   const [room, setRoom] = useState<RoomView>(() => controller.current());
   const [channelsOpen, setChannelsOpen] = useState(false);
@@ -924,6 +925,11 @@ export function App({controller, browserAccess}: AppProps) {
         </span>}{controller.newerError&&room.connection==="connected"&&controller.newerErrorHidden&&<span className="error error-reserved" aria-hidden="true">Couldn't load newer messages.<IconButton icon="close" label="" tabIndex={-1}/></span>}</div>}
 
       </section>
+      {/* CO-23 and R-17a: these lines are laid over the foot of the list, directly above the composer, so their coming and going never moves the composer or its controls. The project-address line comes first. */}
+      {(locatorNotice || (draftChannelID && drafts.storageRefused(draftChannelID))) && <PaneNotes>
+        {locatorNotice && <p className="locator-note" role="status">{locatorNotice}</p>}
+        {draftChannelID && drafts.storageRefused(draftChannelID) && <p className="draft-kept-note" role="status">This browser can't keep this draft after a reload.</p>}
+      </PaneNotes>}
       {/* Shown whenever the reader is above the latest message, with the
           count of new ones that arrived meanwhile. */}
       {jumpToLatestShown(latestWanted, latestFocused) && <IconButton className="new-messages" icon="down" onFocus={() => setLatestFocused(true)} onBlur={() => setLatestFocused(false)} onClick={() => { messageNavigation.current++; controller.clearUnreadEntry();
@@ -1013,7 +1019,6 @@ export function App({controller, browserAccess}: AppProps) {
         {draft.restoredSending && <Alert tone="info"
           title="This draft may already have been sent. Check the conversation before sending."
           onDismiss={() => editDraft({sending: false, restoredSending: false})} />}
-        {draftChannelID && drafts.storageRefused(draftChannelID) && <p className="field-note" role="status">This browser can't keep this draft after a reload.</p>}
         {room.submission?.state === "sending" && files.length > 0 && <progress aria-label="Upload progress" max={room.submission.progress?.total}
           value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}

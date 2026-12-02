@@ -1270,3 +1270,10 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .runtime-subheading { font-size: var(--text-sm); line-height: var(--leading-sm); }
 /* AT-426: a warned card keeps room after its name for the ⚠ and the overhang of its 44 px tap target, so a name that wraps never puts the icon or its target on the state badge. */
 .runtime-card-warned > details > .ui-details-summary > strong { padding-inline-end: var(--info-tip-reserve); }
+
+/* AT-437 / CO-23 and R-17a: the storage lines, one per row, laid over the foot of the message list above the composer. They take no space, so they never move the composer. */
+.pane-notes { position: absolute; inset-inline: 0; bottom: 0; display: grid; margin: 0; background: var(--card); pointer-events: none; }
+.pane-notes > p { margin: 0; padding: var(--space-2); color: var(--muted-foreground); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
+/* AT-437: while the lines show, the list keeps their height clear below its last message and Jump to latest sits above them. */
+.message-pane > .messages-region { padding-bottom: calc(var(--space-4) + var(--pane-notes-height, 0px)); }
+.message-pane > .new-messages { bottom: calc(var(--pane-notes-height, 0px) + .75rem); }

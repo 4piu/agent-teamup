@@ -35,7 +35,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     host = document.createElement("div"); document.body.append(host);
   });
   afterEach(async () => {if(root) await act(async()=>root!.unmount());host.remove();vi.unstubAllGlobals(); vi.restoreAllMocks();});
-  async function mount(firstAnswer?: Promise<void>) {
+  async function mount(firstAnswer?: Promise<void>, locatorNotice = "") {
     const wire=transport(); let posts=0;
     wire.fetchJSON.mockImplementation(async(path,init)=>{
       if(path==="/api/v1/messages"&&init?.method==="POST"){
@@ -59,7 +59,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     const submit=vi.spyOn(controller,"submitMessage");
     const retry=vi.spyOn(controller,"retryUncertainMessage");
     root=createRoot(host); const preferences=new BrowserPreferenceStore(entry);
-    await act(async()=>root!.render(<BrowserStorageProvider store={preferences}><App controller={controller}/></BrowserStorageProvider>));
+    await act(async()=>root!.render(<BrowserStorageProvider store={preferences}><App controller={controller} locatorNotice={locatorNotice}/></BrowserStorageProvider>));
     const text=host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!;
     const fill=async(value:string)=>{await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(text,value);text.dispatchEvent(new Event("input",{bubbles:true}));});};
     const open = async (channel: string) => {
@@ -176,6 +176,21 @@ describe("CO-25 uncertain retry draft retention", () => {
     await act(async () => { window.dispatchEvent(new Event("blur")); });
     expect(JSON.parse(localStorage.getItem(draftKey("channel"))!)).toMatchObject({sending: false});
   });
+  it("R-17a shows the project-address line first in the same overlay as the draft line, outside the composer", async () => {
+    const notice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
+    const {text, fill} = await mount(undefined, notice);
+    const save = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === draftKey("channel")) throw new DOMException("quota exceeded", "QuotaExceededError");
+      save.call(this, key, value);
+    });
+    const lines = () => [...document.querySelectorAll(".pane-notes > p")].map((node) => node.textContent);
+    expect(lines()).toEqual([notice]);
+    await fill("memory only");
+    await act(async () => { window.dispatchEvent(new Event("blur")); });
+    expect(lines()).toEqual([notice, "This browser can't keep this draft after a reload."]);
+    expect(text.closest("form")!.querySelector(".pane-notes")).toBeNull();
+  });
   it("keeps typing in separate channels when storage refuses a write", async () => {
     const {text, fill, open} = await mount();
     const save = Storage.prototype.setItem;
@@ -185,10 +200,13 @@ describe("CO-25 uncertain retry draft retention", () => {
     });
     await fill("memory only");
     await act(async () => { window.dispatchEvent(new Event("blur")); }); // the write is attempted when the window is left
-    const refusal = () => [...text.closest("form")!.querySelectorAll('[role="status"]')]
+    const refusal = () => [...document.querySelectorAll('[role="status"]')]
       .find(node => node.textContent === "This browser can't keep this draft after a reload.");
     expect(refusal()).toBeDefined();
     expect(refusal()?.querySelector("button")).toBeNull();
+    // CO-23: the line is laid over the list's foot, outside the composer, so it takes none of the composer's space.
+    expect(refusal()?.closest("form")).toBeNull();
+    expect(refusal()?.className).toBe("draft-kept-note");
     await open("second");
     expect(text.value).toBe("");
     expect(refusal()).toBeUndefined();
