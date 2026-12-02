@@ -430,8 +430,12 @@ def go_literals(path: Path) -> list[tuple[int, str]]:
 
 
 def prose(value: str) -> bool:
-    # Prose has a space and no code characters; class lists and code are skipped.
-    if " " not in value.strip() or value.startswith(("/api", "http")):
+    return " " in value.strip() and not value.startswith(("/api", "http"))
+
+
+def page_prose(value: str) -> bool:
+    # Page strings also include class lists and code fragments; skip those.
+    if not prose(value):
         return False
     return not re.search(r"[(){};=<>\[\]]|\?\.", re.sub(r"\$\{[^{}]*\}", " ", value))
 
@@ -470,7 +474,7 @@ def c4c_page_source(run: Run) -> None:
         for match in JSX_TEXT.finditer(text):
             seen.append((text.count("\n", 0, match.start()) + 1, match.group(1)))
         for line, value in seen:
-            if prose(value):
+            if page_prose(value):
                 words = hits(value)
                 if words:
                     findings.append(f"{path.relative_to(run.checkout)}:{line}: {words}: {norm(value)[:100]}")
