@@ -53,7 +53,7 @@ test("AT-428 native Tab to Load older keeps the reader in view", async ({page, r
   await expectNativeTabScroll(page, start.top, info, 2);
 });
 
-test("AT438 WebKit wheel autoload holds a variable-height article through a deferred correction", async ({page, request}, info) => {
+test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held article", async ({page, request}, info) => {
   await openHistory(page, request, variableHeightHistory("An earlier note or reply."));
   const root = page.locator("#message-scroller");
   await root.hover();
@@ -72,15 +72,17 @@ test("AT438 WebKit wheel autoload holds a variable-height article through a defe
   const wheelLanded = new Promise<void>(done => { releasePage = done; });
   await page.exposeFunction("at438WheelLanded", releasePage);
   await page.route(url => url.pathname.endsWith("/api/v1/messages") && url.searchParams.has("at_or_before_sequence"), async route => {
-    // An upward wheel can start loading on the way to zero. Let the page
-    // commit as soon as the native scroll lands and the original row is read.
+    // Let the real response through once the wheel lands and the held row
+    // has been sampled. The application decides when to add the page.
     await wheelLanded;
     await route.continue();
   });
   const sampled = root.evaluate(element => new Promise<{
     id?: string;
     landed?: number;
+    responseAge?: number;
     commitAge?: number;
+    waiting: Array<{age: number; count: string | null; scrollTop: number; loading: boolean; displacement: number}>;
     first?: number;
     settled?: number;
     settledAge?: number;
@@ -92,7 +94,23 @@ test("AT438 WebKit wheel autoload holds a variable-height article through a defe
     const offset = (id: string) => (row(id)?.getBoundingClientRect().top ?? Number.NaN) - viewportTop();
     let wheelAt: number | undefined;
     let held: {id: string; top: number} | undefined;
-    const observation: Parameters<typeof resolve>[0] = {};
+    const loading = () => {
+      const pager = element.querySelector(".load-older");
+      const box = pager?.getBoundingClientRect();
+      return pager?.textContent?.trim() === "Loading…" && Boolean(box?.height && box.top >= viewportTop() &&
+        box.bottom <= element.getBoundingClientRect().bottom);
+    };
+    const observation: Parameters<typeof resolve>[0] = {waiting: []};
+    const measureResponse = () => {
+      const wheel = wheelAt;
+      if (wheel === undefined || observation.responseAge !== undefined) return;
+      const response = performance.getEntriesByType("resource").find(entry => {
+        const url = new URL(entry.name);
+        return entry.startTime >= wheel && url.pathname.endsWith("/api/v1/messages") &&
+          url.searchParams.has("at_or_before_sequence");
+      }) as PerformanceResourceTiming | undefined;
+      if (response) observation.responseAge = response.responseEnd - wheel;
+    };
     element.addEventListener("wheel", event => {
       if (event.isTrusted && event.deltaY < 0) wheelAt = performance.now();
     }, {capture: true});
@@ -106,28 +124,48 @@ test("AT438 WebKit wheel autoload holds a variable-height article through a defe
       });
       if (!article) return;
       const id = article.closest<HTMLElement>("li[data-message-id]")!.dataset.messageId!;
-      held = {id, top: offset(id)};
+      const wheel = wheelAt;
+      const heldTop = offset(id);
+      held = {id, top: heldTop};
       observation.id = id;
       observation.landed = element.scrollTop;
+      const sampleWaiting = () => {
+        if (observation.commitAge !== undefined) return;
+        measureResponse();
+        const age = performance.now() - wheel;
+        if (observation.responseAge !== undefined) {
+          observation.waiting.push({
+            age, count: windowCount(), scrollTop: element.scrollTop, loading: loading(), displacement: offset(id) - heldTop,
+          });
+        }
+        requestAnimationFrame(sampleWaiting);
+      };
+      requestAnimationFrame(sampleWaiting);
       const callbacks = window as unknown as {at438WheelLanded: () => Promise<void>};
       void callbacks.at438WheelLanded();
     }, {capture: true});
     const observer = new MutationObserver(() => {
       if (windowCount() !== "200" || wheelAt === undefined) return;
       observer.disconnect();
+      measureResponse();
       observation.commitAge = performance.now() - wheelAt;
       if (!held) return resolve(observation);
       const {id, top} = held;
       const wheel = wheelAt;
       requestAnimationFrame(() => {
         observation.first = offset(id) - top;
-        const settle = (now: number) => {
-          if (now - wheel < 180) return requestAnimationFrame(settle);
-          requestAnimationFrame(() => {
-            observation.settled = offset(id) - top;
-            observation.settledAge = performance.now() - wheel;
-            resolve(observation);
-          });
+        let previous = {top: element.scrollTop, height: element.scrollHeight};
+        const settle = () => {
+          const current = {top: element.scrollTop, height: element.scrollHeight};
+          if (performance.now() - wheel < 180 || current.top !== previous.top || current.height !== previous.height) {
+            previous = current;
+            requestAnimationFrame(settle);
+            return;
+          }
+          measureResponse();
+          observation.settled = offset(id) - top;
+          observation.settledAge = performance.now() - wheel;
+          resolve(observation);
         };
         requestAnimationFrame(settle);
       });
@@ -142,7 +180,15 @@ test("AT438 WebKit wheel autoload holds a variable-height article through a defe
   await info.attach("at438-wheel-autoload.json", {body: JSON.stringify(observation, null, 2), contentType: "application/json"});
 
   expect(observation.landed, "the native wheel reaches the top of the original page").toBe(0);
-  expect(observation.commitAge, "the autoload commits before the wheel correction can flush").toBeLessThan(150);
+  expect(observation.responseAge ?? Number.NaN, "the real page response arrived during the wheel hold").toBeLessThan(150);
+  expect(observation.commitAge ?? Number.NaN, "the older page is added at least 150 ms after the last wheel event").toBeGreaterThanOrEqual(150);
+  expect(observation.waiting.some(sample => sample.age < 150), "the real answer was waiting during the wheel hold").toBe(true);
+  for (const sample of observation.waiting) {
+    expect(sample.count, "the original window remains while the page waits").toBe("100");
+    expect(sample.loading, "Loading… remains visible while the page waits").toBe(true);
+    expect(sample.scrollTop, "the reader's native wheel already reached the top").toBe(0);
+    expect(Math.abs(sample.displacement), "the held article stays in place while the page waits").toBeLessThanOrEqual(1);
+  }
   expect(Math.abs(observation.first ?? Number.NaN), "first painted frame holds the reader's place").toBeLessThanOrEqual(1);
   expect(Math.abs(observation.settled ?? Number.NaN), "the held correction flushes without displacing the reader").toBeLessThanOrEqual(1);
 });
