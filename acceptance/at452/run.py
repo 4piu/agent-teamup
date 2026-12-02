@@ -359,6 +359,9 @@ WORDS = re.compile(
 )
 MASKS = [
     re.compile(r"teamup connector \w+ mcp\b"),
+    # usage errors of the plumbing command the agent manager runs (Alice, W-1 ruling)
+    re.compile(r"Managed connectors need --project"),
+    re.compile(r"Unknown managed connector argument"),
     re.compile(r"--[a-z][a-z-]*"),  # flag names
     re.compile(r"\bHOST:PORT\b"),
     re.compile(r"teamup (help )?connector\b"),  # command name
