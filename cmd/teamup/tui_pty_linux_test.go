@@ -310,10 +310,12 @@ func (pty *terminalMenuPTY) awaitText(from int, step string, normalize func(stri
 
 func (pty *terminalMenuPTY) confirm(from int, argv string) {
 	pty.t.Helper()
-	// The terminal may wrap the command between argv words.
-	pty.awaitText(from, "confirm command", func(text string) string {
-		return strings.Join(strings.Fields(text), " ")
-	}, "Confirm command", argv)
+	pty.await(from, "confirm command heading", "Confirm command")
+	// A terminal line break can fall between or within argv words.
+	removeWhitespace := func(text string) string {
+		return strings.Join(strings.Fields(text), "")
+	}
+	pty.awaitText(from, "confirm command argv", removeWhitespace, removeWhitespace(argv))
 	pty.await(pty.send("\r"), "command completed", "Completed successfully.")
 }
 
