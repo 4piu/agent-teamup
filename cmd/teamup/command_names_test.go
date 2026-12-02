@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -31,5 +33,25 @@ func TestRemovedCommandNamesFailBeforeCoreLookup(t *testing.T) {
 				t.Fatalf("got %v, want usage error %q", err, want)
 			}
 		})
+	}
+}
+
+func TestSetupRejectsInvalidOptionsBeforeCreatingProject(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{
+		{"--from"},
+		{"--from", ".", "--core", "core@latest"},
+		{"--connect", "none,codex"},
+		{"--connect", "unknown"},
+		{"--connect", "claude", "--connect", "codex"},
+	} {
+		err := run(append([]string{"setup"}, args...))
+		var invalid usageError
+		if !errors.As(err, &invalid) || !strings.Contains(err.Error(), "usage: teamup setup") {
+			t.Errorf("setup %v: expected setup usage, got %v", args, err)
+		}
+	}
+	if _, err := os.Stat(".teamup"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid setup options changed the project: %v", err)
 	}
 }
