@@ -84,7 +84,7 @@ it("UIFIX2: dismissing plugin read and action errors sends no requests; a later 
  const controller={current:()=>room,subscribe:()=>()=>{},runtime} as unknown as RoomController;
  await mount(<RuntimeSections controller={controller} part="plugins"/>);
  let count=fetchJSON.mock.calls.length;await act(async()=>button("Dismiss error")!.click());expect(fetchJSON).toHaveBeenCalledTimes(count);expect(document.querySelector('[role="alert"]')).toBeNull();
- failRead=false;await act(async()=>runtime.refresh());await act(async()=>button("Turn on")!.click());expect(document.querySelector('[role="alert"]')).not.toBeNull();
+ failRead=false;await act(async()=>runtime.refresh());await act(async()=>button("Enable")!.click());expect(document.querySelector('[role="alert"]')).not.toBeNull();
  count=fetchJSON.mock.calls.length;await act(async()=>button("Dismiss error")!.click());expect(fetchJSON).toHaveBeenCalledTimes(count);expect(document.querySelector('[role="alert"]')).toBeNull();
- failAction=false;await act(async()=>button("Turn on")!.click());expect(document.querySelector('[role="alert"]')).toBeNull();runtime.stop();
+ failAction=false;await act(async()=>button("Enable")!.click());expect(document.querySelector('[role="alert"]')).toBeNull();runtime.stop();
 });

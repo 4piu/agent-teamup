@@ -179,8 +179,8 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
         {plugin.observed_version && <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>}
         {(!client || newer || !webui) && <div className="plugin-actions">
           {!client && <>
-            {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Turn on</Button>}
-            {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>Turn off</Button>}
+            {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Enable</Button>}
+            {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>Disable</Button>}
             {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
           </>}
           {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
@@ -192,7 +192,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       <h3 className="runtime-subheading">Available</h3><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
     <PackageSource runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>
-    <Presence>{confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={pluginDisplayName(confirmOff) ? undefined : confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
+    <Presence>{confirmOff && <Dialog open actions="footer" title={`Disable ${pluginName(confirmOff)}?`} context={pluginDisplayName(confirmOff) ? undefined : confirmOff.plugin_id} confirmLabel="Disable" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop. Conversations and history are kept.</p>
@@ -317,7 +317,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
   }, [plugin.display_name, plugin.plugin_id]);
   const pending = runtime.pluginPending[plugin.plugin_id];
   const act = async (action: "disable" | "stop" | "restart") => {
-    if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Turn off the agent manager? Its managed agents stop. Conversations and history are kept.")) return;
+    if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable the agent manager? Its managed agents stop. Conversations and history are kept.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
   const warning = detailWarning(plugin);

@@ -21,7 +21,7 @@ describe("PLUGINPAGE U-7 release offers",()=>{
  it("checks while loading, offers install/update, and keeps the Web UI on",()=>{
   expect(markup({releasesLoading:true})).toContain("Checking for Teamup releases…");
   const html=markup();expect(html).toContain("Update to 0.2.0");expect(html).toContain("Available</h3>");expect(html).toContain('aria-label="Version"');
-  expect((html.match(/>Remove</g)||[]).length).toBe(2);expect((html.match(/>Turn off</g)||[]).length).toBe(2);
+  expect((html.match(/>Remove</g)||[]).length).toBe(2);expect((html.match(/>Disable</g)||[]).length).toBe(2);
  });
  it("compares the selected version even with no pin",()=>{const html=markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.1.0",pinned_version:undefined})]});expect(html).toContain("Update to 0.2.0");expect(markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.3.0",pinned_version:"0.1.0"})]})).not.toContain("Update to");});
  it("shows selected and different running versions, only for room-run plugins",()=>{expect(markup({plugins:[plugin("teamup.session-manager",{observed_version:"0.2.0",running_version:"0.1.0"})]})).toContain("Version 0.2.0 (running 0.1.0)");expect(markup({plugins:[plugin("teamup.webui",{component_kind:"client",observed_version:"0.2.0",running_version:"0.1.0"})]})).not.toContain("(running");});

@@ -61,10 +61,10 @@ describe("PLUGINNAME U-1", () => {
     expect(r[6].querySelector("strong")!.textContent).toBe(long);
     expect(rows(h)["Fixture service"]).toBeDefined();
   });
-  it("L-3 explains what turning off managed agents keeps", () => {
+  it("L-3 explains what disabling managed agents keeps", () => {
     const h = render();
     const row = h.querySelector("li.plugin-row")!;
-    act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === "Turn off")!.click(); });
+    act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === "Disable")!.click(); });
     expect(document.querySelector("dialog > p")?.textContent).toBe("Managed agents stop. Conversations and history are kept.");
   });
   it.each([
@@ -72,9 +72,9 @@ describe("PLUGINNAME U-1", () => {
     ["teamup.discord-bridge", undefined, undefined],
     ["third-party.named", "Named plugin", undefined],
     ["third-party.unnamed", "   ", "third-party.unnamed"],
-  ])("shows the Turn off context for %s only when its ID is its name", (id, display_name, context) => {
+  ])("shows the Disable context for %s only when its ID is its name", (id, display_name, context) => {
     const h = render([plugin(id, {display_name})]);
-    act(() => { [...h.querySelectorAll<HTMLButtonElement>("li.plugin-row button")].find(b => b.textContent === "Turn off")!.click(); });
+    act(() => { [...h.querySelectorAll<HTMLButtonElement>("li.plugin-row button")].find(b => b.textContent === "Disable")!.click(); });
     const dialog = document.querySelector("dialog[open]")!;
     expect(dialog.querySelector(".ui-dialog-context")?.textContent).toBe(context);
   });
@@ -82,8 +82,8 @@ describe("PLUGINNAME U-1", () => {
     const h = render();
     const row = h.querySelectorAll("li.plugin-row")[1];
     const click = (label: string) => act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === label)!.click(); });
-    click("Turn off");
-    expect(document.body.textContent).toContain("Turn off Fixture service?");
+    click("Disable");
+    expect(document.body.textContent).toContain("Disable Fixture service?");
     act(() => { [...document.querySelectorAll("button")].find(b => b.textContent === "Cancel")?.click(); });
     click("Remove");
     expect(document.body.textContent).toContain("Remove Fixture service?");
