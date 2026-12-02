@@ -2,7 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {expectWindowCount, conversationRows} from "./conversation-window";
 import {actionControl} from "./message-actions";
-import {openPhoneSearch, openSettings as openRoomSettings} from "./phone-controls";
+import {openPhoneSearch, openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -20,8 +20,6 @@ function message(sequence: number, patch: Record<string, unknown> = {}) {
 }
 
 async function open(page: Page, request: APIRequestContext, count = 450, question = false) {
-  await request.post(`${mock}/test/reset`);
-  await request.post(`${mock}/test/seed-demo`);
   const history = Array.from({length: count}, (_, index) => message(index + 1));
   if (question) history[149] = message(150, {id: questionID, content: {format: "text/plain", text: "Choose and explain"}, question_batch: {
     answerer_member_id: "human_self", state: "open", sequence: count,
@@ -30,6 +28,13 @@ async function open(page: Page, request: APIRequestContext, count = 450, questio
       {id: "detail", prompt: "Why?", multi_select: false, choices: []}
     ], answers: null, closed_by_member_id: null, closed_at: null, reply_status: null, reply_message_id: null
   }});
+  await openHistory(page, request, history);
+}
+
+async function openHistory(page: Page, request: APIRequestContext, history: ReturnType<typeof message>[]) {
+  await request.post(`${mock}/test/reset`);
+  await request.post(`${mock}/test/seed-demo`);
+  const count = history.length;
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: count, unseen_total: 0, unseen_urgent: 0}}});
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   await request.post(`${mock}/test/snapshot?notify=0`, {data: {...snapshot, through_sequence: count}});
@@ -50,12 +55,13 @@ async function firstVisible(page: Page) {
   });
 }
 
-async function armFirstFrame(page: Page, id: string) {
-  await page.evaluate(id => {
+async function armFirstFrame(page: Page, id: string, windowCount?: number) {
+  await page.evaluate(({id, windowCount}) => {
     const host = window as unknown as {__at409First?: Promise<number>; __at409Resolve?: (value: number) => void};
     host.__at409First = new Promise<number>(resolve => { host.__at409Resolve = resolve; });
     const list = document.querySelector("#message-scroller .message-list")!;
     const observer = new MutationObserver(() => {
+      if (windowCount !== undefined && list.getAttribute("data-window-count") !== String(windowCount)) return;
       observer.disconnect();
       requestAnimationFrame(() => {
         const root = document.querySelector("#message-scroller")!, article = root.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"] article`);
@@ -63,7 +69,7 @@ async function armFirstFrame(page: Page, id: string) {
       });
     });
     observer.observe(list, {subtree: true, childList: true, attributes: true, attributeFilter: ["style", "data-index", "data-window-count"]});
-  }, id);
+  }, {id, windowCount});
 }
 
 async function firstAndSettled(page: Page, before: {id: string; top: number}) {
@@ -99,6 +105,55 @@ test("AT418 manual Load older at the top holds the message being read", async ({
       element.getBoundingClientRect().top - document.querySelector("#message-scroller")!.getBoundingClientRect().top) - before.top);
   }).toBeLessThanOrEqual(4);
 });
+
+for (const input of ["click", "Enter", "wheel then click"] as const) {
+  test(`AT438 manual Load older holds a variable-height article within 1 px by ${input}`, async ({page, request}) => {
+    const paragraph = "The next history page includes short notes and longer replies. A reader should keep the message they were reading even as earlier rows are measured.";
+    const history = Array.from({length: 450}, (_, index) => {
+      const paragraphs = [1, 6, 2, 8, 3, 5][index % 6];
+      return message(index + 1, {content: {format: "text/markdown", text: Array<string>(paragraphs).fill(paragraph).join("\n\n")}});
+    });
+    await openHistory(page, request, history);
+
+    const root = scroller(page);
+    const loadOlder = page.getByRole("button", {name: "Load older messages", exact: true});
+    if (input === "wheel then click") {
+      // Keep the wheel gesture a navigation to the manual control.
+      await openRoomSettings(page);
+      const auto = page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
+      await toggleChoiceAtPaintedCenter(page, auto);
+      await expect(auto).not.toBeChecked();
+      await page.getByRole("button", {name: "Close", exact: true}).click();
+      await root.hover();
+      expect(await root.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+      await page.mouse.wheel(0, -await root.evaluate(element => element.scrollHeight));
+    } else {
+      await root.evaluate(element => { element.scrollTop = 0; });
+    }
+    await expect.poll(() => root.evaluate(async element => {
+      const height = element.scrollHeight;
+      if (element.scrollTop !== 0) return false;
+      await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      return element.scrollTop === 0 && element.scrollHeight === height;
+    }), {message: "the original window is settled at the top before Load older"}).toBe(true);
+    await expectWindowCount(page, 100);
+
+    if (input === "Enter") {
+      await root.focus();
+      await page.keyboard.press("Tab");
+      await expect(loadOlder).toBeFocused();
+    }
+    const before = await firstVisible(page);
+    await armFirstFrame(page, before.id, 200);
+    if (input === "Enter") {
+      await page.keyboard.press("Enter");
+    } else {
+      await loadOlder.click();
+    }
+    await expectWindowCount(page, 200);
+    await firstAndSettled(page, before);
+  });
+}
 
 test("AT409 A-1/A-3 mounts only the view and holds two prepends plus a trimmed autoload prepend", async ({page, request}) => {
   await open(page, request);
