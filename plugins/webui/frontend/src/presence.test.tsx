@@ -79,6 +79,17 @@ it("with motion off a part is removed at once", async () => {
   expect(document.getElementById("part")).toBeNull();
 });
 
+it("releases a closing part when motion turns off without a render from its owner", async () => {
+  vi.useFakeTimers();
+  const render = await mount(wanted => <Presence>{wanted && <Part />}</Presence>);
+  await render(false);
+  expect(document.getElementById("part")?.hasAttribute("data-closing")).toBe(true);
+  await act(async () => { document.documentElement.dataset.motion = "off"; });
+  expect(document.getElementById("part")).toBeNull();
+  await act(async () => { delete document.documentElement.dataset.motion; });
+  expect(document.getElementById("part")).toBeNull();
+});
+
 it("without reuse a part wanted again during its close is a new one, so its state starts afresh", async () => {
   vi.useFakeTimers();
   const render = await mount((wanted) => <Presence>{wanted && <Part />}</Presence>);
@@ -133,4 +144,15 @@ it("a kit popover under Presence is taken away when its own close ends, before t
   await act(async () => { vi.advanceTimersByTime(60); });
   await act(async () => { await Promise.resolve(); });
   expect(document.getElementById("pop")).toBeNull();
+});
+
+it("releases an already closing part on the next owner commit after motion turns off", async () => {
+  vi.useFakeTimers();
+  const render = await mount(wanted => <Presence>{wanted && <Part />}</Presence>);
+  await render(false);
+  expect(document.getElementById("part")?.hasAttribute("data-closing")).toBe(true);
+  document.documentElement.dataset.motion = "off";
+  await render(false);
+  expect(document.getElementById("part")).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
 });

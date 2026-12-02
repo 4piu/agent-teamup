@@ -1,5 +1,5 @@
 import {memo, cloneElement, createContext, useCallback, useContext, useEffect, useReducer, useRef, type ReactElement} from "react";
-import {motionOn} from "./motion";
+import {useClosingMotion} from "./motion";
 
 /** How long a closing part is kept: the longest motion duration plus a margin, read from the page's tokens (they follow the Animations choice). */
 export function closeHold() {
@@ -25,6 +25,7 @@ export const Presence = memo(function Presence({children, closing, reuse = false
   const last = useRef<ReactElement | null>(null);
   const [, render] = useReducer((count: number) => count + 1, 0);
   const wanted = children || null;
+  const animateClose = useClosingMotion(!wanted && last.current !== null);
   const epoch = useRef(0), wasWanted = useRef(false);
   if (wanted && !wasWanted.current && last.current && !reuse) epoch.current++;
   wasWanted.current = wanted !== null;
@@ -32,13 +33,13 @@ export const Presence = memo(function Presence({children, closing, reuse = false
   const release = useCallback(() => { if (!wasWanted.current) { last.current = null; render(); } }, []);
   useEffect(() => {
     if (wanted || !last.current) return;
-    if (!motionOn()) { last.current = null; render(); return; }
+    if (!animateClose) { last.current = null; return; }
     // The fallback bound for a part whose own motion never reports an end; cleared when the part is wanted again or the owner unmounts.
     const timer = window.setTimeout(() => { last.current = null; render(); }, closeHold());
     return () => window.clearTimeout(timer);
-  }, [wanted !== null]);
+  }, [wanted !== null, animateClose]);
   // One wrapper in every state, so the element is never remounted by the change from wanted to closing.
-  if (!wanted && (!last.current || !motionOn())) return null;
+  if (!wanted && (!last.current || !animateClose)) return null;
   const element = last.current!;
   return <Closing.Provider key={epoch.current} value={{closing: !wanted, release}}>{!wanted && closing ? cloneElement(element, closing) : element}</Closing.Provider>;
 });

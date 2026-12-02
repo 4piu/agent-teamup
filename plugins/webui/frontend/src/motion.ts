@@ -1,4 +1,4 @@
-import {useEffect} from "react";
+import {useEffect, useSyncExternalStore} from "react";
 import {usePreference} from "./browser-storage";
 
 /**
@@ -31,6 +31,24 @@ export function applyMotion(root: HTMLElement, choice: MotionChoice, reduce: boo
 export function motionOn(): boolean {
   if (typeof document === "undefined" || typeof document.documentElement.getAnimations !== "function") return false;
   return document.documentElement.dataset.motion !== "off";
+}
+
+function subscribeToMotion(notify: () => void) {
+  const observer = new MutationObserver(notify);
+  observer.observe(document.documentElement, {attributeFilter: ["data-motion"]});
+  return () => observer.disconnect();
+}
+
+const skipMotionSubscription = () => () => undefined;
+const motionDisabled = () => false;
+
+/** Follow effective motion while a closing part is being held. */
+export function useClosingMotion(closing: boolean): boolean {
+  return useSyncExternalStore(
+    closing ? subscribeToMotion : skipMotionSubscription,
+    closing ? motionOn : motionDisabled,
+    motionDisabled,
+  );
 }
 
 export function useMotion(): {motion: MotionChoice; set: (motion: MotionChoice) => void} {
