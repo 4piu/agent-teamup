@@ -69,7 +69,13 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   await expect(clientDialog).toContainText("The update is installed now. This page keeps the current version until you stop teamup open in its terminal, start it again and reload this page.");
   await clientDialog.getByRole("button", {name: "Update", exact: true}).click();
   const terminalNote = "Update installed. Stop teamup open in its terminal, start it again, then reload this page.";
-  await expect(webui.getByText(terminalNote, {exact: true})).toBeVisible();
+  // AT-426 moved explanatory plugin notes behind the row's info button; keep
+  // the exact notice oracle and reach it through the shipped interaction.
+  await webui.getByRole("button", {name: "About Web UI", exact: true}).click();
+  const aboutWebUI = page.getByRole("dialog", {name: "About Web UI", exact: true});
+  await expect(aboutWebUI.getByText(terminalNote, {exact: true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(aboutWebUI).toBeHidden();
   await expect(webui.getByText("Version 0.2.0", {exact: true})).toBeVisible();
   expect(room.clientExecutables()).toEqual(initialClient);
   for (const tab of [page, other]) await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
