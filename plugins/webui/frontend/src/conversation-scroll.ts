@@ -92,7 +92,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   // pending reveal. Every entry that reads or writes the placement starts with `settleReveal()`, so an applied reveal is recorded first and no writer
   // reads a stale one. Entries: the delivered scroll event (onScroll), the resize observer, the message-list layout effect (arrivals, a send, paging
   // older and newer, the latest window, a channel switch), the virtual-anchor capture, `preserveLayout` (composer), the folded-row reveal (MD-4),
-  // the reader's scroll intent (arm), `recordPlacement` for the page's own jumps, and Jump to latest. The last two record the jump as a placement
+  // the reader's scroll intent (arm: it cancels only the page's put-back; the browser's reveal is still to come), `recordPlacement` for the page's own jumps, and Jump to latest (a new navigation replaces an earlier put-back; so does the reader's own message). The last two record the jump as a placement
   // and, while a reveal is still to come, remember to put the reader back where the page put them when that reveal lands (`revealThen`); so does
   // the latest window; a channel switch forgets the reveal. Not entries: the focus handlers (focusin records a reveal Chromium already applied, then
   // owns `revealTarget`; focusout forgets it), the scroll-intent resets (scrollend, window pointerup, keyup and blur, a channel change: they read
@@ -161,7 +161,8 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const arm = () => {
       scrollIntent.current = true;
       settleReveal();
-      if (revealThen.current) { revealTarget.current = null; revealThen.current = null; }
+      // The reader took over from the page's navigation; the browser's own reveal is still to come.
+      revealThen.current = null;
     };
     const reset = () => { scrollIntent.current = false; };
     const key = (event: KeyboardEvent) => { if (scrollKeys.has(event.key) && !inTextField(event.target)) arm(); };
@@ -308,6 +309,8 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       const others = arrived.filter((message) => message.sender_member_id !== selfID).length;
       if (own || wasAtBottom) scrollToBottom();
       else if (!restoreAnchor()) anchor.current = undefined;
+      // The reader's own message is a navigation to the latest: it replaces an earlier one a late reveal would undo.
+      if (own && revealTarget.current) revealThen.current = "bottom";
       if (change?.reason === "live" && change.serial !== before.serial && others > 0) {
         announce(`${others} new ${others === 1 ? "message" : "messages"} in # ${channelName}`);
         if (!own && !wasAtBottom) setUnseen((count) => count + others);
@@ -373,6 +376,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   }, [recordPlacement, scrollToBottom, settleReveal]);
 
   const jumpToLatest = useCallback(() => {
+    revealThen.current = null;
     settleReveal();
     revealed.current = false;
     atBottom.current = true;
@@ -386,6 +390,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
 
   // The page calls this after it moved the scroller itself (a jump to a message, a reveal it scrolled to).
   const placed = useCallback(() => {
+    revealThen.current = null;
     settleReveal();
     recordPlacement();
     if (revealTarget.current) revealThen.current = "anchor";

@@ -10,7 +10,7 @@ import type {Message, MessageChange} from "./types";
 
 const messages = [{id: "first", accepted_sequence: 1, sender_member_id: "other"}, {id: "last", accepted_sequence: 2, sender_member_id: "other"}] as Message[];
 
-test.each(["jump latest then live arrival before scroll", "late native reveal after same-focus unread jump", "reader scroll after the unread jump keeps the native reveal", "older page commits before reveal scroll", "newer page commits before reveal scroll", "latest window commits before reveal scroll", "channel switch drops a pending reveal"] as const)("%s", async mode => {
+test.each(["jump latest then live arrival before scroll", "late native reveal after same-focus unread jump", "reader scroll after the unread jump keeps the native reveal", "older page commits before reveal scroll", "newer page commits before reveal scroll", "latest window commits before reveal scroll", "channel switch drops a pending reveal", "later message jump brings pending control into view", "own arrival wins over older unread placement", "wheel releases navigation correction but retains native reveal"] as const)("%s", async mode => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {escape: (value: string) => value});
   vi.stubGlobal("requestAnimationFrame", vi.fn());
@@ -85,6 +85,41 @@ test.each(["jump latest then live arrival before scroll", "late native reveal af
       roomMessages = [...messages, {id: "new", accepted_sequence: 3, sender_member_id: "other"} as Message];
       await act(async () => root.render(<Conversation/>));
       expected = 1100;
+    } else if (mode === "later message jump brings pending control into view") {
+      // A second page jump to another article brings the focused pager into view itself; the first jump's put-back must not undo it.
+      await act(async () => element.querySelector("button")!.focus());
+      scrollTop = 200;
+      await act(async () => scroll.recordPlacement());
+      scrollTop = 10;
+      await act(async () => scroll.recordPlacement());
+      expected = 10;
+    } else if (mode === "own arrival wins over older unread placement") {
+      // The reader's own message replaces the unread jump's put-back, so the late reveal returns to the latest, not to the unread article.
+      await act(async () => element.querySelector("button")!.focus());
+      scrollTop = 200;
+      await act(async () => scroll.recordPlacement());
+      scrollHeight = 1200;
+      change = {reason: "live", serial: 1};
+      roomMessages = [...messages, {id: "own", accepted_sequence: 3, sender_member_id: "self"} as Message];
+      await act(async () => root.render(<Conversation/>));
+      expect(scrollTop).toBe(1100);
+      scrollTop = 0;
+      await act(async () => element.dispatchEvent(new Event("scroll")));
+      await act(async () => resize());
+      expected = 1100;
+    } else if (mode === "wheel releases navigation correction but retains native reveal") {
+      // A wheel that moves nothing cancels only the page's put-back; the browser's reveal still lands as a reveal even with the list growing.
+      await act(async () => element.querySelector("button")!.focus());
+      await act(async () => scroll.jumpToLatest());
+      await act(async () => {
+        element.dispatchEvent(new WheelEvent("wheel", {deltaY: 100}));
+        window.dispatchEvent(new Event("pointerup"));
+      });
+      scrollTop = 0;
+      scrollHeight = 1300;
+      await act(async () => element.dispatchEvent(new Event("scroll")));
+      await act(async () => resize());
+      expected = 0;
     } else if (mode === "latest window commits before reveal scroll") {
       // The latest window replaces the list while the reveal is still to come; the late reveal is then put back at the latest.
       await act(async () => element.querySelector("button")!.focus());

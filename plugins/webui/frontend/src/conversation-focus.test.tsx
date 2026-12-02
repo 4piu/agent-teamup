@@ -67,11 +67,12 @@ const resolves = new Set<Event>(["revealNow", "focusScroll", "focusScrollLate", 
 function unrealistic(sequence: Event[]) {
   let pending = false, dirty = false, far = false, then = false;
   for (const event of sequence) {
-    // A jump the page made while the reveal is still to come: the reveal lands later and the page puts the reader back; the reader's own scroll cancels that.
+    // A jump the page made while the reveal is still to come: the reveal lands later and the page puts the reader back; the reader's own scroll cancels only that put-back.
     // The model has no article geometry, so a page jump to a message cannot be put back; the geometry cases cover that order.
     if (event === "jumpTo" && pending) return true;
     if (event === "jumpLatest" && pending) then = true;
-    if (["hand", "toBottom", "wheelStay"].includes(event) && then) { pending = false; then = false; }
+    if (["hand", "toBottom", "wheelStay"].includes(event)) then = false;
+    if (event === "send" && pending) then = true;
     // The folded-row reveal follows a move: the reader is away from the latest when it comes.
     if (event === "mdReveal" && !far) return true;
     if (["focusScroll", "focusScrollLate", "focusThenScroll", "revealNow", "hand", "jumpTo"].includes(event)) far = true;
@@ -93,6 +94,7 @@ function unrealistic(sequence: Event[]) {
 const longer: Event[][] = [
   ["focusPending", "jumpLatest", "revealNow"], ["focusPending", "jumpLatest", "hand", "pagerLayoutIn"], ["focusPending", "jumpLatest", "append", "revealNow"],
   ["focusPlain", "jumpLatest", "send", "revealNow"], ["jumpTo", "toBottom", "send", "pagerLayoutIn"],
+  ["focusPending", "jumpLatest", "wheelStay", "revealNow"], ["focusPending", "jumpLatest", "wheelStay", "grow", "revealNow"], ["focusPending", "send", "wheelStay", "revealNow"],
 ];
 it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(sequence => !unrealistic(sequence)).map(sequence => [sequence.join(" > "), sequence] as const))("%s", async (_name, sequence) => {
   const {controller, element, pager} = await mount();
@@ -109,7 +111,8 @@ it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(se
   let pend = false, thenSet = false;
   for (const event of sequence) {
     if ((event === "jumpTo" || event === "jumpLatest") && pend) thenSet = true;
-    if (["hand", "toBottom", "wheelStay"].includes(event) && thenSet) { pend = false; thenSet = false; }
+    if (["hand", "toBottom", "wheelStay"].includes(event)) thenSet = false;
+    if (event === "send" && pend) thenSet = true;
     if (event === "focusPending" || event === "focusPlain") { pend = true; thenSet = false; }
     if (event === "focusScroll") { element.scrollTop = 0; away = 0; await focusIn(true); }
     else if (event === "focusScrollLate") { await act(async () => { pagerIn = false; pager.dispatchEvent(new FocusEvent("focusin", {bubbles: true})); element.scrollTop = 0; pagerIn = true; }); away = 0; }
