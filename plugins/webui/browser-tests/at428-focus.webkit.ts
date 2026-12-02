@@ -82,7 +82,10 @@ test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held ar
     landed?: number;
     responseAge?: number;
     commitAge?: number;
-    waiting: Array<{age: number; count: string | null; scrollTop: number; loading: boolean; displacement: number}>;
+    commitFrame?: number;
+    committedWhileHeld?: boolean;
+    release?: {age: number; frame: number; by: "timeout" | "cancel"};
+    waiting: Array<{age: number; hold: boolean; count: string | null; scrollTop: number; loading: boolean; displacement: number}>;
     first?: number;
     settled?: number;
     settledAge?: number;
@@ -93,6 +96,8 @@ test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held ar
     const row = (id: string) => element.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(id)}"] article`);
     const offset = (id: string) => (row(id)?.getBoundingClientRect().top ?? Number.NaN) - viewportTop();
     let wheelAt: number | undefined;
+    let timer: number | undefined;
+    let frame = 0;
     let held: {id: string; top: number} | undefined;
     const loading = () => {
       const pager = element.querySelector(".load-older");
@@ -101,6 +106,37 @@ test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held ar
         box.bottom <= element.getBoundingClientRect().bottom);
     };
     const observation: Parameters<typeof resolve>[0] = {waiting: []};
+
+    // Observe the real virtual-core wheel hold without exposing product state
+    // or changing the shipped script. The vendor can release it by running
+    // the timer or canceling it on an edge flush. No test timer decides when
+    // the page is allowed to add the response.
+    const setTimeout = window.setTimeout;
+    const clearTimeout = window.clearTimeout;
+    const released = (id: number, by: "timeout" | "cancel") => {
+      if (id !== timer || wheelAt === undefined) return;
+      timer = undefined;
+      observation.release = {age: performance.now() - wheelAt, frame, by};
+    };
+    window.setTimeout = (handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      const source = typeof handler === "function" ? Function.prototype.toString.call(handler) : "";
+      if (!source.includes("._wheelTimer") || !source.includes("._flushHoldIfReady")) {
+        return setTimeout.call(window, handler, delay, ...args);
+      }
+      const id = setTimeout.call(window, () => {
+        try {
+          (handler as (...args: unknown[]) => void)(...args);
+        } finally {
+          released(id, "timeout");
+        }
+      }, delay);
+      timer = id;
+      return id;
+    };
+    window.clearTimeout = (id?: number) => {
+      clearTimeout.call(window, id);
+      if (id !== undefined && id === timer) queueMicrotask(() => released(id, "cancel"));
+    };
     const measureResponse = () => {
       const wheel = wheelAt;
       if (wheel === undefined || observation.responseAge !== undefined) return;
@@ -124,31 +160,34 @@ test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held ar
       });
       if (!article) return;
       const id = article.closest<HTMLElement>("li[data-message-id]")!.dataset.messageId!;
-      const wheel = wheelAt;
       const heldTop = offset(id);
       held = {id, top: heldTop};
       observation.id = id;
       observation.landed = element.scrollTop;
-      const sampleWaiting = () => {
-        if (observation.commitAge !== undefined) return;
-        measureResponse();
-        const age = performance.now() - wheel;
-        if (observation.responseAge !== undefined) {
-          observation.waiting.push({
-            age, count: windowCount(), scrollTop: element.scrollTop, loading: loading(), displacement: offset(id) - heldTop,
-          });
-        }
-        requestAnimationFrame(sampleWaiting);
-      };
-      requestAnimationFrame(sampleWaiting);
       const callbacks = window as unknown as {at438WheelLanded: () => Promise<void>};
       void callbacks.at438WheelLanded();
     }, {capture: true});
+    const sampleFrame = () => {
+      frame++;
+      if (observation.commitFrame === undefined && held && wheelAt !== undefined) {
+        measureResponse();
+        if (observation.responseAge !== undefined) {
+          observation.waiting.push({
+            age: performance.now() - wheelAt, hold: timer !== undefined, count: windowCount(),
+            scrollTop: element.scrollTop, loading: loading(), displacement: offset(held.id) - held.top,
+          });
+        }
+      }
+      if (observation.settledAge === undefined) requestAnimationFrame(sampleFrame);
+    };
+    requestAnimationFrame(sampleFrame);
     const observer = new MutationObserver(() => {
       if (windowCount() !== "200" || wheelAt === undefined) return;
       observer.disconnect();
       measureResponse();
       observation.commitAge = performance.now() - wheelAt;
+      observation.commitFrame = frame;
+      observation.committedWhileHeld = timer !== undefined;
       if (!held) return resolve(observation);
       const {id, top} = held;
       const wheel = wheelAt;
@@ -157,7 +196,7 @@ test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held ar
         let previous = {top: element.scrollTop, height: element.scrollHeight};
         const settle = () => {
           const current = {top: element.scrollTop, height: element.scrollHeight};
-          if (performance.now() - wheel < 180 || current.top !== previous.top || current.height !== previous.height) {
+          if (timer !== undefined || current.top !== previous.top || current.height !== previous.height) {
             previous = current;
             requestAnimationFrame(settle);
             return;
@@ -165,6 +204,8 @@ test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held ar
           measureResponse();
           observation.settled = offset(id) - top;
           observation.settledAge = performance.now() - wheel;
+          window.setTimeout = setTimeout;
+          window.clearTimeout = clearTimeout;
           resolve(observation);
         };
         requestAnimationFrame(settle);
@@ -180,9 +221,15 @@ test("AT-438 WebKit autoload waits for the wheel to settle and keeps the held ar
   await info.attach("at438-wheel-autoload.json", {body: JSON.stringify(observation, null, 2), contentType: "application/json"});
 
   expect(observation.landed, "the native wheel reaches the top of the original page").toBe(0);
-  expect(observation.responseAge ?? Number.NaN, "the real page response arrived during the wheel hold").toBeLessThan(150);
-  expect(observation.commitAge ?? Number.NaN, "the older page is added at least 150 ms after the last wheel event").toBeGreaterThanOrEqual(150);
-  expect(observation.waiting.some(sample => sample.age < 150), "the real answer was waiting during the wheel hold").toBe(true);
+  expect(observation.release, "the virtual list released its actual wheel hold").toBeDefined();
+  const {age: releaseAge, frame: releaseFrame} = observation.release!;
+  expect(observation.responseAge ?? Number.NaN, "the real page response arrived during the wheel hold").toBeLessThan(releaseAge);
+  expect(observation.committedWhileHeld, "no page is added before the virtual list releases its hold").toBe(false);
+  expect(observation.commitAge ?? Number.NaN, "the older page is added after the hold clears").toBeGreaterThanOrEqual(releaseAge);
+  const framesToAdd = (observation.commitFrame ?? Number.NaN) - releaseFrame;
+  expect(framesToAdd, "the page is added in the release frame or the next").toBeGreaterThanOrEqual(0);
+  expect(framesToAdd, "the page is added in the release frame or the next").toBeLessThanOrEqual(1);
+  expect(observation.waiting.some(sample => sample.hold), "the real answer was waiting during the wheel hold").toBe(true);
   for (const sample of observation.waiting) {
     expect(sample.count, "the original window remains while the page waits").toBe("100");
     expect(sample.loading, "Loading… remains visible while the page waits").toBe(true);
