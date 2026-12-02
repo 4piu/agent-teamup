@@ -156,6 +156,8 @@
     align-items: center;
     gap: var(--space-2) var(--space-4);
   }
+  /* F-2: a trusted browser's name and detail column takes the row's free width; the buttons sit at its end. Below 640 px the row stacks (next rule). */
+  @media (min-width: 640px) { .trusted-browser-row { grid-template-columns: minmax(0, 1fr) auto; } }
   /* ST-4: a control column of two or more lines (stacked options, a switch with a note under it) aligns the label with its first line. */
   .form-row:has(> .ui-form-control > * + *) { align-items: start; }
   .form-row[data-wide] { grid-template-columns: minmax(0, 1fr); }
