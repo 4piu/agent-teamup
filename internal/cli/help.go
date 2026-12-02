@@ -91,15 +91,23 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 		_, _ = io.WriteString(stdout, commandset.Index(all, commandset.Color(stdout)))
 		return ExitOK
 	}
+	if !WriteCommandHelp(stdout, args) {
+		return usageError(stderr, "unknown help topic %q; run 'teamup help' for available commands", strings.Join(args, " "))
+	}
+	return ExitOK
+}
+
+// WriteCommandHelp renders a contextual help topic without opening a project.
+func WriteCommandHelp(stdout io.Writer, args []string) bool {
 	page, ok := resolveHelp(args)
 	if !ok {
-		return usageError(stderr, "unknown help topic %q; run 'teamup help' for available commands", strings.Join(args, " "))
+		return false
 	}
 	_, _ = io.WriteString(stdout, commandset.WrapHelp(page))
 	if !strings.HasSuffix(page, "\n") {
 		_, _ = io.WriteString(stdout, "\n")
 	}
-	return ExitOK
+	return true
 }
 
 func writeUsage(writer io.Writer) {

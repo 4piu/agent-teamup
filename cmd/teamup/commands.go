@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	"github.com/4piu/agent-teamup/internal/coreinstall"
 	"github.com/4piu/agent-teamup/internal/destroy"
@@ -72,7 +73,10 @@ selection only; existing enablement and running services are unchanged.
 	case "help":
 		page = "Usage: teamup help [--all | command [subcommand]]\n\nShow manager help without a project or core.\n"
 	default:
-		return dispatch(append([]string{"help"}, args...))
+		if !cli.WriteCommandHelp(os.Stdout, args) {
+			return usageError(fmt.Sprintf("unknown help topic %q", topic))
+		}
+		return nil
 	}
 	_, _ = fmt.Fprint(os.Stdout, commandset.WrapHelp(page))
 	return nil

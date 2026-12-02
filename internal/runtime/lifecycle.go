@@ -200,16 +200,23 @@ func Ensure(ctx context.Context, start string) (Status, error) {
 	}
 }
 
-// Up starts or reuses a server with an in-memory manual hold. When foreground
-// is true and this call starts the child, Up waits for that child to exit.
-func Up(ctx context.Context, start string, foreground bool) (Status, error) {
+// Up starts or reuses a server with an in-memory manual hold. It calls onReady
+// with the project root when the server is ready. In foreground mode, Up then
+// waits for a child it started to exit.
+func Up(ctx context.Context, start string, foreground bool, onReady func(root string)) (Status, error) {
 	resolved, err := resolveLifecycle(ctx, start)
 	if err != nil {
 		return Status{}, err
 	}
 	status, child, err := startOrReuse(ctx, resolved, startOptions{manual: true, foreground: foreground})
-	if err != nil || child == nil || !foreground {
+	if err != nil {
 		return status, err
+	}
+	if onReady != nil {
+		onReady(resolved.project.Root)
+	}
+	if child == nil || !foreground {
+		return status, nil
 	}
 	err = child.Wait()
 	if err == nil {

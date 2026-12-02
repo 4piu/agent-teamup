@@ -8,12 +8,12 @@ import (
 	"unicode/utf8"
 )
 
-func TestProfilerHelpReachesProjectCore(t *testing.T) {
+func TestMissingProjectSuggestsSetup(t *testing.T) {
 	t.Chdir(t.TempDir())
-	err := runHelp([]string{"check", "profile"})
+	err := run([]string{"agent", "list"})
 	var usage usageError
 	if err == nil || errors.As(err, &usage) || !strings.Contains(err.Error(), "project core is unavailable") {
-		t.Fatalf("expected manager to dispatch profiler help to the core, got %v", err)
+		t.Fatalf("expected missing-project error, got %v", err)
 	}
 	if !strings.HasSuffix(err.Error(), `; run "teamup setup" first`) {
 		t.Errorf("missing setup guidance: %v", err)
@@ -24,8 +24,15 @@ func TestProfilerHelpReachesProjectCore(t *testing.T) {
 }
 
 func TestManagerCommandHelpWidth(t *testing.T) {
-	for _, command := range []string{"init", "install", "self-update", "setup", "update", "delete", "version", "licenses", "help"} {
-		t.Run(command, func(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, test := range []struct{ topic, usage string }{
+		{"init", "teamup init"}, {"install", "teamup install"}, {"self-update", "teamup self-update"},
+		{"setup", "teamup setup"}, {"update", "teamup update"}, {"delete", "teamup delete"},
+		{"version", "teamup version"}, {"licenses", "teamup licenses"}, {"help", "teamup help"},
+		{"agent", "teamup agent <command>"}, {"agent create", "teamup agent create"},
+		{"check profile", "teamup check profile KIND"},
+	} {
+		t.Run(test.topic, func(t *testing.T) {
 			output, err := os.CreateTemp(t.TempDir(), "help")
 			if err != nil {
 				t.Fatal(err)
@@ -34,12 +41,15 @@ func TestManagerCommandHelpWidth(t *testing.T) {
 			original := os.Stdout
 			os.Stdout = output
 			defer func() { os.Stdout = original }()
-			if err := runHelp([]string{command}); err != nil {
+			if err := run(append([]string{"help"}, strings.Fields(test.topic)...)); err != nil {
 				t.Fatal(err)
 			}
 			page, err := os.ReadFile(output.Name())
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !strings.Contains(string(page), test.usage) {
+				t.Fatalf("help omits %q: %s", test.usage, page)
 			}
 			for _, line := range strings.Split(string(page), "\n") {
 				if width := utf8.RuneCountInString(line); width > 80 {
@@ -47,5 +57,8 @@ func TestManagerCommandHelpWidth(t *testing.T) {
 				}
 			}
 		})
+	}
+	if _, err := os.Stat(".teamup"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("help changed the empty project folder: %v", err)
 	}
 }

@@ -798,19 +798,16 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		if foreground {
 			_, _ = io.WriteString(stdout, "Starting project server in the foreground...\n")
 		}
-		status, err := runtimecore.Up(ctx, "", foreground)
+		status, err := runtimecore.Up(ctx, "", foreground, func(root string) {
+			_, _ = fmt.Fprintln(stdout, RoomRunningLine(root))
+		})
 		if err != nil {
 			return commandError(stderr, "start server", err)
 		}
-		if foreground {
+		if foreground && status.State != "running" {
 			writeServerStatus(stdout, stderr, status, false)
 		} else if status.LifecycleWarning != "" {
 			_, _ = fmt.Fprintf(stderr, "teamup: warning: %s\n", status.LifecycleWarning)
-		}
-		if status.State == "running" {
-			if selected, err := project.Discover(ctx, "."); err == nil {
-				_, _ = fmt.Fprintln(stdout, RoomRunningLine(selected.Root))
-			}
 		}
 		return ExitOK
 	case "stop":

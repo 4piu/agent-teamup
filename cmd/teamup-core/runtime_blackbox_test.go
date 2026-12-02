@@ -374,19 +374,44 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 
 	foreground := harness.newProject(t, "foreground")
 	command := harness.command(foreground, nil, "start", "--foreground")
-	var foregroundOutput strings.Builder
-	command.Stdout = &foregroundOutput
-	command.Stderr = &foregroundOutput
+	foregroundOutput, err := os.CreateTemp(t.TempDir(), "foreground")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer foregroundOutput.Close()
+	command.Stdout = foregroundOutput
+	command.Stderr = foregroundOutput
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
+	harness.deferDown(t, foreground)
+	readForegroundOutput := func() string {
+		t.Helper()
+		output, err := os.ReadFile(foregroundOutput.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(output)
+	}
 	waitForState(t, harness, foreground, "running")
+	deadline := time.Now().Add(time.Second)
+	for !strings.Contains(readForegroundOutput(), roomRunning) {
+		if time.Now().After(deadline) {
+			t.Error("foreground start did not print the room line while running")
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	harness.mustRun(t, foreground, "stop")
 	if err := command.Wait(); err != nil {
-		t.Fatalf("foreground up exit: %v; output=%s", err, foregroundOutput.String())
+		t.Fatalf("foreground up exit: %v; output=%s", err, readForegroundOutput())
 	}
-	if final := statusField(foregroundOutput.String(), "State"); final != "not_running" {
-		t.Fatalf("foreground final state = %q; output=%s", final, foregroundOutput.String())
+	foregroundText := readForegroundOutput()
+	if strings.Count(foregroundText, roomRunning) != 1 {
+		t.Errorf("foreground output must contain exactly one room line: %s", foregroundText)
+	}
+	if final := statusField(foregroundText, "State"); final != "not_running" {
+		t.Fatalf("foreground final state = %q; output=%s", final, foregroundText)
 	}
 
 	serialized := harness.newProject(t, "serialized-stop")

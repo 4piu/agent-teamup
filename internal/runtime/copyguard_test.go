@@ -27,7 +27,7 @@ func TestCopyguardLifecycleRoots(t *testing.T) {
 		"InspectPassive": func(c context.Context, r string) error { _, _, e := InspectPassive(c, r); return e },
 		"Ensure":         func(c context.Context, r string) error { _, e := Ensure(c, r); return e },
 		"EnsureUse":      func(c context.Context, r string) error { _, e := EnsureUse(c, r); return e },
-		"Up":             func(c context.Context, r string) error { _, e := Up(c, r, false); return e },
+		"Up":             func(c context.Context, r string) error { _, e := Up(c, r, false, nil); return e },
 		"GetStatus":      func(c context.Context, r string) error { _, e := GetStatus(c, r); return e },
 		"Down":           func(c context.Context, r string) error { _, e := Down(c, r, false); return e },
 		"Force":          func(c context.Context, r string) error { _, e := Down(c, r, true); return e },
