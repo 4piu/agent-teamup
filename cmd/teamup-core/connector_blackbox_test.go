@@ -25,6 +25,8 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		t.Skip("skipping connector process fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	// Keep the recovered room available for the passive roster read after reconnect.
+	harness.env = append(harness.env, "TEAMUP_TEST_IDLE_TIMEOUT=30s")
 	// Setup files point at the absolute launcher that was invoked (install.md §9 rule 1); name it so the output does not depend on the machine.
 	manager := testTeamupManager(t)
 	harness.env = append(harness.env, "TEAMUP_MANAGER_EXECUTABLE="+manager)
@@ -96,7 +98,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 		encoded, _ := json.Marshal(result)
 		t.Fatalf("real API attach failed: err=%v result=%s", err, encoded)
 	}
-	harness.mustRun(t, projectPath, "start") // hold the server: reads never start it or extend its 200ms test idle timeout
+	harness.mustRun(t, projectPath, "start")
 	beforeJoin := harness.mustRun(t, projectPath, "members", "--json")
 	if strings.Contains(beforeJoin, "Codex "+threadID[:8]) {
 		t.Fatalf("SessionStart enrolled a member: %s", beforeJoin)
