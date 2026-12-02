@@ -88,12 +88,17 @@ export function createTextMirror(element: HTMLTextAreaElement, toCaret = false):
     sync: () => {
       const style = doc.defaultView!.getComputedStyle(element);
       for (const key of MIRRORED) (node.style as unknown as Record<string, string>)[key] = style[key];
-      node.style.width = `${element.clientWidth}px`;
+      // The box's text width is fractional where `clientWidth` is rounded; a copy a fraction wider breaks its lines at other words.
+      const rect = element.getBoundingClientRect().width;
+      const borders = (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.borderRightWidth) || 0);
+      const scrollbar = Math.max(0, element.offsetWidth - element.clientWidth - borders);
+      node.style.width = `${rect > 0 ? rect - borders - scrollbar : element.clientWidth}px`;
     },
-    // The trailing marker keeps an empty last line (a text ending in a newline) as tall as it is in the box.
+    // A marker keeps an empty last line (a text ending in a newline) as tall as it is in the box. After a space at the end of a line it would
+    // wrap to a new line the box does not have (the box lets that space hang until the next word), so the text copy has none there.
     setText: () => {
       const text = toCaret ? element.value.slice(0, caretOffset(element.selectionStart, element.selectionEnd, element.selectionDirection ?? "none")) : element.value;
-      node.textContent = `${text}\u200b`;
+      node.textContent = toCaret || text.endsWith("\n") ? `${text}\u200b` : text;
     },
     dispose: () => node.remove(),
   };

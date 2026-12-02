@@ -39,6 +39,17 @@ describe("createTextMirror", () => {
     expect(mirror.node.isConnected).toBe(false);
     box.remove();
   });
+  it("has no marker after a space, which the box lets hang at a line's end, and one after a line break", () => {
+    const box = document.createElement("textarea");
+    const mirror = createTextMirror(box);
+    box.value = "word ";
+    mirror.setText();
+    expect(mirror.node.textContent).toBe("word ");
+    box.value = "word\n";
+    mirror.setText();
+    expect(mirror.node.textContent).toBe("word\n\u200b");
+    mirror.dispose();
+  });
   it("reads nothing about size when the text changes", () => {
     const box = document.createElement("textarea");
     const reads: string[] = [];
