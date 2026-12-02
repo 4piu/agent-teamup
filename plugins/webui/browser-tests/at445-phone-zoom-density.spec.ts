@@ -4,6 +4,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {openSettings} from "./phone-controls";
 import {boundsFindings} from "./bounds";
+import {p5Receipt} from "./p5-receipt-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const fields = 'input:not([type="hidden"]):not([type="file"]), textarea, select, [contenteditable="true"]';
@@ -16,6 +17,7 @@ test.beforeEach(async ({page, request}) => {
 });
 
 const phone = (page: Page) => page.viewportSize()!.width <= 640;
+const coarsePointer = (page: Page) => page.evaluate(() => matchMedia("(pointer: coarse)").matches);
 
 async function visibleFieldMetrics(scope: Locator) {
   return scope.locator(fields).evaluateAll(elements => elements.flatMap(element => {
@@ -57,35 +59,35 @@ async function openMention(page: Page) {
 }
 
 test("AT-445 Z-1 touch fields stay at 16 px without changing desktop controls", async ({page}, info) => {
-  const isPhone = phone(page);
-  await expectFieldContract(page.locator("body"), isPhone, "main room");
+  const coarse = await coarsePointer(page);
+  await expectFieldContract(page.locator("body"), coarse, "main room");
 
   await openSettings(page);
   const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-  await expectFieldContract(settings, isPhone, "Settings");
+  await expectFieldContract(settings, coarse, "Settings");
   await closeDialog(page, "Settings");
 
   const picker = await openRecipient(page);
-  await expectFieldContract(picker, isPhone, "recipient picker");
+  await expectFieldContract(picker, coarse, "recipient picker");
   await page.keyboard.press("Escape");
   await expect(picker).toHaveCount(0);
 
   const mention = await openMention(page);
-  await expectFieldContract(page.locator(".composer"), isPhone, "mention list composer");
+  await expectFieldContract(page.locator(".composer"), coarse, "mention list composer");
   await page.keyboard.press("Escape");
   await expect(mention).toHaveCount(0);
 
-  if (isPhone) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  if (phone(page)) await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "New channel", exact: true}).click();
   const channel = page.getByRole("dialog", {name: "New channel", exact: true});
-  await expectFieldContract(channel, isPhone, "New channel dialog");
+  await expectFieldContract(channel, coarse, "New channel dialog");
   await closeDialog(page, "New channel");
 
-  if (isPhone) await page.getByRole("button", {name: "Members", exact: true}).click();
+  if (phone(page)) await page.getByRole("button", {name: "Members", exact: true}).click();
   await page.getByRole("button", {name: "Add agent", exact: true}).click();
   await page.getByRole("menuitem", {name: "Create agent", exact: true}).click();
   const agent = page.getByRole("dialog", {name: "Create agent", exact: true});
-  await expectFieldContract(agent, isPhone, "Create agent dialog");
+  await expectFieldContract(agent, coarse, "Create agent dialog");
   await info.attach("field-metrics.json", {body: Buffer.from(JSON.stringify({project: info.project.name, metrics: await visibleFieldMetrics(agent)}, null, 2)), contentType: "application/json"});
 });
 
@@ -113,17 +115,42 @@ test("AT-445 Z-3 phone recipient and More rows use the compact dimensions", asyn
   expect((await heading.boundingBox())!.height).toBeCloseTo(24, 0);
   expect((await choice.boundingBox())!.height).toBeCloseTo(40, 0);
   expect((await choice.locator(".member-avatar").boundingBox())!.width).toBeCloseTo(24, 0);
-  await expect(choice.locator(".recipient-name")).toHaveCSS("font-size", "14px");
-  expect(await choice.locator(".recipient-name").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-  await expect(choice.locator(".recipient-name")).toHaveCSS("text-overflow", "ellipsis");
+  const recipientName = choice.locator(".recipient-name");
+  const recipientHead = recipientName.locator(".ui-truncated-head");
+  await expect(recipientName).toHaveCSS("font-size", "14px");
+  expect(await recipientHead.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  await expect(recipientHead).toHaveCSS("text-overflow", "ellipsis");
   expect(await picker.evaluate(element => parseFloat(getComputedStyle(element).paddingTop))).toBe(8);
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", {name: "More", exact: true}).click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
+  await page.evaluate(async () => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => undefined))));
   const items = menu.getByRole("menuitem");
-  for (const item of await items.all()) expect((await item.boundingBox())!.height).toBeCloseTo(40, 0);
+  const reasonItem = menu.locator('.ui-menu-item:has(.ui-menu-detail)');
+  await expect(reasonItem, "the unavailable Notifications reason stays on its own line").toHaveCount(1);
+  for (const item of await items.all()) {
+    const detail = item.locator(".ui-menu-detail");
+    const itemBox = (await item.boundingBox())!;
+    if (await detail.count()) {
+      expect(itemBox.height, "a reason row grows to fit both lines").toBeGreaterThanOrEqual(40);
+      const geometry = await item.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        const label = node.querySelector<HTMLElement>(".ui-menu-label")!.getBoundingClientRect();
+        const value = node.querySelector<HTMLElement>(".ui-menu-value")!.getBoundingClientRect();
+        const reason = node.querySelector<HTMLElement>(".ui-menu-detail")!;
+        const reasonBox = reason.getBoundingClientRect();
+        return {box, label, value, reason: reasonBox, reasonFits: reason.scrollWidth <= reason.clientWidth + 1 && reason.scrollHeight <= reason.clientHeight + 1};
+      });
+      expect(Math.abs(geometry.label.y - geometry.value.y), "label and On/Off stay on line one").toBeLessThanOrEqual(1);
+      expect(geometry.reason.top, "the reason starts on line two").toBeGreaterThanOrEqual(geometry.label.bottom - 1);
+      expect(geometry.reason.bottom, "the reason stays inside its row").toBeLessThanOrEqual(geometry.box.bottom + 1);
+      expect(geometry.reasonFits, "the reason is not ellipsized or clipped").toBe(true);
+    } else {
+      expect(itemBox.height, "single-line page-drawn rows are compact").toBeCloseTo(40, 0);
+    }
+  }
   for (const icon of await menu.locator(".icon").all()) expect((await icon.boundingBox())!.width).toBeCloseTo(24, 0);
   expect(await menu.evaluate(element => parseFloat(getComputedStyle(element).paddingTop))).toBe(8);
   const boxes = await items.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
@@ -151,4 +178,60 @@ test("AT-445 Z-4 touched screens keep layout bounds and accessibility", async ({
     await page.getByRole("button", {name: "More", exact: true}).click();
     await checkScreen(page, "AT-445 More menu", '.more-menu');
   }
+});
+
+test("AT-446 the counted Jump to latest button and badge stay inside the pane", async ({page, request}) => {
+  const scroller = page.locator("#message-scroller");
+  await expect(scroller.locator("li[data-message-id]").first()).toBeVisible();
+
+  // WebKit applies the initial latest placement after the first paint. Let it
+  // settle before recording the reader's intent to leave the bottom.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await scroller.evaluate((element, touch) => {
+    if (touch) element.dispatchEvent(new Event("touchmove"));
+    element.scrollTop = 0;
+    element.dispatchEvent(new Event("scroll"));
+  }, phone(page));
+  await expect(page.getByRole("button", {name: "Jump to latest", exact: true})).toBeVisible();
+  await request.post(`${mock}/test/append-message`, {data: {
+    id: "msg_at446_arrival", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
+    recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: "AT-446 counted arrival"}, priority: "normal",
+    reply_to_message_id: null, created_at: "2026-12-02T12:00:00Z", read_state: [p5Receipt("human_self")],
+  }});
+
+  const pane = page.locator(".message-pane");
+  const jump = page.getByRole("button", {name: "Jump to latest: 1 new message", exact: true});
+  await expect(jump).toBeVisible();
+  const paneBox = (await pane.boundingBox())!;
+  const jumpBox = (await jump.boundingBox())!;
+  const radius = await jump.evaluate(element => parseFloat(getComputedStyle(element).borderTopLeftRadius));
+  expect.soft(jumpBox.width, "the Jump button is 40 px wide").toBeCloseTo(40, 0);
+  expect.soft(jumpBox.height, "the Jump button is 40 px tall").toBeCloseTo(40, 0);
+  expect.soft(radius, "the Jump button is round").toBeGreaterThanOrEqual(20);
+  expect.soft(jumpBox.x, "the Jump button starts inside the pane").toBeGreaterThanOrEqual(paneBox.x - 1);
+  expect.soft(jumpBox.y, "the Jump button starts inside the pane").toBeGreaterThanOrEqual(paneBox.y - 1);
+  expect.soft(jumpBox.x + jumpBox.width, "the Jump button ends inside the pane").toBeLessThanOrEqual(paneBox.x + paneBox.width + 1);
+  expect.soft(jumpBox.y + jumpBox.height, "the Jump button ends inside the pane").toBeLessThanOrEqual(paneBox.y + paneBox.height + 1);
+
+  const badge = jump.locator(".ui-badge");
+  await expect.soft(badge, "a counted Jump has an accent badge").toHaveCount(1);
+  if (await badge.count()) {
+    await expect.soft(badge).toHaveText("1");
+    await expect.soft(badge).toHaveAttribute("data-tone", "accent");
+    await expect.soft(badge).toHaveCSS("font-size", "12px");
+    await expect.soft(badge).toHaveCSS("font-weight", "600");
+    const badgeBox = (await badge.boundingBox())!;
+    expect.soft(badgeBox.width, "the count badge is at least 20 px wide").toBeGreaterThanOrEqual(20);
+    expect.soft(badgeBox.height, "the count badge is at least 20 px tall").toBeGreaterThanOrEqual(20);
+    expect.soft(badgeBox.x, "the badge starts inside the pane").toBeGreaterThanOrEqual(paneBox.x - 1);
+    expect.soft(badgeBox.y, "the badge starts inside the pane").toBeGreaterThanOrEqual(paneBox.y - 1);
+    expect.soft(badgeBox.x + badgeBox.width, "the badge ends inside the pane").toBeLessThanOrEqual(paneBox.x + paneBox.width + 1);
+    expect.soft(badgeBox.y + badgeBox.height, "the badge ends inside the pane").toBeLessThanOrEqual(paneBox.y + paneBox.height + 1);
+  }
+  await checkScreen(page, `AT-446 Jump to latest ${page.viewportSize()!.width}`);
 });
