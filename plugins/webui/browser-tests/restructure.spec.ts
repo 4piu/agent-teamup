@@ -55,7 +55,7 @@ await loadDemo(page);
  if(page.viewportSize()!.width<600)await page.keyboard.press("Escape");
  await openRoomSettings(page);const settings=page.getByRole("dialog",{name:"Settings"});await settings.getByRole("tab",{name:"Plugins",exact:true}).click();
  await expect(settings.locator(".plugin-row").filter({hasText:"Agent manager"})).toContainText("On");
- await expect(settings.locator(".plugin-row").filter({hasText:"Discord bridge"}).getByRole("button",{name:"Turn on"})).toBeVisible();
+ await expect(settings.locator(".plugin-row").filter({hasText:"Discord bridge"}).getByRole("button",{name:"Enable"})).toBeVisible();
  for(const word of ["binding","revision","controller","adapter","Owner service"])await expect(settings.getByRole("tabpanel")).not.toContainText(new RegExp(word,"i"));
  await expect(settings.locator(".worker-card")).toHaveCount(0);await settings.getByRole("tab",{name:"Diagnostics",exact:true}).click();await expect(settings.locator(".worker-card")).toHaveCount(0);
 });

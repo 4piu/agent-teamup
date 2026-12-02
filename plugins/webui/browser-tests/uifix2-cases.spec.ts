@@ -245,7 +245,7 @@ test("A-8 a channel-dialog save error, a plugin action error and a plugin-list r
   await settings.getByRole("tab", {name: "Plugins", exact: true}).click();
   await expect(settings.locator(".plugin-row").first()).toBeVisible();
   await expect(settings.getByRole("alert")).toHaveCount(0);
-  await settings.locator(".plugin-row").filter({hasText: "Discord bridge"}).getByRole("button", {name: "Turn on"}).click();
+  await settings.locator(".plugin-row").filter({hasText: "Discord bridge"}).getByRole("button", {name: "Enable"}).click();
   await expect(settings.getByRole("alert")).toBeVisible();
   before = requests.length;
   await settings.getByRole("button", {name: "Dismiss error", exact: true}).click();

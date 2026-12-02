@@ -197,7 +197,7 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     const webui = panel.locator(".plugin-row").filter({has: page.getByText("Web UI", {exact: true})});
     const manager = panel.locator(".plugin-row").filter({has: page.getByText("Agent manager", {exact: true})});
     await expect(webui).toBeVisible(); await expect(manager).toBeVisible();
-    await expect(webui.getByRole("button", {name: "Turn off", exact: true})).toHaveCount(0);
+    await expect(webui.getByRole("button", {name: "Disable", exact: true})).toHaveCount(0);
     await expect(webui.getByRole("button", {name: "Remove", exact: true})).toHaveCount(0);
     if (mode === "none") await expect(panel.getByRole("status").filter({hasText: "No Teamup releases are available yet."})).toBeVisible();
     else if (mode === "down" || mode === "rate-limited") {
@@ -213,13 +213,13 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
       await expect(available.getByRole("button", {name: "Install", exact: true})).toBeEnabled();
     }
     await expect(manager.getByRole("button", {name: "Remove", exact: true})).toBeEnabled();
-    await manager.getByRole("button", {name: "Turn on", exact: true}).click();
-    await expect(manager.getByRole("button", {name: "Turn off", exact: true})).toBeEnabled();
-    await manager.getByRole("button", {name: "Turn off", exact: true}).click();
-    const confirmation = page.getByRole("dialog", {name: "Turn off the agent manager?", exact: true});
+    await manager.getByRole("button", {name: "Enable", exact: true}).click();
+    await expect(manager.getByRole("button", {name: "Disable", exact: true})).toBeEnabled();
+    await manager.getByRole("button", {name: "Disable", exact: true}).click();
+    const confirmation = page.getByRole("dialog", {name: "Disable the agent manager?", exact: true});
     await expect(confirmation.getByText("Its managed agents stop. Conversations and history are kept.", {exact: true})).toBeVisible();
-    await confirmation.getByRole("button", {name: "Turn off", exact: true}).click();
-    await expect(manager.getByRole("button", {name: "Turn on", exact: true})).toBeEnabled();
+    await confirmation.getByRole("button", {name: "Disable", exact: true}).click();
+    await expect(manager.getByRole("button", {name: "Enable", exact: true})).toBeEnabled();
     if (test.info().project.name === "phone") {
       for (const button of await panel.locator(".plugin-row button").all()) {const box = await button.boundingBox(); expect(box?.height).toBeGreaterThanOrEqual(44);}
       const bodyWidth = await page.evaluate(() => document.documentElement.scrollWidth);

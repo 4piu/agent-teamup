@@ -133,7 +133,7 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   }
 });
-test("PN I-1 an installed plugin's row and Turn off dialog use its package's display name", async ({page}) => {
+test("PN I-1 an installed plugin's row and Disable dialog use its package's display name", async ({page}) => {
   const file = room.servicePackage("1.0.0");
   const config = join(room.project, ".teamup/config/plugins"); mkdirSync(config, {recursive: true});
   const state = join(room.root, "service-state"); mkdirSync(state);
@@ -152,11 +152,11 @@ test("PN I-1 an installed plugin's row and Turn off dialog use its package's dis
   await expect(plugin.locator(".hint").filter({hasText: /^\s*p2\.fixture\s*$/})).toBeVisible();
   const [nameBox, idBox] = await Promise.all([name.boundingBox(), plugin.getByText("p2.fixture", {exact: true}).boundingBox()]);
   expect(idBox!.y, "the plugin ID is beneath the name").toBeGreaterThan(nameBox!.y);
-  // PN-3: the Turn off dialog names the plugin by the same name.
-  await plugin.getByRole("button", {name: "Turn off", exact: true}).click();
-  await expect(page.getByRole("dialog", {name: `Turn off ${serviceName}?`, exact: true})).toBeVisible();
+  // PN-3: the Disable dialog names the plugin by the same name.
+  await plugin.getByRole("button", {name: "Disable", exact: true}).click();
+  await expect(page.getByRole("dialog", {name: `Disable ${serviceName}?`, exact: true})).toBeVisible();
   if (test.info().project.name === "phone") {
-    await page.getByRole("dialog", {name: `Turn off ${serviceName}?`, exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
+    await page.getByRole("dialog", {name: `Disable ${serviceName}?`, exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
     const row = (await plugin.boundingBox())!;
     expect(row.x + row.width).toBeLessThanOrEqual(390);
     expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "the name wraps, it is not cut").toBe(true);
