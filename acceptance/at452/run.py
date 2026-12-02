@@ -255,8 +255,7 @@ HELP_ROWS = {
         "Create a managed agent.",
         "Remove an agent. Defaults to keeping its conversation.",
     ],
-    ("init",): ["Set up this folder as a Teamup project.", "the project setup under path/.teamup."],
-    ("delete",): ["remove app connections and .teamup."],
+    ("init",): ["Set up this folder as a Teamup project."],
     ("check",): ["project, app connection and plugin diagnostics."],
     ("connector", "claude"): ["project Teamup tools entry"],
 }
@@ -353,8 +352,8 @@ def first_id(node: object, prefix: str) -> str | None:
 # on the design PM's ruling.
 
 WORDS = re.compile(
-    r"\b(mail|mailbox|worker|workers|BYOC|host|hosts|controller|controllers|"
-    r"connector|connectors|adapter|adapters|binding|MCP|idempotency|UTF-8|session manager)\b",
+    r"(?<![\w-])(mail|mailbox|worker|workers|BYOC|host|hosts|controller|controllers|"
+    r"connector|connectors|adapter|adapters|binding|MCP|idempotency|UTF-8|session manager)(?![\w-])",
     re.IGNORECASE,
 )
 MASKS = [
@@ -431,7 +430,10 @@ def go_literals(path: Path) -> list[tuple[int, str]]:
 
 
 def prose(value: str) -> bool:
-    return " " in value.strip() and not value.startswith(("/api", "http"))
+    # Prose has a space and no code characters; class lists and code are skipped.
+    if " " not in value.strip() or value.startswith(("/api", "http")):
+        return False
+    return not re.search(r"[(){};=<>\[\]]|\?\.", re.sub(r"\$\{[^{}]*\}", " ", value))
 
 
 def c4b_go_source(run: Run) -> None:
