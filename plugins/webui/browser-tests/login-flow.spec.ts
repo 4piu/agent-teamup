@@ -51,7 +51,7 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
     else Storage.prototype.setItem = () => {throw new DOMException("blocked","SecurityError");};
   }, failure);
   await page.goto(`${mock}${state.path}`);await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
-  expect(new URL(page.url()).pathname).toBe(prefix);await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe(prefix);await expect(page.getByRole("status").filter({hasText:"This browser can't save the address. Reloading may need pairing again."})).toBeVisible();
   const text = page.getByRole("textbox", {name:"Message",exact:true});await text.fill("Memory-only tab still works");
   for (const control of [page.locator(".composer"), page.getByRole("button", {name:"Send message",exact:true})]) {
     await expect(control).toBeVisible();const box = (await control.boundingBox())!;expect(box.y).toBeGreaterThanOrEqual(0);expect(box.y+box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
