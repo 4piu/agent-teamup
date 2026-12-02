@@ -303,6 +303,9 @@ Use `teamup config show` for template IDs and `teamup agent hosts` for host IDs
 and offered models. Commands return when admitted. Use
 `teamup agent history MEMBER_ID` to inspect the outcome.
 
+Use `teamup service operations teamup.session-manager` to inspect the session
+manager's public operation names and input contracts.
+
 To enroll an existing conversation, use its exact native conversation ID:
 
 ```sh
