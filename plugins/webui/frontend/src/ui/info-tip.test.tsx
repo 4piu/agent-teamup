@@ -74,7 +74,7 @@ describe("AT-426 Settings warnings", () => {
   const notifications = (extra: object) => ({enabled: false, support: "available" as const, requestFailed: false, toggle: noop, sound: false, toggleSound: noop, soundBlocked: false, ...extra});
   const tips = () => [...host.querySelectorAll<HTMLElement>(".ui-info-tip-warning")].map((el) => [el.getAttribute("aria-label"), description(el)]);
   it("A-4 shows a ⚠ for each reason notifications are unavailable, and none when they are", async () => {
-    for (const [support, text] of [["denied", "Your browser blocked notifications for this page."], ["insecure", "Notifications need HTTPS or localhost. Open the page at localhost on this computer to turn them on."], ["unsupported", "This browser cannot show notifications."]] as const) {
+    for (const [support, text] of [["denied", "Your browser blocked notifications for this page."], ["insecure", "Notifications require HTTPS or localhost."], ["unsupported", "This browser cannot show notifications."]] as const) {
       await act(async () => root.render(<WebUISettings {...base} notifications={notifications({support})} />));
       expect(tips()).toEqual([["Why Desktop notifications is unavailable", text]]);
       expect(host.textContent).not.toContain(text);

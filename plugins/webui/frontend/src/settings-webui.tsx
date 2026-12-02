@@ -2,14 +2,8 @@ import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
 import {motionChoices, motionLabels, type MotionChoice} from "./motion";
-import {notificationHint, type NotificationState, type NotificationSupport} from "./notifications";
+import {notificationHint, type NotificationSupport} from "./notifications";
 import {Checkbox, FormRow, FormSection, Input, Radio, Switch} from "./ui";
-
-/** The ⚠ text for the notifications switch: the hint, with the insecure case saying what to do. */
-function notificationWarning(state: NotificationState): string | undefined {
-  if (!state.enabled && state.support === "insecure") return "Notifications need HTTPS or localhost. Open the page at localhost on this computer to turn them on.";
-  return notificationHint(state);
-}
 
 interface Props {
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
@@ -42,7 +36,7 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
       </div></FormRow>
     </FormSection>
     {notifications && <FormSection title="Notifications">
-      <FormRow label="Desktop notifications" htmlFor="settings-desktop-notifications" warning={notificationWarning(notifications)}>
+      <FormRow label="Desktop notifications" htmlFor="settings-desktop-notifications" warning={notificationHint(notifications)}>
         <Switch id="settings-desktop-notifications" checked={notifications.enabled} disabled={notifications.support !== "available"} onChange={notifications.toggle} label={null} />
       </FormRow>
       <FormRow label="Message sound" htmlFor="settings-message-sound" warning={notifications.sound && notifications.soundBlocked ? "This browser didn't allow sound." : undefined}>
