@@ -152,9 +152,9 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   const puts: string[] = [];
   await page.route(/\/trusted-clients\/wcl_/, async (route) => { if (route.request().method() === "PUT") puts.push(route.request().postData() ?? ""); await route.continue(); });
   await chooseBrowserExpiry(page, "My browser", "7");
-  await expect.poll(() => puts.length).toBe(1);
-  expect(JSON.parse(puts[0])).toMatchObject({expire_after_days: 7});
-  expect(JSON.parse(puts[0])).not.toHaveProperty("name");
+  await expect.poll(() => puts.length).toBe(2);
+  expect(puts.map(body => JSON.parse(body).expire_after_days)).toEqual([30, 7]);
+  expect(JSON.parse(puts[1])).not.toHaveProperty("name");
   await expectBrowserExpiry(page, "My browser", "7");
   await expect(facts.filter({hasText: "· Revoked after 7 days inactive"})).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
