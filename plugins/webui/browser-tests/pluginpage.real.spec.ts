@@ -112,7 +112,7 @@ test("A-4 source project copy: Remove preserves settings, members and history", 
     content: {format: "text/plain", text: "PLUGINPAGE preserved history sentinel"}}, actors.operator, {"Idempotency-Key": "pp-history"});
   expect(message.status, `setup: real durable history exists before copy: ${JSON.stringify(message.body)}`).toBe(201);
   const enabled = await room.coreCall<{plugin: PluginWire}>("PUT", "/v1/plugins/teamup.discord-bridge/enablement", {expected_revision: 0}, actors.operator);
-  expect(enabled.status, "setup: bridge is turned on through the real route").toBe(200);
+  expect(enabled.status, "setup: bridge is enabled through the real route").toBe(200);
   expect(enabled.body.plugin.enabled).toBe(true);
   const settings = join(room.project, ".teamup/config/plugins/teamup.discord-bridge.json");
   writeFileSync(settings, "{}\n", {mode: 0o600});
@@ -217,7 +217,7 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     await expect(manager.getByRole("button", {name: "Disable", exact: true})).toBeEnabled();
     await manager.getByRole("button", {name: "Disable", exact: true}).click();
     const confirmation = page.getByRole("dialog", {name: "Disable the agent manager?", exact: true});
-    await expect(confirmation.getByText("Its managed agents stop. Conversations and history are kept.", {exact: true})).toBeVisible();
+    await expect(confirmation.getByText("Managed agents stop. Conversations and history are kept.", {exact: true})).toBeVisible();
     await confirmation.getByRole("button", {name: "Disable", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Enable", exact: true})).toBeEnabled();
     if (test.info().project.name === "phone") {

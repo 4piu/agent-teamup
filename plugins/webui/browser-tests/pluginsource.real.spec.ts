@@ -108,7 +108,7 @@ test("I-1 address redirect then uploaded replacement: fingerprint, progress, pro
   expect(stageAnswer.status()).toBe(201);
   expect(await stageAnswer.json()).toMatchObject({plugin_id: "p2.fixture", plugin_version: "1.0.0", component_kind: "service",
     source: {kind: "url", reference: room.address}, archive_sha256: room.fingerprint(first), served_by: room.servedBy, installed_version: null});
-  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, first, room.address, "It is turned on after it installs.");
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, first, room.address, "It is enabled after it installs.");
   await expect(dialog).toContainText("Plugin: p2.fixture");
   await expect(dialog).toContainText(`Served by: ${room.servedBy}`);
   expect(room.downloads).toEqual([`${new URL(room.address).host}/redirect`, `${room.servedBy}/service.tar.gz`]);
@@ -141,7 +141,7 @@ test("PN I-1 an installed plugin's row and Disable dialog use its package's disp
   room.stopRoom(); room.startRoom(); // the room reads plugin configuration when it starts
   const panel = await openPlugins(page, room);
   await choose(page, panel, file);
-  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is turned on after it installs.");
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is enabled after it installs.");
   await dialog.getByRole("button", {name: "Install", exact: true}).click();
   await running("1.0.0");
   // PN-1/PN-2: the row reads the manifest's display name (the install dialog's name) with the plugin ID beneath, not the bare ID.
@@ -154,9 +154,15 @@ test("PN I-1 an installed plugin's row and Disable dialog use its package's disp
   expect(idBox!.y, "the plugin ID is beneath the name").toBeGreaterThan(nameBox!.y);
   // PN-3: the Disable dialog names the plugin by the same name.
   await plugin.getByRole("button", {name: "Disable", exact: true}).click();
-  await expect(page.getByRole("dialog", {name: `Disable ${serviceName}?`, exact: true})).toBeVisible();
+  const disable = page.getByRole("dialog", {name: `Disable ${serviceName}?`, exact: true});
+  await expect(disable).toBeVisible();
+  await expect(disable.getByText("It stops until you enable it again. Room history is kept.", {exact: true})).toBeVisible();
+  await disable.getByRole("button", {name: "Disable", exact: true}).click();
+  await expect(plugin.getByRole("button", {name: "Enable", exact: true})).toBeEnabled();
+  await choose(page, panel, file);
+  const replacement = await description(page, `Replace ${serviceName} 1.0.0 with 1.0.0?`, file, basename(file), "It stays disabled until you enable it.");
+  await replacement.getByRole("button", {name: "Cancel", exact: true}).click();
   if (test.info().project.name === "phone") {
-    await page.getByRole("dialog", {name: `Disable ${serviceName}?`, exact: true}).getByRole("button", {name: "Cancel", exact: true}).click();
     const row = (await plugin.boundingBox())!;
     expect(row.x + row.width).toBeLessThanOrEqual(390);
     expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "the name wraps, it is not cut").toBe(true);
@@ -182,7 +188,7 @@ test("PK I-1b a package's defaults apply at once, with no room restart", async (
   const state = join(room.root, "service-state"); mkdirSync(state);
   const file = room.servicePackage("1.0.0", {defaults: {state_dir: state}});
   await choose(page, panel, file);
-  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is turned on after it installs.");
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is enabled after it installs.");
   await dialog.getByRole("button", {name: "Install", exact: true}).click();
   await expect(panel.getByRole("alert")).toHaveCount(0);
   await running("1.0.0");
@@ -206,7 +212,7 @@ test("I-2 refuse core and http; Cancel discards; restart forgets staged file", a
   await expect(panel.getByRole("alert")).toContainText("Use an https:// address with no user name, ? or #.");
   expect(stagingRequests).toBe(0); page.off("request", count);
   await choose(page, panel, file);
-  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is turned on after it installs.");
+  const dialog = await description(page, `Install ${serviceName} 1.0.0?`, file, basename(file), "It is enabled after it installs.");
   const discarded = page.waitForResponse(r => r.request().method() === "DELETE" && new URL(r.url()).pathname.includes("/plugin-packages/"));
   await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
   expect((await discarded).status()).toBe(204);
