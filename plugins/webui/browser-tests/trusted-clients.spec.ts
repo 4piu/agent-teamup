@@ -88,7 +88,7 @@ test("stale remembered path and wrong-project proof stay manual without activati
 });
 test("unavailable storage gives honest manual pairing and in-memory continuation",async({page})=>{
  await page.addInitScript(()=>Object.defineProperty(window,"localStorage",{configurable:true,get(){throw new DOMException("blocked","SecurityError");}}));
- const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("status")).toHaveText("This browser cannot remember the project address. This tab can continue; reloading may require pairing again.");
+ const state=await fixture(page);await page.goto(`${mock}${prefix}`);await expect(page.getByRole("status")).toHaveText("This browser can't save the address. Reloading may need pairing again.");
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();await page.getByRole("textbox",{name:"Browser name",exact:true}).fill("Manual browser");await page.getByRole("button",{name:"Save and continue",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");await expect(page.getByRole("status").filter({hasText:"reloading may require pairing again"})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
 });
 test("rapid hidden returns coalesce into one activation and never remount the draft or show the overlay (AT-122 A1)",async({page})=>{
@@ -106,9 +106,9 @@ test("policy UI retains int64 days, explicit conflicts and the existing draft",a
  let submitted="";
  await page.route(trustedPolicyURL,async route=>{submitted=route.request().postData()??"";const state=await fixture(page);await route.fulfill({status:200,contentType:"application/json",body:`{"revision":${state.view.revision+1},"default_expire_after_days":9223372036854775807}`});});
  // Choosing a preset saves at once. The stored value the server answers with (int64 max) is not a preset, so it shows as the current value, exactly.
- await page.getByRole("combobox",{name:"Default expiry for new browsers",exact:true}).selectOption("7");
+ await page.getByRole("combobox",{name:"New browser expiry",exact:true}).selectOption("7");
  await expect.poll(()=>submitted).toContain('"default_expire_after_days":7');
- await expect(page.getByRole("combobox",{name:"Default expiry for new browsers",exact:true}).locator("option:checked")).toHaveText("9223372036854775807 days (current)");
+ await expect(page.getByRole("combobox",{name:"New browser expiry",exact:true}).locator("option:checked")).toHaveText("9223372036854775807 days (current)");
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(page.getByRole("textbox",{name:"Message",exact:true})).toHaveValue("Policy keeps this draft");
 });
 test("network loss on return is retried once silently, then offers explicit retry without revocation or further automatic activation",async({page})=>{
@@ -169,7 +169,7 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  await page.route(trustedClientsURL,route=>route.request().method()==="GET"&&badList?route.fulfill({json:{invalid:true}}):route.continue());
  await page.route(pairingCodeURL,async route=>{if(!badCode)return route.continue();await codeGate;return route.fulfill({status:503,json:{error:{message:"Pairing code read failed"}}});});
  await settings(page);const region=page.getByRole("region",{name:"Trusted browsers",exact:true});
- const roomProblem="The room had a problem with this. Try again; if it keeps happening, restart the room.";
+ const roomProblem="Something went wrong. Try again.";
  const errors=region.getByRole("alert").filter({hasText:roomProblem});
  await expect(errors).toHaveCount(1);const listError=errors.first(),listNode=await listError.elementHandle();
  releaseCode();await expect(errors).toHaveCount(2);const codeError=errors.last(),codeNode=await codeError.elementHandle();
@@ -186,7 +186,7 @@ test("Settings errors dismiss by origin and recover without discarding edits or 
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await settings(page);await expect(codeError).toBeVisible();badCode=false;await codeError.getByRole("button",{name:"Try again",exact:true}).click();await expect(codeError).toHaveCount(0);
  const input=await beginBrowserRename(page,"My browser");await input.fill("");await input.press("Enter");const rowError=region.getByRole("alert").filter({hasText:"Browser name must"});await expect(rowError).toBeVisible();await captureErrors("row");await rowError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(rowError).toHaveCount(0);await expect(input).toHaveValue("");await input.press("Enter");await expect(rowError).toBeVisible();const cancel=region.getByRole("button",{name:"Cancel",exact:true});const current=region.getByText("This browser",{exact:true});for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});const [cancelBox,currentBox]=await Promise.all([cancel.boundingBox(),current.boundingBox()]);expect(cancelBox).not.toBeNull();expect(currentBox).not.toBeNull();const xOverlap=Math.min(cancelBox!.x+cancelBox!.width,currentBox!.x+currentBox!.width)-Math.max(cancelBox!.x,currentBox!.x),yOverlap=Math.min(cancelBox!.y+cancelBox!.height,currentBox!.y+currentBox!.height)-Math.max(cancelBox!.y,currentBox!.y);expect(xOverlap>0&&yOverlap>0).toBe(false);}await cancel.click();await expect(rowError).toHaveCount(0);
  await page.route(trustedPolicyURL,route=>route.fulfill({status:500,contentType:"application/json",body:'{"error":{"message":"Could not save the policy."}}'}));
- const expiry=region.getByRole("combobox",{name:"Default expiry for new browsers",exact:true});await expiry.selectOption("7");const policyError=region.getByRole("alert").filter({hasText:roomProblem});await expect(policyError).toBeVisible();await captureErrors("policy");await policyError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(policyError).toHaveCount(0);await expect(expiry).toHaveValue("never");
+ const expiry=region.getByRole("combobox",{name:"New browser expiry",exact:true});await expiry.selectOption("7");const policyError=region.getByRole("alert").filter({hasText:roomProblem});await expect(policyError).toBeVisible();await captureErrors("policy");await policyError.getByRole("button",{name:"Dismiss error",exact:true}).click();await expect(policyError).toHaveCount(0);await expect(expiry).toHaveValue("never");
  for(const colorScheme of ["light","dark"] as const){await page.emulateMedia({colorScheme});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);}
  await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await expect(draft).toHaveValue("Retained Settings draft");
 });

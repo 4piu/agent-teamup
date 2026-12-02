@@ -266,8 +266,8 @@ for (const delays of [[60000,1800000], [0,0], [1001,61000], [60000,-1], [null,nu
   });
   await load(page); await expect.poll(() => reads).toBeGreaterThan(0);
   const duration = (ms: number) => ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? "" : "s"}` : `${Math.ceil(ms / 1000)} second${Math.ceil(ms / 1000) === 1 ? "" : "s"}`;
-  const normal = (ms: number | null) => ms === null ? "Agents get it after a wait, or sooner if other mail goes first." : ms === 0 ? "Agents get it at once." : `Agents get it after about ${duration(ms)}, or sooner if other mail goes first; a busy agent gets it when its task ends.`;
-  const copy = {urgent: "Agents get it at once; a busy agent gets it mid-task where its app allows.", normal: normal(delays[0]), low: delays[1] === -1 ? "Agents get it only together with other mail; it never goes on its own." : normal(delays[1])};
+  const normal = (ms: number | null) => ms === null ? "Agents get it after a wait, or sooner if other mail goes first." : ms === 0 ? "Agents get it at once." : `Arrives in about ${duration(ms)}; busy agents get it after their task.`;
+  const copy = {urgent: "Arrives now, even mid-task.", normal: normal(delays[0]), low: delays[1] === -1 ? "Arrives only with other mail." : normal(delays[1])};
   for (const priority of ["urgent", "normal", "low"] as const) {
     const field = page.getByRole("combobox", {name: "Priority", exact: true}); await field.selectOption(priority);
     await expect(field).toHaveAccessibleDescription(copy[priority]);

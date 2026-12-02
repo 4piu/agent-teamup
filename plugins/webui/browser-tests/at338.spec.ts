@@ -100,7 +100,7 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     const panel = page.getByRole("dialog",{name:"Settings",exact:true});
     await panel.getByRole("tab",{name:state.startsWith("Room") ? "Room" : state,exact:true}).click();
     if (state.startsWith("Room")) {
-      await expect(panel.getByText("Room name",{exact:true})).toBeVisible();
+      await expect(panel.getByRole("textbox",{name:"Room name",exact:true})).toBeVisible();
       for (const [key] of roomSettings) {
         expect.soft(await panel.getByText(key,{exact:true}).filter({visible:true}).count(), `ST-9: internal key ${key} is not shown`).toBe(0);
       }

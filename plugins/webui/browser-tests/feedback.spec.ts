@@ -95,7 +95,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
   await expect(everyone.locator("li").filter({hasText: "Owner"})).toHaveCount(1);
   await page.keyboard.press("Escape");
   const panel = await settings(page);
-  await setChoiceByHit(panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true}));
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Hide my receipts", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   // Hidden own receipt: one reader is left, so the trigger names that reader.
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Claude 98d7fe32; show who");
@@ -258,8 +258,8 @@ test("review fixes keep search, phone banner, settings and profile compact", asy
   await page.screenshot({path: info.outputPath("walkthrough-profile-menu.png")}); await page.keyboard.press("Escape");
   if (info.project.name === "phone") await page.getByRole("button", {name: "Close", exact: true}).click();
   const panel = await settings(page); await expect(panel.getByRole("tab", {name: "General", exact: true})).toHaveAttribute("aria-selected", "true");
-  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}), false);
-  await expect(panel.getByRole("checkbox", {name: "Hide my own read and seen receipts", exact: true})).toBeDisabled();
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show receipts", exact: true}), false);
+  await expect(panel.getByRole("checkbox", {name: "Hide my receipts", exact: true})).toBeDisabled();
   // R-8 / AT220-01: General has no room-name row; the Room tab owns it.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
   await expect(panel.locator(".project-name-value")).toHaveCount(0);

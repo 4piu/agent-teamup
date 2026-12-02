@@ -332,7 +332,7 @@ test("W6-08 room_too_old at the reconnect probe is terminal for 60 s", async ({p
     const refusal = await response.json() as {error: {code: string; message: string; details?: unknown}};
     expect(refusal.error.code, "setup: actual launcher produced the minimum-room refusal").toBe("room_too_old");
     try {
-      await expect(page.getByText("This app needs a newer Teamup room. Update Teamup in this project to continue.", {exact: true})).toBeVisible({timeout: Math.max(1,refusedAt+1000-Date.now())});
+      await expect(page.getByText("Update Teamup to continue.", {exact: true})).toBeVisible({timeout: Math.max(1,refusedAt+1000-Date.now())});
       await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toHaveCount(0);
       const terminalCount = requests.length;
       await page.waitForTimeout(60_000);

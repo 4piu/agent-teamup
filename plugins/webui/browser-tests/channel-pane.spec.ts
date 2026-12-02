@@ -113,7 +113,7 @@ test("a long channel label ends before the row\'s ⋯ and unread badge (⋯ show
     // Keep the unread geometry fixture stable while opening the channel for its touch Actions button.
     await openRoomSettings(page);
     const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-    await setChoiceByHit(settings.getByRole("checkbox", {name: "Mark messages as read on scroll", exact: true}), false);
+    await setChoiceByHit(settings.getByRole("checkbox", {name: "Mark read on scroll", exact: true}), false);
     await settings.getByRole("button", {name: "Close", exact: true}).click();
   }
   const name = "VeryLongChannelName".repeat(8).slice(0, 128);

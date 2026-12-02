@@ -12,8 +12,8 @@ import {request as httpRequest,type IncomingMessage,type ServerResponse} from "n
 import {execFileSync} from "node:child_process";
 
 const plugin=resolve(dirname(fileURLToPath(import.meta.url)),"..");
-const serverText="The room had a problem with this. Try again; if it keeps happening, restart the room.";
-const uncertainText="The message may have been sent. Retry sends the same message; it won't arrive twice.";
+const serverText="Something went wrong. Try again.";
+const uncertainText="It may have been sent. Retry won't send it twice.";
 let room:W6RealRoom;
 let closeFault:(()=>Promise<void>)|undefined;
 let started=0;

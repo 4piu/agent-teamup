@@ -71,7 +71,7 @@ test('JUMPTO A-2 newer pages, latest and live arrival preserve order without gap
  // button so the user can scroll all the way through each returned page.
  await openSettings(page);
  const settings = page.getByRole('dialog', {name: 'Settings'});
- const autoLoad = settings.getByRole('checkbox', {name: 'Load more messages on scroll', exact: true});
+ const autoLoad = settings.getByRole('checkbox', {name: 'Load on scroll', exact: true});
  await expect(autoLoad).toBeChecked();
  await toggleChoiceAtPaintedCenter(page, autoLoad);
  await expect(autoLoad).not.toBeChecked();

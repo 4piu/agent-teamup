@@ -182,7 +182,7 @@ test("an empty view is explicit, and a failed read can be retried", async ({page
   });
   await forYou(page);
   await expect.poll(() => intercepted).toBe(1);
-  await expect(page.getByRole("alert")).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
+  await expect(page.getByRole("alert")).toContainText("Something went wrong. Try again.");
   await expect(page.getByRole("alert")).not.toContainText("503");
   await page.getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByRole("region", {name: "Messages for you"})).toContainText("No messages for you yet.");

@@ -59,8 +59,8 @@ async function saveFileLimit(page: Page, megabytes: number) {
   const panel = page.getByRole("dialog", {name: "Settings", exact: true});
   await panel.getByRole("tab", {name: "Room", exact: true}).click();
   const row = panel.locator('[data-config-key="max_attachment_bytes"]');
-  await expect(row.getByRole("combobox", {name: "Unit for Largest attached file", exact: true})).toHaveValue("MB");
-  await row.getByRole("spinbutton", {name: "Largest attached file", exact: true}).fill(String(megabytes));
+  await expect(row.getByRole("combobox", {name: "Unit for Max file size", exact: true})).toHaveValue("MB");
+  await row.getByRole("spinbutton", {name: "Max file size", exact: true}).fill(String(megabytes));
   const saved = page.waitForResponse(response => response.request().method() === "PUT" && new URL(response.url()).pathname.endsWith("/api/v1/config/settings"));
   await row.getByRole("button", {name: "Save", exact: true}).click();
   expect((await saved).status(), "the real Settings save is admitted").toBe(200);

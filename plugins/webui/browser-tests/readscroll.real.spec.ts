@@ -1,5 +1,5 @@
 import {openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
-import {chromium} from '@playwright/test';
+import {chromium, type Page} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {pairW1W2FromTerminal} from './w1w2-helpers';
 import {browserRouteAllowed as fileAllows} from './mock-allowlist.mjs';
@@ -11,6 +11,7 @@ test.setTimeout(240000);
 test.use({actionTimeout: 5000});
 const seenThrough = (url: URL) => /\/api\/v1\/members\/[^/]+\/inbox:seen-through$/.test(url.pathname);
 const messages = (url: URL) => url.pathname.endsWith('/api/v1/messages');
+const markAllDialog = (page: Page) => page.getByRole('dialog', {name: /^Mark \d+ messages? in \d+ channels? as read\?$/});
 
 // Unit A-1 and A-2 belong to the page and room developers. These cases exercise
 // the real room, real launcher proxy and committed shipping page assets.
@@ -114,8 +115,8 @@ test('READSCROLL A-6: all-read cancel, exact dialog counts, confirm, second-tab 
     await second.goto(page.url()); await expect(second.locator('.connection')).toHaveAttribute('data-state', 'connected'); await channel(second, medium.name); await page.bringToFront();
     const bodies: any[] = []; page.on('request', request => {if (seenThrough(new URL(request.url()))) bodies.push(request.postDataJSON());});
     await page.getByRole('button', {name: 'Mark all as read', exact: true}).click();
-    const dialog = page.getByRole('dialog', {name: 'Mark all as read?', exact: true});
-    await expect(dialog).toContainText('118 unread messages in 3 channels will be marked as read. Messages that arrive later stay unread.');
+    const dialog = page.getByRole('dialog', {name: 'Mark 118 messages in 3 channels as read?', exact: true});
+    await expect(dialog.locator('p')).toHaveCount(0);
     await dialog.getByRole('button', {name: 'Cancel', exact: true}).click(); await expect(dialog).toHaveCount(0, {timeout: 420}); expect(bodies).toHaveLength(0); expect((await f.summary()).total).toBe(118);
     await page.getByRole('button', {name: 'Mark all as read', exact: true}).click(); await dialog.getByRole('button', {name: 'Mark all as read', exact: true}).click();
     await expect(dialog).toHaveCount(0, {timeout: 420}); expect(bodies).toHaveLength(1); expect(bodies[0]).not.toHaveProperty('channel_id');
@@ -150,8 +151,8 @@ for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} re
   let fail = true; const bodies: any[] = [];
   await page.route(seenThrough, route => {bodies.push(route.request().postDataJSON()); return fail ? route.fulfill({status: 500, json: {error: {code: 'internal', message: 'Controlled refusal'}}}) : route.continue();});
   if (kind === 'channel') await (await menu(page, c.name)).click();
-  else {await personal(page); await page.getByRole('button', {name: 'Mark all as read', exact: true}).click(); await page.getByRole('dialog', {name: 'Mark all as read?', exact: true}).getByRole('button', {name: 'Mark all as read', exact: true}).click();}
-  const scope = kind === 'all' ? page.getByRole('dialog', {name: 'Mark all as read?', exact: true}) : page;
+  else {await personal(page); await page.getByRole('button', {name: 'Mark all as read', exact: true}).click(); await markAllDialog(page).getByRole('button', {name: 'Mark all as read', exact: true}).click();}
+  const scope = kind === 'all' ? markAllDialog(page) : page;
   const alert = scope.getByRole('alert').filter({hasText: kind === 'all' ? "Couldn't mark messages as read." : `Couldn't mark # ${c.name} as read.`});
   await expect(alert).toBeVisible(); expect(await f.count(c.id)).toBe(12); expect(bodies).toHaveLength(1);
   // R-9/R-10 design reset: observe the summary received by this browser,
@@ -177,7 +178,7 @@ for (const kind of ['channel', 'all'] as const) test(`READSCROLL A-8: ${kind} re
   else {
     await expect(scope).toHaveCount(0);
     await page.getByRole('button', {name: 'Mark all as read', exact: true}).click();
-    await page.getByRole('dialog', {name: 'Mark all as read?', exact: true}).getByRole('button', {name: 'Mark all as read', exact: true}).click();
+    await markAllDialog(page).getByRole('button', {name: 'Mark all as read', exact: true}).click();
   }
   await expect.poll(() => bodies.length).toBe(3);
   expect(bodies[2]).toEqual({through_sequence: fresh.through_sequence, ...(kind === 'channel' ? {channel_id: c.id} : {})});
@@ -232,16 +233,16 @@ test('READSCROLL A-10: desktop/phone controls fit; setting defaults on, persists
   const c = await f.seed('screen-check', 14, 12); await f.open(page);
   await openRoomSettings(page);
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
-  const setting = settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true});
+  const setting = settings.getByRole('checkbox', {name: 'Mark read on scroll', exact: true});
   await expect(setting).toBeChecked();
-  await expect(settings.getByRole('checkbox', {name: 'Load more messages on scroll', exact: true})).toBeVisible();
+  await expect(settings.getByRole('checkbox', {name: 'Load on scroll', exact: true})).toBeVisible();
   await toggleChoiceAtPaintedCenter(page, setting); await expect(setting).not.toBeChecked(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
   await page.reload(); await expect(page.locator('.connection')).toHaveAttribute('data-state', 'connected');
   await openRoomSettings(page); await expect(setting).not.toBeChecked(); await settings.getByRole('button', {name: 'Close', exact: true}).click();
   await channel(page, c.name); await pane(page).evaluate(node => {node.scrollTop = node.scrollHeight;}); await paint(page);
   await page.waitForTimeout(1100); expect(await f.count(c.id)).toBe(12);
   await personal(page); await page.getByRole('button', {name: 'Mark all as read', exact: true}).click();
-  const dialog = page.getByRole('dialog', {name: 'Mark all as read?', exact: true});
+  const dialog = page.getByRole('dialog', {name: 'Mark 12 messages in 1 channel as read?', exact: true});
   await expect(dialog).toBeVisible();
   expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

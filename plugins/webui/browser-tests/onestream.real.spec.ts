@@ -6,7 +6,7 @@ import type {Page} from '@playwright/test';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-const waiting='This browser already has 4 Teamup tabs open for this project. This tab connects by itself when one of them is closed.';
+const waiting='4 tabs are already open. This one connects when one closes.';
 const untrusted='This browser is not trusted for this project. Pair it again from the project address.';
 const delay=(ms:number)=>new Promise(done=>setTimeout(done,ms));
 async function ready(page:Page){await expect(page.getByRole('textbox',{name:'Message',exact:true})).toBeEnabled({timeout:10000});await expect(page.locator('.connection')).toHaveAttribute('data-state','connected');}

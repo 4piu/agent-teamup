@@ -62,7 +62,7 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
   await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
 });
-const addressWarningText = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
+const addressWarningText = "This browser can't save the address. Reloading may need pairing again.";
 const draftWarningText = "This browser can't keep this draft after a reload.";
 
 async function trustedStorageFixture(page: Page) {

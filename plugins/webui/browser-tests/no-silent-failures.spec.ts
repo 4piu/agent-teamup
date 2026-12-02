@@ -171,7 +171,7 @@ test("T-4 a failed exact-request Retry keeps only the uncertain notice beside th
   await expect.poll(() => retries).toBe(1);
   const composer = page.locator(".composer");
   const notice = composer.locator(".notice.warning");
-  await expect(notice).toHaveText("The message may have been sent. Retry sends the same message; it won't arrive twice.Retry");
+  await expect(notice).toHaveText("It may have been sent. Retry won't send it twice.Retry");
   await expect(notice).not.toContainText(raw);
   await expect(composer.getByRole("alert")).toHaveCount(0);
   await expect(composer.locator('.notice.warning, [role="alert"].validation-error')).toHaveCount(1);
@@ -212,7 +212,7 @@ const visibleFailures: Failure[] = [
   // ca46296 M-034 / P2-P3 R-11: delayed rate-limit arm retired; undelayed stays.
   {name: "rate limit without delay", status: 429, code: "rate_limited", expected: "Too many requests. Wait a moment and try again."},
   {name: "too large", status: 413, code: "limit_exceeded", expected: /16 KB.*limit/i, details: {setting: "max_message_bytes", limit: 16384}},
-  {name: "server", status: 503, code: "internal", expected: "The room had a problem with this. Try again; if it keeps happening, restart the room."},
+  {name: "server", status: 503, code: "internal", expected: "Something went wrong. Try again."},
   {name: "room restarting", status: 503, code: "server_stopping", expected: "The room is restarting. Try again in a moment."},
   {name: "channel cleanup", status: 503, code: "channel_cleanup_pending", expected: "This channel is still being deleted. Try again in a moment."},
   {name: "storage unavailable", status: 507, code: "storage_unavailable", expected: "The room can't save right now. Its disk may be full."},
@@ -249,8 +249,8 @@ test("T-7 an unreadable reply keeps the exact request and retries without a dupl
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Show the unreadable-reply failure");
   await page.getByRole("button", {name: "Send message", exact: true}).click();
   await expect.poll(()=>keys.length).toBe(1);
-  const status=page.locator(".composer").getByRole("status").filter({hasText:"The message may have been sent."});
-  await expect(status).toContainText("The message may have been sent. Retry sends the same message; it won't arrive twice.");
+  const status=page.locator(".composer").getByRole("status").filter({hasText:"It may have been sent."});
+  await expect(status).toContainText("It may have been sent. Retry won't send it twice.");
   await expect(status).not.toContainText(raw);
   await page.locator(".composer").getByRole("button", {name:"Retry",exact:true}).click();
   await expect.poll(()=>keys.length).toBe(2);expect(keys[1]).toBe(keys[0]);expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);

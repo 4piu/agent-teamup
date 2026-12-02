@@ -102,7 +102,7 @@ for (const kind of ["config_edited", "config_stale", "config_invalid", "unknown_
       }
     }
     await expect(row.getByRole("spinbutton")).toHaveValue("91");
-    await expect(row.getByRole("combobox", {name: "Unit for Close a silent connection after", exact: true})).toHaveValue("seconds");
+    await expect(row.getByRole("combobox", {name: "Unit for Connection timeout", exact: true})).toHaveValue("seconds");
     await expect(row.getByRole("button", {name: "Reload", exact: true})).toHaveCount(["config_edited", "config_stale"].includes(kind) ? 1 : 0);
     await expect(row.getByRole("button", {name: "Retry", exact: true})).toHaveCount(kind === "other" ? 1 : 0);
     if (kind === "other") {const first = wire.find(r => r.path.endsWith("/config/settings"))!.body; await row.getByRole("button", {name: "Retry", exact: true}).click(); await expect.poll(() => wire.filter(r => r.path.endsWith("/config/settings")).length).toBe(2); expect(wire.filter(r => r.path.endsWith("/config/settings"))[1].body).toEqual(first);}

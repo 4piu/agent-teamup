@@ -24,7 +24,7 @@ async function settings(page: Page) {
 }
 async function setDisplay(page: Page, show: boolean) {
   const panel = await settings(page);
-  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}), show);
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show receipts", exact: true}), show);
   await panel.getByRole("button", {name: "Close", exact: true}).click();
 }
 test.beforeEach(async ({page, request}) => {
@@ -49,8 +49,8 @@ test("receipts default on, hide locally across reload, and leave failure warning
   await expect(list.locator("li").filter({hasText: "Claude"})).toContainText("Seen");
   await page.keyboard.press("Escape");
   const panel = await settings(page);
-  await expect(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true})).toBeChecked();
-  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true}), false);
+  await expect(panel.getByRole("checkbox", {name: "Show receipts", exact: true})).toBeChecked();
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Show receipts", exact: true}), false);
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
   await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: Removed");
@@ -102,7 +102,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({colorScheme});
     await load(page);
     const panel = await settings(page);
-    const choice = panel.getByRole("checkbox", {name: "Show read and seen receipts", exact: true});
+    const choice = panel.getByRole("checkbox", {name: "Show receipts", exact: true});
     await choice.focus();
     await page.keyboard.press("Space");
     await expect(choice).not.toBeChecked();

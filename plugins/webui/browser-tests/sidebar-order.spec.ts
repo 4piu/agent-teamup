@@ -262,10 +262,10 @@ test("a failed save puts the previous order back with a notice", async ({page, r
   await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
   await moveChannel(page, "# ops", "Move down", "# p3b-manager");
   await showChannels(page);
-  await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
+  await expect(page.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toBeVisible();
   await expect(channelNames(page)).toHaveText(demoChannels);
-  await page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."}).getByRole("button", {name: "Dismiss"}).click();
-  await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toHaveCount(0);
+  await page.getByRole("alert").filter({hasText: "Something went wrong. Try again."}).getByRole("button", {name: "Dismiss"}).click();
+  await expect(page.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toHaveCount(0);
 });
 
 test("the window gaining focus refreshes the order", async ({browser, page, request}) => {
@@ -315,7 +315,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await request.post(`${mock}/test/sidebar-order-fail-next`, {data: {status: 500, body: {error: {code: "sidebar_order_unwritable", message: "cannot save the order"}}}});
     await moveChannel(page, "# ops", "Move down", "# p3b-manager");
     await showChannels(page);
-    await expect(page.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
+    await expect(page.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toBeVisible();
     await page.screenshot({path: testInfo.outputPath(`order-notice-${colorScheme}-${testInfo.project.name}.png`)});
     if (phone(page)) await page.keyboard.press("Escape");
     await showMembers(page);

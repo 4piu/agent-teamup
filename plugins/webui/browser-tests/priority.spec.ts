@@ -6,9 +6,9 @@ import {expect, test, type Page} from "./csp-test";
 // is remembered across sends (Urgent applies to one message, then the last non-urgent choice returns) and is kept for an exact retry.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const texts = {
-  low: "Agents get it after about 30 minutes, or sooner if other mail goes first; a busy agent gets it when its task ends.",
-  normal: "Agents get it after about 1 minute, or sooner if other mail goes first; a busy agent gets it when its task ends.",
-  urgent: "Agents get it at once; a busy agent gets it mid-task where its app allows."
+  low: "Arrives in about 30 minutes; busy agents get it after their task.",
+  normal: "Arrives in about 1 minute; busy agents get it after their task.",
+  urgent: "Arrives now, even mid-task."
 };
 
 const priority = (page: Page) => page.getByRole("combobox", {name: "Priority", exact: true});

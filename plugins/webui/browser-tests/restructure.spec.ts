@@ -261,8 +261,8 @@ test("Remove from room explains, confirms with Cancel focused, and removes", asy
   await loadDemo(page);
   const menu = await openMenu(page, "Reviewer");
   await page.getByRole("menuitem", {name: "Remove from room"}).click();
-  const dialog = page.getByRole("dialog", {name: "Remove Reviewer from the room?"});
-  await expect(dialog).toContainText("leaves the room for good");
+  const dialog = page.getByRole("dialog", {name: "Remove Reviewer?"});
+  await expect(dialog.getByText("Its sessions and unread mail end for good.", {exact: true})).toBeVisible();
   await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
   await dialog.getByRole("button", {name: "Remove from room"}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.path).toBe("/api/v1/members/human_peer:dismiss");

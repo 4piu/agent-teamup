@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 import {pairFromTerminal} from "./auth-helpers";
 import {W6RealRoom} from "./w6-real-fixture";
 const pluginRoot=resolve(dirname(fileURLToPath(import.meta.url)),"..");
-const restartSelect=(panel:Locator)=>panel.getByRole("combobox",{name:"Managed agents after the server restarts",exact:true});
+const restartSelect=(panel:Locator)=>panel.getByRole("combobox",{name:"After a restart",exact:true});
 let room:W6RealRoom;
 let reads:Array<{path:string;status:number}>;
 test.beforeEach(async({page},info)=>{

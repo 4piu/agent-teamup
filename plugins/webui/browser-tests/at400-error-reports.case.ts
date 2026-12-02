@@ -12,7 +12,7 @@ const host = "at400-ingest.test";
 const dsn = `https://at400fakepublickey@${host}/400`;
 const reportsInitiallyEnabled = false;
 const disclosure = "Sends this page's errors and slow moments to the Teamup developers.";
-const switchName = "Send error reports from this browser";
+const switchName = "Error reports";
 type Report = {path: string; auth: string; body: string; status: number; refusal?: string};
 
 function traceRefusal(body: string): string | undefined {
@@ -129,7 +129,7 @@ async function closeSettings(page: Page) {
 }
 
 async function expectReportDisclosure(page: Page, panel: Locator) {
-  const name = "About Send error reports from this browser";
+  const name = "About Error reports";
   await panel.getByRole("button", {name, exact: true}).click();
   const bubble = page.getByRole("dialog", {name, exact: true});
   await expect(bubble.getByText(disclosure, {exact: true})).toBeVisible();

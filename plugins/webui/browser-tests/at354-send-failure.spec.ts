@@ -2,7 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test} from "./csp-test";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
-const uncertainText = "The message may have been sent. Retry sends the same message; it won't arrive twice.";
+const uncertainText = "It may have been sent. Retry won't send it twice.";
 
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });

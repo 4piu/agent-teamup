@@ -55,7 +55,7 @@ test("Access follows General, holds every access control, and General holds none
   const tabs = await panel.getByRole("tab").allTextContents();
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   expect(tabs).toEqual(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
-  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pair a browser", {exact: true}).first(), panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})]) await expect(gone).toHaveCount(0);
+  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pair a browser", {exact: true}).first(), panel.getByRole("combobox", {name: "New browser expiry", exact: true})]) await expect(gone).toHaveCount(0);
   // R-8 / AT220-01: General has no room-name row; the Room tab owns it.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
   await expect(panel.locator(".project-name-value")).toHaveCount(0);
@@ -63,7 +63,7 @@ test("Access follows General, holds every access control, and General holds none
   await panel.getByRole("tab", {name: "Access", exact: true}).click();
   await expect(panel.getByText("Pair a browser", {exact: true}).first()).toBeVisible();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
-  await expect(panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true})).toBeVisible();
+  await expect(panel.getByRole("combobox", {name: "New browser expiry", exact: true})).toBeVisible();
   await expect(panel.getByRole("textbox", {name: "Room name", exact: true})).toHaveCount(0);
   // Access also has no room-name row.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
@@ -177,7 +177,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   await expectBrowserExpiry(page, "My browser", "30");
   await expect(facts.filter({hasText: await expiryDateSuffix(page, "My browser")})).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
-  const defaults = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
+  const defaults = panel.getByRole("combobox", {name: "New browser expiry", exact: true});
   await expect(panel.getByText("Applies to browsers paired from now on")).toHaveCount(0);
   await defaults.selectOption("7");
   await expect(defaults).toHaveValue("7");
@@ -205,7 +205,7 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   const posts: string[] = [];
   await page.route(trustedPolicyURL, async (route) => { posts.push(route.request().postData() ?? ""); await route.continue(); });
   const panel = await openAccess(page);
-  const expiry = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
+  const expiry = panel.getByRole("combobox", {name: "New browser expiry", exact: true});
   await expect(expiry.locator("option")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
   await expiry.selectOption("7");
   await expect.poll(() => posts.length).toBe(1);
@@ -224,14 +224,14 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   });
   await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const again = await openAccess(page);
-  await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
+  await expect(again.getByRole("combobox", {name: "New browser expiry", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
   // A refused save shows its notice and leaves the stored value selected.
   await page.route(trustedPolicyURL, (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
-  await again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).selectOption("30");
+  await again.getByRole("combobox", {name: "New browser expiry", exact: true}).selectOption("30");
   // ca46296 M-098: the 5xx sentence is shared; raw response text stays hidden.
-  await expect(again.getByRole("alert").filter({hasText: "The room had a problem with this. Try again; if it keeps happening, restart the room."})).toBeVisible();
+  await expect(again.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toBeVisible();
   await expect(again.getByRole("alert")).not.toContainText("Could not save the policy.");
-  await expect(again.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
+  await expect(again.getByRole("combobox", {name: "New browser expiry", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
 });
 
 // The contract's pictures: two browsers at different expiries, the code unlocked and locked with its countdown hint, and an instruction draft.
@@ -337,7 +337,7 @@ for (const width of [1280, 390, 320]) for (const colorScheme of ["light", "dark"
     expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: info.outputPath(`access-${width}-${colorScheme}-${info.project.name}.png`)});
-    await panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true}).focus();
+    await panel.getByRole("combobox", {name: "New browser expiry", exact: true}).focus();
     await panel.getByRole("tab", {name: "Room", exact: true}).click();
     await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`general-${width}-${colorScheme}-${info.project.name}.png`)});

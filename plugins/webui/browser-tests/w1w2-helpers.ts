@@ -2,7 +2,7 @@ import {openSettings as openRoomSettings} from "./phone-controls";
 import {expect, type Page, type Locator} from "@playwright/test";
 
 export const changed = "Changed elsewhere. Your edit is kept. Reload to see the new value.";
-export const failure = "The room had a problem with this. Try again; if it keeps happening, restart the room.";
+export const failure = "Something went wrong. Try again.";
 export async function settings(page: Page) {
   const dialog = page.getByRole("dialog", {name: "Settings", exact: true});
   if (!await dialog.isVisible()) await openRoomSettings(page);

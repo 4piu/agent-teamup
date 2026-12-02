@@ -39,7 +39,7 @@ try {
   await expect(page.getByRole('menuitem', {name:'Change model',exact:true})).toBeVisible();
   await page.getByRole('menuitem', {name:'Change model',exact:true}).click();
   const dialog = page.getByRole('dialog', {name:`Change ${name}'s model`,exact:true});
-  await expect(dialog).toContainText("Applies from its next turn. The task it's working on now finishes on its current model.");
+  await expect(dialog).toContainText("Applies from its next turn.");
   await dialog.getByRole('combobox', {name:'Model',exact:true}).selectOption(model);
   if (effort) await dialog.getByRole('combobox', {name:'Effort',exact:true}).selectOption(effort);
   const admission = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/workers/${member}/commands`));

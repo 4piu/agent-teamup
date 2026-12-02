@@ -68,7 +68,7 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   const clientDialog = page.getByRole("dialog", {name: "Update the Web UI to 0.2.0?", exact: true});
   await expect(clientDialog).toContainText("The update is installed now. This page keeps the current version until you stop teamup open in its terminal, start it again and reload this page.");
   await clientDialog.getByRole("button", {name: "Update", exact: true}).click();
-  const terminalNote = "Update installed. Stop teamup open in its terminal, start it again, then reload this page.";
+  const terminalNote = "Update installed. Restart the page server, then reload.";
   // AT-426 moved explanatory plugin notes behind the row's info button; keep
   // the exact notice oracle and reach it through the shipped interaction.
   await webui.getByRole("button", {name: "About Web UI", exact: true}).click();
@@ -126,6 +126,11 @@ test("A-4 source project copy: Remove preserves settings, members and history", 
   await room.expectWorkersRunning(operator, actors.memberIDs);
   const panel = await openPlugins(page, room);
   await assertShippingAssets(page);
+  const manager = pluginRow(panel, page, "Managed agents");
+  await manager.getByRole("button", {name: "Remove", exact: true}).click();
+  const managerDialog = page.getByRole("dialog", {name: "Remove the session manager?", exact: true});
+  await expect(managerDialog.getByText("Managed agents stop. Conversations and settings are kept.", {exact: true})).toBeVisible();
+  await managerDialog.getByRole("button", {name: "Cancel", exact: true}).click();
   const bridge = pluginRow(panel, page, "Discord bridge");
   await expect(bridge.getByRole("button", {name: "Remove", exact: true})).toBeEnabled();
   let releaseRemove: (() => void) | undefined;
@@ -135,7 +140,7 @@ test("A-4 source project copy: Remove preserves settings, members and history", 
   try {
     await bridge.getByRole("button", {name: "Remove", exact: true}).click();
     const dialog = page.getByRole("dialog", {name: "Remove Discord bridge?", exact: true});
-    await expect(dialog).toContainText("It is turned off and removed from this project. Its settings are kept, so installing it again restores them.");
+    await expect(dialog.getByText("Its settings are kept.", {exact: true})).toBeVisible();
     await dialog.getByRole("button", {name: "Remove", exact: true}).click();
     await expect(bridge.locator(".plugin-state")).toHaveText("Removing…", {timeout: 1000});
     for (const button of await panel.locator(".plugin-row button").all()) await expect(button).toBeDisabled();

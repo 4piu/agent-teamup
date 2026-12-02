@@ -91,7 +91,7 @@ export async function personal(page: Page) {await navigation(page); await page.g
 export async function automatic(page: Page, on: boolean) {
   await openRoomSettings(page);
   const settings = page.getByRole('dialog', {name: 'Settings', exact: true});
-  await setChoiceByHit(settings.getByRole('checkbox', {name: 'Mark messages as read on scroll', exact: true}), on);
+  await setChoiceByHit(settings.getByRole('checkbox', {name: 'Mark read on scroll', exact: true}), on);
   await settings.getByRole('button', {name: 'Close', exact: true}).click();
 }
 export async function topAligned(page: Page, id: string) {

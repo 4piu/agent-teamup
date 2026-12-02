@@ -7,7 +7,7 @@ import {openSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 
 const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const instructions = "Every member reads these when it joins.";
-const reports = "Sends this page's errors and slow moments to the Teamup developers.";
+const reports = "Sends errors and slow moments to the developers.";
 const insecure = "Notifications require HTTPS or localhost.";
 const leftover = "Check for a leftover process, then Restart again.";
 
@@ -220,8 +220,37 @@ for (const width of [1440, 900, 390]) {
           await expect(bubble(page, name)).toBeHidden();
         }
       }
+      async function labelTipGeometry(surface: string) {
+        const rows = await panel.locator(".ui-form-label:has(.ui-info-tip):visible").evaluateAll(elements => elements.map(row => {
+          const label = row.querySelector<HTMLElement>(".ui-form-label-text")!;
+          const tip = row.querySelector<HTMLElement>(".ui-info-tip")!;
+          const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+          let node: Text | null = null;
+          for (let next = walker.nextNode(); next; next = walker.nextNode()) {
+            if (next.textContent?.trim()) node = next as Text;
+          }
+          if (!node) return {label: label.textContent?.trim() ?? "", missing: true};
+          const text = node.textContent ?? "";
+          const word = /\S+\s*$/.exec(text)!;
+          const range = document.createRange();
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].trimEnd().length);
+          const lines = Array.from(range.getClientRects());
+          const line = lines.at(-1)!;
+          const icon = tip.getBoundingClientRect();
+          return {label: label.textContent?.trim() ?? "", lineTop: line.top, lineBottom: line.bottom, iconTop: icon.top};
+        }));
+        await info.attach(`label-tip-geometry-${surface}.json`, {body: JSON.stringify(rows), contentType: "application/json"});
+        for (const row of rows) {
+          expect.soft(row.missing, `${surface}: ${row.label} has a last word`).not.toBe(true);
+          if (row.missing) continue;
+          expect.soft(row.iconTop, `${surface}: ${row.label} icon top starts in the last line`).toBeGreaterThanOrEqual(row.lineTop! - 0.5);
+          expect.soft(row.iconTop, `${surface}: ${row.label} icon top starts in the last line`).toBeLessThanOrEqual(row.lineBottom! + 0.5);
+        }
+      }
 
-      const reportName = "About Send error reports from this browser";
+      await labelTipGeometry("General");
+      const reportName = "About Error reports";
       const report = tip(panel, reportName);
       await expect(report).toBeVisible({timeout: 4000});
       await report.click();
@@ -232,6 +261,7 @@ for (const width of [1440, 900, 390]) {
       await scan("General notification warning", notificationWarning);
 
       await panel.getByRole("tab", {name: "Room", exact: true}).click();
+      await labelTipGeometry("Room");
       const roomInfo = "About Room instructions";
       await tip(panel, roomInfo).click();
       await scan("Room", roomInfo);
@@ -241,15 +271,22 @@ for (const width of [1440, 900, 390]) {
       await page.keyboard.press("Escape");
       await advanced.click();
       await expect(advanced).toHaveAttribute("aria-expanded", "true");
+      await labelTipGeometry("Advanced");
       await tip(panel, "About Advanced").click();
       await scan("Advanced", "About Advanced");
 
       await panel.getByRole("tab", {name: "Access", exact: true}).click();
       await expect(panel.getByText("Pair a browser", {exact: true})).toBeVisible();
       await expect(panel.getByLabel("Current pairing code", {exact: true})).toBeVisible();
+      await labelTipGeometry("Access");
       await scan("Access");
 
+      await panel.getByRole("tab", {name: "Attachments", exact: true}).click();
+      await labelTipGeometry("Attachments");
+      await scan("Attachments");
+
       await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
+      await labelTipGeometry("Plugins");
       await expect(panel.getByRole("heading", {name: "Install a plugin", level: 3})).toBeVisible();
       const pluginWarning = "Why Managed agents is unavailable";
       await tip(panel, pluginWarning).click();
@@ -262,6 +299,7 @@ for (const width of [1440, 900, 390]) {
       await scan("Plugins list leftover process", discordWarning);
 
       await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+      await labelTipGeometry("Diagnostics");
       for (const [name, surface] of [[pluginWarning, "details-managed-agents"], [discordWarning, "details-discord"]]) {
         await tip(panel, name).click();
         await expect(bubble(page, name)).toBeVisible();

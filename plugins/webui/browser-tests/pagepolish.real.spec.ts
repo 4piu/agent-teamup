@@ -406,9 +406,9 @@ const changeBehindThePage = (value: string) => room.operator(async handle => {
   const saved = await room.coreCall("PUT", `/v1/config/plugins/${PLUGIN}`, {expected_revision: document.body.revision, values: {restart_policy: {default: value}}}, handle);
   expect(saved.status, "setup: the other writer's save").toBe(200);
 });
-const restartSelect = (panel: Locator) => panel.getByRole("combobox", {name: "Managed agents after the server restarts", exact: true});
+const restartSelect = (panel: Locator) => panel.getByRole("combobox", {name: "After a restart", exact: true});
 
-test("T-8 General has no plugin or template block; Managed agents after the server restarts is a select that saves at once", async ({page}, info) => {
+test("T-8 General has no plugin or template block; After a restart is a select that saves at once", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "a setting is not a viewport matter");
   await open(page);
   let panel = await generalPanel(page);

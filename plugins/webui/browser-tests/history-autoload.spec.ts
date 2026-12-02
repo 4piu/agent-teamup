@@ -25,7 +25,7 @@ async function channel(page: Page, name: string) {
 }
 async function settings(page: Page) {
   await openRoomSettings(page);
-  return page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
+  return page.getByRole("checkbox", {name: "Load on scroll", exact: true});
 }
 const older = (url: string) => {
   const query = new URL(url).searchParams;
@@ -100,7 +100,7 @@ test("persisted off keeps keyboard/manual paging and can be changed back on", as
   await expectWindowCount(page, 200);
   await expect(scroller(page)).toBeFocused();
   await expect(await settings(page)).not.toBeChecked();
-  const reopened = page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
+  const reopened = page.getByRole("checkbox", {name: "Load on scroll", exact: true});
   await toggleChoiceAtPaintedCenter(page, reopened);
   await expect(reopened).toBeChecked();
   await page.reload();

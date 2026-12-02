@@ -89,7 +89,7 @@ test("the add picker expands the channel audience, not unrelated agents", async 
 test("last-used recipients are per channel, remembered after reload and restored after send", async ({page, request}) => {
   await load(page);
   const panel = await settings(page);
-  await setChoiceByHit(panel.getByRole("radio", {name: "The people I last wrote to in that channel", exact: true}));
+  await setChoiceByHit(panel.getByRole("radio", {name: "Last recipients", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await clearDefaultRecipients(page);
   await chooseRecipient(page, "mem_codex");
@@ -124,7 +124,7 @@ test("last-used defaults exclude dismissed recipients without changing an active
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);
   await page.getByRole("textbox", {name: "Message", exact: true}).fill("Keep my explicit draft");
   const panel = await settings(page);
-  await setChoiceByHit(panel.getByRole("radio", {name: "Everyone in the channel", exact: true}));
+  await setChoiceByHit(panel.getByRole("radio", {name: "Everyone", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await expect(page.locator(".recipient-chips li")).toHaveText(["Codex 01a0b89d"]);
   await page.getByRole("button", {name: "Send message", exact: true}).click();
@@ -138,17 +138,18 @@ test("Settings separates General, Room, Access, Attachments, Plugins and Diagnos
   await expect(panel.getByRole("tab")).toHaveText(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"]);
   const web = panel.getByRole("tab", {name: "General", exact: true});
   await expect(web).toHaveAttribute("aria-selected", "true");
-  await expect(panel.getByRole("radio", {name: "Everyone in the channel", exact: true})).toBeChecked();
+  await expect(panel.getByText("Default recipients", {exact: true})).toBeVisible();
+  await expect(panel.getByRole("radio", {name: "Everyone", exact: true})).toBeChecked();
   await expect(panel.locator(".plugin-row, .worker-card")).toHaveCount(0);
   await web.focus();
   await page.keyboard.press("ArrowRight");
   await expect(panel.getByRole("tab", {name: "Room", exact: true})).toBeFocused();
   await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toBeVisible();
-  await expect(panel.getByRole("radio", {name: "Everyone in the channel", exact: true})).toHaveCount(0);
+  await expect(panel.getByRole("radio", {name: "Everyone", exact: true})).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await expect(panel.getByRole("tab", {name: "Access", exact: true})).toBeFocused();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
-  await expect(panel.getByRole("radio", {name: "Everyone in the channel", exact: true})).toHaveCount(0);
+  await expect(panel.getByRole("radio", {name: "Everyone", exact: true})).toHaveCount(0);
   await page.keyboard.press("ArrowRight");
   await expect(panel.getByRole("tab", {name: "Attachments", exact: true})).toBeFocused();
   await expect(panel.getByRole("region", {name: "Room attachments", exact: true})).toBeVisible();

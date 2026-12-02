@@ -76,7 +76,7 @@ for(const code of ["teamup_updated","replaced","room_too_old"] as const){
     fault.dropEvents();
     await expect.poll(()=>intercepted,{timeout:15000}).toBe(1);
    }else{if(code==="teamup_updated")fault.refuseProtocol();else fault.refuseRoomProtocol();room.stopRoom();room.startRoom();}
-   const banner=code==="teamup_updated"?"Teamup was updated. Reload this page.":code==="replaced"?"This tab was replaced by a newer one.":"This app needs a newer Teamup room. Update Teamup in this project to continue.";
+   const banner=code==="teamup_updated"?"Teamup was updated. Reload this page.":code==="replaced"?"This tab was replaced by a newer one.":"Update Teamup to continue.";
    await expect(page.getByText(banner,{exact:true}),"setup: existing terminal banner reached").toBeVisible({timeout:15000});
    await expect(text).toHaveAttribute("readonly","");await expect(text).toHaveValue("Kept draft before loss");await retained(form);
    await text.evaluate(node=>{const e=new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData:new DataTransfer()});e.clipboardData?.setData("text/plain","must not insert");node.dispatchEvent(e);});

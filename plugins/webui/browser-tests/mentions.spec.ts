@@ -230,7 +230,7 @@ test("Mentions handles empty, error Retry, paging, live refresh, and opening", a
   await request.post(`${mock}/test/mention-pages`, {data: {fail_reads: 1}});
   // R-36a: only a refresh re-reads an open personal view; a cursor_reset is one.
   await request.post(`${mock}/test/pagepaths/action`, {data: {cursor_reset: true}});
-  await expect(page.getByRole("alert")).toContainText("The room had a problem with this. Try again; if it keeps happening, restart the room.");
+  await expect(page.getByRole("alert")).toContainText("Something went wrong. Try again.");
   await page.locator(".mentions-view").getByRole("alert").filter({hasText: "Couldn’t load mentions"}).getByRole("button", {name: "Retry", exact: true}).click();
   await expect(page.getByText("No one has mentioned you yet.")).toBeVisible();
 

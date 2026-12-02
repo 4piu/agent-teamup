@@ -93,7 +93,7 @@ for (const input of ["click", "Enter", "wheel then click"] as const) {
     if (input === "wheel then click") {
       // Keep the wheel gesture a navigation to the manual control.
       await openRoomSettings(page);
-      const auto = page.getByRole("checkbox", {name: "Load more messages on scroll", exact: true});
+      const auto = page.getByRole("checkbox", {name: "Load on scroll", exact: true});
       await toggleChoiceAtPaintedCenter(page, auto);
       await expect(auto).not.toBeChecked();
       await page.getByRole("button", {name: "Close", exact: true}).click();

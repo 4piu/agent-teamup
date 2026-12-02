@@ -16,7 +16,7 @@ for (const adapter of ["claude-stream-json", "codex-app-server", "opencode-servi
     if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
     await cardEdit(page, name, "Change model"); // WU-4: the ✎ on the card
     const dialog = page.getByRole("dialog", {name:`Change ${name}'s model`, exact:true});
-    await expect(dialog).toContainText("Applies from its next turn. The task it's working on now finishes on its current model.");
+    await expect(dialog).toContainText("Applies from its next turn.");
     await dialog.getByRole("combobox", {name:"Model", exact:true}).selectOption("model-no-levels");
     const pending = {...p6Command("change_model", {model:"model-no-levels", effort:null}), member_id:member};
     let admitted = false;

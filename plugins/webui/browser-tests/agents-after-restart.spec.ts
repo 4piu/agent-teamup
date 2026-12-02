@@ -11,7 +11,7 @@ test.beforeEach(async({request})=>{await request.post(`${mock}/test/reset`);awai
 const changedText="This setting changed elsewhere. It now shows the current value.";
 async function reopen(page:Page){await page.getByRole("dialog",{name:"Settings",exact:true}).getByRole("button",{name:"Close",exact:true}).click();await openRoomSettings(page);return room(page);}
 const labels=["Restart agents that were running","Start all agents","Leave all agents stopped"];
-function restartSelect(panel:Locator){return panel.getByRole("combobox",{name:"Managed agents after the server restarts",exact:true});}
+function restartSelect(panel:Locator){return panel.getByRole("combobox",{name:"After a restart",exact:true});}
 async function puts(request:APIRequestContext){return (await (await request.get(`${mock}/test/agents-restart-puts`)).json()).puts as Array<{expected_revision:string;values:unknown}>;}
 
 test("the restart select shows the room's value, reloads, and is accessible",async({page,request})=>{
@@ -59,7 +59,7 @@ test("a save refused as edited elsewhere reloads the configuration and says so",
  await expect(select).toHaveValue("off");await expect(select).toBeEnabled();
 });
 
-for(const [status,text] of [["422","Couldn't save: plugins/teamup.session-manager.json: restart_policy: not allowed"],["500","Couldn't save: The room had a problem with this. Try again; if it keeps happening, restart the room."]] as const){
+for(const [status,text] of [["422","Couldn't save: plugins/teamup.session-manager.json: restart_policy: not allowed"],["500","Couldn't save: Something went wrong. Try again."]] as const){
  test(`a restart save refused with ${status} keeps the previous value and says Couldn't save`,async({page,request})=>{
   const panel=await settings(page);const select=restartSelect(panel);
   await request.post(`${mock}/test/at12`,{data:{setting:{save:status}}});

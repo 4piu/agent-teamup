@@ -195,7 +195,7 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Room owns Room na
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   await expect(panel.getByRole("tab", {name: "General", exact: true}), "Settings opens on General").toHaveAttribute("aria-selected", "true");
   for (const section of ["Appearance", "Notifications", "Messages"]) await expect(panel.getByText(section, {exact: true}).first(), `General holds ${section}`).toBeVisible();
-  for (const gone of ["Room instructions", "Managed agents after the server restarts", "Stop an unused room after", "Longest message"]) await expect(panel.getByText(gone, {exact: true}), `General holds no ${gone}`).toHaveCount(0);
+  for (const gone of ["Room instructions", "After a restart", "Idle timeout", "Max message size"]) await expect(panel.getByText(gone, {exact: true}), `General holds no ${gone}`).toHaveCount(0);
   await expect(panel.getByRole("group", {name: "Room name", exact: true}), "General has no room-name row").toHaveCount(0);
   await panel.getByRole("tab", {name: "Room", exact: true}).click();
   await expect(panel.getByRole("tab", {name: "Room", exact: true})).toHaveAttribute("aria-selected", "true");
@@ -205,15 +205,15 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Room owns Room na
 // ---------------------------------------------------------------- B-5: the Room tab on a real room
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
-  ["", [["display_name", "Room name"], ["on_demand", "Start and stop the room automatically"], ["idle_timeout_ms", "Stop an unused room after"], ["allow_dismissed_rejoin", "Let removed agents join again"]]],
-  ["Messages and delivery", [["max_message_bytes", "Longest message"], ["land_message_count", "Messages shown per delivery"], ["excerpt_bytes", "Excerpt length"], ["max_tool_result_bytes", "Largest result shown to an agent"]]],
-  ["", [["normal_delay_ms", "Wait before a normal message wakes its recipient"], ["low_delay_ms", "Wait before a low message wakes its recipient"], ["fetch_interval_ms", "How often agents check for mail"]]],
-  ["Attachments and usage", [["max_attachment_bytes", "Largest attached file"], ["max_message_attachments", "Files per message"], ["attachments_warn_bytes", "Warn when attachments use more than"]]],
-  ["", [["usage_warn_percent", "Warn when an app's usage reaches"]]],
-  ["Logs and backups", [["log_max_bytes", "Start a new log file at"], ["log_keep", "Old log files kept"], ["backup_keep", "Backups kept"]]],
-  ["Advanced", [["connection_timeout_ms", "Close a silent connection after"], ["dormant_probe_interval_ms", "How often a waiting app looks for the room"], ["event_batch_window_ms", "Gather events for"],
-    ["event_retention_ms", "Keep the change log for"], ["max_replay_events", "Most changes caught up one by one"], ["idempotency_ttl_ms", "Remember retried requests for"],
-    ["service_change_rate_per_s", "Plugin changes per second"], ["service_change_burst", "Plugin changes in one burst"], ["format_version", "Settings file format"]]]
+  ["", [["display_name", "Room name"], ["on_demand", "Auto start/stop"], ["idle_timeout_ms", "Idle timeout"], ["allow_dismissed_rejoin", "Allow rejoin"]]],
+  ["Messages and delivery", [["max_message_bytes", "Max message size"], ["land_message_count", "Messages per delivery"], ["excerpt_bytes", "Excerpt length"], ["max_tool_result_bytes", "Max tool result"]]],
+  ["", [["normal_delay_ms", "Normal delay"], ["low_delay_ms", "Low delay"], ["fetch_interval_ms", "Mail check interval"]]],
+  ["Attachments and usage", [["max_attachment_bytes", "Max file size"], ["max_message_attachments", "Files per message"], ["attachments_warn_bytes", "Attachment warning"]]],
+  ["", [["usage_warn_percent", "Usage warning"]]],
+  ["Logs and backups", [["log_max_bytes", "Log file size"], ["log_keep", "Logs kept"], ["backup_keep", "Backups kept"]]],
+  ["Advanced", [["connection_timeout_ms", "Connection timeout"], ["dormant_probe_interval_ms", "Room check interval"], ["event_batch_window_ms", "Event batch window"],
+    ["event_retention_ms", "Change log retention"], ["max_replay_events", "Replay limit"], ["idempotency_ttl_ms", "Retry window"],
+    ["service_change_rate_per_s", "Plugin change rate"], ["service_change_burst", "Plugin change burst"], ["format_version", "File format"]]]
 ];
 
 test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and Default on a real room", async ({page, readscroll: f}) => {
@@ -226,26 +226,25 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
   await panel.getByRole("button", {name: /^Advanced/}).click();
 
   // TD-10, TD-13: every heading and entry in the table's order; each with its label; ST-9 removes raw key hint text.
-  let previous = -1;
   for (const [heading, entries] of GROUPS) {
     if (heading) {
       const title = panel.getByText(heading, {exact: true}).first();
       await expect(title, `heading ${heading}`).toBeVisible();
     }
     for (const [key, label] of entries) {
-      const labelBox = panel.getByText(label, {exact: true}).first(), keyBox = panel.getByText(key, {exact: true});
-      await expect(labelBox, `label ${label}`).toBeVisible();
+      const labelBox = panel.locator(`[data-config-key="${key}"] .ui-form-label-text`), keyBox = panel.getByText(key, {exact: true});
+      await expect(labelBox, `label ${label}`).toHaveText(label);
       await expect(keyBox.filter({visible:true}), `ST-9: no key hint ${key}`).toHaveCount(0);
     }
   }
-  // Order: read every label's document position in one pass.
-  const positions = await panel.locator("[role=tabpanel]").evaluate((root, labels) => {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found = new Map<string, number>();
-    let index = 0;
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) { const text = node.textContent?.trim() ?? ""; if (labels.includes(text) && !found.has(text)) found.set(text, index); index++; }
-    return labels.map(label => found.get(label) ?? -1);
-  }, GROUPS.flatMap(([heading, entries]) => [...(heading ? [heading] : []), ...entries.map(([, label]) => label)]));
-  for (const position of positions) { expect(position, "every heading and label is present").toBeGreaterThanOrEqual(0); expect(position, "table order").toBeGreaterThan(previous); previous = position; }
+  // Order: compare each label's aggregate text, so the final-word/icon wrapper
+  // may split text nodes without weakening the exact wording or sequence.
+  const expectedOrder = GROUPS.flatMap(([heading, entries]) => [...(heading ? [heading] : []), ...entries.map(([, label]) => label)]);
+  const actualOrder = await panel.locator("[role=tabpanel]").evaluate((root, expected) => [...root.querySelectorAll("legend, .ui-form-label-text")]
+    .filter(element => element.getClientRects().length > 0)
+    .map(element => element.textContent?.trim() ?? "")
+    .filter(text => expected.includes(text)), expectedOrder);
+  expect(actualOrder, "every heading and aggregate label appears in table order").toEqual(expectedOrder);
 
   const entry = (key: string) => panel.locator(`[data-config-key="${key}"]`);
   const numberOf = (key: string) => entry(key).getByRole("textbox").or(entry(key).getByRole("spinbutton")).first();
@@ -263,24 +262,16 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
     for (const [key, value] of Object.entries(values)) puts.push({key, value});
   });
 
-  // Opening units (TD-11) and Save hidden until a change (TD-12), the default in its info bubble (AT-426).
+  // Opening units (TD-11) and Save hidden until a change (TD-12). AT-444's
+  // approved info column is empty for Idle timeout, so it has no info icon.
   await expect(numberOf("idle_timeout_ms")).toHaveValue("10");
   await expect(unitOf("idle_timeout_ms")).toHaveValue(/minutes/);
   await expect(save("idle_timeout_ms")).toHaveCount(0);
   await expect(entry("idle_timeout_ms").getByText(/^Default:/)).toHaveCount(0);
   await expect(entry("log_keep").getByText(/^Default:/)).toHaveCount(0);
-  const defaultName = "About Stop an unused room after";
-  const defaultTip = entry("idle_timeout_ms").getByRole("button", {name: defaultName, exact: true});
-  const defaultBubble = page.getByRole("dialog", {name: defaultName, exact: true});
-  async function expectIdleDefault() {
-    await defaultTip.click();
-    await expect(defaultBubble.getByText("Default: 10 minutes", {exact: true})).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(defaultBubble).toBeHidden();
-  }
-  await expectIdleDefault();
+  await expect(entry("idle_timeout_ms").locator(".ui-info-tip")).toHaveCount(0);
 
-  // 15 minutes: one PUT of 900000; afterwards Save is gone and the default stays the same.
+  // 15 minutes: one PUT of 900000; afterwards Save is gone.
   await numberOf("idle_timeout_ms").fill("15");
   await expect(save("idle_timeout_ms")).toBeVisible();
   await numberOf("idle_timeout_ms").fill("10");
@@ -289,9 +280,8 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
   await numberOf("idle_timeout_ms").press("Enter"); // Enter saves too
   await expect.poll(() => puts.filter(put => put.key === "idle_timeout_ms").map(put => put.value)).toEqual([900000]);
   await expect(save("idle_timeout_ms")).toHaveCount(0);
-  await expectIdleDefault();
 
-  // Longest message 2 MB: past the maximum, shown in its own units, nothing sent.
+  // Max message size 2 MB: past the maximum, shown in its own units, nothing sent.
   const before = puts.length;
   await pick("max_message_bytes", "MB");
   await numberOf("max_message_bytes").fill("2");
