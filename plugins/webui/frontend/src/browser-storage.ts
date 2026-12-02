@@ -140,8 +140,8 @@ export function usePreference<K extends PreferenceName>(name: K, memberID?: stri
   useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   return [store.read(name, memberID), value => store.write(name, value, memberID)];
 }
-export function BrowserStorageNotice({locatorNotice = ""}: {locatorNotice?: string}) {
+export function BrowserStorageNotice() {
   const store = useBrowserStorage(); useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
-  const notices = [...(locatorNotice ? [locatorNotice] : []), ...new Set(store.notices())];
+  const notices = [...new Set(store.notices())];
   return notices.length ? createElement("div", {className:"authenticated-notice storage-notice preference-notice", role:"status"}, notices.map((n,i) => createElement("p", {key:i}, n))) : null;
 }

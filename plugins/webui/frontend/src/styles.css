@@ -1275,5 +1275,5 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .pane-notes { position: absolute; inset-inline: 0; bottom: 0; display: grid; margin: 0; background: var(--card); pointer-events: none; }
 .pane-notes > p { margin: 0; padding: var(--space-2); color: var(--muted-foreground); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
 /* AT-437: while the lines show, the list keeps their height clear below its last message and Jump to latest sits above them. */
-.message-pane > .messages-region { padding-bottom: calc(var(--space-4) + var(--pane-notes-height, 0px)); }
+.message-pane > .messages-region { padding-bottom: calc(var(--space-4) + var(--pane-notes-height, 0px)); scroll-padding-bottom: calc(var(--space-14) + var(--pane-notes-height, 0px)); }
 .message-pane > .new-messages { bottom: calc(var(--pane-notes-height, 0px) + .75rem); }
