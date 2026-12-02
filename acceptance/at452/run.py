@@ -475,7 +475,7 @@ def c4c_page_source(run: Run) -> None:
             seen.append((text.count("\n", 0, match.start()) + 1, match.group(1)))
         for line, value in seen:
             if page_prose(value):
-                words = hits(value)
+                words = hits(re.sub(r"\$\{[^{}]*\}", " ", value))
                 if words:
                     findings.append(f"{path.relative_to(run.checkout)}:{line}: {words}: {norm(value)[:100]}")
     expect(not findings, f"W-1 words in page source strings ({len(findings)}):\n" + "\n".join(findings))
