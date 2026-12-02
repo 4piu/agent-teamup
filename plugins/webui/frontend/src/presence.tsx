@@ -33,11 +33,11 @@ export const Presence = memo(function Presence({children, closing, reuse = false
   const release = useCallback(() => { if (!wasWanted.current) { last.current = null; render(); } }, []);
   useEffect(() => {
     if (wanted || !last.current) return;
-    if (!animateClose) { last.current = null; return; }
+    if (!animateClose) { release(); return; }
     // The fallback bound for a part whose own motion never reports an end; cleared when the part is wanted again or the owner unmounts.
     const timer = window.setTimeout(() => { last.current = null; render(); }, closeHold());
     return () => window.clearTimeout(timer);
-  }, [wanted !== null, animateClose]);
+  }, [wanted !== null, animateClose, release]);
   // One wrapper in every state, so the element is never remounted by the change from wanted to closing.
   if (!wanted && (!last.current || !animateClose)) return null;
   const element = last.current!;

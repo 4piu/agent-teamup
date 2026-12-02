@@ -156,3 +156,30 @@ it("releases an already closing part on the next owner commit after motion turns
   expect(document.getElementById("part")).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each([true, false])("releases the motion observer once closed with motion off (off before close: %s)", async offBeforeClose => {
+  vi.useFakeTimers();
+  const observe = vi.spyOn(MutationObserver.prototype, "observe");
+  const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+  try {
+    const render = await mount(wanted => <Presence>{wanted && <Part />}</Presence>);
+    if (offBeforeClose) document.documentElement.dataset.motion = "off";
+    await render(false);
+    if (!offBeforeClose) {
+      expect(document.getElementById("part")).not.toBeNull();
+      await act(async () => { document.documentElement.dataset.motion = "off"; });
+    }
+    expect(document.getElementById("part")).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    const motionObservers = observe.mock.calls.flatMap(([target, options], index) =>
+      target === document.documentElement && options?.attributeFilter?.includes("data-motion")
+        ? [observe.mock.contexts[index]]
+        : [],
+    );
+    if (!offBeforeClose) expect(motionObservers.length).toBeGreaterThan(0);
+    expect(motionObservers.filter(observer => !disconnect.mock.contexts.includes(observer))).toHaveLength(0);
+  } finally {
+    observe.mockRestore();
+    disconnect.mockRestore();
+  }
+});
