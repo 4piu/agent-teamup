@@ -116,7 +116,7 @@ for (const state of ["pending", "failed", "refused", "unknown"] as const) {
     const area = page.locator("#roster-panel .worker-removals");
     if (state === "pending") {
       const status = area.getByRole("status");
-      await expect(status).toHaveText(/^Removing opencode-worker a1b2c3… Waiting for the host · \d+s$/);
+      await expect(status).toHaveText(/^Removing opencode-worker a1b2c3… Waiting for the agent manager · \d+s$/);
       const age = async () => Number((await status.innerText()).match(/ · (\d+)s$/)![1]);
       const first = await age();
       await expect.poll(age, {timeout:2000, intervals:[100]}).toBeGreaterThanOrEqual(first + 1);

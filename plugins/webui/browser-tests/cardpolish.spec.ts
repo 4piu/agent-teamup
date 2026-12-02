@@ -154,7 +154,7 @@ test.describe("CARDPOLISH B-2 real room", () => {
     const item = page.getByRole("menuitem", {name: "Edit details", exact: true}); await expect(item).toBeVisible(); await item.click();
     const edit = page.getByRole("dialog", {name: "Edit CARDPOLISH owner-run agent", exact: true});
     await expect(edit).toBeVisible(); await expect(edit.getByText(/^Role:/)).toHaveCount(0);
-    await expect(edit.getByRole("button", {name: /^Make a (coordinator|worker)$/})).toHaveCount(0);
+    await expect(edit.getByRole("button", {name: /^(Make a coordinator|Remove coordinator role)$/})).toHaveCount(0);
     await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
   });
   test("value dialogs, standalone role confirmation, real profile PUT and device menu", async ({page}) => {
@@ -190,7 +190,9 @@ test.describe("CARDPOLISH B-2 real room", () => {
     const sent = page.waitForRequest(r => r.method() === "PUT" && new URL(r.url()).pathname.endsWith(`/members/${w.member}/profile`));
     await confirm.getByRole("button", {name: "Make coordinator", exact: true}).click(); expect((await sent).postDataJSON()).toMatchObject({profile: "coordinator"});
     await expect(confirm).toHaveCount(0); expect((await room.member(w.member)).profile).toBe("coordinator");
-    await openMenu(); await expect(page.getByRole("menuitem", {name: "Make a worker", exact: true})).toBeVisible();
+    await openMenu(); await page.getByRole("menuitem", {name: "Remove coordinator role", exact: true}).click();
+    const remove = page.getByRole("dialog", {name: `Remove ${w.name}'s coordinator role?`, exact: true});
+    await expect(remove).toBeVisible(); await remove.getByRole("button", {name: "Cancel", exact: true}).click();
   });
 });
 
@@ -204,7 +206,7 @@ test("CARDPOLISH B-3 one foot and Conversation / Actions tabs, empty and failed 
   await panel.getByRole("tab", {name: "Actions", exact: true}).click(); await expect(panel.getByText("No actions yet.", {exact: true})).toBeVisible();
   await page.keyboard.press("Escape"); fixture.hosts = [];
   await page.request.post(`${mock}/test/p6-event`, {data: {event_type: "host.updated", resource_type: "host", resource_id: "svc_00000000000000000000000001"}});
-  await expect(personRow(page, workerName)).toContainText("Host offline");
+  await expect(personRow(page, workerName)).toContainText("Agent manager offline");
   const offline = await openMemberCard(page, personRow(page, workerName));
   await expect(offline.locator(".member-card-footer").getByRole("button")).toHaveText(["Actions"]);
   await offline.getByRole("button", {name: "Actions", exact: true}).click();

@@ -67,7 +67,7 @@ async function loadFixture(page: Page, options: {busyActivity?: boolean; fillers
   await openPaired(page);
   await expectPageConnected(page);
   await showMembers(page);
-  await expect(row(page, names.pending)).toContainText("Waiting for the host");
+  await expect(row(page, names.pending)).toContainText("Waiting for the agent manager");
   return {fixture, roster, busyWorker: roster.find(member => member.id === "mem_at335_busy")!.worker};
 }
 
@@ -188,7 +188,7 @@ test("AT-335 B-1 / AT-369 MR-2: every member state is one 56px row with only the
         check(Math.abs(avatar!.x - title!.x), `${colorScheme} ${width}: avatar left edge matches the Members title`).toBeLessThanOrEqual(1);
       }
       check(row(page, names.busy).locator(".person-line"), `${colorScheme} ${width}: long activity is on line 2`).toContainText(longActivity);
-      check(row(page, names.pending).locator(".person-line"), `${colorScheme} ${width}: pending command is on line 2`).toContainText("Waiting for the host");
+      check(row(page, names.pending).locator(".person-line"), `${colorScheme} ${width}: pending command is on line 2`).toContainText("Waiting for the agent manager");
       if (width === 900 || width === 390) {
         const offline = await lineGeometry(row(page, names.offline));
         check(offline.seen?.right, `${colorScheme} ${width}: Last seen stays inside line 2`).toBeLessThanOrEqual(offline.lineRight + .5);

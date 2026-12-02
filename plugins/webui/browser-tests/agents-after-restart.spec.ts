@@ -83,7 +83,7 @@ for(const status of [404,500] as const){
 
 test("manager update and stop reason copy use the managed-agent restart dialog",async({page,request})=>{
  await request.post(`${mock}/test/at12`,{data:{plugin:{restart_needed:true,runtime_state:"stopping",runtime_reason:"stop_unconfirmed"},impact:true}});const panel=await settings(page);await panel.getByRole("tab",{name:"Plugins",exact:true}).click();
- const warningName = "Why Managed agents is unavailable";
+ const warningName = "Why Agent manager is unavailable";
  await panel.getByRole("button", {name: warningName, exact: true}).click();
  const warning = page.getByRole("dialog", {name: warningName, exact: true});
  await expect(warning.getByText("Update installed — Restart to apply", {exact: true})).toBeVisible();
@@ -95,5 +95,5 @@ test("manager update and stop reason copy use the managed-agent restart dialog",
 });
 
 test("a failed live member feed is never presented as zero working agents",async({page,request})=>{
- const panel=await settings(page);await panel.getByRole("tab",{name:"Plugins",exact:true}).click();await request.post(`${mock}/test/core-down`);await expect(page.locator(".connection")).not.toHaveAttribute("data-state","connected");await panel.getByRole("button",{name:"Restart",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Restart the session manager?"});await expect(dialog.getByText("Couldn't check which agents are working",{exact:true})).toBeVisible();await expect(dialog.getByText("No managed agents.",{exact:true})).toHaveCount(0);
+ const panel=await settings(page);await panel.getByRole("tab",{name:"Plugins",exact:true}).click();await request.post(`${mock}/test/core-down`);await expect(page.locator(".connection")).not.toHaveAttribute("data-state","connected");await panel.getByRole("button",{name:"Restart",exact:true}).click();const dialog=page.getByRole("dialog",{name:"Restart the agent manager?"});await expect(dialog.getByText("Couldn't check which agents are working",{exact:true})).toBeVisible();await expect(dialog.getByText("No managed agents.",{exact:true})).toHaveCount(0);
 });

@@ -36,7 +36,7 @@ async function busyModel(card: ReturnType<typeof personRow>) {
     // R-22/M-7: the newest busy model command names its requested pair, without age.
     await expect(card.getByText("Model changes to model-b · high after this turn", {exact:true})).toBeVisible();
     await expect(card.getByText("Changing model…", {exact:true})).toHaveCount(0);
-    await expect(card.getByText(/^Waiting for the host/)).toHaveCount(0);
+    await expect(card.getByText(/^Waiting for the agent manager/)).toHaveCount(0);
 }
 test.afterEach(async ({ request }) => { await request.post(`${mock}/test/reset`); });
 for (const kind of ["create", "add_existing", "change_model", "start", "stop", "clear", "compact", "stop_task"]) {
@@ -54,7 +54,7 @@ for (const kind of ["create", "add_existing", "change_model", "start", "stop", "
                 await expect(card.getByText(/^Creating .*…$/)).toHaveCount(0);
                 await expect(card.getByText("Changing model…", { exact: true })).toHaveCount(0);
             }
-            if (kind !== "change_model") await expect(card.getByText(/^Waiting for the host · \d+[smh]$/)).toBeVisible();
+            if (kind !== "change_model") await expect(card.getByText(/^Waiting for the agent manager · \d+[smh]$/)).toBeVisible();
             await closeMemberCard(page);
             if (!pass) {
                 const before = state.reads.length;
@@ -87,7 +87,7 @@ test("P6 R-47: reads all pages, shows the newest pending command, and removes a 
     state.items = [];
     await hint(page, items[1].command.command_id);
     card = await openMemberCard(page, personRow(page, name));
-    await expect(card.getByText(/^Waiting for the host/)).toHaveCount(0);
+    await expect(card.getByText(/^Waiting for the agent manager/)).toHaveCount(0);
     await expect(card.getByText(/^Creating /)).toHaveCount(0);
     await expect(card.getByText(/^Model changes to/)).toHaveCount(0);
 });
@@ -106,7 +106,7 @@ test("P6 R-13/R-47: pending age floors whole seconds, minutes and hours and tick
     const reads = state.reads.length;
     for (const [seconds, label] of [[0, "0s"], [59, "59s"], [60, "1m"], [3599, "59m"], [3600, "1h"], [108000, "30h"]] as const) {
         await page.clock.setFixedTime(new Date(now.getTime() + seconds * 1000));
-        await expect(card.getByText(`Waiting for the host · ${label}`, { exact: true })).toBeVisible({ timeout: 2200 });
+        await expect(card.getByText(`Waiting for the agent manager · ${label}`, { exact: true })).toBeVisible({ timeout: 2200 });
     }
     expect(state.reads).toHaveLength(reads);
 });
@@ -120,7 +120,7 @@ for (const stateName of ["pending", "failed"] as const)
         await request.post(`${mock}/test/worker`, { data: { member_id: member, display_name: "Saved member name", membership: "dismissed", presence: "offline", dismissed_at: new Date().toISOString() } });
         await load(page);
         // W4-4 / dev-notes 68ec779: removal area reuses WorkerCommandStatus.
-        const text = stateName === "pending" ? /^Removing Saved member name… Waiting for the host · \d+s$/ : "Removing Saved member name: Couldn't delete the conversation.";
+        const text = stateName === "pending" ? /^Removing Saved member name… Waiting for the agent manager · \d+s$/ : "Removing Saved member name: Couldn't delete the conversation.";
         const area = page.locator(".worker-removals");
         const outcome = area.getByRole(stateName === "pending" ? "status" : "alert");
         await expect(personRow(page, name)).toHaveCount(0);

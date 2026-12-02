@@ -12,7 +12,7 @@ test("B-5 page fixture: a non-operator has no Conversation on an online managed 
   await request.post(`${origin}/test/snapshot`,{data:{...snapshot,caller:{role:"agent",member_id:"mem_codex"}}});
   await openPaired(page);await expectPageConnected(page);
   if(!await personRow(page,worker.display_name).isVisible())await page.getByRole("button",{name:"Members",exact:true}).click();
-  await expect(personRow(page,worker.display_name)).not.toContainText("Host offline");
+  await expect(personRow(page,worker.display_name)).not.toContainText("Agent manager offline");
   await personRow(page,worker.display_name).getByRole("button",{name:`Actions for ${worker.display_name}`,exact:true}).click();
   await expect(page.getByRole("menu")).toBeVisible();await expect(page.getByRole("menuitem",{name:"Open conversation",exact:true})).toHaveCount(0);
 });

@@ -50,7 +50,7 @@ for (const effort of [null, "low"]) test(`NEXTMODEL M-7: busy waiting card effor
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name:"Members", exact:true}).click();
   const card = await openMemberCard(page, personRow(page, name));
   await expect(card.getByText(`Model changes to requested/model${effort ? ` · ${effort}` : ""} after this turn`, {exact:true})).toBeVisible();
-  await expect(card).not.toContainText("Waiting for the host");
+  await expect(card).not.toContainText("Waiting for the agent manager");
   await expect(card).not.toContainText("Changing model…");
   await expect(card.locator(".fact").filter({has:page.locator("dt", {hasText:/^Model$/})})).toContainText("model-a · high");
 });

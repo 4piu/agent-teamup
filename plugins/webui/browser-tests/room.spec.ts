@@ -305,7 +305,7 @@ test("P6 R-29/R-30/R-35: managed Pause is mail-only, and Stop current task is a 
   expect(posts).toEqual([{kind:"pause",args:{},idempotency_key:expect.any(String)}]);
   const after=await(await request.get(`${mock}/test/snapshot`)).json();
   expect(after.members.find((member:{id:string})=>member.id===worker.id).worker).toEqual(worker.worker);
-  await expect(person.locator(".person-badge")).toHaveText("Busy · mail paused");
+  await expect(person.locator(".person-badge")).toHaveText("Busy · messages paused");
   await person.hover();
   await opener.click();await page.getByRole("menuitem",{name:"Stop current task",exact:true}).click();
   const stop=page.getByRole("dialog",{name:"Stop current task for Worker?",exact:true});
@@ -369,7 +369,7 @@ test("canonical busy-plus-Pause and unavailable/offline recipients remain addres
   // The row is a glance: the avatar with its dot, the name and the activity line;
   // the model, context, limit, subagents and compaction are in the card.
   // ca46296 M-093 / P7 R-19: mail pause also qualifies the row badge.
-  await expect(busy.locator(".person-badge")).toHaveText("Busy · mail paused");
+  await expect(busy.locator(".person-badge")).toHaveText("Busy · messages paused");
   await expect(busy).not.toContainText("gpt-x");
   await expect(busy.locator(".session-title")).toHaveCount(0);
   const fact=(card:Locator,label:string)=>card.locator(".fact").filter({has:page.locator("dt",{hasText:new RegExp(`^${label}$`)})});

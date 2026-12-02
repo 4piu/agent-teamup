@@ -30,23 +30,6 @@ async function openAccess(page: Page) {
   return panel;
 }
 
-async function expiryDateSuffix(page: Page, name: string): Promise<RegExp> {
-  const response = await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`);
-  expect(response.ok()).toBe(true);
-  const state = await response.json();
-  const browser = state.view.clients.find((client: {name: string}) => client.name === name);
-  expect(browser?.expires_at).toBeTruthy();
-  // The 30-day expiry is rendered as a local date, with a year across a calendar boundary.
-  const date = await page.evaluate((timestamp: string) => {
-    const expiry = new Date(timestamp);
-    const options: Intl.DateTimeFormatOptions = {month: "short", day: "numeric"};
-    if (expiry.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
-    return new Intl.DateTimeFormat(undefined, options).format(expiry);
-  }, browser.expires_at);
-  const escapedDate = date.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`· Expires ${escapedDate}$`);
-}
-
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
 
 test("Access follows General, holds every access control, and General holds none of them", async ({page}) => {
@@ -55,7 +38,7 @@ test("Access follows General, holds every access control, and General holds none
   const tabs = await panel.getByRole("tab").allTextContents();
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   expect(tabs).toEqual(["General", "Room", "Access", "Attachments", "Plugins", "Diagnostics"].filter((name) => tabs.includes(name)));
-  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pair a browser", {exact: true}).first(), panel.getByRole("combobox", {name: "New browser expiry", exact: true})]) await expect(gone).toHaveCount(0);
+  for (const gone of [panel.getByRole("region", {name: "Trusted browsers", exact: true}), panel.getByText("Pair a browser", {exact: true}).first(), panel.getByRole("switch", {name: "Automatically revoke if inactive", exact: true})]) await expect(gone).toHaveCount(0);
   // R-8 / AT220-01: General has no room-name row; the Room tab owns it.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
   await expect(panel.locator(".project-name-value")).toHaveCount(0);
@@ -63,7 +46,8 @@ test("Access follows General, holds every access control, and General holds none
   await panel.getByRole("tab", {name: "Access", exact: true}).click();
   await expect(panel.getByText("Pair a browser", {exact: true}).first()).toBeVisible();
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
-  await expect(panel.getByRole("combobox", {name: "New browser expiry", exact: true})).toBeVisible();
+  await expect(panel.getByRole("switch", {name: "Automatically revoke if inactive", exact: true})).toBeVisible();
+  await expect(panel.getByRole("combobox", {name: "After", exact: true})).toBeVisible();
   await expect(panel.getByRole("textbox", {name: "Room name", exact: true})).toHaveCount(0);
   // Access also has no room-name row.
   await expect(panel.getByRole("group", {name: "Room name", exact: true})).toHaveCount(0);
@@ -161,12 +145,9 @@ test("at zero the code is loaded once, and a locked code counts down to reopenin
 test("each trusted browser has its own expiry, saved on change, and the default seeds new browsers", async ({page, request}) => {
   await pair(page);
   const panel = await openAccess(page);
-  const expiry = trustedBrowserRow(page, "My browser").getByRole("button", {name: "Expiry", exact: true});
-  await expiry.click();
-  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
-  await page.keyboard.press("Escape");
+  await expect(trustedBrowserRow(page, "My browser").getByRole("button", {name: "Change", exact: true})).toBeVisible();
   const facts = panel.locator(".trusted-browser-times");
-  await expect(facts.filter({hasText: "· Never expires"})).toBeVisible();
+  await expect(facts.filter({hasText: "· Not revoked automatically"})).toBeVisible();
   await expect(panel.getByText("Counts from when this browser last opened the Web UI")).toHaveCount(0); // no help text (UI round 2, B.4)
   const puts: string[] = [];
   await page.route(/\/trusted-clients\/wcl_/, async (route) => { if (route.request().method() === "PUT") puts.push(route.request().postData() ?? ""); await route.continue(); });
@@ -175,10 +156,14 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   expect(JSON.parse(puts[0])).toMatchObject({expire_after_days: 30});
   expect(JSON.parse(puts[0])).not.toHaveProperty("name");
   await expectBrowserExpiry(page, "My browser", "30");
-  await expect(facts.filter({hasText: await expiryDateSuffix(page, "My browser")})).toBeVisible();
+  await expect(facts.filter({hasText: "· Revoked after 30 days inactive"})).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
-  const defaults = panel.getByRole("combobox", {name: "New browser expiry", exact: true});
-  await expect(panel.getByText("Applies to browsers paired from now on")).toHaveCount(0);
+  const automatic = panel.getByRole("switch", {name: "Automatically revoke if inactive", exact: true});
+  const defaults = panel.getByRole("combobox", {name: "After", exact: true});
+  await expect(automatic).not.toBeChecked();
+  await expect(defaults).toBeDisabled();
+  await automatic.click();
+  await expect(defaults).toHaveValue("30");
   await defaults.selectOption("7");
   await expect(defaults).toHaveValue("7");
   const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
@@ -187,17 +172,18 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   // The second pairing changed the trust document, so this browser's copy is stale: the save is refused, never forced.
   // The owner sees the conflict notice, the list refreshed to the server's truth (the default is still 7, and the new
   // browser is listed with the 7 it copied), and repeats the choice against the current revision.
-  await defaults.selectOption("never");
+  await automatic.click();
   await expect(panel.getByRole("alert").filter({hasText: "Trusted browsers changed elsewhere. Review the list and try again."})).toBeVisible();
   await expect(defaults).toHaveValue("7");
   await expectBrowserExpiry(page, "Second browser", "7");
-  await defaults.selectOption("never");
-  await expect(defaults).toHaveValue("never");
+  await automatic.click();
+  await expect(automatic).not.toBeChecked();
+  await expect(defaults).toBeDisabled();
   await expectBrowserExpiry(page, "Second browser", "7");
   await expectBrowserExpiry(page, "My browser", "30");
   await chooseBrowserExpiry(page, "My browser", "never");
   await expectBrowserExpiry(page, "My browser", "never");
-  await expect(facts.filter({hasText: "· Never expires"}).first()).toBeVisible();
+  await expect(facts.filter({hasText: "· Not revoked automatically"}).first()).toBeVisible();
 });
 
 test("expiry presets save on select, keep a non-preset value, and show a failed save", async ({page}) => {
@@ -205,16 +191,18 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   const posts: string[] = [];
   await page.route(trustedPolicyURL, async (route) => { posts.push(route.request().postData() ?? ""); await route.continue(); });
   const panel = await openAccess(page);
-  const expiry = panel.getByRole("combobox", {name: "New browser expiry", exact: true});
-  await expect(expiry.locator("option")).toHaveText(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
+  const automatic = panel.getByRole("switch", {name: "Automatically revoke if inactive", exact: true});
+  const expiry = panel.getByRole("combobox", {name: "After", exact: true});
+  await expect(expiry.locator("option")).toHaveText(["1 day", "7 days", "30 days", "90 days"]);
+  await automatic.click();
   await expiry.selectOption("7");
-  await expect.poll(() => posts.length).toBe(1);
-  expect(posts[0]).toContain('"default_expire_after_days":7');
+  await expect.poll(() => posts.length).toBe(2);
+  expect(posts.at(-1)).toContain('"default_expire_after_days":7');
   await expect(expiry).toHaveValue("7");
   await expect(panel.getByRole("button", {name: "Save", exact: true})).toHaveCount(0);
-  await expiry.selectOption("never");
-  await expect.poll(() => posts.length).toBe(2);
-  expect(posts[1]).toContain('"default_expire_after_days":null');
+  await automatic.click();
+  await expect.poll(() => posts.length).toBe(3);
+  expect(posts[2]).toContain('"default_expire_after_days":null');
   // A stored value that is not a preset stays selectable as the current one.
   await page.unroute(trustedPolicyURL);
   await page.route(trustedClientsURL, async (route) => {
@@ -224,14 +212,31 @@ test("expiry presets save on select, keep a non-preset value, and show a failed 
   });
   await page.reload(); await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   const again = await openAccess(page);
-  await expect(again.getByRole("combobox", {name: "New browser expiry", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
+  await expect(again.getByRole("switch", {name: "Automatically revoke if inactive", exact: true})).toBeChecked();
+  await expect(again.getByRole("combobox", {name: "After", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
   // A refused save shows its notice and leaves the stored value selected.
   await page.route(trustedPolicyURL, (route) => route.fulfill({status: 500, contentType: "application/json", body: '{"error":{"message":"Could not save the policy."}}'}));
-  await again.getByRole("combobox", {name: "New browser expiry", exact: true}).selectOption("30");
+  await again.getByRole("combobox", {name: "After", exact: true}).selectOption("30");
   // ca46296 M-098: the 5xx sentence is shared; raw response text stays hidden.
   await expect(again.getByRole("alert").filter({hasText: "Something went wrong. Try again."})).toBeVisible();
   await expect(again.getByRole("alert")).not.toContainText("Could not save the policy.");
-  await expect(again.getByRole("combobox", {name: "New browser expiry", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
+  await expect(again.getByRole("combobox", {name: "After", exact: true}).locator("option:checked")).toHaveText("14 days (current)");
+});
+
+test("this browser is first when it was paired after two other browsers", async ({page, request}) => {
+  for (const name of ["First browser", "Second browser"]) {
+    const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
+    const response = await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name, code: state.code}});
+    expect(response.ok()).toBe(true);
+  }
+  await pair(page, "This one was paired last");
+  const panel = await openAccess(page);
+  const rows = panel.locator(".trusted-browser-list > li");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("This one was paired last");
+  await expect(rows.nth(0)).toContainText("This browser");
+  await expect(rows.nth(1)).toContainText("First browser");
+  await expect(rows.nth(2)).toContainText("Second browser");
 });
 
 // The contract's pictures: two browsers at different expiries, the code unlocked and locked with its countdown hint, and an instruction draft.
@@ -243,13 +248,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     const second = await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}});
     expect(second.ok()).toBe(true);
     const panel = await openAccess(page);
-    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Expiry", exact: true})).toBeVisible();
+    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Change", exact: true})).toBeVisible();
     await chooseBrowserExpiry(page, "My browser", "30");
     await expectBrowserExpiry(page, "My browser", "30");
     await expectBrowserExpiry(page, "Second browser", "never");
     const facts = panel.locator(".trusted-browser-times");
-    await expect(facts.filter({hasText: await expiryDateSuffix(page, "My browser")})).toHaveCount(1);
-    await expect(facts.filter({hasText: "· Never expires"})).toHaveCount(1);
+    await expect(facts.filter({hasText: "· Revoked after 30 days inactive"})).toHaveCount(1);
+    await expect(facts.filter({hasText: "· Not revoked automatically"})).toHaveCount(1);
     await expect(panel.locator(".pairing-code-expiry")).toHaveText(/^\d+:\d\d left$/);
     await panel.getByRole("region", {name: "Trusted browsers", exact: true}).scrollIntoViewIfNeeded();
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
@@ -279,7 +284,7 @@ for (const width of [1280, 390]) {
     const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
     expect((await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}})).ok()).toBe(true);
     const panel = await openAccess(page);
-    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Expiry", exact: true})).toBeVisible();
+    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Change", exact: true})).toBeVisible();
     await expect(panel.getByText("Pair a browser", {exact: true})).toHaveCount(1);
     await expect(panel.getByText("Pair another browser")).toHaveCount(0);
     const label = (await panel.getByText("Trusted browsers", {exact: true}).first().boundingBox())!;
@@ -292,7 +297,7 @@ for (const width of [1280, 390]) {
       // The action buttons keep their own space, and on phones sit below line 2.
       const name = (await row.locator(".trusted-browser-name").boundingBox())!;
       const actions = (await row.locator(".trusted-browser-actions").boundingBox())!;
-      const expire = (await row.getByRole("button", {name: "Expiry", exact: true}).boundingBox())!;
+      const expire = (await row.getByRole("button", {name: "Change", exact: true}).boundingBox())!;
       const revoke = (await row.getByRole("button", {name: "Revoke", exact: true}).boundingBox())!;
       if (width >= 640) {
         expect(actions.y).toBeLessThan(facts.y + facts.height);
@@ -337,7 +342,7 @@ for (const width of [1280, 390, 320]) for (const colorScheme of ["light", "dark"
     expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: info.outputPath(`access-${width}-${colorScheme}-${info.project.name}.png`)});
-    await panel.getByRole("combobox", {name: "New browser expiry", exact: true}).focus();
+    await panel.getByRole("switch", {name: "Automatically revoke if inactive", exact: true}).focus();
     await panel.getByRole("tab", {name: "Room", exact: true}).click();
     await expect(panel.getByRole("textbox", {name: "Room instructions", exact: true})).toBeVisible();
     await page.screenshot({path: info.outputPath(`general-${width}-${colorScheme}-${info.project.name}.png`)});

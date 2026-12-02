@@ -90,20 +90,23 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
     priority: "normal", created_at: at, read_state: [p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
   await readMessageEnd(page, page.locator('#message-scroller li[data-message-id="msg_079"]'));
   const row = page.locator('[data-message-id="msg_own_receipts"]');
-  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
-  const everyone = await receiptList(page, row);
-  await expect(everyone.locator("li").filter({hasText: "Owner"})).toHaveCount(1);
-  await page.keyboard.press("Escape");
-  const panel = await settings(page);
-  await setChoiceByHit(panel.getByRole("checkbox", {name: "Hide my receipts", exact: true}));
-  await panel.getByRole("button", {name: "Close", exact: true}).click();
-  // Hidden own receipt: one reader is left, so the trigger names that reader.
-  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Claude 98d7fe32; show who");
-  await page.reload();
+  // A fresh profile defaults to hiding this browser's own receipt.
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Claude 98d7fe32; show who");
   const others = await receiptList(page, row);
   await expect(others.locator("li")).toHaveCount(1);
   await expect(others.locator("li").filter({hasText: "Owner"})).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const panel = await settings(page);
+  await expect(panel.getByRole("checkbox", {name: "Hide my receipts", exact: true})).toBeChecked();
+  await setChoiceByHit(panel.getByRole("checkbox", {name: "Hide my receipts", exact: true}));
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+  // A stored false remains false across reloads, so this browser's receipt is shown.
+  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
+  await page.reload();
+  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
+  const everyone = await receiptList(page, row);
+  await expect(everyone.locator("li")).toHaveCount(2);
+  await expect(everyone.locator("li").filter({hasText: "Owner"})).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect.poll(async () => (await (await request.get(`${mock}/test/mailbox-calls`)).json())
     .some((call: {path: string; ids?: string[]}) => call.path.endsWith("/inbox:seen") && call.ids?.includes("msg_079"))).toBe(true);

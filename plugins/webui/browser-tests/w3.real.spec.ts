@@ -50,7 +50,7 @@ test("W3-1 R-18: Creating row, card and pending age",async({page})=>{
  expect((await room.coreCall<any>("GET",`/v1/members/${created.member_id}`,undefined,room.operator)).body.worker).toBeNull();
  await expect(personRow(page,name).locator(".person-badge")).toHaveText("Creating…");
  const card=await room.card(page,name);await expect(chips(card).getByText("Creating…",{exact:true})).toBeVisible();
- await expect(card).toContainText(`Creating ${name}…`);await expect(card).toContainText(/Waiting for the host · .+/);
+ await expect(card).toContainText(`Creating ${name}…`);await expect(card).toContainText(/Waiting for the agent manager · .+/);
 });
 test("W3-2 R-18/D-R21: Not reported yet has no worker actions",async({page})=>{
  const name="W3 Unreported";await room.create(name);await room.load(page);
@@ -185,8 +185,8 @@ test("W3-17 R-24: clear confirmation exact text, Cancel sends nothing, Clear sen
 test("W3-9 R-19/D-R21: host offline shows last reported time and keeps only room controls",async({page})=>{
  const name="W3 Offline",created=await reported(page,name);const doc=(await room.coreCall<any>("GET",`/v1/members/${created.member_id}`,undefined,room.operator)).body;
  room.teamup("plugin","disable","fu.host","--json");
- const row=personRow(page,name);await expect(row.getByText("Host offline",{exact:true})).toBeVisible();const card=await room.card(page,name);
- const offline=chips(card).locator(".ui-badge").filter({hasText:"Host offline · last reported"});await expect(offline).toHaveCount(1);
+ const row=personRow(page,name);await expect(row.getByText("Agent manager offline",{exact:true})).toBeVisible();const card=await room.card(page,name);
+ const offline=chips(card).locator(".ui-badge").filter({hasText:"Agent manager offline · last reported"});await expect(offline).toHaveCount(1);
  await expect(offline.locator("time")).toHaveAttribute("datetime",new Date(doc.worker.reported_at).toISOString());
  await expect(chips(card).locator("[data-historical]")).toContainText("Idle");await closeMemberCard(page);await menu(page,name,[]);
  await row.hover();

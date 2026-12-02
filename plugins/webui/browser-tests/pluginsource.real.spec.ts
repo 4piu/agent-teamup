@@ -241,11 +241,11 @@ test("A-1 base source install and existing workers survive candidate Managed age
   await room.launchClient();
   const panel = await openPlugins(page, room), file = room.managerPackage();
   await choose(page, panel, file);
-  const dialog = await description(page, "Replace Managed agents 0.1.0-dev with 0.2.0?", file, basename(file),
-    "Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.");
+  const dialog = await description(page, "Replace Agent manager 0.1.0-dev with 0.2.0?", file, basename(file),
+    "Restarting stops every managed agent. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.");
   await expect(dialog).toContainText(/Idle: 2|Activity unknown: PP Agent/);
   await dialog.getByRole("button", {name: "Replace", exact: true}).click();
-  await expect(row(panel, page, "Managed agents").getByText("Version 0.2.0", {exact: true})).toBeVisible();
+  await expect(row(panel, page, "Agent manager").getByText("Version 0.2.0", {exact: true})).toBeVisible();
   for (const member of actors.memberIDs) await expect.poll(() => workerLaunchCounts()[member] ?? 0).toBeGreaterThan(launchesBefore[member]);
   await room.expectWorkersRunning(op, actors.memberIDs);
   const plugins = await room.coreCall<{plugins: Plugin[]}>("GET", "/v1/plugins", undefined, op);

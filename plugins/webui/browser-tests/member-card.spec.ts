@@ -104,7 +104,7 @@ test("a person's card shows the status and presence, with no agent-only rows", a
   const human = personRow(page, "Reviewer");
   await expect(human.locator(".person-fact")).toHaveCount(0);
   const card = await openMemberCard(page, human);
-  await expect(card.locator(".member-card-chips")).not.toContainText(/BYOC|Managed/);
+  await expect(card.locator(".member-card-chips")).not.toContainText(/Unmanaged|Managed/);
   for (const label of ["Activity", "Delivery", "Model", "Context"]) await expect(card.locator("dt", {hasText: new RegExp(`^${label}$`)})).toHaveCount(0);
 });
 

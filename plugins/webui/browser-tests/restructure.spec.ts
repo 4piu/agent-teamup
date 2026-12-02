@@ -54,7 +54,7 @@ await loadDemo(page);
  await expect(page.getByRole("button",{name:"Room admin"})).toHaveCount(0);await expect(page.getByRole("button",{name:"Runtime / Workers"})).toHaveCount(0);
  if(page.viewportSize()!.width<600)await page.keyboard.press("Escape");
  await openRoomSettings(page);const settings=page.getByRole("dialog",{name:"Settings"});await settings.getByRole("tab",{name:"Plugins",exact:true}).click();
- await expect(settings.locator(".plugin-row").filter({hasText:"Managed agents"})).toContainText("On");
+ await expect(settings.locator(".plugin-row").filter({hasText:"Agent manager"})).toContainText("On");
  await expect(settings.locator(".plugin-row").filter({hasText:"Discord bridge"}).getByRole("button",{name:"Turn on"})).toBeVisible();
  for(const word of ["binding","revision","controller","adapter","Owner service"])await expect(settings.getByRole("tabpanel")).not.toContainText(new RegExp(word,"i"));
  await expect(settings.locator(".worker-card")).toHaveCount(0);await settings.getByRole("tab",{name:"Diagnostics",exact:true}).click();await expect(settings.locator(".worker-card")).toHaveCount(0);
@@ -262,7 +262,7 @@ test("Remove from room explains, confirms with Cancel focused, and removes", asy
   const menu = await openMenu(page, "Reviewer");
   await page.getByRole("menuitem", {name: "Remove from room"}).click();
   const dialog = page.getByRole("dialog", {name: "Remove Reviewer?"});
-  await expect(dialog.getByText("Its sessions and unread mail end for good.", {exact: true})).toBeVisible();
+  await expect(dialog.getByText("Its sessions and unread messages end for good.", {exact: true})).toBeVisible();
   await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
   await dialog.getByRole("button", {name: "Remove from room"}).click();
   await expect.poll(async () => (await (await request.get(`${mock}/test/last-member-mutation`)).json())?.path).toBe("/api/v1/members/human_peer:dismiss");

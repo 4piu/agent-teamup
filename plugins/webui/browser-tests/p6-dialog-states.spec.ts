@@ -36,7 +36,7 @@ async function placeholder(dialog: Locator, names: string[], text: string) {
 const status = {
     failed: "Couldn't load the agent choices. Trying again…",
     no_host: "Managed agents are starting or not running. Check them in Settings.",
-    many_hosts: "More than one host found. Can't choose yet.",
+    many_hosts: "More than one agent manager found. Can't choose yet.",
     no_template: "No template uses an app on this machine."
 };
 for (const mode of ["create", "add_existing"] as const) {

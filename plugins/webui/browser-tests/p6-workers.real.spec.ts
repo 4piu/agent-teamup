@@ -209,7 +209,7 @@ async function add(page: Page, mode: "create"|"add_existing", name: string, adap
   expect(admitted.request().postDataJSON()).toEqual({kind:mode,args,idempotency_key:expect.any(String)});
   const result=await admitted.json();expect(result.command.state).toBe("pending");
   if(mode==="create") await expect(dialog).toContainText(`Creating ${name}…`);
-  await expect(dialog.getByRole("status").filter({hasText:"Waiting for the host"})).toBeVisible();
+  await expect(dialog.getByRole("status").filter({hasText:"Waiting for the agent manager"})).toBeVisible();
   await finish(result.command.command_id);
   await expect(dialog).toHaveCount(0);
   await reportWorker(result.member_id,{adapter,model:selectedModel});
@@ -241,7 +241,7 @@ for(const option of ["keep","archive","delete"] as const) test(`P6 real managed 
   expect(removal.request().postDataJSON()).toMatchObject({kind:"remove",args:{conversation:option}});
   const removeCommand=await removal.json();
   const removalName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  await expect(row).toHaveCount(0);await expect(page.locator('.worker-removals p[role="status"]').filter({hasText:new RegExp(`^Removing ${removalName}… Waiting for the host · \\d+s$`)})).toBeVisible();
+  await expect(row).toHaveCount(0);await expect(page.locator('.worker-removals p[role="status"]').filter({hasText:new RegExp(`^Removing ${removalName}… Waiting for the agent manager · \\d+s$`)})).toBeVisible();
 
   await finish(removeCommand.command_id);
   await expect(page.getByText(new RegExp(`^Removing ${removalName}(?:…|:)`))).toHaveCount(0);

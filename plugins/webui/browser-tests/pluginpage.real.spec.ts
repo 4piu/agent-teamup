@@ -27,11 +27,11 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   const initialClient = room.clientExecutables();
   writeFileSync(join(room.evidence, "initial-client.json"), JSON.stringify(initialClient, null, 2));
   expect(initialClient.some(p => p.executable.includes("/0.1.0-dev/") && p.executable.endsWith("teamup-webui"))).toBe(true);
-  const manager = pluginRow(panel, page, "Managed agents");
+  const manager = pluginRow(panel, page, "Agent manager");
   await expect(manager.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
   await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
-  const dialog = page.getByRole("dialog", {name: "Update Managed agents to 0.2.0?", exact: true});
-  await expect(dialog).toContainText("Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.");
+  const dialog = page.getByRole("dialog", {name: "Update Agent manager to 0.2.0?", exact: true});
+  await expect(dialog).toContainText("Restarting stops every managed agent. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.");
   await expect(dialog).toContainText(/Idle: 2|Activity unknown: PP Agent/);
   room.release!.holdDownloads();
   try {
@@ -126,9 +126,9 @@ test("A-4 source project copy: Remove preserves settings, members and history", 
   await room.expectWorkersRunning(operator, actors.memberIDs);
   const panel = await openPlugins(page, room);
   await assertShippingAssets(page);
-  const manager = pluginRow(panel, page, "Managed agents");
+  const manager = pluginRow(panel, page, "Agent manager");
   await manager.getByRole("button", {name: "Remove", exact: true}).click();
-  const managerDialog = page.getByRole("dialog", {name: "Remove the session manager?", exact: true});
+  const managerDialog = page.getByRole("dialog", {name: "Remove the agent manager?", exact: true});
   await expect(managerDialog.getByText("Managed agents stop. Conversations and settings are kept.", {exact: true})).toBeVisible();
   await managerDialog.getByRole("button", {name: "Cancel", exact: true}).click();
   const bridge = pluginRow(panel, page, "Discord bridge");
@@ -195,7 +195,7 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     room.release!.mode = mode;
     const panel = await openPlugins(page, room);
     const webui = panel.locator(".plugin-row").filter({has: page.getByText("Web UI", {exact: true})});
-    const manager = panel.locator(".plugin-row").filter({has: page.getByText("Managed agents", {exact: true})});
+    const manager = panel.locator(".plugin-row").filter({has: page.getByText("Agent manager", {exact: true})});
     await expect(webui).toBeVisible(); await expect(manager).toBeVisible();
     await expect(webui.getByRole("button", {name: "Turn off", exact: true})).toHaveCount(0);
     await expect(webui.getByRole("button", {name: "Remove", exact: true})).toHaveCount(0);
@@ -216,8 +216,8 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     await manager.getByRole("button", {name: "Turn on", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Turn off", exact: true})).toBeEnabled();
     await manager.getByRole("button", {name: "Turn off", exact: true}).click();
-    const confirmation = page.getByRole("dialog", {name: "Turn off Managed agents?", exact: true});
-    await expect(confirmation.getByText("Managed agents stop. Conversations and history are kept.", {exact: true})).toBeVisible();
+    const confirmation = page.getByRole("dialog", {name: "Turn off the agent manager?", exact: true});
+    await expect(confirmation.getByText("Its managed agents stop. Conversations and history are kept.", {exact: true})).toBeVisible();
     await confirmation.getByRole("button", {name: "Turn off", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Turn on", exact: true})).toBeEnabled();
     if (test.info().project.name === "phone") {
@@ -268,13 +268,13 @@ test("A-5 lost install answer: manual Retry reuses the request and selects once"
   });
   try {
     const panel = await openPlugins(page, room, proxy.launchURL, proxy.output);
-    const manager = panel.locator(".plugin-row").filter({has: page.getByText("Managed agents", {exact: true})});
+    const manager = panel.locator(".plugin-row").filter({has: page.getByText("Agent manager", {exact: true})});
     const before = JSON.parse(readFileSync(join(room.project, ".teamup/toolchain.json"), "utf8"));
     const readsBefore = pluginReads;
     room.release!.holdDownloads();
     await expect(manager.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
     await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
-    const confirm = page.getByRole("dialog", {name: "Update Managed agents to 0.2.0?", exact: true});
+    const confirm = page.getByRole("dialog", {name: "Update Agent manager to 0.2.0?", exact: true});
     await confirm.getByRole("button", {name: "Update", exact: true}).click();
     const failure = panel.getByRole("alert").filter({hasText: "This change may have finished. Check the version shown before trying again."});
     await expect(failure).toBeVisible();

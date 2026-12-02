@@ -204,7 +204,7 @@ test("P6 R-30: a managed worker's mail Pause is available for every app", async 
   await dialog.getByRole("button",{name:"Pause room delivery",exact:true}).click();
   await expect(dialog).toHaveCount(0);
   expect((await(await request.get(`${mock}/test/worker-posts`)).json()).posts).toEqual([expect.objectContaining({member_id:"mem_worker1",kind:"pause",args:{}})]);
-  await expect(person.locator(".person-badge")).toHaveText("Busy · mail paused");
+  await expect(person.locator(".person-badge")).toHaveText("Busy · messages paused");
   const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
   expect(snapshot.members.find((member:{id:string}) => member.id === "mem_worker1").worker).toMatchObject({state:"running",sub_state:"busy"});
 });

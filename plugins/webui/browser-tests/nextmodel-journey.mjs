@@ -60,7 +60,7 @@ try {
   const fact = card.locator('.fact').filter({has:page.locator('dt', {hasText:/^Model$/})});
   await expect(fact.locator('dd')).toHaveText(pair(oldModel, oldEffort));
   await expect(card.getByText(`Model changes to ${pair(model, effort)} after this turn`, {exact:true})).toBeVisible();
-  await expect(card).not.toContainText('Waiting for the host');
+  await expect(card).not.toContainText('Waiting for the agent manager');
   await expect(card).not.toContainText('Changing model…');
   // Keep a desktop hover card engaged while the pending line disappears at
   // commit and the row shrinks; a stationary pointer on the avatar would leave it.

@@ -66,9 +66,9 @@ test("P6 sweep D-R36: a BYOC badge includes mail paused and drops it after resum
   await fixture.member({control_mode:"byoc", worker:null, presence:"online", mail_paused:true, activity:null});
   await people(page);
   const badge = personRow(page, "opencode-worker a1b2c3").locator(".person-badge");
-  await expect(badge).toContainText("· mail paused");
+  await expect(badge).toContainText("· messages paused");
   await fixture.member({mail_paused:false});
-  await expect(badge).not.toContainText("mail paused");
+  await expect(badge).not.toContainText("messages paused");
 });
 
 const descriptionRefusal = "Descriptions can be at most 4096 characters.";

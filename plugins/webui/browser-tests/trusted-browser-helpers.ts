@@ -11,9 +11,16 @@ export async function beginBrowserRename(page: Page, name: string): Promise<Loca
   return input;
 }
 export async function chooseBrowserExpiry(page: Page, name: string, days: string): Promise<void> {
-  await trustedBrowserRow(page, name).getByRole("button", {name: "Expiry", exact: true}).click();
-  const label = days === "never" ? "Never" : `After ${days} day${days === "1" ? "" : "s"}`;
-  await page.getByRole("menuitem", {name: label, exact: true}).click();
+  await trustedBrowserRow(page, name).getByRole("button", {name: "Change", exact: true}).click();
+  const popover = page.locator(".ui-popover").filter({has: page.getByRole("switch", {name: "Automatically revoke if inactive", exact: true})}).last();
+  const enabled = popover.getByRole("switch", {name: "Automatically revoke if inactive", exact: true});
+  if (days === "never") {
+    if (await enabled.isChecked()) await enabled.click();
+  } else {
+    if (!await enabled.isChecked()) await enabled.click();
+    await popover.getByRole("combobox", {name: "After", exact: true}).selectOption(days);
+  }
+  await page.keyboard.press("Escape");
 }
 // The menu has no selected-value control. Check the same exact saved value at
 // the fixture's public document seam, and its user-visible expiry on the row.
@@ -25,5 +32,5 @@ export async function expectBrowserExpiry(page: Page, name: string, days: string
     const client = state.view.clients.find((client: {name: string}) => client.name === name);
     return client ? client.expire_after_days == null ? "never" : String(client.expire_after_days) : "missing";
   }, {timeout: 15_000}).toBe(days);
-  await expect(trustedBrowserRow(page, name).locator(".trusted-browser-times")).toContainText(days === "never" ? "Never expires" : "Expires ");
+  await expect(trustedBrowserRow(page, name).locator(".trusted-browser-times")).toContainText(days === "never" ? "Not revoked automatically" : `Revoked after ${days} day${days === "1" ? "" : "s"} inactive`);
 }

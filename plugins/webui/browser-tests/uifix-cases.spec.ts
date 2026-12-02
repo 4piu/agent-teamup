@@ -126,7 +126,7 @@ test("A-4 an offline agent run by its own app with mail paused shows Mail paused
   await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
   if (page.viewportSize()!.width < 640) await page.getByRole("button", {name: "Members", exact: true}).click();
   const row = personRow(page, "opencode-worker a1b2c3");
-  await expect(row.locator(".person-badge")).toHaveText("Mail paused");
+  await expect(row.locator(".person-badge")).toHaveText("Messages paused");
   await expect(row.locator('.presence-dot[data-online="false"]')).toBeVisible();
   await expect(row.locator(".person-badge")).not.toContainText(/Online|Offline/);
 });

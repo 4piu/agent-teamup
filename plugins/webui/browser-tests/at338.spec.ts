@@ -124,9 +124,9 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
       await expect(rows).toHaveCount(3);
       expect.soft(await rows.getByText("This browser",{exact:true}).count()).toBe(1);
       for (const row of await rows.all()) {
-        for (const action of ["Rename","Expiry","Revoke"]) expect.soft(await row.getByRole("button",{name:action,exact:true}).count(), action).toBe(1);
+        for (const action of ["Rename","Change","Revoke"]) expect.soft(await row.getByRole("button",{name:action,exact:true}).count(), action).toBe(1);
         expect.soft(await row.getByRole("textbox").count(), "name is text until Rename").toBe(0);
-        expect.soft(await row.locator(".trusted-browser-times").innerText()).toMatch(/^Added .+ · (Expires .+|Never expires|Expiry too far ahead to show)$/);
+        expect.soft(await row.locator(".trusted-browser-times").innerText()).toMatch(/^Added .+ · (Revoked after \d+ days? inactive|Not revoked automatically)$/);
       }
       const code = panel.getByLabel("Current pairing code",{exact:true});
       await expect(code).not.toHaveText(/Locked|Unavailable|…/);

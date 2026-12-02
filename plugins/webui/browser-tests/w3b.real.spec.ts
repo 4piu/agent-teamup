@@ -167,7 +167,7 @@ for(const value of [null,"auto",300000] as const)for(const outcome of ["done","r
 test(`W3b-8 R-46: prefill ${value}, ${outcome}, stopped also offers limit`,async({page})=>{
  const {name,member_id}=await worker(page,codex,{autocompact:value,...(value===null?{state:"stopped",sub_state:null}:{})});
  const dialog=await choose(page,name,"Change auto-compact limit");await expect(dialog).toHaveAccessibleName(`Change ${name}'s auto-compact limit`);
- await expect(dialog.getByText("Applies when the worker next starts.",{exact:true})).toBeVisible();
+ await expect(dialog.getByText("Applies when the agent next starts.",{exact:true})).toBeVisible();
  const choice=select(dialog,"Auto-compact"),button=dialog.getByRole("button",{name:"Change limit",exact:true});
  if(value===null){await expect(choice.locator("option:checked")).toHaveText("Choose");await expect(choice.locator("option:checked")).toHaveJSProperty("disabled",true);await expect(button).toBeDisabled();}
  else if(value==="auto"){await defaultChoice(dialog);await expect(button).toBeEnabled();}

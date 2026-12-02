@@ -207,7 +207,7 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Room owns Room na
 const GROUPS: Array<[string, Array<[string, string]>]> = [
   ["", [["display_name", "Room name"], ["on_demand", "Auto start/stop"], ["idle_timeout_ms", "Idle timeout"], ["allow_dismissed_rejoin", "Allow rejoin"]]],
   ["Messages and delivery", [["max_message_bytes", "Max message size"], ["land_message_count", "Messages per delivery"], ["excerpt_bytes", "Excerpt length"], ["max_tool_result_bytes", "Max tool result"]]],
-  ["", [["normal_delay_ms", "Normal delay"], ["low_delay_ms", "Low delay"], ["fetch_interval_ms", "Mail check interval"]]],
+  ["", [["normal_delay_ms", "Normal priority delay"], ["low_delay_ms", "Low priority delay"], ["fetch_interval_ms", "Message check interval"]]],
   ["Attachments and usage", [["max_attachment_bytes", "Max file size"], ["max_message_attachments", "Files per message"], ["attachments_warn_bytes", "Attachment warning"]]],
   ["", [["usage_warn_percent", "Usage warning"]]],
   ["Logs and backups", [["log_max_bytes", "Log file size"], ["log_keep", "Logs kept"], ["backup_keep", "Backups kept"]]],

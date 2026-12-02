@@ -261,7 +261,7 @@ test.describe("B-3 the member menu (WU-9, WU-10, WU-11, WU-L3)", () => {
     const labels = (await itemsOf(menu)).map(label => label.replace(/^(Message [^#]*?)( in # .*)?$/, "$1").trim());
     // Busy worker, adapter offers no stop_task or compact: Open | Run: Stop | Room | Remove.
     expect(labels).toEqual(["Open conversation", `Message ${name}`, "Stop", "Edit details", "Make a coordinator", "Pause room delivery", "Move up", "Move down", "Remove from room"]);
-    for (const gone of ["Change model", "Change auto-compact limit", "Make a worker"]) await expect(menu.getByRole("menuitem", {name: gone, exact: true})).toHaveCount(0);
+    for (const gone of ["Change model", "Change auto-compact limit", "Remove coordinator role"]) await expect(menu.getByRole("menuitem", {name: gone, exact: true})).toHaveCount(0);
     await expect(menu.getByRole("separator")).toHaveCount(3); // Open | Run | Room | Remove
   });
 

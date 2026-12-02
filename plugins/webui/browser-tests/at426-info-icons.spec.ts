@@ -145,7 +145,7 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   await plugins(page);
   const panel = await settings(page);
   await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
-  for (const [plugin, description] of [["Managed agents", "Update installed — Restart to apply"], ["Discord bridge", leftover]]) {
+  for (const [plugin, description] of [["Agent manager", "Update installed — Restart to apply"], ["Discord bridge", leftover]]) {
     const name = `Why ${plugin} is unavailable`;
     const warning = tip(panel, name);
     await expect(warning).toBeVisible({timeout: 4000});
@@ -157,7 +157,7 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   }
   await expect(panel.getByText("Version 2.0.0 (running 1.0.0)", {exact: true})).toBeVisible();
   await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-  for (const [plugin, description] of [["Managed agents", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
+  for (const [plugin, description] of [["Agent manager", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
     const card = panel.locator(".runtime-card").locator("details").filter({has: page.locator("summary").getByText(plugin, {exact: true})});
     const name = `Why ${plugin} is unavailable`;
     const warning = tip(panel, name);
@@ -333,7 +333,7 @@ for (const width of [1440, 900, 390]) {
       await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
       await labelTipGeometry("Plugins");
       await expect(panel.getByRole("heading", {name: "Install a plugin", level: 3})).toBeVisible();
-      const pluginWarning = "Why Managed agents is unavailable";
+      const pluginWarning = "Why Agent manager is unavailable";
       await tip(panel, pluginWarning).click();
       await expect(bubble(page, pluginWarning)).toBeVisible();
       await page.screenshot({path: info.outputPath(`plugin-warning-${width}-${theme}.png`), animations: "disabled"});

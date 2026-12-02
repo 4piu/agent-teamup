@@ -35,9 +35,9 @@ test("P6 C15 / I3: mail pause remains independent as live worker reports change"
   await fixture.member({mail_paused:true, worker:p6Worker("running", "busy")});
   await openPeople(page);
   const row = personRow(page, name);
-  await expect(row.locator(".person-badge")).toHaveText("Busy · mail paused");
+  await expect(row.locator(".person-badge")).toHaveText("Busy · messages paused");
   await fixture.member({worker:p6Worker("stopped")});
-  await expect(row.locator(".person-badge")).toHaveText("Stopped · mail paused");
+  await expect(row.locator(".person-badge")).toHaveText("Stopped · messages paused");
   await fixture.member({mail_paused:false});
   await expect(row.locator(".person-badge")).toHaveText("Stopped");
 });
@@ -52,7 +52,7 @@ test("P6 I2 / I7: host.updated makes the last state historical and removes host-
   await expect(row.locator(".person-badge")).toHaveText("Stopped");
   fixture.hosts = [];
   expect((await page.request.post(`${mock}/test/p6-event`, {data:{event_type:"host.updated", resource_type:"host", resource_id:"svc_00000000000000000000000001"}})).ok()).toBe(true);
-  await expect(row.getByText("Host offline", {exact:true})).toBeVisible();
+  await expect(row.getByText("Agent manager offline", {exact:true})).toBeVisible();
   await expect(row.locator("[data-historical]")).toContainText("Stopped");
   await row.hover();
   await row.getByRole("button", {name:`Actions for ${name}`}).click();
