@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {act} from "react";
-import {createRoot} from "react-dom/client";
+import {createRoot, type Root} from "react-dom/client";
 import {afterEach, describe, expect, it} from "vitest";
 import {PluginList, pluginName} from "./runtime-ui";
 import type {RuntimeView} from "./runtime";
@@ -23,14 +23,21 @@ const plugins = [
 HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
 HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) { this.removeAttribute("open"); };
 let host: HTMLElement | undefined;
-function render() {
+let root: Root | undefined;
+function render(installed = plugins) {
   host = document.createElement("div");
   document.body.append(host);
-  const runtime = {open: true, loading: false, loaded: true, plugins, pluginPending: {}, releases: {releases_state: "none", plugins: []}} as unknown as RuntimeView;
-  act(() => createRoot(host!).render(<PluginList runtime={runtime} controller={{runtime: {}, current: () => ({})} as unknown as RoomController} membersAvailable={false}/>));
+  const runtime = {open: true, loading: false, loaded: true, plugins: installed, pluginPending: {}, releases: {releases_state: "none", plugins: []}} as unknown as RuntimeView;
+  root = createRoot(host);
+  act(() => root!.render(<PluginList runtime={runtime} controller={{runtime: {}, current: () => ({})} as unknown as RoomController} membersAvailable={false}/>));
   return host;
 }
-afterEach(() => { host?.remove(); host = undefined; });
+afterEach(() => {
+  act(() => root?.unmount());
+  root = undefined;
+  host?.remove();
+  host = undefined;
+});
 const rows = (h: HTMLElement) => Object.fromEntries([...h.querySelectorAll("li.plugin-row")].map(li => [li.querySelector("strong")!.textContent!, li.querySelector("div")!.textContent!]));
 describe("PLUGINNAME U-1", () => {
   it("PN-1 names", () => {
@@ -59,6 +66,17 @@ describe("PLUGINNAME U-1", () => {
     const row = h.querySelector("li.plugin-row")!;
     act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === "Turn off")!.click(); });
     expect(document.querySelector("dialog > p")?.textContent).toBe("Managed agents stop. Conversations and history are kept.");
+  });
+  it.each([
+    ["teamup.session-manager", undefined, undefined],
+    ["teamup.discord-bridge", undefined, undefined],
+    ["third-party.named", "Named plugin", undefined],
+    ["third-party.unnamed", "   ", "third-party.unnamed"],
+  ])("shows the Turn off context for %s only when its ID is its name", (id, display_name, context) => {
+    const h = render([plugin(id, {display_name})]);
+    act(() => { [...h.querySelectorAll<HTMLButtonElement>("li.plugin-row button")].find(b => b.textContent === "Turn off")!.click(); });
+    const dialog = document.querySelector("dialog[open]")!;
+    expect(dialog.querySelector(".ui-dialog-context")?.textContent).toBe(context);
   });
   it("PN-3 dialog titles", () => {
     const h = render();

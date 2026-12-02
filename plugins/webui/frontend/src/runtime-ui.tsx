@@ -123,8 +123,12 @@ function detailWarning(plugin: PluginStatus): ReactNode {
   return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;
 }
 
+function pluginDisplayName(plugin: Pick<PluginStatus, "plugin_id" | "display_name">): string | undefined {
+  return pluginNames[plugin.plugin_id]?.[0] ?? (plugin.display_name?.trim() || undefined);
+}
+
 export function pluginName(plugin: Pick<PluginStatus, "plugin_id" | "display_name">): string {
-  return pluginNames[plugin.plugin_id]?.[0] ?? (plugin.display_name?.trim() || plugin.plugin_id);
+  return pluginDisplayName(plugin) ?? plugin.plugin_id;
 }
 
 /**
@@ -188,7 +192,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       <h3 className="runtime-subheading">Available</h3><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
     <PackageSource runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>
-    <Presence>{confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
+    <Presence>{confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={pluginDisplayName(confirmOff) ? undefined : confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop. Conversations and history are kept.</p>
