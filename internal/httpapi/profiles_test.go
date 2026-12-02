@@ -31,6 +31,7 @@ func TestDiagnosticsProfileGating(t *testing.T) {
 	t.Run("off", func(t *testing.T) {
 		check(t, "heap", operator, http.StatusConflict, "profiling_off")
 	})
+	f.server.profiling = true
 	t.Run("agent", func(t *testing.T) {
 		check(t, "heap", agent, http.StatusForbidden, "forbidden")
 	})
@@ -38,7 +39,6 @@ func TestDiagnosticsProfileGating(t *testing.T) {
 		check(t, "heap", service, http.StatusForbidden, "forbidden")
 	})
 
-	f.server.profiling = true
 	for _, path := range []string{"threads", "heap?seconds=1", "cpu?seconds=", "cpu?seconds=0", "cpu?seconds=121", "cpu?seconds=1.5", "cpu?seconds=1&seconds=2"} {
 		t.Run(path, func(t *testing.T) {
 			check(t, path, operator, http.StatusBadRequest, "invalid_request")

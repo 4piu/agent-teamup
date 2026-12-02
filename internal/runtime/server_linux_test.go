@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -108,10 +110,44 @@ func newDrainTestServerWithSessions(t *testing.T, sessionConfig session.Config) 
 
 func TestBeginDrainIsIdempotentStartsBudgetAtRequestAndFreezesControls(t *testing.T) {
 	server, store, boot, operator := newDrainTestServer(t)
+	api, err := httpapi.New(httpapi.Config{
+		Repository: server.repository, Ready: server.isReady, Gate: server.gate, Profiling: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.api = api
+	mux := http.NewServeMux()
+	api.Register(mux)
+	ctx, cancel := context.WithCancel(context.Background())
+	profile := &drainProfileProbe{
+		Context: ctx, ResponseRecorder: httptest.NewRecorder(), recording: make(chan struct{}),
+	}
+	request := httptest.NewRequest(http.MethodGet, "/v1/diagnostics/profiles/cpu?seconds=2", nil).WithContext(profile)
+	request.Header.Set("Authorization", "TeamupSession "+string(operator.Handle))
+	request.Header.Set(activity.IntentHeader, activity.IntentPassive)
+	profileDone := make(chan struct{})
+	go func() {
+		defer close(profileDone)
+		mux.ServeHTTP(profile, request)
+	}()
+	defer func() {
+		cancel()
+		<-profileDone
+	}()
+	select {
+	case <-profile.recording:
+	case <-profileDone:
+		t.Fatalf("CPU profile did not start: status=%d body=%s", profile.Code, profile.Body)
+	case <-time.After(time.Second):
+		t.Fatal("CPU profile did not start")
+	}
+
 	blocker, err := store.BeginWrite(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer blocker.Rollback()
 	mutationDone := make(chan error, 1)
 	go func() {
 		_, updateErr := server.repository.UpdateMemberMetadata(context.Background(),
@@ -155,6 +191,20 @@ func TestBeginDrainIsIdempotentStartsBudgetAtRequestAndFreezesControls(t *testin
 	if manual.Code != http.StatusServiceUnavailable {
 		t.Fatalf("manual hold during drain status=%d", manual.Code)
 	}
+	select {
+	case <-profileDone:
+		var result struct {
+			Error struct{ Code, Message string }
+		}
+		if err := json.Unmarshal(profile.Body.Bytes(), &result); err != nil ||
+			profile.Code != http.StatusServiceUnavailable || result.Error.Code != "server_stopping" ||
+			result.Error.Message != "server is stopping" {
+			t.Errorf("profile during pending domain drain: status=%d type=%s error=%+v, want 503 server_stopping",
+				profile.Code, profile.Header().Get("Content-Type"), result.Error)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("CPU profile remained open during pending domain drain")
+	}
 
 	if err := blocker.Rollback(); err != nil {
 		t.Fatal(err)
@@ -177,6 +227,28 @@ func TestBeginDrainIsIdempotentStartsBudgetAtRequestAndFreezesControls(t *testin
 	if server.isReady() {
 		t.Fatal("late publication acknowledgement restored readiness during drain")
 	}
+}
+
+type drainProfileProbe struct {
+	context.Context
+	*httptest.ResponseRecorder
+	authenticated atomic.Bool
+	recording     chan struct{}
+	once          sync.Once
+}
+
+func (probe *drainProfileProbe) Header() http.Header {
+	probe.authenticated.Store(true)
+	return probe.ResponseRecorder.Header()
+}
+
+func (probe *drainProfileProbe) Done() <-chan struct{} {
+	// The session expiry header has been set. The capture next selects on
+	// cancellation after the profiler has started.
+	if probe.authenticated.Load() {
+		probe.once.Do(func() { close(probe.recording) })
+	}
+	return probe.Context.Done()
 }
 
 // waitIdleDeadline lets the test server's 1 ms deadlines pass.
