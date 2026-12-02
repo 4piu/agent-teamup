@@ -56,3 +56,21 @@
 .ui-truncated-text[data-fitted] { position: relative; }
 .ui-truncated-text[data-fitted] > :is(.ui-truncated-head, .ui-truncated-tail) { opacity: 0; }
 .ui-truncated-fitted { position: absolute; inset: 0; white-space: nowrap; overflow: hidden; }
+
+/* MB-10 gives the floating count badge a solid accent and a round shape. */
+.new-messages > .ui-badge {
+  position: absolute;
+  inset-block-start: calc(var(--space-1) * -1);
+  inset-inline-end: calc(var(--space-2) * -1);
+  display: grid;
+  place-items: center;
+  min-width: var(--space-5);
+  height: var(--space-5);
+  padding-inline: var(--space-1);
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}

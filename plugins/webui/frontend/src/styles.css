@@ -68,7 +68,6 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .conversation { --gutter: var(--space-4); background: var(--surface-base); min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: clip; }
 .conversation-top { flex: 0 1 auto; min-height: 0; max-height: 30%; overflow: auto; padding: var(--space-4) var(--gutter) 0; }
 .message-pane { position: relative; flex: 1 1 0; min-height: 3rem; display: flex; flex-direction: column; overflow: clip; }
-.new-messages { position: absolute; bottom: .75rem; left: 50%; transform: translateX(-50%); border: 1px solid var(--primary); border-radius: 999px; padding: var(--space-1_5) var(--space-4); background: var(--card); color: var(--foreground); box-shadow: var(--shadow-sm); cursor: pointer; }
 .notice { margin: 0 0 var(--space-4); border-radius: var(--radius-lg); padding: var(--space-4) var(--space-4); }
 .notice { display: flex; gap: var(--space-2); flex-direction: column; }
 .composer .notice > p { margin: 0; }
@@ -406,8 +405,18 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .connection .status-dot { width: .75rem; height: .75rem; }
 
 
-.new-messages { position: absolute; bottom: .75rem; right: 1rem; left: auto; transform: none; border: 1px solid var(--border); border-radius: 999px;
-  background: var(--card); color: var(--foreground); box-shadow: var(--shadow-sm); padding: var(--space-1_5) var(--space-2_5); }
+.icon-button.new-messages {
+  position: absolute;
+  inset-inline-end: var(--space-4);
+  bottom: var(--space-3);
+  width: var(--space-10) !important;
+  height: var(--space-10) !important;
+  border: 1px solid var(--border);
+  border-radius: 50% !important;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
 
 .message-row { position: relative; }
 /* The header (artboard 5): sender, time and a priority badge on one line, the recipients under it, the actions at the right. */
@@ -492,7 +501,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 /* In a pane too short to scroll comfortably (a landscape phone), a floating
    button would cover the messages themselves; End still jumps to the latest. */
 .message-pane { container-type: size; container-name: message-pane; }
-@container message-pane (max-height: 7rem) { .new-messages { display: none; } }
+@container message-pane (max-height: 7rem) { .icon-button.new-messages { display: none; } }
 @media (hover: none) { .actions-toggle { opacity: 1; } }
 /* Restructure (owner, 2026-10-13): Settings, Add agent and the person menu. */
 .segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; margin-bottom: var(--space-2_5); }

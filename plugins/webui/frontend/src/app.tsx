@@ -48,6 +48,7 @@ import {QuestionsView, useQuestionCount} from "./questions-view";
 import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, AttachmentPicker, DraftAttachments, useAttachmentLimits} from "./attachments";
 import type {AttachmentEntry} from "./types";
 import {IconButton} from "./icons";
+import {JumpToLatestButton} from "./jump-to-latest-button";
 import {useNotifications, bellView} from "./notifications";
 import {moreMenuItems} from "./more-menu";
 import {lastRecipients, rememberRecipients, sendKeyAction, useBrowserStorage, useRecipientDefault, useReadReceiptDisplay, useSendKey, useHistoryOnScroll, useMarkReadOnScroll} from "./preferences";
@@ -936,10 +937,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       </PaneNotes>}
       {/* Shown whenever the reader is above the latest message, with the
           count of new ones that arrived meanwhile. */}
-      {jumpToLatestShown(latestWanted, latestFocused) && <IconButton className="new-messages" icon="down" onFocus={() => setLatestFocused(true)} onBlur={() => setLatestFocused(false)} onClick={() => { messageNavigation.current++; controller.clearUnreadEntry();
-          if(room.hasNewer)void controller.jumpToLatest().then(()=>scroll.jumpToLatest());else scroll.jumpToLatest(); }}
-        label={latestWanted && newMessageCount > 0 ? `Jump to latest: ${newMessageCount} new ${newMessageCount === 1 ? "message" : "messages"}` : "Jump to latest"}
-        text={latestWanted && newMessageCount > 0 ? `${newMessageCount} new` : undefined} />}
+      {jumpToLatestShown(latestWanted, latestFocused) && <JumpToLatestButton count={latestWanted ? newMessageCount : 0} onFocus={() => setLatestFocused(true)} onBlur={() => setLatestFocused(false)} onClick={() => { messageNavigation.current++; controller.clearUnreadEntry();
+          if(room.hasNewer)void controller.jumpToLatest().then(()=>scroll.jumpToLatest());else scroll.jumpToLatest(); }} />}
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
