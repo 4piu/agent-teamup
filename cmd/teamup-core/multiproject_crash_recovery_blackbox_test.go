@@ -60,7 +60,6 @@ func TestR8MultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 		if result.err != nil {
 			t.Fatalf("start project %d: %v\n%s", result.index, result.err, result.output)
 		}
-		projects[result.index].pid = statusPID(t, result.output)
 	}
 
 	seenPIDs := make(map[int]bool)
@@ -85,8 +84,9 @@ func TestR8MultiProjectCrashLoopAndResourceRecovery(t *testing.T) {
 				t.Fatalf("round %d kill project %d: %v", round, index, err)
 			}
 			waitForProcessExit(t, oldPID)
-			output := harness.mustRun(t, projects[index].path, "server", "up", "-d")
-			newPID := statusPID(t, output)
+			harness.mustRun(t, projects[index].path, "server", "up", "-d")
+			startedStatus := externalStatus(t, harness, projects[index].path)
+			newPID := startedStatus.PID
 			if newPID == oldPID || seenPIDs[newPID] {
 				t.Fatalf("round %d project %d reused PID %d", round, index, newPID)
 			}
