@@ -390,6 +390,10 @@ func (server *childServer) beginDrain() {
 		server.mu.Lock()
 		server.drainStarted = time.Now()
 		server.draining = true
+		if server.api != nil {
+			// A recording must stop even while the repository waits for a mutation.
+			server.api.StopProfiles()
+		}
 		server.mu.Unlock()
 		if server.gate != nil {
 			server.gate.BeginDrain()

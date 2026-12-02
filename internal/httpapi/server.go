@@ -119,6 +119,8 @@ type Config struct {
 
 type Server struct {
 	profiling             bool
+	profileContext        context.Context
+	profileCancel         context.CancelFunc
 	repository            *chat.Repository
 	agentBootstrap        AgentBootstrapPolicy
 	pluginAdministration  PluginAdministration
@@ -134,8 +136,8 @@ type Server struct {
 	ready                 func() bool
 	gate                  *activity.Gate
 	onPresenceChanged     func()
-	drainContext          context.Context
-	drainCancel           context.CancelFunc
+	streamContext         context.Context
+	streamCancel          context.CancelFunc
 	stopStreams           sync.Once
 	streamMu              sync.Mutex
 	streamStopped         bool
@@ -192,11 +194,16 @@ func New(config Config) (*Server, error) {
 	if config.MaxSnapshotBytes <= 0 {
 		config.MaxSnapshotBytes = defaultMaxSnapshotBytes
 	}
-	drainContext, drainCancel := context.WithCancel(context.Background())
+	profileContext := context.Background()
+	var profileCancel context.CancelFunc
+	if config.Profiling {
+		profileContext, profileCancel = context.WithCancel(profileContext)
+	}
+	streamContext, streamCancel := context.WithCancel(context.Background())
 	streamsIdle := make(chan struct{})
 	close(streamsIdle)
 	return &Server{
-		profiling:  config.Profiling,
+		profiling: config.Profiling, profileContext: profileContext, profileCancel: profileCancel,
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration:  config.PluginAdministration,
 		pluginPackages:        config.PluginPackages,
@@ -209,8 +216,8 @@ func New(config Config) (*Server, error) {
 		serviceCommands:       config.ServiceCommands,
 		channelDeleteBarrier:  config.ChannelDeleteBarrier,
 		ready:                 config.Ready, onPresenceChanged: config.OnPresenceChanged,
-		gate:         config.Gate,
-		drainContext: drainContext, drainCancel: drainCancel,
+		gate:          config.Gate,
+		streamContext: streamContext, streamCancel: streamCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
 		sseKeepaliveC:    config.SSEKeepaliveC,
@@ -220,14 +227,21 @@ func New(config Config) (*Server, error) {
 	}, nil
 }
 
-// StopStreams promptly ends event streams and any CPU recording before HTTP
-// shutdown. It is safe to call more than once.
+// StopProfiles cancels any CPU recording as soon as shutdown begins.
+func (server *Server) StopProfiles() {
+	if server.profileCancel != nil {
+		server.profileCancel()
+	}
+}
+
+// StopStreams promptly ends all open event streams before the HTTP server is
+// drained. It is safe to call more than once.
 func (server *Server) StopStreams() {
 	server.stopStreams.Do(func() {
 		server.streamMu.Lock()
 		server.streamStopped = true
 		server.streamMu.Unlock()
-		server.drainCancel()
+		server.streamCancel()
 	})
 }
 

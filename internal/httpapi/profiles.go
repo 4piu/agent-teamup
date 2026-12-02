@@ -91,7 +91,7 @@ func (server *Server) cpuProfile(writer http.ResponseWriter, request *http.Reque
 		}
 		defer reservation.Done()
 	}
-	if server.drainContext.Err() != nil {
+	if server.profileContext.Err() != nil {
 		writeError(writer, mapError(chat.ErrServerStopping))
 		return
 	}
@@ -108,13 +108,13 @@ func (server *Server) cpuProfile(writer http.ResponseWriter, request *http.Reque
 	select {
 	case <-timer.C:
 	case <-request.Context().Done():
-	case <-server.drainContext.Done():
+	case <-server.profileContext.Done():
 	}
 	pprof.StopCPUProfile()
 	if request.Context().Err() != nil {
 		return
 	}
-	if server.drainContext.Err() != nil {
+	if server.profileContext.Err() != nil {
 		writeError(writer, mapError(chat.ErrServerStopping))
 		return
 	}
