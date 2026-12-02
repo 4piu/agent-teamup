@@ -55,7 +55,8 @@ func runHelp(args []string) error {
 		_, _ = fmt.Fprint(os.Stdout, commandIndex)
 		return nil
 	}
-	if len(args) > 1 && args[0] != "server" && args[0] != "chat" && args[0] != "connector" && args[0] != "plugin" && args[0] != "service" && args[0] != "worker" {
+	profileHelp := len(args) == 2 && args[0] == "diagnostics" && args[1] == "profile"
+	if len(args) > 1 && !profileHelp && args[0] != "server" && args[0] != "chat" && args[0] != "connector" && args[0] != "plugin" && args[0] != "service" && args[0] != "worker" {
 		return usageError(fmt.Sprintf("unknown help topic %q", strings.Join(args, " ")))
 	}
 	var page string
