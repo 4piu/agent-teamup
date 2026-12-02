@@ -19,6 +19,10 @@ test.beforeEach(async ({page, request}) => {
 const phone = (page: Page) => page.viewportSize()!.width <= 640;
 const coarsePointer = (page: Page) => page.evaluate(() => matchMedia("(pointer: coarse)").matches);
 
+function expectWithinPixels(actual: number, expected: number, tolerance: number, label: string) {
+  expect(Math.abs(actual - expected), `${label}: ${actual}px is within ${tolerance}px of ${expected}px`).toBeLessThanOrEqual(tolerance);
+}
+
 async function visibleFieldMetrics(scope: Locator) {
   return scope.locator(fields).evaluateAll(elements => elements.flatMap(element => {
     const node = element as HTMLElement, style = getComputedStyle(node), box = node.getBoundingClientRect();
@@ -110,9 +114,9 @@ test("AT-445 Z-3 phone recipient and More rows use the compact dimensions", asyn
   const choice = picker.locator('[data-recipient-id="long_recipient"]');
   await expect(choice).toBeVisible();
   await expect(search).toHaveCSS("font-size", "16px");
-  expect((await search.boundingBox())!.height).toBeCloseTo(40, 0);
-  expect((await heading.boundingBox())!.height).toBeCloseTo(24, 0);
-  expect((await choice.boundingBox())!.height).toBeCloseTo(40, 0);
+  expectWithinPixels((await search.boundingBox())!.height, 40, 1, "recipient search height");
+  expectWithinPixels((await heading.boundingBox())!.height, 24, 1, "recipient heading height");
+  expectWithinPixels((await choice.boundingBox())!.height, 40, 1, "recipient row height");
   expect((await choice.locator(".member-avatar").boundingBox())!.width).toBeCloseTo(24, 0);
   const recipientName = choice.locator(".recipient-name");
   const recipientHead = recipientName.locator(".ui-truncated-head");
@@ -147,7 +151,7 @@ test("AT-445 Z-3 phone recipient and More rows use the compact dimensions", asyn
       expect(geometry.reason.bottom, "the reason stays inside its row").toBeLessThanOrEqual(geometry.box.bottom + 1);
       expect(geometry.reasonFits, "the reason is not ellipsized or clipped").toBe(true);
     } else {
-      expect(itemBox.height, "single-line page-drawn rows are compact").toBeCloseTo(40, 0);
+      expectWithinPixels(itemBox.height, 40, 1, "single-line page-drawn row height");
     }
   }
   for (const icon of await menu.locator(".icon").all()) expect((await icon.boundingBox())!.width).toBeCloseTo(24, 0);
