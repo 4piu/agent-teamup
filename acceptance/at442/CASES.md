@@ -26,4 +26,3 @@ The frozen contract is `dev-notes/implementation/at442-command-names-and-help.md
   current. They run with the focused browser batch at the final head.
 - **C-10 — menu argv.** The developer-owned AT-441 menu unit cases exercise
   the renamed argv.
-

@@ -59,8 +59,9 @@ REMOVED = (
     ("configure",),
 )
 
-STALE_TEXT = re.compile(
-    r"\bteamup (?:worker|chat|diagnostics|destroy|webui)\b|\bserver (?:up|down|status)\b"
+GIT_STALE_TEXT = (
+    r"teamup (worker|chat|diagnostics|destroy|webui)([^[:alnum:]_]|$)"
+    r"|server (up|down|status)([^[:alnum:]_]|$)"
 )
 
 
@@ -334,34 +335,50 @@ def c6_plain(run: Run) -> None:
 
 
 def c8_shipped_text(run: Run) -> None:
-    paths = [
-        run.checkout / "internal",
-        run.checkout / "cmd",
-        run.checkout / "plugins",
-        run.checkout / "protocol",
-        run.checkout / "docs",
-        run.checkout / "README.md",
+    command = [
+        "git",
+        "-C",
+        str(run.checkout),
+        "grep",
+        "-n",
+        "-I",
+        "-E",
+        GIT_STALE_TEXT,
+        "--",
+        "internal",
+        "cmd",
+        "plugins",
+        "protocol",
+        "docs",
+        "README.md",
     ]
+    result = subprocess.run(command, text=True, capture_output=True)
+    run.records.append(
+        {
+            "command": command,
+            "cwd": str(run.checkout),
+            "returncode": result.returncode,
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+        }
+    )
+    expect(result.returncode in {0, 1}, f"git grep failed: {result.stderr}")
+
     findings: list[str] = []
-    for root in paths:
-        files = [root] if root.is_file() else root.rglob("*")
-        for path in files:
-            if (
-                not path.is_file()
-                or any("test" in part.lower() for part in path.relative_to(run.checkout).parts)
-                or path.suffix in {".png", ".jpg", ".woff2"}
-            ):
-                continue
-            try:
-                text = path.read_text()
-            except UnicodeDecodeError:
-                continue
-            for number, line in enumerate(text.splitlines(), 1):
-                if STALE_TEXT.search(line):
-                    snippet = line.strip()
-                    findings.append(
-                        f"{path.relative_to(run.checkout)}:{number}:{snippet[:240]}"
-                    )
+    for match in result.stdout.splitlines():
+        name, number, line = match.split(":", 2)
+        path = Path(name)
+        test_owned = (
+            path.name.endswith("_test.go")
+            or path.name.endswith((".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"))
+            or any(part in {"testdata", "tests", "browser-tests", "__tests__"} for part in path.parts)
+        )
+        # Versioned migration bytes are schema, not user-visible shipped text;
+        # changing even a comment would invalidate existing-room checksums.
+        immutable_migration = path.match("internal/storage/migrations/*.sql")
+        if test_owned or immutable_migration:
+            continue
+        findings.append(f"{name}:{number}:{line.strip()[:240]}")
     expect(not findings, "stale shipped command names:\n" + "\n".join(findings))
 
 
