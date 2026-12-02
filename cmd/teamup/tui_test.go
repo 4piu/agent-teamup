@@ -65,43 +65,9 @@ func TestQuoteArgvIsLosslessAndUsesOneCommand(t *testing.T) {
 	}
 }
 
-func TestFixedHomeOrderAndUnknownStatus(t *testing.T) {
-	status := tuiStatus{Server: "unknown"}
-	actions := fixedHomeActions(status)
-	want := []string{"webui", "connect", "workers", "server-up", "server-down", "server-status", "plugins", "configure", "diagnostics", "version", "help", "destroy"}
-	got := make([]string, len(actions))
-	for i, a := range actions {
-		got[i] = a.ID
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("order=%v", got)
-	}
-	if actions[4].DisabledReason != "" || actions[5].DisabledReason != "" {
-		t.Fatal("unknown status incorrectly disabled a server action")
-	}
-}
-
-func TestSetupDependenciesRemainDistinct(t *testing.T) {
-	m := newTUIModel("teamup")
-	m.status.Initialized = false
-	m.screen = screenSetup
-	m.advanceSetup(setupSkipped)
-	if m.setup[0].state != setupSkipped {
-		t.Fatal("init was not skipped")
-	}
-	for _, s := range m.setup[1:] {
-		if s.state != setupUnavailable {
-			t.Fatalf("dependent step=%s", s.state)
-		}
-	}
-	if m.screen != screenSummary {
-		t.Fatalf("screen=%v", m.screen)
-	}
-}
-
 func TestNothingRunsBeforeConfirmation(t *testing.T) {
 	m := newTUIModel("/definitely/not/executed")
-	m.setAction(tuiAction{ID: "version", Argv: []string{"version"}})
+	m.setAction(tuiAction{ID: "server-up", Argv: []string{"server", "up", "-d"}})
 	if m.runner != nil || m.screen != screenConfirm {
 		t.Fatal("action ran before confirmation")
 	}
@@ -212,46 +178,29 @@ func TestConnectorBatchConfirmsEveryArgvAndClearsOnExit(t *testing.T) {
 		t.Fatalf("second command was not separately confirmed: %q", m.action.Argv)
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if len(m.followups) != 0 || len(m.pending) != 0 {
+	if len(m.followups) != 0 {
 		t.Fatal("leaked connector queue")
 	}
 }
 
-func TestSetupBackDoesNotSkipStepAndCoreSourceIsSelected(t *testing.T) {
+func TestSetupCoreSourceChooserReopensAfterEscape(t *testing.T) {
 	m := newTUIModel("/bin/true")
 	m.screen, m.setupIndex = screenSetup, 1
-	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if m.setupIndex != 0 || m.setup[1].state != setupPending {
-		t.Fatalf("back skipped step: %+v", m.setup)
-	}
-	m.setupIndex = 1
-	m.screen = screenSetup
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if m.screen != screenSelect || m.selectPurpose != "core-source" {
-		t.Fatalf("core source was not selected: %v %q", m.screen, m.selectPurpose)
+	if m.screen != screenSelect || m.panels[0].purpose != "core-source" {
+		t.Fatalf("core source was not selected: %v %v", m.screen, m.panels)
 	}
-}
-
-func TestHomeUsesStateBackedSelectsAndMouseClickActivates(t *testing.T) {
-	m := newTUIModel("/bin/true")
-	m.status.Initialized = true
-	m.openHome()
-	m.chooseHome(tuiAction{ID: "connect"})
-	if m.screen != screenSelect {
-		t.Fatal("connect opened a text field")
-	}
-	m.menu.Select(0)
-	m.Update(tea.MouseMsg{X: 2, Y: 8, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	if m.screen != screenConfirm && m.screen != screenResult {
-		t.Fatalf("mouse click did not activate item: %v", m.screen)
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m.screen != screenSetup || m.setupIndex != 1 || m.setup[1].state != setupPending {
+		t.Fatalf("escape changed setup progress: %+v", m.setup)
 	}
 }
 
 func TestSessionManagerDisableUsesTypedConfirmationAndYesArg(t *testing.T) {
 	m := newTUIModel("/bin/true")
-	m.selectPurpose = "plugin-action"
-	m.formBinding = "teamup.session-manager"
-	m.chooseSelected(tuiAction{ID: "plugin-disable", Argv: []string{"plugin", "disable", "teamup.session-manager", "--yes"}})
+	m.tab, m.screen = pluginsTab, screenHome
+	m.plugins = []tuiAction{{Label: "teamup.session-manager", Enabled: true}}
+	m.Update(tea.KeyMsg{Type: tea.KeySpace})
 	if m.screen != screenTypedConfirm || m.action.Argv[len(m.action.Argv)-1] != "--yes" {
 		t.Fatalf("unsafe disable: screen=%v argv=%q", m.screen, m.action.Argv)
 	}

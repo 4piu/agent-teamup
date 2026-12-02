@@ -26,7 +26,6 @@ fi
 	if len(actions) != 1 || actions[0].Label != "Developer" || !strings.Contains(actions[0].Detail, "Working") {
 		t.Fatalf("actions=%+v", actions)
 	}
-	m.selectPurpose = "worker"
 	m.chooseSelected(actions[0])
 	if m.formBinding != "mem_worker" {
 		t.Fatalf("selected %q", m.formBinding)
@@ -59,14 +58,8 @@ func TestS12TUIPanelActionsRespectHostAndOwnership(t *testing.T) {
 		t.Fatalf("%v %v", argv, err)
 	}
 	m := newTUIModel("/bin/false")
-	m.status.Initialized = true
-	m.screen = screenHome
-	if !strings.Contains(m.View(), "Add workers from the web page, or with teamup worker create.") {
-		t.Fatal("missing creation guidance")
-	}
-	for _, action := range fixedHomeActions(m.status) {
-		if action.ID == "spawn" {
-			t.Fatal("retired spawn offered")
-		}
+	m.tab, m.screen = agentsTab, screenHome
+	if !strings.Contains(m.View(), "+ Add an agent") {
+		t.Fatal("missing creation action")
 	}
 }

@@ -1,36 +1,15 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/4piu/agent-teamup/internal/project"
-	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-func TestCLIFIX2HeaderCountsOnlyListedAgents(t *testing.T) {
+func TestCLIFIX2MenuListsOnlyAgents(t *testing.T) {
 	root := t.TempDir()
-	if _, err := project.Init(context.Background(), root); err != nil {
-		t.Fatal(err)
-	}
-	core := corePath(root)
-	if err := os.MkdirAll(filepath.Dir(core), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(core, []byte("#!/bin/sh\necho '{\"name\":\"teamup\",\"version\":\"1.2.3\",\"commit\":\"abc\",\"build_time\":\"now\"}'\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	digest, err := toolchain.SHA256File(core)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := toolchain.Create(root, toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: "/fixture", Version: "1.2.3", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}); err != nil {
-		t.Fatal(err)
-	}
 	exe := filepath.Join(root, "query")
 	for _, tc := range []struct {
 		members string
@@ -44,16 +23,8 @@ func TestCLIFIX2HeaderCountsOnlyListedAgents(t *testing.T) {
 		if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		status := inspectTUIStatus(root, exe)
-		if status.Workers != tc.count {
-			t.Errorf("members=%s Workers=%s want %s", tc.members, status.Workers, tc.count)
-		}
 		m := newTUIModel(exe)
 		m.cwd = root
-		m.status = status
-		if !strings.Contains(m.View(), "Workers: "+tc.count+"\n") {
-			t.Errorf("header=%q", m.View())
-		}
 		actions := m.workerActions()
 		count := 0
 		for _, a := range actions {

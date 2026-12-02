@@ -13,7 +13,7 @@ func TestCLIFIXTUIBadgesAndEmptyGuidance(t *testing.T) {
 		{"idle BYOC", `{"id":"mem_w","kind":"agent","display_name":"Dev","presence":"online","activity":{"status":"idle"},"mail_paused":true}`, `[]`, "Idle · mail paused"},
 		{"unreported", `{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed"}`, `[]`, "Not reported yet"},
 		{"creating", `{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed"}`, `[{"kind":"create","state":"pending"}]`, "Creating…"},
-		{"empty", "", `[]`, "Add workers from the web page, or with teamup worker create."},
+		{"empty", "", `[]`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -25,13 +25,16 @@ func TestCLIFIXTUIBadgesAndEmptyGuidance(t *testing.T) {
 			m := newTUIModel(exe)
 			m.cwd = dir
 			actions := m.workerActions()
+			if tc.name == "empty" {
+				if len(actions) != 0 {
+					t.Fatalf("expected an empty catalog, got %v", actions)
+				}
+				return
+			}
 			if len(actions) != 1 {
 				t.Fatalf("actions=%+v", actions)
 			}
 			got := actions[0].Detail
-			if tc.name == "empty" {
-				got = actions[0].Label
-			}
 			if got != tc.want {
 				t.Fatalf("got %q want %q", got, tc.want)
 			}

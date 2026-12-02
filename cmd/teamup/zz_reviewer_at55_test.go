@@ -39,12 +39,11 @@ func TestReviewerAbandonedConnectorQueueDoesNotLeak(t *testing.T) {
 	if m.screen != screenConfirm {
 		t.Fatalf("screen=%v", m.screen)
 	}
-	shown := quoteArgv(m.executable, m.action.Argv)
-	if len(m.pending) > 0 {
-		t.Errorf("confirm shows only %q but %d more commands are queued to run without their own confirmation: %q", shown, len(m.pending), m.pending)
+	if len(m.followups) != 1 || m.runner != nil {
+		t.Fatalf("first command must wait for confirmation, with one follow-up: %v", m.followups)
 	}
 	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if len(m.pending) > 0 {
-		t.Errorf("after Esc from confirm, %d queued commands remain: %q", len(m.pending), m.pending)
+	if len(m.followups) > 0 {
+		t.Errorf("after Esc from confirm, queued commands remain: %v", m.followups)
 	}
 }
