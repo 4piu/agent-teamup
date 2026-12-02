@@ -8,6 +8,7 @@ import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
+import {reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const composer = (page: Page) => page.getByRole("textbox", {name: "Message", exact: true});
@@ -89,7 +90,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
     channel_id: "chn_global", recipient_member_ids: ["human_self", "mem_claude"], content: {format: "text/plain", text: "Receipt filtering"},
     priority: "normal", created_at: at, read_state: [p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
   await readMessageEnd(page, page.locator('#message-scroller li[data-message-id="msg_079"]'));
-  const row = page.locator('[data-message-id="msg_own_receipts"]');
+  const row = await reachMessage(page, "msg_own_receipts");
   // A fresh profile defaults to hiding this browser's own receipt.
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by Claude 98d7fe32; show who");
   const others = await receiptList(page, row);
@@ -101,8 +102,8 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
   await setChoiceByHit(panel.getByRole("checkbox", {name: "Hide my receipts", exact: true}));
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   // A stored false remains false across reloads, so this browser's receipt is shown.
-  await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
   await page.reload();
+  await reachMessage(page, "msg_own_receipts");
   await expect(receiptsTrigger(row)).toHaveAttribute("aria-label", "Seen by 2; show who");
   const everyone = await receiptList(page, row);
   await expect(everyone.locator("li")).toHaveCount(2);

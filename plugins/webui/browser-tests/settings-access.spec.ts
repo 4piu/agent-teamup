@@ -151,12 +151,12 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   await expect(panel.getByText("Counts from when this browser last opened the Web UI")).toHaveCount(0); // no help text (UI round 2, B.4)
   const puts: string[] = [];
   await page.route(/\/trusted-clients\/wcl_/, async (route) => { if (route.request().method() === "PUT") puts.push(route.request().postData() ?? ""); await route.continue(); });
-  await chooseBrowserExpiry(page, "My browser", "30");
-  await expect.poll(() => puts.length).toBe(1);
-  expect(JSON.parse(puts[0])).toMatchObject({expire_after_days: 30});
-  expect(JSON.parse(puts[0])).not.toHaveProperty("name");
-  await expectBrowserExpiry(page, "My browser", "30");
-  await expect(facts.filter({hasText: "· Revoked after 30 days inactive"})).toBeVisible();
+  await chooseBrowserExpiry(page, "My browser", "7");
+  await expect.poll(() => puts.length).toBe(2);
+  expect(puts.map(body => JSON.parse(body).expire_after_days)).toEqual([30, 7]);
+  expect(JSON.parse(puts[1])).not.toHaveProperty("name");
+  await expectBrowserExpiry(page, "My browser", "7");
+  await expect(facts.filter({hasText: "· Revoked after 7 days inactive"})).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
   const automatic = panel.getByRole("switch", {name: "Automatically revoke if inactive", exact: true});
   const defaults = panel.getByRole("combobox", {name: "After", exact: true});
@@ -180,7 +180,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   await expect(automatic).not.toBeChecked();
   await expect(defaults).toBeDisabled();
   await expectBrowserExpiry(page, "Second browser", "7");
-  await expectBrowserExpiry(page, "My browser", "30");
+  await expectBrowserExpiry(page, "My browser", "7");
   await chooseBrowserExpiry(page, "My browser", "never");
   await expectBrowserExpiry(page, "My browser", "never");
   await expect(facts.filter({hasText: "· Not revoked automatically"}).first()).toBeVisible();
@@ -256,7 +256,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(facts.filter({hasText: "· Revoked after 30 days inactive"})).toHaveCount(1);
     await expect(facts.filter({hasText: "· Not revoked automatically"})).toHaveCount(1);
     await expect(panel.locator(".pairing-code-expiry")).toHaveText(/^\d+:\d\d left$/);
-    await panel.getByRole("region", {name: "Trusted browsers", exact: true}).scrollIntoViewIfNeeded();
+    await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
+    await panel.evaluate(element => { element.scrollTop = element.scrollHeight; });
     expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".settings-panel").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
     await page.screenshot({path: info.outputPath(`at60-two-browsers-unlocked-${colorScheme}-${info.project.name}.png`)});
     for (let attempt = 0; attempt < 10; attempt++) await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Probe", code: "0000-0000"}});

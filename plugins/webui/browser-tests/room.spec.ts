@@ -447,9 +447,10 @@ test("read avatars, unread badge and presentation Seen without retired notices",
     const calls: {path: string}[] = await (await request.get(`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test/mailbox-calls`)).json();
     return calls.filter(call => call.path.endsWith("/inbox:seen"));
   }).toEqual([{path: "/api/v1/members/human_self/inbox:seen", ids: ["msg_unread"]}]);
-  await expect(receipts).toHaveAttribute("aria-label", "Seen by 2; show who");
+  await expect(receipts).toHaveAttribute("aria-label", "Seen by Remote Boss; show who");
   await receipts.click();
-  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Local Boss"})).toContainText("Seen");
+  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Local Boss"})).toHaveCount(0);
+  await expect(page.locator(".receipt-list:visible li").filter({hasText: "Remote Boss"})).toContainText("Seen");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("region",{name:"Notices"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Clear pending queue"})).toHaveCount(0);
@@ -470,7 +471,7 @@ test("P6 R-30/R-35: BYOC Pause/Resume uses worker commands and leaves native Sto
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
   await page.getByRole("menuitem",{name:"Pause room delivery"}).click();
   const confirm=page.getByRole("dialog",{name:"Pause room delivery for BYOC worker?"});
-  await expect(confirm).toContainText("stay unread in its mailbox");
+  await expect(confirm).toContainText("It is not woken for new messages, which stay unread until you resume.");
   await confirm.getByRole("button",{name:"Pause room delivery",exact:true}).click();
   await expect(confirm).toHaveCount(0);
   let card=await openMemberCard(page,person);
