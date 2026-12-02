@@ -196,7 +196,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
         ? <p>Managed agents stop. Conversations and history are kept.</p>
-        : <p>It stops until you turn it on again. Room history is kept.</p>}
+        : <p>It stops until you enable it again. Room history is kept.</p>}
     </Dialog>}</Presence>
     <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : confirm.plugin.plugin_id === "teamup.session-manager" ? "Remove the agent manager?" : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
       onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
@@ -251,7 +251,7 @@ function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pac
     {pack.served_by && servedHost !== host && <p className="plugin-source-reference">Served by: {pack.served_by}</p>}
     <p>Fingerprint (SHA-256): <code className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
     {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={Boolean(plugin?.enabled)} controller={controller} membersAvailable={membersAvailable}/>
-      : <p>{webui ? "Start it with teamup open in a terminal." : "It is turned on after it installs."}</p>}
+      : <p>{webui ? "Start it with teamup open in a terminal." : "It is enabled after it installs."}</p>}
     <p>Plugins run with your permissions. Install only plugins you trust.</p>
   </Dialog>;
 }
@@ -259,7 +259,7 @@ function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pac
 function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean}) {
   return pluginID === "teamup.webui" ? <p>The update is installed now. This page keeps the current version until you stop teamup open in its terminal, start it again and reload this page.</p>
     : pluginID === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
-    : <p>{enabled ? "It restarts to apply the update." : "It stays off until you turn it on."}</p>;
+    : <p>{enabled ? "It restarts to apply the update." : "It stays disabled until you enable it."}</p>;
 }
 
 function AvailablePlugin({release,pending,disabled,onInstall}: {release:PluginRelease;pending:boolean;disabled:boolean;onInstall:(version:string)=>void}) {
