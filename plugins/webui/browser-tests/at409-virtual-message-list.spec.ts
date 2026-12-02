@@ -1,23 +1,13 @@
-import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {expectWindowCount, conversationRows} from "./conversation-window";
 import {actionControl} from "./message-actions";
 import {openPhoneSearch, openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
-import {p5Receipt} from "./p5-receipt-fixture";
+import {message, openHistory, variableHeightHistory} from "./conversation-history-fixture";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const scroller = (page: Page) => page.locator("#message-scroller");
 const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 const questionID = "at409_question_150";
-
-function message(sequence: number, patch: Record<string, unknown> = {}) {
-  return {
-    id: `at409_message_${sequence}`, accepted_sequence: sequence, sender_member_id: "human_peer", channel_id: "chn_global",
-    recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `AT-409 history message ${sequence}`},
-    priority: "normal", reply_to_message_id: null, created_at: new Date(Date.UTC(2026, 10, 30, 12, 0, sequence)).toISOString(),
-    read_state: [p5Receipt("human_self", "2026-11-30T12:00:00Z")], attachments: [], ...patch
-  };
-}
 
 async function open(page: Page, request: APIRequestContext, count = 450, question = false) {
   const history = Array.from({length: count}, (_, index) => message(index + 1));
@@ -29,18 +19,6 @@ async function open(page: Page, request: APIRequestContext, count = 450, questio
     ], answers: null, closed_by_member_id: null, closed_at: null, reply_status: null, reply_message_id: null
   }});
   await openHistory(page, request, history);
-}
-
-async function openHistory(page: Page, request: APIRequestContext, history: ReturnType<typeof message>[]) {
-  await request.post(`${mock}/test/reset`);
-  await request.post(`${mock}/test/seed-demo`);
-  const count = history.length;
-  await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false, next_after_sequence: count, unseen_total: 0, unseen_urgent: 0}}});
-  const snapshot = await (await request.get(`${mock}/test/snapshot`)).json();
-  await request.post(`${mock}/test/snapshot?notify=0`, {data: {...snapshot, through_sequence: count}});
-  await openPaired(page);
-  await expectPageConnected(page);
-  await expectWindowCount(page, Math.min(100, count));
 }
 
 async function firstVisible(page: Page) {
@@ -108,12 +86,7 @@ test("AT418 manual Load older at the top holds the message being read", async ({
 
 for (const input of ["click", "Enter", "wheel then click"] as const) {
   test(`AT438 manual Load older holds a variable-height article within 1 px by ${input}`, async ({page, request}) => {
-    const paragraph = "The next history page includes short notes and longer replies. A reader should keep the message they were reading even as earlier rows are measured.";
-    const history = Array.from({length: 450}, (_, index) => {
-      const paragraphs = [1, 6, 2, 8, 3, 5][index % 6];
-      return message(index + 1, {content: {format: "text/markdown", text: Array<string>(paragraphs).fill(paragraph).join("\n\n")}});
-    });
-    await openHistory(page, request, history);
+    await openHistory(page, request, variableHeightHistory());
 
     const root = scroller(page);
     const loadOlder = page.getByRole("button", {name: "Load older messages", exact: true});
