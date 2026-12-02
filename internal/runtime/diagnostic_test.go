@@ -228,6 +228,18 @@ func TestServerLogAppendsAndReplacesASymlinkWithoutTouchingItsTarget(t *testing.
 }
 
 func TestPrepareServerLogWritesVersionAndRFC3339Header(t *testing.T) {
+	t.Run("off", func(t *testing.T) {
+		t.Setenv("TEAMUP_PROFILING", "0")
+		testServerLogHeader(t, "")
+	})
+	t.Run("on", func(t *testing.T) {
+		t.Setenv("TEAMUP_PROFILING", "1")
+		testServerLogHeader(t, " (profiling on)")
+	})
+}
+
+func testServerLogHeader(t *testing.T, suffix string) {
+	t.Helper()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
@@ -247,7 +259,7 @@ func TestPrepareServerLogWritesVersionAndRFC3339Header(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := string(data), "Teamup v1.2.3 starting at 2026-10-27T15:45:12Z\n"; got != want {
+	if got, want := string(data), "Teamup v1.2.3 starting at 2026-10-27T15:45:12Z"+suffix+"\n"; got != want {
 		t.Fatalf("server log header = %q, want %q", got, want)
 	}
 	if warning.Len() != 0 {

@@ -45,7 +45,11 @@ func prepareServerLog(logDir, version string, started time.Time, warnings io.Wri
 			s := configprovider.SavedSettings(filepath.Dir(filepath.Dir(logDir)))
 			return logrotate.Policy{MaxBytes: s.LogMaxBytes, Keep: int(s.LogKeep)}
 		}, warnings)
-		if _, writeErr := fmt.Fprintf(writer, "Teamup %s starting at %s\n", version, started.UTC().Format(time.RFC3339)); writeErr == nil {
+		suffix := ""
+		if profilingEnabled() {
+			suffix = " (profiling on)"
+		}
+		if _, writeErr := fmt.Fprintf(writer, "Teamup %s starting at %s%s\n", version, started.UTC().Format(time.RFC3339), suffix); writeErr == nil {
 			writer.Close()
 			file.Close()
 			return openServerLog(logDir)

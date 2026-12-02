@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/activity"
-	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/chat"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/httpapi"
@@ -53,6 +52,7 @@ const (
 	childDescEnvironment      = "TEAMUP_INTERNAL_DESCRIPTOR_PATH"
 	childManualEnvironment    = "TEAMUP_INTERNAL_MANUAL_HOLD"
 	childHandshakeEnvironment = "TEAMUP_INTERNAL_HANDSHAKE_FD"
+	profilingEnvironment      = "TEAMUP_PROFILING"
 )
 
 type healthDocument struct {
@@ -174,16 +174,25 @@ func RunServerChild() error {
 	return server.run(handshake)
 }
 
+func profilingEnabled() bool {
+	return os.Getenv(profilingEnvironment) == "1"
+}
+
+func configureProfiling(setBlockProfileRate func(int)) bool {
+	if !profilingEnabled() {
+		return false
+	}
+	goruntime.SetMutexProfileFraction(5)
+	setBlockProfileRate(10_000)
+	return true
+}
+
 func (server *childServer) run(handshake *os.File) (runErr error) {
 	if err := server.initializeDomain(); err != nil {
 		return err
 	}
 	defer server.store.Close()
-	profiling := os.Getenv("TEAMUP_PROFILING") == "1"
-	if profiling {
-		goruntime.SetMutexProfileFraction(5)
-		goruntime.SetBlockProfileRate(10_000)
-	}
+	profiling := configureProfiling(goruntime.SetBlockProfileRate)
 	domainFinalized := false
 	defer func() {
 		if domainFinalized {
@@ -253,9 +262,6 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 			}
 			return
 		}
-		fmt.Fprintf(serverLogOutput, "Room server started at %s: project=%s version=%s protocol=%d on_demand=%t manual_hold=%t profiling=%t\n",
-			time.Now().UTC().Format(time.RFC3339), server.projectID, buildinfo.Current().Version, localruntime.ProtocolVersion,
-			server.config.provider.Running().Room.OnDemand, server.manualAtStart, profiling)
 		server.setState("ready")
 		server.gate.SetReady()
 		if server.pluginHost != nil {
