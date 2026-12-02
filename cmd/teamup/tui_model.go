@@ -24,6 +24,8 @@ const (
 
 var tabNames = [...]string{"Home", "Agents", "Plugins", "Help"}
 
+const addAgentRow = "+ Add an agent"
+
 type tuiScreen int
 
 const (
@@ -228,11 +230,15 @@ func (m *tuiModel) normalActions() []tuiAction {
 	case homeTab:
 		return homeActions(m.status)
 	case agentsTab:
+		add := tuiAction{ID: "add", Label: addAgentRow}
+		if m.status.Server == "stopped" {
+			return []tuiAction{add}
+		}
 		if m.agentsError != "" {
 			return nil
 		}
 		rows := append([]tuiAction(nil), m.agents...)
-		return append(rows, tuiAction{ID: "add", Label: "+ Add an agent"})
+		return append(rows, add)
 	case pluginsTab:
 		if m.pluginsError != "" {
 			return nil
@@ -672,6 +678,9 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 	}
 	actions := m.normalActions()
 	i := m.index[m.tab]
+	if m.tab == agentsTab && m.status.Server == "stopped" {
+		i = 0
+	}
 	if len(actions) == 0 {
 		return nil
 	}

@@ -235,7 +235,7 @@ func TestTerminalMenuHomeStates(t *testing.T) {
 	verifyMenuContains(t, view, "Not set up", "→ Initialise this folder", "· Install the core", "· Connect coding tools", "· Start the server", "· Open the Web UI")
 	menuKey(m, 's')
 	view = m.View()
-	verifyMenuContains(t, view, "Setup summary", "– Initialise this folder", "– Connect coding tools   needs step 1", "– Start the server   needs step 1", "– Open the Web UI   needs step 1", "Enter: continue")
+	verifyMenuContains(t, view, "Setup summary", "– Initialise this folder", "– Install the core   needs step 1", "– Connect coding tools   needs step 1", "– Start the server   needs step 1", "– Open the Web UI   needs step 1", "Enter: continue")
 	menuSpecial(m, tea.KeyEnter)
 	verifyMenuContains(t, m.View(), "Setup guide", "→ Initialise this folder")
 
@@ -258,6 +258,28 @@ func TestTerminalMenuHomeStates(t *testing.T) {
 	if m.screen != screenSelect {
 		t.Fatal("disabled Create took action")
 	}
+}
+
+func TestTerminalMenuStoppedRoomAgents(t *testing.T) {
+	m := menuFixture()
+	status := m.status
+	status.Server = "stopped"
+	m.Update(tuiSnapshot{status: status, plugins: m.plugins})
+
+	home := menuSize(m, 120, 40)
+	verifyMenuContains(t, home, "Agents   Start the room to see them.")
+	if strings.Contains(home, "No agents yet") || strings.Contains(home, "0 online") {
+		t.Fatal("stopped room is shown as an empty catalog on Home")
+	}
+
+	menuKey(m, '2')
+	agents := m.View()
+	verifyMenuContains(t, agents, "Start the room to see its agents.", "▸ + Add an agent")
+	if strings.Contains(agents, "No agents yet") || strings.Contains(agents, "Ian the UI Dev") {
+		t.Fatal("stopped room shows a stale or empty agents catalog")
+	}
+	menuSpecial(m, tea.KeyEnter)
+	verifyMenuContains(t, m.View(), "Connect a coding tool", "Create an agent in the room page", "Start the room first")
 }
 
 func TestTerminalMenuFailedSetupPrerequisite(t *testing.T) {
@@ -451,6 +473,19 @@ func TestTerminalMenuRefreshKeepsMemberSelection(t *testing.T) {
 	verifyMenuContains(t, m.View(), "▸ Ian the UI Dev")
 }
 
+func TestTerminalMenuRefreshClampsAfterAgentListShrinks(t *testing.T) {
+	m := menuFixture()
+	menuKey(m, '2')
+	for range 3 {
+		menuKey(m, 'j')
+	}
+	verifyMenuContains(t, m.View(), "▸ + Add an agent")
+	m.Update(tuiSnapshot{status: m.status, agents: m.agents[:1], plugins: m.plugins})
+	verifyMenuContains(t, m.View(), "▸ + Add an agent")
+	menuKey(m, 'k')
+	verifyMenuContains(t, m.View(), "▸ Ada")
+}
+
 // T-9.
 func TestTerminalMenuWorkerFailureLeavesPluginsUsable(t *testing.T) {
 	dir := t.TempDir()
@@ -505,7 +540,7 @@ func TestTerminalMenuPlainTextMatchesColour(t *testing.T) {
 				t.Fatalf("%s/%s styling changed the layout or was missing\nplain: %q\nstripped: %q", server, tabNames[i], plain, ansi.Strip(colored))
 			}
 			verifyMenuContains(t, plain, state)
-			if m.tab == agentsTab {
+			if m.tab == agentsTab && server != "stopped" {
 				verifyMenuContains(t, plain, "Needs you")
 			}
 		}

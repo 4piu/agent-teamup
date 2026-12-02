@@ -157,6 +157,9 @@ func (m *tuiModel) tabLines(width, height int) []string {
 		lines, _ := m.homeLines()
 		return lines[offset:]
 	case agentsTab:
+		if m.status.Server == "stopped" {
+			return []string{"Start the room to see its agents.", marker(true) + addAgentRow}
+		}
 		if m.agentsError != "" {
 			return []string{tuiSingleLine(m.agentsError)}
 		}
@@ -233,6 +236,9 @@ func (m *tuiModel) homeLines() ([]string, int) {
 		lines = append(lines, m.actionLines(a, i == m.index[homeTab], "oas"[i:i+1], m.width)...)
 	}
 	lines = append(lines, "")
+	if m.status.Server == "stopped" {
+		return append(lines, "Agents   Start the room to see them."), selected
+	}
 	if m.agentsError != "" {
 		return append(lines, tuiSingleLine(m.agentsError)), selected
 	}
@@ -329,7 +335,7 @@ func (m *tuiModel) agentLines(width int) ([]string, int) {
 	for i, a := range m.agents {
 		lines = append(lines, m.agentLine(marker(i == m.index[agentsTab]), a.Label, a.Detail, a.Model, width, true))
 	}
-	lines = append(lines, marker(m.index[agentsTab] == len(m.agents))+"+ Add an agent")
+	lines = append(lines, marker(m.index[agentsTab] == len(m.agents))+addAgentRow)
 	return lines, m.index[agentsTab]
 }
 
