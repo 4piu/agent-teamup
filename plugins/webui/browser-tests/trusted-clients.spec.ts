@@ -44,7 +44,7 @@ test("uncertain pair does not resubmit and retains exact manual repair",async({p
  await page.goto(`${mock}${prefix}`);const state=await fixture(page);let attempts=0;
  await page.route("**/pair",async route=>{attempts++;await route.fetch();await route.abort("failed");});
  await page.getByRole("textbox",{name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button",{name:"Pair browser",exact:true}).click();
- await expect(page.getByRole("alert")).toHaveText("Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Pair browser",exact:true})).toBeEnabled();expect(attempts).toBe(1);
+ await expect(page.getByRole("alert")).toHaveText("Pairing may have worked. Go back to the project, or enter the new code.");expect(attempts).toBe(1);expect((await fixture(page)).view.clients).toHaveLength(1);await expect(page.getByRole("button",{name:"Pair browser",exact:true})).toBeEnabled();expect(attempts).toBe(1);
 });
 test("visible return gates acknowledgments, resync and uploads behind activation while retaining draft",async({page})=>{
  await pair(page);
