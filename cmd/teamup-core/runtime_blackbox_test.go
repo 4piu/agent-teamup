@@ -29,11 +29,19 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		t.Skip("skipping process lifecycle fixture in short mode")
 	}
 	harness := newRuntimeHarness(t)
+	const roomRunning = "Room running.\n"
+	startAndReadStatus := func(directory string) string {
+		t.Helper()
+		if output := harness.mustRun(t, directory, "start"); output != roomRunning {
+			t.Errorf("start output = %q, want %q", output, roomRunning)
+		}
+		return harness.mustRun(t, directory, "status")
+	}
 
 	first := harness.newProject(t, "first")
 	second := harness.newProject(t, "second")
-	firstStatus := harness.mustRun(t, first, "start")
-	secondStatus := harness.mustRun(t, second, "start")
+	firstStatus := startAndReadStatus(first)
+	secondStatus := startAndReadStatus(second)
 	firstPID := statusPID(t, firstStatus)
 	secondPID := statusPID(t, secondStatus)
 	if firstPID == secondPID {
@@ -102,6 +110,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	}
 
 	racing := harness.newProject(t, "racing")
+	harness.deferDown(t, racing)
 	const starters = 12
 	outputs := make(chan string, starters)
 	errorsFound := make(chan error, starters)
@@ -114,7 +123,16 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 			<-start
 			output, err := harness.run(racing, nil, "start")
 			if err != nil {
-				errorsFound <- fmt.Errorf("%w: %s", err, output)
+				errorsFound <- fmt.Errorf("start: %w: %s", err, output)
+				return
+			}
+			if output != roomRunning {
+				errorsFound <- fmt.Errorf("start output = %q, want %q", output, roomRunning)
+				return
+			}
+			output, err = harness.run(racing, nil, "status")
+			if err != nil {
+				errorsFound <- fmt.Errorf("status: %w: %s", err, output)
 				return
 			}
 			outputs <- output
@@ -140,20 +158,18 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if winnerPID == 0 {
 		t.Fatal("no racing starter succeeded")
 	}
-	harness.deferDown(t, racing)
-
 	if err := syscall.Kill(winnerPID, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	waitForProcessExit(t, winnerPID)
-	recovered := harness.mustRun(t, racing, "start")
+	recovered := startAndReadStatus(racing)
 	recoveredPID := statusPID(t, recovered)
 	if recoveredPID == winnerPID {
 		t.Fatal("crashed server PID was reused as healthy")
 	}
 
 	hung := harness.newProject(t, "hung-force-down")
-	hungStatus := harness.mustRun(t, hung, "start")
+	hungStatus := startAndReadStatus(hung)
 	hungPID := statusPID(t, hungStatus)
 	hungTicks, err := localruntime.ProcessStartTicks(hungPID)
 	if err != nil {
@@ -174,7 +190,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 		t.Fatalf("force down of stopped owned server: %v", err)
 	}
 	waitForProcessExit(t, hungPID)
-	restarted := harness.mustRun(t, hung, "start")
+	restarted := startAndReadStatus(hung)
 	restartedPID := statusPID(t, restarted)
 	if restartedPID == hungPID {
 		t.Fatal("clean restart reused the forced-down process")
@@ -258,7 +274,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 	if err := os.WriteFile(paths.DescriptorPath, append(encoded, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	staleRecovered := harness.mustRun(t, stale, "start")
+	staleRecovered := startAndReadStatus(stale)
 	if statusPID(t, staleRecovered) == os.Getpid() {
 		t.Fatal("stale PID-start descriptor was adopted")
 	}
@@ -335,7 +351,7 @@ func TestProjectRuntimeBlackBox(t *testing.T) {
 
 	onDemand := harness.newProject(t, "on-demand")
 	harness.mustRun(t, onDemand, "config", "set", "on_demand", "false")
-	held := harness.mustRun(t, onDemand, "start")
+	held := startAndReadStatus(onDemand)
 	heldPID := statusPID(t, held)
 	reusedWhileOff := harness.mustRun(t, onDemand, "server", "ensure")
 	if statusPID(t, reusedWhileOff) != heldPID || statusField(reusedWhileOff, "On-demand") != "false" {

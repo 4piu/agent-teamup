@@ -802,7 +802,11 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return commandError(stderr, "start server", err)
 		}
-		writeServerStatus(stdout, stderr, status, false)
+		if foreground {
+			writeServerStatus(stdout, stderr, status, false)
+		} else if status.LifecycleWarning != "" {
+			_, _ = fmt.Fprintf(stderr, "teamup: warning: %s\n", status.LifecycleWarning)
+		}
 		if status.State == "running" {
 			if selected, err := project.Discover(ctx, "."); err == nil {
 				_, _ = fmt.Fprintln(stdout, RoomRunningLine(selected.Root))
