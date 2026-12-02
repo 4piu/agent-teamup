@@ -1,4 +1,5 @@
-import {expect, test} from "./csp-test";
+import {expect, test, type Page} from "./csp-test";
+import {firstVisibleArticle} from "./conversation-window";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix = "/test-launch/";
 const fixture = async (request: import("@playwright/test").APIRequestContext) => (await request.get(`${mock}/test/auth`)).json();
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
@@ -61,32 +62,43 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
   await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
 });
-test("a refused draft write leaves the Send box in place", async ({page}, info) => {
-  await page.setViewportSize({width: info.project.name === "phone" ? 320 : 1280, height: 700});
+const addressWarningText = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
+const draftWarningText = "This browser can't keep this draft after a reload.";
+
+async function trustedStorageFixture(page: Page) {
   const state = await fixture(page.request);
   const paired = await page.request.post(`${mock}${prefix}pair`, {
     headers: {Origin: mock},
     data: {code: state.code, name: "Existing trusted browser"},
   });
   expect(paired.ok()).toBe(true);
-  const addressWarningText = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
-  const draftWarningText = "This browser can't keep this draft after a reload.";
+  return state.path as string;
+}
 
-  async function measureWarnings(tab: typeof page, refuseAddress: boolean) {
+async function openStorageFixture(page: Page, path: string, refuseAddress: boolean) {
+  await page.addInitScript(refuseLocator => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      const draftWrite = key.startsWith("teamup.webui.v1:") && key.includes(',"draft",');
+      if ((draftWrite && document.documentElement.dataset.allowDraftWrite !== "true") ||
+          (refuseLocator && key.startsWith("teamup:browser-locator:"))) {
+        throw new DOMException("Storage refused", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    };
+  }, refuseAddress);
+  await page.goto(`${mock}${path}`);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+}
+
+test("a refused draft write leaves the Send box in place", async ({page}, info) => {
+  await page.setViewportSize({width: info.project.name === "phone" ? 320 : 1280, height: 700});
+  const path = await trustedStorageFixture(page);
+
+  async function measureWarnings(tab: Page, refuseAddress: boolean) {
     await tab.setViewportSize(page.viewportSize()!);
-    await tab.addInitScript(refuseLocator => {
-      const setItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (key, value) {
-        const draftWrite = key.startsWith("teamup.webui.v1:") && key.includes(',"draft",');
-        if (draftWrite || (refuseLocator && key.startsWith("teamup:browser-locator:"))) {
-          throw new DOMException("Storage refused", "QuotaExceededError");
-        }
-        setItem.call(this, key, value);
-      };
-    }, refuseAddress);
-    await tab.goto(`${mock}${state.path}`);
-    await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
-    await tab.evaluate(() => document.fonts.ready.then(() => undefined));
+    await openStorageFixture(tab, path, refuseAddress);
 
     const draft = tab.getByRole("textbox", {name: "Message", exact: true});
     const send = tab.getByRole("button", {name: "Send message", exact: true});
@@ -146,6 +158,94 @@ test("a refused draft write leaves the Send box in place", async ({page}, info) 
     await addressTab.close();
   }
 });
+async function changeDraftWarning(page: Page, show: boolean) {
+  await page.evaluate(allow => { document.documentElement.dataset.allowDraftWrite = String(allow); }, !show);
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  await draft.fill(show ? "Unsaved draft" : "Saved draft");
+  await draft.blur();
+  const warning = page.getByText(draftWarningText, {exact: true});
+  if (show) await expect(warning).toBeVisible();
+  else await expect(warning).toHaveCount(0);
+  // Let the overlay measurement and the conversation resize observer run.
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+}
+
+test("storage warnings keep the conversation pinned or preserve the reading position", async ({page}, info) => {
+  await page.setViewportSize({width: info.project.name === "phone" ? 320 : 1280, height: 700});
+  const path = await trustedStorageFixture(page);
+
+  for (const refuseAddress of [false, true]) {
+    const tab = await page.context().newPage();
+    try {
+      await tab.setViewportSize(page.viewportSize()!);
+      await openStorageFixture(tab, path, refuseAddress);
+      const scroller = tab.locator("#message-scroller");
+      const jump = tab.getByRole("button", {name: /^Jump to latest/});
+      const gap = () => scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+      const address = tab.getByText(addressWarningText, {exact: true});
+      if (refuseAddress) await expect(address).toBeVisible();
+      else await expect(address).toHaveCount(0);
+      await expect(tab.getByText(draftWarningText, {exact: true})).toHaveCount(0);
+      await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect.poll(gap).toBeLessThanOrEqual(2);
+      await expect(jump).toBeHidden();
+      const prefix = refuseAddress ? "both warnings" : "draft warning";
+      for (const show of [true, false]) {
+        await changeDraftWarning(tab, show);
+        const warningOverlay = tab.locator(".pane-notes");
+        if (show) await expect.soft(warningOverlay, "draft warning is in the conversation overlay").toBeVisible({timeout: 1500});
+        expect.soft(await gap(), `bottom gap when ${prefix} ${show ? "appear" : "clear"}`).toBeLessThanOrEqual(2);
+      }
+
+      await scroller.hover();
+      await tab.mouse.wheel(0, -420);
+      await expect(jump).toBeVisible();
+      const anchor = await firstVisibleArticle(tab);
+      for (const show of [true, false]) {
+        await changeDraftWarning(tab, show);
+        const after = await firstVisibleArticle(tab);
+        expect.soft(after.id, `first visible row when ${prefix} ${show ? "appear" : "clear"}`).toBe(anchor.id);
+        expect.soft(Math.abs(after.top - anchor.top), "first visible article stays within 4 px").toBeLessThanOrEqual(4);
+      }
+    } finally {
+      await tab.close();
+    }
+  }
+});
+
+test("Tab reveals a message control above both storage warnings", async ({page}, info) => {
+  await page.setViewportSize({width: info.project.name === "phone" ? 320 : 1280, height: 700});
+  await openStorageFixture(page, await trustedStorageFixture(page), true);
+  const address = page.getByText(addressWarningText, {exact: true});
+  await expect(address).toBeVisible();
+  await changeDraftWarning(page, true);
+  const overlay = page.locator(".pane-notes");
+  await expect(overlay).toBeVisible();
+
+  const scroller = page.locator("#message-scroller");
+  await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
+  const article = scroller.locator('li[data-message-id="msg_077"] article');
+  await expect(article).toBeAttached();
+  await article.evaluate(node => {
+    const region = node.closest("#message-scroller")!;
+    // Move the row below the visible edge, but leave it mounted in overscan.
+    region.scrollTop += node.querySelector("header")!.getBoundingClientRect().top -
+      region.getBoundingClientRect().bottom - 20;
+    node.focus({preventScroll: true});
+  });
+  await expect(article).toBeFocused();
+  const before = (await article.boundingBox())!;
+  const viewport = (await scroller.boundingBox())!;
+  expect(before.y, "the row starts below the pane before native Tab").toBeGreaterThan(viewport.y + viewport.height);
+  await page.keyboard.press("Tab");
+  const control = article.locator("button:focus");
+  await expect(control).toHaveCount(1);
+  await expect.poll(async () => {
+    const [focused, warning] = await Promise.all([control.boundingBox(), overlay.boundingBox()]);
+    return focused && warning ? focused.y + focused.height - warning.y : Infinity;
+  }, {message: "the focused message control clears the warning overlay"}).toBeLessThanOrEqual(0);
+});
+
 test("remembered public entry retries a lost proof without offering another pair", async ({page}) => {
   const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   let proofs=0,pairs=0;page.on("request",request=>{const path=new URL(request.url()).pathname;if(path.endsWith("/pair"))pairs++;});
