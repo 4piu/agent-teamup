@@ -219,7 +219,7 @@ func TestIntegrationFUC5gKilledRoom(t *testing.T) {
 			var runtime struct {
 				PID int `json:"pid"`
 			}
-			if err := json.Unmarshal([]byte(h.f.must("server", "status", "--json")), &runtime); err != nil {
+			if err := json.Unmarshal([]byte(h.f.must("status", "--json")), &runtime); err != nil {
 				t.Fatal(err)
 			}
 			exe, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(runtime.PID), "exe"))

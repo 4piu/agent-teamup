@@ -130,7 +130,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 		"TEAMUP_ENABLE_TEST_COMMANDS=",
 	)
 	t.Cleanup(func() {
-		_, _ = releaseCommand(target, project, environment, "server", "down", "--force")
+		_, _ = releaseCommand(target, project, environment, "stop", "--force")
 	})
 
 	runReleaseCommand(t, target, project, environment, "init", ".")
@@ -143,7 +143,7 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	runReleaseCommand(t, target, project, environment, "connector", "codex", "install")
 
 	diagnostics := decodeDocsJSON[docsDiagnostics](t,
-		runReleaseCommand(t, target, project, environment, "diagnostics", "--json"))
+		runReleaseCommand(t, target, project, environment, "check", "--json"))
 	if diagnostics.Outcome != "succeeded" || !diagnostics.Project.Detected || diagnostics.Project.ProjectID == "" {
 		t.Fatalf("incomplete diagnostics: %#v", diagnostics)
 	}
@@ -164,9 +164,9 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	}
 
 	members := decodeDocsJSON[docsMembers](t,
-		runReleaseCommand(t, target, project, environment, "chat", "members", "--json"))
+		runReleaseCommand(t, target, project, environment, "members", "--json"))
 	channels := decodeDocsJSON[docsChannels](t,
-		runReleaseCommand(t, target, project, environment, "chat", "channels", "--json"))
+		runReleaseCommand(t, target, project, environment, "channels", "--json"))
 	ownerID, channelID := "", ""
 	for _, member := range members.Members {
 		if member.Kind == "human" {
@@ -183,13 +183,13 @@ func TestR8QuickTeamAndRecoveryDocsInCleanRootlessHome(t *testing.T) {
 	}
 
 	const durableText = "clean-user documentation recovery marker"
-	runReleaseCommand(t, target, project, environment, "chat", "send", "--json",
+	runReleaseCommand(t, target, project, environment, "send", "--json",
 		"--channel", channelID, "--to", ownerID, "--text", durableText)
 	assertDocsHistoryContains(t, target, project, environment, durableText)
 
-	runReleaseCommand(t, target, project, environment, "server", "down")
+	runReleaseCommand(t, target, project, environment, "stop")
 	stopped := decodeDocsJSON[docsStatus](t,
-		runReleaseCommand(t, target, project, environment, "server", "status", "--json"))
+		runReleaseCommand(t, target, project, environment, "status", "--json"))
 	if stopped.State != "not_running" || !stopped.OnDemand {
 		t.Fatalf("down changed the on-demand preference or stayed running: %#v", stopped)
 	}
@@ -206,21 +206,21 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	t.Helper()
 	checks := map[string][]string{
 		"docs/quick-team.md": {
-			"teamup install --from", "teamup server up -d",
+			"teamup install --from", "teamup start",
 			"teamup connector codex install --dry-run", "teamup connector copilot install --dry-run",
 			"teamup connector opencode install --dry-run",
-			"teamup chat members", "teamup chat channels", "teamup chat send", "teamup chat watch",
+			"teamup members", "teamup channels", "teamup send", "teamup watch",
 		},
 		"docs/recovery.md": {
-			"teamup diagnostics", "teamup server status --json", "teamup server ensure",
-			"teamup server down --force", "There is no automatic migration",
+			"teamup check", "teamup status --json", "teamup server ensure",
+			"teamup stop --force", "There is no automatic migration",
 			".teamup/data/room.sqlite3",
 		},
 		"docs/plugins.md": {
 			"teamup install --from . --plugin session-manager", "teamup install --from . --plugin webui",
-			"teamup webui", "teamup enable teamup.session-manager",
+			"teamup open", "teamup plugin enable teamup.session-manager",
 			"teamup service operations teamup.session-manager",
-			"teamup enable teamup.discord-bridge", "teamup server up -d",
+			"teamup plugin enable teamup.discord-bridge", "teamup start",
 			"teamup plugin remove teamup.session-manager",
 		},
 		"docs/development.md": {
@@ -257,7 +257,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 func assertDocsHistoryContains(t *testing.T, executable, project string, environment []string, text string) {
 	t.Helper()
 	history := decodeDocsJSON[docsHistory](t,
-		runReleaseCommand(t, executable, project, environment, "chat", "history", "--json"))
+		runReleaseCommand(t, executable, project, environment, "history", "--json"))
 	for _, message := range history.Messages {
 		if message.Content.Text == text {
 			return

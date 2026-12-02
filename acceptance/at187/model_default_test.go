@@ -115,12 +115,12 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 	must(project, installer, "install", core)
 	core = filepath.Join(project, ".teamup/bin/teamup-core")
 	t.Cleanup(func() {
-		_, err := command(project, core, "server", "down", "--force")
+		_, err := command(project, core, "stop", "--force")
 		if err != nil {
 			t.Errorf("scratch server cleanup: %v", err)
 		}
 	})
-	must(project, core, "server", "up", "-d")
+	must(project, core, "start")
 	must(project, installer, "install", filepath.Join(root, "bundle"))
 	active := filepath.Join(project, ".teamup/plugin-config/teamup.session-manager/active")
 	if err := os.MkdirAll(active, 0700); err != nil {
@@ -168,21 +168,21 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 	if spawned["controller_state"] != "ready" {
 		t.Fatalf("default worker not ready: %#v", spawned)
 	}
-	channels := decode(must(project, core, "chat", "channels", "--json"))
+	channels := decode(must(project, core, "channels", "--json"))
 	rows, _ := channels["channels"].([]any)
 	if len(rows) == 0 {
 		t.Fatal("scratch room has no channel")
 	}
 	channel, _ := rows[0].(map[string]any)
 	const historyMarker = "AT187 retained history before model configure and Clear"
-	sent := decode(must(project, core, "chat", "send", "--channel", fmt.Sprint(channel["id"]), "--to", fmt.Sprint(member), "--text", historyMarker, "--json"))
+	sent := decode(must(project, core, "send", "--channel", fmt.Sprint(channel["id"]), "--to", fmt.Sprint(member), "--text", historyMarker, "--json"))
 	message, _ := sent["message"].(map[string]any)
 	messageID, _ := message["id"].(string)
 	if messageID == "" {
 		t.Fatalf("history seed missing message identity: %#v", sent)
 	}
 	assertHistory := func() {
-		shown := must(project, core, "chat", "show", messageID, "--json")
+		shown := must(project, core, "show", messageID, "--json")
 		if !strings.Contains(string(shown), historyMarker) || !strings.Contains(string(shown), fmt.Sprint(member)) {
 			t.Fatalf("history/member identity lost: %s", shown)
 		}
@@ -281,8 +281,8 @@ func TestSavedClaudeModelDefaultAfterClear(t *testing.T) {
 	}
 	assertSame(resumed)
 	assertHistory()
-	must(project, core, "server", "down", "--force")
-	must(project, core, "server", "up", "-d")
+	must(project, core, "stop", "--force")
+	must(project, core, "start")
 	deadline := time.Now().Add(35 * time.Second)
 	managerReady := false
 	for time.Now().Before(deadline) {

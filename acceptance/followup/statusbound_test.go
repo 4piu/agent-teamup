@@ -33,7 +33,7 @@ func pauseRoom(t *testing.T, f *fixture) (resume func()) {
 	var status struct {
 		PID int `json:"pid"`
 	}
-	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil || status.PID <= 0 {
+	if err := json.Unmarshal([]byte(f.must("status", "--json")), &status); err != nil || status.PID <= 0 {
 		t.Fatalf("fixture precondition: the server's pid: %v", err)
 	}
 	exe, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(status.PID), "exe"))

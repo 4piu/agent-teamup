@@ -63,7 +63,7 @@ func newRoom(t *testing.T) *room {
 	}
 	r.env = append(cleanEnv(), "HOME="+filepath.Join(root, "home"), "TMPDIR="+filepath.Join(root, "tmp"), "XDG_CONFIG_HOME="+filepath.Join(root, "config"), "XDG_DATA_HOME="+filepath.Join(root, "data"), "XDG_STATE_HOME="+filepath.Join(root, "state"), "XDG_RUNTIME_DIR="+filepath.Join(root, "run"), "TEAMUP_ENABLE_TEST_COMMANDS=1")
 	t.Cleanup(func() {
-		out, err := r.run("server", "down", "--force")
+		out, err := r.run("stop", "--force")
 		if err != nil {
 			t.Errorf("scratch shutdown: %v %s (retained %s)", err, out, root)
 			return
@@ -89,7 +89,7 @@ func newRoom(t *testing.T) *room {
 		t.Fatalf("scratch product install: %v %s", e, out)
 	}
 	r.core = filepath.Join(r.project, ".teamup/programs/core/teamup-core")
-	r.must("server", "up", "-d")
+	r.must("start")
 	t.Logf("owned scratch room %s", root)
 	return r
 }
@@ -127,7 +127,7 @@ func (r *room) member() string {
 			DisplayName string `json:"display_name"`
 		}
 	}
-	decode(r.t, r.must("chat", "members", "--json"), &p)
+	decode(r.t, r.must("members", "--json"), &p)
 	for _, m := range p.Members {
 		if m.Subject == conversation || strings.HasPrefix(m.DisplayName, "Antigravity ") {
 			return m.ID
@@ -138,7 +138,7 @@ func (r *room) member() string {
 }
 func (r *room) send(member, priority string) string {
 	var p struct{ Channels []struct{ ID, Name string } }
-	decode(r.t, r.must("chat", "channels", "--json"), &p)
+	decode(r.t, r.must("channels", "--json"), &p)
 	var channel string
 	for _, c := range p.Channels {
 		if c.Name == "global" {
@@ -149,7 +149,7 @@ func (r *room) send(member, priority string) string {
 		r.t.Fatal("global missing")
 	}
 	var sent struct{ Message struct{ ID string } }
-	decode(r.t, r.must("chat", "send", "--channel", channel, "--to", member, "--text", "AT348 acceptance "+priority, "--priority", priority, "--json"), &sent)
+	decode(r.t, r.must("send", "--channel", channel, "--to", member, "--text", "AT348 acceptance "+priority, "--priority", priority, "--json"), &sent)
 	if sent.Message.ID == "" {
 		r.t.Fatal("missing sent ID")
 	}
@@ -163,7 +163,7 @@ func (r *room) seen(id, member string) bool {
 			SeenAt   *string `json:"seen_at"`
 		} `json:"read_state"`
 	}
-	decode(r.t, r.must("chat", "show", id, "--json"), &p)
+	decode(r.t, r.must("show", id, "--json"), &p)
 	for _, s := range p.ReadState {
 		if s.MemberID == member {
 			return s.SeenAt != nil
@@ -392,7 +392,7 @@ func TestA9InstallUninstall(t *testing.T) {
 			t.Fatalf("uninstall changed foreign hooks: %s", b)
 		}
 	}
-	d := r.must("diagnostics")
+	d := r.must("check")
 	if !strings.Contains(d, "not_installed") || !strings.Contains(d, home) {
 		t.Fatal("diagnostics missing not_installed/rule location: " + d)
 	}

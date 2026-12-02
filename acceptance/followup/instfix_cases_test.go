@@ -354,7 +354,7 @@ func TestINSTFIXA7DestroyRecognizesAttachmentAndHostStores(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	out, errOut, code := f.run("destroy", "--yes")
+	out, errOut, code := f.run("delete", "--yes")
 	if code != 0 {
 		t.Fatalf("destroy exit%d: %s %s", code, out, errOut)
 	}

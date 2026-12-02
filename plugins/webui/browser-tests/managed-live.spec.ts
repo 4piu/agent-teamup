@@ -168,16 +168,16 @@ test.beforeAll(async () => {
   teamup("install", core);
   teamup("install", managerBundle);
   teamup("install", webuiBundle);
-  teamup("enable", "teamup.session-manager");
+  teamup("plugin", "enable", "teamup.session-manager");
   // The test simulates the user's one-time project hook trust in its private
   // Codex home. It does not weaken the managed product's trust requirement.
   teamup("connector", "codex", "install");
   await trustDisposableCodexHook(codexHome, project);
-  teamup("server", "up", "-d");
+  teamup("start");
   const openPath = join(artifacts, "open-url");
   const opener = join(binaries, "xdg-open");
   writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(openPath)}\n`, {mode: 0o700});
-  browserProcess = spawn(manager, ["webui"], {cwd: project, env: {...process.env, PATH: `${binaries}${delimiter}${process.env.PATH ?? ""}`}, stdio: ["ignore", "pipe", "pipe"]});
+  browserProcess = spawn(manager, ["open"], {cwd: project, env: {...process.env, PATH: `${binaries}${delimiter}${process.env.PATH ?? ""}`}, stdio: ["ignore", "pipe", "pipe"]});
   browserProcess.stdout?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
   browserProcess.stderr?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
   launchURL = await until(() => existsSync(openPath) ? readFileSync(openPath, "utf8").trim() || undefined : undefined);
@@ -200,17 +200,8 @@ test.afterAll(async () => {
   if (browserProcess && browserProcess.exitCode === null && browserProcess.signalCode === null) {
     cleanupFailures.push("WebUI client did not exit");
   }
-  if (nativeCreationAttempted && createdNativeThreadIDs.length === 0 && createdBindingID) {
-    try {
-      const inspected = JSON.parse(teamup("worker", "show", createdBindingID, "--json")) as {
-        binding?: {native_conversation_id?: string};
-      };
-      const recovered = inspected.binding?.native_conversation_id;
-      if (recovered?.match(/^[0-9a-f-]{36}$/)) createdNativeThreadIDs.push(recovered);
-    } catch { /* The retained binding/scratch remains the recovery evidence. */ }
-  }
   if (manager && project && existsSync(join(project, ".teamup", "project.json"))) {
-    try { teamup("server", "down", "--force"); }
+    try { teamup("stop", "--force"); }
     catch { cleanupFailures.push("Teamup server teardown failed"); }
   }
   if ((!nativeCommandPID || !nativeCommandStartTicks) && nativeCommandPIDPath && existsSync(nativeCommandPIDPath)) {

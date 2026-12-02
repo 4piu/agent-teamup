@@ -75,7 +75,7 @@ func TestFUC3gClientRefusesARoomBelowItsMinimum(t *testing.T) {
 	if got := f.humanPresence(obs); got != "offline" {
 		t.Fatalf("fixture precondition: no person is attached before the client runs, got %q", got)
 	}
-	out, errOut, code := f.run("chat", "members")
+	out, errOut, code := f.run("members")
 	text := out + errOut
 	if code == 0 || !strings.Contains(text, newerRoomSentence) {
 		t.Fatalf("want a non-zero exit and %q; got exit %d:\n%s", newerRoomSentence, code, text)
@@ -186,7 +186,7 @@ func TestFUC3gMissingFieldIsProtocolOne(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"stand-in room","details":{}}}`))
 		}))
 	}()
-	out, errOut, code := f.run("chat", "members")
+	out, errOut, code := f.run("members")
 	mu.Lock()
 	seen := append([]string(nil), paths...)
 	mu.Unlock()
@@ -276,7 +276,7 @@ func TestFUC3gRefusingClientClosesItsSession(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"stand-in room","details":{}}}`))
 		}))
 	}()
-	out, errOut, code := f.run("chat", "members")
+	out, errOut, code := f.run("members")
 	mu.Lock()
 	seen := append([]string(nil), calls...)
 	mu.Unlock()

@@ -114,7 +114,7 @@ func cf2TUIWorkers(t *testing.T, f *fixture) (count, screen string) {
 	return count, screen
 }
 
-// cf2WorkerDoc is one managed member in `worker list --json`.
+// cf2WorkerDoc is one managed member in `agent list --json`.
 type cf2WorkerDoc struct {
 	ID         string `json:"id"`
 	Kind       string `json:"kind"`
@@ -128,15 +128,15 @@ type cf2WorkerDoc struct {
 
 func cf2List(t *testing.T, f *fixture) []cf2WorkerDoc {
 	t.Helper()
-	out, errOut, code := f.run("worker", "list", "--json")
+	out, errOut, code := f.run("agent", "list", "--json")
 	if code != 0 {
-		t.Fatalf("worker list --json exited %d\n%s\n%s", code, out, errOut)
+		t.Fatalf("agent list --json exited %d\n%s\n%s", code, out, errOut)
 	}
 	var page struct {
 		Members []cf2WorkerDoc `json:"members"`
 	}
 	if err := json.Unmarshal([]byte(out), &page); err != nil {
-		t.Fatalf("worker list --json: %v\n%s", err, out)
+		t.Fatalf("agent list --json: %v\n%s", err, out)
 	}
 	return page.Members
 }
@@ -148,11 +148,11 @@ func cf2ByName(t *testing.T, f *fixture, name string) cf2WorkerDoc {
 			return m
 		}
 	}
-	t.Fatalf("worker list has no member named %s", name)
+	t.Fatalf("agent list has no member named %s", name)
 	return cf2WorkerDoc{}
 }
 
-// cf2Created is the answer of `worker create|add --json`.
+// cf2Created is the answer of `agent create|add --json`.
 func cf2Created(t *testing.T, out string) (member, command string) {
 	t.Helper()
 	var doc struct {
@@ -162,7 +162,7 @@ func cf2Created(t *testing.T, out string) (member, command string) {
 		} `json:"command"`
 	}
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.MemberID == "" {
-		t.Fatalf("worker create/add --json answer: %v\n%s", err, out)
+		t.Fatalf("agent create/add --json answer: %v\n%s", err, out)
 	}
 	return doc.MemberID, doc.Command.CommandID
 }
@@ -180,7 +180,7 @@ func TestCF2A1HeaderEmptyProject(t *testing.T) {
 }
 
 // A-2 (B-1): two agents read 2; after one is removed (dismissed) the header
-// reads 1, and always equals the number of agent members worker list shows.
+// reads 1, and always equals the number of agent members agent list shows.
 func TestCF2A2HeaderFollowsAgents(t *testing.T) {
 	r := newP6Room(t)
 	a := r.create("cf2-a")
@@ -198,7 +198,7 @@ func TestCF2A2HeaderFollowsAgents(t *testing.T) {
 	}
 	count, screen := cf2TUIWorkers(t, r.f)
 	if count != "2" || listed() != 2 {
-		t.Errorf("A-2: two agents: header Workers: %s, worker list %d, want 2 and 2\n%s", count, listed(), screen)
+		t.Errorf("A-2: two agents: header Workers: %s, agent list %d, want 2 and 2\n%s", count, listed(), screen)
 	}
 	var remove p6Command
 	r.command(b.MemberID, "remove", map[string]any{"conversation": "keep"}).decode(t, &remove)
@@ -208,7 +208,7 @@ func TestCF2A2HeaderFollowsAgents(t *testing.T) {
 	}
 	count, screen = cf2TUIWorkers(t, r.f)
 	if count != "1" || listed() != 1 {
-		t.Errorf("A-2: one agent dismissed: header Workers: %s, worker list %d, want 1 and 1\n%s", count, listed(), screen)
+		t.Errorf("A-2: one agent dismissed: header Workers: %s, agent list %d, want 1 and 1\n%s", count, listed(), screen)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestCF2A2HeaderFollowsAgents(t *testing.T) {
 func TestCF2A3A4CreateAutocompact(t *testing.T) {
 	h := newP6RealHost(t)
 	create := func(name string, extra ...string) string {
-		args := append([]string{"worker", "create", "--template", "claude-worker", "--folder", h.f.project,
+		args := append([]string{"agent", "create", "--template", "claude-worker", "--folder", h.f.project,
 			"--model", "sonnet", "--effort", "medium", "--name", name, "--json"}, extra...)
 		out, errOut, code := h.f.run(args...)
 		if code != 0 {
@@ -254,7 +254,7 @@ func TestCF2A4AddAutocompact(t *testing.T) {
 	wire := func(extra ...string) json.RawMessage {
 		t.Helper()
 		conv := map[bool]string{true: convA, false: convB}[len(extra) == 0]
-		args := append([]string{"worker", "add", "--template", "claude-worker", "--adapter", "claude-stream-json",
+		args := append([]string{"agent", "add", "--template", "claude-worker", "--adapter", "claude-stream-json",
 			"--conversation", conv, "--name", "cf2-add-" + conv[len(conv)-1:], "--json"}, extra...)
 		out, errOut, code := r.f.run(args...)
 		if code != 0 {
@@ -285,7 +285,7 @@ func TestCF2A4AddAutocompact(t *testing.T) {
 // value and a repeated flag are usage errors (exit 2) and nothing is sent.
 func TestCF2A5Usage(t *testing.T) {
 	r := newP6Room(t)
-	base := []string{"worker", "create", "--template", "claude-worker", "--folder", r.f.project, "--model", p6Model, "--effort", "medium", "--name", "cf2-usage"}
+	base := []string{"agent", "create", "--template", "claude-worker", "--folder", r.f.project, "--model", p6Model, "--effort", "medium", "--name", "cf2-usage"}
 	for _, tc := range []struct {
 		name  string
 		extra []string
@@ -313,10 +313,10 @@ func TestCF2A5Usage(t *testing.T) {
 
 // A-5 (B-3), range half: the number goes to the host. The command is admitted
 // (exit 0, "Creating <name>…"); it then ends with the host's range text as its
-// result, which `worker history` shows.
+// result, which `agent history` shows.
 func TestCF2A5HostRangeRefusal(t *testing.T) {
 	h := newP6RealHost(t)
-	out, errOut, code := h.f.run("worker", "create", "--template", "claude-worker", "--folder", h.f.project,
+	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", h.f.project,
 		"--model", "sonnet", "--effort", "medium", "--autocompact", "50000", "--name", "cf2-range")
 	if code != 0 || !strings.Contains(out+errOut, "Creating cf2-range") {
 		t.Fatalf("A-5: --autocompact 50000: want exit 0 and Creating cf2-range…, got exit %d\n%s%s", code, out, errOut)
@@ -333,13 +333,13 @@ func TestCF2A5HostRangeRefusal(t *testing.T) {
 	want := regexp.MustCompile(`create\s+refused\s+The auto-compact limit for .+ must be between 100000 and 1000000 tokens\.`)
 	last := ""
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Second) {
-		o, e, c := h.f.run("worker", "history", member)
+		o, e, c := h.f.run("agent", "history", member)
 		last = fmt.Sprintf("exit %d stdout=%q stderr=%q", c, o, e)
 		if want.MatchString(o) {
 			return
 		}
 	}
-	t.Errorf("A-5: worker history never showed the host's range refusal as the create's result; last: %s", last)
+	t.Errorf("A-5: agent history never showed the host's range refusal as the create's result; last: %s", last)
 }
 
 // A-6 (B-4): the two help lines, exactly.
@@ -349,8 +349,8 @@ func TestCF2A6Help(t *testing.T) {
 		args []string
 		line string
 	}{
-		{[]string{"help", "worker", "create"}, "teamup worker create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]"},
-		{[]string{"help", "worker", "add"}, "teamup worker add [--host ID] --template ID --adapter ID --conversation ID [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]"},
+		{[]string{"help", "agent", "create"}, "teamup agent create [--host ID] --template ID --folder PATH --model MODEL [--effort LEVEL] [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]"},
+		{[]string{"help", "agent", "add"}, "teamup agent add [--host ID] --template ID --adapter ID --conversation ID [--autocompact auto|TOKENS] --name NAME [--description TEXT] [--json]"},
 	} {
 		out, errOut, code := f.run(tc.args...)
 		found := false

@@ -105,7 +105,7 @@ def api(method, path, body=None, handle=None, idem=None):
 
 def operator():
     global op, sock
-    sock = json.loads(teamup('server', 'status', '--json'))['socket_path']
+    sock = json.loads(teamup('status', '--json'))['socket_path']
     op = api('POST', '/v1/sessions/operator', {'connector_protocol': 1, 'attach_human': True})['session_handle']
 
 
@@ -203,7 +203,7 @@ try:
     teamup('install', ROOT/'base-core')
     teamup('install', ROOT/'bundle')
     teamup('connector', 'codex', 'install')
-    teamup('server', 'up', '-d'); started_room = True
+    teamup('start'); started_room = True
     operator()
     launch()
     key('Reply with READY only.', True); key('Enter')
@@ -223,13 +223,13 @@ try:
     history = api('POST', '/v1/messages', {'channel_id': channels[0]['id'], 'recipient_member_ids': [human], 'content': {'format': 'text/plain', 'text': 'CODEXWAIT retained history before install.'}}, attached['session_handle'], 'codexwait-history')['message']
     REPORT['history_id'] = history['id']
     REPORT['before_member'] = member()
-    teamup('server', 'down')
+    teamup('stop')
     (LOG/'install.txt').write_text(teamup('install', CORE))
     (LOG/'connector-install.txt').write_text(teamup('connector', 'codex', 'install'))
     hooks = json.loads((PROJECT/'.codex/hooks.json').read_text())
     (LOG/'installed-hooks.json').write_text(json.dumps(hooks, indent=2))
-    teamup('server', 'up', '-d'); operator()
-    diagnostics = json.loads(teamup('diagnostics', '--json'))
+    teamup('start'); operator()
+    diagnostics = json.loads(teamup('check', '--json'))
     (LOG/'diagnostics.json').write_text(json.dumps(diagnostics, indent=2))
     expect(any(c['adapter_id'] == 'teamup.codex' and c['install_state'] == 'installed' for c in diagnostics['connectors']), 'A-1 diagnostics Codex installed')
     launch(True)
@@ -295,7 +295,7 @@ finally:
                 child.kill(); child.wait()
     if started_room:
         try:
-            teamup('server', 'down', '--force')
+            teamup('stop', '--force')
         except Exception as error:
             REPORT['cleanup_error'] = repr(error)
     shutil.rmtree(ROOT)

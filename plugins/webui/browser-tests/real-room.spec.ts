@@ -114,7 +114,7 @@ test.beforeAll(async () => {
   teamup("init", project);
   teamup("install", core);
   teamup("install", bundle);
-  teamup("server", "up", "-d");
+  teamup("start");
   const binding = JSON.parse(readFileSync(join(project, ".teamup", "project.json"), "utf8")) as {project_id: string};
   roomID = binding.project_id;
   await attachDisposableAgent(roomID);
@@ -122,7 +122,7 @@ test.beforeAll(async () => {
   const launchPath = join(artifacts, "launch-url");
   const opener = join(binaryDirectory, "xdg-open");
   writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
-  browserProcess = spawn(manager, ["webui"], {cwd: project, env: {...process.env,
+  browserProcess = spawn(manager, ["open"], {cwd: project, env: {...process.env,
     PATH: `${binaryDirectory}:${process.env.PATH ?? ""}`}, stdio: ["ignore", "pipe", "pipe"]});
   browserProcess.stdout?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
   browserProcess.stderr?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
@@ -143,7 +143,7 @@ test.afterAll(async () => {
     throw new Error(`real WebUI client did not exit; isolated room retained at ${project}`);
   }
   if (manager && project && existsSync(join(project, ".teamup", "project.json"))) {
-    try { teamup("server", "down", "--force"); }
+    try { teamup("stop", "--force"); }
     catch (error) { throw new Error(`could not stop real test room at ${project}; retained for inspection`, {cause: error}); }
   }
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-real-webui-"))) rmSync(artifacts, {recursive: true, force: true});
@@ -356,7 +356,7 @@ test("real core preserves exact browser admission and shows live read state", as
   await expect(page.locator("#message-scroller").getByRole("article").filter({hasText: text})).toHaveCount(1);
   await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue(text);
   await expect(page.locator(".recipient-chips")).toContainText("Disposable Worker");
-  const beforeRetry = JSON.parse(teamup("chat", "history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
+  const beforeRetry = JSON.parse(teamup("history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(beforeRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);
 
   await page.locator(".composer").getByRole("button", {name: "Retry", exact: true}).click();
@@ -364,7 +364,7 @@ test("real core preserves exact browser admission and shows live read state", as
   expect(attempts).toHaveLength(2);
   expect(attempts[0].key).toMatch(/^[0-9a-f-]{36}$/);
   expect(attempts[1]).toEqual(attempts[0]);
-  const afterRetry = JSON.parse(teamup("chat", "history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
+  const afterRetry = JSON.parse(teamup("history", "--limit", "100", "--json")) as {messages: Array<{content: {text: string}}>};
   expect(afterRetry.messages.filter((message) => message.content.text === text)).toHaveLength(1);
   const originalArticle = page.getByRole("article", {name: /Message from/}).filter({hasText: text});
   // W5-2: an admitted message with no Seen recipients has the Sent footer.

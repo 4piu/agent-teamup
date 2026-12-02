@@ -74,7 +74,7 @@ export class PluginPageRoom extends W6RealRoom {
     const opener = join(this.root, "bin/xdg-open");
     // Fixture paths use only controlled ASCII components.
     writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > '${launchPath}'\n`, {mode: 0o700});
-    this.browserProcess = spawn(this.manager, ["webui"], {cwd: this.project, env: this.isolatedEnvironment(), stdio: ["ignore", "pipe", "pipe"]});
+    this.browserProcess = spawn(this.manager, ["open"], {cwd: this.project, env: this.isolatedEnvironment(), stdio: ["ignore", "pipe", "pipe"]});
     this.browserProcess.stdout?.on("data", data => {this.browserOutput += data.toString();});
     this.browserProcess.stderr?.on("data", data => {this.browserOutput += data.toString();});
     this.launchURL = await this.until(() => existsSync(launchPath) ? readFileSync(launchPath, "utf8").trim() || undefined : undefined);

@@ -34,7 +34,7 @@ func TestC1StartsWithOnlySettingsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.must("server", "up", "-d")
+	f.must("start")
 	shown := f.must("config", "show")
 	for _, required := range []string{"format_version", "idle_timeout_ms", "max_message_bytes", "display_name"} {
 		if !strings.Contains(shown, required) {

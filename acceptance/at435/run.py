@@ -108,11 +108,11 @@ class Run:
             env["TEAMUP_PROFILING"] = "1"
         else:
             env.pop("TEAMUP_PROFILING", None)
-        self.command("server", "up", "-d", env=env, timeout=40)
+        self.command("start", env=env, timeout=40)
         self.server_started = True
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            status_result = self.command("server", "status", "--json", check=False)
+            status_result = self.command("status", "--json", check=False)
             if status_result.returncode == 0:
                 status_doc = json.loads(status_result.stdout)
                 if status_doc.get("reachable"):
@@ -123,7 +123,7 @@ class Run:
     def stop(self) -> None:
         if not self.server_started:
             return
-        self.command("server", "down", "--force", timeout=20, check=False)
+        self.command("stop", "--force", timeout=20, check=False)
         self.server_started = False
 
     def profile(
@@ -135,7 +135,7 @@ class Run:
         as_json: bool = True,
         timeout: float = 40,
     ) -> tuple[subprocess.CompletedProcess[str], float]:
-        args = ["diagnostics", "profile", kind]
+        args = ["check", "profile", kind]
         if seconds is not None:
             args += ["--seconds", str(seconds)]
         if output is not None:
@@ -233,7 +233,7 @@ def start_cpu(run: Run, seconds: int, output: Path) -> subprocess.Popen[str]:
     process = subprocess.Popen(
         [
             str(run.entry),
-            "diagnostics",
+            "check",
             "profile",
             "cpu",
             "--seconds",
@@ -271,7 +271,7 @@ def a3_cpu_mutex(run: Run) -> None:
     first = start_cpu(run, 3, run.root / "cpu-first.pb.gz")
     try:
         second = run.command(
-            "diagnostics",
+            "check",
             "profile",
             "cpu",
             "--seconds",
@@ -321,7 +321,7 @@ def a6_files(run: Run) -> None:
     sentinel = b"do not replace\n"
     existing.write_bytes(sentinel)
     result = run.command(
-        "diagnostics",
+        "check",
         "profile",
         "heap",
         "--out",
@@ -336,14 +336,14 @@ def a6_files(run: Run) -> None:
 def a7_developer_only(run: Run) -> None:
     index = run.command("help").stdout
     expect("diagnostics profile" not in index.lower(), "profile command leaked into help index")
-    help_page = run.command("help", "diagnostics", "profile").stdout
+    help_page = run.command("help", "check", "profile").stdout
     expect(
-        "teamup diagnostics profile KIND [--seconds N] [--out PATH] [--json]" in help_page,
+        "teamup check profile KIND [--seconds N] [--out PATH] [--json]" in help_page,
         "direct profile help page is missing its usage",
     )
     config = run.command("config", "show").stdout
     expect("profiling" not in config.lower(), "profiling leaked into config show")
-    diagnostics = run.command("diagnostics").stdout
+    diagnostics = run.command("check").stdout
     expect("profiling" not in diagnostics.lower(), "profiling leaked into diagnostics")
 
     run.stop()
@@ -359,7 +359,7 @@ def a7_developer_only(run: Run) -> None:
 def a8_no_listener(run: Run) -> None:
     # Prove that this is the profiled server before inspecting its descriptors.
     run.profile("heap", output=run.root / "listener-proof.pb.gz")
-    status_doc = json.loads(run.command("server", "status", "--json").stdout)
+    status_doc = json.loads(run.command("status", "--json").stdout)
     pid = int(status_doc["pid"])
     result = subprocess.run(
         ["ss", "-H", "-ltnup"],

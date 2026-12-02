@@ -14,7 +14,7 @@ import (
 func TestUnreadableLifecycleNeverInventsOnDemand(t *testing.T) {
 	r := newRoom(t)
 	r.must("config", "set", "on_demand", "false")
-	r.must("server", "down")
+	r.must("stop")
 	if os.Geteuid() == 0 {
 		t.Fatal("FIXTURE: unreadable-file case requires the ordinary non-root test UID")
 	}
@@ -63,8 +63,8 @@ func TestUnreadableLifecycleNeverInventsOnDemand(t *testing.T) {
 		args      []string
 		operation string
 	}{
-		{[]string{"server", "status", "--json"}, "server status"},
-		{[]string{"server", "status"}, "server status"},
+		{[]string{"status", "--json"}, "status"},
+		{[]string{"status"}, "status"},
 		{[]string{"server", "ensure", "--json"}, "ensure server"},
 		{[]string{"server", "ensure"}, "ensure server"},
 	} {
@@ -77,9 +77,9 @@ func TestUnreadableLifecycleNeverInventsOnDemand(t *testing.T) {
 	checkSavedTruth()
 
 	setReadable()
-	r.must("server", "up", "-d")
+	r.must("start")
 	setUnreadable()
-	stdout, stderr, err := capture("server", "down")
+	stdout, stderr, err := capture("stop")
 	if err != nil || !strings.Contains(stdout, "State: not_running") || strings.Contains(strings.ToLower(stdout), "on-demand") || strings.Contains(strings.ToLower(stdout), "next teamup use") || !strings.Contains(stdout+stderr, readError) {
 		t.Fatalf("running Stop must succeed, warn with the existing read error and omit invented lifecycle/footer: stdout=%q stderr=%q error=%v", stdout, stderr, err)
 	}
@@ -90,7 +90,7 @@ func TestUnreadableLifecycleNeverInventsOnDemand(t *testing.T) {
 		PID      int
 		OnDemand bool `json:"on_demand"`
 	}
-	decode(t, r.must("server", "status", "--json"), &stopped)
+	decode(t, r.must("status", "--json"), &stopped)
 	if stopped.State != "not_running" || stopped.PID != 0 || stopped.OnDemand {
 		t.Fatalf("Stop did not actually stop the room/preserve the saved false value: %+v", stopped)
 	}

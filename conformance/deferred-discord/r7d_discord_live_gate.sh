@@ -181,7 +181,7 @@ wait_bridge_ready() {
 cleanup_runtime() {
   set +e
   run_teamup plugin disable "$plugin_id" --json >/dev/null 2>&1
-  run_teamup server down --force >/dev/null 2>&1
+  run_teamup stop --force >/dev/null 2>&1
   run_teamup plugin remove "$plugin_id" --json >/dev/null 2>&1
   set -e
 }
@@ -445,11 +445,11 @@ prepare() {
   install -d -m 0700 "$TEAMUP_R7D_PROJECT/.teamup/plugin-config/$plugin_id/active"
   cp "$TEAMUP_R7D_CONFIG" "$TEAMUP_R7D_PROJECT/.teamup/plugin-config/$plugin_id/active/config.json"
   chmod 0600 "$TEAMUP_R7D_PROJECT/.teamup/plugin-config/$plugin_id/active/config.json"
-  run_teamup server up -d >/dev/null
+  run_teamup start >/dev/null
   run_teamup plugin enable "$plugin_id" --json >>"$TEAMUP_R7D_EVIDENCE"
   run_teamup plugin restart "$plugin_id" --json >>"$TEAMUP_R7D_EVIDENCE"
   wait_bridge_ready
-  append_evidence 'Server status after bridge readiness' run_teamup server status --json
+  append_evidence 'Server status after bridge readiness' run_teamup status --json
 
   TEAMUP_R7D_PREPARE_DONE=1
   trap - EXIT
@@ -471,11 +471,11 @@ status_environment() {
   stamp=$(date -u +%Y%m%dT%H%M%S%NZ)
   observations="$TEAMUP_R7D_ROOT/observations"
   install -d -m 0700 "$observations"
-  append_evidence "Status $(date -u +%Y-%m-%dT%H:%M:%SZ)" run_teamup server status --json
+  append_evidence "Status $(date -u +%Y-%m-%dT%H:%M:%SZ)" run_teamup status --json
   append_evidence 'Plugin status' run_teamup plugin status "$plugin_id" --json
   append_evidence 'Service status' run_teamup service operations "$plugin_id" --json
-  run_teamup chat snapshot --json >"$observations/$stamp.snapshot.json"
-  run_teamup chat history --limit 50 --json >"$observations/$stamp.history.json"
+  run_teamup snapshot --json >"$observations/$stamp.snapshot.json"
+  run_teamup history --limit 50 --json >"$observations/$stamp.history.json"
   chmod 0600 "$observations/$stamp.snapshot.json" "$observations/$stamp.history.json"
   printf 'Status appended to %s\n' "$TEAMUP_R7D_EVIDENCE"
   printf 'Private room observations: %s/%s.{snapshot,history}.json\n' "$observations" "$stamp"
@@ -485,7 +485,7 @@ wait_server_stopped() {
   local deadline output
   deadline=$((SECONDS + 60))
   while ((SECONDS < deadline)); do
-    if output=$(run_teamup server status --json 2>/dev/null) && [[ $output == *'"state":"not_running"'* ]]; then
+    if output=$(run_teamup status --json 2>/dev/null) && [[ $output == *'"state":"not_running"'* ]]; then
       {
         printf '\n## On-demand idle shutdown completed\n'
         printf '%s\n' "$output"
@@ -494,7 +494,7 @@ wait_server_stopped() {
     fi
     sleep 1
   done
-  append_evidence 'Server status after idle-shutdown timeout' run_teamup server status --json || true
+  append_evidence 'Server status after idle-shutdown timeout' run_teamup status --json || true
   die "on-demand server did not stop within 60 seconds"
 }
 
@@ -521,20 +521,20 @@ phase() {
       append_evidence 'Bridge status after explicit restart' run_teamup plugin status "$plugin_id" --json
       ;;
     server-restart)
-      append_evidence 'Server stop for explicit restart' run_teamup server down
-      append_evidence 'Server start after explicit restart' run_teamup server up -d
+      append_evidence 'Server stop for explicit restart' run_teamup stop
+      append_evidence 'Server start after explicit restart' run_teamup start
       wait_bridge_ready
-      append_evidence 'Server status after explicit restart' run_teamup server status --json
+      append_evidence 'Server status after explicit restart' run_teamup status --json
       ;;
     idle-cycle)
-      append_evidence 'Manual-held server stop before idle cycle' run_teamup server down
+      append_evidence 'Manual-held server stop before idle cycle' run_teamup stop
       append_evidence 'On-demand server start without manual hold' run_teamup server ensure --json
       wait_bridge_ready
       wait_server_stopped
       wait_executable_stopped "${TEAMUP_R7D_INSTALLED_BRIDGE_BIN:-$TEAMUP_R7D_PLUGIN_DIR/teamup-discord-bridge}"
-      append_evidence 'Manual-held server restoration after idle cycle' run_teamup server up -d
+      append_evidence 'Manual-held server restoration after idle cycle' run_teamup start
       wait_bridge_ready
-      append_evidence 'Server status after manual hold restoration' run_teamup server status --json
+      append_evidence 'Server status after manual hold restoration' run_teamup status --json
       ;;
     bridge-disable)
       append_evidence 'Explicit bridge disable' run_teamup plugin disable "$plugin_id" --json
@@ -559,7 +559,7 @@ cleanup() {
   if executable_is_live "$TEAMUP_R7D_TEAMUP_BIN"; then
     die "a Teamup connector/server process still refers to the disposable executable; exit the disposable harness and retry cleanup"
   fi
-  if run_teamup server status --json 2>/dev/null | grep -q '"state":"running"'; then
+  if run_teamup status --json 2>/dev/null | grep -q '"state":"running"'; then
     die "Teamup server still reports running; root retained at $root"
   fi
   if root_has_live_cwd "$root"; then

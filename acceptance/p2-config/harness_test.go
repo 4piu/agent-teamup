@@ -78,7 +78,7 @@ func newFixture(t *testing.T) *fixture {
 		"TEAMUP_ENABLE_TEST_COMMANDS=1",
 	)
 	t.Cleanup(func() {
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		if !t.Failed() && os.Getenv("P2_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {

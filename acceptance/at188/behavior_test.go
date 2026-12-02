@@ -161,11 +161,11 @@ func TestManualPartialFileFailsStartWithoutResetAndRepairs(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r.must("server", "down")
+	r.must("stop")
 	partial := []byte(`{"format_version":2,"max_tool_result_bytes":`)
 	writeFixture(t, r.configPath(), partial, 0600)
 	t.Cleanup(func() { writeFixture(t, r.configPath(), original, 0600) })
-	out, e := r.run("server", "up", "-d")
+	out, e := r.run("start")
 	if e == nil || !strings.Contains(out, "settings.json: ") {
 		t.Fatalf("partial manual edit did not visibly refuse start with a <file>: line: %v %s", e, out)
 	}
@@ -184,7 +184,7 @@ func TestManualPartialFileFailsStartWithoutResetAndRepairs(t *testing.T) {
 		t.Fatalf("offline partial file returned default/partial/running values: %s", out)
 	}
 	writeFixture(t, r.configPath(), original, 0600)
-	r.must("server", "up", "-d")
+	r.must("start")
 	if s := r.inspect(); !s.Running {
 		t.Fatal("manual repair did not restore a usable start")
 	}

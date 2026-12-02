@@ -125,7 +125,7 @@ func newSandbox(t *testing.T) *sandbox {
 		"XDG_RUNTIME_DIR="+filepath.Join(root, "run"), "TMPDIR="+root)
 	t.Cleanup(func() {
 		if _, err := os.Stat(s.teamup()); err == nil {
-			_, _, _ = s.run(s.project, "server", "down", "--force")
+			_, _, _ = s.run(s.project, "stop", "--force")
 		}
 		if !t.Failed() && os.Getenv("P1_KEEP") == "" {
 			_ = os.RemoveAll(root)

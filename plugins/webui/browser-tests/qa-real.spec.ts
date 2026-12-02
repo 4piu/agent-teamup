@@ -92,14 +92,14 @@ test.beforeAll(async () => {
   teamup("init", project);
   teamup("install", core);
   teamup("install", bundle);
-  teamup("server", "up", "-d");
+  teamup("start");
   const binding = JSON.parse(readFileSync(join(project, ".teamup", "project.json"), "utf8")) as {project_id: string};
   roomID = binding.project_id;
 
   const launchPath = join(artifacts, "launch-url");
   const opener = join(binaryDirectory, "xdg-open");
   writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
-  browserProcess = spawn(manager, ["webui"], {cwd: project, env: {...process.env,
+  browserProcess = spawn(manager, ["open"], {cwd: project, env: {...process.env,
     PATH: `${binaryDirectory}:${process.env.PATH ?? ""}`}, stdio: ["ignore", "pipe", "pipe"]});
   browserProcess.stdout?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
   browserProcess.stderr?.on("data", (data: Buffer) => { browserOutput += data.toString("utf8"); });
@@ -120,7 +120,7 @@ test.afterAll(async () => {
     throw new Error(`real WebUI client did not exit; isolated room retained at ${project}`);
   }
   if (manager && project && existsSync(join(project, ".teamup", "project.json"))) {
-    try { teamup("server", "down", "--force"); }
+    try { teamup("stop", "--force"); }
     catch (error) { throw new Error(`could not stop real test room at ${project}; retained for inspection`, {cause: error}); }
   }
   if (artifacts && artifacts.startsWith(join(tmpdir(), "teamup-qa-real-"))) rmSync(artifacts, {recursive: true, force: true});

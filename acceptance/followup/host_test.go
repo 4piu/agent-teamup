@@ -154,10 +154,10 @@ func TestFUC7dHostStoreWrongSchemaRefused(t *testing.T) {
 		_ = os.Remove(store + side)
 	}
 	before := sha256File(t, store)
-	out, errOut, code := f.run("server", "up", "-d")
+	out, errOut, code := f.run("start")
 	time.Sleep(5 * time.Second)
 	status, statusErr, _ := f.run("plugin", "status", sessionManagerID, "--json")
-	t.Logf("server up exit %d; plugin status: %s%s", code, status, statusErr)
+	t.Logf("start exit %d; plugin status: %s%s", code, status, statusErr)
 	if f.socket() == "" {
 		t.Fatalf("the room is not running after the manager's store was refused (exit %d):\n%s%s", code, out, errOut)
 	}

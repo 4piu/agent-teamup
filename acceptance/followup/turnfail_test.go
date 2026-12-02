@@ -120,7 +120,7 @@ func (r *p62Room) hostLog() string {
 // seenBy is the read state of a message for one member, as `chat show` gives it.
 func (r *p62Room) seenBy(msg, member string) (state string, seen bool) {
 	r.f.t.Helper()
-	out, _, code := r.f.run("chat", "show", msg, "--json")
+	out, _, code := r.f.run("show", msg, "--json")
 	if code != 0 {
 		r.f.t.Fatalf("chat show %s exited %d", msg, code)
 	}

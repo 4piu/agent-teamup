@@ -107,13 +107,13 @@ class Case:
         return json.loads((p / ".teamup/run/runtime.json").read_text())
 
     def up(self, p):
-        self.command(p, ["server", "up", "-d"])
+        self.command(p, ["start"])
         d = self.descriptor(p)
         self.pids[d["pid"]] = d["process_start_ticks"]
         return d
 
     def down(self, p):
-        self.command(p, ["server", "down"])
+        self.command(p, ["stop"])
 
     def state(self, p):
         dpath = p / ".teamup/run/runtime.json"
@@ -163,11 +163,11 @@ class Case:
         return self.api(p, "POST", "/v1/sessions/operator", {"attach_human": True, "connector_protocol": 1})["session_handle"]
 
     def send(self, p, text="COPYGUARD scratch history"):
-        members = json.loads(self.command(p, ["chat", "members", "--json"]).stdout)["members"]
-        channels = json.loads(self.command(p, ["chat", "channels", "--json"]).stdout)["channels"]
+        members = json.loads(self.command(p, ["members", "--json"]).stdout)["members"]
+        channels = json.loads(self.command(p, ["channels", "--json"]).stdout)["channels"]
         to = next(m["id"] for m in members if m.get("kind") == "human")
         channel = next(c["id"] for c in channels if c["name"] == "global")
-        return json.loads(self.command(p, ["chat", "send", "--channel", channel, "--to", to, "--text", text, "--json"]).stdout)
+        return json.loads(self.command(p, ["send", "--channel", channel, "--to", to, "--text", text, "--json"]).stdout)
 
     def check_identity(self, p, d):
         h = self.api(p, "GET", "/health")
@@ -182,11 +182,11 @@ class Case:
         self.up(a)
         b = self.copy(a, "b")
         before = self.state(a)
-        text = f"Another copy of this room is running from {a}. Stop it there with teamup server down before using this copy."
+        text = f"Another copy of this room is running from {a}. Stop it there with teamup stop before using this copy."
         # First refusal on old main is deliberately status: no destructive baseline action follows a failed oracle.
-        for args in (["server", "status"], ["server", "status", "--json"],
-                     ["chat", "send", "--channel", "chn_00000000000000000000000000", "--to", "mem_00000000000000000000000000", "--text", "must not arrive"],
-                     ["server", "down"], ["server", "down", "--force"], ["webui"], ["destroy", "--yes"],
+        for args in (["status"], ["status", "--json"],
+                     ["send", "--channel", "chn_00000000000000000000000000", "--to", "mem_00000000000000000000000000", "--text", "must not arrive"],
+                     ["stop"], ["stop", "--force"], ["open"], ["delete", "--yes"],
                      ["install", self.bin / "teamup-core"]):
             self.refused(b, args, text)
             assert self.state(a) == before, f"Original changed after {args}"
@@ -196,7 +196,7 @@ class Case:
         self.down(a)
         self.up(b)
         self.send(b)
-        self.refused(a, ["server", "status"], f"Another copy of this room is running from {b}. Stop it there with teamup server down before using this copy.")
+        self.refused(a, ["status"], f"Another copy of this room is running from {b}. Stop it there with teamup stop before using this copy.")
 
     def I2(self):
         a = self.new("a")
@@ -206,8 +206,8 @@ class Case:
         assert not (b / ".teamup/run/runtime.json").exists(), "SETUP: stopped copy has a descriptor"
         self.up(a)
         before = self.state(a)
-        text = f"Another copy of this room is running from {a}. Stop it there with teamup server down before using this copy."
-        for args in (["server", "up", "-d"], ["server", "status"], ["server", "status", "--json"]):
+        text = f"Another copy of this room is running from {a}. Stop it there with teamup stop before using this copy."
+        for args in (["start"], ["status"], ["status", "--json"]):
             self.refused(b, args, text)
             assert self.state(a) == before
 
@@ -259,13 +259,13 @@ class Case:
         link = self.root / "linked"
         link.symlink_to(a, target_is_directory=True)
         for path in (a, sub, link):
-            status = json.loads(self.command(path, ["server", "status", "--json"]).stdout)
+            status = json.loads(self.command(path, ["status", "--json"]).stdout)
             assert status.get("pid") == d["pid"], status
         self.down(a)
         d = self.up(a)
         handle = self.operator(a)
         running(fresh["reported_at"])
-        messages = self.command(a, ["chat", "history", "--json"]).stdout
+        messages = self.command(a, ["history", "--json"]).stdout
         assert "COPYGUARD scratch history" in messages, messages
         dump(self.evidence / "existing-room.json", {"sent": sent, "member": member, "restart_pid": d["pid"], "worker": fresh})
         self.check_identity(a, d)
@@ -292,7 +292,7 @@ class Case:
         b = self.root / "after-move"
         a.rename(b)
         self.projects.append(b)
-        self.refused(b, ["server", "status"], f"This room's folder was moved from {a} while its server ran. Stop it with teamup server down, then use it again.")
+        self.refused(b, ["status"], f"This room's folder was moved from {a} while its server ran. Stop it with teamup stop, then use it again.")
         self.down(b)
         d = self.up(b)
         self.send(b)

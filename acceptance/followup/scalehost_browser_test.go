@@ -40,7 +40,7 @@ func TestSCALEHOSTA4ActualCodexConversationAppearsInOpenDialog(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+launchFile+"'\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
-	launcher := exec.Command(filepath.Join(f.root, "teamup-entry"), "webui")
+	launcher := exec.Command(filepath.Join(f.root, "teamup-entry"), "open")
 	launcher.Dir = f.project
 	launcher.Env = append(append([]string{}, f.env...), "PATH="+bin+":"+os.Getenv("PATH"))
 	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

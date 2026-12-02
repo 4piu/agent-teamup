@@ -29,7 +29,7 @@ func TestPassiveSettingsRefuseUntrustedDescriptorWithoutSideEffects(t *testing.T
 		PID        int
 		SocketPath string `json:"socket_path"`
 	}
-	decode(t, r.must("server", "status", "--json"), &running)
+	decode(t, r.must("status", "--json"), &running)
 	directory := filepath.Join(r.path, ".teamup", "run")
 	descriptorPath := filepath.Join(directory, "runtime.json")
 	original, err := os.ReadFile(descriptorPath)
@@ -142,7 +142,7 @@ func TestPassiveSettingsRefuseUntrustedDescriptorWithoutSideEffects(t *testing.T
 	if got := r.inspect(); !got.Running || !reflect.DeepEqual(got.values(), initial.values()) {
 		t.Fatal("restored exact descriptor did not recover the original running snapshot")
 	}
-	r.must("server", "down")
+	r.must("stop")
 	if err := syscall.Kill(running.PID, 0); err != syscall.ESRCH {
 		t.Fatalf("FIXTURE: original child did not exit: %v", err)
 	}

@@ -97,7 +97,7 @@ func newRoom(t *testing.T, graceMS int) *room {
 		"XDG_STATE_HOME="+filepath.Join(root, "state"), "XDG_RUNTIME_DIR="+filepath.Join(root, "run"),
 		"TMPDIR="+root, "TEAMUP_ENABLE_TEST_COMMANDS=1")
 	t.Cleanup(func() {
-		_, _ = r.run("server", "down", "--force")
+		_, _ = r.run("stop", "--force")
 		if !t.Failed() && os.Getenv("AT193_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {
@@ -138,12 +138,12 @@ func newRoom(t *testing.T, graceMS int) *room {
 // feature but wrongly refuses the key still fails.
 func (r *room) start() {
 	r.t.Helper()
-	output, err := r.run("server", "up", "-d")
+	output, err := r.run("start")
 	if err == nil {
 		return
 	}
 	if !strings.Contains(output, "reply_grace_ms") {
-		r.t.Fatalf("server up: %v\n%s", err, output)
+		r.t.Fatalf("start: %v\n%s", err, output)
 	}
 	r.t.Logf("build refused reply_grace_ms at start: %s", strings.TrimSpace(output))
 	r.graceRefused = true
@@ -161,7 +161,7 @@ func (r *room) start() {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		r.t.Fatal(err)
 	}
-	r.must("server", "up", "-d")
+	r.must("start")
 }
 
 func (r *room) requireGrace() {
@@ -227,7 +227,7 @@ func (r *room) must(args ...string) string {
 // restart stops the real server process and starts a new one.
 func (r *room) restart() { r.stop(); r.start() }
 
-func (r *room) stop() { r.t.Helper(); r.must("server", "down") }
+func (r *room) stop() { r.t.Helper(); r.must("stop") }
 
 func decode(t *testing.T, text string, target any) {
 	t.Helper()
@@ -240,13 +240,13 @@ func (r *room) roomID() string {
 	var status struct {
 		ProjectID string `json:"project_id"`
 	}
-	decode(r.t, r.must("server", "status", "--json"), &status)
+	decode(r.t, r.must("status", "--json"), &status)
 	return status.ProjectID
 }
 
 func (r *room) channel() string {
 	var page struct{ Channels []struct{ ID, Name string } }
-	decode(r.t, r.must("chat", "channels", "--json"), &page)
+	decode(r.t, r.must("channels", "--json"), &page)
 	for _, channel := range page.Channels {
 		if channel.Name == "global" {
 			return channel.ID
@@ -267,7 +267,7 @@ type memberInfo struct {
 
 func (r *room) members() []memberInfo {
 	var page struct{ Members []memberInfo }
-	decode(r.t, r.must("chat", "members", "--json"), &page)
+	decode(r.t, r.must("members", "--json"), &page)
 	return page.Members
 }
 
@@ -398,7 +398,7 @@ func (r *room) show(id string) shown {
 		} `json:"message"`
 		ReplyBy *string `json:"reply_by"`
 	}
-	decode(r.t, r.must("chat", "show", id, "--json"), &doc)
+	decode(r.t, r.must("show", id, "--json"), &doc)
 	s := shown{ReplyBy: doc.ReplyBy, ReadState: doc.ReadState}
 	if doc.Message != nil {
 		s.ReplyBy, s.ReadState = doc.Message.ReplyBy, doc.Message.ReadState
@@ -673,7 +673,7 @@ func (r *room) api(method, path string, body any, handle string) map[string]any 
 	var status struct {
 		SocketPath string `json:"socket_path"`
 	}
-	decode(r.t, r.must("server", "status", "--json"), &status)
+	decode(r.t, r.must("status", "--json"), &status)
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", status.SocketPath)
 	}}

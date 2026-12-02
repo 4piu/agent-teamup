@@ -70,7 +70,7 @@ func at346Room(t *testing.T) (*p6RealHost, *fixture, string, []string) {
 	f := newFixture(t)
 	nativeHome := filepath.Join(f.root, "native-home")
 	t.Cleanup(func() {
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		if err := os.RemoveAll(nativeHome); err != nil {
 			t.Errorf("cleanup private native home: %v", err)
 		}
@@ -199,7 +199,7 @@ func TestAT346A1ModelRefused(t *testing.T) {
 
 	// A-1d: Start with the same model ends the same way.
 	before := at346Count(t, f.root, "launch")
-	f.must("worker", "start", c.MemberID, "--json")
+	f.must("agent", "start", c.MemberID, "--json")
 	f.waitFor(60*time.Second, func() bool { return at346Count(t, f.root, "launch") > before }, "Start launches OpenCode again")
 	f.waitFor(90*time.Second, func() bool { w := h.llWorker(c.MemberID); return w.State == "needs_you" || w.State == "limited" }, "second refusal")
 	if w := h.llWorker(c.MemberID); w.State != "needs_you" || w.Reason == nil || *w.Reason != reason {
@@ -214,7 +214,7 @@ func TestAT346A1ModelRefused(t *testing.T) {
 	if w := h.llWorker(c.MemberID); w.State != "needs_you" {
 		t.Fatalf("OQ-3: model change woke worker: %+v", w)
 	}
-	f.must("worker", "start", c.MemberID, "--json")
+	f.must("agent", "start", c.MemberID, "--json")
 	f.waitFor(90*time.Second, func() bool { return h.llWorker(c.MemberID).idle() }, "running idle on the Go model")
 	f.waitFor(90*time.Second, func() bool { return at346Seen(f, m.ID, c.MemberID) }, "mail lands on the Go model")
 	if w := h.worker(c.MemberID); w.Model == nil || *w.Model != repaired {

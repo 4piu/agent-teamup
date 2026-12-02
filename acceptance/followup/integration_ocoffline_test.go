@@ -88,9 +88,9 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);d.close();s.close()`, r.nativeHom
 	r.member = created.Member
 	t.Cleanup(func() {
 		_ = os.Remove(filepath.Join(f.root, "offline"))
-		f.must("worker", "stop", r.member, "--json")
+		f.must("agent", "stop", r.member, "--json")
 		r.wait(t, 45*time.Second, func(w map[string]any) bool { return w["state"] == "stopped" }, "cleanup stopped")
-		f.must("worker", "remove", r.member, "--yes", "--conversation", "delete", "--json")
+		f.must("agent", "remove", r.member, "--yes", "--conversation", "delete", "--json")
 		// Removal retains the room member's last worker projection. Wait for
 		// the actual host worker and our native subject to be deleted instead.
 		f.waitFor(60*time.Second, func() bool {
@@ -114,7 +114,7 @@ print(c.execute('select subject_value from workers where member_id=?',(sys.argv[
 		t.Fatalf("read owned subject: %v %s", err, out)
 	}
 	r.subject = strings.TrimSpace(string(out))
-	f.must("worker", "stop", r.member, "--json")
+	f.must("agent", "stop", r.member, "--json")
 	r.wait(t, 45*time.Second, func(w map[string]any) bool { return w["state"] == "stopped" }, "precondition stopped worker")
 	t.Logf("owned member=%s subject=%s fixture=%s", r.member, r.subject, f.root)
 	return r
@@ -159,7 +159,7 @@ func TestIntegrationOCOfflineSignedRecovery(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(r.f.root, "offline"), []byte("netns\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r.f.must("worker", "start", r.member, "--json")
+	r.f.must("agent", "start", r.member, "--json")
 	t.Run("A1RecoveringAndWarning", func(t *testing.T) {
 		deadline := time.Now().Add(15 * time.Second)
 		var last map[string]any
@@ -251,7 +251,7 @@ c=sqlite3.connect(sys.argv[1]+'/.local/share/opencode/opencode.db');c.execute('d
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("empty credential fixture: %v %s", err, out)
 	}
-	r.f.must("worker", "start", r.member, "--json")
+	r.f.must("agent", "start", r.member, "--json")
 	w := r.wait(t, 45*time.Second, func(w map[string]any) bool { return w["state"] == "needs_you" }, "A-3 credential-only provider requires sign-in")
 	if w["reason"] != "Sign in to OpenCode on this machine, then press Start." {
 		t.Fatalf("B-1 exact sign-in text: %v", w)

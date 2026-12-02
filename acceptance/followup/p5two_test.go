@@ -779,7 +779,7 @@ func TestP52PopulatedOlderStoreIsRefusedUntouched(t *testing.T) {
 	t.Setenv("FU_EXPECTED_SHA256", nextSHA)
 	f.installSelectedCore()
 	f.sockOnce = sync.Once{}
-	stdout, stderr, code := f.run("server", "up", "-d")
+	stdout, stderr, code := f.run("start")
 	if code == 0 {
 		t.Fatalf("the candidate core must refuse a store at the previous schema; it started: %s %s", stdout, stderr)
 	}

@@ -105,7 +105,7 @@ func (r *room) set(changes map[string]any) {
 
 // reload runs `config reload` and returns its output.
 func (r *room) reload() string { r.t.Helper(); return r.must("config", "reload") }
-func (r *room) restart()       { r.t.Helper(); r.must("server", "down"); r.must("server", "up", "-d") }
+func (r *room) restart()       { r.t.Helper(); r.must("stop"); r.must("start") }
 func containsAll(t *testing.T, s string, parts ...string) {
 	t.Helper()
 	for _, p := range parts {
@@ -127,7 +127,7 @@ func (r *room) awaitActivity(member, want string) {
 				}
 			}
 		}
-		decode(r.t, r.must("chat", "members", "--json"), &p)
+		decode(r.t, r.must("members", "--json"), &p)
 		for _, m := range p.Members {
 			if m.ID == member && m.Presence == "online" && m.Activity != nil && m.Activity.Status == want && !m.Activity.Historical {
 				return
@@ -324,7 +324,7 @@ func (r *room) connector(route string) caller {
 func (r *room) onlyMember() string {
 	r.t.Helper()
 	var p struct{ Members []struct{ ID, Kind string } }
-	decode(r.t, r.must("chat", "members", "--json"), &p)
+	decode(r.t, r.must("members", "--json"), &p)
 	var ids []string
 	for _, m := range p.Members {
 		if m.Kind == "agent" {
@@ -496,7 +496,7 @@ func TestBootstrapCarriesExactEffectiveSnapshot(t *testing.T) {
 func TestPassiveInspectionDoesNotStartOrKeepServerAlive(t *testing.T) {
 	r := newRoom(t)
 	r.set(map[string]any{"idle_timeout_ms": 10000})
-	r.must("server", "down")
+	r.must("stop")
 	r.must("config", "set", "on_demand", "true")
 	var startup struct {
 		ManualHold *bool `json:"manual_hold"`
@@ -569,7 +569,7 @@ func TestConnectorsCanStartBeforeServerWithoutInventingSettings(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			r := newRoom(t)
 			r.must("config", "set", "on_demand", "false")
-			r.must("server", "down")
+			r.must("stop")
 			var call caller
 			switch route {
 			case "claude":
@@ -613,7 +613,7 @@ func TestConnectorsCanStartBeforeServerWithoutInventingSettings(t *testing.T) {
 				t.Fatalf("connector startup invented running settings or started room: %+v", s)
 			}
 			r.set(map[string]any{"max_tool_result_bytes": 8192, "excerpt_bytes": 64})
-			r.must("server", "up", "-d")
+			r.must("start")
 			containsAll(t, call("join", map[string]any{"idempotency_key": "at188-first-server"}), "joined_ready")
 			call("inbox", map[string]any{"limit": 100})
 			s := r.inspect()
@@ -652,7 +652,7 @@ func TestDurableAdmissionAndLimitsAcrossRestart(t *testing.T) {
 	if newLimits["max_message_bytes"] != 1024 || newLimits["max_attachment_bytes"] != 4096 || newLimits["max_message_attachments"] != 1 {
 		t.Fatalf("new limits not applied together: %v", newLimits)
 	}
-	if out, e := r.run("chat", "send", "--channel", r.channel(), "--to", member, "--text", body, "--priority", "low", "--json"); e == nil || strings.TrimSpace(out) == "" {
+	if out, e := r.run("send", "--channel", r.channel(), "--to", member, "--text", body, "--priority", "low", "--json"); e == nil || strings.TrimSpace(out) == "" {
 		t.Fatalf("new admission did not visibly reject large body: %v %s", e, out)
 	}
 	r.claudeHost.awaitRestartReadiness()
@@ -682,7 +682,7 @@ func TestReadDuringRestartHasSafeGenerationOutcome(t *testing.T) {
 	}
 	r.set(map[string]any{"max_tool_result_bytes": 8192})
 	var status struct{ PID int }
-	decode(t, r.must("server", "status", "--json"), &status)
+	decode(t, r.must("status", "--json"), &status)
 	if status.PID <= 1 {
 		t.Fatalf("FIXTURE: missing server PID: %+v", status)
 	}
@@ -711,7 +711,7 @@ func TestReadDuringRestartHasSafeGenerationOutcome(t *testing.T) {
 		t.Fatal(e)
 	}
 	resumeNeeded = false
-	r.must("server", "up", "-d")
+	r.must("start")
 	select {
 	case out := <-finished:
 		if out.err == nil && out.result != nil && !out.result.IsError {
@@ -778,9 +778,9 @@ func TestInvalidMissingAndUnreadableSavedFiles(t *testing.T) {
 				}
 			}
 			call("inbox", map[string]any{})
-			r.must("chat", "channels", "--json")
-			r.must("server", "down")
-			_, err = r.run("server", "up", "-d")
+			r.must("channels", "--json")
+			r.must("stop")
+			_, err = r.run("start")
 			if kind == "missing" {
 				if err != nil {
 					t.Fatalf("missing config start must use defaults: %v", err)
@@ -791,9 +791,9 @@ func TestInvalidMissingAndUnreadableSavedFiles(t *testing.T) {
 			_ = os.Chmod(r.configPath(), 0600)
 			writeFixture(t, r.configPath(), original, 0600)
 			if kind == "missing" {
-				r.must("server", "down")
+				r.must("stop")
 			}
-			r.must("server", "up", "-d")
+			r.must("start")
 			r.claudeHost.awaitRestartReadiness()
 			call("inbox", map[string]any{})
 		})
@@ -858,12 +858,12 @@ func TestConcurrentConfigSettersLoseNoAcceptedUpdate(t *testing.T) {
 	for _, args := range [][]string{{"config", "set", "on_demand", "false"}, {"config", "set", "agents_after_server_restart", "off"}} {
 		r.must(args...)
 	}
-	r.must("server", "down")
+	r.must("stop")
 	stopped := r.inspect()
 	if stopped.Running || len(stopped.values()) != 0 {
 		t.Fatalf("offline configuration fabricated running state: %+v", stopped)
 	}
-	r.must("server", "up", "-d")
+	r.must("start")
 	if r.inspect().values()["idle_timeout_ms"] != 25000 {
 		t.Fatal("idle setting did not apply at start")
 	}
@@ -873,7 +873,7 @@ func TestUnavailableRunningServerNeverFallsBackToSaved(t *testing.T) {
 	r := newRoom(t)
 	r.inspect()
 	var s struct{ PID int }
-	decode(t, r.must("server", "status", "--json"), &s)
+	decode(t, r.must("status", "--json"), &s)
 	if s.PID <= 1 {
 		t.Fatalf("FIXTURE: no server PID: %+v", s)
 	}

@@ -60,7 +60,7 @@ export class PolishRoom {
     }
     for (const name of ["manifest.json", "THIRD_PARTY_NOTICES.txt"]) copyFileSync(join(pluginRoot, name), join(bundle, name));
     this.teamup("init", this.project); this.teamup("install", core); this.teamup("install", bundle);
-    this.teamup("server", "up", "-d");
+    this.teamup("start");
     this.roomID = (JSON.parse(readFileSync(join(this.project, ".teamup", "project.json"), "utf8")) as {project_id: string}).project_id;
     await this.startWebUI(bin);
   }
@@ -68,7 +68,7 @@ export class PolishRoom {
   private async startWebUI(bin: string): Promise<void> {
     const launchPath = join(this.artifacts, "launch-url");
     writeFileSync(join(bin, "xdg-open"), `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
-    this.browserProcess = spawn(this.manager, ["webui"], {cwd: this.project, env: this.environment({PATH: `${bin}:${process.env.PATH ?? ""}`}), stdio: ["ignore", "pipe", "pipe"]});
+    this.browserProcess = spawn(this.manager, ["open"], {cwd: this.project, env: this.environment({PATH: `${bin}:${process.env.PATH ?? ""}`}), stdio: ["ignore", "pipe", "pipe"]});
     for (const stream of [this.browserProcess.stdout, this.browserProcess.stderr]) stream?.on("data", (data: Buffer) => appendFileSync(join(this.artifacts, "browser.log"), data));
     const deadline = Date.now() + 15_000;
     while (!existsSync(launchPath) || !readFileSync(launchPath, "utf8").trim()) {
@@ -87,14 +87,14 @@ export class PolishRoom {
       await Promise.race([exited, new Promise<void>(done => setTimeout(done, 3000))]);
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     }
-    if (this.manager && existsSync(join(this.project, ".teamup", "project.json"))) this.teamup("server", "down", "--force");
+    if (this.manager && existsSync(join(this.project, ".teamup", "project.json"))) this.teamup("stop", "--force");
     if (this.artifacts.includes("teamup-pagepolish-")) rmSync(this.artifacts, {recursive: true, force: true});
   }
 
   /** Room configuration through the CLI, then a restart so start-only settings apply too. */
   configure(values: Record<string, string>): void {
     for (const [key, value] of Object.entries(values)) this.teamup("config", "set", key, value);
-    this.teamup("server", "down", "--force"); this.teamup("server", "up", "-d");
+    this.teamup("stop", "--force"); this.teamup("start");
   }
 
   coreCall<T = Record<string, unknown>>(method: string, path: string, value?: unknown, handle?: string, headers: Record<string, string> = {}): Promise<CoreResult<T>> {

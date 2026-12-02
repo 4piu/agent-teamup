@@ -44,7 +44,7 @@ func at334RepairPage(t *testing.T, h *p6RealHost, member, previous, model, expec
 	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+urlFile+"'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := exec.Command(entry, "webui")
+	launcher := exec.Command(entry, "open")
 	launcher.Dir = f.project
 	launcher.Env = append(append([]string{}, f.env...), "PATH="+bin+":"+os.Getenv("PATH"))
 	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

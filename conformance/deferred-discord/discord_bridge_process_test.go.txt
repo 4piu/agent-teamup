@@ -463,7 +463,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 	project := harness.project(t, "discord-bridge-process")
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "start")
 	api := harness.api(t, project)
 	operator := api.operator()
 
@@ -533,7 +533,7 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 	if status != http.StatusOK || member["status"] != "offline" {
 		t.Fatalf("Discord bridge created human presence status=%d member=%#v", status, member)
 	}
-	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	runtimeStatus := decodeObject(t, harness.run(t, project, "status", "--json"))
 	if _, ok := runtimeStatus["presence_demand"]; ok || runtimeStatus["manual_hold"] != true {
 		t.Fatalf("Discord bridge created idle demand: %#v", runtimeStatus)
 	}
@@ -743,8 +743,8 @@ func TestR7DDiscordBridgeComposedProcess(t *testing.T) {
 
 	// A project-server restart tears the bridge down and makes one fresh
 	// with_project startup attempt, without replaying terminal provider effects.
-	harness.run(t, project, "server", "down", "--force")
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "stop", "--force")
+	harness.run(t, project, "start")
 	api = harness.api(t, project)
 	operator = api.operator()
 	provider.waitGateway(5)
@@ -991,23 +991,23 @@ func TestR7DDiscordBridgeOnDemandDoesNotHoldServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	harness.installBundle(t, project, manifestPath)
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "start")
 	enabled := harness.run(t, project, "plugin", "enable", "teamup.discord-bridge", "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)
-	harness.run(t, project, "server", "down", "--force")
+	harness.run(t, project, "stop", "--force")
 	harness.run(t, project, "server", "ensure", "--json")
 	api := harness.api(t, project)
 	operator := api.operator()
 	provider.waitGateway(1)
 	waitServiceAvailability(t, api, operator, serviceID, "ready")
 
-	status := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	status := decodeObject(t, harness.run(t, project, "status", "--json"))
 	if status["manual_hold"] != false || status["state"] != "running" || status["phase"] == "held" {
 		t.Fatalf("on-demand bridge unexpectedly held server: %#v", status)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+		status = decodeObject(t, harness.run(t, project, "status", "--json"))
 		if status["state"] == "not_running" {
 			provider.waitGatewayClosed(1)
 			return

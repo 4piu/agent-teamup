@@ -45,7 +45,7 @@ func TestR7BFirstPartyWebUILaunch(t *testing.T) {
 		!bytes.Contains(output, []byte(`"code":"invalid_request"`)) {
 		t.Fatalf("client project enablement output=%s err=%v", output, err)
 	}
-	aliasOutput := harness.run(t, project, "webui")
+	aliasOutput := harness.run(t, project, "open")
 	if !bytes.Contains(aliasOutput, []byte("Client teamup.webui exited.")) {
 		t.Fatalf("webui alias output = %q", aliasOutput)
 	}
@@ -68,7 +68,7 @@ func TestR7BFirstPartyWebUILaunch(t *testing.T) {
 		entrypoint := document["entrypoint"].(map[string]any)
 		entrypoint["arguments"] = []any{secondOutput, "wait"}
 	})
-	if output, err := harness.runResult(project, "webui"); err != nil ||
+	if output, err := harness.runResult(project, "open"); err != nil ||
 		!bytes.Contains(output, []byte("Client teamup.webui exited.")) {
 		t.Fatalf("installed webui was affected by source changes: output=%s err=%v", output, err)
 	}
@@ -76,7 +76,7 @@ func TestR7BFirstPartyWebUILaunch(t *testing.T) {
 		t.Fatalf("source change affected installed client output: %v", err)
 	}
 	harness.installBundle(t, project, manifestPath)
-	run := exec.Command(harness.executableFor(project), "webui")
+	run := exec.Command(harness.executableFor(project), "open")
 	run.Dir, run.Env = project, harness.env
 	var runOutput bytes.Buffer
 	run.Stdout, run.Stderr = &runOutput, &runOutput
@@ -126,7 +126,7 @@ func TestR7BFirstPartyWebUILaunch(t *testing.T) {
 		t.Fatalf("unselected client was visible in another project: %s", listed)
 	}
 	harness.installBundle(t, disabledProject, manifestPath)
-	if output, err := harness.runResult(disabledProject, "webui"); err == nil {
+	if output, err := harness.runResult(disabledProject, "open"); err == nil {
 		t.Fatalf("on-demand-disabled webui unexpectedly launched: output=%s", output)
 	}
 	if _, err := os.Stat(disabledOutput); !errors.Is(err, os.ErrNotExist) {

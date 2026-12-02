@@ -125,7 +125,7 @@ func TestA7WrongSchemaRefused(t *testing.T) {
 		_ = os.Remove(db + side)
 	}
 	before := sha256File(t, db)
-	out, errOut, code := f.run("server", "up", "-d")
+	out, errOut, code := f.run("start")
 	text := strings.ToLower(out + errOut)
 	if code == 0 {
 		t.Fatalf("a room started on a database with another schema version (exit 0):\n%s", out+errOut)

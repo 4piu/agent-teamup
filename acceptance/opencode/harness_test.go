@@ -156,7 +156,7 @@ func newRoom(t *testing.T, build productBuild) *room {
 	}
 	r := &room{t: t, root: root, path: filepath.Join(root, "project")}
 	t.Cleanup(func() {
-		_, _ = r.run("server", "down", "--force")
+		_, _ = r.run("stop", "--force")
 		r.killOpenCode()
 		if os.Getenv("OPENCODE_KEEP") == "" {
 			_ = os.RemoveAll(root)
@@ -190,7 +190,7 @@ func newRoom(t *testing.T, build productBuild) *room {
 		t.Fatal(err)
 	}
 	r.install(build)
-	r.mustCore("server", "up", "-d")
+	r.mustCore("start")
 	r.mustCore("plugin", "enable", "teamup.session-manager")
 	r.awaitOpenCodeReady()
 	return r
@@ -207,9 +207,9 @@ func (r *room) install(build productBuild) {
 // upgrade stops the server, installs another build and starts it again.
 func (r *room) upgrade(build productBuild) {
 	r.t.Helper()
-	r.mustCore("server", "down")
+	r.mustCore("stop")
 	r.install(build)
-	r.mustCore("server", "up", "-d")
+	r.mustCore("start")
 	r.awaitOpenCodeReady()
 }
 
@@ -388,10 +388,10 @@ func (r *room) bindings() []map[string]any {
 // members returns the room's members as the CLI reports them.
 func (r *room) members() []map[string]any {
 	r.t.Helper()
-	out := r.mustCore("chat", "members", "--json")
+	out := r.mustCore("members", "--json")
 	var document any
 	if err := json.Unmarshal([]byte(out), &document); err != nil {
-		r.t.Fatalf("chat members: %v\n%s", err, truncate(out, 400))
+		r.t.Fatalf("members: %v\n%s", err, truncate(out, 400))
 	}
 	return objectsUnder(document, "members")
 }
@@ -425,7 +425,7 @@ func memberID(member map[string]any) string {
 
 func (r *room) globalChannel() string {
 	r.t.Helper()
-	out := r.mustCore("chat", "channels", "--json")
+	out := r.mustCore("channels", "--json")
 	var document any
 	_ = json.Unmarshal([]byte(out), &document)
 	for _, channel := range objectsUnder(document, "channels") {
@@ -447,14 +447,14 @@ func (r *room) ask(w worker, label string) string {
 	r.t.Helper()
 	token := fmt.Sprintf("OC-%s-%d", label, time.Now().UnixNano()%1000000)
 	text := fmt.Sprintf("Acceptance check. Reply to me in this room with exactly this text and nothing else: %s", token)
-	r.mustCore("chat", "send", "--channel", r.globalChannel(), "--to", w.memberID, "--text", text, "--idempotency-key", r.key("ask"))
+	r.mustCore("send", "--channel", r.globalChannel(), "--to", w.memberID, "--text", text, "--idempotency-key", r.key("ask"))
 	return token
 }
 
 // replies counts the worker's room messages that contain token.
 func (r *room) replies(w worker, token string) int {
 	r.t.Helper()
-	out := r.mustCore("chat", "history", "--sender", w.memberID, "--limit", "100", "--json")
+	out := r.mustCore("history", "--sender", w.memberID, "--limit", "100", "--json")
 	var document any
 	_ = json.Unmarshal([]byte(out), &document)
 	count := 0

@@ -66,9 +66,9 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   const webui = pluginRow(panel, page, "Web UI");
   await webui.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
   const clientDialog = page.getByRole("dialog", {name: "Update the Web UI to 0.2.0?", exact: true});
-  await expect(clientDialog).toContainText("The update is installed now. This page keeps the current version until you stop teamup webui in its terminal, start it again and reload this page.");
+  await expect(clientDialog).toContainText("The update is installed now. This page keeps the current version until you stop teamup open in its terminal, start it again and reload this page.");
   await clientDialog.getByRole("button", {name: "Update", exact: true}).click();
-  const terminalNote = "Update installed. Stop teamup webui in its terminal, start it again, then reload this page.";
+  const terminalNote = "Update installed. Stop teamup open in its terminal, start it again, then reload this page.";
   await expect(webui.getByText(terminalNote, {exact: true})).toBeVisible();
   await expect(webui.getByText("Version 0.2.0", {exact: true})).toBeVisible();
   expect(room.clientExecutables()).toEqual(initialClient);

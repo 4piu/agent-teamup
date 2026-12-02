@@ -188,7 +188,7 @@ func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 		t.Fatalf("command before crash status=%d response=%#v", status, beforeCrash)
 	}
 
-	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	runtimeStatus := decodeObject(t, harness.run(t, project, "status", "--json"))
 	pidNumber, ok := runtimeStatus["pid"].(json.Number)
 	pid64, parseErr := pidNumber.Int64()
 	maxInt := int64(^uint(0) >> 1)
@@ -204,7 +204,7 @@ func TestR6ServerCrashDoesNotReplayServiceEffect(t *testing.T) {
 		t.Fatalf("kill project server: %v", err)
 	}
 	waitProcessExit(t, process)
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "start")
 	restartedAPI := harness.api(t, project)
 	restartedOperator := restartedAPI.operator()
 	waitServiceAvailability(t, restartedAPI, restartedOperator, serviceID, "ready")
@@ -274,8 +274,8 @@ func TestR6OrderlyShutdownDoesNotReplayServiceEffect(t *testing.T) {
 		t.Fatalf("command before shutdown status=%d response=%#v", status, beforeShutdown)
 	}
 
-	harness.run(t, project, "server", "down", "--force")
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "stop", "--force")
+	harness.run(t, project, "start")
 	restartedAPI := harness.api(t, project)
 	restartedOperator := restartedAPI.operator()
 	waitServiceAvailability(t, restartedAPI, restartedOperator, serviceID, "ready")
@@ -469,7 +469,7 @@ func TestR6ExternalCredentialBoundary(t *testing.T) {
 		t.Fatal("independent /proc scan found authority outside the inherited bootstrap document")
 	}
 	statusOutput := harness.run(t, project, "plugin", "status", "fixture.service", "--json")
-	serverOutput := harness.run(t, project, "server", "status", "--json")
+	serverOutput := harness.run(t, project, "status", "--json")
 	operationsOutput := harness.run(t, project, "service", "operations", "fixture.service", "--json")
 	publicOutput := bytes.Join([][]byte{enableOutput, statusOutput, serverOutput, operationsOutput}, nil)
 	if bytes.Contains(publicOutput, []byte(report.SessionHandle)) {
@@ -789,7 +789,7 @@ func TestR6ProjectPluginEnablementCheckpoint(t *testing.T) {
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "started\n" {
 		t.Fatalf("fixture did not receive its explicit config path: data=%q err=%v", data, err)
 	}
-	runtimeStatus := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	runtimeStatus := decodeObject(t, harness.run(t, project, "status", "--json"))
 	// S1: presence no longer exists as server demand. A running service holds
 	// the server only through explicit work holds, and it has none here.
 	if _, ok := runtimeStatus["presence_demand"]; ok || runtimeStatus["manual_hold"] != false {

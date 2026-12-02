@@ -263,7 +263,7 @@ func TestFUC10CrashResidueIsSweptAfterRestart(t *testing.T) {
 		}
 		handles = append(handles, s.Handle)
 	}
-	if out, errOut, code := f.run("server", "down", "--force"); code != 0 {
+	if out, errOut, code := f.run("stop", "--force"); code != 0 {
 		t.Fatalf("fixture precondition: stop the room: %d %s%s", code, out, errOut)
 	}
 	f.up()

@@ -467,7 +467,7 @@ func TestFUC1gOverridePersistsAcrossRestart(t *testing.T) {
 
 func (f *fixture) dismiss(op, id string) {
 	f.t.Helper()
-	out, errOut, code := f.run("chat", "dismiss", id, "--yes")
+	out, errOut, code := f.run("dismiss", id, "--yes")
 	if code != 0 {
 		f.t.Fatalf("fixture precondition: dismiss %s: exit %d\n%s%s", id, code, out, errOut)
 	}
@@ -607,7 +607,7 @@ func TestFUC1mStartOrder(t *testing.T) {
 	}
 	before := hash()
 	f.writeCfg("settings.json", "{ not json")
-	out, errOut, code := f.run("server", "up", "-d")
+	out, errOut, code := f.run("start")
 	if code == 0 || !strings.Contains(out+errOut, "settings.json") {
 		t.Fatalf("an unparseable settings.json must refuse the start naming the file; got exit %d:\n%s%s", code, out, errOut)
 	}
@@ -638,7 +638,7 @@ func TestFUC1mNeverStartedProjectCreatesNoDatabase(t *testing.T) {
 		t.Fatalf("fixture precondition: a never-started project already has %v", got)
 	}
 	f.writeCfg("settings.json", "{ not json")
-	out, errOut, code := f.run("server", "up", "-d")
+	out, errOut, code := f.run("start")
 	if code == 0 || !strings.Contains(out+errOut, "settings.json") {
 		t.Fatalf("an unparseable settings.json must refuse the start naming the file; got exit %d:\n%s%s", code, out, errOut)
 	}

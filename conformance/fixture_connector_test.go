@@ -156,7 +156,7 @@ func (harness *conformanceHarness) project(t *testing.T, name string) string {
 		t.Fatalf("install project executable: %v\n%s", err, output)
 	}
 	t.Cleanup(func() {
-		command := exec.Command(harness.executableFor(project), "server", "down", "--force")
+		command := exec.Command(harness.executableFor(project), "stop", "--force")
 		command.Dir, command.Env = project, harness.env
 		_ = command.Run()
 	})
@@ -546,7 +546,7 @@ func publishRoutes(t *testing.T, fixture *fixtureProcess, subject, status string
 
 func firstChannelID(t *testing.T, harness *conformanceHarness, project string) string {
 	t.Helper()
-	channels := decodeObject(t, harness.run(t, project, "chat", "channels", "--json"))
+	channels := decodeObject(t, harness.run(t, project, "channels", "--json"))
 	values, ok := channels["channels"].([]any)
 	if !ok || len(values) != 1 {
 		t.Fatalf("channels=%#v", channels)
@@ -560,7 +560,7 @@ func firstChannelID(t *testing.T, harness *conformanceHarness, project string) s
 
 func sendAdmission(t *testing.T, harness *conformanceHarness, project, memberID, priority string) map[string]any {
 	t.Helper()
-	raw := harness.run(t, project, "chat", "send", "--channel", firstChannelID(t, harness, project), "--to", memberID,
+	raw := harness.run(t, project, "send", "--channel", firstChannelID(t, harness, project), "--to", memberID,
 		"--text", "fixture delivery", "--priority", priority, "--json")
 	return decodeObject(t, raw)
 }

@@ -56,7 +56,7 @@ test('ONESTREAM A-1 four real desktop tabs receive; fifth waits and takes a rele
 test('ONESTREAM A-2 real activity pulses stop after the final 180 s lease',async({page,room},info)=>{
  test.skip(info.project.name!=='desktop','one real lease timing proof');test.setTimeout(270000);
  const pulses:number[]=[];const admissions:{at:number,before:string|null,after?:string|null,status?:number,error?:string}[]=[];
- const lastUse=()=>JSON.parse(room.teamup('server','status','--json')).last_use_at as string|null;
+ const lastUse=()=>JSON.parse(room.teamup('status','--json')).last_use_at as string|null;
  const proxy=await room.protocolMismatchLauncher(false,async(request,response)=>{
   if(request.method==='POST'&&request.url==='/v1/activity'){
    const at=Date.now();pulses.push(at);const sample:{at:number,before:string|null,after?:string|null,status?:number,error?:string}={at,before:lastUse()};admissions.push(sample);

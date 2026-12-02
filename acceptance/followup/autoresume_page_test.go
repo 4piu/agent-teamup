@@ -43,7 +43,7 @@ func TestAutoresumeA8PageAndCLILimits(t *testing.T) {
 	// Preserve projection and native frame records alongside independent UI/CLI results.
 	t.Logf("A8 framed=%s unreported=%s reset=%d", framed, plain, reset)
 	t.Run("CLI", func(t *testing.T) {
-		table := f.must("chat", "members")
+		table := f.must("members")
 		t.Log(table)
 		lines := strings.Split(strings.TrimSpace(table), "\n")
 		// Preserve an actually empty middle cell; splitting whitespace would
@@ -100,7 +100,7 @@ func TestAutoresumeA8PageAndCLILimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+urlFile+"'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := exec.Command(entry, "webui")
+	launcher := exec.Command(entry, "open")
 	launcher.Dir = f.project
 	launcher.Env = append(append([]string{}, f.env...), "PATH="+bin+":"+os.Getenv("PATH"))
 	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

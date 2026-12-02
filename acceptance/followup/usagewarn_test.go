@@ -70,7 +70,7 @@ func (r *p62Room) uwUserFrames() int {
 
 func (r *p62Room) uwCreateClaude(name string) string {
 	r.f.t.Helper()
-	out, errOut, code := r.f.run("worker", "create", "--template", "claude-worker", "--folder", r.f.project,
+	out, errOut, code := r.f.run("agent", "create", "--template", "claude-worker", "--folder", r.f.project,
 		"--model", "sonnet", "--effort", "medium", "--name", name, "--json")
 	if code != 0 {
 		r.f.t.Fatalf("fixture precondition: create %s exited %d\n%s%s", name, code, out, errOut)
@@ -79,7 +79,7 @@ func (r *p62Room) uwCreateClaude(name string) string {
 		MemberID string `json:"member_id"`
 	}
 	if err := json.Unmarshal([]byte(out), &created); err != nil || created.MemberID == "" {
-		r.f.t.Fatalf("worker create --json answer: %v\n%s", err, out)
+		r.f.t.Fatalf("agent create --json answer: %v\n%s", err, out)
 	}
 	member := created.MemberID
 	r.waitIdle(member, 90*time.Second)
@@ -209,7 +209,7 @@ func uwOpenPage(t *testing.T, r *p62Room) *uwPage {
 	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+urlFile+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := exec.Command(entry, "webui")
+	launcher := exec.Command(entry, "open")
 	launcher.Dir = f.project
 	launcher.Env = append(append([]string{}, f.env...), "PATH="+bin+":"+os.Getenv("PATH"))
 	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

@@ -70,8 +70,8 @@ func (f *fixture) serverPID() int {
 	var status struct {
 		PID int `json:"pid"`
 	}
-	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil || status.PID <= 0 {
-		f.t.Fatalf("server status carries no pid: %v", err)
+	if err := json.Unmarshal([]byte(f.must("status", "--json")), &status); err != nil || status.PID <= 0 {
+		f.t.Fatalf("status carries no pid: %v", err)
 	}
 	return status.PID
 }
@@ -105,7 +105,7 @@ func TestC2BadFileStopsTheStart(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			out, errOut, code := f.run("server", "up", "-d")
+			out, errOut, code := f.run("start")
 			if code == 0 {
 				t.Fatalf("start succeeded with a %s defect", d.name)
 			}
@@ -125,7 +125,7 @@ func TestC2BadFileStopsTheStart(t *testing.T) {
 		f := newFixture(t)
 		f.resetConfig(settingsWith("bogus_key", "1"))
 		f.writeConfig("templates.json", `{"dev":{"adapter":"nope"}}`)
-		out, errOut, code := f.run("server", "up", "-d")
+		out, errOut, code := f.run("start")
 		if code == 0 {
 			t.Fatal("start succeeded with two bad files")
 		}
@@ -198,8 +198,8 @@ func TestC4InvalidReloadChangesNothing(t *testing.T) {
 				t.Fatal("files are not byte-identical to what the user wrote")
 			}
 			// restart reads the written end state visibly: the start refuses it
-			f.must("server", "down")
-			if out, errOut, code := f.run("server", "up", "-d"); code == 0 || !strings.Contains(out+errOut, "settings.json: idle_timeout_ms: ") {
+			f.must("stop")
+			if out, errOut, code := f.run("start"); code == 0 || !strings.Contains(out+errOut, "settings.json: idle_timeout_ms: ") {
 				t.Fatalf("restart must refuse the written file with its problem line (exit %d):\n%s%s", code, out, errOut)
 			}
 		})
@@ -563,7 +563,7 @@ func TestC12RemovedSettingsAndRoutes(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			f := newFixture(t)
 			f.resetConfig(settingsWith(key, "1"))
-			out, errOut, code := f.run("server", "up", "-d")
+			out, errOut, code := f.run("start")
 			all := out + "\n" + errOut
 			if code == 0 || !strings.Contains(all, "settings.json: "+key+": was removed; ") {
 				t.Fatalf("retired key %s must stop the start with the retired-key message (exit %d):\n%s", key, code, all)
@@ -844,6 +844,6 @@ func (f *fixture) refused(args ...string) string {
 // operator API session may not send. It returns the combined output and exit.
 func (f *fixture) sendCLI(channel, to, text string) (string, int) {
 	f.t.Helper()
-	out, errOut, code := f.run("chat", "send", "--channel", channel, "--to", to, "--text", text, "--priority", "normal", "--json")
+	out, errOut, code := f.run("send", "--channel", channel, "--to", to, "--text", text, "--priority", "normal", "--json")
 	return out + errOut, code
 }

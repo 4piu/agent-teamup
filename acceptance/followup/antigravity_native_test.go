@@ -73,7 +73,7 @@ func runAT345NativeLifecycle(t *testing.T, onlyStop bool) {
 	owned := map[string]bool{}
 	// Stop the scratch room before deleting only the native IDs created here.
 	t.Cleanup(func() {
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		for id := range owned {
 			c := exec.Command("/home/foo/.local/bin/agy", "conversations", "clean", "--yes", id)
 			c.Dir = f.project
@@ -498,7 +498,7 @@ func runAT345AddExisting(t *testing.T, modelFree bool) {
 		t.Fatal("native session/new missing ID")
 	}
 	t.Cleanup(func() {
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		c := exec.Command(binary, "conversations", "clean", "--yes", id)
 		c.Dir = f.project
 		c.Env = f.env

@@ -134,7 +134,7 @@ func load1KillCore(t *testing.T, f *fixture) {
 	var status struct {
 		PID int `json:"pid"`
 	}
-	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil {
+	if err := json.Unmarshal([]byte(f.must("status", "--json")), &status); err != nil {
 		t.Fatal(err)
 	}
 	exe, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(status.PID), "exe"))
@@ -161,7 +161,7 @@ func load1TracedRoom(t *testing.T, f *fixture, inject string) (string, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-f", "-ttt", "-s", "512", "-P", f.cfgPath("settings.json"), "-e", "signal=none", "-e", "trace=openat,rename,renameat,renameat2", "-e", inject, "-o", trace, f.executable(), "server", "up", "-d"}
+	args := []string{"-f", "-ttt", "-s", "512", "-P", f.cfgPath("settings.json"), "-e", "signal=none", "-e", "trace=openat,rename,renameat,renameat2", "-e", inject, "-o", trace, f.executable(), "start"}
 	cmd := exec.Command(tracer, args...)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = f.project, f.env, out, out
 	if err := cmd.Start(); err != nil {

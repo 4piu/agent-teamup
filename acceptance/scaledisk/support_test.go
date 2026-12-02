@@ -41,8 +41,8 @@ func (f *fixture) projectID() string {
 	var status struct {
 		ProjectID string `json:"project_id"`
 	}
-	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil || status.ProjectID == "" {
-		f.t.Fatalf("server status has no project_id: %v", err)
+	if err := json.Unmarshal([]byte(f.must("status", "--json")), &status); err != nil || status.ProjectID == "" {
+		f.t.Fatalf("status has no project_id: %v", err)
 	}
 	return status.ProjectID
 }
@@ -52,8 +52,8 @@ func (f *fixture) roomPID() int {
 	var status struct {
 		PID int `json:"pid"`
 	}
-	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil || status.PID <= 0 {
-		f.t.Fatalf("server status has no pid: %v", err)
+	if err := json.Unmarshal([]byte(f.must("status", "--json")), &status); err != nil || status.PID <= 0 {
+		f.t.Fatalf("status has no pid: %v", err)
 	}
 	return status.PID
 }

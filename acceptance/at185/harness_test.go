@@ -83,7 +83,7 @@ func newRoomWithSettings(t *testing.T, settings map[string]any) *room {
 		"TMPDIR="+root,
 		"TEAMUP_ENABLE_TEST_COMMANDS=1")
 	t.Cleanup(func() {
-		_, _ = r.run("server", "down", "--force")
+		_, _ = r.run("stop", "--force")
 		if !t.Failed() && !r.retainEvidence {
 			_ = os.RemoveAll(root)
 		} else {
@@ -128,7 +128,7 @@ func newRoomWithSettings(t *testing.T, settings map[string]any) *room {
 		t.Fatalf("scratch install: %v\n%s", err, output)
 	}
 	r.must("connector", "claude", "install")
-	r.must("server", "up", "-d")
+	r.must("start")
 	t.Logf("scratch room: %s; binary: %s", root, binary)
 	return r
 }
@@ -206,7 +206,7 @@ func (r *room) status() (string, string) {
 		ProjectID  string `json:"project_id"`
 		SocketPath string `json:"socket_path"`
 	}
-	decode(r.t, r.must("server", "status", "--json"), &status)
+	decode(r.t, r.must("status", "--json"), &status)
 	if status.ProjectID == "" || status.SocketPath == "" {
 		r.t.Fatal("incomplete server discovery")
 	}
@@ -220,7 +220,7 @@ func (r *room) member(name string) string {
 			DisplayName string `json:"display_name"`
 		}
 	}
-	decode(r.t, r.must("chat", "members", "--json"), &page)
+	decode(r.t, r.must("members", "--json"), &page)
 	for _, member := range page.Members {
 		if member.DisplayName == name {
 			return member.ID
@@ -232,7 +232,7 @@ func (r *room) member(name string) string {
 
 func (r *room) channel() string {
 	var page struct{ Channels []struct{ ID, Name string } }
-	decode(r.t, r.must("chat", "channels", "--json"), &page)
+	decode(r.t, r.must("channels", "--json"), &page)
 	for _, channel := range page.Channels {
 		if channel.Name == "global" {
 			return channel.ID
@@ -245,7 +245,7 @@ func (r *room) channel() string {
 func (r *room) send(to, text, priority string) string {
 	r.t.Helper()
 	var sent struct{ Message struct{ ID string } }
-	decode(r.t, r.must("chat", "send", "--channel", r.channel(), "--to", to, "--text", text, "--priority", priority, "--json"), &sent)
+	decode(r.t, r.must("send", "--channel", r.channel(), "--to", to, "--text", text, "--priority", priority, "--json"), &sent)
 	if sent.Message.ID == "" {
 		r.t.Fatal("send returned no message ID")
 	}
@@ -265,7 +265,7 @@ func (r *room) state(id, member string) readState {
 			ReadState []readState `json:"read_state"`
 		}
 	}
-	decode(r.t, r.must("chat", "show", id, "--json"), &shown)
+	decode(r.t, r.must("show", id, "--json"), &shown)
 	states := shown.ReadState
 	if shown.Message != nil {
 		states = shown.Message.ReadState
@@ -474,7 +474,7 @@ func (r *room) join(id string, consumeInstructions bool) *host {
 				}
 			}
 		}
-		decode(r.t, r.must("chat", "members", "--json"), &page)
+		decode(r.t, r.must("members", "--json"), &page)
 		for _, member := range page.Members {
 			if member.ID == h.member && member.Presence == "online" && member.Activity != nil && member.Activity.Status == "idle" && !member.Activity.Historical && member.Activity.ObservedAt != nil {
 				r.t.Logf("controlled native host idle established: Stop observed/root=true; member=%s status=idle historical=false observed_at=%s", h.member, *member.Activity.ObservedAt)

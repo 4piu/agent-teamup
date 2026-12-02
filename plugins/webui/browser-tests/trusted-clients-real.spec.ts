@@ -33,7 +33,7 @@ function members(group:number){return execFileSync("ps",["-eo","pid=,pgid=,args=
 async function start(phase:string,prefix="/"){
  binding();if(port&&await occupied(port))throw new Error("Chosen fixture port is occupied; no other holder will be stopped.");
  output="";const launchFile=join(root,"open-url");writeFileSync(launchFile,"");
- const args=["webui","--listen",`127.0.0.1:${port}`];if(prefix!=="/")args.push("--public-url",`http://127.0.0.1:${port}${prefix}`);
+ const args=["open","--listen",`127.0.0.1:${port}`];if(prefix!=="/")args.push("--public-url",`http://127.0.0.1:${port}${prefix}`);
  const child=spawn(manager,args,{cwd:project,env,stdio:["ignore","pipe","pipe"],detached:true});if(!child.pid)throw new Error("Fixture launcher did not start.");
  const stamp=await until(()=>identity(child.pid!)?.start);owned={child,pid:child.pid,start:stamp,group:child.pid,phase};event({phase,launcher:owned.pid,start:stamp,group:owned.group,binary:manager,args,cwd:project});
  const pending:Record<string,string>={stdout:"",stderr:""};
@@ -65,15 +65,15 @@ test.beforeAll(async()=>{
  copyFileSync(join(pluginRoot,"manifest.json"),join(bundle,"manifest.json"));copyFileSync(join(pluginRoot,"THIRD_PARTY_NOTICES.txt"),join(bundle,"THIRD_PARTY_NOTICES.txt"));
  command(manager,["init",project],project);projectID=JSON.parse(readFileSync(join(project,".teamup","project.json"),"utf8")).project_id;
  writeFileSync(join(root,"ownership.json"),JSON.stringify({root,project,projectID,manager,core,webui,env_isolation:"Inherited TEAMUP_* removed; XDG dirs isolated; existing offline Go caches reused; HOME unchanged; no credentials copied."},null,2));
- command(manager,["install",core],project);command(manager,["install",bundle],project);command(manager,["server","up","-d"],project);
- const status=JSON.parse(command(manager,["server","status","--json"],project));corePID=status.pid;coreStart=identity(corePID)?.start??"";event({core_status:status,core_identity:identity(corePID)});
+ command(manager,["install",core],project);command(manager,["install",bundle],project);command(manager,["start"],project);
+ const status=JSON.parse(command(manager,["status","--json"],project));corePID=status.pid;coreStart=identity(corePID)?.start??"";event({core_status:status,core_identity:identity(corePID)});
  const escaped=join(root,"open-url").replace(/'/g,"'\\''");writeFileSync(join(bin,"xdg-open"),`#!/bin/sh\nprintf '%s\\n' "$1" > '${escaped}'\n`,{mode:0o700});
  await start("direct-first");
 });
 test.afterAll(async()=>{
  test.setTimeout(60_000);for(const context of contexts)await context.close();
  const failures:string[]=[];try{await stop();}catch(error){failures.push(String(error));}
- if(projectID){try{binding();event({core_stop_identity:{pid:corePID,start:coreStart},projectID,project});command(manager,["server","down","--force"],project);const after=JSON.parse(command(manager,["server","status","--json"],project));const process=identity(corePID);event({core_after:after,core_process_after:process});if(after.reachable||(process&&process.start===coreStart&&process.state!=="Z"))failures.push("Owned core remains active.");}catch(error){failures.push(String(error));}}
+ if(projectID){try{binding();event({core_stop_identity:{pid:corePID,start:coreStart},projectID,project});command(manager,["stop","--force"],project);const after=JSON.parse(command(manager,["status","--json"],project));const process=identity(corePID);event({core_after:after,core_process_after:process});if(after.reachable||(process&&process.start===coreStart&&process.state!=="Z"))failures.push("Owned core remains active.");}catch(error){failures.push(String(error));}}
  if(root)writeFileSync(join(root,"cleanup.json"),JSON.stringify({retained:true,failures,listener_absent:port?!await occupied(port):true,owned_launcher:owned?.pid??null},null,2));
  if(failures.length)throw new Error(`Fixture cleanup incomplete; all evidence retained: ${failures.join("; ")}`);
 });

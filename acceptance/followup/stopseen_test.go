@@ -16,7 +16,7 @@ import (
 // ending, when the room comes back.
 //
 // Real room, real `teamup connector claude mcp` driven by the controlled host
-// (no model, no native app). `server down`, then `server up -d`.
+// (no model, no native app). `stop`, then `start`.
 // Oracle (contract A-1):
 //  1. between down and up, the member's connector log has no `Reconnecting`
 //     line that names server_stopping;

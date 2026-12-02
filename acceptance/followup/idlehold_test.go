@@ -78,7 +78,7 @@ func (r *ihRoom) worker(name string) p6Created {
 	return c
 }
 
-// ihStatus is `server status --json` (a passive probe).
+// ihStatus is `status --json` (a passive probe).
 type ihStatus struct {
 	State string `json:"state"`
 	PID   int    `json:"pid"`
@@ -86,7 +86,7 @@ type ihStatus struct {
 }
 
 func (r *ihRoom) status() ihStatus {
-	out, _, _ := r.f.run("server", "status", "--json")
+	out, _, _ := r.f.run("status", "--json")
 	var s ihStatus
 	_ = json.Unmarshal([]byte(out), &s)
 	return s
@@ -171,7 +171,7 @@ func TestIdleholdA2LastHoldReleased(t *testing.T) {
 	r := newIhRoom(t)
 	c := r.worker("ih-a2")
 	r.aliveFor(60*time.Second, "A-2 before the stop")
-	r.f.must("worker", "stop", c.MemberID)
+	r.f.must("agent", "stop", c.MemberID)
 	stopped := time.Now()
 	r.f.waitFor(20*time.Second, func() bool { st, _, ok := r.stateQuietly(c.MemberID); return !ok || st == "stopped" }, "A-2: the worker reads stopped")
 	took := r.stopsWithin(stopped, ihStopWithin, "A-2")

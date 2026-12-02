@@ -44,7 +44,7 @@ func (r apiResult) decode(t *testing.T, target any) {
 
 // socket returns the running room's socket, or "" when no room is running.
 func (f *fixture) socket() string {
-	out, _, code := f.run("server", "status", "--json")
+	out, _, code := f.run("status", "--json")
 	if code != 0 {
 		return ""
 	}
@@ -64,14 +64,14 @@ func (f *fixture) socket() string {
 
 func (f *fixture) serverUp() bool { return f.socket() != "" }
 
-func (f *fixture) up() { f.t.Helper(); f.must("server", "up", "-d") }
+func (f *fixture) up() { f.t.Helper(); f.must("start") }
 
 // restart stops the room and starts it again from the files on disk.
 func (f *fixture) restart() {
 	f.t.Helper()
-	f.must("server", "down")
+	f.must("stop")
 	if f.serverUp() {
-		f.t.Fatal("room still running after server down")
+		f.t.Fatal("room still running after stop")
 	}
 	f.up()
 }

@@ -625,7 +625,7 @@ func (r *p62Room) deleteNativeThreads() {
 	if len(r.threads) == 0 {
 		return
 	}
-	_, _, _ = r.f.run("server", "down")
+	_, _, _ = r.f.run("stop")
 	rolloutGone := func(thread string) bool {
 		files, _ := filepath.Glob(filepath.Join(r.codexHome, "sessions", "*", "*", "*", "rollout-*-"+thread+".jsonl"))
 		return len(files) == 0

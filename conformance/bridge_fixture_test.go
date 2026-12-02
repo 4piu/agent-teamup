@@ -182,7 +182,7 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 	project := harness.project(t, "bridge-contract")
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "start")
 	api := harness.api(t, project)
 	operator := api.operator()
 	status, memberPage := api.request(http.MethodGet, "/v1/members", nil, operator)
@@ -480,7 +480,7 @@ func TestR7DExternalBridgeGenerationFencing(t *testing.T) {
 	}
 	harness := newConformanceHarness(t)
 	project := harness.project(t, "bridge-fencing")
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "start")
 	api := harness.api(t, project)
 	operator := api.operator()
 	fixture := startExternalBridgeFixture(t, harness, project, "fence")
@@ -523,7 +523,7 @@ func TestR7DExternalBridgeSSEDoesNotRenewLeaseOrPresence(t *testing.T) {
 		"TEAMUP_TEST_SERVICE_REAP=50ms",
 	)
 	project := harness.project(t, "bridge-sse-expiry")
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "start")
 	api := harness.api(t, project)
 	operator := api.operator()
 	status, members := api.request(http.MethodGet, "/v1/members", nil, operator)

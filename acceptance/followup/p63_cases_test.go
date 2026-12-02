@@ -376,7 +376,7 @@ func (r *p63Room) deleteSessions() {
 	if len(r.sessions) == 0 {
 		return
 	}
-	_, _, _ = r.f.run("server", "down")
+	_, _, _ = r.f.run("stop")
 	s := func() *ocServer {
 		defer func() { _ = recover() }()
 		return r.ocStartQuiet(r.work)

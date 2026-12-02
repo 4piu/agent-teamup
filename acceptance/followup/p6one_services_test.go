@@ -216,18 +216,18 @@ func TestP6S4GenericServiceCommands(t *testing.T) {
 func TestP6S5NoWorkHolds(t *testing.T) {
 	f := newFixture(t)
 	f.up()
-	out, _, code := f.run("server", "status", "--json")
+	out, _, code := f.run("status", "--json")
 	if code != 0 {
-		t.Fatalf("fixture precondition: server status: exit %d %s", code, out)
+		t.Fatalf("fixture precondition: status: exit %d %s", code, out)
 	}
 	if strings.Contains(out, "work_holds") {
 		t.Errorf("the status has no work_holds (room.md §5): %s", out)
 	}
 }
 
-// serverRunning reports whether `server status --json` shows a running room.
+// serverRunning reports whether `status --json` shows a running room.
 func serverRunning(f *fixture) bool {
-	out, _, code := f.run("server", "status", "--json")
+	out, _, code := f.run("status", "--json")
 	return code == 0 && strings.Contains(out, `"state":"running"`)
 }
 

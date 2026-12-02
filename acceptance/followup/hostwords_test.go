@@ -15,14 +15,14 @@ import (
 
 func hwHistory(t *testing.T, h *p6RealHost, member string) string {
 	t.Helper()
-	out, _, _ := h.f.run("worker", "history", member)
+	out, _, _ := h.f.run("agent", "history", member)
 	return out
 }
 
 func TestHostwordsA6CreateIntoMissingFolder(t *testing.T) {
 	h := newP6RealHost(t)
 	missing := filepath.Join(h.f.root, "no-such-folder")
-	out, errOut, code := h.f.run("worker", "create", "--template", "claude-worker", "--folder", missing,
+	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", missing,
 		"--model", "sonnet", "--effort", "medium", "--name", "hw-missing")
 	if code != 0 || !strings.Contains(out+errOut, "Creating hw-missing") {
 		t.Fatalf("fixture precondition: the create is admitted: exit %d\n%s%s", code, out, errOut)

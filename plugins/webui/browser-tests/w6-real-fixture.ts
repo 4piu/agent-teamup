@@ -70,7 +70,7 @@ export class W6RealRoom {
     this.teamup("init", this.project);
     this.teamup("install", this.core);
     this.teamup("install", this.bundle);
-    this.teamup("server", "up", "-d");
+    this.teamup("start");
     this.roomID = (JSON.parse(readFileSync(join(this.project, ".teamup", "project.json"), "utf8")) as {project_id: string}).project_id;
 
     const protocol = await this.coreCall<{session_handle: string}>("POST", "/v1/sessions/operator", {attach_human: true, connector_protocol: 1});
@@ -83,7 +83,7 @@ export class W6RealRoom {
     const launchPath = join(this.evidence, "launch-url");
     const opener = join(this.root, "bin", "xdg-open");
     writeFileSync(opener, `#!/bin/sh\nprintf '%s\\n' "$1" > ${JSON.stringify(launchPath)}\n`, {mode: 0o700});
-    this.browserProcess = spawn(this.manager, ["webui"], {cwd: this.project,
+    this.browserProcess = spawn(this.manager, ["open"], {cwd: this.project,
       env: this.environment({PATH: `${join(this.root, "bin")}:${process.env.PATH ?? ""}`}), stdio: ["ignore", "pipe", "pipe"]});
     this.browserProcess.stdout?.on("data", (data: Buffer) => { this.browserOutput += data.toString("utf8"); });
     this.browserProcess.stderr?.on("data", (data: Buffer) => { this.browserOutput += data.toString("utf8"); });
@@ -132,9 +132,9 @@ export class W6RealRoom {
     });
   }
 
-  stopRoom(): void { this.teamup("server", "down", "--force"); }
-  startRoom(): void { this.teamup("server", "up", "-d"); }
-  status(): Status { return JSON.parse(this.teamup("server", "status", "--json")) as Status; }
+  stopRoom(): void { this.teamup("stop", "--force"); }
+  startRoom(): void { this.teamup("start"); }
+  status(): Status { return JSON.parse(this.teamup("status", "--json")) as Status; }
 
   async protocolMismatchLauncher(mutateProtocol = true, fault?: (request: import("node:http").IncomingMessage, response: ServerResponse, body: string) => Promise<boolean>, launcherEnv: NodeJS.ProcessEnv = {}): Promise<ProtocolMismatchLaunch> {
     // Preserve the real ID's validated terminal base32 character while using

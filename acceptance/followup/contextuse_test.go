@@ -99,16 +99,16 @@ func (r *p62Room) waitContext(t *testing.T, member string, want ctxValue, within
 // membersRow is the `teamup members` row of name, split into its columns.
 func (r *p62Room) membersRow(t *testing.T, name string) []string {
 	t.Helper()
-	out, errOut, code := r.f.run("chat", "members")
+	out, errOut, code := r.f.run("members")
 	if code != 0 {
-		t.Fatalf("teamup chat members exited %d\n%s%s", code, out, errOut)
+		t.Fatalf("teamup members exited %d\n%s%s", code, out, errOut)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		if strings.HasPrefix(line, name+" ") {
 			return regexp.MustCompile(`\s{2,}`).Split(strings.TrimSpace(line), -1)
 		}
 	}
-	t.Fatalf("teamup chat members has no row for %s:\n%s", name, out)
+	t.Fatalf("teamup members has no row for %s:\n%s", name, out)
 	return nil
 }
 
@@ -400,7 +400,7 @@ func ctxCard(t *testing.T, r *p62Room, name string, want ctxValue) {
 	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+urlFile+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := exec.Command(entry, "webui")
+	launcher := exec.Command(entry, "open")
 	launcher.Dir = f.project
 	launcher.Env = append(append([]string{}, f.env...), "PATH="+bin+":"+os.Getenv("PATH"))
 	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

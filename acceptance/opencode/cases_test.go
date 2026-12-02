@@ -104,7 +104,7 @@ func TestC6C7UpgradeFromBrokenBuild(t *testing.T) {
 			}
 		}
 		for _, id := range leftoverMembers {
-			if out, err := r.run("chat", "dismiss", id, "--yes"); err != nil {
+			if out, err := r.run("dismiss", id, "--yes"); err != nil {
 				t.Errorf("C-6: dismissing the leftover member %s didn't succeed: %v %s", id, err, truncate(out, 300))
 			}
 		}
@@ -345,7 +345,7 @@ func (r *room) expectOneFailedEntryThenRemove(before map[string]bool, label stri
 		r.t.Fatalf("%s: removing the failed worker didn't succeed: %s", label, compact(command, "state", "terminal_code", "terminal_summary"))
 	}
 	if member != "" && r.member(member) != nil {
-		if out, err := r.run("chat", "dismiss", member, "--yes"); err != nil {
+		if out, err := r.run("dismiss", member, "--yes"); err != nil {
 			r.t.Errorf("%s: dismissing the failed start's member didn't succeed: %v %s", label, err, truncate(out, 300))
 		}
 	}

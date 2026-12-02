@@ -593,31 +593,31 @@ func TestP6C16DismissManagedWorker(t *testing.T) {
 
 // ---- G. command line ----------------------------------------------------------
 
-// G7 (cli.md §1): `teamup worker hosts` prints the host block; an unknown
+// G7 (cli.md §1): `teamup agent hosts` prints the host block; an unknown
 // worker and remove without --yes exit 2 with their texts; the removed
 // commands are gone.
 func TestP6G7WorkerCommandLine(t *testing.T) {
 	r := newP6Room(t)
-	out, _, code := r.f.run("worker", "hosts")
+	out, _, code := r.f.run("agent", "hosts")
 	if code != 0 || !strings.Contains(out, "Fixture Host ("+r.host.serviceID+")\n") || !strings.Contains(out, "  claude-stream-json: "+p6Model) {
-		t.Errorf("`teamup worker hosts`: want `Fixture Host (%s)` then `  claude-stream-json: %s`, exit 0; got %d:\n%s", r.host.serviceID, p6Model, code, out)
+		t.Errorf("`teamup agent hosts`: want `Fixture Host (%s)` then `  claude-stream-json: %s`, exit 0; got %d:\n%s", r.host.serviceID, p6Model, code, out)
 	}
 	r.create("g7-worker")
-	stdout, stderr, code := r.f.run("worker", "remove", "g7-worker")
+	stdout, stderr, code := r.f.run("agent", "remove", "g7-worker")
 	if code != 2 || !strings.Contains(stdout+stderr, "Add --yes to remove g7-worker.") {
 		t.Errorf("remove without --yes: want exit 2 and `Add --yes to remove g7-worker.`, got %d:\n%s%s", code, stdout, stderr)
 	}
-	stdout, stderr, code = r.f.run("worker", "stop", "g7-nobody")
+	stdout, stderr, code = r.f.run("agent", "stop", "g7-nobody")
 	if code != 2 || !strings.Contains(stdout+stderr, "No single worker is called g7-nobody.") {
 		t.Errorf("an unknown worker: want exit 2 and `No single worker is called g7-nobody.`, got %d:\n%s%s", code, stdout, stderr)
 	}
-	stdout, stderr, code = r.f.run("worker", "remove", "g7-worker", "--yes")
+	stdout, stderr, code = r.f.run("agent", "remove", "g7-worker", "--yes")
 	if code != 0 || !regexp.MustCompile(`Removing g7-worker… \(cmd_[0-9a-z]{26}\)`).MatchString(stdout) {
 		t.Errorf("remove --yes: want exit 0 and `Removing g7-worker… (<command_id>)`, got %d:\n%s%s", code, stdout, stderr)
 	}
 	for _, gone := range []string{"spawn", "enroll", "options", "show"} {
-		if _, _, code := r.f.run("worker", gone); code == 0 {
-			t.Errorf("`teamup worker %s` is removed (cli.md §1) but exits 0", gone)
+		if _, _, code := r.f.run("agent", gone); code == 0 {
+			t.Errorf("`teamup agent %s` is removed (cli.md §1) but exits 0", gone)
 		}
 	}
 }

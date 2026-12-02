@@ -117,14 +117,14 @@ func TestC5RemovedMemberRefused(t *testing.T) {
 	}
 }
 
-// roomPID is the running room's process ID from `server status --json`.
+// roomPID is the running room's process ID from `status --json`.
 func (f *fixture) roomPID() int {
 	f.t.Helper()
 	var status struct {
 		PID int `json:"pid"`
 	}
-	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil || status.PID <= 0 {
-		f.t.Fatalf("server status has no pid: %v", err)
+	if err := json.Unmarshal([]byte(f.must("status", "--json")), &status); err != nil || status.PID <= 0 {
+		f.t.Fatalf("status has no pid: %v", err)
 	}
 	return status.PID
 }

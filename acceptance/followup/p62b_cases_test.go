@@ -179,7 +179,7 @@ func (r *p62bRoom) stateDir(id string) string {
 // is stopped and every Copilot process of this run has exited before anything is
 // removed, and each removal is checked again after a moment.
 func (r *p62bRoom) removeOwned() {
-	_, _, _ = r.f.run("server", "down")
+	_, _, _ = r.f.run("stop")
 	r.f.t.Helper()
 	deadline := time.Now().Add(60 * time.Second)
 	for r.copilotUnderRoot() > 0 && time.Now().Before(deadline) {

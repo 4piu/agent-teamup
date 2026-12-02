@@ -192,7 +192,7 @@ func (h *wrapperHost) quiet() {
 }
 func (r *room) onlyAgent() string {
 	var page struct{ Members []struct{ ID, Kind string } }
-	decode(r.t, r.must("chat", "members", "--json"), &page)
+	decode(r.t, r.must("members", "--json"), &page)
 	var ids []string
 	for _, member := range page.Members {
 		if member.Kind == "agent" {

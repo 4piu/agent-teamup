@@ -86,7 +86,7 @@ export class W3Room extends W6RealRoom {
     const sender=attached.body.member;
     expect((await this.coreCall("PUT",`/v1/members/${sender.id}/profile`,{expected_revision:sender.revision,profile:"coordinator"},this.operator)).status).toBe(200);
     const command=await this.command(member,"start",{},attached.body.session_handle); await this.finish(command.command_id);
-    this.teamup("chat","dismiss",sender.id,"--yes");
+    this.teamup("dismiss",sender.id,"--yes");
     expect(command.sender).toEqual({kind:"member",member_id:sender.id});return command;
   }
   async load(page: Page) {

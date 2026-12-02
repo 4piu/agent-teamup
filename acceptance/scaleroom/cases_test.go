@@ -311,9 +311,9 @@ func TestA6ReplayDuringPruning(t *testing.T) {
 }
 
 func tryUp(f *fixture) error {
-	out, errOut, code := f.run("server", "up", "-d")
+	out, errOut, code := f.run("start")
 	if code != 0 {
-		return fmt.Errorf("server up: %d %s%s", code, out, errOut)
+		return fmt.Errorf("start: %d %s%s", code, out, errOut)
 	}
 	return nil
 }

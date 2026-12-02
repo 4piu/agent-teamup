@@ -13,7 +13,7 @@ func waitOnlineAgentStatus(t *testing.T, harness *conformanceHarness, project, w
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		snapshot := decodeObject(t, harness.run(t, project, "chat", "snapshot", "--json"))
+		snapshot := decodeObject(t, harness.run(t, project, "snapshot", "--json"))
 		members, _ := snapshot["members"].([]any)
 		for _, rawMember := range members {
 			member, _ := rawMember.(map[string]any)

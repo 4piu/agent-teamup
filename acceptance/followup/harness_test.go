@@ -102,7 +102,7 @@ func newFixtureAt(t *testing.T, relativeProject string) *fixture {
 		"TEAMUP_ENABLE_TEST_COMMANDS=1",
 	)
 	t.Cleanup(func() {
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		if !t.Failed() && os.Getenv("FU_KEEP") == "" {
 			_ = os.RemoveAll(root)
 		} else {
@@ -213,8 +213,8 @@ func (f *fixture) must(args ...string) string {
 	return out + errOut
 }
 
-func (f *fixture) up()   { f.t.Helper(); f.must("server", "up", "-d") }
-func (f *fixture) down() { f.t.Helper(); f.must("server", "down") }
+func (f *fixture) up()   { f.t.Helper(); f.must("start") }
+func (f *fixture) down() { f.t.Helper(); f.must("stop") }
 
 // --- HTTP over the room's unix socket ---------------------------------------
 
@@ -257,7 +257,7 @@ func (r apiResult) errorMessage() string {
 }
 
 func (f *fixture) socket() string {
-	out, _, code := f.run("server", "status", "--json")
+	out, _, code := f.run("status", "--json")
 	if code != 0 {
 		return ""
 	}
@@ -373,7 +373,7 @@ func (f *fixture) channelID(handle string) string {
 // may not send.
 func (f *fixture) sendCLI(channel, to, text string) (string, int) {
 	f.t.Helper()
-	out, errOut, code := f.run("chat", "send", "--channel", channel, "--to", to, "--text", text, "--priority", "normal", "--json")
+	out, errOut, code := f.run("send", "--channel", channel, "--to", to, "--text", text, "--priority", "normal", "--json")
 	return out + errOut, code
 }
 

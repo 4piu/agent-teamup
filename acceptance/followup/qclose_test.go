@@ -5,7 +5,7 @@ package followup
 // QCLOSE (AT-302, implementation/2026-11-07-qclose-dismissal-closes-questions-
 // contract-claude.md §Acceptance A-2; A-1 is the developer's unit and A-3 the
 // install rehearsal). A real server: two agents each ask Hooman a question batch.
-// `teamup chat dismiss` removes one of them. Hooman's open question-batch list
+// `teamup dismiss` removes one of them. Hooman's open question-batch list
 // holds one batch instead of two, the dismissed agent's batch reads withdrawn,
 // and the page's Questions badge drops from "2 questions" to "1 question" in a
 // paired browser that was watching. No model.
@@ -153,9 +153,9 @@ func TestQcloseA2DismissClosesTheAgentsQuestions(t *testing.T) {
 	readSignal("before")
 
 	// The dismissal, from the CLI.
-	out, errOut, code2 := f.run("chat", "dismiss", leavingID, "--yes")
+	out, errOut, code2 := f.run("dismiss", leavingID, "--yes")
 	if code2 != 0 {
-		t.Fatalf("fixture precondition: teamup chat dismiss exited %d\n%s%s", code2, out, errOut)
+		t.Fatalf("fixture precondition: teamup dismiss exited %d\n%s%s", code2, out, errOut)
 	}
 	if err := os.WriteFile(filepath.Join(signals, "dismissed.json"), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func startScratchWebUI(t *testing.T, f *fixture) (entryURL, code string) {
 	if err := os.WriteFile(filepath.Join(bin, "xdg-open"), []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" > '"+urlFile+"'\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	launcher := exec.Command(entry, "webui")
+	launcher := exec.Command(entry, "open")
 	launcher.Dir = f.project
 	launcher.Env = append(append([]string{}, f.env...), "PATH="+bin+":"+os.Getenv("PATH"))
 	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

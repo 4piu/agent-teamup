@@ -69,8 +69,8 @@ func TestC2InstallFromFolderThenPlainTeamup(t *testing.T) {
 	if !strings.Contains(version, want) || strings.Contains(version, "uncommitted changes") {
 		t.Fatalf("version has no %q line for a clean checkout:\n%s", want, version)
 	}
-	s.must(s.project, "server", "up", "-d")
-	s.must(s.project, "chat", "members")
+	s.must(s.project, "start")
+	s.must(s.project, "members")
 }
 
 // C-3: reinstalling an edited checkout keeps the commit, marks it dirty and
@@ -84,11 +84,11 @@ func TestC3ReinstallAfterEdit(t *testing.T) {
 	s.must(s.project, "install", "--from", checkout)
 	before := s.coreSHA()
 	editCore(t, checkout, "C3")
-	s.must(s.project, "server", "up", "-d")
+	s.must(s.project, "start")
 	running := snapshot(t, filepath.Join(s.project, ".teamup", "programs", "core"))
 	s.expectRefusal(s.project, "project server is active; stop it before installing", "install", "--from", checkout)
 	assertSame(t, "refused install with the room running", running, snapshot(t, filepath.Join(s.project, ".teamup", "programs", "core")))
-	s.must(s.project, "server", "down", "--force")
+	s.must(s.project, "stop", "--force")
 	s.must(s.project, "install", "--from", checkout)
 	source := objectAt(t, s.record(), "core", "source")
 	if source["commit"] != head || source["dirty"] != true {
@@ -136,13 +136,13 @@ func TestC4EntryTooOld(t *testing.T) {
 	s.initProject()
 	s.must(s.project, "install", coreBin)
 	// An equal protocol is accepted: reading needs the real scratch server.
-	s.must(s.project, "server", "up", "-d")
-	s.must(s.project, "chat", "members")
-	s.must(s.project, "server", "down", "--force")
+	s.must(s.project, "start")
+	s.must(s.project, "members")
+	s.must(s.project, "stop", "--force")
 	newer, log := wrapperCore(t, s.root, "core-needs-newer-entry", "999999", "999999")
 	s.must(s.project, "install", newer)
 	before := readLog(t, log)
-	all := s.expectRefusal(s.project, entryOldText, "chat", "members")
+	all := s.expectRefusal(s.project, entryOldText, "members")
 	if !strings.Contains(all, "teamup self-update --from ") {
 		t.Fatalf("refusal lacks the self-update remedy:\n%s", all)
 	}
@@ -514,7 +514,7 @@ func TestC14ProtocolMinimumsBothWays(t *testing.T) {
 	checkout := s.checkout("checkout")
 	newer, _ := wrapperCore(t, s.root, "core-needs-newer-entry", "999999", "999999")
 	s.must(s.project, "install", newer)
-	s.expectRefusal(s.project, entryOldText, "chat", "members")
+	s.expectRefusal(s.project, entryOldText, "members")
 
 	// Swap in the minimum-2 test entry; the core stays a valid protocol-1 core.
 	testEntry := filepath.Join(s.root, "teamup-min2")
@@ -533,7 +533,7 @@ func TestC14ProtocolMinimumsBothWays(t *testing.T) {
 	older, log := wrapperCore(t, s.root, "core-protocol-1", "1", "1")
 	s.must(s.project, "install", older)
 	before := readLog(t, log)
-	all := s.expectRefusal(s.project, coreOldText, "chat", "members")
+	all := s.expectRefusal(s.project, coreOldText, "members")
 	if !strings.Contains(all, "teamup install --from ") {
 		t.Fatalf("refusal lacks the install remedy:\n%s", all)
 	}
@@ -552,8 +552,8 @@ func TestC14ProtocolMinimumsBothWays(t *testing.T) {
 	}
 	// The project still selects the protocol wrapper; a real server needs a real core.
 	s.must(s.project, "install", coreBin)
-	s.must(s.project, "server", "up", "-d")
-	s.must(s.project, "chat", "members")
+	s.must(s.project, "start")
+	s.must(s.project, "members")
 }
 
 // C-14b: a core reporting entry protocol 0 is invalid metadata and is refused
@@ -619,31 +619,31 @@ func TestA1OwnerPathProtectOffThenSelfUpdate(t *testing.T) {
 		t.Fatalf("fixture precondition: the project is protected:\n%s", raw)
 	}
 	// The owner's existing data: a running room with its member and messages (Alice's A-1 oracle).
-	s.must(s.project, "server", "up", "-d")
+	s.must(s.project, "start")
 	counts := func() (members, messages int) {
 		var m struct {
 			Members []struct {
 				ID string `json:"id"`
 			} `json:"members"`
 		}
-		if err := json.Unmarshal([]byte(s.must(s.project, "chat", "members", "--json")), &m); err != nil {
-			t.Fatalf("chat members --json: %v", err)
+		if err := json.Unmarshal([]byte(s.must(s.project, "members", "--json")), &m); err != nil {
+			t.Fatalf("members --json: %v", err)
 		}
 		var c struct {
 			Channels []struct {
 				ID string `json:"id"`
 			} `json:"channels"`
 		}
-		if err := json.Unmarshal([]byte(s.must(s.project, "chat", "channels", "--json")), &c); err != nil || len(c.Channels) == 0 {
-			t.Fatalf("chat channels --json: %v", err)
+		if err := json.Unmarshal([]byte(s.must(s.project, "channels", "--json")), &c); err != nil || len(c.Channels) == 0 {
+			t.Fatalf("channels --json: %v", err)
 		}
 		var h struct {
 			Messages []struct {
 				ID string `json:"id"`
 			} `json:"messages"`
 		}
-		if err := json.Unmarshal([]byte(s.must(s.project, "chat", "history", "--channel", c.Channels[0].ID, "--json")), &h); err != nil {
-			t.Fatalf("chat history --json: %v", err)
+		if err := json.Unmarshal([]byte(s.must(s.project, "history", "--channel", c.Channels[0].ID, "--json")), &h); err != nil {
+			t.Fatalf("history --json: %v", err)
 		}
 		return len(m.Members), len(h.Messages)
 	}
@@ -654,26 +654,26 @@ func TestA1OwnerPathProtectOffThenSelfUpdate(t *testing.T) {
 				ID string `json:"id"`
 			} `json:"channels"`
 		}
-		_ = json.Unmarshal([]byte(s.must(s.project, "chat", "channels", "--json")), &c)
+		_ = json.Unmarshal([]byte(s.must(s.project, "channels", "--json")), &c)
 		var m struct {
 			Members []struct {
 				ID string `json:"id"`
 			} `json:"members"`
 		}
-		_ = json.Unmarshal([]byte(s.must(s.project, "chat", "members", "--json")), &m)
+		_ = json.Unmarshal([]byte(s.must(s.project, "members", "--json")), &m)
 		if len(c.Channels) == 0 || len(m.Members) == 0 {
 			t.Fatal("fixture precondition: the room has a channel and a member")
 		}
 		channel, owner = c.Channels[0].ID, m.Members[0].ID
 	}
 	for _, text := range []string{"np before 1", "np before 2", "np before 3"} {
-		s.must(s.project, "chat", "send", "--channel", channel, "--to", owner, "--text", text, "--priority", "normal", "--json")
+		s.must(s.project, "send", "--channel", channel, "--to", owner, "--text", text, "--priority", "normal", "--json")
 	}
 	membersBefore, messagesBefore := counts()
 	if messagesBefore != 3 || membersBefore < 1 {
 		t.Fatalf("fixture precondition: the room holds its member and three messages, got %d members and %d messages", membersBefore, messagesBefore)
 	}
-	s.must(s.project, "server", "down")
+	s.must(s.project, "stop")
 	// The arm without the hand step: a byte copy of the protected project.
 	unhanded := filepath.Join(s.root, "unhanded project")
 	if out, err := exec.Command("cp", "-a", s.project, unhanded).CombinedOutput(); err != nil {
@@ -690,16 +690,16 @@ func TestA1OwnerPathProtectOffThenSelfUpdate(t *testing.T) {
 		t.Fatalf("version in the project after the hand step: exit %d\n%s%s", code, out, errOut)
 	}
 	s.must(s.project, "install", "--from", candidate)
-	s.must(s.project, "server", "up", "-d")
-	if out, errOut, code := s.run(s.project, "server", "status"); code != 0 {
+	s.must(s.project, "start")
+	if out, errOut, code := s.run(s.project, "status"); code != 0 {
 		t.Fatalf("the room is up after the upgrade: exit %d\n%s%s", code, out, errOut)
 	}
 	if members, messages := counts(); members != membersBefore || messages != messagesBefore {
 		t.Errorf("the owner's data after the upgrade: %d members and %d messages, want %d and %d", members, messages, membersBefore, messagesBefore)
 	}
-	s.must(s.project, "server", "down")
+	s.must(s.project, "stop")
 	// Without the hand step every command refuses on the unknown field.
-	for _, args := range [][]string{{"version"}, {"server", "status"}} {
+	for _, args := range [][]string{{"version"}, {"status"}} {
 		out, errOut, code := s.run(unhanded, args...)
 		if code == 0 || !strings.Contains(out+errOut, `unknown field "protected"`) {
 			t.Errorf("teamup %v in the project that was not made unprotected: exit %d, want a refusal naming unknown field \"protected\"\n%s%s", args, code, out, errOut)

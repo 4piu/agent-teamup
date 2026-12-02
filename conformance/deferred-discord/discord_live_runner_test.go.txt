@@ -58,7 +58,7 @@ func TestR7DLiveRunnerPreservesEvidenceAndAgentIsolation(t *testing.T) {
 	}
 	pin := bytes.Index(script, []byte(`run_manager install "$TEAMUP_R7D_SOURCE_BIN"`))
 	install := bytes.Index(script, []byte(`run_teamup connector "$TEAMUP_R7D_AGENT_CONNECTOR" install`))
-	start := bytes.Index(script, []byte("run_teamup server up -d"))
+	start := bytes.Index(script, []byte("run_teamup start"))
 	if pin < 0 || install < 0 || start < 0 || pin >= install || install >= start {
 		t.Fatalf("project pin and connector install must precede first server start: pin=%d connector=%d start=%d", pin, install, start)
 	}
@@ -172,7 +172,7 @@ func TestR7DLiveRunnerNamedPhasesUsePreparedEnvironment(t *testing.T) {
 printf '%s\n' "$*" >>"$TEAMUP_R7D_TEST_LOG"
 if [ "$1 $2" = "service operations" ]; then
   printf '%s\n' '{"availability":"ready"}'
-elif [ "$1 $2 $3" = "server status --json" ]; then
+elif [ "$1 $2" = "status --json" ]; then
   printf '%s\n' '{"state":"not_running"}'
 else
   printf '%s\n' '{}'
@@ -231,17 +231,17 @@ TEAMUP_R7D_XDG_RUNTIME=%q
 plugin restart teamup.discord-bridge --json
 service operations teamup.discord-bridge --json
 plugin status teamup.discord-bridge --json
-server down
-server up -d
+stop
+start
 service operations teamup.discord-bridge --json
-server status --json
-server down
+status --json
+stop
 server ensure --json
 service operations teamup.discord-bridge --json
-server status --json
-server up -d
+status --json
+start
 service operations teamup.discord-bridge --json
-server status --json
+status --json
 plugin disable teamup.discord-bridge --json
 plugin status teamup.discord-bridge --json
 `

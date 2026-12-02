@@ -66,8 +66,8 @@ func (f *fixture) startClaude() *claudeHost {
 	var status struct {
 		ProjectID string `json:"project_id"`
 	}
-	if err := json.Unmarshal([]byte(f.must("server", "status", "--json")), &status); err != nil || status.ProjectID == "" {
-		f.t.Fatalf("server status has no project_id: %v", err)
+	if err := json.Unmarshal([]byte(f.must("status", "--json")), &status); err != nil || status.ProjectID == "" {
+		f.t.Fatalf("status has no project_id: %v", err)
 	}
 	cmd := exec.Command(f.executable(), "connector", "claude", "mcp")
 	cmd.Dir = f.project

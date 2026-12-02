@@ -42,7 +42,7 @@ func dwAlive(pid int) bool { return pid > 0 && syscall.Kill(pid, 0) == nil }
 
 func (h *p6RealHost) dwCreate(t *testing.T, name string) (string, int) {
 	t.Helper()
-	out, errOut, code := h.f.run("worker", "create", "--template", "claude-worker", "--folder", h.f.project,
+	out, errOut, code := h.f.run("agent", "create", "--template", "claude-worker", "--folder", h.f.project,
 		"--model", "sonnet", "--effort", "medium", "--name", name, "--json")
 	if code != 0 {
 		t.Fatalf("fixture precondition: create %s exited %d\n%s%s", name, code, out, errOut)
@@ -67,7 +67,7 @@ func TestDismissworkerA4RemoveDeleteOnClaudeCode(t *testing.T) {
 	if dwRows(t, db, member) != 1 || !dwAlive(pid) {
 		t.Fatalf("fixture precondition: worker has a host row and a live app (pid %d)", pid)
 	}
-	out, errOut, code := h.f.run("worker", "remove", member, "--yes", "--conversation", "delete", "--json")
+	out, errOut, code := h.f.run("agent", "remove", member, "--yes", "--conversation", "delete", "--json")
 	if code != 0 {
 		t.Fatalf("fixture precondition: remove admitted: exit %d\n%s%s", code, out, errOut)
 	}
@@ -94,7 +94,7 @@ func TestDismissworkerA4RemoveDeleteOnClaudeCode(t *testing.T) {
 		}
 	}
 	if listed {
-		t.Errorf("D-2: worker list still shows the removed member")
+		t.Errorf("D-2: agent list still shows the removed member")
 	}
 	h.f.waitFor(30*time.Second, func() bool { return dwRows(t, db, member) == 0 }, "host store row deleted")
 	if n := dwRows(t, db, member); n != 0 {
@@ -166,7 +166,7 @@ func TestDismissworkerA5OrphanCarriedAcrossInstall(t *testing.T) {
 	db := h.dwStore(t)
 	member, _ := h.dwCreate(t, "dw-a5")
 	other, _ := h.dwCreate(t, "dw-a5-other")
-	out, errOut, code := h.f.run("worker", "remove", member, "--yes", "--conversation", "delete", "--json")
+	out, errOut, code := h.f.run("agent", "remove", member, "--yes", "--conversation", "delete", "--json")
 	if code != 0 {
 		t.Fatalf("fixture precondition: remove admitted: exit %d\n%s%s", code, out, errOut)
 	}

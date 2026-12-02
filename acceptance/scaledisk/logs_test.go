@@ -170,7 +170,7 @@ func TestA3bRoomLogDumpAfterRotation(t *testing.T) {
 		if !found {
 			t.Fatalf("cycle %d: no SIGQUIT goroutine dump in server.log or server.log.1 (files %v)", i, files)
 		}
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		f.up()
 		if got := len(rotated(t, serverLog)); got > 4 {
 			t.Fatalf("cycle %d: server.log has %d files, want at most 4", i, got)
@@ -343,7 +343,7 @@ func TestA7DatabaseRefusalEndsServerLog(t *testing.T) {
 	for _, side := range []string{"-wal", "-shm"} {
 		_ = os.Remove(db + side)
 	}
-	out, errOut, code := f.run("server", "up", "-d")
+	out, errOut, code := f.run("start")
 	if code == 0 || !strings.Contains(strings.ToLower(out+errOut), "schema") {
 		t.Fatalf("the start did not report the database refusal (exit %d):\n%s", code, out+errOut)
 	}
@@ -407,7 +407,7 @@ func btoi(b bool) int {
 	return 0
 }
 
-// A-20: `teamup destroy --dry-run` after logs have rotated everywhere (destroy scope).
+// A-20: `teamup delete --dry-run` after logs have rotated everywhere (destroy scope).
 func TestA20DestroyRecognisesRotatedLogs(t *testing.T) {
 	f := newFixture(t)
 	f.up()
@@ -422,7 +422,7 @@ func TestA20DestroyRecognisesRotatedLogs(t *testing.T) {
 	if len(rotated(t, lp.stderrLog())) < 2 || len(rotated(t, filepath.Join(f.logs(), "connectors", d.member+".log"))) < 2 {
 		t.Fatalf("fixture precondition: logs did not rotate")
 	}
-	out, errOut, code := f.run("destroy", "--dry-run")
+	out, errOut, code := f.run("delete", "--dry-run")
 	text := out + errOut
 	if code != 0 || strings.Contains(text, "unrecognized") {
 		t.Errorf("destroy --dry-run (exit %d) treats Teamup's own logs as unrecognised:\n%s", code, text)

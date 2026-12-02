@@ -20,7 +20,7 @@ func TestAT334A2AppUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := h.llStart("at334-version")
-	h.f.must("worker", "stop", c.MemberID, "--json")
+	h.f.must("agent", "stop", c.MemberID, "--json")
 	h.waitState(c.MemberID, "stopped", 20*time.Second)
 	if err := os.WriteFile(filepath.Join(h.records, "app-version"), []byte("1.1"), 0600); err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func TestAT334A2AppUpdate(t *testing.T) {
 	}
 	// Record every live.worker event so a warning cannot be missed between polls.
 	stream := h.f.openLedger(h.owner, -1)
-	h.f.must("worker", "start", c.MemberID, "--json")
+	h.f.must("agent", "start", c.MemberID, "--json")
 	wantWarning := "Claude Code was updated from 1.0 to 1.1. Teamup can't start it yet. Still trying."
 	wantFinal := "Claude Code was updated from 1.0 to 1.1, and Teamup can't start it since. Update Teamup, or go back to 1.0. The details are in the host's log."
 	var last llWorker
@@ -75,7 +75,7 @@ func at334OpenCode(t *testing.T) (*p6RealHost, string, *string) {
 	f := newFixture(t)
 	nativeHome := filepath.Join(f.root, "native-home")
 	t.Cleanup(func() {
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		if raw, err := os.ReadFile(filepath.Join(f.root, "native.jsonl")); err == nil && strings.Contains(string(raw), `"kind": "prompt"`) {
 			t.Error("model-free oracle: a native prompt was attempted and blocked")
 		}
@@ -192,7 +192,7 @@ func TestAT334A1MissingModel(t *testing.T) {
 		t.Logf("dry run: real host and OpenCode running without prompts; member=%s listed=%s scratch=%s", c.MemberID, listed, h.f.root)
 		return
 	}
-	h.f.must("worker", "stop", c.MemberID, "--json")
+	h.f.must("agent", "stop", c.MemberID, "--json")
 	h.waitState(c.MemberID, "stopped", 30*time.Second)
 	h.f.down()
 	// Disconnect only the fixture's synthetic provider in the stopped private
@@ -206,7 +206,7 @@ s=sqlite3.connect(sys.argv[1]);s.execute("DELETE FROM credential WHERE id='cred_
 	h.f.up()
 	h.owner = h.f.operator()
 	h.f.waitFor(30*time.Second, func() bool { return h.llWorker(c.MemberID).State == "stopped" }, "host reattached stopped worker")
-	h.f.must("worker", "start", c.MemberID, "--json")
+	h.f.must("agent", "start", c.MemberID, "--json")
 	want := "OpenCode no longer offers the model " + listed + ". Change the model, then press Start."
 	var last llWorker
 	deadline := time.Now().Add(35 * time.Second)
@@ -306,7 +306,7 @@ s=sqlite3.connect(sys.argv[1]);s.execute("DELETE FROM credential WHERE id='cred_
 	if w := h.llWorker(c.MemberID); w.State != "needs_you" {
 		t.Fatalf("MC-2: model change woke worker: %+v", w)
 	}
-	h.f.must("worker", "start", c.MemberID, "--json")
+	h.f.must("agent", "start", c.MemberID, "--json")
 	h.f.waitFor(60*time.Second, func() bool { return h.llWorker(c.MemberID).idle() }, "MC-2 restarted running idle")
 	if w := h.worker(c.MemberID); w.Model == nil || *w.Model != repaired {
 		t.Fatalf("MC-2 row model: %+v", w)

@@ -57,7 +57,7 @@ func TestR7ASessionManagerEnableWithoutPrewrittenConfig(t *testing.T) {
 	if _, err := os.Lstat(configPath); !os.IsNotExist(err) {
 		t.Fatalf("plugin config was prewritten: %v", err)
 	}
-	harness.run(t, project, "server", "up", "-d")
+	harness.run(t, project, "start")
 	harness.installBundle(t, project, manifestPath)
 	enabled := harness.run(t, project, "plugin", "enable", "teamup.session-manager", "--json")
 	serviceID := serviceIDFromEnablement(t, enabled)

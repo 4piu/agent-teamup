@@ -95,7 +95,7 @@ func TestAT359I1UsageWindowsAndContext(t *testing.T) {
 	f := newFixture(t)
 	nativeHome := filepath.Join(f.root, "native-home")
 	t.Cleanup(func() {
-		_, _, _ = f.run("server", "down", "--force")
+		_, _, _ = f.run("stop", "--force")
 		_ = os.RemoveAll(nativeHome)
 	})
 	// OpenCode runs against a private copy of the owner's app database (Go sign-in).
@@ -346,7 +346,7 @@ d=sqlite3.connect(p/'opencode.db');s.backup(d);s.close();d.close()
 	}
 	// Stop the workers, then remove the native sessions this run created.
 	for _, id := range members {
-		_, _, _ = f.run("worker", "stop", id, "--json")
+		_, _, _ = f.run("agent", "stop", id, "--json")
 	}
 	time.Sleep(2 * time.Second)
 	for _, p := range at359Sessions(t, nativeHome, f.project, start) {

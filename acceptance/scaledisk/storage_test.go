@@ -89,7 +89,7 @@ func TestA16AttachmentNoticeCLI(t *testing.T) {
 	want := f.sparse20GiB()
 	before := countFiles(t, f.attachmentsDir())
 	check := func(label string) {
-		out := f.must("diagnostics")
+		out := f.must("check")
 		lines := strings.Split(out, "\n")
 		at := -1
 		for i, l := range lines {
@@ -101,7 +101,7 @@ func TestA16AttachmentNoticeCLI(t *testing.T) {
 			t.Errorf("%s: the line after `Project:` should be %q:\n%s", label, attText20, out)
 		}
 		var doc storageJSON
-		if err := json.Unmarshal([]byte(f.must("diagnostics", "--json")), &doc); err != nil || doc.Storage == nil ||
+		if err := json.Unmarshal([]byte(f.must("check", "--json")), &doc); err != nil || doc.Storage == nil ||
 			doc.Storage.AttachmentsBytes == nil || *doc.Storage.AttachmentsBytes != want ||
 			doc.Storage.AttachmentsWarnBytes == nil || *doc.Storage.AttachmentsWarnBytes != 5368709120 {
 			t.Errorf("%s: --json storage should be {attachments_bytes %d, attachments_warn_bytes 5368709120}: %v %+v", label, want, err, doc.Storage)
@@ -123,13 +123,13 @@ func TestA17RaisedThresholdHidesNotice(t *testing.T) {
 	f := newFixture(t)
 	f.up()
 	f.sparse20GiB()
-	if !strings.Contains(f.must("diagnostics"), attText20) {
+	if !strings.Contains(f.must("check"), attText20) {
 		t.Fatalf("fixture precondition: the notice is not showing at the default threshold")
 	}
 	f.setConfig("attachments_warn_bytes", fmt.Sprint(int64(30)<<30))
-	f.waitFor(30*time.Second, func() bool { return !strings.Contains(f.must("diagnostics"), "Attachments use") }, "the attachment line gone from `teamup diagnostics`")
+	f.waitFor(30*time.Second, func() bool { return !strings.Contains(f.must("check"), "Attachments use") }, "the attachment line gone from `teamup check`")
 	f.down()
-	if strings.Contains(f.must("diagnostics"), "Attachments use") {
+	if strings.Contains(f.must("check"), "Attachments use") {
 		t.Errorf("with the room stopped the saved setting is not read")
 	}
 }
@@ -178,12 +178,12 @@ func TestA18StorageRoute(t *testing.T) {
 		!strings.HasPrefix(env.Error.Message, "Couldn't measure attachments: ") || !strings.HasSuffix(env.Error.Message, ".") || env.Error.Details == nil {
 		t.Errorf("unreadable folder: %d %s; want 500 storage_unavailable `Couldn't measure attachments: <reason>.`", failed.Status, failed.Body)
 	}
-	out, errOut, code := f.run("diagnostics")
+	out, errOut, code := f.run("check")
 	if !strings.Contains(out, "Couldn't measure attachments: ") {
-		t.Errorf("`teamup diagnostics` (exit %d) should print `Couldn't measure attachments: <reason>.`:\n%s%s", code, out, errOut)
+		t.Errorf("`teamup check` (exit %d) should print `Couldn't measure attachments: <reason>.`:\n%s%s", code, out, errOut)
 	}
 	var doc storageJSON
-	jsonOut, _, _ := f.run("diagnostics", "--json")
+	jsonOut, _, _ := f.run("check", "--json")
 	if err := json.Unmarshal([]byte(jsonOut), &doc); err != nil || doc.Storage == nil || doc.Storage.Error == nil || *doc.Storage.Error == "" {
 		t.Errorf("--json storage should be {error: <reason>} for an unreadable folder: %v %s", err, jsonOut)
 	}

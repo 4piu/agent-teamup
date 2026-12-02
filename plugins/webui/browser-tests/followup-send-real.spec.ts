@@ -47,11 +47,11 @@ test.beforeAll(async () => {
     sha256: Object.fromEntries([manager, core, join(bundle, "teamup-webui")].map(path => [path, createHash("sha256").update(readFileSync(path)).digest("hex")])),
     assets: "embedded committed assets; no frontend rebuild", modelCalls: 0}, null, 2));
   run(manager, ["init", project]); run(manager, ["install", core]); run(manager, ["install", bundle]);
-  run(manager, ["server", "up", "-d"]);
-  writeFileSync(join(evidence!, "server-before.json"), run(manager, ["server", "status", "--json"]));
+  run(manager, ["start"]);
+  writeFileSync(join(evidence!, "server-before.json"), run(manager, ["status", "--json"]));
   const openPath = join(root, "open-url");
   writeFileSync(join(root, "bin/xdg-open"), `#!/bin/sh\nprintf '%s\\n' "$1" > '${openPath.replace(/'/g, "'\\''")}'\n`, {mode: 0o700});
-  launcher = spawn(manager, ["webui", "--listen", "127.0.0.1:0"], {cwd: project, env, detached: true, stdio: ["ignore", "pipe", "pipe"]});
+  launcher = spawn(manager, ["open", "--listen", "127.0.0.1:0"], {cwd: project, env, detached: true, stdio: ["ignore", "pipe", "pipe"]});
   const collect = (data: Buffer) => { output += data.toString(); };
   launcher.stdout!.on("data", collect); launcher.stderr!.on("data", collect);
   await until(() => existsSync(openPath) && !!readFileSync(openPath, "utf8").trim());
@@ -66,8 +66,8 @@ test.afterAll(async () => {
       await until(() => launcher!.exitCode !== null || launcher!.signalCode !== null);
     }
     if (project && existsSync(join(project, ".teamup/project.json"))) {
-      run(manager, ["server", "down", "--force"]);
-      const status = JSON.parse(run(manager, ["server", "status", "--json"]));
+      run(manager, ["stop", "--force"]);
+      const status = JSON.parse(run(manager, ["status", "--json"]));
       cleanup.serverAfter = status; expect(status.reachable).toBeFalsy();
     }
     cleanup.launcherExited = !launcher || launcher.exitCode !== null || launcher.signalCode !== null;

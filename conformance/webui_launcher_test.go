@@ -60,7 +60,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	installRootlessArtifact(t, filepath.Join("..", "plugins", "webui", "manifest.json"), manifestPath, 0o600)
 	project := harness.project(t, "webui-project")
 	harness.installBundle(t, project, manifestPath)
-	command := exec.Command(harness.executableFor(project), "webui")
+	command := exec.Command(harness.executableFor(project), "open")
 	command.Dir, command.Env = project, harness.env
 	var commandOutput syncedOutput
 	command.Stdout, command.Stderr = &commandOutput, &commandOutput
@@ -230,7 +230,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	secondStream := openWebUIEvents(t, client, baseURL, origin, "fedcba9876543210fedcba9876543210")
 	assertWebUIHumanOnline := func(want bool) {
 		t.Helper()
-		members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+		members := decodeObject(t, harness.run(t, project, "members", "--json"))
 		values, _ := members["members"].([]any)
 		for _, value := range values {
 			member, _ := value.(map[string]any)
@@ -276,13 +276,13 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	// still advances after both closes; once the final 180s lease expires,
 	// the human is offline and use stops, while the launcher remains running.
 	assertWebUIHumanOnline(true)
-	status := decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	status := decodeObject(t, harness.run(t, project, "status", "--json"))
 	firstUse, ok := status["last_use_at"].(string)
 	if !ok || firstUse == "" {
 		t.Fatalf("live lease has no activity: %#v", status)
 	}
 	time.Sleep(4 * time.Second)
-	status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	status = decodeObject(t, harness.run(t, project, "status", "--json"))
 	if status["last_use_at"] == firstUse {
 		t.Fatalf("activity stopped before leases expired: %#v", status)
 	}
@@ -290,10 +290,10 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		time.Sleep(remaining)
 	}
 	assertWebUIHumanOnline(false)
-	status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	status = decodeObject(t, harness.run(t, project, "status", "--json"))
 	lastUse := status["last_use_at"]
 	time.Sleep(4 * time.Second)
-	status = decodeObject(t, harness.run(t, project, "server", "status", "--json"))
+	status = decodeObject(t, harness.run(t, project, "status", "--json"))
 	if status["last_use_at"] != lastUse {
 		t.Fatalf("activity continued after the final lease: before=%v after=%#v", lastUse, status)
 	}
@@ -314,7 +314,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 
 	harness.run(t, project, "server", "ensure") // reading never starts the server
-	members := decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+	members := decodeObject(t, harness.run(t, project, "members", "--json"))
 	memberValues, _ := members["members"].([]any)
 	for _, value := range memberValues {
 		member, _ := value.(map[string]any)
@@ -329,7 +329,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	if err := os.Remove(launchRecord); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	terminated := exec.Command(harness.executableFor(project), "webui")
+	terminated := exec.Command(harness.executableFor(project), "open")
 	terminated.Dir, terminated.Env = project, harness.env
 	var terminatedOutput syncedOutput
 	terminated.Stdout, terminated.Stderr = &terminatedOutput, &terminatedOutput
@@ -372,14 +372,14 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	// an unused room idles out the same way). Browser reads then fail through
 	// the proxy, which is the disconnected path the page shows, and neither
 	// those reads nor the launcher's passive heartbeat start the room again.
-	harness.run(t, project, "server", "down")
+	harness.run(t, project, "stop")
 	stoppedRead := webUIRequest(t, secondClient, http.MethodGet, secondBase+"/api/v1/snapshot"+webUIBrowserQuery, "", nil, nil)
 	stoppedBody := readWebUIBody(t, stoppedRead)
 	if stoppedRead.StatusCode != http.StatusBadGateway || !bytes.Contains(stoppedBody, []byte("upstream_unavailable")) {
 		t.Fatalf("read against a stopped room status=%d body=%s", stoppedRead.StatusCode, stoppedBody)
 	}
 	time.Sleep(1500 * time.Millisecond)
-	if stopped := decodeObject(t, harness.run(t, project, "server", "status", "--json")); stopped["state"] != "not_running" {
+	if stopped := decodeObject(t, harness.run(t, project, "status", "--json")); stopped["state"] != "not_running" {
 		t.Fatalf("an open Web UI restarted the stopped room: %#v", stopped)
 	}
 
@@ -401,7 +401,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 
 	// A killed server cannot release its project lock itself; process exit
 	// does, so the next server starts.
-	crashed := exec.Command(harness.executableFor(project), "webui")
+	crashed := exec.Command(harness.executableFor(project), "open")
 	crashed.Dir, crashed.Env = project, harness.env
 	var crashedOutput syncedOutput
 	crashed.Stdout, crashed.Stderr = &crashedOutput, &crashedOutput
@@ -429,7 +429,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	restarted := exec.Command(harness.executableFor(project), "webui")
+	restarted := exec.Command(harness.executableFor(project), "open")
 	restarted.Dir, restarted.Env = project, harness.env
 	var restartedOutput syncedOutput
 	restarted.Stdout, restarted.Stderr = &restartedOutput, &restartedOutput
@@ -455,7 +455,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 		t.Fatalf("Web UI after a crashed one did not exit: %s", restartedOutput.String())
 	}
 	harness.run(t, project, "server", "ensure") // reading never starts the server
-	members = decodeObject(t, harness.run(t, project, "chat", "members", "--json"))
+	members = decodeObject(t, harness.run(t, project, "members", "--json"))
 	memberValues, _ = members["members"].([]any)
 	for _, value := range memberValues {
 		member, _ := value.(map[string]any)
@@ -465,7 +465,7 @@ func TestR7BWebUILauncherBoundaryAndLifecycle(t *testing.T) {
 	}
 }
 
-// reapWebUIGroup kills and waits for a test's own teamup webui process
+// reapWebUIGroup kills and waits for a test's own teamup open process
 // group unless the test already waited for it, so a failing test leaves no
 // Web UI running.
 func reapWebUIGroup(command *exec.Cmd, done <-chan error, waited *bool) {

@@ -57,10 +57,10 @@ manifest=$(ls -d "$teamup_dir"/plugins/teamup.session-manager/0.1.0-dev/*/manife
 sqlite3 "$teamup_dir/data/room.sqlite3" "UPDATE plugin_enablements SET config_path='$manager_config', approved_registration_path='$manifest' WHERE plugin_id='teamup.session-manager';"
 [[ $(sqlite3 "$teamup_dir/data/room.sqlite3" "SELECT count(*) FROM plugin_enablements WHERE config_path LIKE '/home/foo/Documents/Project/agent-teamup/%' OR approved_registration_path LIKE '/home/foo/Documents/Project/agent-teamup/%';") == 0 ]] \
   || { echo "copy still names live plugin paths" >&2; exit 1; }
-ns teamup server up -d >/dev/null
+ns teamup start >/dev/null
 for _ in $(seq 30); do ns teamup plugin status 2>/dev/null | grep -q 'teamup.session-manager.*runtime=running' && break; sleep 1; done
 ns teamup plugin status | tee "$run/evidence/plugin-status.txt"
-setsid "$here/ns.sh" "$run" teamup webui > "$run/webui.out" 2>&1 < /dev/null &
+setsid "$here/ns.sh" "$run" teamup open > "$run/webui.out" 2>&1 < /dev/null &
 for _ in $(seq 30); do [[ -s $run/launch-url ]] && break; sleep 1; done
 cat "$run/launch-url"
 # Isolation check: the host can't reach the scratch Web UI.
