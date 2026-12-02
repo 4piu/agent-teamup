@@ -1,5 +1,6 @@
 import {observeElementRect, useVirtualizer} from "@tanstack/react-virtual";
-import {useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type RefObject} from "react";
+import {flushSync} from "react-dom";
+import {useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type RefObject} from "react";
 import type {Message} from "./types";
 
 const estimatedHeight = 120;
@@ -7,6 +8,12 @@ const overscan = 5;
 
 /** A fold commit changes the row before its control can be scrolled into view. */
 export const measureUnfoldEvent = "teamup-measure-unfold";
+
+/** The library's range differs from the one on screen, so a scroll has moved rows that are not yet committed (AT-440). */
+export function rangeNeedsCommit(range: {startIndex: number; endIndex: number} | null | undefined,
+  shown: {startIndex: number; endIndex: number} | null): boolean {
+  return Boolean(range) && (!shown || shown.startIndex !== range!.startIndex || shown.endIndex !== range!.endIndex);
+}
 
 /** Count the fully crossed prefix and include the first row only after its article crosses the fold. */
 export function readPrefix(index: number | undefined, articleTop: number | undefined, viewportTop: number): number {
@@ -55,6 +62,28 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     };
     root.addEventListener(measureUnfoldEvent, measureUnfold);
     return () => root.removeEventListener(measureUnfoldEvent, measureUnfold);
+  }, [enabled, scroller, virtualizer]);
+
+  // A scroll the page did not make (a Tab reveal, a scrollbar drag, a find-in-page jump) moves the library's range in the scroll event, but its
+  // own re-render is a scheduled task that runs after the frame has painted: the pane shows the rows of the old range until then (AT-440).
+  // Commit the new range in the frame's rendering steps, before the paint. Only a range that differs from the one on screen is committed.
+  const [, commitRange] = useReducer((count: number) => count + 1, 0);
+  const shownRange = useRef<{startIndex: number; endIndex: number} | null>(null);
+  useLayoutEffect(() => { shownRange.current = virtualizer.range ? {startIndex: virtualizer.range.startIndex, endIndex: virtualizer.range.endIndex} : null; });
+  useLayoutEffect(() => {
+    const root = scroller.current;
+    if (!enabled || !root) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const range = virtualizer.range, shown = shownRange.current;
+        if (rangeNeedsCommit(range, shown)) flushSync(commitRange);
+      });
+    };
+    root.addEventListener("scroll", onScroll, {passive: true});
+    return () => { root.removeEventListener("scroll", onScroll); if (frame) cancelAnimationFrame(frame); };
   }, [enabled, scroller, virtualizer]);
 
   const setList = useCallback((element: HTMLOListElement | null) => {

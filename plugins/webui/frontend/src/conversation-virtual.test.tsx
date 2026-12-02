@@ -4,7 +4,7 @@ import {createPortal} from "react-dom";
 import {createRoot} from "react-dom/client";
 import {afterEach, beforeEach, expect, test, vi} from "vitest";
 import {useConversationScroll} from "./conversation-scroll";
-import {useConversationFocus, useConversationVirtual} from "./conversation-virtual";
+import {rangeNeedsCommit, useConversationFocus, useConversationVirtual} from "./conversation-virtual";
 import type {Message} from "./types";
 
 const height = 600;
@@ -520,4 +520,15 @@ test("an end() that is followed at once by a new gesture does not wake the page"
   library._iosGesture.end();
   await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
   expect(woken()).toBe(true);
+});
+
+test("a scroll that moved the library's range to rows that are not on screen is committed in its frame (AT-440)", () => {
+  const shown = {startIndex: 89, endIndex: 99};
+  expect(rangeNeedsCommit({startIndex: 0, endIndex: 8}, shown)).toBe(true);
+  expect(rangeNeedsCommit({startIndex: 89, endIndex: 100}, shown)).toBe(true);
+  expect(rangeNeedsCommit({startIndex: 0, endIndex: 8}, null)).toBe(true);
+  // Nothing to commit when the range is the one shown, or the library has no range.
+  expect(rangeNeedsCommit({startIndex: 89, endIndex: 99}, shown)).toBe(false);
+  expect(rangeNeedsCommit(null, shown)).toBe(false);
+  expect(rangeNeedsCommit(undefined, null)).toBe(false);
 });
