@@ -66,6 +66,9 @@ type diagnosticsRoute struct {
 }
 
 func runDiagnostics(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "profile" {
+		return runDiagnosticsProfile(args[1:], stdout, stderr)
+	}
 	jsonOutput := len(args) == 1 && args[0] == "--json"
 	if len(args) > 1 || len(args) == 1 && !jsonOutput {
 		return usageError(stderr, "usage: teamup diagnostics [--json]")

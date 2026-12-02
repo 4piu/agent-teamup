@@ -302,7 +302,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 		select {
 		case <-request.Context().Done():
 			return
-		case <-server.streamContext.Done():
+		case <-server.drainContext.Done():
 			return
 		case <-registration.Done():
 			return
@@ -321,7 +321,7 @@ func (server *Server) events(writer http.ResponseWriter, request *http.Request) 
 				case <-server.eventBatchAfter(server.eventBatchWindow):
 				case <-request.Context().Done():
 					return
-				case <-server.streamContext.Done():
+				case <-server.drainContext.Done():
 					return
 				case <-registration.Done():
 					return

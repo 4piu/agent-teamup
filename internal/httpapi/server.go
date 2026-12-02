@@ -85,6 +85,8 @@ func (DenyAgentBootstrap) AdmitAgentEnrollment(context.Context, AgentBootstrapRe
 }
 
 type Config struct {
+	// Profiling is set when the server process starts with profiling enabled.
+	Profiling            bool
 	Repository           *chat.Repository
 	AgentBootstrap       AgentBootstrapPolicy
 	PluginAdministration PluginAdministration
@@ -116,6 +118,7 @@ type Config struct {
 }
 
 type Server struct {
+	profiling             bool
 	repository            *chat.Repository
 	agentBootstrap        AgentBootstrapPolicy
 	pluginAdministration  PluginAdministration
@@ -131,8 +134,8 @@ type Server struct {
 	ready                 func() bool
 	gate                  *activity.Gate
 	onPresenceChanged     func()
-	streamContext         context.Context
-	streamCancel          context.CancelFunc
+	drainContext          context.Context
+	drainCancel           context.CancelFunc
 	stopStreams           sync.Once
 	streamMu              sync.Mutex
 	streamStopped         bool
@@ -189,10 +192,11 @@ func New(config Config) (*Server, error) {
 	if config.MaxSnapshotBytes <= 0 {
 		config.MaxSnapshotBytes = defaultMaxSnapshotBytes
 	}
-	streamContext, streamCancel := context.WithCancel(context.Background())
+	drainContext, drainCancel := context.WithCancel(context.Background())
 	streamsIdle := make(chan struct{})
 	close(streamsIdle)
 	return &Server{
+		profiling:  config.Profiling,
 		repository: config.Repository, agentBootstrap: config.AgentBootstrap,
 		pluginAdministration:  config.PluginAdministration,
 		pluginPackages:        config.PluginPackages,
@@ -205,8 +209,8 @@ func New(config Config) (*Server, error) {
 		serviceCommands:       config.ServiceCommands,
 		channelDeleteBarrier:  config.ChannelDeleteBarrier,
 		ready:                 config.Ready, onPresenceChanged: config.OnPresenceChanged,
-		gate:          config.Gate,
-		streamContext: streamContext, streamCancel: streamCancel,
+		gate:         config.Gate,
+		drainContext: drainContext, drainCancel: drainCancel,
 		streamsIdle:  streamsIdle,
 		sseKeepalive: config.SSEKeepalive, sseWriteTimeout: config.SSEWriteTimeout,
 		sseKeepaliveC:    config.SSEKeepaliveC,
@@ -216,14 +220,14 @@ func New(config Config) (*Server, error) {
 	}, nil
 }
 
-// StopStreams promptly ends all open event streams before the HTTP server is
-// drained. It is safe to call more than once.
+// StopStreams promptly ends event streams and any CPU recording before HTTP
+// shutdown. It is safe to call more than once.
 func (server *Server) StopStreams() {
 	server.stopStreams.Do(func() {
 		server.streamMu.Lock()
 		server.streamStopped = true
 		server.streamMu.Unlock()
-		server.streamCancel()
+		server.drainCancel()
 	})
 }
 
@@ -331,6 +335,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/members/{member_id}/inbox:seen", server.authenticatedFinishNoQuery(server.markInboxSeen))
 	mux.HandleFunc("GET /v1/project", server.roomReadAuthenticatedNoQuery(server.getProject))
 	mux.HandleFunc("GET /v1/diagnostics/storage", server.authenticatedNoQuery(server.storageDiagnostics))
+	mux.HandleFunc("GET /v1/diagnostics/profiles/{kind}", server.roomReadAuthenticated(server.profile))
 	mux.HandleFunc("POST /v1/backup", server.authenticatedNoQuery(server.createBackup))
 	mux.HandleFunc("GET /v1/config", server.roomReadAuthenticatedNoQuery(server.getConfig))
 	mux.HandleFunc("POST /v1/config:reload", server.authenticatedNoQuery(server.reloadConfig))
@@ -380,7 +385,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",
 		"/v1/project", "/v1/snapshot", "/v1/session/agent-status", "/v1/session/human-status", "/v1/session/human-activity", "/v1/events",
 		"/v1/attachments", "/v1/attachments/{attachment_id}",
-		"/v1/plugin-packages", "/v1/plugin-packages/{package_id}", "/v1/backup", "/v1/diagnostics/storage", "/v1/plugin-releases", "/v1/plugin-releases:install", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
+		"/v1/plugin-packages", "/v1/plugin-packages/{package_id}", "/v1/backup", "/v1/diagnostics/storage", "/v1/diagnostics/profiles/{kind}", "/v1/plugin-releases", "/v1/plugin-releases:install", "/v1/plugins", "/v1/plugins/{plugin_id}", "/v1/plugins/{plugin_id}/enablement",
 		"/v1/services", "/v1/services/{service_id}",
 		"/v1/services/{service_id}/commands", "/v1/services/{service_id}/changes", "/v1/service-commands", "/v1/service-commands/{command_id}",
 		"/v1/service-commands:claim", "/v1/activity",

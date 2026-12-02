@@ -104,6 +104,32 @@ Installing an updated service bundle preserves enablement. A running server
 continues using its pinned bundle until the server restarts; run
 `teamup plugin status <plugin-id>` to check whether a restart is needed.
 
+## Profile the room server
+
+From a development room, stop the server and start it with profiling enabled.
+The switch is read at startup. Profile requests use the existing local
+endpoint and require the same OS user as the server.
+
+```sh
+teamup server down
+TEAMUP_PROFILING=1 teamup server up -d
+
+teamup diagnostics profile cpu --seconds 10
+teamup diagnostics profile heap
+teamup diagnostics profile allocs
+teamup diagnostics profile goroutine
+teamup diagnostics profile mutex
+teamup diagnostics profile block
+```
+
+The command prints the saved path under `.teamup/logs/profiles/`. Open it with
+`go tool pprof -http=localhost:0 PATH`, or use `go tool pprof -top PATH` for a
+text summary. CPU recording defaults to 30 seconds and accepts 1–120 seconds.
+Use `--out PATH` to choose another destination and `--json` for the path and
+size as JSON. The command refuses to overwrite an existing file. Run
+`teamup help diagnostics profile` for syntax. Restart without
+`TEAMUP_PROFILING=1` to turn profiling off.
+
 ## Check and clean development builds
 
 ```sh

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
-
-	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestDiagnosticsProfileGating(t *testing.T) {
@@ -19,11 +17,14 @@ func TestDiagnosticsProfileGating(t *testing.T) {
 		t.Helper()
 		response := f.request(http.MethodGet, "/v1/diagnostics/profiles/"+path, "", handle, nil)
 		var result struct {
-			Error struct{ Code string }
+			Error struct{ Code, Message string }
 		}
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil ||
 			response.Code != wantStatus || result.Error.Code != wantCode {
 			t.Fatalf("profile %s: got %d %s, want %d %s", path, response.Code, response.Body.String(), wantStatus, wantCode)
+		}
+		if wantCode == "profiling_off" && result.Error.Message != "Profiling is off. Restart the server with TEAMUP_PROFILING=1: teamup server down, then TEAMUP_PROFILING=1 teamup server up -d." {
+			t.Fatalf("unexpected restart hint: %q", result.Error.Message)
 		}
 	}
 
@@ -37,11 +38,7 @@ func TestDiagnosticsProfileGating(t *testing.T) {
 		check(t, "heap", service, http.StatusForbidden, "forbidden")
 	})
 
-	f.repo.SettingsHolder().UpdateForTest(func(value *settings.Settings) {
-		if err := json.Unmarshal([]byte(`{"profiling":true}`), value); err != nil {
-			t.Fatal(err)
-		}
-	})
+	f.server.profiling = true
 	for _, path := range []string{"threads", "heap?seconds=1", "cpu?seconds=", "cpu?seconds=0", "cpu?seconds=121", "cpu?seconds=1.5", "cpu?seconds=1&seconds=2"} {
 		t.Run(path, func(t *testing.T) {
 			check(t, path, operator, http.StatusBadRequest, "invalid_request")

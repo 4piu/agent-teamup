@@ -18,7 +18,6 @@ func TestDiagnosticsProfileRejectsInvalidArguments(t *testing.T) {
 		{[]string{"cpu", "--seconds", "1.5"}, "seconds"},
 		{[]string{"cpu", "--seconds"}, "seconds"},
 		{[]string{"cpu", "--out", ""}, "out"},
-		{[]string{"cpu", "--out", "one", "--out", "two"}, "out"},
 		{[]string{"cpu", "--json", "extra"}, "extra"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

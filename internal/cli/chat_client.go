@@ -76,9 +76,31 @@ func (client *chatAPIClient) request(ctx context.Context, method, path string, b
 		requestCtx, cancel = context.WithTimeout(ctx, chatRequestTimeout)
 		defer cancel()
 	}
-	request, err := http.NewRequestWithContext(requestCtx, method, "http://teamup.local"+path, bytes.NewReader(body))
+	response, err := client.openRequest(requestCtx, method, path, body, handle, headers)
 	if err != nil {
-		return nil, nil, errors.New("could not create local API request")
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			err = errLocalAPITransport
+		}
+		return nil, nil, err
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(response.Body, 25<<20))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		return nil, nil, errLocalAPITransport
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, response.Header, decodeCLIAPIError(response.StatusCode, data)
+	}
+	return data, response.Header, nil
+}
+
+func (client *chatAPIClient) openRequest(ctx context.Context, method, path string, body []byte, handle string, headers map[string]string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, "http://teamup.local"+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, errors.New("could not create local API request")
 	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
@@ -97,22 +119,11 @@ func (client *chatAPIClient) request(ctx context.Context, method, path string, b
 	response, err := client.http.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
+			return nil, ctx.Err()
 		}
-		return nil, nil, errLocalAPITransport
+		return nil, errLocalAPITransport
 	}
-	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 25<<20))
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, nil, ctx.Err()
-		}
-		return nil, nil, errLocalAPITransport
-	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, response.Header, decodeCLIAPIError(response.StatusCode, data)
-	}
-	return data, response.Header, nil
+	return response, nil
 }
 
 func decodeCLIAPIError(status int, data []byte) error {
