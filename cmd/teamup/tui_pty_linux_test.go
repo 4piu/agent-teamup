@@ -21,26 +21,26 @@ import (
 )
 
 type synchronizedOutput struct {
-	mu sync.Mutex
-	bytes.Buffer
+	mu     sync.Mutex
+	buffer bytes.Buffer
 }
 
 func (output *synchronizedOutput) Write(data []byte) (int, error) {
 	output.mu.Lock()
 	defer output.mu.Unlock()
-	return output.Buffer.Write(data)
+	return output.buffer.Write(data)
 }
 
 func (output *synchronizedOutput) contains(text string) bool {
 	output.mu.Lock()
 	defer output.mu.Unlock()
-	return bytes.Contains(output.Bytes(), []byte(text))
+	return bytes.Contains(output.buffer.Bytes(), []byte(text))
 }
 
 func (output *synchronizedOutput) string() string {
 	output.mu.Lock()
 	defer output.mu.Unlock()
-	return output.String()
+	return output.buffer.String()
 }
 
 func openLinuxPTY() (*os.File, *os.File, error) {
