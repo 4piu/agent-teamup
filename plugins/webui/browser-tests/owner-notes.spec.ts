@@ -268,6 +268,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const person = page.locator("#roster-panel .person").filter({hasText: "Claude 98d7fe32"});
     await person.hover();
     await person.getByRole("button", {name: /^Actions for/}).click();
+    // Measure the opened view once the tooltip from the action click has finished closing.
+    await expect(page.locator(".tooltip-layer[data-closing]")).toHaveCount(0);
     const results = await new AxeBuilder({page}).options({resultTypes: ["violations"]}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
     expect(results.violations).toEqual([]);
   });
