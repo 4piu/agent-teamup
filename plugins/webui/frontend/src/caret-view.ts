@@ -10,6 +10,17 @@ export function scrollToShow(scrollTop: number, viewHeight: number, top: number,
 const MIRRORED = ["fontFamily", "fontSize", "fontStyle", "fontWeight", "fontVariant", "letterSpacing", "lineHeight", "textTransform", "textIndent",
   "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "tabSize"] as const;
 
+/**
+ * Whether an edit added or removed exactly one ordinary character at the caret (not a line break) with nothing selected: the caret then
+ * stays on its line unless that line wraps, and the browser keeps it in view itself. `caret` is the caret's offset after the edit.
+ */
+export function oneOrdinaryCharacter(before: string, after: string, caret: number, collapsed: boolean): boolean {
+  if (!collapsed) return false;
+  if (after.length === before.length + 1) return after[caret - 1] !== "\n" && after.slice(0, caret - 1) + after.slice(caret) === before;
+  if (before.length === after.length + 1) return before[caret] !== "\n" && before.slice(0, caret) + before.slice(caret + 1) === after;
+  return false;
+}
+
 /** Where the caret is: a backward selection (made upwards) has it at its start, any other at its end. */
 export function caretOffset(selectionStart: number, selectionEnd: number, direction: string): number {
   return direction === "backward" ? selectionStart : selectionEnd;
@@ -40,10 +51,11 @@ export function caretLine(element: HTMLTextAreaElement): {top: number; bottom: n
 
 /**
  * Scroll the text box by the least amount that shows the caret's line; does nothing when the box doesn't scroll. With a caret mirror
- * (AT-448) the text is written first and every read comes after, so the page is laid out once, where a fresh mirror took two.
+ * (AT-448) the text is written first and every read comes after, so the page is laid out once, where a fresh mirror took two. When the
+ * mirror's text is already current (`textWritten`, from its own resize observer) nothing is written and the reads need no new layout.
  */
-export function keepCaretInView(element: HTMLTextAreaElement, caretMirror?: TextMirror): void {
-  caretMirror?.setText();
+export function keepCaretInView(element: HTMLTextAreaElement, caretMirror?: TextMirror, textWritten = false): void {
+  if (!textWritten) caretMirror?.setText();
   if (element.scrollHeight <= element.clientHeight + 1) return;
   const style = getComputedStyle(element);
   let top: number, bottom: number;

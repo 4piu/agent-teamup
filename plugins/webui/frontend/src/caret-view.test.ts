@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {describe, expect, it} from "vitest";
-import {caretOffset, createTextMirror, scrollToShow} from "./caret-view";
+import {caretOffset, createTextMirror, oneOrdinaryCharacter, scrollToShow} from "./caret-view";
 
 // REPLYCARET RC-2: the least scroll that shows the caret's line.
 describe("scrollToShow", () => {
@@ -49,5 +49,27 @@ describe("createTextMirror", () => {
     mirror.setText();
     expect(reads).toEqual([]);
     mirror.dispose();
+  });
+});
+
+// AT-448: which edits leave the caret on its line, so they are followed by the caret copy's height and not by a layout of their own.
+describe("oneOrdinaryCharacter", () => {
+  it("accepts one character typed or deleted at the caret", () => {
+    expect(oneOrdinaryCharacter("ab", "abc", 3, true)).toBe(true);
+    expect(oneOrdinaryCharacter("ac", "abc", 2, true)).toBe(true);
+    expect(oneOrdinaryCharacter("abc", "ab", 2, true)).toBe(true);
+    expect(oneOrdinaryCharacter("abc", "ac", 1, true)).toBe(true);
+  });
+  it("refuses a line break, however it came or went", () => {
+    expect(oneOrdinaryCharacter("ab", "ab\n", 3, true)).toBe(false);
+    expect(oneOrdinaryCharacter("a\nb", "ab", 1, true)).toBe(false);
+  });
+  it("refuses a paste, a replacement of the same length and a selection", () => {
+    expect(oneOrdinaryCharacter("ab", "abcd", 4, true)).toBe(false);
+    expect(oneOrdinaryCharacter("abc", "abd", 3, true)).toBe(false);
+    expect(oneOrdinaryCharacter("ab", "abc", 3, false)).toBe(false);
+  });
+  it("refuses an edit that is not at the caret", () => {
+    expect(oneOrdinaryCharacter("ab", "xab", 3, true)).toBe(false);
   });
 });

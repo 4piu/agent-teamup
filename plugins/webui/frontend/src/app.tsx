@@ -2,7 +2,7 @@ import {flushSync} from "react-dom";
 import {composerKeyText, useComposerKeyboard} from "./composer-keys";
 import {useErrorReports} from "./error-reports-runtime";
 import {useComposerSendFocus} from "./compose-focus";
-import {createTextMirror, keepCaretInView} from "./caret-view";
+import {createTextMirror, keepCaretInView, oneOrdinaryCharacter} from "./caret-view";
 import {cancelReply, rememberAddressing} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {observeRecipientStrip} from "./recipient-strip";
@@ -1538,15 +1538,31 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       // selectionchange arrives in a later task than the key press that moved the caret, so a key's release follows the caret too; a
       // caret already followed (same selection, same scroll height) is not measured again.
       let followed = "";
-      // AT-448: only a box that outgrows its height scrolls, and only then is the caret followed. It is measured on a persistent hidden copy
-      // (one layout per key, not a new copy and two layouts), and a caret already followed is not measured again.
+      // AT-448: only a box that outgrows its height scrolls, and only then is the caret followed. A key that adds or removes one ordinary
+      // character leaves the caret on its line unless the line wraps, and the browser keeps that caret in view itself, so it only writes the
+      // caret copy; the copy's height changes when the caret's line does, and its observer follows the caret then, where the page is
+      // already laid out. Any other change (a caret move, Enter, a paste, a replacement) is followed in the event, with one layout.
       const caretMirror = createTextMirror(element, true);
       caretMirror.sync();
+      let lastValue = element.value;
+      let caretHeight: number | undefined;
+      const caretObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(entries => {
+        const entry = entries[entries.length - 1];
+        const next = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        const seen = caretHeight;
+        caretHeight = next;
+        if (seen === undefined || seen === next || !overflowing || dragging || element.ownerDocument.activeElement !== element) return;
+        keepCaretInView(element, caretMirror, true);
+      });
+      caretObserver?.observe(caretMirror.node);
       const followCaret = () => {
+        const before = lastValue;
+        lastValue = element.value;
         if (element.ownerDocument.activeElement !== element || dragging || !overflowing) return;
         const state = `${element.selectionStart}:${element.selectionEnd}:${element.selectionDirection}:${element.value.length}`;
         if (state === followed) return;
         followed = state;
+        if (before !== element.value && oneOrdinaryCharacter(before, element.value, element.selectionStart, element.selectionStart === element.selectionEnd)) { caretMirror.setText(); return; }
         keepCaretInView(element, caretMirror);
       };
       element.ownerDocument.addEventListener("selectionchange", followCaret);
@@ -1560,6 +1576,7 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
         observer?.disconnect();
         mirrorObserver?.disconnect();
         mirror.dispose();
+        caretObserver?.disconnect();
         caretMirror.dispose();
         element.ownerDocument.removeEventListener("selectionchange", followCaret);
         element.removeEventListener("keyup", followCaret);
