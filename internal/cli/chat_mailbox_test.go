@@ -175,7 +175,7 @@ func TestAcknowledgeRequestShapeAndLostResponseRetry(t *testing.T) {
 	if err := writeChatOutput(&human, "seen", result, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"msg_x: seen at 2026-10-11T00:00:00Z", "msg_z: not found in your mailbox"} {
+	for _, expected := range []string{"msg_x: seen at 2026-10-11T00:00:00Z", "msg_z: not among your messages"} {
 		if !strings.Contains(human.String(), expected) {
 			t.Errorf("acknowledge output omitted %q: %s", expected, human.String())
 		}
@@ -192,7 +192,7 @@ func TestSendOutputReportsAdmissionWithoutReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := human.String()
-	for _, expected := range []string{"Sent msg_x at sequence 7 (idempotency key key)", "  mem_x: not seen\n", "  mem_h: not seen\n"} {
+	for _, expected := range []string{"Sent msg_x at sequence 7 (retry key key)", "  mem_x: not seen\n", "  mem_h: not seen\n"} {
 		if !strings.Contains(text, expected) {
 			t.Errorf("send output omitted %q: %s", expected, text)
 		}

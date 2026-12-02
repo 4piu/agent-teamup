@@ -29,7 +29,7 @@ func TestCLIFIXUnreportedWorkerBadge(t *testing.T) {
 			})}}
 			var out bytes.Buffer
 			code, err := runWorkerWithClient(context.Background(), client, "test", workerCommand{verb: "list"}, &out)
-			if err != nil || code != 0 || out.String() != "Dev  "+tc.want+" · mail paused  —  —\n" {
+			if err != nil || code != 0 || out.String() != "Dev  "+tc.want+" · messages paused  —  —\n" {
 				t.Fatalf("code=%d err=%v out=%q", code, err, out.String())
 			}
 		})

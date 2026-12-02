@@ -271,7 +271,7 @@ func runCodexConnector(args []string, projectRoot string, stdin io.Reader, stdou
 			var launch *managedlink.Launch
 			launch, err = managedlink.FromEnvironment(os.Getenv, "codex", func(s string) bool { id, e := uuid.Parse(s); return e == nil && id.String() == s })
 			if err == nil && launch == nil {
-				err = errors.New("Managed Codex needs the host's launch environment.")
+				err = errors.New("Managed Codex needs the agent manager's launch environment.")
 			}
 			if err == nil {
 				err = codex.RunManagedMCP(ctx, stdin, stdout, *launch, projectRoot)
@@ -315,7 +315,7 @@ func runCopilotConnector(args []string, projectRoot string, stdin io.Reader, std
 		})
 		token := os.Getenv("TEAMUP_MANAGED_HTTP_TOKEN")
 		if err != nil || launch == nil || !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(token) {
-			return usageError(stderr, "Managed Copilot needs the host's launch environment.")
+			return usageError(stderr, "Managed Copilot needs the agent manager's launch environment.")
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -423,7 +423,7 @@ func runAntigravitySetup(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err := teamupantigravity.ApplySetup(plan); err != nil {
 		return commandError(stderr, verb+" Antigravity project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Antigravity connector %s for project %s (%d project file changes).\n", past, selected.Binding.ProjectID, changedFiles)
+	_, _ = fmt.Fprintf(stdout, "Antigravity connection %s for project %s (%d project file changes).\n", past, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Antigravity loads Teamup's server and hooks from this project's .agents folder; restart any Antigravity session already running here.")
 		_, _ = fmt.Fprintln(stdout, "At its next start here Antigravity asks \"Do you trust the contents of this project?\"; choose \"Yes, I trust this folder\", or Teamup's server and hooks don't load.")
@@ -435,7 +435,7 @@ func runOpenCodeConnector(args []string, projectRoot string, stdin io.Reader, st
 	if len(args) == 2 && args[0] == "mcp" && args[1] == "--managed" {
 		launch, err := managedlink.FromEnvironment(os.Getenv, "opencode", func(s string) bool { return regexp.MustCompile(`^ses_[A-Za-z0-9]{16,128}$`).MatchString(s) })
 		if err == nil && launch == nil {
-			err = errors.New("Managed OpenCode needs the host's launch environment.")
+			err = errors.New("Managed OpenCode needs the agent manager's launch environment.")
 		}
 		if err == nil {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -548,7 +548,7 @@ func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int 
 	if err := claude.ApplyBootstrap(plan); err != nil {
 		return commandError(stderr, verb+" Claude project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Claude connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	_, _ = fmt.Fprintf(stdout, "Claude connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Claude must trust this project, the Teamup server, and its identity-check hook; review them with /mcp and /hooks in Claude.")
 	}
@@ -605,7 +605,7 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err := codex.ApplyBootstrap(plan); err != nil {
 		return commandError(stderr, verb+" Codex project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Codex connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	_, _ = fmt.Fprintf(stdout, "Codex connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Codex must trust this project and Teamup's hooks (SessionStart, PermissionRequest, PostToolUse, Stop); review them with /hooks in Codex.")
 	}
@@ -654,7 +654,7 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err := copilot.ApplyBootstrap(selected.Root, plan); err != nil {
 		return commandError(stderr, verb+" Copilot project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Copilot connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	_, _ = fmt.Fprintf(stdout, "Copilot connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental on setting, then review the project extension before loading it.")
 	}
@@ -734,7 +734,7 @@ func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err := opencodebootstrap.ApplyBootstrap(selected.Root, plan); err != nil {
 		return commandError(stderr, verb+" OpenCode project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "OpenCode connector %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	_, _ = fmt.Fprintf(stdout, "OpenCode connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "OpenCode auto-discovers the Teamup project plugin; restart or reload an already-running project location, then review the namespaced teamup tools.")
 	}

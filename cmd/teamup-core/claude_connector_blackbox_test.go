@@ -83,7 +83,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	}
 
 	installed := harness.mustRun(t, projectPath, "connector", "claude", "install")
-	if !strings.Contains(installed, "Claude connector installed for project "+selected.Binding.ProjectID) ||
+	if !strings.Contains(installed, "Claude connection installed for project "+selected.Binding.ProjectID) ||
 		!strings.Contains(installed, "review them with /mcp and /hooks in Claude") {
 		t.Fatalf("install output = %s", installed)
 	}
@@ -109,7 +109,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	}
 
 	second := harness.mustRun(t, projectPath, "connector", "claude", "install")
-	if !strings.Contains(second, "Claude connector installed for project "+selected.Binding.ProjectID) {
+	if !strings.Contains(second, "Claude connection installed for project "+selected.Binding.ProjectID) {
 		t.Fatalf("second install output = %s", second)
 	}
 	secondConfig := configTreeSnapshot(t, configDir)
@@ -128,7 +128,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	// P4b-own: connector.md §4.3 removes the flag and compatibility.go.
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
-	if !strings.Contains(uninstalled, "Claude connector uninstalled for project "+selected.Binding.ProjectID) {
+	if !strings.Contains(uninstalled, "Claude connection uninstalled for project "+selected.Binding.ProjectID) {
 		t.Fatalf("uninstall output = %s", uninstalled)
 	}
 	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "check", "--json"), "not_installed")

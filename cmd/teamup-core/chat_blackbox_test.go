@@ -159,7 +159,7 @@ func TestChatCLIExternalBlackBox(t *testing.T) {
 	// A repeat keeps the first time; an unknown ID is reported, not fatal.
 	const unknownMessageID = "msg_k9pztcj956za2r5krxyrda3skw"
 	repeat := harness.mustRun(t, project, "seen", sent.Message.ID, unknownMessageID)
-	if !strings.Contains(repeat, sent.Message.ID+": seen at "+seen.Items[0].SeenAt) || !strings.Contains(repeat, unknownMessageID+": not found in your mailbox") {
+	if !strings.Contains(repeat, sent.Message.ID+": seen at "+seen.Items[0].SeenAt) || !strings.Contains(repeat, unknownMessageID+": not among your messages") {
 		t.Fatalf("repeat seen=%q", repeat)
 	}
 	remaining := decodeCLIInbox(t, harness.mustRun(t, project, "inbox", "--json"))

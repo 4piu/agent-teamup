@@ -8,9 +8,9 @@ import (
 
 func TestP4fRemovedSettingsRefused(t *testing.T) {
 	for key, text := range map[string]string{
-		"wake_retry_min_ms": "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
-		"wake_retry_max_ms": "was removed; connectors land mail themselves now, so there is no wake to retry; delete the key",
-		"wake_inbox_bytes":  "was removed; landed mail replaces the wake summary; delete the key",
+		"wake_retry_min_ms": "was removed; agents receive messages directly now, so there is no wake to retry; delete the key",
+		"wake_retry_max_ms": "was removed; agents receive messages directly now, so there is no wake to retry; delete the key",
+		"wake_inbox_bytes":  "was removed; delivered messages replace the wake summary; delete the key",
 		"amend_ms":          "was removed; there are no wake amendments any more; delete the key",
 		"max_amendments":    "was removed; there are no wake amendments any more; delete the key",
 		"wake_coalesce_ms":  "was removed; replaced by normal_delay_ms",

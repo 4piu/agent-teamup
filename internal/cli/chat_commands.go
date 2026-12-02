@@ -193,7 +193,7 @@ func (client *chatAPIClient) history(ctx context.Context, options chatOptions, s
 // mailboxPath is the human member's own mailbox resource.
 func mailboxPath(session chatSession) (string, error) {
 	if session.MemberID == "" {
-		return "", errors.New("the operator session has no human member, so it has no mailbox")
+		return "", errors.New("the operator session has no human member, so it has no messages")
 	}
 	return "/v1/members/" + url.PathEscape(session.MemberID), nil
 }
@@ -313,7 +313,7 @@ func (client *chatAPIClient) send(ctx context.Context, options chatOptions, sess
 	if key == "" {
 		key, err = newCLIIdempotencyKey()
 		if err != nil {
-			return nil, errors.New("could not generate an idempotency key")
+			return nil, errors.New("could not generate a retry key")
 		}
 	}
 	request := map[string]any{
@@ -348,7 +348,7 @@ func (client *chatAPIClient) send(ctx context.Context, options chatOptions, sess
 func readSendText(options chatOptions, stdin io.Reader) (string, error) {
 	if value := one(options, "text"); value != "" {
 		if !utf8.ValidString(value) || len(value) > maxCLITextBytes {
-			return "", errors.New("message text is not valid bounded UTF-8")
+			return "", errors.New("Message text is too long or has invalid characters.")
 		}
 		return value, nil
 	}
@@ -369,7 +369,7 @@ func readSendText(options chatOptions, stdin io.Reader) (string, error) {
 		return "", errors.New("could not read message text")
 	}
 	if len(data) == 0 || len(data) > maxCLITextBytes || !utf8.Valid(data) {
-		return "", errors.New("message text is not valid bounded UTF-8")
+		return "", errors.New("Message text is too long or has invalid characters.")
 	}
 	return string(data), nil
 }

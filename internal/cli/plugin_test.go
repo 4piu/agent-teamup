@@ -80,7 +80,7 @@ func TestProjectPluginHumanOutputLabelsManagedAdaptersAndDisclosures(t *testing.
 		!strings.Contains(stdout.String(), "Resource disclosures (informational):") ||
 		!strings.Contains(stdout.String(), "Enabled: true") || !strings.Contains(stdout.String(), "Service availability: unavailable") ||
 		!strings.Contains(stdout.String(), "Last service failure: setup required") ||
-		!strings.Contains(stdout.String(), "Managed adapters: codex/1/thread") {
+		!strings.Contains(stdout.String(), "Managed apps: codex/1/thread") {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }

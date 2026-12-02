@@ -52,7 +52,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 
 	installed := harness.mustRun(t, projectPath, "connector", "codex", "install")
-	if !strings.Contains(installed, "Codex connector installed") || !strings.Contains(installed, "review them with /hooks") {
+	if !strings.Contains(installed, "Codex connection installed") || !strings.Contains(installed, "review them with /hooks") {
 		t.Fatalf("install output = %s", installed)
 	}
 	config, err := os.ReadFile(filepath.Join(projectPath, ".codex", "config.toml"))
@@ -367,7 +367,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "codex", "uninstall")
-	if !strings.Contains(uninstalled, "Codex connector uninstalled") {
+	if !strings.Contains(uninstalled, "Codex connection uninstalled") {
 		t.Fatalf("uninstall output missing: %s", uninstalled)
 	}
 }

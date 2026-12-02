@@ -91,7 +91,7 @@ func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
 		if pluginID == "teamup.session-manager" && !pluginDisableConfirmed(args[1:], stdin, stdout, stderr) {
-			return pluginUsageError(stderr, jsonOutput, "disabling session manager stops its owned controllers (active count unknown); native conversations and room history remain. Confirm in a terminal or pass --yes")
+			return pluginUsageError(stderr, jsonOutput, "turning off the agent manager stops its managed agents. Conversations and history are kept. Confirm in a terminal or pass --yes")
 		}
 		return runProjectPluginCommand(ctx, "disable", pluginID, jsonOutput, stdout, stderr)
 	case "stop", "restart":
@@ -154,7 +154,7 @@ func parsePluginDisable(args []string) (string, bool, error) {
 		}
 	}
 	if yes && pluginID != "teamup.session-manager" {
-		return "", false, errors.New("--yes is only used when disabling session manager")
+		return "", false, errors.New("--yes is only used when turning off the agent manager")
 	}
 	return pluginID, jsonOutput, nil
 }
@@ -168,7 +168,7 @@ func pluginDisableConfirmed(args []string, stdin io.Reader, stdout, stderr io.Wr
 	if !interactiveInput(stdin) {
 		return false
 	}
-	_, _ = fmt.Fprint(stdout, "Disabling session manager stops its owned controllers (active count unknown); native conversations and room history remain. Continue? [y/N] ")
+	_, _ = fmt.Fprint(stdout, "Turning off the agent manager stops its managed agents. Conversations and history are kept. Continue? [y/N] ")
 	var response string
 	_, _ = fmt.Fscanln(stdin, &response)
 	return response == "y" || response == "yes"
@@ -321,7 +321,7 @@ func writeProjectPluginHuman(stdout, stderr io.Writer, operation string, output 
 	if failure, ok := plugin["last_failure"].(string); ok && failure != "" {
 		_, _ = fmt.Fprintf(stdout, "Last service failure: %s\n", failure)
 	}
-	writePluginAdapterLine(stdout, "Managed adapters", plugin["managed_adapters"])
+	writePluginAdapterLine(stdout, "Managed apps", plugin["managed_adapters"])
 	if disclosures, present := plugin["resource_disclosures"]; present {
 		encoded, err := json.Marshal(disclosures)
 		if err != nil {

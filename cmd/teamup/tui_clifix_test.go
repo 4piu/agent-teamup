@@ -10,7 +10,7 @@ import (
 func TestCLIFIXTUIBadgesAndEmptyGuidance(t *testing.T) {
 	for _, tc := range []struct{ name, member, history, want string }{
 		{"busy BYOC", `{"id":"mem_w","kind":"agent","display_name":"Dev","presence":"online","activity":{"status":"busy"}}`, `[]`, "Working"},
-		{"idle BYOC", `{"id":"mem_w","kind":"agent","display_name":"Dev","presence":"online","activity":{"status":"idle"},"mail_paused":true}`, `[]`, "Idle · mail paused"},
+		{"idle BYOC", `{"id":"mem_w","kind":"agent","display_name":"Dev","presence":"online","activity":{"status":"idle"},"mail_paused":true}`, `[]`, "Idle · messages paused"},
 		{"unreported", `{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed"}`, `[]`, "Not reported yet"},
 		{"creating", `{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed"}`, `[{"kind":"create","state":"pending"}]`, "Creating…"},
 		{"empty", "", `[]`, ""},

@@ -106,7 +106,7 @@ func deadlineReason(recipient Member) string {
 		}
 	}
 	if recipient.MailPaused {
-		return "mail paused"
+		return "messages paused"
 	}
 	if recipient.Worker != nil {
 		switch recipient.Worker.State {

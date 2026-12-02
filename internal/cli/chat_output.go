@@ -54,7 +54,7 @@ func writeChatOutput(writer io.Writer, command string, value any, jsonOutput boo
 		if value, _ := object["idempotency_replayed"].(bool); value {
 			replayed = " (replayed: this exact send was already admitted)"
 		}
-		if _, err := fmt.Fprintf(writer, "Sent %v at sequence %v (idempotency key %v)%s\n", message["id"], message["accepted_sequence"], object["idempotency_key"], replayed); err != nil {
+		if _, err := fmt.Fprintf(writer, "Sent %v at sequence %v (retry key %v)%s\n", message["id"], message["accepted_sequence"], object["idempotency_key"], replayed); err != nil {
 			return err
 		}
 		return writeHumanReadState(writer, message["read_state"])
@@ -140,7 +140,7 @@ func writeHumanSeen(writer io.Writer, value any) error {
 		case "seen":
 			line = fmt.Sprintf("%v: seen at %v", entry["id"], entry["seen_at"])
 		case "not_found":
-			line = fmt.Sprintf("%v: not found in your mailbox", entry["id"])
+			line = fmt.Sprintf("%v: not among your messages", entry["id"])
 		default:
 			line = fmt.Sprintf("%v: %v", entry["id"], entry["state"])
 		}

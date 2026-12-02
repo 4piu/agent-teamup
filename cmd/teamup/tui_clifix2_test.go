@@ -45,7 +45,7 @@ func TestCLIFIX2TUIBadgeSequence(t *testing.T) {
 	history := `[{"kind":"create","state":"pending"}]`
 	hosts := `[{"host_id":"svc_h"}]`
 	for _, stage := range []struct{ state, sub, want string }{
-		{"creating", "", "Creating…"}, {"unreported", "", "Not reported yet"}, {"starting", "busy", "Starting"}, {"running", "idle", "Idle"}, {"running", "busy", "Working"}, {"offline", "busy", "Host offline"},
+		{"creating", "", "Creating…"}, {"unreported", "", "Not reported yet"}, {"starting", "busy", "Starting"}, {"running", "idle", "Idle"}, {"running", "busy", "Working"}, {"offline", "busy", "Agent manager offline"},
 	} {
 		switch stage.state {
 		case "creating":

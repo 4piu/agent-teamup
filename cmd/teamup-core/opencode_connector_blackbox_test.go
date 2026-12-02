@@ -40,7 +40,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 		t.Fatalf("dry run created plugin: %v", err)
 	}
 	installed := harness.mustRun(t, projectPath, "connector", "opencode", "install")
-	if !strings.Contains(installed, "OpenCode connector installed") || !strings.Contains(installed, "auto-discovers") {
+	if !strings.Contains(installed, "OpenCode connection installed") || !strings.Contains(installed, "auto-discovers") {
 		t.Fatalf("install = %s", installed)
 	}
 	plugin, err := os.ReadFile(pluginPath)
@@ -128,7 +128,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "opencode", "uninstall")
-	if !strings.Contains(uninstalled, "OpenCode connector uninstalled") {
+	if !strings.Contains(uninstalled, "OpenCode connection uninstalled") {
 		t.Fatalf("uninstall = %s", uninstalled)
 	}
 	if _, err := os.Stat(pluginPath); !os.IsNotExist(err) {

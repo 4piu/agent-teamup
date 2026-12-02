@@ -167,7 +167,7 @@ func managedHTTPHandler(server *mcp.Server, host, token string) http.Handler {
 }
 func RunManagedMCP(parent context.Context, stdout io.Writer, launch managedlink.Launch, token, projectRoot string) error {
 	if !managedTokenPattern.MatchString(token) {
-		return errors.New("Managed Copilot needs the host's launch environment.")
+		return errors.New("Managed Copilot needs the agent manager's launch environment.")
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()

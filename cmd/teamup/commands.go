@@ -41,7 +41,7 @@ func runHelp(args []string) error {
 	var page string
 	switch args[0] {
 	case "init":
-		page = "Usage: teamup init [path]\n\nCreate or reuse a project binding. No core is installed or server started.\n"
+		page = "Usage: teamup init [path]\n\nSet up this folder as a Teamup project. No core is installed or server started.\n"
 	case "install":
 		page = `Usage:
   teamup install --from <dir> [--core] [--plugin <name>]

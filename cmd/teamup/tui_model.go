@@ -211,7 +211,7 @@ func (m *tuiModel) chooseSelected(a tuiAction) tea.Cmd {
 				options = append(options, tuiAction{ID: "remove-" + option, Label: label, Argv: []string{"agent", "remove", m.formBinding, "--conversation", option, "--yes"}})
 			}
 		}
-		m.openSelect("worker-remove", "Remove worker", options)
+		m.openSelect("worker-remove", "Remove agent", options)
 	case "custom-source":
 		m.startForm("install-source", "Local path, HTTPS URL, or release selector")
 	default:
@@ -322,7 +322,7 @@ func (m *tuiModel) finishForm(value string) tea.Cmd {
 			m.result, m.screen = err.Error(), screenResult
 			return nil
 		}
-		return m.setAction(tuiAction{ID: "configure-worker", Label: "Change worker model", Argv: argv})
+		return m.setAction(tuiAction{ID: "configure-worker", Label: "Change agent model", Argv: argv})
 	}
 	return nil
 }

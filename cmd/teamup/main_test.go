@@ -171,7 +171,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "connector", "claude", "install", "--dry-run"); err != nil || !strings.Contains(output, "Dry run only") {
 		t.Fatalf("manager did not dispatch connector command: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "connector", "claude", "install"); err != nil || !strings.Contains(output, "Claude connector installed") {
+	if output, err := run(projectRoot, manager, "connector", "claude", "install"); err != nil || !strings.Contains(output, "Claude connection installed") {
 		t.Fatalf("manager did not install Claude connector: %v\n%s", err, output)
 	}
 	mcpConfig, err := os.ReadFile(filepath.Join(projectRoot, ".mcp.json"))

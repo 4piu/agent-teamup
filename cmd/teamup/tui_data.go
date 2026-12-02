@@ -38,7 +38,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 		} `json:"members"`
 	}
 	if json.Unmarshal(output, &page) != nil {
-		return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: "invalid worker list"}}
+		return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: "Couldn't read the agent list"}}
 	}
 	output, err = queryJSON(m.executable, m.cwd, "agent", "hosts", "--json")
 	if err != nil {
@@ -56,7 +56,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 		} `json:"hosts"`
 	}
 	if json.Unmarshal(output, &hosts) != nil {
-		return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: "invalid host list"}}
+		return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: "Couldn't read the agent manager list"}}
 	}
 	out := []tuiAction{}
 	for _, member := range page.Members {
@@ -99,7 +99,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 				}
 			}
 			if offline {
-				badge = "Host offline"
+				badge = "Agent manager offline"
 			}
 		} else if member.ControlMode == "managed" {
 			badge = "Not reported yet"
@@ -114,7 +114,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 				} `json:"items"`
 			}
 			if json.Unmarshal(output, &history) != nil {
-				return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: "invalid worker history"}}
+				return []tuiAction{{Label: "Couldn't read the agents", DisabledReason: "Couldn't read the agent's history"}}
 			}
 			if len(history.Items) > 0 && history.Items[0].State == "pending" && (history.Items[0].Kind == "create" || history.Items[0].Kind == "add_existing") {
 				badge = "Creating…"
@@ -127,7 +127,7 @@ func (m *tuiModel) workerActions() []tuiAction {
 			}
 		}
 		if member.MailPaused {
-			badge += " · mail paused"
+			badge += " · messages paused"
 		}
 		out = append(out, tuiAction{ID: "worker-member:" + member.ID, Label: member.DisplayName, Detail: badge, Managed: member.ControlMode == "managed", HostOffline: offline, MailPaused: member.MailPaused, RemoveOptions: options, State: state, Model: model, Online: member.Presence == "online"})
 	}

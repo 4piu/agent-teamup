@@ -113,8 +113,8 @@ func TestS12WorkerPreconditionsAndBadges(t *testing.T) {
 		code      int
 		message   string
 	}{
-		{[]string{"clear", "Dev"}, []string{`{"members":[]}`}, 2, "No single worker is called Dev."},
-		{[]string{"clear", "Dev"}, []string{`{"members":[{"kind":"agent","display_name":"Dev","id":"mem_a"},{"kind":"agent","display_name":"Dev","id":"mem_b"}]}`}, 2, "No single worker is called Dev."},
+		{[]string{"clear", "Dev"}, []string{`{"members":[]}`}, 2, "No single agent is called Dev."},
+		{[]string{"clear", "Dev"}, []string{`{"members":[{"kind":"agent","display_name":"Dev","id":"mem_a"},{"kind":"agent","display_name":"Dev","id":"mem_b"}]}`}, 2, "No single agent is called Dev."},
 		{[]string{"create", "--template", "dev", "--folder", "/work", "--model", "sonnet", "--name", "Dev"}, []string{`{"hosts":[]}`}, 1, "Managed agents are starting or not running. Check them in Settings."},
 		{[]string{"create", "--template", "dev", "--folder", "/work", "--model", "sonnet", "--name", "Dev"}, []string{`{"hosts":[{},{}]}`}, 1, "More than one machine can run agents. Teamup can't choose between them yet."},
 		{[]string{"create", "--template", "dev", "--folder", "/work", "--model", "sonnet", "--name", "Dev"}, []string{`{"hosts":[{"host_id":"svc_h","report":{"adapters":[{"models":[{"model":"sonnet","efforts":["high"]}]}]}}]}`}, 2, "--effort is required for this model"},
@@ -163,7 +163,7 @@ func TestS12WorkerListBadgeHostAndModel(t *testing.T) {
 	})}}
 	var out bytes.Buffer
 	code, err := runWorkerWithClient(context.Background(), client, "test", workerCommand{verb: "list"}, &out)
-	if err != nil || code != 0 || out.String() != "Dev  Working · mail paused  Laptop  sonnet\nOffline  Host offline  —  —\n" {
+	if err != nil || code != 0 || out.String() != "Dev  Working · messages paused  Laptop  sonnet\nOffline  Agent manager offline  —  —\n" {
 		t.Fatalf("%d %v %q", code, err, out.String())
 	}
 }

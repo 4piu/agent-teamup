@@ -100,7 +100,7 @@ func parseWorkerCommand(args []string) (workerCommand, error) {
 		}
 	}
 	if needsMember && c.member == "" {
-		return c, errors.New("a worker member ID or exact name is required")
+		return c, errors.New("an agent ID or exact name is required")
 	}
 	required := []string{}
 	if c.verb == "create" {
@@ -310,7 +310,7 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 					}
 				}
 				if !online {
-					badge = "Host offline"
+					badge = "Agent manager offline"
 				}
 				if m.Worker.Model != nil {
 					model = *m.Worker.Model
@@ -342,7 +342,7 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 				}
 			}
 			if m.MailPaused {
-				badge += " · mail paused"
+				badge += " · messages paused"
 			}
 			line := fmt.Sprintf("%s  %s  %s  %s", m.DisplayName, badge, host, model)
 			if limits != "" {
@@ -445,7 +445,7 @@ func runWorkerWithClient(ctx context.Context, client *chatAPIClient, handle stri
 			}
 		}
 		if count != 1 {
-			return ExitUsage, fmt.Errorf("No single worker is called %s.", c.member)
+			return ExitUsage, fmt.Errorf("No single agent is called %s.", c.member)
 		}
 	}
 	path := "/v1/workers/" + url.PathEscape(memberID) + "/commands"

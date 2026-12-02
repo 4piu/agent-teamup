@@ -34,7 +34,7 @@ var groups = []struct {
 		{"agent add", "Add an existing conversation as an agent", false},
 		{"agent model", "Change an agent's model", false},
 		{"agent remove", "Remove an agent", false},
-		{"agent hosts", "Show connected hosts and their adapters", true},
+		{"agent hosts", "Show connected agent managers and their apps", true},
 		{"agent start", "Start an agent", true},
 		{"agent stop", "Stop an agent", true},
 		{"agent pause", "Pause delivery to an agent", true},

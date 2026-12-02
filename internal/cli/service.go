@@ -305,7 +305,7 @@ func invokeServiceCommand(
 	if key == "" {
 		key, err = newCLIIdempotencyKey()
 		if err != nil {
-			return nil, "", errors.New("could not generate an idempotency key")
+			return nil, "", errors.New("could not generate a retry key")
 		}
 	}
 	body := map[string]any{
@@ -429,7 +429,7 @@ func (err *serviceInvocationRecoveryError) Error() string {
 func (err *serviceInvocationRecoveryError) Unwrap() error { return err.cause }
 
 func writeServiceRecoveryDiagnostic(output io.Writer, jsonOutput bool, recovery *serviceInvocationRecoveryError) {
-	message := "service command result was not observed; retry only the identical invocation with the same idempotency key"
+	message := "service command result was not observed; retry only the identical invocation with the same retry key"
 	if jsonOutput {
 		details := map[string]any{
 			"idempotency_key": recovery.idempotencyKey, "admission_observed": recovery.admissionObserved,
@@ -445,7 +445,7 @@ func writeServiceRecoveryDiagnostic(output io.Writer, jsonOutput bool, recovery 
 		}})
 		return
 	}
-	_, _ = fmt.Fprintf(output, "teamup: %s\nIdempotency key: %s\n", message, recovery.idempotencyKey)
+	_, _ = fmt.Fprintf(output, "teamup: %s\nRetry key: %s\n", message, recovery.idempotencyKey)
 	if recovery.commandID != "" {
 		_, _ = fmt.Fprintf(output, "Command: %s", recovery.commandID)
 		if recovery.lastState != "" {
@@ -531,6 +531,6 @@ func writeServiceCommandResult(output io.Writer, options serviceOptions, command
 		}
 		_, _ = fmt.Fprintf(output, "\nResult: %s", encoded)
 	}
-	_, _ = fmt.Fprintf(output, "\nIdempotency key: %s\n", key)
+	_, _ = fmt.Fprintf(output, "\nRetry key: %s\n", key)
 	return err
 }

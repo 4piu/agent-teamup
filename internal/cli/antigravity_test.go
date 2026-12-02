@@ -25,7 +25,7 @@ func TestManagedAntigravityRequiresCompleteLaunchEnvironment(t *testing.T) {
 			t.Setenv("TEAMUP_MANAGED_SUBJECT", tc.subject)
 			var out, errs bytes.Buffer
 			code := runAntigravityConnector([]string{"mcp", "--managed"}, "", strings.NewReader(""), &out, &errs)
-			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errs.String(), "Managed Antigravity needs the host's launch environment.") {
+			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errs.String(), "Managed Antigravity needs the agent manager's launch environment.") {
 				t.Fatalf("code=%d out=%q err=%q", code, out.String(), errs.String())
 			}
 		})
@@ -100,7 +100,7 @@ func TestAntigravityInstallAndUninstallOutput(t *testing.T) {
 		t.Fatal("a dry run wrote a file")
 	}
 	out, code, errs = run("install")
-	if code != ExitOK || !strings.Contains(out, "Antigravity connector installed for project ") || !strings.Contains(out, "(3 project file changes).\n") ||
+	if code != ExitOK || !strings.Contains(out, "Antigravity connection installed for project ") || !strings.Contains(out, "(3 project file changes).\n") ||
 		!strings.Contains(out, "Antigravity loads Teamup's server and hooks from this project's .agents folder; restart any Antigravity session already running here.\n") ||
 		!strings.Contains(out, "At its next start here Antigravity asks \"Do you trust the contents of this project?\"; choose \"Yes, I trust this folder\", or Teamup's server and hooks don't load.\n") ||
 		!strings.HasSuffix(out, "Setup files point to "+launcher+".\n") {
@@ -112,7 +112,7 @@ func TestAntigravityInstallAndUninstallOutput(t *testing.T) {
 	}
 	out, code, errs = run("uninstall")
 	if code != ExitOK || !strings.Contains(out, "Kept mcp(teamup/*) in "+rule+"; it covers every project's Teamup server.\n") ||
-		!strings.Contains(out, "Antigravity connector uninstalled for project ") || !strings.Contains(out, "(2 project file changes).\n") {
+		!strings.Contains(out, "Antigravity connection uninstalled for project ") || !strings.Contains(out, "(2 project file changes).\n") {
 		t.Fatalf("uninstall: code=%d out=%q err=%q", code, out, errs)
 	}
 	// A foreign entry is refused with its text and exit 1, nothing written.

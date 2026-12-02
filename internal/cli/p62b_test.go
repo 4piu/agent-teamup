@@ -20,7 +20,7 @@ func TestManagedCopilotRequiresCompleteLaunchEnvironment(t *testing.T) {
 			t.Setenv("TEAMUP_MANAGED_HTTP_TOKEN", tc.token)
 			var out, errs bytes.Buffer
 			code := runCopilotConnector([]string{"mcp", "--managed"}, "", strings.NewReader(""), &out, &errs)
-			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errs.String(), "Managed Copilot needs the host's launch environment.") {
+			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errs.String(), "Managed Copilot needs the agent manager's launch environment.") {
 				t.Fatalf("code=%d out=%q err=%q", code, out.String(), errs.String())
 			}
 		})

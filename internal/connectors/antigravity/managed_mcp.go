@@ -21,7 +21,7 @@ const (
 	AppName          = "Antigravity"
 	// EnvironmentText is what a connector started without the host's managed
 	// variables says (exit 2).
-	EnvironmentText = "Managed Antigravity needs the host's launch environment."
+	EnvironmentText = "Managed Antigravity needs the agent manager's launch environment."
 )
 
 var sessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)

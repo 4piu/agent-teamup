@@ -12,7 +12,7 @@ func TestP63ManagedOpenCodeRequiresHostEnvironment(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 	code := runOpenCodeConnector([]string{"mcp", "--managed"}, "", strings.NewReader(""), &stdout, &stderr)
-	if code == ExitOK || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Managed OpenCode needs the host's launch environment.") {
+	if code == ExitOK || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Managed OpenCode needs the agent manager's launch environment.") {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }

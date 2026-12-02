@@ -10,7 +10,7 @@ func TestCodexManagedRequiresHostEnvironment(t *testing.T) {
 	t.Setenv("TEAMUP_MANAGED_LINK", "")
 	var out, stderr bytes.Buffer
 	code := runCodexConnector([]string{"mcp", "--managed"}, "", strings.NewReader(""), &out, &stderr)
-	if code == ExitOK || !strings.Contains(stderr.String(), "Managed Codex needs the host's launch environment.") {
+	if code == ExitOK || !strings.Contains(stderr.String(), "Managed Codex needs the agent manager's launch environment.") {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", code, out.String(), stderr.String())
 	}
 }

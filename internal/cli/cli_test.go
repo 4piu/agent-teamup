@@ -504,7 +504,7 @@ func TestContextualHelp(t *testing.T) {
 		},
 		{
 			args:      []string{"help", "send"},
-			want:      []string{"teamup send", "--priority urgent|normal|low", "lands unread in each recipient's mailbox"},
+			want:      []string{"teamup send", "--priority urgent|normal|low", "arrives unread for each recipient"},
 			doNotWant: []string{"delivery results", "queue"},
 			wantCode:  ExitOK,
 		},
