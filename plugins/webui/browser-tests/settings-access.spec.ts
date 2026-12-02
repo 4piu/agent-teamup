@@ -29,6 +29,24 @@ async function openAccess(page: Page) {
   await expect(panel.getByRole("region", {name: "Trusted browsers", exact: true})).toBeVisible();
   return panel;
 }
+
+async function expiryDateSuffix(page: Page, name: string): Promise<RegExp> {
+  const response = await page.request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`);
+  expect(response.ok()).toBe(true);
+  const state = await response.json();
+  const browser = state.view.clients.find((client: {name: string}) => client.name === name);
+  expect(browser?.expires_at).toBeTruthy();
+  // The 30-day expiry is rendered as a local date, with a year across a calendar boundary.
+  const date = await page.evaluate((timestamp: string) => {
+    const expiry = new Date(timestamp);
+    const options: Intl.DateTimeFormatOptions = {month: "short", day: "numeric"};
+    if (expiry.getFullYear() !== new Date().getFullYear()) options.year = "numeric";
+    return new Intl.DateTimeFormat(undefined, options).format(expiry);
+  }, browser.expires_at);
+  const escapedDate = date.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`· Expires ${escapedDate}$`);
+}
+
 test.beforeEach(async ({request}) => { await request.post(`${mock}/test/reset`); await request.post(`${mock}/test/seed-demo`); });
 
 test("Access follows General, holds every access control, and General holds none of them", async ({page}) => {
@@ -157,7 +175,7 @@ test("each trusted browser has its own expiry, saved on change, and the default 
   expect(JSON.parse(puts[0])).toMatchObject({expire_after_days: 30});
   expect(JSON.parse(puts[0])).not.toHaveProperty("name");
   await expectBrowserExpiry(page, "My browser", "30");
-  await expect(facts.filter({hasText: /· Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/})).toBeVisible();
+  await expect(facts.filter({hasText: await expiryDateSuffix(page, "My browser")})).toBeVisible();
   // The default applies to browsers paired from now on, and changing it later leaves existing browsers alone.
   const defaults = panel.getByRole("combobox", {name: "Default expiry for new browsers", exact: true});
   await expect(panel.getByText("Applies to browsers paired from now on")).toHaveCount(0);
@@ -230,7 +248,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expectBrowserExpiry(page, "My browser", "30");
     await expectBrowserExpiry(page, "Second browser", "never");
     const facts = panel.locator(".trusted-browser-times");
-    await expect(facts.filter({hasText: /· Expires (\w{3} \d{1,2}|\d{1,2} \w{3})$/})).toHaveCount(1);
+    await expect(facts.filter({hasText: await expiryDateSuffix(page, "My browser")})).toHaveCount(1);
     await expect(facts.filter({hasText: "· Never expires"})).toHaveCount(1);
     await expect(panel.locator(".pairing-code-expiry")).toHaveText(/^\d+:\d\d left$/);
     await panel.getByRole("region", {name: "Trusted browsers", exact: true}).scrollIntoViewIfNeeded();
