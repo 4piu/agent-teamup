@@ -15,23 +15,45 @@ export function FormSection({title, children, className}: {title?: string; child
  */
 export function FormRow({label, help, warning, htmlFor, radios, children, wide, className, ...row}: ComponentPropsWithoutRef<"div"> & {label: string; help?: ReactNode; /** Why the control is unavailable: a ⚠ replaces the ⓘ and its bubble shows this, then the help. */ warning?: ReactNode; htmlFor?: string; radios?: boolean; wide?: boolean}) {
   const id = useId();
-  const labelID = `${id}-label`;
+  const {content, labelledBy} = formLabel(id, label, rowTip(label, help, warning), htmlFor);
   return <div {...row} className={`ui-form-row form-row${className ? ` ${className}` : ""}`} data-wide={wide || undefined}>
-    <div className="ui-form-label">
-      {htmlFor ? <FieldLabel id={labelID} htmlFor={htmlFor} className="ui-form-label-text inline font-normal">{label}</FieldLabel> : <span id={labelID} className="ui-form-label-text">{label}</span>}
-      <RowTip label={label} help={help} warning={warning} />
-    </div>
-    <div className="ui-form-control grid min-w-0 content-start gap-2" {...(htmlFor || children == null ? {} : {role: radios ? "radiogroup" : "group", "aria-labelledby": labelID})}>{children}</div>
+    <div className="ui-form-label">{content}</div>
+    <div className="ui-form-control grid min-w-0 content-start gap-2" {...(htmlFor || children == null ? {} : {role: radios ? "radiogroup" : "group", "aria-labelledby": labelledBy})}>{children}</div>
   </div>;
 }
 
 
-/** The ⓘ (help) or ⚠ (warning, then help) after a label; nothing when there is neither. */
+/** The ⓘ (help) or ⚠ (warning, then help) after a label. */
 export function RowTip({label, help, warning}: {label: string; help?: ReactNode; warning?: ReactNode}) {
+  return rowTip(label, help, warning);
+}
+
+function rowTip(label: string, help: ReactNode, warning: ReactNode) {
   const has = (value: ReactNode) => value !== undefined && value !== null && value !== false && value !== "";
   if (has(warning)) return <InfoTip kind="warning" label={label}>{warning}{has(help) && <div>{help}</div>}</InfoTip>;
   if (has(help)) return <InfoTip kind="info" label={label}>{help}</InfoTip>;
   return null;
+}
+
+function formLabel(id: string, label: string, tip: ReactNode, htmlFor?: string) {
+  const labelID = `${id}-label`;
+  const part = (text: string, partID: string, className?: string) => htmlFor
+    ? <FieldLabel id={partID} htmlFor={htmlFor} className={`inline font-normal${className ? ` ${className}` : ""}`}>{text}</FieldLabel>
+    : <span id={partID} className={className}>{text}</span>;
+  if (!tip) return {labelledBy: labelID, content: part(label, labelID, "ui-form-label-text")};
+
+  const lastSpace = label.lastIndexOf(" ");
+  const prefix = label.slice(0, Math.max(0, lastSpace));
+  const lastWord = label.slice(lastSpace + 1);
+  const prefixID = `${id}-prefix`;
+  // Both text parts label the same control. The tip is a separate button.
+  return {
+    labelledBy: prefix ? `${prefixID} ${labelID}` : labelID,
+    content: <span className="ui-form-label-text">
+      {prefix && <>{part(prefix, prefixID)}{" "}</>}
+      <span className="ui-form-label-tail">{part(lastWord, labelID)}{tip}</span>
+    </span>,
+  };
 }
 
 /** The first row in a settings group can disclose the rows below it. */
@@ -39,8 +61,9 @@ export function FormDisclosure({label, help, expanded, controls, onToggle}: {
   label: string; help: string; expanded: boolean; controls: string; onToggle: () => void;
 }) {
   const id = useId();
+  const {content, labelledBy} = formLabel(id, label, rowTip(label, help, undefined));
   return <div className="ui-form-row form-row settings-advanced-toggle">
-    <span className="ui-form-label"><span id={`${id}-label`} className="ui-form-label-text">{label}</span><RowTip label={label} help={help} /></span>
-    <button type="button" className="settings-advanced-chevron ui-form-control" aria-expanded={expanded} aria-controls={controls} aria-labelledby={`${id}-label`} onClick={onToggle}><ChevronDown size={16} aria-hidden="true" /></button>
+    <span className="ui-form-label">{content}</span>
+    <button type="button" className="settings-advanced-chevron ui-form-control" aria-expanded={expanded} aria-controls={controls} aria-labelledby={labelledBy} onClick={onToggle}><ChevronDown size={16} aria-hidden="true" /></button>
   </div>;
 }

@@ -194,10 +194,10 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
         ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
         : <p>It stops until you turn it on again. Room history is kept.</p>}
     </Dialog>}</Presence>
-    <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
+    <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : confirm.plugin.plugin_id === "teamup.session-manager" ? "Remove the session manager?" : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
       onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
       {confirm.version ? <PluginUpdateEffect pluginID={confirm.plugin.plugin_id} enabled={Boolean(confirm.plugin.enabled)} controller={controller} membersAvailable={membersAvailable}/>
-        : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept. Its settings are kept, so installing it again restores them." : "It is turned off and removed from this project. Its settings are kept, so installing it again restores them."}</p>}
+        : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop. Conversations and settings are kept." : "Its settings are kept."}</p>}
     </Dialog>}</Presence>
   </div>;
 }

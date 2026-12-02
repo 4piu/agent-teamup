@@ -164,6 +164,15 @@
   .ui-form-label > .ui-form-label-text { display: inline; }
   .ui-form-label-text, .ui-form-help { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: 400; }
   .ui-form-label-text { color: var(--foreground); }
+  .ui-form-label-tail { display: inline-block; white-space: nowrap; }
+  /* Align the button box to the line, keeping the icon gap and extended tap target. */
+  .ui-form-label-tail > .ui-info-tip.ui-button {
+    --label-tip-inset: calc((var(--info-tip-size) - var(--space-4)) / 2);
+    width: var(--space-4);
+    height: var(--space-4);
+    margin-block: 0;
+    margin-inline: calc(var(--space-0_5) + var(--label-tip-inset)) var(--label-tip-inset);
+  }
   .ui-form-help { margin: 0; color: var(--muted-foreground); }
   .form-row:not([data-wide]) > .ui-form-control { justify-items: start; }
   @media (max-width: 639px) {

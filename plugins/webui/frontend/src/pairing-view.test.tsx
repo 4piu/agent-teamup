@@ -24,9 +24,9 @@ it("a proof-only retry exposes no code redemption action", () => {
 it("IBF X-8 keeps code entry available beside the memory-only storage notice",()=>{
  vi.stubGlobal("navigator",{userAgent:"Chrome"});
  try {
-  const notice="This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
+  const notice="This browser can't save the address. Reloading may need pairing again.";
   const markup=renderToStaticMarkup(<PairingView entry={{projectID:"p",publicPrefix:"/p/"}} initialNotice={notice} onComplete={()=>{}}/>);
-  expect(markup).toContain(notice);expect(markup).toContain('role="status"');
+  expect(markup).toContain(notice.replaceAll("'", "&#x27;"));expect(markup).toContain('role="status"');
   expect(markup).toContain('>Pair browser</button>');expect(markup).not.toContain('role="alert"');
  }finally{vi.unstubAllGlobals();}
 });

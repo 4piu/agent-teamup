@@ -177,7 +177,7 @@ it("U-1 groups General rows in layout order", () => {
   expect(settingsGroups(markup)).toEqual([
     ["Appearance", ["Theme", "Accent colour", "Animations"]],
     ["Notifications", ["Desktop notifications", "Message sound"]],
-    ["Messages", ["New messages are addressed to", "Message display", "Send messages with"]],
+    ["Messages", ["Default recipients", "Message display", "Send messages with"]],
   ]);
   const host = document.createElement("div");
   host.innerHTML = markup;
@@ -191,7 +191,7 @@ it("U-1 groups General rows in layout order", () => {
 it("U-1 groups Access pairing and default expiry and omits the list while loading", () => {
   const markup = renderToStaticMarkup(<trustedModule.TrustedClientSettings access={{path: "/example/"} as BrowserAccess} />);
   expect(settingsGroups(markup)).toEqual([
-    [null, ["Pair a browser", "Default expiry for new browsers"]],
+    [null, ["Pair a browser", "New browser expiry"]],
   ]);
 });
 
@@ -203,7 +203,7 @@ it("U-1 shows the Trusted browsers group once its list has loaded", async () => 
   try {
     const markup = await renderedMarkup(<trustedModule.TrustedClientSettings access={access} />);
     expect(settingsGroups(markup)).toEqual([
-      [null, ["Pair a browser", "Default expiry for new browsers"]],
+      [null, ["Pair a browser", "New browser expiry"]],
       ["Trusted browsers", []],
     ]);
     expect(markup).toContain("No trusted browsers.");

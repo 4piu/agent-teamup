@@ -45,7 +45,7 @@ describe("failure sentences (AT-144 D4)", () => {
     const bad = (message: string) => describeFailure(failure(400, {code: "invalid_request", message}));
     expect(bad("message content is empty or invalid")).toBe("Write a message first.");
     expect(bad("attachment file name must not contain '/' or control characters")).toBe("This file's name or type isn't accepted. Rename it and try again.");
-    expect(bad("mention 1 (\"@ada\" at code point 0) names no existing member")).toBe("A person or channel you mentioned is no longer in the room. Remove the mention and send again.");
+    expect(bad("mention 1 (\"@ada\" at code point 0) names no existing member")).toBe("A mentioned person or channel left. Remove the mention.");
     expect(bad("non-global channel name is required")).toBe("Give the channel a name.");
     expect(bad("channel name is required")).toBe("Give the channel a name.");
     expect(bad("instruction text is blank, invalid, or too large")).toBe("The channel instruction is empty or too long.");
@@ -99,7 +99,7 @@ describe("a room that is too old for this app (S2, A15 and A17)", () => {
   it("shows the sentence, not the generic conflict text", () => {
     expect(failureKind(tooOld())).toBe("room-too-old");
     expect(describeFailure(tooOld())).toBe(roomTooOldText);
-    expect(roomTooOldText).toBe("This app needs a newer Teamup room. Update Teamup in this project to continue.");
+    expect(roomTooOldText).toBe("Update Teamup to continue.");
     expect(describeFailure(failure(409, {code: "revision_conflict"}))).toBe(conflictText);
   });
 

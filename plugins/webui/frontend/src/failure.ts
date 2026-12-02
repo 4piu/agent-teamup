@@ -19,10 +19,10 @@ export const unreachableText = "Can't reach the room. Check your connection and 
 export const sessionText = "The room didn't accept this from this browser. Reload the page.";
 export const goneText = "This no longer exists.";
 // A room too old for this app (follow-up A15, A17): the launcher answers 409 `room_too_old`. The sentence is the contract's own, with no numbers; they stay in the console.
-export const roomTooOldText = "This app needs a newer Teamup room. Update Teamup in this project to continue.";
+export const roomTooOldText = "Update Teamup to continue.";
 export const conflictText = "Someone changed this first. Refresh and try again.";
 export const pageText = "Something went wrong on this page. Reload it.";
-export const serverText = "The room had a problem with this. Try again; if it keeps happening, restart the room.";
+export const serverText = "Something went wrong. Try again.";
 export const rejectedText = "The room didn't accept this. Check what you entered and try again.";
 export const lostStreamText = "Lost the live connection. Reconnecting…";
 export const tooLargeText = "This is larger than the room allows.";
@@ -42,7 +42,7 @@ function errorBody(error: HTTPError): ErrorBody {
 const reviewedReasons: ReadonlyArray<readonly [RegExp, string]> = [
   [/^message content is empty or invalid/, "Write a message first."],
   [/^attachment file name |^attachment media type/, "This file's name or type isn't accepted. Rename it and try again."],
-  [/^mention \d+ /, "A person or channel you mentioned is no longer in the room. Remove the mention and send again."],
+  [/^mention \d+ /, "A mentioned person or channel left. Remove the mention."],
   [/^(non-global )?channel name is required/, "Give the channel a name."],
   [/^instruction text is blank, invalid, or too large/, "The channel instruction is empty or too long."],
   [/^invalid (room )?instruction revision or text/, "The room instructions are empty or too long."],

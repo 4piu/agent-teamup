@@ -22,12 +22,12 @@ const delayText = (ms: number): string => {
   return ms % 60_000 === 0 ? unit(ms / 60_000, "minute") : unit(Math.ceil(ms / 1000), "second");
 };
 const delayedText = (ms: number): string => ms === 0 ? "Agents get it at once."
-  : `Agents get it after about ${delayText(ms)}, or sooner if other mail goes first; a busy agent gets it when its task ends.`;
+  : `Arrives in about ${delayText(ms)}; busy agents get it after their task.`;
 /** W5-8: what each priority does when it lands, from the room's running settings. */
 export function priorityExplanation(priority: ComposerPriority, delays?: PriorityDelays): string {
-  if (priority === "urgent") return "Agents get it at once; a busy agent gets it mid-task where its app allows.";
+  if (priority === "urgent") return "Arrives now, even mid-task.";
   if (!delays) return "Agents get it after a wait, or sooner if other mail goes first.";
-  if (priority === "low" && delays.low_delay_ms === -1) return "Agents get it only together with other mail; it never goes on its own.";
+  if (priority === "low" && delays.low_delay_ms === -1) return "Arrives only with other mail.";
   return delayedText(priority === "low" ? delays.low_delay_ms : delays.normal_delay_ms);
 }
 /** The refusal shown wherever a person could try to answer Teamup (W5-6). */
@@ -376,7 +376,7 @@ export function memberContext(member: Member) {
 }
 /** The one state worth a flag: both builds are known and clean, and they differ. */
 export function connectorBuildDiffers(member: { connector_build_state?: string }): boolean { return member.connector_build_state === "different"; }
-export const connectorBuildNote = "Its Teamup connector build differs from the server's. Reconnect that session's Teamup MCP server.";
+export const connectorBuildNote = "Out of date. Reconnect it to the room.";
 export function memberCondition(member: Member): string {
   const activity = member.activity;
   const reported = activity && !(activity.status === "unknown" && !activity.observed_at);

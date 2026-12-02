@@ -1198,7 +1198,7 @@ export class RoomController {
   private messageSubmission(channelID?: string): RoomView["submission"] {
     const pending = this.pendingMessages.get(channelID ?? "");
     return pending ? {state:pending.state,progress:pending.progress,message:pending.state === "sending" ? "Sending the message…" :
-      "The message may have been sent. Retry sends the same message; it won't arrive twice."} : undefined;
+      "It may have been sent. Retry won't send it twice."} : undefined;
   }
 
   private openEvents(generation: number, cursor: number, resumed = false): void {

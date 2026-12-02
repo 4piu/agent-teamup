@@ -109,7 +109,7 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
   return <div className="trusted-settings" role="region" aria-label="Trusted browsers">
     <FormSection>
       <PairingCodeBlock code={store.code} receivedAt={store.codeReceivedAt} onExpired={codeExpired} />
-      <FormRow label="Default expiry for new browsers" htmlFor="browser-default-expiry">
+      <FormRow label="New browser expiry" htmlFor="browser-default-expiry">
         <Select id="browser-default-expiry" disabled={!browsers || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
           {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </Select>

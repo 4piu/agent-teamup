@@ -43,22 +43,22 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
         <Switch id="settings-message-sound" checked={notifications.sound} onChange={notifications.toggleSound} label={null} />
       </FormRow>
     </FormSection>}
-    <FormSection title="Messages"><FormRow radios label="New messages are addressed to">
-      <Radio name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} label="Everyone in the channel" />
-      <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label="The people I last wrote to in that channel" />
+    <FormSection title="Messages"><FormRow radios label="Default recipients">
+      <Radio name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} label="Everyone" />
+      <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label="Last recipients" />
     </FormRow>
     <FormRow label="Message display">
-      <Checkbox checked={markReadOnScroll.enabled} onChange={(event) => markReadOnScroll.set(event.target.checked)} label="Mark messages as read on scroll" />
-      <Checkbox checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} label="Load more messages on scroll" />
-      <Checkbox checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} label="Show read and seen receipts" />
-      <Checkbox checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} label="Hide my own read and seen receipts" />
+      <Checkbox checked={markReadOnScroll.enabled} onChange={(event) => markReadOnScroll.set(event.target.checked)} label="Mark read on scroll" />
+      <Checkbox checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} label="Load on scroll" />
+      <Checkbox checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} label="Show receipts" />
+      <Checkbox checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} label="Hide my receipts" />
     </FormRow>
     <FormRow radios label="Send messages with">
       <Radio name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} label="Ctrl+Enter / ⌘+Enter" />
       <Radio name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} label="Enter" />
     </FormRow></FormSection>
     {errorReports && <FormSection title="Error reports">
-      <FormRow label="Send error reports from this browser" htmlFor="settings-error-reports" help="Sends this page's errors and slow moments to the Teamup developers.">
+      <FormRow label="Error reports" htmlFor="settings-error-reports" help="Sends errors and slow moments to the developers.">
         <Switch id="settings-error-reports" checked={errorReports.enabled} onChange={() => errorReports.set(!errorReports.enabled)} label={null} />
       </FormRow>
     </FormSection>}

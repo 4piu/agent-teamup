@@ -139,7 +139,7 @@ export class RuntimeController {
             const result = await this.transport.fetchJSON<{outcome?: string; start_failure?: string}>(change.path, {method: "POST", headers: {"Content-Type": "application/json"}, body: change.body});
             if (change.package) this.patch({packageAddress: ""});
             if (result.outcome === "start_failed") error = `Installed, but it didn't start: ${result.start_failure}`;
-            const note = result.outcome === "updated_restart_in_terminal" ? "Update installed. Stop teamup open in its terminal, start it again, then reload this page."
+            const note = result.outcome === "updated_restart_in_terminal" ? "Update installed. Restart the page server, then reload."
                 : result.outcome === "installed_run_in_terminal" ? "Installed. Start it with teamup open in a terminal." : undefined;
             if (note) this.patch({clientNotes: {...this.state.clientNotes, [change.pluginID]: note}});
         } catch (cause) {

@@ -1326,7 +1326,7 @@ describe("message admission", () => {
     await controller.start();
     await expect(controller.submitMessage(request)).rejects.toBeInstanceOf(TransportResponseLostError);
     expect(controller.current().submission?.state).toBe("uncertain");
-    expect(controller.current().submission?.message).toBe("The message may have been sent. Retry sends the same message; it won't arrive twice.");
+    expect(controller.current().submission?.message).toBe("It may have been sent. Retry won't send it twice.");
     await expect(controller.submitMessage({...request, content: {format: "text/plain", text: "different"}})).rejects.toThrow("Resolve the previous exact message");
     expect(transport.calls.filter((item) => item.path === "/api/v1/messages" && item.init?.method === "POST")).toHaveLength(1);
     await controller.retryUncertainMessage();

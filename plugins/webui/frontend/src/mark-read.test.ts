@@ -20,8 +20,8 @@ describe("READSCROLL R-11, R-12 the next unread channel", () => {
 
 describe("READSCROLL R-10 the confirmation text", () => {
   it("counts messages and channels, singular and plural", () => {
-    expect(markEverythingText(118, 3)).toBe("118 unread messages in 3 channels will be marked as read. Messages that arrive later stay unread.");
-    expect(markEverythingText(1, 1)).toBe("1 unread message in 1 channel will be marked as read. Messages that arrive later stay unread.");
+    expect(markEverythingText(118, 3)).toBe("Mark 118 messages in 3 channels as read?");
+    expect(markEverythingText(1, 1)).toBe("Mark 1 message in 1 channel as read?");
   });
 });
 

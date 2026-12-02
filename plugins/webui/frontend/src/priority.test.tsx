@@ -38,8 +38,8 @@ describe("the composer's priority choice", () => {
 
   it("words each priority from the delay settings", () => {
     const at = (normal_delay_ms: number, low_delay_ms: number) => ({normal_delay_ms, low_delay_ms});
-    const after = (when: string) => `Agents get it after about ${when}, or sooner if other mail goes first; a busy agent gets it when its task ends.`;
-    expect(priorityExplanation("urgent", at(60_000, 1_800_000))).toBe("Agents get it at once; a busy agent gets it mid-task where its app allows.");
+    const after = (when: string) => `Arrives in about ${when}; busy agents get it after their task.`;
+    expect(priorityExplanation("urgent", at(60_000, 1_800_000))).toBe("Arrives now, even mid-task.");
     expect(priorityExplanation("normal", at(60_000, 1_800_000))).toBe(after("1 minute"));
     expect(priorityExplanation("low", at(60_000, 1_800_000))).toBe(after("30 minutes"));
     expect(priorityExplanation("normal", at(1_001, 61_000))).toBe(after("2 seconds"));
@@ -47,7 +47,7 @@ describe("the composer's priority choice", () => {
     expect(priorityExplanation("normal", at(1_000, 120_000))).toBe(after("1 second"));
     expect(priorityExplanation("normal", at(0, 0))).toBe("Agents get it at once.");
     expect(priorityExplanation("low", at(0, 0))).toBe("Agents get it at once.");
-    expect(priorityExplanation("low", at(60_000, -1))).toBe("Agents get it only together with other mail; it never goes on its own.");
+    expect(priorityExplanation("low", at(60_000, -1))).toBe("Arrives only with other mail.");
     expect(priorityExplanation("normal", at(60_000, -1))).toBe(after("1 minute"));
   });
 

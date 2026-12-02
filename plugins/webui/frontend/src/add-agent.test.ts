@@ -107,7 +107,7 @@ it("a lost Create retries identical args and key while template/mode remain lock
     expect(posts).toHaveLength(2);
     expect(posts[1][1]).toEqual(posts[0][1]);
 });
-it.each([[[], "Managed agents are starting or not running. Check them in Settings."], [[host, { ...host, host_id: "svc_second" }], "More than one machine can run agents. Teamup can't choose between them yet."]] as const)("does not invent a host choice", async (hosts, text) => { const { element } = await mount([...hosts]); expect(element.querySelector('[role="status"]')?.textContent).toBe(text); expect(element.querySelector("form")).not.toBeNull(); expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true); expect(element.textContent).toContain("Cancel"); });
+it.each([[[], "Managed agents are starting or not running. Check them in Settings."], [[host, { ...host, host_id: "svc_second" }], "More than one host found. Can't choose yet."]] as const)("does not invent a host choice", async (hosts, text) => { const { element } = await mount([...hosts]); expect(element.querySelector('[role="status"]')?.textContent).toBe(text); expect(element.querySelector("form")).not.toBeNull(); expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true); expect(element.textContent).toContain("Cancel"); });
 
 it.each(["hostResult", "configResult"] as const)("R-46a mounts the full form before %s answers and keeps its drafts and nodes", async key => {
     let resolve!: (value: unknown) => void;

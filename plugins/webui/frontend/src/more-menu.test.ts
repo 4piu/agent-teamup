@@ -22,7 +22,7 @@ describe("the phone's More menu rows (AT-361 U-1)", () => {
     it(`always shows the reason when support is ${support}`, () => {
       const row = moreMenuItems(state({support}), true)[0];
       expect(row.value).toBe("Off");
-      expect(row.detail).toBe(bellView(state({support})).status);
+      expect(row.detail).toBe(support === "unsupported" ? "Not available in this browser." : bellView(state({support})).status);
     });
   }
   it("says the insecure address sentence", () => {

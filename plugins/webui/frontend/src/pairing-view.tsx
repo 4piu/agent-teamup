@@ -157,7 +157,7 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
       const current = store.value?.clients.find(client => client.id === store.value?.current_client_id);
       if (!current) {setError("This browser is no longer trusted. Open the project address to pair again.");return;}
       if (current.name === uncertain) {setConfirmed(true);setError("");}
-      else setError(`The saved name is ${current.name}. Review your name and choose Save and continue to try again.`);
+      else setError(`Name already saved as ${current.name}. Check it and try again.`);
       setUncertain(undefined);
     } finally {busy.current = false;setPending(false);}
   };

@@ -47,7 +47,7 @@ it("R-2 keeps the draft during delay, serializes saves and shows Saved only afte
 it("R-3 Retry repeats the same rejected edit and revision", async()=>{
   const {fetchJSON}=await setup();await edit("timeout_ms","2000");fetchJSON.mockRejectedValueOnce(new HTTPError(500));await save();
   const body=fetchJSON.mock.calls.at(-1)![1]?.body;
-  expect(field().textContent).toContain("The room had a problem with this.");await edit("other","4");
+  expect(field().textContent).toContain("Something went wrong. Try again.");await edit("other","4");
   await act(async()=>[...field().querySelectorAll("button")].find(b=>b.textContent==="Retry")!.click());
   const writes=fetchJSON.mock.calls.filter(([,init])=>init?.method==="PUT");expect(writes).toHaveLength(2);expect(writes[1][1]?.body).toBe(body);
 });
@@ -87,7 +87,8 @@ it("R-2 presents format_version as a read-only format marker", async()=>{
   await act(async()=>root.render(<ConfigSettings store={store}/>));
   expect(field("format_version").querySelector("input,button:not(.ui-info-tip),form")).toBeNull();
   expect(field("format_version").textContent).not.toContain("Default:");expect(field("format_version").querySelector(".config-value")!.textContent).toBe("2");
-  expect(tipText(field("format_version"))).toContain("File format; must be 2.");
+  expect(field("format_version").querySelector(".ui-form-label-text")!.textContent).toBe("File format");
+  expect(tipText(field("format_version"))).toBe("");
 });
 
 it("R-4 field Reload replaces only its draft while page Reload keeps other drafts", async()=>{
@@ -172,7 +173,7 @@ it("U-2 keeps Advanced collapsed until opened and retains drafts when it is togg
   const advanced = document.getElementById(disclosure.getAttribute("aria-controls")!)!;
   expect(disclosure.getAttribute("aria-expanded")).toBe("false");
   expect(advanced.hidden).toBe(true);
-  expect(tipText(disclosure.closest(".form-row")!)).toBe("1 settings for connections, the change log and plugins. Change them only when asked to.");expect(disclosure.textContent).toBe("");
+  expect(tipText(disclosure.closest(".form-row")!)).toBe("Change only if asked.");expect(disclosure.textContent).toBe("");
   await act(async () => disclosure.click());
   expect(advanced.hidden).toBe(false);
   await edit("advanced_delay", "2000");

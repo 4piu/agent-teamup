@@ -180,7 +180,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     secure: () => typeof window !== "undefined" && window.isSecureContext,
     readPreference: () => store.read("notifications"), writePreference: on => store.write("notifications", on),
     prepare: prepareChime,
-    announce: () => show("Teamup notifications are on", "You'll be notified of messages to you while this tab is in the background.", scopedTag(store.entry.projectID, store.entry.publicPrefix, self.current, "teamup-test")),
+    announce: () => show("Teamup notifications are on", "You'll be notified while this tab is hidden.", scopedTag(store.entry.projectID, store.entry.publicPrefix, self.current, "teamup-test")),
   });
   const [{enabled, support, requestFailed}, setPermission] = useState(() => controller.current!.current());
   useEffect(() => {

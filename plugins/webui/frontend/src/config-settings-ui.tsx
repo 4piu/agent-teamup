@@ -6,6 +6,37 @@ import {Alert, Button, FormDisclosure, FormRow, FormSection, Input, Select, Swit
 
 import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
 
+// Page wording is keyed by the setting's wire name. The same document serves other clients.
+const settingCopy: Partial<Record<string, [label: string, help?: string]>> = {
+  display_name: ["Room name", "Shown at the top. Leave empty for none."],
+  on_demand: ["Auto start/stop", "Stops when idle; starts when needed."],
+  idle_timeout_ms: ["Idle timeout"],
+  allow_dismissed_rejoin: ["Allow rejoin", "Removed agents may join again."],
+  max_message_bytes: ["Max message size"],
+  land_message_count: ["Messages per delivery", "0 shows only a count."],
+  excerpt_bytes: ["Excerpt length", "Used in history and notices."],
+  max_tool_result_bytes: ["Max tool result"],
+  normal_delay_ms: ["Normal delay", "Wait before a normal message wakes an agent."],
+  low_delay_ms: ["Low delay", "Never: it waits for other mail."],
+  fetch_interval_ms: ["Mail check interval"],
+  max_attachment_bytes: ["Max file size"],
+  max_message_attachments: ["Files per message"],
+  attachments_warn_bytes: ["Attachment warning", "Shown in diagnostics. Nothing is deleted."],
+  usage_warn_percent: ["Usage warning", "Warns when an app's limit is nearly used."],
+  log_max_bytes: ["Log file size"],
+  log_keep: ["Logs kept"],
+  backup_keep: ["Backups kept", "Older ones are removed."],
+  connection_timeout_ms: ["Connection timeout"],
+  dormant_probe_interval_ms: ["Room check interval"],
+  event_batch_window_ms: ["Event batch window"],
+  event_retention_ms: ["Change log retention", "Pages away longer reload fully."],
+  max_replay_events: ["Replay limit", "Beyond this, pages reload fully."],
+  idempotency_ttl_ms: ["Retry window"],
+  service_change_rate_per_s: ["Plugin change rate"],
+  service_change_burst: ["Plugin change burst"],
+  format_version: ["File format"],
+};
+
 const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : typeof entry.saved === "string" ? entry.saved : String(entry.saved);
 
 export function ConfigReload({store}: {store: ConfigSettingsStore}) {
@@ -47,7 +78,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
       <FormSection title="Logs and backups">{rows("logs_and_backups")}</FormSection>
       <FormSection>
         <FormDisclosure label="Advanced" expanded={advancedOpen} controls={advancedID} onToggle={() => setAdvancedOpen(open => !open)}
-          help={`${advanced?.length ?? 0} settings for connections, the change log and plugins. Change them only when asked to.`} />
+          help="Change only if asked." />
         <div id={advancedID} className="ui-form-subrows" hidden={!advancedOpen}>{advanced}</div>
       </FormSection>
     </>}
@@ -112,12 +143,15 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});resetDraft(confirmed);setFailure(undefined);setSaved(false);}
   };
   const choices = unitChoices(entry.unit);
-  return <FormRow className="config-entry" data-config-key={entry.key} label={entry.label} htmlFor={entry.unit === "format" ? undefined : id} help={<><p>{entry.meaning}</p><p>Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p></>}>
+  const copy = settingCopy[entry.key];
+  const label = copy?.[0] ?? entry.label;
+  const help = copy ? copy[1] : <><p>{entry.meaning}</p><p>Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p></>;
+  return <FormRow className="config-entry" data-config-key={entry.key} label={label} htmlFor={entry.unit === "format" ? undefined : id} help={help}>
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
-        ? <Switch id={id} aria-label={entry.label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
-        : <Input className="ui-input" id={id} aria-label={entry.label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
-      {choices.length > 0 && <Select aria-label={`Unit for ${entry.label}`} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
+        ? <Switch id={id} aria-label={label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
+        : <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
+      {choices.length > 0 && <Select aria-label={`Unit for ${label}`} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
       {entry.unit === "percent" && <span>%</span>}{entry.unit === "per_second" && <span>per second</span>}
       {entry.never_value !== null && <Switch aria-label="Never" label="Never" checked={never} disabled={saving} onChange={event=>{if (!dirty) setBase({entry,revision:document.revision});setNever(event.target.checked);setFailure(undefined);setSaved(false);}}/>}
       {dirty && <Button variant="outline" type="submit" disabled={!!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>}

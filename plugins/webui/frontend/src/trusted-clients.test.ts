@@ -59,7 +59,7 @@ it.each([{},null,{...initial,clients:[null]},{...initial,default_expire_after_da
  const store=new TrustedClientsStore({fetchJSON} as unknown as RoomTransport,()=>{});
  await store.load();const prior=store.value;await store.load();
  expect(store.value).toBe(prior);
- expect(store.errors.list?.message).toBe("The room had a problem with this. Try again; if it keeps happening, restart the room.");
+ expect(store.errors.list?.message).toBe("Something went wrong. Try again.");
  expect(store.errors.list?.message).not.toContain("Reload it.");
  await store.load();expect(store.errors.list).toBeUndefined();
 });

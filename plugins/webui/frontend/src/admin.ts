@@ -80,4 +80,4 @@ export function channelDraftChanges(global: boolean, base: ChannelDraft, draft: 
   return {metadata, instruction, cohort, any: metadata || instruction || cohort};
 }
 
-export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? "It can no longer manage channels, members, room instructions or workers." : "It can then manage channels, members, room instructions and workers. Plugins remain under the room owner's control.";
+export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? "It can no longer manage channels, members or agents." : "It can then manage channels, members and agents.";

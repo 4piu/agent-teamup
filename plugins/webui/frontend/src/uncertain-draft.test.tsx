@@ -177,7 +177,7 @@ describe("CO-25 uncertain retry draft retention", () => {
     expect(JSON.parse(localStorage.getItem(draftKey("channel"))!)).toMatchObject({sending: false});
   });
   it("R-17a shows the project-address line first in the same overlay as the draft line, outside the composer", async () => {
-    const notice = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
+    const notice = "This browser can't save the address. Reloading may need pairing again.";
     const {text, fill} = await mount(undefined, notice);
     const save = Storage.prototype.setItem;
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {

@@ -111,7 +111,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
     const valid = Boolean(ready && name.trim() && !problem && "value" in compactChoice && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
     const placeholder = state === "loading" ? "Loading…" : "Unavailable";
     const unavailable = host ? unavailableApps(config.document?.templates, host) : "";
-    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one machine can run agents. Teamup can't choose between them yet." : state === "no_template" ? unavailable || "No template uses an app on this machine." : ready ? [unavailable, mode === "add_existing" && listStale ? "The conversation list may be out of date." : ""].filter(Boolean).join(" ") : "";
+    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one host found. Can't choose yet." : state === "no_template" ? unavailable || "No template uses an app on this machine." : ready ? [unavailable, mode === "add_existing" && listStale ? "The conversation list may be out of date." : ""].filter(Boolean).join(" ") : "";
     async function submit() {
         if (busy || command && !terminal)
             return;

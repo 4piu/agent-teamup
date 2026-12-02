@@ -20,7 +20,7 @@ const rowStubs = {workers:{current:()=>workerView,subscribe:()=>()=>undefined},c
 
 describe("room shell", () => {
   it("IBF R-49 keeps one Retry for each uncertain send and uses the channel prefix",()=>{
-    const text="The message may have been sent. Retry sends the same message; it won't arrive twice.";
+    const text="It may have been sent. Retry won't send it twice.";
     const now="2026-10-30T00:00:00Z";
     const state:RoomView={connection:"connected",selectedChannelID:"chn_global",messages:[],hasMore:false,loadingOlder:false,
       submission:{state:"uncertain",message:text},messageSubmissions:{chn_other:{state:"uncertain",message:text}},
@@ -230,7 +230,7 @@ describe("room shell", () => {
       expect(label(markup)).toBe("");
     });
 
-    it.each([["teamup_updated", "Teamup was updated. Reload this page."], ["replaced", "This tab was replaced by a newer one."], ["room_too_old", "This app needs a newer Teamup room. Update Teamup in this project to continue."]] as const)("a %s tab shows its text with Reload and no connecting label", (blocked, text) => {
+    it.each([["teamup_updated", "Teamup was updated. Reload this page."], ["replaced", "This tab was replaced by a newer one."], ["room_too_old", "Update Teamup to continue."]] as const)("a %s tab shows its text with Reload and no connecting label", (blocked, text) => {
       const markup = shown({connection: "terminal", blocked});
       expect(markup.split(text)).toHaveLength(2);
       expect(markup).toContain(">Reload<");

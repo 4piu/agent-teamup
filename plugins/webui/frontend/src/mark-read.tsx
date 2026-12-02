@@ -26,9 +26,9 @@ export function overlayOpen(root: ParentNode = document): boolean {
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** The dialog body of R-10. */
+/** The confirmation heading of R-10. */
 export function markEverythingText(total: number, channels: number): string {
-  return `${plural(total, "unread message", "unread messages")} in ${plural(channels, "channel", "channels")} will be marked as read. Messages that arrive later stay unread.`;
+  return `Mark ${plural(total, "message", "messages")} in ${plural(channels, "channel", "channels")} as read?`;
 }
 
 export interface ChannelMarkRead { channelID: string; sending: boolean; reason?: string }
@@ -93,8 +93,7 @@ export function MarkEverythingDialog({inbox, capture, send, onClose}: {inbox: In
     } catch (error) { if (mounted.current) { setReason(failureText(error)); setBusy(false); } }
   };
   const channels = Object.values(inbox?.byChannel ?? {}).filter(count => count > 0).length;
-  return <Dialog title="Mark all as read?" onClose={onClose}>
-    <p>{markEverythingText(inbox?.unreadTotal ?? 0, channels)}</p>
+  return <Dialog title={markEverythingText(inbox?.unreadTotal ?? 0, channels)} onClose={onClose}>
     {reason !== undefined && <Alert tone="error" title="Couldn't mark messages as read." detail={reason} />}
     <div className="dialog-actions">
       <Button variant="outline" onClick={onClose}>Cancel</Button>

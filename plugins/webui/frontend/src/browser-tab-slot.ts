@@ -1,7 +1,7 @@
 import type {ProjectEntry} from "./browser-entry";
 
 export const tabLimitHeading = "Too many Teamup tabs";
-export const tabLimitMessage = "This browser already has 4 Teamup tabs open for this project. This tab connects by itself when one of them is closed.";
+export const tabLimitMessage = "4 tabs are already open. This one connects when one closes.";
 
 /** Web Locks are scoped to the browser origin; the key adds the project and public prefix. */
 export async function acquireBrowserTabSlot(entry: ProjectEntry, waiting: () => void, signal: AbortSignal, locks: LockManager | undefined = navigator.locks): Promise<() => void> {

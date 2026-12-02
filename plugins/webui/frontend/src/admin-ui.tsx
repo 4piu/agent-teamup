@@ -373,7 +373,7 @@ export function useMemberRemoval(controller: RoomController) {
   const close = () => setRemoval(undefined);
   return {
     open: (member: Member, opener: HTMLElement | null) => setRemoval({member, opener}),
-    dialog: <Presence>{removal && <Dialog open returnTo={{current: removal.opener}} title={`Remove ${removal.member.display_name} from the room?`} onClose={close} actions="none">
+    dialog: <Presence>{removal && <Dialog open returnTo={{current: removal.opener}} title={`Remove ${removal.member.display_name}?`} onClose={close} actions="none">
       <RemoveMemberForm member={removal.member} controller={controller} onDone={close}/>
     </Dialog>}</Presence>
   };
@@ -388,7 +388,7 @@ function RemoveWorkerForm({member,controller,onDone}: {member:Member;controller:
   const dismissed=member.membership==="dismissed"||Boolean(member.dismissed_at);
   if(dismissed)return <><DismissedStatus member={member} controller={controller}/><div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Close</Button></div></>;
   return <WorkerCommandForm memberID={member.id} kind="remove" args={{conversation}} controller={controller} onDone={onDone} label="Remove from room" removing={member.display_name}>
-    <p>{member.display_name} leaves the room for good: its sessions end and messages still waiting for it are closed. Its managed worker is stopped and cleaned up. Joining again later makes a new member.</p>
+    <p>Its sessions and unread mail end for good.</p>
     <label>Conversation<Select value={conversation} onChange={event=>setConversation(event.target.value)}><option value="keep">Keep</option>{adapter?.remove_options.filter(option=>option!=="keep").map(option=><option key={option} value={option}>{option==="archive"?"Archive":"Delete"}</option>)}</Select></label>
   </WorkerCommandForm>;
 }
@@ -399,7 +399,7 @@ function RemoveBYOCForm({member, controller, onDone}: {member: Member; controlle
   const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
   if (dismissed) return <><DismissedStatus member={member} controller={controller} /><div className="dialog-actions"><Button variant="outline" type="button" autoFocus onClick={onDone}>Close</Button></div></>;
   return <>
-    <p>{member.display_name} leaves the room for good: its sessions end and messages still waiting for it are closed. {member.kind === "agent" && member.control_mode === "managed" ? "Its managed worker is stopped and cleaned up. " : ""}Joining again later makes a new member.</p>
+    <p>Its sessions and unread mail end for good.</p>
     <p>Its own conversation history in its app is kept.</p>
     {submitted && <p>Retrying repeats this exact request.</p>}
     {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}

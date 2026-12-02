@@ -75,7 +75,7 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
   useEffect(() => store.subscribe(setState), [store]);
   useEffect(() => { void store.load(); }, [store]);
   const known = state.kind === "value" && restartChoices.some((choice) => choice.value === state.value);
-  return <FormRow label="Managed agents after the server restarts" htmlFor="agents-after-restart">
+  return <FormRow label="After a restart" htmlFor="agents-after-restart">
     {state.kind === "loading" && <p role="status">Loading…</p>}
     {state.kind === "error" && <Alert tone="error" title="Couldn't load restart behavior" detail={state.message} action={{label: "Retry", onClick: () => void store.load()}} />}
     {state.kind === "value" && <>

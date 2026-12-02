@@ -28,7 +28,11 @@ const save=()=>[...host.querySelectorAll("button")].find(button=>button.textCont
 
 it("TD-10..13 opens in minutes, hides Save/default until changed and writes exact milliseconds",async()=>{
   const {fetchJSON}=await setup();expect(host.querySelector("input")!.value).toBe("10");expect(host.querySelector("select")!.value).toBe("minutes");expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default:");
-  expect(host.querySelector("label")!.textContent).toBe("Stop an unused room after");expect(host.querySelector(".ui-form-help")).toBeNull();expect(document.getElementById(host.querySelector(".ui-info-tip")!.getAttribute("aria-describedby")!)!.textContent).toBe("Idle timeout.Default: 10 minutes");expect(host.textContent).not.toContain("idle_timeout_ms");
+  expect(host.querySelector("label")!.textContent).toBe("Idle timeout");
+  expect(host.querySelector("input")!.getAttribute("aria-label")).toBe("Idle timeout");
+  expect(host.querySelector("select")!.getAttribute("aria-label")).toBe("Unit for Idle timeout");
+  expect(host.querySelector('[data-config-key="idle_timeout_ms"]')!.querySelector(".ui-form-help, .ui-info-tip")).toBeNull();
+  expect(host.textContent).not.toContain("idle_timeout_ms");
   await fill("15");expect(save()).toBeTruthy();await submit();
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"r1",values:{idle_timeout_ms:900000}});
   expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default: 10 minutes");
@@ -40,6 +44,8 @@ it("TD-12 refuses past maximum without sending and supports Enter via form submi
 it("TD-11 Never disables number and unit, saves -1 and restores a numeric draft when switched off",async()=>{
   const {fetchJSON}=await setup([entry({key:"low_delay_ms",label:"Wait before a low message wakes its recipient",group:"delivery",minimum:0,maximum:86400000,never_value:-1})]);
   const toggle=()=>host.querySelector<HTMLInputElement>('[role="switch"]')!;
+  const info = host.querySelector<HTMLButtonElement>('[aria-label="About Low delay"]')!;
+  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other mail.");
   await act(async()=>toggle().click());expect(host.querySelector("input")!.disabled).toBe(true);expect(host.querySelector("select")!.disabled).toBe(true);await submit();
   expect(JSON.parse(String(fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT")?.[1]?.body)).values).toEqual({low_delay_ms:-1});
   await act(async()=>toggle().click());expect(host.querySelector("input")!.disabled).toBe(false);await fill("10");await submit();

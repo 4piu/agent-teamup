@@ -59,6 +59,15 @@ describe("AT-426 InfoTip", () => {
     expect(icon().getAttribute("aria-label")).toBe("Why Message sound is unavailable");
     expect(description(icon())).toBe("Blocked.Plays a tone.");
   });
+  it("keeps both visible label parts associated with the field and gives the tip its own label", async () => {
+    await act(async () => root.render(<FormRow label="Room name" htmlFor="room-name" help="Shown at the top.">
+      <input id="room-name" />
+    </FormRow>));
+    const field = host.querySelector("input")!;
+    expect(Array.from(field.labels!, label => label.textContent).join(" ")).toBe("Room name");
+    expect(icon().closest("label")).toBeNull();
+    expect(icon().getAttribute("aria-label")).toBe("About Room name");
+  });
   it("shows no icon and no description line when a row has neither help nor warning", async () => {
     await act(async () => root.render(<FormRow label="Theme">x</FormRow>));
     expect(host.querySelector(".ui-info-tip")).toBeNull();

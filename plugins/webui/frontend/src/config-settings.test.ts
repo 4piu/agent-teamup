@@ -62,7 +62,7 @@ it("R-3 routes only this key's 422 problems under the field", () => {
   const result = configSaveFailure(new HTTPError(422,{error:{code:"config_invalid"},problems:["settings.json: timeout_ms: too small","settings.json: other: unknown key"]}),"timeout_ms");
   expect(result).toEqual({messages:["too small"],problems:["settings.json: other: unknown key"]});
 });
-it.each([[409,"config_edited","The configuration files were edited. Run teamup config reload first.","reload"],[409,"config_stale","The configuration changed. Reload it and try again.","reload"],[403,"forbidden","Only the room's owner can change settings.",undefined],[500,"internal","The room had a problem with this. Try again; if it keeps happening, restart the room.","retry"]])("R-3 %s %s", (status,code,text,action) => {
+it.each([[409,"config_edited","The configuration files were edited. Run teamup config reload first.","reload"],[409,"config_stale","The configuration changed. Reload it and try again.","reload"],[403,"forbidden","Only the room's owner can change settings.",undefined],[500,"internal","Something went wrong. Try again.","retry"]])("R-3 %s %s", (status,code,text,action) => {
   const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages).toEqual([text]);expect(result.action).toBe(action);
 });
 
