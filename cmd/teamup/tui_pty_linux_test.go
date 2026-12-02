@@ -4,10 +4,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -110,7 +114,212 @@ func runNoArgumentPTY(t *testing.T, binary, directory string) {
 	case <-time.After(time.Second):
 		t.Fatal("PTY output reader did not stop")
 	}
-	if !output.contains("Setup guide") {
+	if !output.contains("Initialise this folder") {
 		t.Fatalf("TUI setup screen was never rendered\n%s", output.string())
+	}
+}
+
+// T-11 and T-12 exercise the real launcher on an isolated Linux terminal.
+func TestAT441TerminalMenuPTY(t *testing.T) {
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, "teamup")
+	if output, err := exec.Command("go", "build", "-o", launcher, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build launcher: %v\n%s", err, output)
+	}
+
+	t.Run("T11_setup_start_and_resize", func(t *testing.T) {
+		core := filepath.Join(bin, "teamup-core")
+		if output, err := exec.Command("go", "build", "-o", core, "../teamup-core").CombinedOutput(); err != nil {
+			t.Fatalf("build local core: %v\n%s", err, output)
+		}
+		dir := t.TempDir()
+		env := terminalMenuPTYEnv(dir)
+		t.Cleanup(func() {
+			if _, err := os.Stat(filepath.Join(dir, ".teamup", "programs", "core", "teamup-core")); os.IsNotExist(err) {
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			command := exec.CommandContext(ctx, launcher, "server", "down", "--force")
+			command.Dir, command.Env = dir, env
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Errorf("stop scratch room: %v\n%s", err, output)
+			}
+		})
+
+		pty := startTerminalMenuPTY(t, launcher, dir, env)
+		pty.await(0, "initial setup checklist", "Not set up", "→ Initialise this folder", "· Install the core", "· Start the server")
+		pty.confirm(pty.send("\r"), "init")
+		pty.resumeSetup("→ Install the core")
+		pty.await(pty.send("\r"), "core source chooser", "Another source")
+		pty.await(pty.send("j\r"), "local core source form", "Local path, HTTPS URL, or release selector")
+		pty.confirm(pty.send(core+"\r"), "install "+core)
+		pty.resumeSetup("→ Connect coding tools")
+		pty.await(pty.send("s"), "skip connecting coding tools", "→ Start the server")
+		pty.confirm(pty.send("\r"), "server up -d")
+		pty.resumeSetup("→ Open the Web UI")
+		pty.await(pty.send("s"), "finish setup with the room running", "● Running", "Stop the room")
+
+		pty.await(pty.send("\t"), "switch to the wide Agents tab", "[Agents]", "No agents yet.")
+		from := pty.checkpoint()
+		// With a foreground process group on the controlling terminal,
+		// TIOCSWINSZ delivers SIGWINCH through the kernel.
+		pty.resize(60, 20)
+		pty.await(from, "redraw the same tab at 60×20", "‹ Agents ›")
+		pty.quit()
+	})
+
+	t.Run("T12_no_mouse_reporting", func(t *testing.T) {
+		dir := t.TempDir()
+		pty := startTerminalMenuPTY(t, launcher, dir, terminalMenuPTYEnv(dir))
+		pty.await(0, "first menu frame", "Initialise this folder")
+		pty.quit()
+		raw := pty.output.string()
+		for _, mode := range []string{"1000", "1002", "1003"} {
+			if strings.Contains(raw, "\x1b[?"+mode+"h") {
+				t.Errorf("launcher enabled mouse reporting (CSI ? %s h)\n%q", mode, raw)
+			}
+		}
+	})
+}
+
+func terminalMenuPTYEnv(dir string) []string {
+	return []string{
+		"TERM=dumb",
+		"NO_COLOR=1",
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + dir,
+		"XDG_CONFIG_HOME=" + filepath.Join(dir, "config"),
+		"XDG_DATA_HOME=" + filepath.Join(dir, "data"),
+		"XDG_STATE_HOME=" + filepath.Join(dir, "state"),
+		"XDG_CACHE_HOME=" + filepath.Join(dir, "cache"),
+	}
+}
+
+type terminalMenuPTY struct {
+	t        *testing.T
+	master   *os.File
+	output   synchronizedOutput
+	wait     chan error
+	readDone chan struct{}
+}
+
+func startTerminalMenuPTY(t *testing.T, binary, dir string, env []string) *terminalMenuPTY {
+	t.Helper()
+	master, slave, err := openLinuxPTY()
+	if err != nil {
+		t.Skipf("open PTY: %v", err)
+	}
+	defer slave.Close()
+	t.Cleanup(func() { _ = master.Close() })
+	pty := &terminalMenuPTY{
+		t: t, master: master,
+		wait: make(chan error, 1), readDone: make(chan struct{}),
+	}
+	pty.resize(120, 40)
+	command := exec.Command(binary)
+	command.Dir, command.Env = dir, env
+	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err := command.Start(); err != nil {
+		t.Fatalf("launch menu: %v", err)
+	}
+	go func() {
+		_, _ = io.Copy(&pty.output, master)
+		close(pty.readDone)
+	}()
+	go func() {
+		pty.wait <- command.Wait()
+		close(pty.wait)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-pty.wait:
+		default:
+			_ = command.Process.Kill()
+			<-pty.wait
+		}
+		_ = master.Close()
+		<-pty.readDone
+	})
+	return pty
+}
+
+func (pty *terminalMenuPTY) resize(width, height uint16) {
+	pty.t.Helper()
+	size := &unix.Winsize{Col: width, Row: height}
+	if err := unix.IoctlSetWinsize(int(pty.master.Fd()), unix.TIOCSWINSZ, size); err != nil {
+		pty.t.Fatalf("resize PTY to %d×%d: %v", width, height, err)
+	}
+}
+
+func (pty *terminalMenuPTY) checkpoint() int {
+	return len(pty.output.string())
+}
+
+func (pty *terminalMenuPTY) send(keys string) int {
+	pty.t.Helper()
+	from := pty.checkpoint()
+	if _, err := io.WriteString(pty.master, keys); err != nil {
+		pty.t.Fatalf("write PTY keys %q: %v", keys, err)
+	}
+	return from
+}
+
+var terminalControlSequence = regexp.MustCompile("\x1b" + `\[[0-?]*[ -/]*[@-~]`)
+
+func (pty *terminalMenuPTY) await(from int, step string, words ...string) {
+	pty.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		text := terminalControlSequence.ReplaceAllString(pty.output.string()[from:], "")
+		found := true
+		for _, word := range words {
+			if !strings.Contains(text, word) {
+				found = false
+				break
+			}
+		}
+		if found {
+			return
+		}
+		select {
+		case err := <-pty.wait:
+			pty.t.Fatalf("%s: launcher exited (%v), want %q in fresh PTY output\n%q", step, err, words, text)
+		default:
+		}
+		if time.Now().After(deadline) {
+			pty.t.Fatalf("%s: want %q in fresh PTY output\n%q", step, words, text)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (pty *terminalMenuPTY) confirm(from int, argv string) {
+	pty.t.Helper()
+	pty.await(from, "confirm command", "Confirm command", argv)
+	pty.await(pty.send("\r"), "command completed", "Completed successfully.")
+}
+
+func (pty *terminalMenuPTY) resumeSetup(next string) {
+	pty.t.Helper()
+	pty.await(pty.send("\r"), "return to checklist", next)
+}
+
+func (pty *terminalMenuPTY) quit() {
+	pty.t.Helper()
+	pty.send("q")
+	select {
+	case err := <-pty.wait:
+		if err != nil {
+			pty.t.Fatalf("q must exit 0: %v\n%q", err, pty.output.string())
+		}
+	case <-time.After(5 * time.Second):
+		pty.t.Fatalf("q did not quit\n%q", pty.output.string())
+	}
+	select {
+	case <-pty.readDone:
+	case <-time.After(time.Second):
+		pty.t.Fatal("PTY output reader did not drain after quit")
 	}
 }
