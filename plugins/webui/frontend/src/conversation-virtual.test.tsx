@@ -473,3 +473,51 @@ test("holds the article when an older pager added by forward paging resizes", as
   expect(article.isConnected).toBe(true);
   expect(Math.abs(article.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
 });
+
+// MB-11b(2): the page waits while the person's gesture keeps the list from setting the scroll, and is woken by every release in the task of that release.
+type Library = {_wheelTimer: number | null; _holdOffset: number; _canWriteScroll: () => boolean; _flushHoldIfReady: (sync: boolean) => void; _iosGesture: {end: () => void}};
+const pendingState = async (resolve: () => Promise<void>) => { let done = false; void resolve().then(() => { done = true; }); await Promise.resolve(); await Promise.resolve(); return () => done; };
+
+test("the page waits for a wheel hold and is woken by the library's release, with no timer of its own", async () => {
+  const {Harness, conversation: getConversation} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  const library = getConversation().virtualizer as unknown as Library;
+  expect((await pendingState(() => getConversation().whenListCanSetScroll()))()).toBe(true);
+  library._wheelTimer = 1;
+  const woken = await pendingState(() => getConversation().whenListCanSetScroll());
+  expect(woken()).toBe(false);
+  library._wheelTimer = null;
+  await act(async () => library._flushHoldIfReady(true));
+  expect(woken()).toBe(true);
+});
+
+test("the end of an iOS gesture that clears the tail without a held correction wakes the page", async () => {
+  const {Harness, conversation: getConversation} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  const library = getConversation().virtualizer as unknown as Library;
+  let motion = true;
+  library._canWriteScroll = () => !motion;
+  const woken = await pendingState(() => getConversation().whenListCanSetScroll());
+  expect(woken()).toBe(false);
+  // A command's `end()` with no correction held: the library does not flush after it.
+  motion = false;
+  library._iosGesture.end();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  expect(woken()).toBe(true);
+});
+
+test("an end() that is followed at once by a new gesture does not wake the page", async () => {
+  const {Harness, conversation: getConversation} = setupVirtualHarness();
+  await act(async () => root.render(<Harness start={100} />));
+  const library = getConversation().virtualizer as unknown as Library;
+  let motion = true;
+  library._canWriteScroll = () => !motion;
+  const woken = await pendingState(() => getConversation().whenListCanSetScroll());
+  library._iosGesture.end();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  expect(woken()).toBe(false);
+  motion = false;
+  library._iosGesture.end();
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  expect(woken()).toBe(true);
+});

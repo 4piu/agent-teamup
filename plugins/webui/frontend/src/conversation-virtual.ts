@@ -122,6 +122,47 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     jump.current = undefined;
     virtualizer.cancelScroll();
   };
+  // The page wrote the scroll position itself, by `delta`. The library learns an offset only from the scroll event, which is not delivered
+  // yet, so its next measurement correction would start from the offset before that write and undo it (MB-11b(2)). Move its layout position
+  // by the same amount.
+  const followPageScroll = (delta: number) => { if (virtualizer.scrollOffset !== null) virtualizer.scrollOffset += delta; };
+  // Resolves when the list can set the scroll position again. While the person's own gesture moves the view (a wheel or touch momentum,
+  // WebKit only) the library holds its corrections back and paints them a frame later; a page added then would be placed by the page and the
+  // library on two different views (MB-11b(2)). Resolves at once when no gesture holds the list; otherwise in the same task in which the
+  // library releases it.
+  //
+  // The library can write when `_canWriteScroll() && _holdOffset === 0`, with `_canWriteScroll = !(iOS && gesture in motion) &&
+  // !_reportedOverscroll && _wheelTimer === null`. Every way those inputs go from blocked to free (virtual-core 3.19.16), and where it is seen:
+  //   wheel timer     `_wheelTimer = null` in the timer callback, the edge flush and `_startScroll`; each is followed by `_flushHoldIfReady`.
+  //   overscroll      `_reportedOverscroll = false` in the scroll observer, which calls `_flushHoldIfReady` after it.
+  //   iOS gesture     `_touch` leaves motion in the tail timer (then `onTailClosed`, which calls `_flushHoldIfReady`), in `onScroll`'s expiry of
+  //                   a late fling (the observer then calls `_flushHoldIfReady`), and in `IosGesture.end()`, which `_startScroll` calls with no
+  //                   flush when no correction is held: `end` is wrapped here.
+  //   held correction `_holdOffset = 0` in `_flushHoldIfReady` only.
+  //   the list gone   `cleanup()` resets the first three and the hold; the waiters are woken in this effect's cleanup.
+  const waiters = useRef<Array<() => void>>([]);
+  const canSetScroll = () => {
+    const state = virtualizer as unknown as {_canWriteScroll(): boolean; _holdOffset: number};
+    return state._canWriteScroll() && state._holdOffset === 0;
+  };
+  const wake = () => { if (waiters.current.length > 0 && canSetScroll()) waiters.current.splice(0).forEach(resolve => resolve()); };
+  useLayoutEffect(() => {
+    const state = virtualizer as unknown as {_flushHoldIfReady: (sync: boolean) => void; _iosGesture: {end: () => void}};
+    const flush = state._flushHoldIfReady, gesture = state._iosGesture, end = gesture.end;
+    state._flushHoldIfReady = sync => { flush(sync); wake(); };
+    // `end()` also runs inside a touch start or a new tail, which put the gesture back in motion right after it returns: look once they have.
+    gesture.end = () => { end(); queueMicrotask(wake); };
+    return () => {
+      state._flushHoldIfReady = flush;
+      gesture.end = end;
+      // A list that is gone holds nothing.
+      waiters.current.splice(0).forEach(resolve => resolve());
+    };
+  }, [virtualizer]);
+  const whenListCanSetScroll = () => new Promise<void>(resolve => {
+    if (canSetScroll()) resolve();
+    else waiters.current.push(resolve);
+  });
   const offsetForMessage = (id: string) => {
     const index = indexByID.get(id);
     return index === undefined ? undefined : virtualizer.getOffsetForIndex(index, "start")?.[0];
@@ -146,7 +187,7 @@ export function useConversationVirtual(messages: readonly Message[], scroller: R
     if (item.end <= root.scrollTop) return item.index + 1;
     return readPrefix(item.index, articleStart(item.key, item.start), root.scrollTop);
   };
-  return {virtualizer, list, setList, scrollToMessage, endJump, offsetForMessage, crossedCount, isMessageStartVisible};
+  return {virtualizer, list, setList, scrollToMessage, endJump, offsetForMessage, whenListCanSetScroll, followPageScroll, crossedCount, isMessageStartVisible};
 }
 
 export function useConversationFocus(scroller: RefObject<HTMLElement | null>) {

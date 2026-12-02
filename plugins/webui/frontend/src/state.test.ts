@@ -313,6 +313,41 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   pending.resolve(raceRange(361,400));await reading;
   expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
  });
+ it("an older page whose answer arrives while the person's gesture keeps the list from setting the scroll is added when it can, and shows Loading until then (MB-11b(2))",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true)];
+  const c=new RoomController(t);await c.start();
+  const settled=deferred<void>();c.setViewSettled(()=>settled.promise);
+  t.responses.push(raceRange(61,100,true));const reading=c.loadOlder(true);await settle();
+  expect(c.current().messages[0].accepted_sequence).toBe(101);expect(c.current().loadingOlder).toBe(true);
+  settled.resolve();await reading;
+  expect(c.current().messages[0].accepted_sequence).toBe(61);expect(c.current().loadingOlder).toBe(false);c.stop();
+ });
+ it("Loading is committed before the older read is sent, and the page is added by one commit in the task that wakes it (MB-11b(2))",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true)];
+  const c=new RoomController(t);await c.start();
+  const history=()=>t.requests.filter(path=>path.includes("at_or_before_sequence")).length;
+  const commits:Array<{reads:number;loading:boolean|undefined;first:number}>=[];
+  c.setViewCommit(apply=>{apply();commits.push({reads:history(),loading:c.current().loadingOlder,first:c.current().messages[0].accepted_sequence});});
+  const settled=deferred<void>();c.setViewSettled(()=>settled.promise);
+  const before=history();
+  t.responses.push(raceRange(61,100,true));const reading=c.loadOlder(true);await settle();
+  expect(commits).toEqual([{reads:before,loading:true,first:101}]);
+  settled.resolve();
+  // Only microtasks: nothing else can run between the wake and the add.
+  for(let i=0;i<8;i++)await Promise.resolve();
+  expect(commits.at(-1)).toMatchObject({loading:false,first:61});expect(commits).toHaveLength(2);
+  await reading;c.stop();
+ });
+ it("a newer page waits for the same, and shows Loading until then",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const settled=deferred<void>();c.setViewSettled(()=>settled.promise);
+  const end=c.current().messages.at(-1)!.accepted_sequence;
+  t.responses.push(raceRange(361,400));const reading=c.loadNewer();await settle();
+  expect(c.current().loadingNewer).toBe(true);expect(c.current().messages.at(-1)?.accepted_sequence).toBe(end);
+  settled.resolve();await reading;
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(400);c.stop();
+ });
  it("positive control: keeps the live head when the forward response includes the announcement",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();

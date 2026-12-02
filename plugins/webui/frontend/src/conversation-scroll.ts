@@ -27,6 +27,8 @@ interface VirtualConversationScroll {
   scroller: React.RefObject<HTMLElement | null>;
   list: React.RefObject<HTMLOListElement | null>;
   offsetForMessage: (id: string) => number | undefined;
+  /** Tell the virtual list the page itself just moved the scroll position by this much. */
+  followPageScroll?: (delta: number) => void;
 }
 
 export interface ConversationScroll {
@@ -120,12 +122,14 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const item = scroller.querySelector<HTMLElement>(selector);
     if (item) {
       const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
-      if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+      if (Math.abs(delta) > 0.5) { const before = scroller.scrollTop; scroller.scrollTop += delta; virtualState.current?.followPageScroll?.(scroller.scrollTop - before); }
       return true;
     }
     const offset = virtualState.current?.offsetForMessage(kept.id);
     if (offset === undefined) return false;
+    const before = scroller.scrollTop;
     scroller.scrollTop = offset + kept.articleInset - kept.offset;
+    virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
     return true;
   }, [scrollerRef]);
 

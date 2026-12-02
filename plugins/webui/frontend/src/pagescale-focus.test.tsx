@@ -49,7 +49,9 @@ it.each(["commit-first","frame-first","other-focus","navigation"] as const)("A-9
   }
   const frame=frames.find(fn=>fn.toString().includes("isConnected"));
   expect(controller.current().messages).toHaveLength(80);
-  if(order!=="commit-first")expect(button.isConnected).toBe(true);
+  // The page is added by one synchronous commit (MB-11b(2)): there is no interval between the controller's publication and React's commit
+  // in which the button is still connected, so the later focus changes act on the committed page.
+  if(order!=="commit-first")expect(button.isConnected).toBe(false);
   const other=host.querySelector<HTMLTextAreaElement>("#composer-text")!;
   if(order==="other-focus")other.focus();
   const navigation=[...host.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="For you")!;

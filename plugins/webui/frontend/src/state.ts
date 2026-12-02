@@ -475,6 +475,12 @@ export class RoomController {
   /** Where the reader is, for a refresh that keeps the place (P-1). */
   setViewAnchor(source: () => string | undefined): void { this.viewAnchor = source; }
   private viewAnchor: () => string | undefined = () => undefined;
+  /** How the page commits a state change: synchronously when the page supplies `flushSync`, so a label or a page is on the screen before the next task (MB-11b(2)). */
+  setViewCommit(commit: (apply: () => void) => void): void { this.viewCommit = commit; }
+  private viewCommit: (apply: () => void) => void = apply => apply();
+  /** Resolves when the page may add a history page: not while the person's own gesture keeps the list from setting the scroll (MB-11b(2)). */
+  setViewSettled(settled: () => Promise<void>): void { this.viewSettled = settled; }
+  private viewSettled: () => Promise<void> = () => Promise.resolve();
 
   async loadThrough(messageID: string, stillCurrent?: () => boolean): Promise<boolean> {
     // Bound to the channel open now: a channel switch while a page loads
@@ -513,7 +519,8 @@ export class RoomController {
     if (!selectedChannelID || olderCursor === undefined || loadingOlder || !hasMore || (automatic && this.pagingError)) return Promise.resolve();
     const request = this.channelRequest;
     this.following = false;
-    this.patch({loadingOlder: true});
+    // `Loading…` is on the screen before the request goes out, whatever started it.
+    this.viewCommit(() => this.patch({loadingOlder: true}));
     const reading = this.readOlder(selectedChannelID, olderCursor, request, stillCurrent);
     this.olderRead = reading;
     void reading.finally(() => { if (this.olderRead === reading) this.olderRead = undefined; });
@@ -523,11 +530,13 @@ export class RoomController {
   private async readOlder(selectedChannelID: string, olderCursor: number, request: number, stillCurrent: () => boolean): Promise<void> {
     try {
       const page = await this.fetchHistory(selectedChannelID, olderCursor);
+      await this.viewSettled();
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
       this.pagingError = undefined;
       this.pagingErrorDismissed = false;
-      this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), messageChange: this.messageChange("older")});
+      // The add is one synchronous commit, in the task that saw the list able to write.
+      this.viewCommit(() => this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), messageChange: this.messageChange("older")}));
     } catch (error) {
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
       if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
@@ -545,11 +554,12 @@ export class RoomController {
     if (!channel || after === undefined || !hasNewer || loadingOlder || automatic && this.newerPagingError) return Promise.resolve();
     const request = this.channelRequest;
     const headBeforeRead = this.channelHeads.get(channel) ?? 0;
-    this.patch({loadingNewer: true});
+    this.viewCommit(() => this.patch({loadingNewer: true}));
     const reading = (async () => {
       try {
         const query = new URLSearchParams({channel_id:channel, after_sequence:String(after), limit:String(historyPageSize)});
         const page = await this.transport.fetchJSON<MessagePage>(`/api/v1/messages?${query}`);
+        await this.viewSettled();
         if (request !== this.channelRequest || this.stopped) return;
         if (!Array.isArray(page.messages) || page.messages.some(m => m.channel_id !== channel || m.accepted_sequence <= after)) throw new Error("The room returned an invalid newer page.");
         this.newerPagingError = undefined; this.newerErrorDismissed = false;
@@ -559,8 +569,8 @@ export class RoomController {
         else this.acceptPageHead(channel, pageHead, headBeforeRead);
         const count = page.messages.filter(m => m.accepted_sequence > this.announcementFloor && m.sender_member_id !== this.state.snapshot?.caller.member_id).length;
         const combined = mergeMessages(this.state.messages, page.messages);
-        this.patch({messages:combined, loadingNewer:false, newerCount:Math.max(0,(this.state.newerCount ?? 0)-count),
-          messageChange:this.messageChange("newer")});
+        this.viewCommit(() => this.patch({messages:combined, loadingNewer:false, newerCount:Math.max(0,(this.state.newerCount ?? 0)-count),
+          messageChange:this.messageChange("newer")}));
       } catch (error) {
         if (request !== this.channelRequest || this.stopped) return;
         this.newerPagingError = describeError(error); this.newerErrorDismissed = false;

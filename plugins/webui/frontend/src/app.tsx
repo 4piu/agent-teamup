@@ -1,3 +1,4 @@
+import {flushSync} from "react-dom";
 import {composerKeyText, useComposerKeyboard} from "./composer-keys";
 import {useErrorReports} from "./error-reports-runtime";
 import {useComposerSendFocus} from "./compose-focus";
@@ -279,10 +280,13 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const scrollerRef = useRef<HTMLElement | null>(null);
   const conversation = useConversationVirtual(room.messages, scrollerRef, !crossView && room.messages.length > 0, room.hasMore, room.unreadEntry?.channelID === selected?.id ? room.unreadEntry?.id : undefined);
   const focusConversationRow = useConversationFocus(scrollerRef);
-  const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id, {scroller: scrollerRef, list: conversation.list, offsetForMessage: conversation.offsetForMessage});
+  const scroll = useConversationScroll(room.messages, room.messageChange, crossView ? undefined : selected?.id, selected?.name ?? "", snapshot?.caller.member_id, {scroller: scrollerRef, list: conversation.list, offsetForMessage: conversation.offsetForMessage, followPageScroll: conversation.followPageScroll});
   const virtualItems = conversation.virtualizer.getVirtualItems();
   const topMessageID = scroll.topMessageID;
   useEffect(() => { controller.setViewAnchor(topMessageID); }, [controller, topMessageID]);
+  const whenListCanSetScroll = conversation.whenListCanSetScroll;
+  useEffect(() => { controller.setViewSettled(() => whenListCanSetScroll()); }, [controller, whenListCanSetScroll]);
+  useEffect(() => { controller.setViewCommit(apply => flushSync(apply)); }, [controller]);
   // The controller publishes before React commits. Restore keyboard focus in
   // the removal commit, rather than betting on one animation frame's order.
   useLayoutEffect(() => {
