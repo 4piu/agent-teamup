@@ -196,6 +196,8 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 
 /* AT-426: the info and warning icon. 24 px visible, 44 px touch target; the bubble is the Popover part. */
 .ui-info-tip.ui-button { position: relative; width: var(--info-tip-size); height: var(--info-tip-size); min-width: 0; min-height: 0; padding: 0; vertical-align: middle; margin-inline-start: var(--space-0_5); margin-block: var(--info-tip-margin); }
+/* Inline middle aligns to the font's x-height. Raise label tips to the text line's centre. */
+:is(.ui-form-label-tail, .plugin-copy) > .ui-info-tip.ui-button { inset-block-start: calc(-1 * var(--space-0_5)); }
 .ui-info-tip::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: var(--info-tip-target); height: var(--info-tip-target); transform: translate(-50%, -50%); }
 .ui-info-tip.ui-info-tip-info { color: var(--muted-foreground); }
 .ui-info-tip-warning, .ui-info-tip-warning[aria-expanded="true"], .ui-info-tip-warning:hover { color: var(--warning-icon) !important; }

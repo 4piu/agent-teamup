@@ -308,7 +308,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
     // Right after the last line of the name, so a wrapped name keeps its icon on the last line.
     const place = () => {
       const lines = text.getClientRects(), last = lines[lines.length - 1], at = box.getBoundingClientRect();
-      if (last) setTipAt({left: last.right - at.left, top: last.top - at.top});
+      if (last) setTipAt({left: last.right - at.left, top: last.top + last.height / 2 - at.top - box.clientTop});
     };
     place();
     const watch = new ResizeObserver(place);

@@ -1254,7 +1254,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .runtime-card > .ui-details-summary > strong, .runtime-card > details > .ui-details-summary > strong { font-weight: 500; overflow-wrap: anywhere; }
 /* AT-426: the plugin-details ⚠ sits outside the summary, over the title row, right after the name (placed by PluginCard). */
 .runtime-card { position: relative; }
-.runtime-card-tip { position: absolute; display: block; }
+.runtime-card-tip { position: absolute; display: flex; translate: 0 -50%; }
 
 /* ST-8: the attachment list runs the width of its container with 1 px dividers; the hover fill is inset 4 px from both sides and rounded, so it never touches the edges. */
 .attachment-list > ul.ui-list { max-width: none; }
