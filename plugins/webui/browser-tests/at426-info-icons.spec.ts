@@ -53,6 +53,21 @@ async function plugins(page: Page, includeWrappedName = false) {
   ]}}));
 }
 
+async function glyphLineCenters(lineBox: Locator, tipButton: Locator) {
+  const line = await lineBox.evaluate(element => {
+    const line = Array.from(element.getClientRects()).at(-1);
+    if (!line) throw new Error("label line is missing");
+    return {center: (line.top + line.bottom) / 2, devicePixelRatio};
+  });
+  const glyphCenter = await tipButton.locator("svg").evaluate(glyph => {
+    const box = glyph.getBoundingClientRect();
+    return (box.top + box.bottom) / 2;
+  });
+  const paintedDelta = Math.abs(Math.round(glyphCenter * line.devicePixelRatio)
+    - Math.round(line.center * line.devicePixelRatio)) / line.devicePixelRatio;
+  return {lineCenter: line.center, glyphCenter, delta: glyphCenter - line.center, paintedDelta};
+}
+
 for (const [state, description] of [
   ["insecure", insecure],
   ["denied", "Your browser blocked notifications for this page."],
@@ -163,6 +178,36 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
     await expect(card.locator(":scope > summary")).toBeFocused();
   }
 });
+
+for (const width of [1440, 390]) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`AT-451: info glyph is centered on the label's last line at ${width} ${theme}`, async ({page}, info) => {
+      test.skip((info.project.name === "phone") !== (width === 390), "Use the matching input profile for the width.");
+      await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+      await page.emulateMedia({colorScheme: theme});
+      await plugins(page, true);
+      const panel = await settings(page);
+
+      const settingTip = tip(panel, "About Error reports");
+      const settingLabel = settingTip.locator("xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' ui-form-label-tail ')][1]");
+      await expect(settingTip).toBeVisible();
+      const setting = await glyphLineCenters(settingLabel, settingTip);
+
+      await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
+      const pluginTip = tip(panel, `Why ${wrappedPlugin} is unavailable`);
+      const pluginLabel = panel.locator(".runtime-card summary strong span").filter({hasText: wrappedPlugin});
+      await pluginTip.scrollIntoViewIfNeeded();
+      await expect(pluginTip).toBeVisible();
+      const plugin = await glyphLineCenters(pluginLabel, pluginTip);
+
+      await info.attach(`at451-glyph-centers-${width}-${theme}.json`, {
+        body: JSON.stringify({setting, plugin}), contentType: "application/json",
+      });
+      expect.soft(setting.paintedDelta, "settings-row glyph center against its label's last line").toBeLessThanOrEqual(1);
+      expect.soft(plugin.paintedDelta, "plugin-details glyph center against its name's last line").toBeLessThanOrEqual(1);
+    });
+  }
+}
 
 for (const width of [1440, 900, 390]) {
   for (const theme of ["light", "dark"] as const) {
