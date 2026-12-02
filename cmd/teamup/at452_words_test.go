@@ -27,10 +27,14 @@ func TestAT452MenuTextsUseOneWord(t *testing.T) {
 	if len(hostsBad) != 1 || hostsBad[0].DisabledReason != "Couldn't read the agent manager list" {
 		t.Fatalf("bad agent manager list: %+v", hostsBad)
 	}
-	history := run(`case "$2" in hosts) echo '{"hosts":[]}';; history) echo not-json;; *) echo '{"members":[{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed","worker":{"state":"running","host_id":"h"}}]}';; esac`)
-	actions := history.workerActions()
-	if len(actions) != 1 || actions[0].Detail != "Agent manager offline" {
-		t.Fatalf("offline badge: %+v", actions)
+	offline := run(`if [ "$2" = hosts ]; then echo '{"hosts":[]}'; else echo '{"members":[{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed","worker":{"state":"running","host_id":"h"}}]}'; fi`).workerActions()
+	if len(offline) != 1 || offline[0].Detail != "Agent manager offline" {
+		t.Fatalf("offline badge: %+v", offline)
+	}
+	// A managed member the agent manager has not reported yet: its history is read, and a malformed answer is worded.
+	history := run(`case "$2" in hosts) echo '{"hosts":[]}';; history) echo not-json;; *) echo '{"members":[{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed"}]}';; esac`).workerActions()
+	if len(history) != 1 || history[0].DisabledReason != "Couldn't read the agent's history" {
+		t.Fatalf("bad history: %+v", history)
 	}
 	paused := run(`if [ "$2" = hosts ]; then echo '{"hosts":[]}'; else echo '{"members":[{"id":"mem_w","kind":"agent","display_name":"Dev","presence":"online","activity":{"status":"idle"},"mail_paused":true}]}'; fi`).workerActions()
 	if len(paused) != 1 || !strings.HasSuffix(paused[0].Detail, " · messages paused") {

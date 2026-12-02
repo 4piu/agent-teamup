@@ -277,7 +277,7 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 	name := args[0]
 	description := map[string]string{
 		"claude":      "Installs Claude's project Teamup tools entry and identity-check hooks.",
-		"codex":       "Installs Codex project Teamup tools and SessionStart-hook configuration for stable root-thread attachment.",
+		"codex":       "Installs Codex project Teamup tools entry and SessionStart-hook configuration for stable root-thread attachment.",
 		"copilot":     "Installs the Teamup project extension for GitHub Copilot CLI foreground sessions.",
 		"opencode":    "Installs OpenCode's dependency-free project plugin for persistent root-session attachment.",
 		"antigravity": "Installs Antigravity's project Teamup tools entry and hooks, and the user's permission rule for Teamup's tools.",

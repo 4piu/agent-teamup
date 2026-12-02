@@ -92,6 +92,7 @@ func runFiniteChatWithSession(ctx context.Context, client *chatAPIClient, option
 		output, err = client.inbox(ctx, options, session)
 	case "show":
 		output, err = client.show(ctx, options.args[0], session)
+		err = missingMessageError(err, options.args[0], options.json)
 	case "seen":
 		output, err = client.seen(ctx, options.args, session)
 	case "send":
@@ -225,6 +226,16 @@ func (client *chatAPIClient) inbox(ctx context.Context, options chatOptions, ses
 		result["channel_filter"] = channel
 	}
 	return result, nil
+}
+
+// missingMessageError words a refused read of a message that is not the
+// caller's, for the person at the terminal; JSON keeps the API's own error.
+func missingMessageError(err error, id string, jsonOutput bool) error {
+	var api *cliAPIError
+	if err == nil || jsonOutput || !errors.As(err, &api) || api.Status != http.StatusNotFound {
+		return err
+	}
+	return &cliAPIError{Status: api.Status, Code: api.Code, Message: id + ": not among your messages"}
 }
 
 // show reads a message, with each recipient's read state, or one of the

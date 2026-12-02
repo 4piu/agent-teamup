@@ -65,7 +65,7 @@ selection only; existing enablement and running services are unchanged.
 	case "update":
 		page = "Usage: teamup update\n\nInstall the latest Teamup core in this project.\n"
 	case "delete":
-		page = "Usage: teamup delete [--dry-run|--yes]\n\nPreview and remove project-owned state after confirmation. Native harness conversations are preserved.\n"
+		page = "Usage: teamup delete [--dry-run|--yes]\n\nPreview owned targets, then stop the project server and remove app connections and .teamup. It asks for confirmation first. Native harness conversations are preserved.\n"
 	case "version":
 		page = "Usage: teamup version [--json]\n\nShow manager identity and selected project core, if any.\n"
 	case "licenses":
