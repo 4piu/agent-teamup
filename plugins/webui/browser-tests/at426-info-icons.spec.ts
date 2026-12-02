@@ -8,7 +8,7 @@ import {openSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 const origin = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const instructions = "Every member reads these when it joins.";
 const reports = "Sends this page's errors and slow moments to the Teamup developers.";
-const insecure = "Notifications need HTTPS or localhost. Open the page at localhost on this computer to turn them on.";
+const insecure = "Notifications require HTTPS or localhost.";
 const leftover = "Check for a leftover process, then Restart again.";
 
 test.beforeEach(async ({request}) => {
