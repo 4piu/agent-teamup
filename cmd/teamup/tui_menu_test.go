@@ -158,7 +158,17 @@ func TestTerminalMenuPanelAndFormResize(t *testing.T) {
 	menuKey(m, 'j')
 	menuSpecial(m, tea.KeyEnter)
 	view := menuSize(m, 120, 40)
-	verifyMenuContains(t, view, "Name", "State", "Model", "┌", "Manage Ian the UI Dev", "Pause messages")
+	verifyMenuContains(t, view, "Name", "State", "Model", "┌", "Pause messages")
+	var panelRows []string
+	for _, line := range strings.Split(view, "\n") {
+		if _, right, ok := strings.Cut(line, "│"); ok {
+			panelRows = append(panelRows, strings.TrimSpace(strings.TrimSuffix(right, "│")))
+		}
+	}
+	wantRows := []string{"Ian the UI Dev", "▸ Pause messages", "Start", "Stop", "Clear", "Compact", "Stop current task", "Change model", "Remove"}
+	if !reflect.DeepEqual(panelRows, wantRows) {
+		t.Fatalf("panel rows = %q, want %q", panelRows, wantRows)
+	}
 	if strings.Contains(view, "Where") {
 		t.Fatal("unexpected Where column")
 	}
@@ -167,6 +177,12 @@ func TestTerminalMenuPanelAndFormResize(t *testing.T) {
 	}
 	view = menuSize(m, 90, 30)
 	verifyMenuContains(t, view, "▸ Change model")
+	if title := strings.Split(view, "\n")[4]; title != "Ian the UI Dev" {
+		t.Fatalf("narrow panel title = %q", title)
+	}
+	if strings.Contains(view, "Enter a model") {
+		t.Fatal("the narrow panel still includes the model description")
+	}
 	if strings.Contains(view, "Name") || strings.Contains(view, "┌") {
 		t.Fatal("the narrow panel must replace the table")
 	}
@@ -288,6 +304,19 @@ func TestTerminalMenuHomeSummary(t *testing.T) {
 	}
 	m.agents = nil
 	verifyMenuContains(t, menuSize(m, 60, 20), "No agents yet. Add one with a.")
+}
+
+func TestTerminalMenuHomeNeedsYouWording(t *testing.T) {
+	m := menuFixture()
+	for _, want := range []string{"Agents   3 online · 1 needs you", "Agents   3 online"} {
+		for _, line := range strings.Split(menuSize(m, 120, 40), "\n") {
+			if strings.HasPrefix(line, "Agents   ") && line != want {
+				t.Errorf("agent summary = %q, want %q", line, want)
+			}
+		}
+		verifyMenuContains(t, m.View(), want)
+		m.agents[2].State = "Idle"
+	}
 }
 
 // T-7.

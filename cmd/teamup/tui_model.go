@@ -215,7 +215,7 @@ func (m *tuiModel) chooseSelected(a tuiAction) tea.Cmd {
 	default:
 		if member, ok := strings.CutPrefix(a.ID, "worker-member:"); ok {
 			m.formBinding = member
-			m.openSelect("worker-action", "Manage "+a.Label, workerPanelActions(member, a))
+			m.openSelect("worker-action", a.Label, workerPanelActions(member, a))
 		} else {
 			return m.setAction(a)
 		}

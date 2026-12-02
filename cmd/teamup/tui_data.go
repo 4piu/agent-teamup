@@ -149,7 +149,7 @@ func workerPanelActions(member string, selected tuiAction) []tuiAction {
 		for _, a := range []struct{ kind, label string }{{"start", "Start"}, {"stop", "Stop"}, {"clear", "Clear"}, {"compact", "Compact"}, {"stop-task", "Stop current task"}} {
 			actions = append(actions, tuiAction{ID: a.kind, Label: a.label, Argv: []string{"worker", a.kind, member}})
 		}
-		actions = append(actions, tuiAction{ID: "model", Label: "Change model", Detail: "Enter a model and optional reasoning effort"})
+		actions = append(actions, tuiAction{ID: "model", Label: "Change model"})
 	}
 	actions = append(actions, tuiAction{ID: "remove", Label: "Remove", RemoveOptions: selected.RemoveOptions})
 	return actions

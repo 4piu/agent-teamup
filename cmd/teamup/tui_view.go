@@ -245,7 +245,14 @@ func (m *tuiModel) homeLines() ([]string, int) {
 			needs++
 		}
 	}
-	lines = append(lines, fmt.Sprintf("Agents   %d online · %d need you", online, needs))
+	summary := fmt.Sprintf("Agents   %d online", online)
+	switch {
+	case needs == 1:
+		summary += " · 1 needs you"
+	case needs > 1:
+		summary += fmt.Sprintf(" · %d need you", needs)
+	}
+	lines = append(lines, summary)
 	if m.height < 20 {
 		return lines, selected
 	}
@@ -399,28 +406,26 @@ func (m *tuiModel) panelLines(height int) []string {
 	table := m.tabLines(left, height)
 	lines, _ := m.panelContent(right - 4)
 	border := strings.Repeat("─", right-2)
-	out := make([]string, 0, height)
-	for i := range height {
+	framedRow := func(content string) string {
+		return "│ " + tuiFit(content, right-4) + " │"
+	}
+	frame := []string{"┌" + border + "┐", framedRow(tuiSingleLine(panel.title))}
+	for _, line := range lines[panel.offset:min(len(lines), panel.offset+height-3)] {
+		frame = append(frame, framedRow(line))
+	}
+	frame = append(frame, "└"+border+"┘")
+
+	rows := max(len(table), len(frame))
+	out := make([]string, 0, rows)
+	for i := range rows {
 		row := ""
 		if i < len(table) {
 			row = table[i]
 		}
-		frame := ""
-		switch i {
-		case 0:
-			frame = "┌" + border + "┐"
-		case height - 1:
-			frame = "└" + border + "┘"
-		default:
-			content := ""
-			if index := panel.offset + i - 2; i == 1 {
-				content = tuiSingleLine(panel.title)
-			} else if index < len(lines) {
-				content = lines[index]
-			}
-			frame = "│ " + tuiFit(content, right-4) + " │"
+		if i < len(frame) {
+			row = tuiFit(row, left) + " " + frame[i]
 		}
-		out = append(out, tuiFit(row, left)+" "+frame)
+		out = append(out, row)
 	}
 	return out
 }
