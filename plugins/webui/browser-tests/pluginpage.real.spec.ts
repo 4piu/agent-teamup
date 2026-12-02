@@ -216,7 +216,7 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
     await manager.getByRole("button", {name: "Enable", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Disable", exact: true})).toBeEnabled();
     await manager.getByRole("button", {name: "Disable", exact: true}).click();
-    const confirmation = page.getByRole("dialog", {name: "Disable the agent manager?", exact: true});
+    const confirmation = page.getByRole("dialog", {name: "Disable Agent manager?", exact: true});
     await expect(confirmation.getByText("Managed agents stop. Conversations and history are kept.", {exact: true})).toBeVisible();
     await confirmation.getByRole("button", {name: "Disable", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Enable", exact: true})).toBeEnabled();
