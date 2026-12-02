@@ -352,12 +352,13 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.getByRole("button", {name: "Add recipient", exact: true}).click();
     const picker = page.getByRole("dialog", {name: "Add recipient", exact: true});
     const rows = picker.locator(".recipient-choices button[data-recipient-id]:not([data-recipient-id='*'])");
+    const avatarSize = (page.viewportSize()?.width ?? 1280) <= 640 ? 24 : 20;
     expect(await rows.count()).toBeGreaterThan(1);
     for (const row of await rows.all()) {
       const image = row.locator("img.member-avatar");
       await expect(image).toHaveCount(1);
       const box = (await image.boundingBox())!;
-      expect(Math.round(box.width)).toBe(20); expect(Math.round(box.height)).toBe(20);
+      expect(Math.round(box.width)).toBe(avatarSize); expect(Math.round(box.height)).toBe(avatarSize);
       expect(box.x).toBeLessThan((await row.locator(".recipient-name").boundingBox())!.x);
     }
     await expect(picker.getByRole("button", {name: "Reviewer", exact: true})).toBeVisible();
