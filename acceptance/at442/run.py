@@ -238,10 +238,10 @@ def c4_removed(run: Run) -> None:
         )
 
 
-def assert_step_lines(output: str, expected: list[str]) -> None:
+def assert_step_lines(output: str, expected: list[str], room_line: str) -> None:
     lines = output.splitlines()
     expect(lines[:4] == expected, f"wrong setup steps: {lines[:4]!r}")
-    expect(len(lines) == 5 and lines[-1].startswith("Room running."), f"wrong room line: {lines!r}")
+    expect(lines == [*expected, room_line], f"wrong setup output: {lines!r}")
 
 
 def c5_setup(run: Run) -> None:
@@ -255,6 +255,7 @@ def c5_setup(run: Run) -> None:
             "– Connect coding tools (skipped)",
             "✓ Start the room",
         ],
+        "Room running.",
     )
     second = run.setup(project)
     assert_step_lines(
@@ -265,6 +266,7 @@ def c5_setup(run: Run) -> None:
             "– Connect coding tools (skipped)",
             "– Start the room (already done)",
         ],
+        "Room running.",
     )
 
     resume = run.project("setup-resume")
@@ -284,6 +286,7 @@ def c5_setup(run: Run) -> None:
             "– Connect coding tools (skipped)",
             "✓ Start the room",
         ],
+        "Room running.",
     )
 
 
@@ -310,20 +313,24 @@ def c6_plain(run: Run) -> None:
         f"wrong stopped output: {result.stdout!r}",
     )
 
-    run.command(stopped, "start", timeout=60)
+    started = run.command(stopped, "start", timeout=60)
+    expect(started.stdout == "Room running.\n", f"wrong start room line: {started.stdout!r}")
     result = run.command(stopped)
-    lines = result.stdout.splitlines()
-    expect(lines[0] == f"Teamup · {stopped.name} · running", f"wrong running heading: {lines!r}")
-    expect(any(line.startswith("  Room     ") for line in lines), f"missing room line: {lines!r}")
-    expect(any(line.startswith("  Agents   ") for line in lines), f"missing agents line: {lines!r}")
-    for line in (
-        "  teamup open         Open the room in your browser",
-        "  teamup inbox        Read your new messages",
-        "  teamup send         Send a message",
-        "  teamup agent list   See what each agent is doing",
-    ):
-        expect(line in lines, f"missing running action {line!r}: {lines!r}")
-    expect(lines[-1] == "All commands: teamup help", f"wrong running footer: {lines!r}")
+    expect(
+        result.stdout
+        == f"Teamup · {stopped.name} · running\n"
+        "  Room     not open: run teamup open\n"
+        "  Agents   none yet\n"
+        "\n"
+        "Common\n"
+        "  teamup open         Open the room in your browser\n"
+        "  teamup inbox        Read your new messages\n"
+        "  teamup send         Send a message\n"
+        "  teamup agent list   See what each agent is doing\n"
+        "\n"
+        "All commands: teamup help\n",
+        f"wrong running output: {result.stdout!r}",
+    )
 
 
 def c8_shipped_text(run: Run) -> None:
