@@ -136,9 +136,9 @@ older managed and native-delivery evidence is not a live test of those changes.
 Install the [session-manager plugin](plugins.md#session-manager), then run:
 
 ```sh
-teamup enable teamup.session-manager
-teamup worker options
-teamup worker spawn
+teamup plugin enable teamup.session-manager
+teamup agent hosts
+teamup help agent create
 ```
 
 Enablement takes effect on a running server; a failed start is reported as
@@ -215,7 +215,7 @@ Teamup does not switch provider accounts. Exact resume uses the harness's
 current user-owned authentication and reports access failures. Unreadable
 optional current settings do not alone block resume.
 
-`teamup diagnostics` lists included tested profiles without starting a harness
+`teamup check` lists included tested profiles without starting a harness
 or contacting a provider.
 
 ## Verification evidence

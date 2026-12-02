@@ -18,24 +18,22 @@ From the repository root, with Go installed:
 
 ```sh
 go run ./cmd/teamup self-update --from .
-teamup init
-teamup install --from . --core
-teamup connector codex install
-teamup chat members
+teamup setup --from . --connect codex
+teamup members
 ```
 
-The first command builds a development-only manager and server, initializes
-this project if needed, and installs the server under `.teamup`. It does not
-install an executable in your home directory. Replace `codex` with `claude`,
-`copilot`, or `opencode` to connect a different harness. Start or resume that
-harness in this project, then use `teamup chat snapshot` to
+The first command builds and installs the manager. Setup initializes this
+folder, installs the project core, connects Codex and starts the room.
+Replace `codex` with `claude`, `copilot`, or `opencode` to connect a different
+harness. Start or resume that
+harness in this project, then use `teamup snapshot` to
 see who has joined.
 
 To add the optional Web UI:
 
 ```sh
 teamup install --from . --plugin webui
-teamup webui
+teamup open
 ```
 
 See the [quick-team guide](docs/quick-team.md) for chatting, the

@@ -43,9 +43,9 @@ describe("AT-426 plugin list row", () => {
     expect(tips("warning")).toHaveLength(0);
   });
   it("puts a client's answer note behind an ⓘ on its name", async () => {
-    await list([plugin("teamup.webui", {component_kind: "client"})], {clientNotes: {"teamup.webui": "Installed. Start it with teamup webui in a terminal."}});
+    await list([plugin("teamup.webui", {component_kind: "client"})], {clientNotes: {"teamup.webui": "Installed. Start it with teamup open in a terminal."}});
     expect(tips("info")).toHaveLength(1);
-    expect(description(tips("info")[0])).toBe("Installed. Start it with teamup webui in a terminal.");
+    expect(description(tips("info")[0])).toBe("Installed. Start it with teamup open in a terminal.");
   });
 });
 
@@ -76,7 +76,7 @@ describe("AT-426 plugin details", () => {
     await card(plugin("teamup.discord-bridge", {enabled: false}));
     expect(tips("info")).toHaveLength(1);
     expect(tips("info")[0].getAttribute("aria-label")).toBe("About Enable");
-    expect(description(tips("info")[0])).toContain("teamup configure teamup.discord-bridge");
+    expect(description(tips("info")[0])).toContain("teamup plugin configure teamup.discord-bridge");
     expect(host.textContent).not.toContain("Settings are project-local");
     await card(plugin("teamup.discord-bridge", {enabled: true}));
     expect(tips("info")).toHaveLength(0);

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {"title":"Teamup Local Core API","version":"1.0.0-alpha"},
   "x-teamup-client-unknown-response-fields": "ignore",
-  "servers": [{"url":"http://teamup.local","description":"Project Unix socket discovered with teamup server status --json"}],
+  "servers": [{"url":"http://teamup.local","description":"Project Unix socket discovered with teamup status --json"}],
   "security": [{"TeamupSession":[]}],
   "paths": {
     "/v1/plugin-packages/{package_id}": {"delete":{"operationId":"discardStagedPluginPackage","parameters":[{"name":"package_id","in":"path","required":true,"schema":{"type":"string","pattern":"^pkg_[0-9a-z]{26}$"}}],"responses":{"204":{"description":"Discarded or already gone."},"400":{"$ref":"#/components/responses/Error"},"401":{"$ref":"#/components/responses/Error"},"403":{"$ref":"#/components/responses/Error"}}},"parameters":[{"$ref":"#/components/parameters/TeamupIntent"}]},

@@ -13,11 +13,11 @@ run the same installed `teamup` command.
 ## Inspect without changing state
 
 ```sh
-teamup diagnostics
-teamup server status --json
+teamup check
+teamup status --json
 ```
 
-Use `server status` without `--json` for a human-readable result.
+Use `teamup status` without `--json` for a human-readable result.
 Diagnostics is bounded, redacted and read-only: it describes the build,
 local room and connector installation without starting/contacting the server.
 
@@ -40,7 +40,7 @@ idle timeout rather than the 30-second grace for an unused server.
 If disabled, or the server must stay up whether or not anything uses it:
 
 ```sh
-teamup server up -d
+teamup start
 ```
 
 Startup serializes lifecycle changes, reconciles stale runtime records and
@@ -55,7 +55,7 @@ session handles become invalid. Retry a Teamup tool, or reload/resume a
 harness that has not reconnected. It should reconnect the same conversation.
 
 Messages to an offline or paused member stay unseen in its inbox until whole
-content is presented or Seen is reported explicitly. `teamup chat show
+content is presented or Seen is reported explicitly. `teamup show
 MESSAGE_ID` reports each recipient's Seen and reply state. Seen does not mean
 the work is complete. At an unanswered agent deadline the room stores exactly
 one private Teamup message: a reminder for a recipient that can act, or an
@@ -76,9 +76,9 @@ see [verification evidence](harness-support.md#verification-evidence).
 Inspect a worker that remains unavailable:
 
 ```sh
-teamup worker list
-teamup worker show BINDING --json
-teamup worker resume BINDING --yes
+teamup agent list
+teamup agent history MEMBER_ID --json
+teamup agent resume MEMBER_ID
 ```
 
 Use Resume only after inspecting its reason and native conversation. Recovery
@@ -89,7 +89,7 @@ failures have no saved process identity, so takeover cannot prove old-writer
 absence. Explicit Resume targets the same native ID and does not replay an
 interrupted turn. If uncertain, inspect before sending more work.
 
-Deliberate Pause, `server down` (including `--force`) and session-manager
+Deliberate Pause, `teamup stop` (including `--force`) and session-manager
 disable suppress automatic reacquisition. After resolving the deliberate
 stop, explicitly Resume the paused/released binding.
 
@@ -142,7 +142,7 @@ A backup includes the databases of hosts running on this machine. A remote host 
 ## Stop deliberately
 
 ```sh
-teamup server down
+teamup stop
 ```
 
 Normal stop drains work and stops Teamup-started services, not BYOC harnesses
@@ -151,7 +151,7 @@ or their histories. It leaves the on-demand preference unchanged.
 If unfinished effectful work cannot drain, review that consequence before:
 
 ```sh
-teamup server down --force
+teamup stop --force
 ```
 
 Ordinary down refuses an unresponsive process. Force may terminate only its
@@ -165,7 +165,7 @@ the native result before choosing whether to send a new instruction.
 ## Diagnose connector bootstrap
 
 ```sh
-teamup diagnostics
+teamup check
 teamup connector claude install --dry-run
 teamup connector codex install --dry-run
 teamup connector copilot install --dry-run
@@ -186,7 +186,7 @@ overwriting unrelated harness configuration.
 ### After a core upgrade: reconnect earlier sessions
 
 A BYOC session's connector (`teamup-core connector ... mcp`) keeps running
-across a server upgrade with its old code in memory. After a core upgrade,
+across a room server upgrade with its old code in memory. After a core upgrade,
 **every BYOC session started earlier must reconnect its Teamup MCP server**
 (Claude Code: `/mcp`, then reconnect `teamup`; Codex: restart the session).
 Managed workers are restarted with the new build by the session manager.
@@ -246,7 +246,7 @@ already running process. For example, during an explicitly planned server
 restart:
 
 ```sh
-TEAMUP_WAKE_TRACE=1 teamup server up -d
+TEAMUP_WAKE_TRACE=1 teamup start
 ```
 
 The server passes the setting to the session manager, and through it to the
@@ -323,7 +323,7 @@ ended session rows are also cleaned up; history that refers to a session is
 retained. Startup removes already-ended, unreferenced rows before serving.
 
 
-- "Web UI already running for this project": another `teamup webui` holds
+- "Web UI already running for this project": another `teamup open` holds
   the project. Stop it, or use its address; a crashed one releases the lock
   when its process exits.
 - "Pairing may have succeeded": the answer to a pairing was lost. Open the
@@ -341,6 +341,6 @@ retained. Startup removes already-ended, unreferenced rows before serving.
   starting; it is never reset. Preserve it for diagnosis. Moving it aside
   forgets every trusted browser, and each must pair again.
 
-For intentional full removal, preview `teamup destroy --dry-run`. Destroy
+For intentional full removal, preview `teamup delete --dry-run`. Destroy
 verifies owned connector entries, stops the server normally and removes local
 Teamup state after confirmation. It does not remove native harness conversations.

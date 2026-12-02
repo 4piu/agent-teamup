@@ -247,13 +247,13 @@ function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pac
     {pack.served_by && servedHost !== host && <p className="plugin-source-reference">Served by: {pack.served_by}</p>}
     <p>Fingerprint (SHA-256): <code className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
     {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={Boolean(plugin?.enabled)} controller={controller} membersAvailable={membersAvailable}/>
-      : <p>{webui ? "Start it with teamup webui in a terminal." : "It is turned on after it installs."}</p>}
+      : <p>{webui ? "Start it with teamup open in a terminal." : "It is turned on after it installs."}</p>}
     <p>Plugins run with your permissions. Install only plugins you trust.</p>
   </Dialog>;
 }
 
 function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean}) {
-  return pluginID === "teamup.webui" ? <p>The update is installed now. This page keeps the current version until you stop teamup webui in its terminal, start it again and reload this page.</p>
+  return pluginID === "teamup.webui" ? <p>The update is installed now. This page keeps the current version until you stop teamup open in its terminal, start it again and reload this page.</p>
     : pluginID === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
     : <p>{enabled ? "It restarts to apply the update." : "It stays off until you turn it on."}</p>;
 }
@@ -325,7 +325,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
     {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
     {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}{pending && <p role="status">Pending: {pending}</p>}
-    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label="Enable">Configure Discord settings in a terminal with <code>teamup configure teamup.discord-bridge</code> before enabling. Settings are project-local.</InfoTip>}
+    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label="Enable">Configure Discord settings in a terminal with <code>teamup plugin configure teamup.discord-bridge</code> before enabling. Settings are project-local.</InfoTip>}
       {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</Button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
   </details></div>;
 }

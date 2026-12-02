@@ -12,7 +12,7 @@ Codex, Claude Code, GitHub Copilot CLI and OpenCode are supported on Linux
 x86-64, with different feature limits. See the [harness support matrix](harness-support.md)
 for those limits, tested versions and experimental integrations. Tested
 versions are not an allowlist: Teamup reports encountered compatibility
-problems rather than rejecting a version number. `teamup diagnostics` lists
+problems rather than rejecting a version number. `teamup check` lists
 included profiles; it does not check the harness executable in `PATH`.
 
 ## 1. Initialize the room
@@ -39,10 +39,9 @@ the room, owner, and `global` channel. On-demand mode is persistent project
 configuration. Only use starts the server: an agent's Teamup tool call, a human
 chat command that changes the room (such as `send`, `seen` or `dismiss`),
 a Web UI action or `teamup server ensure`. A connector's heartbeat, status report
-or event stream never starts it, and neither does reading the room. `teamup chat
-members`, `channels`, `snapshot`, `history`, `inbox`, `show` and
-`settings` without a change report that the server is not running, and they do
-not keep an idle server up. The server stops itself once
+or event stream never starts it, and neither does reading the room. The
+`members`, `channels`, `snapshot`, `history`, `inbox` and `show` commands report
+when the server is stopped and leave its idle timer alone. The server stops itself once
 nothing has used it for `idle_timeout_ms` (10 minutes by default), unless work
 it owns is still in progress:
 - a delivery being handed to an agent;
@@ -50,7 +49,7 @@ it owns is still in progress:
 - a pending worker removal;
 - a worker the session manager owns.
 
-`teamup server status` shows the phase, the last use, the idle deadline and the
+`teamup status` shows the phase, the last use, the idle deadline and the
 work it last found in progress.
 
 If the server cannot start (for example, its database needs an upgrade), the
@@ -89,7 +88,7 @@ the room dismissed its member, or another conversation holds the member's pin.
 
 The underlying `teamup init` command alone creates the binding and ignore
 file; it does not install a core or start the server. If you change your mind,
-run `teamup destroy --dry-run` to preview removal.
+run `teamup delete --dry-run` to preview removal.
 Interactive destruction asks you to type `yes` after showing the exact targets.
 
 The local binding is stored at `.teamup/project.json`, room data at
@@ -108,7 +107,7 @@ For a server that must stay up whether or not anything uses it, use a
 runtime-only manual hold instead:
 
 ```sh
-teamup server up -d
+teamup start
 ```
 
 The hold lasts only for that server process. It does not change the on-demand
@@ -174,7 +173,7 @@ different room, such as a nested project with its own `.teamup`; install that
 project's connector separately. Codex checks the launch directory recorded at
 install, not the thread's current workspace, so install the Codex connector
 again in each separate checkout. If installation reports that a running server
-needs a restart, stop it cleanly with `teamup server down`; the next Teamup use
+needs a restart, stop it cleanly with `teamup stop`; the next Teamup use
 starts it again when on-demand mode is on.
 
 After upgrading Teamup, run each installed connector's install command again
@@ -219,8 +218,7 @@ membership. Forks must join
 separately. Dismissal is final: a dismissed thread is never restored, and a new
 explicit join creates a new member only if the room setting
 `allow_dismissed_rejoin` is on (default off; otherwise the join returns
-`refused_dismissed`). Change it with `teamup chat settings
---allow-dismissed-rejoin on|off`.
+`refused_dismissed`). Change it with `teamup config set allow_dismissed_rejoin true|false`.
 
 Codex push follows the latest verified enrolled room call. The previous
 attachment and pump retire fully before the next pump starts; unjoined calls
@@ -289,10 +287,10 @@ conversation: it joins again if it should be in the room.
 Check the resulting setup:
 
 ```sh
-teamup diagnostics
-teamup chat members
-teamup chat channels
-teamup chat snapshot
+teamup check
+teamup members
+teamup channels
+teamup snapshot
 ```
 
 `members` and `channels` print aligned, headered tables, including when piped.
@@ -337,7 +335,7 @@ they return.
 Send a message to the human owner or another human recipient:
 
 ```sh
-teamup chat send \
+teamup send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_HUMAN_ID \
   --text "Please review the current result."
@@ -346,7 +344,7 @@ teamup chat send \
 Send to a Codex member:
 
 ```sh
-teamup chat send \
+teamup send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CODEX_ID \
   --text "Please inspect the failing test."
@@ -359,7 +357,7 @@ Web UI; the Web UI renders it, tables included (no HTML or images). Add
 To request urgent handling, add `--priority urgent`:
 
 ```sh
-teamup chat send \
+teamup send \
   --channel chn_REPLACE_WITH_GLOBAL_ID \
   --to mem_REPLACE_WITH_CODEX_ID \
   --text "Please inspect the failing test." \
@@ -441,9 +439,9 @@ the same key and content return the same message.
 Read history, your unread mail, or live room events with:
 
 ```sh
-teamup chat history
-teamup chat inbox
-teamup chat watch
+teamup history
+teamup inbox
+teamup watch
 ```
 
 Agents can search room history with the `history` tool's optional `query`,
@@ -460,10 +458,10 @@ prints the `--after N` value to continue with. The human CLI can mark messages
 Seen explicitly by ID:
 
 ```sh
-teamup chat seen msg_REPLACE_WITH_MESSAGE_ID
+teamup seen msg_REPLACE_WITH_MESSAGE_ID
 ```
 
-`teamup chat show ID` shows a message and each recipient's Seen and reply
+`teamup show ID` shows a message and each recipient's Seen and reply
 state. `seen` reports `seen` or `not_found` for each ID, preserving the first
 Seen time on repeats. A new send starts at `not seen`; replies show their time
 and a deadline action shows `overdue`. Teamup mail appears in its recipient's
@@ -477,10 +475,10 @@ Use `--json` for structured finite output and newline-delimited watch events.
 ## 5. Delete a channel, if needed
 
 Only the room owner can permanently delete a non-global channel. Find its ID
-with `chat channels`, then run:
+with `teamup channels`, then run:
 
 ```sh
-teamup chat delete-channel chn_REPLACE_WITH_CHANNEL_ID
+teamup delete-channel chn_REPLACE_WITH_CHANNEL_ID
 ```
 
 Teamup asks you to type `yes`; scripts may use `--yes --json`. The Web UI also
@@ -495,21 +493,21 @@ the first-party bridge still needs to finish clearing its local copy.
 ## 6. Stop or remove integration
 
 ```sh
-teamup server down
+teamup stop
 teamup connector claude uninstall
 teamup connector codex uninstall
 teamup connector copilot uninstall
 teamup connector opencode uninstall
 ```
 
-`server down` does not change the on-demand setting, kill BYOC harnesses, or
+`teamup stop` does not change the on-demand setting, kill BYOC harnesses, or
 delete native conversations or durable room history. It overrides work in
 progress, and it stays down until the next Teamup use (with on-demand on) or the
-next `teamup server up`. Connector heartbeats do not restart it; the command's
+next `teamup start`. Connector heartbeats do not restart it; the command's
 output says what will. Uninstall only connectors
 you actually installed; it removes Teamup-owned project bootstrap, not harness
 history.
 
 Use `teamup config set on_demand false` only when you intend to change the persistent
-activation preference. `teamup server down --force` is an explicit last resort
+activation preference. `teamup stop --force` is an explicit last resort
 when clean drain cannot finish; see the [recovery guide](recovery.md).

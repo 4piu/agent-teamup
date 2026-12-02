@@ -54,11 +54,11 @@ file that is already there. The room loads the file with the rest of its
 configuration (`teamup config show`, `teamup config reload`), so a defaults
 file the room could not load is refused at install time. A plugin with
 incompatible settings reports setup required. Third-party plugins own their
-private format; run `teamup configure <plugin-id>` to see where the settings
+private format; run `teamup plugin configure <plugin-id>` to see where the settings
 live and follow that plugin's setup instructions. Teamup does not offer a
 generic form editor.
 
-`teamup enable <plugin-id>` enables the selected bundle for this project. On a
+`teamup plugin enable <plugin-id>` enables the selected bundle for this project. On a
 running server, the change takes effect immediately and Teamup attempts to
 start the service once. Plugin status shows its declared resource access. If
 startup fails, the plugin remains enabled but unavailable, with the
@@ -76,12 +76,12 @@ A service's standard error output is kept in
 `.teamup/logs/plugins/<plugin-id>.stderr.log`, plus one previous file ending in
 `.1`; each is at most 64 KiB. The files are private to your user. Teamup
 redacts the service's own session credential, but cannot recognize every
-secret a plugin might print. `teamup destroy` removes these logs. If the log
+secret a plugin might print. `teamup delete` removes these logs. If the log
 cannot be opened safely, the service does not start and the start request
 reports the error.
 
 For a first-party plugin that needs setup, `enable` guides missing settings in
-a terminal before granting access. `teamup configure <plugin-id>` makes later
+a terminal before granting access. `teamup plugin configure <plugin-id>` makes later
 edits. A non-interactive call with missing setup fails with guidance; secrets
 are not accepted as command-line values.
 
@@ -91,7 +91,7 @@ The Web UI is a foreground client, not an enabled service:
 
 ```sh
 teamup install --from . --plugin webui
-teamup webui
+teamup open
 ```
 
 One Web UI server runs per project; a second one for the same project
@@ -123,7 +123,7 @@ and reuses it after restarts. To choose another default, stop the Web UI and edi
 file to contain `{"port":7326}` with an integer from 1 through 65535. An
 occupied port or an invalid or unreadable file fails visibly; the server
 does not choose a replacement port. Changing the port may require pairing again.
-`teamup webui --listen HOST:PORT` overrides the address for that run only,
+`teamup open --listen HOST:PORT` overrides the address for that run only,
 without reading or changing the saved default, including when you explicitly
 choose port `0`. A specific address accepts only itself (and the name you
 gave) as the host; a wildcard such as `0.0.0.0:7326` accepts any host name on
@@ -258,9 +258,9 @@ deletes its files; files otherwise have no automatic age-based cleanup.
 
 Only the Web UI's actions count as use of the room: sending, dismissing,
 changing settings, pausing. Viewing, scrolling history and the live stream do
-not. So an open but unused tab does not keep the server up. When the server
+not. So an open but unused tab does not keep the server running. When the server
 stops, the tab cannot start it again. It shows "disconnected; the room may be
-stopped" with the command to start it (`teamup server up`, or open the Web UI
+stopped" with the command to start it (`teamup start`, or open the Web UI
 again). It says "stopped" only after it saw an explicit stop.
 
 ## Session manager
@@ -272,23 +272,17 @@ Then install and enable the session-manager bundle:
 
 ```sh
 teamup install --from . --plugin session-manager
-teamup server up -d
-teamup enable teamup.session-manager
-teamup worker options
-teamup worker spawn
+teamup start
+teamup plugin enable teamup.session-manager
+teamup agent hosts
+teamup help agent create
 ```
 
-`worker spawn` presents numbered harness, model, and effort choices when run
-in a terminal without `--harness`. `worker options` is read-only: its
-availability is an observation, not a reservation. Codex and OpenCode can
-expose native catalogs; an unknown default is not invented. Claude and
-Copilot cannot enumerate a reliable pre-creation model/effort catalog in
-this profile, so leaving those values out asks the harness to use its native
-defaults. A named preset is optional. Explicit model/effort values for Claude
-or Copilot require a matching preset that Teamup can validate before creating
-a conversation. A Codex `setup_required` catalog result can still allow a
-managed launch to prepare its project hook; explicit hook trust remains your
-decision, and the launch must be retried after trust is granted.
+Use `teamup agent hosts` to find connected hosts, adapters and model
+choices. Availability is an observation, not a reservation. For a guided
+creation flow, select Add an agent in the Web UI. If a Codex launch asks for
+hook trust, review the hook in Codex before retrying.
+
 Chat message priorities are urgent, normal and low. Connectors plan native
 mail landings from addressed messages and persist their own delivery checkpoint.
 Whole messages accepted by a landing or presented by a tool report Seen;
@@ -298,30 +292,26 @@ Teamup reminder or explanation. See [message delivery](message-delivery.md)
 for timing, limits, text and recovery. Native route details are implementation
 evidence, not sender-selectable methods.
 
-For scripts, supply the selections and confirmation explicitly:
+For scripts, use a template from the room's configuration and supply the
+project folder, model and agent name:
 
 ```sh
-teamup worker spawn --harness codex --model REPLACE_WITH_ADVERTISED_ID --yes
-teamup worker spawn --harness claude --yes
+teamup agent create --template TEMPLATE_ID --folder . --model MODEL_ID --name "Agent name"
 ```
 
-Scripted spawn and enrollment require an explicit harness ID; they never
-silently replace a conversation that cannot be resumed. The same operations
-remain available through `teamup service invoke` for advanced clients.
-Use `teamup service operations teamup.session-manager` to inspect that
-service's public operation names and input contracts.
-Existing-conversation enrollment requires the exact native conversation ID
-from Codex, Copilot, or OpenCode:
+Use `teamup config show` for template IDs and `teamup agent hosts` for host IDs
+and offered models. Commands return when admitted. Use
+`teamup agent history MEMBER_ID` to inspect the outcome.
+
+To enroll an existing conversation, use its exact native conversation ID:
 
 ```sh
-teamup worker enroll --harness copilot --native-id REPLACE_WITH_NATIVE_SESSION_UUID --yes
+teamup agent add --template TEMPLATE_ID --adapter ADAPTER_ID --conversation NATIVE_ID --name "Agent name"
 ```
 
-For Codex, use its thread ID; for OpenCode, use its root-session ID.
-`worker enroll` can prompt for the ID in a terminal. Claude
-existing-conversation enrollment is not implemented; Teamup
-rejects it before starting native work. A native conversation remains owned
-by its harness and survives Teamup process loss.
+For Codex, use its thread ID. For OpenCode, use its root-session ID.
+The native conversation remains owned by its harness and survives Teamup
+process loss.
 
 Enrolling an existing Codex conversation after its BYOC connector disconnects
 retains the same room member and history. Teamup does not allow a second active
@@ -330,17 +320,15 @@ controller to attach to that member while the first remains online.
 To inspect and control a managed worker:
 
 ```sh
-teamup worker list
-teamup worker show
-teamup worker pause
-teamup worker resume
+teamup agent list
+teamup agent history MEMBER_ID
+teamup agent pause MEMBER_ID
+teamup agent resume MEMBER_ID
 ```
 
-In a terminal, `show`, `pause`, and `resume` offer a numbered binding list and
-the changing actions ask for confirmation. In a script, supply the binding ID
-and `--yes` for a changing action; `--json` is available for structured output.
-These commands inspect the latest binding state before acting, so an outdated
-choice fails instead of controlling a different worker.
+Use the member ID from `teamup agent list --json`. These commands accept
+`--json` for structured output. The list reports current state and history
+shows the outcomes of admitted commands.
 
 Pause is available for managed Codex and Claude workers. The first Pause
 cancels queued-but-not-started messages admitted before its fence. It returns
@@ -375,7 +363,7 @@ timeout setting or public ACP Stop task control is added.
 For a Codex worker in `pausing`, you can separately request interruption:
 
 ```sh
-teamup worker stop-task
+teamup agent stop-task MEMBER_ID
 ```
 
 Stop task is available only for Codex in this state. It reports success only
@@ -476,7 +464,7 @@ if either cannot be confirmed, the worker remains unavailable for inspection.
 Disabling session manager stops Teamup-owned controllers and preserves native
 conversations and room history. The active controller count may be unknown
 or change before shutdown, so the CLI asks for confirmation; scripts must
-pass `teamup disable teamup.session-manager --yes`.
+pass `teamup plugin disable teamup.session-manager --yes`.
 
 The automatic managed setup has local tests, but its full native workflow has
 not yet been verified with every harness installation. Teamup does not reject
@@ -500,9 +488,9 @@ non-symlink regular file owned by your OS user with mode `0600`. Then:
 
 ```sh
 teamup install --from . --plugin discord-bridge
-teamup configure teamup.discord-bridge
-teamup server up -d
-teamup enable teamup.discord-bridge
+teamup plugin configure teamup.discord-bridge
+teamup start
+teamup plugin enable teamup.discord-bridge
 teamup plugin status teamup.discord-bridge
 ```
 
@@ -523,15 +511,15 @@ manifest, argument, or environment variable.
 ## Disable or remove
 
 ```sh
-teamup disable teamup.session-manager  # confirms worker-controller shutdown
+teamup plugin disable teamup.session-manager  # confirms worker-controller shutdown
 teamup plugin remove teamup.session-manager
 ```
 
 For the Web UI, close it and run `teamup plugin remove teamup.webui`; it has
 no project enablement. Removing a selection does not delete active plugin
-configuration. `teamup destroy --dry-run` previews recognized project-owned
+configuration. `teamup delete --dry-run` previews recognized project-owned
 plugin configuration trees, including private files without printing their
-contents. `teamup destroy` requires confirmation and removes those trees with
+contents. `teamup delete` requires confirmation and removes those trees with
 the project, while preserving provider-native conversations. Files deliberately
 kept outside `.teamup`, such as the Discord source token file, remain yours to
 remove separately.

@@ -11,7 +11,7 @@ with Go installed. Building the Web UI also requires Node.js and npm.
 go run ./cmd/teamup self-update --from .
 teamup init
 teamup install --from . --core
-teamup diagnostics
+teamup check
 ```
 
 `bootstrap` builds the `teamup` manager and `teamup-core` server, initializes
@@ -24,7 +24,7 @@ directory by default. From the source checkout, target another project with:
 cd /path/to/project
 teamup init
 teamup install --from /path/to/checkout --core
-cd /path/to/project && teamup diagnostics
+cd /path/to/project && teamup check
 ```
 
 Paths supplied to `--project` may be relative to the current directory. Use
@@ -35,7 +35,7 @@ development manager against the chosen project, so you do not need to adjust
 ```sh
 teamup help
 teamup connector codex install
-teamup chat members
+teamup members
 ```
 
 If you change the manager or core source, stop the project server and close
@@ -59,9 +59,9 @@ yourself:
 ```sh
 teamup install --from . --plugin session-manager
 teamup install --from . --plugin session-manager
-teamup server up -d
-teamup enable teamup.session-manager
-teamup worker options
+teamup start
+teamup plugin enable teamup.session-manager
+teamup agent hosts
 ```
 
 Managed workers started this way use the project's installed core, so no
@@ -77,7 +77,7 @@ To try the Web UI:
 
 ```sh
 teamup install --from . --plugin webui
-teamup webui
+teamup open
 ```
 
 The Web UI plugin build automatically runs its npm install and frontend build
@@ -86,7 +86,7 @@ bridge setup notes are retained for future work; do not enable it for current
 testing.
 
 For supported managed harnesses, install the session-manager bundle and use
-`teamup worker enroll` with the exact native conversation ID. See the
+`teamup agent add` with the exact native conversation ID. See the
 [plugins guide](plugins.md) for enrollment.
 
 To install a plugin into another project, pass `--project` before the helper
@@ -97,7 +97,7 @@ cd /path/to/project
 teamup init
 teamup install --from /path/to/checkout --core
 cd /path/to/project && teamup install --from /path/to/checkout --plugin webui
-cd /path/to/project && teamup webui
+cd /path/to/project && teamup open
 ```
 
 Installing an updated service bundle preserves enablement. A running server
@@ -111,15 +111,15 @@ The switch is read at startup. Profile requests use the existing local
 endpoint and require the same OS user as the server.
 
 ```sh
-teamup server down
-TEAMUP_PROFILING=1 teamup server up -d
+teamup stop
+TEAMUP_PROFILING=1 teamup start
 
-teamup diagnostics profile cpu --seconds 10
-teamup diagnostics profile heap
-teamup diagnostics profile allocs
-teamup diagnostics profile goroutine
-teamup diagnostics profile mutex
-teamup diagnostics profile block
+teamup check profile cpu --seconds 10
+teamup check profile heap
+teamup check profile allocs
+teamup check profile goroutine
+teamup check profile mutex
+teamup check profile block
 ```
 
 The command prints the saved path under `.teamup/logs/profiles/`. Open it with
@@ -141,7 +141,7 @@ go clean
 `clean` removes only generated files under this checkout's `build/dev`. It
 does not remove a project's `.teamup` state or its installed plugin copies.
 To preview a project's complete Teamup cleanup, use
-`teamup destroy --dry-run` before `destroy`.
+`teamup delete --dry-run` before `teamup delete`.
 
 For Web UI changes, run its unit, mock-browser, and real-room browser checks
 from `plugins/webui`:
