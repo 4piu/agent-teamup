@@ -65,3 +65,20 @@ it.each(["commit-first","frame-first","other-focus","navigation"] as const)("A-9
   else if(order==="other-focus")expect(document.activeElement).toBe(other);
   else expect(document.activeElement).toBe(host.querySelector("#message-scroller"));
 });
+
+it("both pagers are disabled while either end reads, and only the reading one says Loading (MB-11)",async()=>{
+  const {controller,complete}=await mount();
+  await act(async()=>complete());
+  const c=controller as unknown as {patch:(patch:object)=>void;newerOwner?:number;olderOwner?:number;channelRequest:number};
+  await act(async()=>c.patch({hasMore:true,hasNewer:true}));
+  const pagers=()=>({older:host.querySelector<HTMLButtonElement>(".load-older")!,newer:host.querySelector<HTMLButtonElement>(".load-newer")!});
+  expect([pagers().older.disabled,pagers().newer.disabled]).toEqual([false,false]);
+  c.newerOwner=c.channelRequest;await act(async()=>c.patch({}));
+  expect([pagers().older.disabled,pagers().newer.disabled]).toEqual([true,true]);
+  expect([pagers().older.textContent,pagers().newer.textContent]).toEqual(["Load older messages","Loading…"]);
+  c.newerOwner=undefined;c.olderOwner=c.channelRequest;await act(async()=>c.patch({}));
+  expect([pagers().older.disabled,pagers().newer.disabled]).toEqual([true,true]);
+  expect([pagers().older.textContent,pagers().newer.textContent]).toEqual(["Loading…","Load newer messages"]);
+  c.olderOwner=undefined;await act(async()=>c.patch({}));
+  expect([pagers().older.disabled,pagers().newer.disabled]).toEqual([false,false]);
+});

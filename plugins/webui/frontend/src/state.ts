@@ -165,10 +165,22 @@ export class RoomController {
   private snapshotTimer?: number;
   private following = true;
   private readonly channelHeads = new Map<string, number>();
-  private newerRead?: Promise<void>;
+  private newerRead?: {request: number; promise: Promise<void>};
   private newerPagingError?: string;
   private newerErrorDismissed = false;
   private announcementFloor = 0;
+  // The messages of the selected channel the controller knows of that the window lacks (MB-10, MB-11): sequence -> whether it counts as newer
+  // (another member's, announced after the newest shown). hasNewer and newerCount are derived from it in `patch`, never carried.
+  private readonly missing = new Map<number, boolean>();
+  private countMissing(): number { let count = 0; for (const counted of this.missing.values()) if (counted) count++; return count; }
+  // Set when a Jump's read failed: the window may have a gap below its end, so Retry is the latest-page read, not a forward page (MB-10).
+  private latestRetry?: {channel: string; request: number};
+  private get latestRetryChannel(): string | undefined { return this.latestRetry?.request === this.channelRequest ? this.latestRetry.channel : undefined; }
+  // Which request's read owns each loading flag. The flags are derived from them in `patch`: a read owns its flag only while its request is the
+  // current one, so any takeover (a refresh, opening a message, a channel change, another Jump) releases what a superseded read held (MB-11a).
+  private olderOwner?: number;
+  private newerOwner?: number;
+  private ownRead(read: {request: number; promise: Promise<void>} | undefined): Promise<void> | undefined { return read?.request === this.channelRequest ? read.promise : undefined; }
   get newerError(): string | undefined { return this.newerPagingError; }
   get newerErrorHidden(): boolean { return this.newerErrorDismissed; }
   dismissNewerError(): void { this.newerErrorDismissed = true; this.patch({}); }
@@ -177,7 +189,7 @@ export class RoomController {
   private unreadEntryChannel?: string;
   private unreadEntryCaptured = false;
   private unreadChannelActive = true;
-  private olderRead?: Promise<void>;
+  private olderRead?: {request: number; promise: Promise<void>};
   private refreshRead?: Promise<void>;
   // Background reads that failed while older data stayed on screen, by what was read (AT-144 D1).
   private readonly staleReads = new Map<string, () => Promise<unknown>>();
@@ -334,15 +346,17 @@ export class RoomController {
     this.pagingErrorDismissed = false;
     this.following = true;
     this.newerPagingError = undefined;
-    this.newerRead = undefined;
-    this.patch({hasNewer: false, newerCount: 0, loadingNewer: false, selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, loadingOlder: true, error: undefined, messageChange: this.messageChange("channel")});
+    this.olderOwner = request;
+    this.patch({hasNewer: false, newerCount: 0, selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, error: undefined, messageChange: this.messageChange("channel")});
     try {
       const page = await this.fetchHistory(channelID, this.firstPageBound());
       if (request !== this.channelRequest || this.stopped) return;
+      if (this.olderOwner === request) this.olderOwner = undefined;
       this.acceptLatestPage(channelID, page, headBeforeRead, "channel");
     } catch (error) {
       if (request !== this.channelRequest || this.stopped) return;
-      this.patch({loadingOlder: false, error: describeError(error)});
+      if (this.olderOwner === request) this.olderOwner = undefined;
+      this.patch({error: describeError(error)});
     }
   }
 
@@ -448,10 +462,9 @@ export class RoomController {
     this.channelRequest++;
     this.following = false;
     this.pagingError = undefined; this.pagingErrorDismissed = false;
-    this.newerPagingError = undefined; this.newerErrorDismissed = false;
-    this.olderRead = undefined; this.newerRead = undefined;
+    this.newerPagingError = undefined; this.newerErrorDismissed = false; this.missing.clear();
     this.patch({...historyState(older), messages: mergeMessages(historyState(older).messages, later.messages), selectedChannelID: channel,
-      submission: this.messageSubmission(channel), loadingNewer: false, newerCount: 0, error: undefined, messageChange: this.messageChange("jump")});
+      submission: this.messageSubmission(channel), newerCount: 0, error: undefined, messageChange: this.messageChange("jump")});
     return true;
   }
 
@@ -503,7 +516,8 @@ export class RoomController {
         if (this.state.messages.at(-1)?.accepted_sequence === after) return false;
         continue;
       }
-      if (this.state.loadingOlder && this.olderRead) { await this.olderRead; continue; }
+      const olderReading = this.state.loadingOlder ? this.ownRead(this.olderRead) : undefined;
+      if (olderReading) { await olderReading; continue; }
       const cursor = this.state.olderCursor;
       if (!this.state.hasMore || cursor === undefined) return false;
       await this.loadOlder(false, current);
@@ -515,15 +529,17 @@ export class RoomController {
   }
 
   loadOlder(automatic = false, stillCurrent: () => boolean = () => true): Promise<void> {
-    const {selectedChannelID, olderCursor, loadingOlder, hasMore} = this.state;
-    if (!selectedChannelID || olderCursor === undefined || loadingOlder || !hasMore || (automatic && this.pagingError)) return Promise.resolve();
+    const {selectedChannelID, olderCursor, loadingOlder, loadingNewer, hasMore} = this.state;
+    // One direction at a time: the window limit trims the end opposite to the page added, so a read of the other direction started meanwhile would no longer abut it.
+    if (!selectedChannelID || olderCursor === undefined || loadingOlder || loadingNewer || !hasMore || (automatic && this.pagingError)) return Promise.resolve();
     const request = this.channelRequest;
     this.following = false;
     // `Loading…` is on the screen before the request goes out, whatever started it.
-    this.viewCommit(() => this.patch({loadingOlder: true}));
+    this.olderOwner = request;
+    this.viewCommit(() => this.patch({}));
     const reading = this.readOlder(selectedChannelID, olderCursor, request, stillCurrent);
-    this.olderRead = reading;
-    void reading.finally(() => { if (this.olderRead === reading) this.olderRead = undefined; });
+    const own = this.olderRead = {request, promise: reading};
+    void reading.finally(() => { if (this.olderRead === own) this.olderRead = undefined; });
     return reading;
   }
 
@@ -532,29 +548,39 @@ export class RoomController {
       const page = await this.fetchHistory(selectedChannelID, olderCursor);
       await this.viewSettled();
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
-      if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
+      if (!stillCurrent()) { this.olderOwner = undefined; this.patch({}); return; }
       this.pagingError = undefined;
       this.pagingErrorDismissed = false;
       // The add is one synchronous commit, in the task that saw the list able to write.
+      this.olderOwner = undefined;
       this.viewCommit(() => this.patch({...historyState(page), messages: mergeMessages(this.state.messages, page.messages), messageChange: this.messageChange("older")}));
     } catch (error) {
       if (request !== this.channelRequest || this.state.selectedChannelID !== selectedChannelID || this.stopped) return;
-      if (!stillCurrent()) { this.patch({loadingOlder: false}); return; }
+      if (!stillCurrent()) { this.olderOwner = undefined; this.patch({}); return; }
       this.pagingError = describeError(error);
       this.pagingErrorDismissed = false;
-      this.patch({loadingOlder: false});
+      this.olderOwner = undefined;
+      this.patch({});
     }
   }
 
   /** The next forward page is returned oldest first by the unchanged messages route. */
   loadNewer(automatic = false): Promise<void> {
-    if (this.newerRead) return this.newerRead;
+    const reading0 = this.ownRead(this.newerRead);
+    if (reading0) return reading0;
     const {selectedChannelID: channel, messages, hasNewer, loadingOlder} = this.state;
     const after = messages.at(-1)?.accepted_sequence;
     if (!channel || after === undefined || !hasNewer || loadingOlder || automatic && this.newerPagingError) return Promise.resolve();
+    if (this.latestRetryChannel === channel) {
+      const retrying = this.jumpToLatest(true);
+      const own = this.newerRead = {request: this.channelRequest, promise: retrying};
+      void retrying.finally(() => { if (this.newerRead === own) this.newerRead = undefined; });
+      return retrying;
+    }
     const request = this.channelRequest;
     const headBeforeRead = this.channelHeads.get(channel) ?? 0;
-    this.viewCommit(() => this.patch({loadingNewer: true}));
+    this.newerOwner = request;
+    this.viewCommit(() => this.patch({}));
     const reading = (async () => {
       try {
         const query = new URLSearchParams({channel_id:channel, after_sequence:String(after), limit:String(historyPageSize)});
@@ -567,51 +593,94 @@ export class RoomController {
         // has_more proves a later message exists even if its stream event has not arrived yet.
         if (page.has_more) this.channelHeads.set(channel, Math.max(this.channelHeads.get(channel) ?? 0, pageHead+1));
         else this.acceptPageHead(channel, pageHead, headBeforeRead);
-        const count = page.messages.filter(m => m.accepted_sequence > this.announcementFloor && m.sender_member_id !== this.state.snapshot?.caller.member_id).length;
         const combined = mergeMessages(this.state.messages, page.messages);
-        this.viewCommit(() => this.patch({messages:combined, loadingNewer:false, newerCount:Math.max(0,(this.state.newerCount ?? 0)-count),
-          messageChange:this.messageChange("newer")}));
+        if (this.newerOwner === request) this.newerOwner = undefined;
+        this.viewCommit(() => this.patch({messages:combined, messageChange:this.messageChange("newer")}));
       } catch (error) {
         if (request !== this.channelRequest || this.stopped) return;
         this.newerPagingError = describeError(error); this.newerErrorDismissed = false;
-        this.patch({loadingNewer:false});
+        if (this.newerOwner === request) this.newerOwner = undefined;
+        this.patch({});
       }
     })();
-    this.newerRead = reading;
-    void reading.finally(() => { if (this.newerRead === reading) this.newerRead = undefined; });
+    const own = this.newerRead = {request, promise: reading};
+    void reading.finally(() => { if (this.newerRead === own) this.newerRead = undefined; });
     return reading;
   }
 
   private acceptPageHead(channel: string, pageHead: number, headBeforeRead: number): void {
     const current = this.channelHeads.get(channel) ?? 0;
     this.channelHeads.set(channel, Math.max(pageHead, current > headBeforeRead ? current : 0));
+    // A head the room's own page settles below a message we only announced: that message is not there (MB-10).
+    const head = this.channelHeads.get(channel) ?? 0;
+    if (channel === this.state.selectedChannelID) for (const sequence of [...this.missing.keys()]) if (sequence > head) this.missing.delete(sequence);
   }
 
   private acceptLatestPage(channel: string, page: MessagePage, headBeforeRead: number, reason: "channel"|"latest"): void {
     this.acceptPageHead(channel, Math.max(0,...page.messages.map(m=>m.accepted_sequence)), headBeforeRead);
     // Keep arrivals already shown while this latest-page read was in flight.
     const concurrent = this.state.messages.filter(m=>m.accepted_sequence > headBeforeRead);
-    const loadedCount = page.messages.filter(m=>m.accepted_sequence > this.announcementFloor && m.sender_member_id !== this.state.snapshot?.caller.member_id).length;
     this.patch({...historyState(page), messages:mergeMessages(page.messages,concurrent),
-      newerCount:Math.max(0,(this.state.newerCount ?? 0)-loadedCount), messageChange:this.messageChange(reason)});
+      messageChange:this.messageChange(reason)});
   }
 
-  async jumpToLatest(): Promise<void> {
+  // The Jump whose window follows the latest (MB-10): its own request, the channel, and what the window held at its first publication.
+  private jumpFollowing?: {request: number; channel: string};
+  private windowEnd(): number { return this.state.messages.at(-1)?.accepted_sequence ?? 0; }
+
+  /** `retry`: the person's Retry after a failed Jump read, shown on the newer pager (MB-11a); otherwise the Jump itself. */
+  async jumpToLatest(retry = false): Promise<void> {
     const channel = this.state.selectedChannelID;
     if (!channel) return;
-    const request = ++this.channelRequest;
+    let request = ++this.channelRequest;
     const headBeforeRead = this.channelHeads.get(channel) ?? 0;
     this.following = true;
-    this.patch({loadingOlder:true, loadingNewer:false});
+    if (retry) this.newerOwner = request; else this.olderOwner = request;
+    this.patch({});
+    let following: {request: number; channel: string} | undefined;
+    // A publication that replaces the window supersedes every read started against the window it replaced (an older or forward page the
+    // person asked for meanwhile would no longer abut it): each publication of this Jump takes a new request, and the Jump keeps what it
+    // owns itself (MB-10).
+    const takeRequest = () => {
+      const previous = request;
+      request = ++this.channelRequest;
+      if (following) following.request = request;
+      if (retry && this.newerOwner === previous) this.newerOwner = request;
+      if (retry && this.newerRead?.request === previous) this.newerRead.request = request;
+    };
     try {
       const page = await this.fetchHistory(channel, this.firstPageBound());
       if (request !== this.channelRequest || this.stopped) return;
-      this.newerPagingError = undefined; this.pagingError = undefined;
+      this.newerPagingError = undefined; this.pagingError = undefined; this.latestRetry = undefined;
+      if (this.olderOwner === request) this.olderOwner = undefined;
       this.acceptLatestPage(channel, page, headBeforeRead, "latest");
+      // Messages the room accepted while this read was in flight lie beyond the page: read the latest page again, as the room now knows it,
+      // until the window reaches the channel's head, so the view ends at the newest message (MB-10). A failed read stays visible as the
+      // newer-page error with the count intact.
+      // From the first publication on the window follows the latest: a message of this channel read meanwhile appends as a live arrival
+      // (MB-11) and the next page's merge keeps it, so a steady stream needs at most one further read.
+      following = this.jumpFollowing = {request, channel};
+      try {
+        for (let end = this.windowEnd(); !this.stopped && request === this.channelRequest && this.state.hasNewer;) {
+          const head = this.channelHeads.get(channel) ?? 0;
+          const again = await this.fetchHistory(channel, this.firstPageBound());
+          if (request !== this.channelRequest || this.stopped) return;
+          takeRequest();
+          this.acceptLatestPage(channel, again, head, "latest");
+          const next = this.windowEnd();
+          if (next === end) break;
+          end = next;
+        }
+      } finally { if (this.jumpFollowing === following) this.jumpFollowing = undefined; }
+      if (retry && request === this.channelRequest && !this.stopped) { if (this.newerOwner === request) this.newerOwner = undefined; this.patch({}); }
     } catch (error) {
       if (request !== this.channelRequest || this.stopped) return;
+      // The window keeps every message it shows; what it lacks stays in `missing`, so the pager, the count and Retry follow from it.
+      this.latestRetry = {channel, request};
       this.newerPagingError = describeError(error); this.newerErrorDismissed = false;
-      this.patch({loadingOlder:false});
+      if (this.olderOwner === request) this.olderOwner = undefined;
+      if (this.newerOwner === request) this.newerOwner = undefined;
+      this.patch({});
     }
   }
 
@@ -862,6 +931,7 @@ export class RoomController {
     const priorHead = Math.max(this.state.messageFeedHead ?? 0, this.state.messages.at(-1)?.accepted_sequence ?? 0);
     const stale = () => generation !== this.generation || refresh !== this.refreshRequest || this.stopped;
     const channelRequest = ++this.channelRequest;
+    this.patch({});
     if (connection !== "refresh") this.patch({connection, error: undefined});
     try {
       const snapshot = await this.transport.fetchJSON<RoomSnapshot>("/api/v1/snapshot");
@@ -1459,8 +1529,9 @@ export class RoomController {
         const previousHead = this.channelHeads.get(found.channel_id) ?? 0;
         this.channelHeads.set(found.channel_id, Math.max(previousHead, found.accepted_sequence));
         if (found.channel_id !== this.state.selectedChannelID) continue;
-        if (this.state.hasNewer && found.accepted_sequence > (messages.at(-1)?.accepted_sequence ?? 0)) {
-          if (found.accepted_sequence > this.announcementFloor && found.sender_member_id !== memberID) this.patch({newerCount:(this.state.newerCount ?? 0)+1});
+        if (this.state.hasNewer && found.accepted_sequence > (messages.at(-1)?.accepted_sequence ?? 0) && !(this.jumpFollowing?.request === this.channelRequest && this.jumpFollowing.channel === found.channel_id)) {
+          this.missing.set(found.accepted_sequence, found.accepted_sequence > this.announcementFloor && found.sender_member_id !== memberID);
+          this.patch({newerCount: this.countMissing()});
           continue;
         }
         added = true;
@@ -1472,9 +1543,7 @@ export class RoomController {
       }
       if (outcomes.some((outcome) => outcome.failed !== undefined)) this.scheduleAuthoritativeRefetch(generation);
       const head = Math.max(this.state.messageFeedHead ?? 0, ...outcomes.map((outcome) => outcome.message?.accepted_sequence ?? 0));
-      const keptEnd=!this.following&&messages.length>messageWindowLimit?messages[messageWindowLimit-1].accepted_sequence:Infinity;
-      const newlyHidden=!wasBehind?outcomes.filter(outcome=>outcome.message&&outcome.message.channel_id===this.state.selectedChannelID&&outcome.message.accepted_sequence>Math.max(oldEnd,keptEnd)&&outcome.message.sender_member_id!==memberID).length:0;
-      if (read) this.patch({...(newlyHidden?{newerCount:(this.state.newerCount??0)+newlyHidden}:{}),...(added || removed ? {messages, messageChange: this.messageChange(added ? "live" : "resync")} : {}),
+      if (read) this.patch({...(added || removed ? {messages, messageChange: this.messageChange(added ? "live" : "resync")} : {}),
         messageFeedRevision: (this.state.messageFeedRevision ?? 0) + 1, messageFeedHead: head});
       if (unreadChanged) this.scheduleUnreadRead();
       // Only an announcement with files moves the attachment lists (P-5).
@@ -1870,18 +1939,31 @@ export class RoomController {
   }
 
   private patch(patch: Partial<RoomView>): void {
+    patch.loadingOlder = this.olderOwner !== undefined && this.olderOwner === this.channelRequest;
+    patch.loadingNewer = this.newerOwner !== undefined && this.newerOwner === this.channelRequest;
     if (patch.messages) {
       const all = patch.messages;
+      if (patch.selectedChannelID !== undefined && patch.selectedChannelID !== this.state.selectedChannelID) { this.missing.clear(); }
       const fromStart = patch.messageChange?.reason === "newer" || patch.messageChange?.reason === "latest" || patch.messageChange?.reason !== "older" && this.following;
       if (all.length > messageWindowLimit) {
         patch.messages = fromStart ? all.slice(-messageWindowLimit) : all.slice(0,messageWindowLimit);
+        // Arrivals shown and now trimmed off the end are known messages the window lacks.
+        if (!fromStart) {
+          const shownEnd = this.state.messages.at(-1)?.accepted_sequence ?? 0, memberID = this.state.snapshot?.caller.member_id;
+          for (const trimmed of all.slice(messageWindowLimit)) if (trimmed.accepted_sequence > shownEnd) this.missing.set(trimmed.accepted_sequence, trimmed.sender_member_id !== memberID);
+        }
         if (fromStart) { patch.hasMore = true; patch.olderCursor = patch.messages[0].accepted_sequence-1; }
       }
       const channel = patch.selectedChannelID ?? this.state.selectedChannelID;
       const last = patch.messages.at(-1)?.accepted_sequence ?? 0;
-      patch.hasNewer = patch.messages.length>0 && (this.channelHeads.get(channel ?? "") ?? 0) > last;
+      const shownSequences = new Set(patch.messages.map(m => m.accepted_sequence));
+      // Known messages the window shows, or that lie below its first message (older history, which Load older reaches), are not newer.
+      const first = patch.messages[0]?.accepted_sequence ?? 0;
+      for (const sequence of [...this.missing.keys()]) if (shownSequences.has(sequence) || sequence < first) this.missing.delete(sequence);
+      patch.hasNewer = patch.messages.length>0 && ((this.channelHeads.get(channel ?? "") ?? 0) > last || this.missing.size > 0);
       if (patch.hasNewer && !this.state.hasNewer) this.announcementFloor = this.state.messages.at(-1)?.accepted_sequence ?? 0;
-      if (!patch.hasNewer) patch.newerCount = 0;
+      patch.newerCount = patch.hasNewer ? this.countMissing() : 0;
+      if (!patch.hasNewer) this.missing.clear();
       const {messages, changed} = this.currentBatches(patch.messages,true);
       patch = {...patch, messages, ...(changed && patch.questionRevision === undefined ? {questionRevision: (this.state.questionRevision ?? 0) + 1} : {})};
     }

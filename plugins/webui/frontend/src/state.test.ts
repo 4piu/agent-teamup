@@ -304,14 +304,88 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   t.responses.push({messages:[{...page(401).messages[0],sender_member_id:"peer"}],has_more:false});await c.loadNewer();
   expect(c.current().messages.at(-1)?.id).toBe("msg_401");expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
- it("keeps an announcement arriving during Jump reachable",async()=>{
+ // MB-10: a message the room accepts while Jump's read is in flight is read from the room right after the page, so the view ends at the newest message.
+ const jumpWithArrival=async(configure:(t:FakeTransport,source:FakeSource,announce:(n:number)=>void)=>void,after:(t:FakeTransport)=>void,answer=raceRange(361,400))=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
   const c=new RoomController(t);await c.start();await c.loadOlder();
   const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.jumpToLatest();
-  const source=t.sources[0];source.emit("live.snapshot",live());t.messageReads.set("msg_401",[{...page(401).messages[0],sender_member_id:"peer"}]);
-  source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
+  const source=t.sources[0];source.emit("live.snapshot",live());
+  const announce=(n:number)=>{source.emit("durable.event",{sequence:n,event_type:"message.accepted",resource_type:"message",resource_id:`msg_${n}`});t.runTimer(t.timers.length-1);};
+  configure(t,source,announce);await settle();
+  after(t);pending.resolve(answer);await reading;
+  return c;
+ };
+ const peer=(n:number)=>({...page(n).messages[0],sender_member_id:"peer"});
+ it("a message accepted while Jump's read is in flight is shown at the end, with nothing left counted",async()=>{
+  const c=await jumpWithArrival((t,_s,announce)=>{t.messageReads.set("msg_401",[peer(401)]);announce(401);},t=>t.responses.push(raceRange(362,401,true)));
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(401);expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
+ });
+ it("Jump does not show a gap when an earlier announcement's own read fails: the latest page is read again",async()=>{
+  const slow=deferred<Message>();
+  const c=await jumpWithArrival((t,_s,announce)=>{
+    t.messageReads.set("msg_401",[slow.promise]);t.messageReads.set("msg_402",[peer(402)]);announce(401);announce(402);
+  },t=>{slow.reject(new HTTPError(503,"unavailable"));t.responses.push(raceRange(303,402,true));},raceRange(301,400));
+  expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([400,401,402]);
+  expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
+ });
+ it("Jump does not wait for a read of another channel",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.jumpToLatest();
+  const source=t.sources[0];source.emit("live.snapshot",live());
+  t.messageReads.set("msg_build_1",[deferred<Message>().promise]);
+  source.emit("durable.event",{sequence:900,event_type:"message.accepted",resource_type:"message",resource_id:"msg_build_1"});t.runTimer(t.timers.length-1);await settle();
   pending.resolve(raceRange(361,400));await reading;
-  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(400);expect(c.current().loadingOlder).toBe(false);c.stop();
+ });
+ it("when the room's next page cannot be read, Jump leaves the window with the newer-page error and the arrival counted",async()=>{
+  const c=await jumpWithArrival((t,_s,announce)=>{t.messageReads.set("msg_401",[peer(401)]);announce(401);},t=>t.responses.push(new Error("offline")));
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(400);expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});expect(c.newerError).toBeTruthy();c.stop();
+ });
+ it("under a steady stream Jump reads the latest page at most twice and ends at the newest message with nothing counted (MB-10)",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const history=()=>t.requests.filter(path=>path.includes("at_or_before_sequence")).length;
+  const before=history();
+  const first=deferred<MessagePage>(),second=deferred<MessagePage>();t.responses.push(first.promise,second.promise);
+  const reading=c.jumpToLatest();
+  const source=t.sources[0];source.emit("live.snapshot",live());
+  const arrive=async(n:number)=>{t.messageReads.set(`msg_${n}`,[peer(n)]);source.emit("durable.event",{sequence:n,event_type:"message.accepted",resource_type:"message",resource_id:`msg_${n}`});t.runTimer(t.timers.length-1);await settle();};
+  await arrive(401);first.resolve(raceRange(361,400));await settle();
+  // The follow-up read is out; more arrive while it is, and every one of them lands in the window as a live arrival.
+  await arrive(402);await arrive(403);
+  // MB-10: until the read lands, 401 (counted before the first publication) is missing below the newer ones; nothing is hidden or counted wrongly.
+  expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([400,402,403]);
+  second.resolve(raceRange(362,401));await reading;
+  expect(history()-before).toBe(2);
+  expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([401,402,403]);
+  expect(c.current()).toMatchObject({hasNewer:false,newerCount:0,loadingOlder:false});c.stop();
+ });
+ it("when the channel head lies beyond what the room returns, Jump ends after one re-read, the head settling to what the room returned",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const history=()=>t.requests.filter(path=>path.includes("at_or_before_sequence")).length;
+  const before=history();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise,raceRange(362,401),raceRange(362,401));
+  const reading=c.jumpToLatest();
+  const source=t.sources[0];source.emit("live.snapshot",live());
+  // 402 is read, then the room no longer returns it: the head stays beyond every page.
+  t.messageReads.set("msg_402",[peer(402)]);source.emit("durable.event",{sequence:402,event_type:"message.accepted",resource_type:"message",resource_id:"msg_402"});t.runTimer(t.timers.length-1);await settle();
+  pending.resolve(raceRange(361,400));await reading;
+  expect(history()-before).toBe(2);
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(401);expect(c.current().loadingOlder).toBe(false);c.stop();
+ });
+ it("an arrival after a later navigation took the window over is counted as newer",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const pending=deferred<MessagePage>();t.responses.push(pending.promise);const reading=c.jumpToLatest();
+  const source=t.sources[0];source.emit("live.snapshot",live());
+  t.messageReads.set("msg_10",[page(10).messages[0]]);t.responses.push(raceRange(1,10),raceRange(11,60,true));
+  expect(await c.openAround("msg_10")).toBe(true);
+  t.messageReads.set("msg_401",[peer(401)]);source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});t.runTimer(t.timers.length-1);await settle();
+  expect(c.current().newerCount).toBe(1);
+  pending.resolve(raceRange(361,400));await reading;
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(60);expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
  });
  it("an older page whose answer arrives while the person's gesture keeps the list from setting the scroll is added when it can, and shows Loading until then (MB-11b(2))",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true)];
@@ -347,6 +421,315 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   expect(c.current().loadingNewer).toBe(true);expect(c.current().messages.at(-1)?.accepted_sequence).toBe(end);
   settled.resolve();await reading;
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(400);c.stop();
+ });
+ const followUp=async(more=false)=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const first=deferred<MessagePage>(),second=deferred<MessagePage>();t.responses.push(first.promise,second.promise);
+  const reading=c.jumpToLatest();const source=t.sources[0];source.emit("live.snapshot",live());
+  const arrive=async(n:number)=>{t.messageReads.set(`msg_${n}`,[peer(n)]);source.emit("durable.event",{sequence:n,event_type:"message.accepted",resource_type:"message",resource_id:`msg_${n}`});t.runTimer(t.timers.length-1);await settle();};
+  await arrive(401);first.resolve(raceRange(361,400,more));await settle();
+  return {t,c,reading,second,arrive};
+ };
+ it("a Jump superseded by a later navigation no longer follows: an arrival in the new window is counted, not appended",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  t.messageReads.set("msg_10",[page(10).messages[0]]);t.responses.push(raceRange(1,10),raceRange(11,60,true));
+  expect(await c.openAround("msg_10")).toBe(true);
+  await arrive(402);
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(60);expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});
+  second.resolve(raceRange(362,401));await reading;
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(60);c.stop();
+ });
+ it("a failed follow-up read keeps what the window shows, with the gap named and Retry filling it (MB-10)",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  await arrive(402);
+  expect(c.current().messages.slice(-2).map(m=>m.accepted_sequence)).toEqual([400,402]);
+  second.reject(new Error("offline"));await reading;
+  expect(c.current().messages.slice(-2).map(m=>m.accepted_sequence)).toEqual([400,402]);
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1,loadingOlder:false});expect(c.newerError).toBeTruthy();
+  t.responses.push(raceRange(363,402,true));await c.loadNewer();
+  expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([400,401,402]);
+  expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});expect(c.newerError).toBeUndefined();c.stop();
+ });
+ it("a failed Retry of the gap keeps the gap, the count and the error",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  await arrive(402);second.reject(new Error("offline"));await reading;
+  t.responses.push(new Error("still offline"));await c.loadNewer();
+  expect(c.current().messages.slice(-2).map(m=>m.accepted_sequence)).toEqual([400,402]);
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});expect(c.newerError).toBeTruthy();
+  // A later change that patches the window (a shown message gone) must not drop the gap: 401 is still missing.
+  t.messageReads.set("msg_399",[new HTTPError(404)]);await c.refreshQuestionMessage("msg_399");
+  expect(c.current().messages.some(m=>m.id==="msg_399")).toBe(false);
+  expect(c.current().messages.slice(-2).map(m=>m.accepted_sequence)).toEqual([400,402]);
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});c.stop();
+ });
+ it("Retry removes each repaired gap from the count if its follow-up fails",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  await arrive(402);
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:1});
+  const retryPage=deferred<MessagePage>(),retryFollowup=deferred<MessagePage>();
+  t.responses.push(retryPage.promise,retryFollowup.promise);
+  const retry=c.loadNewer();
+  await arrive(403);
+  retryPage.resolve(raceRange(363,402));await settle();
+  expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([400,401,402]);
+  await arrive(404);
+  retryFollowup.reject(new HTTPError(503,"unavailable"));await retry;
+  const actual={count:c.current().newerCount,tail:c.current().messages.slice(-4).map(m=>m.accepted_sequence),error:c.newerError};
+  c.stop();
+  expect(actual).toMatchObject({count:1,tail:[400,401,402,404],error:expect.any(String)});
+ });
+ it("Retry repeats the latest-page read even when no arrivals followed publication",async()=>{
+  const {t,c,reading,second}=await followUp();
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  const initial=t.requests.length;
+  t.responses.push({messages:[peer(401)],has_more:false});
+  await c.loadNewer();
+  const request=t.requests.slice(initial).find(path=>path.startsWith("/api/v1/messages?"));
+  c.stop();
+  expect(request).toContain("at_or_before_sequence=401");
+ });
+ it("the newer pager is loading during its gap Retry",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  await arrive(402);
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  const retryPage=deferred<MessagePage>();t.responses.push(retryPage.promise);
+  const retry=c.loadNewer();
+  const whileReading={loadingNewer:c.current().loadingNewer,loadingOlder:c.current().loadingOlder};
+  retryPage.resolve(raceRange(363,402));await retry;c.stop();
+  expect(whileReading).toEqual({loadingNewer:true,loadingOlder:false});
+ });
+ // MB-10/MB-11 as a state machine: after every step, the count is the other members' messages known and missing from the window above the floor,
+ // hasNewer says whether anything known is missing or the head lies beyond, the window stays in order, and no arrival the reader saw is taken back.
+ it("model: any order of arrivals, read successes and failures, Retry and navigation keeps the newer count and pager true to what the window lacks (MB-10)",async()=>{
+  for (let seed=1;seed<=300;seed++) {
+   let random=seed*2654435761%4294967296;const next=(n:number)=>{random=(random*1664525+1013904223)%4294967296;return Math.floor(random/4294967296*n);};
+   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+   const c=new RoomController(t);await c.start();await c.loadOlder();
+   const source=t.sources[0];source.emit("live.snapshot",live());
+   const known=new Map<number,{own:boolean}>();const everArrived=new Set<number>();let modelRetry=false;let room=400,floor=400,navigated=false,navCount=0;
+   const queue:Array<{promise:Promise<MessagePage>;resolve:(page:MessagePage)=>void;reject:(error:Error)=>void;done:boolean}>=[];
+   const reads=()=>t.requests.filter(path=>path.startsWith("/api/v1/messages?"));
+   let offset=reads().length;
+   const history=()=>reads().length-offset;
+   const topUp=()=>{while(queue.length<history()+3){const d=deferred<MessagePage>();const entry={promise:d.promise,resolve:d.resolve,reject:d.reject,done:false};queue.push(entry);t.responses.push(d.promise);}};
+   const trail:string[]=[];const view=()=>c.current();
+   const seqs=()=>view().messages.map(m=>m.accepted_sequence);
+   let previous={hasNewer:view().hasNewer,end:seqs().at(-1)??0,shown:new Set(seqs())};
+   const check=(step:string)=>{
+    const shown=new Set(seqs());const list=seqs();
+    // The floor is the window's end when the reader fell behind: the step in which the pager first showed newer messages.
+    if(view().hasNewer&&!previous.hasNewer)floor=previous.end;
+    const ctx=`seed ${seed} trail ${trail.join(",")} step ${step} newer ${view().hasNewer}/${view().newerCount} window ${list.slice(-4)} ranges ${list.reduce((acc:string[],n,i)=>{if(i===0||n!==list[i-1]+1)acc.push(String(n));if(i===list.length-1||list[i+1]!==n+1)acc[acc.length-1]+='-'+n;return acc;},[]).join(' ')} known ${[...known.keys()]}`;
+    expect(list,ctx).toEqual([...new Set(list)].sort((x,y)=>x-y));
+    let count=0,missing=0;for(const [sequence,item] of known) if(!shown.has(sequence)&&sequence>(list[0]??0)){missing++;if(!item.own&&sequence>floor)count++;}
+    const head=room;
+    // The window has no gaps except messages that arrived and are known to be missing from it.
+    for(let i=1;i<list.length;i++)for(let gap=list[i-1]+1;gap<list[i];gap++)expect(everArrived.has(gap),`${ctx}: unexplained gap at ${gap}`).toBe(true);
+    expect(view().hasNewer,ctx).toBe(missing>0||head>(list.at(-1)??0));
+    if(view().hasNewer)expect(view().newerCount,ctx).toBe(count);else expect(view().newerCount,ctx).toBe(0);
+    // The window limit (300 messages) trims the end opposite to a page added; that is not a seen arrival taken back.
+    if(!navigated&&list.length<300)for(const sequence of previous.shown)if(sequence>400&&sequence>=(list[0]??0))expect(shown.has(sequence),`${ctx}: ${sequence} taken back`).toBe(true);
+    previous={hasNewer:view().hasNewer,end:list.at(-1)??0,shown};
+   };
+   const arrive=async(own:boolean)=>{room++;known.set(room,{own});everArrived.add(room);t.messageReads.set(`msg_${room}`,[{...page(room).messages[0],sender_member_id:own?"mem_human":"peer"}]);
+    source.emit("durable.event",{sequence:room,event_type:"message.accepted",resource_type:"message",resource_id:`msg_${room}`});t.runTimer(t.timers.length-1);await settle();};
+   // Reads sent so far; a read is an orphan once a takeover (a refresh, navigation or another Jump) has superseded its request.
+   const sent:Array<{entry:(typeof queue)[number];path:string;orphan:boolean}>=[];let collected=0;
+   // An older read (a page before the window) is told from a latest-page read by its bound: the cursor lies below the window's end, the latest bound at or above it.
+   const collect=()=>{for(;collected<history();collected++){let path=reads()[offset+collected];const bound=/at_or_before_sequence=(\d+)/.exec(path);if(bound&&Number(bound[1])<(seqs().at(-1)??0)&&!path.endsWith("&older"))path+="&older";sent.push({entry:queue[collected],path,orphan:false});}};
+   const orphanAll=()=>{for(const item of sent)item.orphan=true;};
+   const inflight=()=>sent.filter(({entry})=>!entry.done);
+   const noLoading=(ctx:string)=>{expect(view().loadingNewer??false,`${ctx}: loadingNewer`).toBe(false);expect(view().loadingOlder??false,`${ctx}: loadingOlder`).toBe(false);};
+   const steps=["arrive","arrive-own","jump","resolve","fail","retry","navigate","refresh","older"];let refreshCount=0,olderCount=0;
+   for (let step=0;step<40;step++) {
+    const kind=steps[next(steps.length)];trail.push(kind);
+    if(kind==="arrive")await arrive(false);
+    else if(kind==="arrive-own")await arrive(true);
+    else if(kind==="jump"){topUp();collect();orphanAll();modelRetry=false;void c.jumpToLatest();await settle();collect();}
+    else if(kind==="retry"){topUp();collect();const earlier=sent.length;
+     // The pager's action: an idle newer pager issues a read, a busy one issues none.
+     const idle=view().hasNewer&&!view().loadingNewer&&!view().loadingOlder,readsBefore=reads().length;
+     // Both pagers are disabled while either end reads (MB-11): the page's enabled state is "neither loading", and a press while disabled sends nothing.
+     const busy=!idle;
+     // The route comes from the model: Retry (the latest-page read) after a failed Jump read that nothing has superseded, else the forward read.
+     const expectLatest=modelRetry;if(idle&&expectLatest)modelRetry=false;
+     void c.loadNewer();await settle();collect();
+     if(idle){expect(reads().length,`seed ${seed} trail ${trail.join(",")}: an idle newer pager issues a read`).toBeGreaterThan(readsBefore);
+      const route=reads()[readsBefore];expect(expectLatest?route.includes("at_or_before_sequence"):route.includes("after_sequence"),`seed ${seed} trail ${trail.join(",")}: expected the ${expectLatest?"latest-page":"forward"} read, got ${route}`).toBe(true);}
+     if(busy)expect(reads().length,`seed ${seed} trail ${trail.join(",")}: a busy newer pager issues none`).toBe(readsBefore);
+     // A Retry after a failed Jump is a Jump's latest-page read: it takes the request over.
+     if(sent.slice(earlier).some(item=>item.path.includes("at_or_before_sequence")&&!item.path.endsWith("&older"))){for(const item of sent.slice(0,earlier))item.orphan=true;}}
+    else if(kind==="resolve"||kind==="fail"){const open=inflight();if(open.length===0)continue;const item=open[next(open.length)];const {entry,path}=item;entry.done=true;
+     const after=/after_sequence=(\d+)/.exec(path);
+     if(!item.orphan&&!after&&!path.endsWith("&older"))modelRetry=kind==="fail";
+     if(kind==="fail")entry.reject(new HTTPError(503,"unavailable"));
+     else if(path.endsWith("&older")){const bound=Number(/at_or_before_sequence=(\d+)/.exec(path)![1]);entry.resolve(raceRange(Math.max(1,bound-39),bound,bound>40));}
+     else if(after)entry.resolve(Number(after[1])>=room?{messages:[],has_more:false}:raceRange(Number(after[1])+1,Math.min(room,Number(after[1])+100),Number(after[1])+100<room));
+     else entry.resolve(raceRange(Math.max(1,room-next(40)),room,true));
+     await settle();}
+    else if(kind==="older"&&olderCount<2){
+     // Load older: an idle older pager issues an older read; a busy one issues none. A takeover supersedes it like any other read.
+     olderCount++;topUp();collect();const idle=view().hasMore&&!view().loadingOlder&&!view().loadingNewer&&view().olderCursor!==undefined,readsBefore=reads().length,cursor=view().olderCursor;
+     void c.loadOlder();await settle();collect();
+     if(idle){expect(reads().length,`seed ${seed} trail ${trail.join(",")}: an idle older pager issues a read`).toBeGreaterThan(readsBefore);expect(reads()[readsBefore],`seed ${seed}: the older read starts at the window's cursor`).toContain(`at_or_before_sequence=${cursor}`);}
+     else expect(reads().length,`seed ${seed} trail ${trail.join(",")}: a disabled older pager issues none`).toBe(readsBefore);
+    }
+    else if(kind==="refresh"&&refreshCount<3){
+     // A refresh takes the window over while reads may be out: those reads are superseded and must not leave a loading state behind.
+     refreshCount++;collect();orphanAll();modelRetry=false;
+     t.responses.length=0;queue.length=0;const top=seqs()[0];t.messageReads.set(`msg_${top}`,[page(top).messages[0]]);
+     t.responses.push(snapshot(room));
+     if(view().hasNewer)t.responses.push(raceRange(Math.max(1,top-39),top,true),raceRange(top+1,Math.min(room,top+100),top+100<room));
+     else t.responses.push(raceRange(Math.max(1,room-39),room,true));
+     navigated=true;await c.refreshAfterActivation();offset=reads().length;collected=0;
+     previous={hasNewer:view().hasNewer,end:seqs().at(-1)??0,shown:new Set(seqs())};noLoading(`seed ${seed} trail ${trail.join(",")} after refresh`);check(step+" refresh");navigated=false;continue;
+    }
+    else if(kind==="navigate"&&navCount<3&&(seqs()[0]??0)>80){
+     collect();orphanAll();modelRetry=false;t.responses.length=0;queue.length=0;navCount++;const target=(seqs()[0]??0)-30;t.messageReads.set(`msg_${target}`,[page(target).messages[0]]);t.responses.push(raceRange(target-9,target),raceRange(target+1,Math.min(room,target+50),target+50<room));
+     expect(await c.openAround(`msg_${target}`)).toBe(true);offset=reads().length;collected=0;known.clear();navigated=true;floor=Math.min(room,target+50);
+     // after navigation the controller starts again from window ending 60; the model continues with fresh arrivals only
+     previous={hasNewer:view().hasNewer,end:seqs().at(-1)??0,shown:new Set(seqs())};check(step+" navigate");navigated=false;continue;
+    } else continue;
+    collect();check(`${step} ${kind}`);
+    if(!sent.some(item=>!item.entry.done&&!item.orphan))noLoading(`seed ${seed} trail ${trail.join(",")} step ${step} nothing in flight`);
+   }
+   for(const {entry} of inflight())entry.resolve(raceRange(1,2));
+   for(const entry of queue)if(!entry.done)entry.resolve(raceRange(1,2));
+   c.stop();
+  }
+ });
+ it("arrivals older than the latest page's first message are older history, not newer: Jump ends with nothing newer and nothing counted (MB-10)",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  t.messageReads.set("msg_10",[page(10).messages[0]]);t.responses.push(raceRange(1,10),raceRange(11,60,true));
+  expect(await c.openAround("msg_10")).toBe(true);
+  const source=t.sources[0];source.emit("live.snapshot",live());
+  for(const n of [401,402]){t.messageReads.set(`msg_${n}`,[peer(n)]);source.emit("durable.event",{sequence:n,event_type:"message.accepted",resource_type:"message",resource_id:`msg_${n}`});t.runTimer(t.timers.length-1);await settle();}
+  expect(c.current()).toMatchObject({hasNewer:true,newerCount:2});
+  t.responses.push(raceRange(403,442,true),raceRange(403,442,true));
+  await c.jumpToLatest();
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(442);expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
+ });
+ it("a refresh superseding a Retry takes over its loading state: the newer pager is released at once and stays released when the stale read returns (MB-11a)",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  await arrive(402);
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  const stalePage=deferred<MessagePage>();
+  t.responses.push(stalePage.promise);
+  const retry=c.loadNewer();
+  expect(c.current().loadingNewer).toBe(true);
+  t.messageReads.set("msg_361",[peer(361)]);
+  t.responses.push(snapshot(510),raceRange(312,361,true),raceRange(362,461,true));
+  await c.refreshAfterActivation();
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(461);
+  expect(c.current().loadingNewer??false).toBe(false);
+  // The stale Retry is still held: Load newer is the forward read at once (not the stale promise, not a latest-page read) and keeps the reader's place.
+  const before=t.requests.length;
+  t.responses.push({messages:[peer(462)],has_more:false});
+  await c.loadNewer();
+  const forward=t.requests.slice(before).find(path=>path.startsWith("/api/v1/messages?"));
+  expect(forward).toContain("after_sequence=461");
+  expect(c.current().messages.at(-1)?.accepted_sequence).toBe(462);expect(c.current().messages[0].accepted_sequence).toBe(312);
+  stalePage.resolve(raceRange(303,402,true));await retry;
+  const state=c.current();c.stop();
+  expect(state.loadingNewer??false).toBe(false);
+ });
+ it("a second Jump superseding a Retry takes over its read: Load newer is not answered by the stale Retry (MB-11a)",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  await arrive(402);
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  const stalePage=deferred<MessagePage>();t.responses.push(stalePage.promise);
+  const retry=c.loadNewer();expect(c.current().loadingNewer).toBe(true);
+  const secondPage=deferred<MessagePage>();t.responses.push(secondPage.promise,raceRange(363,402,true));
+  const jump=c.jumpToLatest();
+  expect(c.current()).toMatchObject({loadingNewer:false,loadingOlder:true});
+  expect(c.loadNewer()).not.toBe(retry);
+  secondPage.resolve(raceRange(363,402,true));await jump;
+  stalePage.resolve(raceRange(303,402,true));await retry;
+  expect(c.current()).toMatchObject({loadingNewer:false,loadingOlder:false});c.stop();
+ });
+ it("a Jump that fails after a superseded Retry leaves Load newer working: it issues a read at once (MB-11a)",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  t.messageReads.set("msg_10",[page(10).messages[0]]);t.responses.push(raceRange(1,10),raceRange(11,60,true));
+  expect(await c.openAround("msg_10")).toBe(true);
+  t.responses.push(new HTTPError(503,"unavailable"));await c.jumpToLatest();
+  expect(c.newerError).toBeTruthy();
+  const held=deferred<MessagePage>();t.responses.push(held.promise);
+  const retry=c.loadNewer();
+  t.responses.push(new HTTPError(503,"unavailable"));await c.jumpToLatest();
+  const before=t.requests.length;t.responses.push(raceRange(341,400,true));
+  await c.loadNewer();
+  expect(t.requests.length).toBeGreaterThan(before);
+  held.resolve(raceRange(1,2));await retry;c.stop();
+ });
+ it("a channel change superseding a Retry releases the newer pager and its read (MB-11a)",async()=>{
+  const {t,c,reading,second,arrive}=await followUp();
+  await arrive(402);
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  const stale=deferred<MessagePage>();t.responses.push(stale.promise);
+  const retry=c.loadNewer();expect(c.current().loadingNewer).toBe(true);
+  t.responses.push({...page(11),messages:[]});
+  await c.selectChannel("chn_build");
+  expect(c.current()).toMatchObject({selectedChannelID:"chn_build",loadingNewer:false});
+  stale.resolve(raceRange(303,402,true));await retry;
+  expect(c.current()).toMatchObject({selectedChannelID:"chn_build",loadingNewer:false,loadingOlder:false});c.stop();
+ });
+ it("an older page asked for while Jump reads its follow-up belongs to the window the follow-up replaces: it is dropped, and older paging continues from the new window (MB-10)",async()=>{
+  const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
+  const c=new RoomController(t);await c.start();await c.loadOlder();
+  const first=deferred<MessagePage>(),second=deferred<MessagePage>(),oldPage=deferred<MessagePage>();
+  t.responses.push(first.promise,second.promise);
+  const jump=c.jumpToLatest();
+  const source=t.sources[0];source.emit("live.snapshot",live());
+  t.messageReads.set("msg_401",[peer(401)]);
+  source.emit("durable.event",{sequence:401,event_type:"message.accepted",resource_type:"message",resource_id:"msg_401"});
+  t.runTimer(t.timers.length-1);await settle();
+  first.resolve(raceRange(301,400,true));await settle();
+  t.responses.length=0;t.responses.push(oldPage.promise);
+  const earlier=c.loadOlder();
+  expect(c.current().loadingOlder).toBe(true);
+  second.resolve(raceRange(302,401,true));await jump;
+  expect(c.current().loadingOlder).toBe(false);
+  oldPage.resolve(raceRange(201,300,true));await earlier;
+  const list=c.current().messages.map(m=>m.accepted_sequence);
+  expect(list.slice(0,3)).toEqual([302,303,304]);
+  for(let i=1;i<list.length;i++)expect(list[i]-list[i-1]).toBe(1);
+  expect(c.current().loadingOlder).toBe(false);
+  t.responses.push(raceRange(202,301,true));await c.loadOlder();
+  expect(c.current().messages[0].accepted_sequence).toBe(202);c.stop();
+ });
+ it("pages are read one end at a time: while a forward read is out Load older is disabled, and once it lands it is enabled and reads from the updated cursor (MB-11)",async()=>{
+  const {t,c,reading,second}=await followUp(true);
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  const latest=deferred<MessagePage>();t.responses.push(latest.promise);
+  const retry=c.loadNewer();
+  // The page disables both pagers while either end reads: loadingOlder || loadingNewer.
+  expect(c.current().loadingNewer||c.current().loadingOlder).toBe(true);
+  const before=t.requests.length;await c.loadOlder();expect(t.requests.length).toBe(before);
+  latest.resolve(raceRange(362,401,true));await retry;
+  expect(c.current().loadingNewer||c.current().loadingOlder).toBe(false);
+  const older=deferred<MessagePage>();t.responses.push(older.promise);
+  const earlier=c.loadOlder();
+  expect(t.requests.slice(before).some(path=>path.includes("at_or_before_sequence=361"))).toBe(true);
+  older.resolve(raceRange(262,361,true));await earlier;
+  expect(c.current().messages[0].accepted_sequence).toBe(262);c.stop();
+ });
+ it("and the other way: while an older page is out Load newer is disabled, and once it lands it is enabled and issues its read (MB-11)",async()=>{
+  const {t,c,reading,second}=await followUp(true);
+  second.reject(new HTTPError(503,"unavailable"));await reading;
+  const older=deferred<MessagePage>();t.responses.push(older.promise);
+  const earlier=c.loadOlder();
+  expect(c.current().loadingNewer||c.current().loadingOlder).toBe(true);
+  const mark=t.requests.length;await c.loadNewer();expect(t.requests.length).toBe(mark);
+  older.resolve(raceRange(261,360,true));await earlier;
+  expect(c.current().loadingNewer||c.current().loadingOlder).toBe(false);
+  const latest=deferred<MessagePage>();t.responses.push(latest.promise);
+  const forward=c.loadNewer();
+  expect(t.requests.slice(mark).some(path=>path.includes("at_or_before_sequence=401"))).toBe(true);
+  latest.resolve(raceRange(362,401,true));await forward;c.stop();
  });
  it("positive control: keeps the live head when the forward response includes the announcement",async()=>{
   const t=new FakeTransport();t.responses=[snapshot(400),raceRange(101,400,true),raceRange(61,100,true)];
