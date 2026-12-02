@@ -137,8 +137,8 @@ func resolveHelp(args []string) (string, bool) {
 
 Create or reuse the project setup under path/.teamup. This does not install
 the executable or start the room server. Use the standalone manager's
-'teamup install SOURCE' before server, chat, connector, plugin, Web UI, or
-service commands. Git worktrees use their own worktree root.
+'teamup install SOURCE' before the other commands. Git worktrees use their own
+worktree root.
 `, true
 	case "backup":
 		return simpleHelp(args, "teamup backup [--to <dir>]", "Create a manifested online snapshot. The default private folder is under ~/.local/share/teamup/backups/<project-id>/.")
@@ -292,8 +292,7 @@ Run 'teamup help connector <harness>' for behavior and support boundaries.
 
 %s
 
---dry-run previews project-file changes without writing them. Connector
-runtime entrypoints are installed plumbing and are not
-ordinary user commands.
+--dry-run previews project-file changes without writing them. App connection
+entrypoints are installed plumbing and are not ordinary user commands.
 `, installUsage, name, description), true
 }

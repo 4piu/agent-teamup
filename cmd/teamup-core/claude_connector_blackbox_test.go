@@ -128,7 +128,7 @@ func TestClaudeBootstrapWithoutAdapterPermissionBlackBox(t *testing.T) {
 	// P4b-own: connector.md §4.3 removes the flag and compatibility.go.
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "claude", "uninstall")
-	if !strings.Contains(uninstalled, "Claude connection uninstalled for project "+selected.Binding.ProjectID) {
+	if !strings.Contains(uninstalled, "Claude connection removed for project "+selected.Binding.ProjectID) {
 		t.Fatalf("uninstall output = %s", uninstalled)
 	}
 	assertClaudeDiagnosticState(t, harness.mustRun(t, projectPath, "check", "--json"), "not_installed")

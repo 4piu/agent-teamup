@@ -367,7 +367,7 @@ func TestCodexConnectorBootstrapAndIdentityBlackBox(t *testing.T) {
 	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "codex", "uninstall")
-	if !strings.Contains(uninstalled, "Codex connection uninstalled") {
+	if !strings.Contains(uninstalled, "Codex connection removed") {
 		t.Fatalf("uninstall output missing: %s", uninstalled)
 	}
 }

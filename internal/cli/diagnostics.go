@@ -253,7 +253,7 @@ func writeDiagnostics(output io.Writer, report diagnosticsReport, jsonOutput boo
 		case map[string]string:
 			fmt.Fprintf(&text, "Couldn't measure attachments: %s.\n", storage["error"])
 		}
-		_, _ = fmt.Fprintln(&text, "Connector evidence:")
+		_, _ = fmt.Fprintln(&text, "App connections:")
 		for _, connector := range report.Connectors {
 			_, _ = fmt.Fprintf(&text, "- %s/%s: install %s\n",
 				connector.AdapterID, connector.AdapterVersion, connector.InstallState)

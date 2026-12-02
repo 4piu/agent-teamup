@@ -400,7 +400,7 @@ func runAntigravitySetup(install, dryRun bool, stdout, stderr io.Writer) int {
 	}
 	verb, past := "install", "installed"
 	if !install {
-		verb, past = "uninstall", "uninstalled"
+		verb, past = "uninstall", "removed"
 	}
 	if err != nil {
 		return commandError(stderr, "prepare Antigravity connector", err)
@@ -548,7 +548,11 @@ func runClaudeAuthorization(install, dryRun bool, stdout, stderr io.Writer) int 
 	if err := claude.ApplyBootstrap(plan); err != nil {
 		return commandError(stderr, verb+" Claude project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Claude connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	past := "installed"
+	if verb == "uninstall" {
+		past = "removed"
+	}
+	_, _ = fmt.Fprintf(stdout, "Claude connection %s for project %s (%d project file changes).\n", past, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Claude must trust this project, the Teamup server, and its identity-check hook; review them with /mcp and /hooks in Claude.")
 	}
@@ -605,7 +609,11 @@ func runCodexBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err := codex.ApplyBootstrap(plan); err != nil {
 		return commandError(stderr, verb+" Codex project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Codex connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	past := "installed"
+	if verb == "uninstall" {
+		past = "removed"
+	}
+	_, _ = fmt.Fprintf(stdout, "Codex connection %s for project %s (%d project file changes).\n", past, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Codex must trust this project and Teamup's hooks (SessionStart, PermissionRequest, PostToolUse, Stop); review them with /hooks in Codex.")
 	}
@@ -654,7 +662,11 @@ func runCopilotBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err := copilot.ApplyBootstrap(selected.Root, plan); err != nil {
 		return commandError(stderr, verb+" Copilot project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "Copilot connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	past := "installed"
+	if verb == "uninstall" {
+		past = "removed"
+	}
+	_, _ = fmt.Fprintf(stdout, "Copilot connection %s for project %s (%d project file changes).\n", past, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "Copilot CLI project extensions must be enabled and trusted by the harness; launch with --experimental or use Copilot's /experimental on setting, then review the project extension before loading it.")
 	}
@@ -734,7 +746,11 @@ func runOpenCodeBootstrap(install, dryRun bool, stdout, stderr io.Writer) int {
 	if err := opencodebootstrap.ApplyBootstrap(selected.Root, plan); err != nil {
 		return commandError(stderr, verb+" OpenCode project integration", err)
 	}
-	_, _ = fmt.Fprintf(stdout, "OpenCode connection %sed for project %s (%d project file changes).\n", verb, selected.Binding.ProjectID, changedFiles)
+	past := "installed"
+	if verb == "uninstall" {
+		past = "removed"
+	}
+	_, _ = fmt.Fprintf(stdout, "OpenCode connection %s for project %s (%d project file changes).\n", past, selected.Binding.ProjectID, changedFiles)
 	if install {
 		_, _ = fmt.Fprintln(stdout, "OpenCode auto-discovers the Teamup project plugin; restart or reload an already-running project location, then review the namespaced teamup tools.")
 	}

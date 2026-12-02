@@ -128,7 +128,7 @@ func TestOpenCodeBootstrapAndPullOnCallRoundTrip(t *testing.T) {
 	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "opencode", "uninstall")
-	if !strings.Contains(uninstalled, "OpenCode connection uninstalled") {
+	if !strings.Contains(uninstalled, "OpenCode connection removed") {
 		t.Fatalf("uninstall = %s", uninstalled)
 	}
 	if _, err := os.Stat(pluginPath); !os.IsNotExist(err) {

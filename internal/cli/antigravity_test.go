@@ -112,7 +112,7 @@ func TestAntigravityInstallAndUninstallOutput(t *testing.T) {
 	}
 	out, code, errs = run("uninstall")
 	if code != ExitOK || !strings.Contains(out, "Kept mcp(teamup/*) in "+rule+"; it covers every project's Teamup server.\n") ||
-		!strings.Contains(out, "Antigravity connection uninstalled for project ") || !strings.Contains(out, "(2 project file changes).\n") {
+		!strings.Contains(out, "Antigravity connection removed for project ") || !strings.Contains(out, "(2 project file changes).\n") {
 		t.Fatalf("uninstall: code=%d out=%q err=%q", code, out, errs)
 	}
 	// A foreign entry is refused with its text and exit 1, nothing written.

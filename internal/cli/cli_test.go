@@ -482,7 +482,7 @@ func TestContextualHelp(t *testing.T) {
 		},
 		{
 			args:      []string{"help", "connector", "claude"},
-			want:      []string{"teamup connector claude install", "identity-check hooks", "runtime entrypoints"},
+			want:      []string{"teamup connector claude install", "identity-check hooks", "entrypoints are installed plumbing"},
 			doNotWant: []string{"compatibility-submit", "keep, enable, or disable"},
 			wantCode:  ExitOK,
 		},

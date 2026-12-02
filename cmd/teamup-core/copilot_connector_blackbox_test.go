@@ -68,7 +68,7 @@ func TestCopilotConnectorBootstrapBlackBox(t *testing.T) {
 	}
 
 	uninstalled := harness.mustRun(t, projectPath, "connector", "copilot", "uninstall")
-	if !strings.Contains(uninstalled, "Copilot connection uninstalled") {
+	if !strings.Contains(uninstalled, "Copilot connection removed") {
 		t.Fatalf("uninstall output = %s", uninstalled)
 	}
 	if _, err := os.Stat(extensionPath); !os.IsNotExist(err) {
