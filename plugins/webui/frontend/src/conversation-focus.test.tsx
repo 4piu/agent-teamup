@@ -63,10 +63,15 @@ function sequences(length: number): Event[][] {
 // Sequences the model leaves out: a reveal with no focus pending (and the control coming into view by layout alone is "pagerLayoutIn"), a browser focus whose reveal never comes (a browser reveals every
 // out-of-view focus it drives; a page focus that must not scroll uses preventScroll, which is "focusQuiet").
 // A pending reveal ends when it is applied (the reader's own scroll does not end it: the reveal is the browser's and still comes), or when focus moves to another control or leaves (the pending control is then forgotten).
-const resolves = new Set<Event>(["revealNow", "jumpLatest", "jumpTo", "focusScroll", "focusScrollLate", "focusThenScroll", "focusOut", "focusQuiet", "focusOther"]);
+const resolves = new Set<Event>(["revealNow", "focusScroll", "focusScrollLate", "focusThenScroll", "focusOut", "focusQuiet", "focusOther"]);
 function unrealistic(sequence: Event[]) {
-  let pending = false, dirty = false, far = false;
+  let pending = false, dirty = false, far = false, then = false;
   for (const event of sequence) {
+    // A jump the page made while the reveal is still to come: the reveal lands later and the page puts the reader back; the reader's own scroll cancels that.
+    // The model has no article geometry, so a page jump to a message cannot be put back; the geometry cases cover that order.
+    if (event === "jumpTo" && pending) return true;
+    if (event === "jumpLatest" && pending) then = true;
+    if (["hand", "toBottom", "wheelStay"].includes(event) && then) { pending = false; then = false; }
     // The folded-row reveal follows a move: the reader is away from the latest when it comes.
     if (event === "mdReveal" && !far) return true;
     if (["focusScroll", "focusScrollLate", "focusThenScroll", "revealNow", "hand", "jumpTo"].includes(event)) far = true;
@@ -77,8 +82,8 @@ function unrealistic(sequence: Event[]) {
     if (event === "composer" && dirty) return true;
     if ((event === "focusStay" || event === "pagerLayoutIn") && pending) return true;
     if (event === "revealNow" && !pending) return true;
-    if (resolves.has(event)) pending = false;
-    else if (event === "focusPending" || event === "focusPlain") pending = true;
+    if (resolves.has(event)) { pending = false; then = false; }
+    else if (event === "focusPending" || event === "focusPlain") { pending = true; then = false; }
   }
   return pending;
 }
@@ -86,8 +91,8 @@ function unrealistic(sequence: Event[]) {
 // Longer orders the length-3 enumeration cannot reach: a pending reveal, an explicit navigation that forgets it, the reader back at the latest,
 // and the old control coming into view by layout alone.
 const longer: Event[][] = [
-  ["focusPending", "jumpTo", "toBottom", "pagerLayoutIn"], ["focusPending", "jumpTo", "send", "pagerLayoutIn"], ["focusPlain", "jumpTo", "send", "pagerLayoutIn"],
-  ["focusPending", "jumpLatest", "pagerLayoutIn", "resize"], ["focusPending", "jumpTo", "jumpLatest", "pagerLayoutIn"],
+  ["focusPending", "jumpLatest", "revealNow"], ["focusPending", "jumpLatest", "hand", "pagerLayoutIn"], ["focusPending", "jumpLatest", "append", "revealNow"],
+  ["focusPlain", "jumpLatest", "send", "revealNow"], ["jumpTo", "toBottom", "send", "pagerLayoutIn"],
 ];
 it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(sequence => !unrealistic(sequence)).map(sequence => [sequence.join(" > "), sequence] as const))("%s", async (_name, sequence) => {
   const {controller, element, pager} = await mount();
@@ -101,7 +106,11 @@ it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(se
     return act(async () => { pager.dispatchEvent(new FocusEvent("focusin", {bubbles: true})); });
   };
   let away: number | undefined, next = 41;
+  let pend = false, thenSet = false;
   for (const event of sequence) {
+    if ((event === "jumpTo" || event === "jumpLatest") && pend) thenSet = true;
+    if (["hand", "toBottom", "wheelStay"].includes(event) && thenSet) { pend = false; thenSet = false; }
+    if (event === "focusPending" || event === "focusPlain") { pend = true; thenSet = false; }
     if (event === "focusScroll") { element.scrollTop = 0; away = 0; await focusIn(true); }
     else if (event === "focusScrollLate") { await act(async () => { pagerIn = false; pager.dispatchEvent(new FocusEvent("focusin", {bubbles: true})); element.scrollTop = 0; pagerIn = true; }); away = 0; }
     else if (event === "focusThenScroll") { await focusIn(false); element.scrollTop = 0; pagerIn = true; away = 0; }
@@ -109,11 +118,11 @@ it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(se
     else if (event === "focusPending") await focusIn(false);
     else if (event === "focusPlain") await act(async () => { pagerIn = false; pager.dispatchEvent(new FocusEvent("focusout", {bubbles: true, relatedTarget: null})); pager.blur(); pager.focus(); });
     else if (event === "focusQuiet") await act(async () => { pagerIn = false; pager.dispatchEvent(new FocusEvent("focusout", {bubbles: true, relatedTarget: null})); pager.blur(); pager.focus({preventScroll: true}); });
-    else if (event === "revealNow") { element.scrollTop = 0; pagerIn = true; away = 0; }
+    else if (event === "revealNow") { element.scrollTop = 0; pagerIn = true; if (!thenSet) away = 0; pend = false; thenSet = false; }
     else if (event === "focusOther") await act(async () => { const other = element.querySelector("ol")!; other.getBoundingClientRect = () => new DOMRect(0, 100, 100, 20); other.dispatchEvent(new FocusEvent("focusin", {bubbles: true})); });
     else if (event === "pagerLayoutIn") { pagerIn = true; height += 314; await act(async () => observers.slice().forEach(callback => callback([]))); }
     else if (event === "mdReveal") { away = element.scrollTop; await act(async () => { element.dispatchEvent(new CustomEvent("teamup-focus-reveal")); }); }
-    else if (event === "jumpLatest") { away = undefined; window.dispatchEvent(new Event("pointerup")); await act(async () => scroll.jumpToLatest()); await act(async () => element.dispatchEvent(new Event("scroll"))); }
+    else if (event === "jumpLatest") { away = undefined; window.dispatchEvent(new Event("pointerup")); await act(async () => scroll.jumpToLatest()); }
     else if (event === "jumpTo") { element.scrollTop = 2000; away = 2000; pagerIn = false; await act(async () => scroll.recordPlacement()); }
     else if (event === "send") { height += 100; away = undefined; window.dispatchEvent(new Event("keyup")); await act(async () => accepted.applyAccepted(0, [`m${1000 + next++}`])); }
     else if (event === "wheelStay") await act(async () => { element.dispatchEvent(new WheelEvent("wheel", {deltaY: away === 0 ? -100 : 100})); element.dispatchEvent(new Event("scrollend")); });
@@ -132,6 +141,7 @@ it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(se
     }
     else if (event === "toBottom") { element.dispatchEvent(new WheelEvent("wheel", {deltaY: 100})); element.scrollTop = height; away = undefined; pagerIn = false; await act(async () => element.dispatchEvent(new Event("scroll"))); element.dispatchEvent(new Event("scrollend")); }
     else { element.dispatchEvent(new WheelEvent("wheel", {deltaY: -100})); element.scrollTop = 1000; away = 1000; pagerIn = false; await act(async () => element.dispatchEvent(new Event("scroll"))); }
+    if (["focusScroll", "focusScrollLate", "focusThenScroll", "focusOut", "focusQuiet", "focusOther"].includes(event)) { pend = false; thenSet = false; }
   }
   // the observers that were pending, then the browser's late scroll event for whatever moved the scroller last
   await act(async () => observers.slice().forEach(callback => callback([])));

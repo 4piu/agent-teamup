@@ -88,12 +88,20 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   // The control stays `revealTarget` until it is in view: that is the reveal applied, and the first thing that sees it (its delivered scroll event, a
   // resize or an arrival) records the placement before anything pins or restores the old anchor. A focus on a control already in view arms nothing, so a following reader keeps following, and neither does a
   // focus the page makes with `preventScroll` (nothing will scroll). Focus moving to another control or leaving the scroller ends it.
-  // The writers of the placement state (atBottom, revealed, revealTarget, anchor, previous, scrollIntent) and how each meets a pending reveal:
-  // every entry that reads or writes the placement starts with `settleReveal()`, so an applied reveal is recorded first and no writer reads a
-  // stale one. Entries: the delivered scroll event (onScroll), the resize observer, the message-list layout effect (arrivals, a send, paging,
-  // channel change), the virtual-anchor capture, `preserveLayout` (composer), the folded-row reveal (MD-4), the reader's scroll intent (arm),
-  // `recordPlacement` for the page's own jumps, and Jump to latest. The last two also forget a reveal still to come (`supersede`).
+  // The writers of the placement state (atBottom, revealed, revealTarget, revealThen, anchor, previous, ownTop, scrollIntent) and how each meets a
+  // pending reveal. Every entry that reads or writes the placement starts with `settleReveal()`, so an applied reveal is recorded first and no writer
+  // reads a stale one. Entries: the delivered scroll event (onScroll), the resize observer, the message-list layout effect (arrivals, a send, paging
+  // older and newer, the latest window, a channel switch), the virtual-anchor capture, `preserveLayout` (composer), the folded-row reveal (MD-4),
+  // the reader's scroll intent (arm), `recordPlacement` for the page's own jumps, and Jump to latest. The last two record the jump as a placement
+  // and, while a reveal is still to come, remember to put the reader back where the page put them when that reveal lands (`revealThen`); so does
+  // the latest window; a channel switch forgets the reveal. Not entries: the focus handlers (focusin records a reveal Chromium already applied, then
+  // owns `revealTarget`; focusout forgets it), the scroll-intent resets (scrollend, window pointerup, keyup and blur, a channel change: they read
+  // no placement), `scrollToBottom`, `restoreAnchor` and `recordPosition` (called only from the entries). The page's own scrolls (`keepRevealed`'s
+  // `scrollIntoView`, the virtualizer's `scrollToIndex`) reach the hook through onScroll or `recordPlacement`.
   const revealTarget = useRef<Element | null>(null);
+  // Where the page itself put the reader (`bottom` or `anchor`) after the focus whose reveal is still to come. The browser's reveal is later than that
+  // navigation and cannot be cancelled, so when it lands the page puts the reader back (MB-8, MB-11b(3)); the reader's own scroll cancels it.
+  const revealThen = useRef<"bottom" | "anchor" | null>(null);
   const intentBinding = useRef<{element: HTMLElement; dispose: () => void}>(undefined);
   const scrollToBottom = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -150,7 +158,11 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     intentBinding.current = undefined;
     scrollIntent.current = false;
     if (!element) return;
-    const arm = () => { scrollIntent.current = true; settleReveal(); };
+    const arm = () => {
+      scrollIntent.current = true;
+      settleReveal();
+      if (revealThen.current) { revealTarget.current = null; revealThen.current = null; }
+    };
     const reset = () => { scrollIntent.current = false; };
     const key = (event: KeyboardEvent) => { if (scrollKeys.has(event.key) && !inTextField(event.target)) arm(); };
     const pointer = (event: PointerEvent) => {
@@ -179,12 +191,14 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       queueMicrotask(record);
       // The pending reveal belongs to the control focused now: a new focus that needs no reveal ends it.
       revealTarget.current = !quietFocus && event.target instanceof Element && !inView(element, event.target) ? event.target : null;
+      revealThen.current = null;
     };
     // Focus leaving the scroller ends any reveal still pending for it. One already applied is recorded first, so its late event finds nothing to pin.
     const left = (event: FocusEvent) => {
       if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return;
       settleReveal();
       revealTarget.current = null;
+      revealThen.current = null;
     };
     element.addEventListener("focusin", focused);
     element.addEventListener("focusout", left);
@@ -214,16 +228,20 @@ export function useConversationScroll(messages: Message[], change: MessageChange
 
   // Has the focused control's reveal been applied, that is, is it in view now? Then the scroller has moved for it, and the placement is recorded
   // here, once, before a pin or an anchor restore reads the old one. A reveal still to come (the control out of view) needs nothing.
-  // The explicit navigations (`supersede`: Jump to latest and the page's own jumps) also forget a reveal that is still to come: the reader asked to be
-  // elsewhere.
-  const settleReveal = useCallback((supersede = false) => {
+  // The control's reveal, once applied, is recorded here, or undone when the page navigated the reader since the focus (`revealThen`).
+  const settleReveal = useCallback(() => {
     const scroller = scrollerRef.current, target = revealTarget.current;
-    if (scroller && target) {
-      if (!target.isConnected) revealTarget.current = null;
-      else if (inView(scroller, target)) { revealTarget.current = null; recordPlacement(); }
-    }
-    if (supersede) revealTarget.current = null;
-  }, [recordPlacement]);
+    if (!scroller || !target) return;
+    if (!target.isConnected) { revealTarget.current = null; revealThen.current = null; return; }
+    if (!inView(scroller, target)) return;
+    const then = revealThen.current;
+    revealTarget.current = null;
+    revealThen.current = null;
+    if (then === "bottom") scrollToBottom();
+    else if (then === "anchor") restoreAnchor();
+    recordPlacement();
+  }, [recordPlacement, scrollToBottom, restoreAnchor]);
+
 
   // Decision: restore the conversation in the same layout transaction as a
   // sibling resize. Serves: composer growth must not expose the browser's
@@ -267,12 +285,15 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const wasAtBottom = !revealed.current && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
     if (before.channelID !== channelID) {
       anchor.current = undefined;
-      // A new channel opens at its latest message.
+      // A new channel opens at its latest message; a focus reveal still to come belongs to the old channel's control.
+      revealTarget.current = null;
+      revealThen.current = null;
       setUnseen(0);
       setAnnouncement("");
       scrollToBottom();
     } else if (change?.reason === "latest" && change.serial !== before.serial) {
       setUnseen(0);scrollToBottom();
+      if (revealTarget.current) revealThen.current = "bottom";
     } else if ((change?.reason === "older" || change?.reason === "newer") && change.serial !== before.serial) {
       // Paging in either direction keeps the reader on the same message.
       if (virtualState.current) {
@@ -352,16 +373,23 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   }, [recordPlacement, scrollToBottom, settleReveal]);
 
   const jumpToLatest = useCallback(() => {
-    settleReveal(true);
+    settleReveal();
     revealed.current = false;
     atBottom.current = true;
     setAtBottomView(atBottom.current);
     setUnseen(0);
     scrollToBottom();
-  }, [scrollToBottom, settleReveal]);
+    // The jump is a placement: an arrival before its scroll event must not read the old one.
+    recordPlacement();
+    if (revealTarget.current) revealThen.current = "bottom";
+  }, [scrollToBottom, settleReveal, recordPlacement]);
 
   // The page calls this after it moved the scroller itself (a jump to a message, a reveal it scrolled to).
-  const placed = useCallback(() => { settleReveal(true); recordPlacement(); }, [settleReveal, recordPlacement]);
+  const placed = useCallback(() => {
+    settleReveal();
+    recordPlacement();
+    if (revealTarget.current) revealThen.current = "anchor";
+  }, [settleReveal, recordPlacement]);
 
   return {scrollerRef, onScroll, recordPlacement: placed, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout, topMessageID};
 }
