@@ -2,17 +2,16 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/cli"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/project"
 	runtimecore "github.com/4piu/agent-teamup/internal/runtime"
@@ -84,13 +83,8 @@ func inspectTUIStatus(cwd string) tuiStatus {
 
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(selected.Root, ".teamup", "data", "plugins", "teamup.webui", "listen.json")); err == nil {
-		var listen struct {
-			Port int `json:"port"`
-		}
-		if json.Unmarshal(data, &listen) == nil && listen.Port > 0 {
-			s.WebUI = fmt.Sprintf("http://127.0.0.1:%d/", listen.Port)
-		}
+	if address := cli.SavedRoomAddress(selected.Root); address != "" {
+		s.WebUI = address
 	}
 	return s
 }

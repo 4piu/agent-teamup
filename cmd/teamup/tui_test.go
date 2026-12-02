@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,20 +30,22 @@ func TestNoArgTerminalRequiresBothFileDescriptors(t *testing.T) {
 	}
 }
 
-func TestNoArgumentNonTTYOutputIsUnchanged(t *testing.T) {
+func TestNoArgumentNonTTYReportsUnboundFolder(t *testing.T) {
+	t.Chdir(t.TempDir())
 	old := os.Stdout
-	r, w, _ := os.Pipe()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
 	os.Stdout = w
-	err := run(nil)
+	err = run(nil)
 	_ = w.Close()
 	os.Stdout = old
-	got, _ := os.ReadFile("/dev/null")
-	_ = got
-	buf := make([]byte, len(commandIndex)+1)
-	n, _ := r.Read(buf)
-	_ = r.Close()
-	if err != nil || string(buf[:n]) != commandIndex {
-		t.Fatalf("err=%v output=%q", err, string(buf[:n]))
+	const want = "Teamup isn't set up in this folder.\n  teamup setup    Set it up and start the room\nAll commands: teamup help\n"
+	got, readErr := io.ReadAll(r)
+	if err != nil || readErr != nil || string(got) != want {
+		t.Fatalf("err=%v read=%v output=%q", err, readErr, got)
 	}
 }
 

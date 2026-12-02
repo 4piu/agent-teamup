@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
@@ -17,6 +18,10 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var setup setupFailure
+		if errors.As(err, &setup) {
+			os.Exit(1)
+		}
 		var unknown unknownCommandError
 		if errors.As(err, &unknown) {
 			_, _ = fmt.Fprintln(os.Stderr, err)
@@ -45,7 +50,7 @@ func run(args []string) error {
 		if noArgTerminal(os.Stdin, os.Stdout) {
 			return runTUI()
 		}
-		_, _ = fmt.Fprint(os.Stdout, commandIndex)
+		writePlainStatus(os.Stdout)
 		return nil
 	}
 	switch args[0] {
@@ -61,6 +66,8 @@ func run(args []string) error {
 		return runInit(args[1:])
 	case "install":
 		return runInstall(args[1:])
+	case "setup":
+		return runSetup(args[1:])
 	case "update":
 		if len(args) != 1 {
 			return usageError("usage: teamup update")
@@ -80,7 +87,7 @@ func run(args []string) error {
 	case "__server-child", "__management", "__test":
 		return dispatch(args)
 	default:
-		if !commandset.Has(args[0]) {
+		if strings.ContainsRune(args[0], ' ') || !commandset.Has(args[0]) {
 			return unknownCommandError{args[0]}
 		}
 		return dispatch(args)

@@ -130,6 +130,14 @@ func Index(all, color bool) string {
 		}
 		return text
 	}
+	width := 14
+	if all {
+		for _, group := range groups {
+			for _, command := range group.entries {
+				width = max(width, len(command.name)+1)
+			}
+		}
+	}
 	out.WriteString("Usage: teamup <command> [options]\n")
 	for index, group := range groups {
 		if !all && index >= 4 {
@@ -138,7 +146,7 @@ func Index(all, color bool) string {
 		fmt.Fprintln(&out, "\n"+style(group.title, "1"))
 		for _, command := range group.entries {
 			if all || !command.allOnly {
-				padded := fmt.Sprintf("%-14s", command.name)
+				padded := fmt.Sprintf("%-*s", width, command.name)
 				fmt.Fprintln(&out, "  "+style(command.name, "36")+padded[len(command.name):]+" "+command.description)
 			}
 		}

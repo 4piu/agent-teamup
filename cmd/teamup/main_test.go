@@ -84,15 +84,6 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "help", "install"); err != nil || !strings.Contains(output, "teamup install") || !strings.Contains(output, "--sha256") {
 		t.Fatalf("standalone help: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "help", "enable"); err != nil || !strings.Contains(output, "teamup plugin enable") || strings.Contains(output, "--startup") || strings.Contains(output, "--config") {
-		t.Fatalf("standalone enable help: %v\n%s", err, output)
-	}
-	if output, err := run(projectRoot, manager, "help", "configure"); err != nil || !strings.Contains(output, "teamup plugin configure") || !strings.Contains(output, "first-party") {
-		t.Fatalf("standalone configure help: %v\n%s", err, output)
-	}
-	if output, err := run(projectRoot, manager, "help", "disable"); err != nil || !strings.Contains(output, "--yes") || !strings.Contains(output, "session manager") {
-		t.Fatalf("standalone disable help: %v\n%s", err, output)
-	}
 	if output, err := run(projectRoot, manager, "install"); err == nil || !strings.Contains(output, "usage: teamup install") {
 		t.Fatalf("missing install source: %v\n%s", err, output)
 	}
@@ -161,6 +152,15 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "install", bootstrap); err != nil {
 		t.Fatalf("project install: %v\n%s", err, output)
 	}
+	if output, err := run(projectRoot, manager, "help", "plugin", "enable"); err != nil || !strings.Contains(output, "teamup plugin enable") || strings.Contains(output, "--startup") || strings.Contains(output, "--config") {
+		t.Fatalf("plugin enable help: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "help", "plugin", "configure"); err != nil || !strings.Contains(output, "teamup plugin configure") || !strings.Contains(output, "first-party") {
+		t.Fatalf("plugin configure help: %v\n%s", err, output)
+	}
+	if output, err := run(projectRoot, manager, "help", "plugin", "disable"); err != nil || !strings.Contains(output, "--yes") || !strings.Contains(output, "Session-manager") {
+		t.Fatalf("plugin disable help: %v\n%s", err, output)
+	}
 	pinned := filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core")
 	if _, err := os.Stat(pinned); err != nil {
 		t.Fatalf("selected core: %v", err)
@@ -204,7 +204,7 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 	if output, err := run(projectRoot, manager, "plugin", "list", "--json"); err != nil || !strings.Contains(output, "fixture.client") {
 		t.Fatalf("manager plugin selection: %v\n%s", err, output)
 	}
-	if output, err := run(projectRoot, manager, "configure", "fixture.client"); err != nil || !strings.Contains(output, "No guided setup") || !strings.Contains(output, ".teamup/plugin-config/fixture.client/active") {
+	if output, err := run(projectRoot, manager, "plugin", "configure", "fixture.client"); err != nil || !strings.Contains(output, "No guided setup") || !strings.Contains(output, ".teamup/plugin-config/fixture.client/active") {
 		t.Fatalf("manager did not delegate project-local configure: %v\n%s", err, output)
 	}
 	if output, err := run(projectRoot, manager, "help", "agent", "create"); err != nil || !strings.Contains(output, "--template") || !strings.Contains(output, "--model") {
@@ -318,13 +318,13 @@ func TestManagerDestroysInitOnlyProjectWithoutCore(t *testing.T) {
 	if err := os.WriteFile(nativeChat, []byte("preserve"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := run("destroy", "--dry-run"); err != nil || !strings.Contains(output, "Remove Teamup state") || !strings.Contains(output, ".package-Abc123") {
+	if output, err := run("delete", "--dry-run"); err != nil || !strings.Contains(output, "Remove Teamup state") || !strings.Contains(output, ".package-Abc123") {
 		t.Fatalf("init-only preview: %v\n%s", err, output)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".teamup", "project.json")); err != nil {
 		t.Fatalf("dry run changed project: %v", err)
 	}
-	if output, err := run("destroy", "--yes"); err != nil || !strings.Contains(output, "destroyed") {
+	if output, err := run("delete", "--yes"); err != nil || !strings.Contains(output, "destroyed") {
 		t.Fatalf("init-only destroy: %v\n%s", err, output)
 	}
 	if _, err := os.Lstat(filepath.Join(root, ".teamup")); !os.IsNotExist(err) {

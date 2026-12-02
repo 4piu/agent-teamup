@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/cli/commandset"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
@@ -372,17 +373,17 @@ func TestNoProtectFlag(t *testing.T) {
 			t.Errorf("%v: %v, want %s", args, err, want)
 		}
 	}
-	if strings.Contains(commandIndex, "protect") {
+	if strings.Contains(commandset.Index(true, false), "protect") {
 		t.Error("help still offers protect")
 	}
 }
 
 func TestNoProtectCommandUsesUnknownDispatch(t *testing.T) {
 	t.Chdir(t.TempDir())
-	want := run([]string{"unknown-command"})
+	const want = `Unknown command "protect". See "teamup help".`
 	for _, args := range [][]string{{"protect"}, {"protect", "on"}} {
 		got := run(args)
-		if got == nil || want == nil || got.Error() != want.Error() {
+		if got == nil || got.Error() != want {
 			t.Errorf("%v: %v, want %v", args, got, want)
 		}
 	}

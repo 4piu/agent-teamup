@@ -226,6 +226,17 @@ func actionShortcut(label, shortcut string, width int) string {
 	return tuiFit(label, col-2) + " " + shortcut
 }
 
+func agentCountLine(online, needs int) string {
+	summary := fmt.Sprintf("Agents   %d online", online)
+	switch {
+	case needs == 1:
+		summary += " · 1 needs you"
+	case needs > 1:
+		summary += fmt.Sprintf(" · %d need you", needs)
+	}
+	return summary
+}
+
 func (m *tuiModel) homeLines() ([]string, int) {
 	lines := []string{}
 	selected := 0
@@ -251,14 +262,8 @@ func (m *tuiModel) homeLines() ([]string, int) {
 			needs++
 		}
 	}
-	summary := fmt.Sprintf("Agents   %d online", online)
-	switch {
-	case needs == 1:
-		summary += " · 1 needs you"
-	case needs > 1:
-		summary += fmt.Sprintf(" · %d need you", needs)
-	}
-	lines = append(lines, summary)
+
+	lines = append(lines, agentCountLine(online, needs))
 	if m.height < 20 {
 		return lines, selected
 	}

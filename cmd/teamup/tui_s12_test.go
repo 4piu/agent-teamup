@@ -54,7 +54,7 @@ func TestS12TUIPanelActionsRespectHostAndOwnership(t *testing.T) {
 		}
 	}
 	argv, err := configureWorkerArgv("mem_worker", "sonnet", "high")
-	if err != nil || strings.Join(argv, " ") != "worker model mem_worker --model sonnet --effort high" {
+	if err != nil || strings.Join(argv, " ") != "agent model mem_worker --model sonnet --effort high" {
 		t.Fatalf("%v %v", argv, err)
 	}
 	m := newTUIModel("/bin/false")

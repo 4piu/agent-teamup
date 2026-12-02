@@ -117,28 +117,50 @@ func collectDiagnostics(ctx context.Context, start string) (diagnosticsReport, b
 
 	for index := range report.Connectors {
 		connector := &report.Connectors[index]
-		switch connector.AdapterID {
-		case codex.AdapterID:
-			connector.InstallState = string(codex.InspectBootstrap(selected.Root))
-		case claude.AdapterID:
-			connector.InstallState = string(claude.InspectBootstrap(selected.Root))
-		case copilot.AdapterID:
-			connector.InstallState = string(copilot.InspectBootstrap(selected.Root))
-		case teamupopencode.AdapterID:
-			connector.InstallState = string(opencodebootstrap.InspectBootstrap(selected.Root))
-		case teamupantigravity.ByocAdapterID:
-			launcher, launcherErr := connectorManagerExecutable(selected.Root)
-			if home, err := os.UserHomeDir(); err == nil && launcherErr == nil {
-				inspection := teamupantigravity.InspectSetup(selected.Root, home, launcher, selected.Binding.ProjectID)
-				connector.InstallState = string(inspection.State)
-				connector.PermissionRule = &diagnosticsRule{File: inspection.RuleFile, Present: inspection.RulePresent}
-			} else {
-				connector.InstallState = string(teamupantigravity.InstallInvalid)
-			}
-		}
+		connector.InstallState, connector.PermissionRule = inspectConnector(selected, connector.AdapterID, "")
 	}
 	report.Outcome = "succeeded"
 	return report, true
+}
+
+var connectorAdapters = map[string]string{
+	"claude":      claude.AdapterID,
+	"codex":       codex.AdapterID,
+	"copilot":     copilot.AdapterID,
+	"opencode":    teamupopencode.AdapterID,
+	"antigravity": teamupantigravity.ByocAdapterID,
+}
+
+// ConnectorInstalled uses the same install checks as the check command.
+func ConnectorInstalled(selected project.Project, harness, launcher string) bool {
+	state, _ := inspectConnector(selected, connectorAdapters[harness], launcher)
+	return state == "installed"
+}
+
+func inspectConnector(selected project.Project, adapterID, launcher string) (string, *diagnosticsRule) {
+	switch adapterID {
+	case codex.AdapterID:
+		return string(codex.InspectBootstrap(selected.Root)), nil
+	case claude.AdapterID:
+		return string(claude.InspectBootstrap(selected.Root)), nil
+	case copilot.AdapterID:
+		return string(copilot.InspectBootstrap(selected.Root)), nil
+	case teamupopencode.AdapterID:
+		return string(opencodebootstrap.InspectBootstrap(selected.Root)), nil
+	case teamupantigravity.ByocAdapterID:
+		var launcherErr error
+		if launcher == "" {
+			launcher, launcherErr = connectorManagerExecutable(selected.Root)
+		}
+		if home, err := os.UserHomeDir(); err == nil && launcherErr == nil {
+			inspection := teamupantigravity.InspectSetup(selected.Root, home, launcher, selected.Binding.ProjectID)
+			rule := &diagnosticsRule{File: inspection.RuleFile, Present: inspection.RulePresent}
+			return string(inspection.State), rule
+		}
+		return string(teamupantigravity.InstallInvalid), nil
+	default:
+		return "", nil
+	}
 }
 
 func claudeDiagnostics(profile claude.ProfileEvidence) diagnosticsConnector {

@@ -116,7 +116,7 @@ func RunWithIO(args []string, getenv Environment, stdin io.Reader, stdout, stder
 		return ExitOK
 	case "__test":
 		if getenv == nil || getenv(testCommandsEnvironment) != "1" {
-			return unknownCommand(stderr, args[0])
+			return usageError(stderr, "unknown command %q", args[0])
 		}
 		return runTestCommand(args[1:], stdout, stderr)
 	default:
@@ -803,6 +803,11 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 			return commandError(stderr, "start server", err)
 		}
 		writeServerStatus(stdout, stderr, status, false)
+		if status.State == "running" {
+			if selected, err := project.Discover(ctx, "."); err == nil {
+				_, _ = fmt.Fprintln(stdout, RoomRunningLine(selected.Root))
+			}
+		}
 		return ExitOK
 	case "stop":
 		force := len(args) == 2 && args[1] == "--force"

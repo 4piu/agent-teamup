@@ -27,8 +27,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-var commandIndex = commandset.Index(false, false)
-
 func runHelp(args []string) error {
 	all := len(args) == 1 && args[0] == "--all"
 	if len(args) == 0 || all {
@@ -62,7 +60,7 @@ selection only; existing enablement and running services are unchanged.
 	case "self-update":
 		page = "Usage: teamup self-update --from <checkout>\n\nBuild and atomically install ~/.local/bin/teamup.\n"
 	case "setup":
-		page = "Usage: teamup setup [--from DIR | --core SOURCE] [--connect LIST|none]\n\nSet up the folder, install Teamup, connect coding tools and start the room. By default, connect the supported tools on PATH.\n"
+		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup, connect coding tools and start the room. By default, connect the supported tools on PATH.\n"
 	case "update":
 		page = "Usage: teamup update\n\nInstall the latest Teamup core in this project.\n"
 	case "delete":
