@@ -112,12 +112,29 @@ test("a refused draft write leaves the Send box in place", async ({page}, info) 
     await expect(draftWarning).toBeVisible();
     expect.soft(await boxes()).toEqual(before);
 
+    const draftNote = (await draftWarning.boundingBox())!;
+    expect.soft(draftNote.y + draftNote.height, "draft warning clears the composer").toBeLessThanOrEqual(before.composerBox.y);
+    let notesTop = draftNote.y;
     if (refuseAddress) {
       const locatorNote = (await addressWarning.boundingBox())!;
-      const draftNote = (await draftWarning.boundingBox())!;
-      expect.soft(locatorNote.y + locatorNote.height).toBeLessThanOrEqual(draftNote.y);
-      expect.soft(draftNote.y + draftNote.height).toBeLessThanOrEqual(before.composerBox.y);
+      expect.soft(locatorNote.y + locatorNote.height, "address warning precedes draft warning").toBeLessThanOrEqual(draftNote.y);
+      notesTop = locatorNote.y;
     }
+
+    const scroller = tab.locator("#message-scroller");
+    const newest = scroller.locator('li[data-message-id="msg_079"]');
+    const jumpToLatest = tab.getByRole("button", {name: /^Jump to latest/});
+    await scroller.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect(jumpToLatest).toBeHidden();
+    await expect(newest).toBeVisible();
+    const newestBox = (await newest.boundingBox())!;
+    expect.soft(newestBox.y + newestBox.height, "newest message clears the warnings at the latest").toBeLessThanOrEqual(notesTop);
+
+    await scroller.hover();
+    await tab.mouse.wheel(0, -300);
+    await expect(jumpToLatest).toBeVisible();
+    const jumpBox = (await jumpToLatest.boundingBox())!;
+    expect.soft(jumpBox.y + jumpBox.height, "Jump to latest clears the warnings").toBeLessThanOrEqual(notesTop);
     return before;
   }
 
