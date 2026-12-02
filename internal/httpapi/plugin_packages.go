@@ -290,7 +290,7 @@ func (p *PluginPackages) remove(ctx context.Context, actor session.Session, id s
 	}
 	if status.Enabled {
 		if _, err := p.admin.Disable(ctx, actor, id); err != nil {
-			return nil, packageFailure(502, "plugin_stop_failed", "It couldn't be turned off, so it wasn't removed. Try again.")
+			return nil, packageFailure(502, "plugin_stop_failed", "It couldn't be disabled, so it wasn't removed. Try again.")
 		}
 	}
 	if _, err := p.registry.Unregister(ctx, id); err != nil {

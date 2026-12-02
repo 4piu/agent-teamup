@@ -52,7 +52,7 @@ var groups = []struct {
 	}},
 	{"Maintenance", []entry{
 		{"update", "Update Teamup in this project", false},
-		{"plugin", "Turn plugins on or off, and change their settings", false},
+		{"plugin", "Enable or disable plugins, and change their settings", false},
 		{"plugin list", "Show installed plugins", true},
 		{"plugin enable", "Enable a plugin", true},
 		{"plugin disable", "Disable a plugin", true},

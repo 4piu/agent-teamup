@@ -133,7 +133,7 @@ func (m *tuiModel) body(height int) []string {
 		if m.screen == screenTypedConfirm {
 			prompt = "This removes Teamup from this project. Type yes to continue."
 			if m.action.ID == "plugin-disable" {
-				prompt = "Turning off the agent manager stops its managed agents. Type yes to continue."
+				prompt = "Disabling the agent manager stops its managed agents. Type yes to continue."
 			}
 		}
 		lines := tuiWrap(prompt, m.width-4)

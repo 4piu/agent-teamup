@@ -44,7 +44,7 @@ func TestAT452MenuTextsUseOneWord(t *testing.T) {
 	m.screen = screenTypedConfirm
 	m.action = tuiAction{ID: "plugin-disable"}
 	view := strings.Join(strings.Fields(m.View()), " ")
-	if !strings.Contains(view, "Turning off the agent manager stops its managed agents. Type yes to continue.") {
+	if !strings.Contains(view, "Disabling the agent manager stops its managed agents. Type yes to continue.") {
 		t.Fatalf("disable prompt missing in:\n%s", view)
 	}
 }

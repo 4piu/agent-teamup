@@ -254,9 +254,9 @@ func (m *tuiModel) normalActions() []tuiAction {
 func pluginToggle(a tuiAction) tuiAction {
 	id := a.Label
 	if !a.Enabled {
-		return tuiAction{ID: "plugin-enable", Label: "Turn on " + id, Argv: []string{"plugin", "enable", id}}
+		return tuiAction{ID: "plugin-enable", Label: "Enable " + id, Argv: []string{"plugin", "enable", id}}
 	}
-	result := tuiAction{ID: "plugin-disable", Label: "Turn off " + id, Argv: []string{"plugin", "disable", id}}
+	result := tuiAction{ID: "plugin-disable", Label: "Disable " + id, Argv: []string{"plugin", "disable", id}}
 	if id == "teamup.session-manager" {
 		result.Argv = append(result.Argv, "--yes")
 		result.Destructive = true

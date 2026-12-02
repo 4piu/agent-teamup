@@ -306,6 +306,10 @@ func TestPluginPackageRemovePreservesSettings(t *testing.T) {
 				if failure == nil || failure.Code != "plugin_stop_failed" || !selected {
 					t.Fatalf("failure %+v selected=%v", failure, selected)
 				}
+				// AT-454: a plugin's persistent off is Disable, so the refusal says so.
+				if failure.Message != "It couldn't be disabled, so it wasn't removed. Try again." {
+					t.Fatalf("failure text = %q", failure.Message)
+				}
 			} else if tc.missing {
 				if failure == nil || failure.Code != "plugin_not_found" {
 					t.Fatalf("missing %+v", failure)
