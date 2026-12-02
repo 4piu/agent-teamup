@@ -69,29 +69,65 @@ test("a refused draft write leaves the Send box in place", async ({page}, info) 
     data: {code: state.code, name: "Existing trusted browser"},
   });
   expect(paired.ok()).toBe(true);
-  await page.addInitScript(() => {
-    const setItem = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
-      if (key.startsWith("teamup.webui.v1:") && key.includes(',"draft",')) {
-        throw new DOMException("Draft storage refused", "QuotaExceededError");
-      }
-      setItem.call(this, key, value);
-    };
-  });
-  await page.goto(`${mock}${state.path}`);
-  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const addressWarningText = "This browser cannot remember the project address. This tab can continue; reloading may require pairing again.";
+  const draftWarningText = "This browser can't keep this draft after a reload.";
 
-  const draft = page.getByRole("textbox", {name: "Message", exact: true});
-  const warning = page.getByRole("status").filter({hasText: "This browser can't keep this draft after a reload."});
-  const send = page.getByRole("button", {name: "Send message", exact: true});
-  await expect(warning).toHaveCount(0);
-  await draft.fill("Unsaved draft");
-  const before = await send.boundingBox();
-  expect(before).not.toBeNull();
-  await expect(warning).toHaveCount(0);
-  await draft.blur();
-  await expect(warning).toBeVisible();
-  expect(await send.boundingBox()).toEqual(before);
+  async function measureWarnings(tab: typeof page, refuseAddress: boolean) {
+    await tab.setViewportSize(page.viewportSize()!);
+    await tab.addInitScript(refuseLocator => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        const draftWrite = key.startsWith("teamup.webui.v1:") && key.includes(',"draft",');
+        if (draftWrite || (refuseLocator && key.startsWith("teamup:browser-locator:"))) {
+          throw new DOMException("Storage refused", "QuotaExceededError");
+        }
+        setItem.call(this, key, value);
+      };
+    }, refuseAddress);
+    await tab.goto(`${mock}${state.path}`);
+    await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
+    await tab.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    const draft = tab.getByRole("textbox", {name: "Message", exact: true});
+    const send = tab.getByRole("button", {name: "Send message", exact: true});
+    const addressWarning = tab.getByText(addressWarningText, {exact: true});
+    const draftWarning = tab.getByText(draftWarningText, {exact: true});
+    const boxes = async () => {
+      const [sendBox, draftBox, composerBox] = await Promise.all([
+        send.boundingBox(),
+        draft.boundingBox(),
+        tab.locator(".composer").boundingBox(),
+      ]);
+      if (!sendBox || !draftBox || !composerBox) throw new Error("Expected visible composer controls");
+      return {sendBox, draftBox, composerBox};
+    };
+
+    if (refuseAddress) await expect(addressWarning).toBeVisible();
+    else await expect(addressWarning).toHaveCount(0);
+    await expect(draftWarning).toHaveCount(0);
+    await draft.fill("Unsaved draft");
+    const before = await boxes();
+    await expect(draftWarning).toHaveCount(0);
+    await draft.blur();
+    await expect(draftWarning).toBeVisible();
+    expect.soft(await boxes()).toEqual(before);
+
+    if (refuseAddress) {
+      const locatorNote = (await addressWarning.boundingBox())!;
+      const draftNote = (await draftWarning.boundingBox())!;
+      expect.soft(locatorNote.y + locatorNote.height).toBeLessThanOrEqual(draftNote.y);
+      expect.soft(draftNote.y + draftNote.height).toBeLessThanOrEqual(before.composerBox.y);
+    }
+    return before;
+  }
+
+  const neither = await measureWarnings(page, false);
+  const addressTab = await page.context().newPage();
+  try {
+    expect(await measureWarnings(addressTab, true)).toEqual(neither);
+  } finally {
+    await addressTab.close();
+  }
 });
 test("remembered public entry retries a lost proof without offering another pair", async ({page}) => {
   const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
