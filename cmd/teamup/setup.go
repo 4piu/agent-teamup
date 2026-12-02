@@ -129,8 +129,8 @@ func runSetup(args []string) error {
 		}
 	}
 
-	_, state, err := runtimecore.InspectPassive(ctx, selected.Root)
-	if state == runtimecore.PassiveServerAbsent {
+	_, state, _ := runtimecore.InspectPassive(ctx, selected.Root)
+	if state != runtimecore.PassiveServerRunning {
 		err = setupChild("start")
 	}
 	if err := printSetupResult("Start the room", state == runtimecore.PassiveServerRunning, err); err != nil {

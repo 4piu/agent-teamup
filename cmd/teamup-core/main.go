@@ -81,7 +81,7 @@ func verifySelectedInvocation(args []string) error {
 		return fmt.Errorf("discover project: %w", err)
 	}
 	pinned := filepath.Join(selected.Root, ".teamup", "programs", "core", "teamup-core")
-	if args[0] == "destroy" {
+	if args[0] == "delete" {
 		unselected, err := unselectedInitOnlyProject(selected.Root, pinned)
 		if err != nil {
 			return err
