@@ -260,26 +260,34 @@ func TestTerminalMenuHomeStates(t *testing.T) {
 	}
 }
 
-func TestTerminalMenuStoppedRoomAgents(t *testing.T) {
-	m := menuFixture()
-	status := m.status
-	status.Server = "stopped"
-	m.Update(tuiSnapshot{status: status, plugins: m.plugins})
+func TestTerminalMenuNonrunningRoomAgents(t *testing.T) {
+	for _, state := range []string{"stopped", "starting", "stopping", "unknown"} {
+		t.Run(state, func(t *testing.T) {
+			m := menuFixture()
+			status := m.status
+			status.Server = state
+			m.Update(tuiSnapshot{status: status, plugins: m.plugins})
 
-	home := menuSize(m, 120, 40)
-	verifyMenuContains(t, home, "Agents   Start the room to see them.")
-	if strings.Contains(home, "No agents yet") || strings.Contains(home, "0 online") {
-		t.Fatal("stopped room is shown as an empty catalog on Home")
-	}
+			home := menuSize(m, 120, 40)
+			verifyMenuContains(t, home, "Agents   Shown while the room is running.")
+			if strings.Contains(home, "No agents yet") || strings.Contains(home, "0 online") {
+				t.Fatal("unavailable agents are shown as an empty catalog on Home")
+			}
 
-	menuKey(m, '2')
-	agents := m.View()
-	verifyMenuContains(t, agents, "Start the room to see its agents.", "▸ + Add an agent")
-	if strings.Contains(agents, "No agents yet") || strings.Contains(agents, "Ian the UI Dev") {
-		t.Fatal("stopped room shows a stale or empty agents catalog")
+			menuKey(m, '2')
+			agents := m.View()
+			verifyMenuContains(t, agents, "Agents show while the room is running.", "▸ + Add an agent")
+			if strings.Contains(agents, "No agents yet") || strings.Contains(agents, "Ian the UI Dev") {
+				t.Fatal("unavailable agents are shown as a stale or empty catalog")
+			}
+			menuKey(m, 'j')
+			menuSpecial(m, tea.KeyEnter)
+			verifyMenuContains(t, m.View(), "Connect a coding tool", "Create an agent in the room page")
+			if state == "stopped" {
+				verifyMenuContains(t, m.View(), "Start the room first")
+			}
+		})
 	}
-	menuSpecial(m, tea.KeyEnter)
-	verifyMenuContains(t, m.View(), "Connect a coding tool", "Create an agent in the room page", "Start the room first")
 }
 
 func TestTerminalMenuFailedSetupPrerequisite(t *testing.T) {
@@ -540,7 +548,7 @@ func TestTerminalMenuPlainTextMatchesColour(t *testing.T) {
 				t.Fatalf("%s/%s styling changed the layout or was missing\nplain: %q\nstripped: %q", server, tabNames[i], plain, ansi.Strip(colored))
 			}
 			verifyMenuContains(t, plain, state)
-			if m.tab == agentsTab && server != "stopped" {
+			if m.tab == agentsTab && server == "running" {
 				verifyMenuContains(t, plain, "Needs you")
 			}
 		}

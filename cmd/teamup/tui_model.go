@@ -230,15 +230,11 @@ func (m *tuiModel) normalActions() []tuiAction {
 	case homeTab:
 		return homeActions(m.status)
 	case agentsTab:
-		add := tuiAction{ID: "add", Label: addAgentRow}
-		if m.status.Server == "stopped" {
-			return []tuiAction{add}
-		}
 		if m.agentsError != "" {
 			return nil
 		}
 		rows := append([]tuiAction(nil), m.agents...)
-		return append(rows, add)
+		return append(rows, tuiAction{ID: "add", Label: addAgentRow})
 	case pluginsTab:
 		if m.pluginsError != "" {
 			return nil
@@ -676,11 +672,14 @@ func (m *tuiModel) key(msg tea.KeyMsg) tea.Cmd {
 		action := homeActions(m.status)[strings.Index("oas", key)]
 		return m.chooseSelected(action)
 	}
+	if m.tab == agentsTab && m.status.Server != "running" {
+		if key == "enter" {
+			m.addAgent()
+		}
+		return nil
+	}
 	actions := m.normalActions()
 	i := m.index[m.tab]
-	if m.tab == agentsTab && m.status.Server == "stopped" {
-		i = 0
-	}
 	if len(actions) == 0 {
 		return nil
 	}
