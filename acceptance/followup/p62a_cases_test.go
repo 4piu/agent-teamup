@@ -588,7 +588,7 @@ func TestP62aK15OldRouteGone(t *testing.T) {
 		t.Errorf("the seven-argument form is refused as an unknown form (usage, non-zero): %d %s", code, out)
 	}
 	out, code = run("connector", "codex", "mcp", "--managed", "--project", f.project)
-	if code == 0 || !strings.Contains(out, "Managed Codex needs the host's launch environment.") {
+	if code == 0 || !strings.Contains(out, "Managed Codex needs the agent manager's launch environment.") {
 		t.Errorf("--managed without the launch environment exits with the contract text: %d %s", code, out)
 	}
 }

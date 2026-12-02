@@ -330,11 +330,11 @@ func TestP52C3ReminderToRecipientThatCanAct(t *testing.T) {
 	}
 }
 
-// C-4: the sender is told when the recipient can't act (offline; mail paused).
+// C-4: the sender is told when the recipient can't act (offline; messages paused).
 func TestP52C4SenderToldWhenRecipientCannotAct(t *testing.T) {
 	t.Parallel()
 	r := newP52(t, map[string]string{"off": "offline", "pau": "paused"})
-	for _, c := range []struct{ name, reason string }{{"off", "offline"}, {"pau", "mail paused"}} {
+	for _, c := range []struct{ name, reason string }{{"off", "offline"}, {"pau", "messages paused"}} {
 		a := r.ag[c.name]
 		text := "p52 c4 " + c.name
 		m := r.send(r.human, []string{a.id}, text, 5*time.Second, nil)

@@ -608,8 +608,8 @@ func TestP6G7WorkerCommandLine(t *testing.T) {
 		t.Errorf("remove without --yes: want exit 2 and `Add --yes to remove g7-worker.`, got %d:\n%s%s", code, stdout, stderr)
 	}
 	stdout, stderr, code = r.f.run("agent", "stop", "g7-nobody")
-	if code != 2 || !strings.Contains(stdout+stderr, "No single worker is called g7-nobody.") {
-		t.Errorf("an unknown worker: want exit 2 and `No single worker is called g7-nobody.`, got %d:\n%s%s", code, stdout, stderr)
+	if code != 2 || !strings.Contains(stdout+stderr, "No single agent is called g7-nobody.") {
+		t.Errorf("an unknown agent: want exit 2 and `No single agent is called g7-nobody.`, got %d:\n%s%s", code, stdout, stderr)
 	}
 	stdout, stderr, code = r.f.run("agent", "remove", "g7-worker", "--yes")
 	if code != 0 || !regexp.MustCompile(`Removing g7-worker… \(cmd_[0-9a-z]{26}\)`).MatchString(stdout) {
