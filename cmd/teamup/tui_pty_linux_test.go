@@ -274,12 +274,21 @@ var terminalControlSequence = regexp.MustCompile("\x1b" + `\[[0-?]*[ -/]*[@-~]`)
 
 func (pty *terminalMenuPTY) await(from int, step string, words ...string) {
 	pty.t.Helper()
+	pty.awaitText(from, step, nil, words...)
+}
+
+func (pty *terminalMenuPTY) awaitText(from int, step string, normalize func(string) string, words ...string) {
+	pty.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		text := terminalControlSequence.ReplaceAllString(pty.output.string()[from:], "")
+		search := text
+		if normalize != nil {
+			search = normalize(text)
+		}
 		found := true
 		for _, word := range words {
-			if !strings.Contains(text, word) {
+			if !strings.Contains(search, word) {
 				found = false
 				break
 			}
@@ -301,7 +310,10 @@ func (pty *terminalMenuPTY) await(from int, step string, words ...string) {
 
 func (pty *terminalMenuPTY) confirm(from int, argv string) {
 	pty.t.Helper()
-	pty.await(from, "confirm command", "Confirm command", argv)
+	// The terminal may wrap the command between argv words.
+	pty.awaitText(from, "confirm command", func(text string) string {
+		return strings.Join(strings.Fields(text), " ")
+	}, "Confirm command", argv)
 	pty.await(pty.send("\r"), "command completed", "Completed successfully.")
 }
 
