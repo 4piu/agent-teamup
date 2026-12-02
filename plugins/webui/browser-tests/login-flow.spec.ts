@@ -61,6 +61,38 @@ for (const failure of ["getter","setItem"] as const) test(`explicit trusted entr
   await page.reload();await expect(page.getByRole("textbox", {name:"Enter code",exact:true})).toBeVisible();expect(new URL(page.url()).pathname).toBe(prefix);
   expect((await fixture(page.request)).view.clients).toHaveLength(1);
 });
+test("a refused draft write leaves the Send box in place", async ({page}, info) => {
+  await page.setViewportSize({width: info.project.name === "phone" ? 320 : 1280, height: 700});
+  const state = await fixture(page.request);
+  const paired = await page.request.post(`${mock}${prefix}pair`, {
+    headers: {Origin: mock},
+    data: {code: state.code, name: "Existing trusted browser"},
+  });
+  expect(paired.ok()).toBe(true);
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("teamup.webui.v1:") && key.includes(',"draft",')) {
+        throw new DOMException("Draft storage refused", "QuotaExceededError");
+      }
+      setItem.call(this, key, value);
+    };
+  });
+  await page.goto(`${mock}${state.path}`);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+
+  const draft = page.getByRole("textbox", {name: "Message", exact: true});
+  const warning = page.getByRole("status").filter({hasText: "This browser can't keep this draft after a reload."});
+  const send = page.getByRole("button", {name: "Send message", exact: true});
+  await expect(warning).toHaveCount(0);
+  await draft.fill("Unsaved draft");
+  const before = await send.boundingBox();
+  expect(before).not.toBeNull();
+  await expect(warning).toHaveCount(0);
+  await draft.blur();
+  await expect(warning).toBeVisible();
+  expect(await send.boundingBox()).toEqual(before);
+});
 test("remembered public entry retries a lost proof without offering another pair", async ({page}) => {
   const state = await fixture(page.request);await page.goto(`${mock}${prefix}`);await page.getByRole("textbox", {name:"Enter code",exact:true}).fill(state.code);await page.getByRole("button", {name:"Pair browser",exact:true}).click();await page.getByRole("button", {name:"Continue with default",exact:true}).click();await expect(page.locator(".connection")).toHaveAttribute("data-state","connected");
   let proofs=0,pairs=0;page.on("request",request=>{const path=new URL(request.url()).pathname;if(path.endsWith("/pair"))pairs++;});
