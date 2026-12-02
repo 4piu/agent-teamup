@@ -1,0 +1,14 @@
+import {chromium, newContext, launchURL} from "./lib.mjs";
+const browser = await chromium.launch({headless: true, channel: "chromium"});
+const {context} = await newContext(browser, {name: "probe4", viewport: "desktop"});
+const page = await context.newPage();
+await page.goto(launchURL()); await page.waitForTimeout(4000);
+const grab = async (label, re) => console.log(`--- ${label}\n` + (await page.locator("body").ariaSnapshot()).split("\n").filter(l => re.test(l)).slice(0, 30).map(l => l.slice(0, 160)).join("\n"));
+await page.getByRole("button", {name: /^Questions/}).click(); await page.waitForTimeout(2000);
+await page.getByRole("region", {name: "Questions"}).getByRole("button", {name: /: “/}).first().click(); await page.waitForTimeout(2000);
+await page.screenshot({path: process.env.EVIDENCE_DIR + "/q2.png"});
+await grab("form", /radio|checkbox|textbox|button|dialog|heading|group/i);
+await page.getByRole("button", {name: "Add agent"}).click(); await page.waitForTimeout(3000);
+await page.screenshot({path: process.env.EVIDENCE_DIR + "/addagent.png"});
+await grab("add agent", /dialog|radio|combobox|button|heading|option/i);
+await browser.close();
