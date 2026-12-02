@@ -54,6 +54,12 @@ describe("PLUGINNAME U-1", () => {
     expect(r[6].querySelector("strong")!.textContent).toBe(long);
     expect(rows(h)["Fixture service"]).toBeDefined();
   });
+  it("L-3 explains what turning off managed agents keeps", () => {
+    const h = render();
+    const row = h.querySelector("li.plugin-row")!;
+    act(() => { [...row.querySelectorAll("button")].find(b => b.textContent === "Turn off")!.click(); });
+    expect(document.querySelector("dialog > p")?.textContent).toBe("Managed agents stop. Conversations and history are kept.");
+  });
   it("PN-3 dialog titles", () => {
     const h = render();
     const row = h.querySelectorAll("li.plugin-row")[1];

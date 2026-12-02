@@ -10,7 +10,7 @@ import type {RoomTransport} from "./transport";
 let host:HTMLDivElement, root:Root;
 beforeEach(()=>{host=document.createElement("div");document.body.append(host);root=createRoot(host);});
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();});
-const entry = (extra:Partial<ConfigEntry>={}):ConfigEntry=>({key:"idle_timeout_ms",label:"Stop an unused room after",group:"room",unit:"duration_ms",minimum:10000,maximum:86400000,never_value:null,saved:600000,running:600000,default:600000,start_only:true,applies_at_next_start:false,meaning:"Idle timeout.",...extra});
+const entry = (extra:Partial<ConfigEntry>={}):ConfigEntry=>({key:"idle_timeout_ms",label:"Idle timeout",group:"room",unit:"duration_ms",minimum:10000,maximum:86400000,never_value:null,saved:600000,running:600000,default:600000,start_only:true,applies_at_next_start:false,meaning:"Idle timeout.",...extra});
 async function setup(entries=[entry()]) {
   let current:ConfigDocument={revision:"r1",problems:[],entries,templates:{},plugins:{}};
   const fetchJSON=vi.fn(async(_path:string,init?:RequestInit)=>{
@@ -37,12 +37,21 @@ it("TD-10..13 opens in minutes, hides Save/default until changed and writes exac
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"r1",values:{idle_timeout_ms:900000}});
   expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default: 10 minutes");
 });
+it("L-1 uses the room's label for a known setting and retains its page help", async () => {
+  await setup([entry({key:"low_delay_ms",label:"Deferred delivery",group:"delivery",minimum:0,never_value:-1})]);
+  const row = host.querySelector('[data-config-key="low_delay_ms"]')!;
+  expect(row.querySelector(".ui-form-label-text")!.textContent).toBe("Deferred delivery");
+  expect(row.querySelector('input[type="number"]')!.getAttribute("aria-label")).toBe("Deferred delivery");
+  expect(row.querySelector("select")!.getAttribute("aria-label")).toBe("Unit for Deferred delivery");
+  const info = row.querySelector('[aria-label="About Deferred delivery"]')!;
+  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other mail.");
+});
 it("TD-12 refuses past maximum without sending and supports Enter via form submit",async()=>{
-  const {fetchJSON}=await setup([entry({key:"max_message_bytes",label:"Longest message",group:"messages",unit:"bytes",minimum:1024,maximum:1048576,saved:16384,default:16384})]);
+  const {fetchJSON}=await setup([entry({key:"max_message_bytes",label:"Max message size",group:"messages",unit:"bytes",minimum:1024,maximum:1048576,saved:16384,default:16384})]);
   await select("MB");await fill("2");await submit();expect(host.textContent).toContain("Use 1 KB to 1 MB.");expect(fetchJSON.mock.calls.some(([,init])=>init?.method==="PUT")).toBe(false);expect(host.querySelector("input")!.value).toBe("2");
 });
 it("TD-11 Never disables number and unit, saves -1 and restores a numeric draft when switched off",async()=>{
-  const {fetchJSON}=await setup([entry({key:"low_delay_ms",label:"Wait before a low message wakes its recipient",group:"delivery",minimum:0,maximum:86400000,never_value:-1})]);
+  const {fetchJSON}=await setup([entry({key:"low_delay_ms",label:"Low delay",group:"delivery",minimum:0,maximum:86400000,never_value:-1})]);
   const toggle=()=>host.querySelector<HTMLInputElement>('[role="switch"]')!;
   const info = host.querySelector<HTMLButtonElement>('[aria-label="About Low delay"]')!;
   expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other mail.");
@@ -55,12 +64,12 @@ it("TD-12 changing only units to an equivalent value keeps Save hidden",async()=
   await setup();await select("seconds");expect(host.querySelector("input")!.value).toBe("600");expect(save()).toBeUndefined();await select("minutes");expect(host.querySelector("input")!.value).toBe("10");
 });
 it("R-4 keeps dirty edits and refreshes clean fields after another writer",async()=>{
-  const {store,set,current}=await setup([entry(),entry({key:"log_keep",label:"Old log files kept",group:"logs_and_backups",unit:"count",minimum:1,maximum:100,saved:3,default:3})]);
+  const {store,set,current}=await setup([entry(),entry({key:"log_keep",label:"Logs kept",group:"logs_and_backups",unit:"count",minimum:1,maximum:100,saved:3,default:3})]);
   await fill("15");const next={...current(),revision:"other",entries:current().entries.map(v=>({...v,saved:v.key==="log_keep"?5:1200000}))};set(next);await act(async()=>store.load());
   expect(host.querySelector("input")!.value).toBe("15");expect(host.textContent).toContain("Changed elsewhere. Your edit is kept.");expect(host.querySelectorAll("input")[1].value).toBe("5");
 });
 it("TD-11 text clears to null and format is read only",async()=>{
-  const {fetchJSON}=await setup([entry({key:"display_name",label:"Room name",unit:"text",minimum:null,maximum:null,saved:"Old",default:null}),entry({key:"format_version",label:"Settings file format",group:"advanced",unit:"format",minimum:null,maximum:null,saved:2,default:2})]);
+  const {fetchJSON}=await setup([entry({key:"display_name",label:"Room name",unit:"text",minimum:null,maximum:null,saved:"Old",default:null}),entry({key:"format_version",label:"File format",group:"advanced",unit:"format",minimum:null,maximum:null,saved:2,default:2})]);
   expect(host.querySelector('[data-config-key="format_version"] input')).toBeNull();await fill("");await submit();expect(JSON.parse(String(fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT")?.[1]?.body)).values).toEqual({display_name:null});
 });
 

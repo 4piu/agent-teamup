@@ -81,7 +81,7 @@ it("R-2 sends a boolean in its native JSON type", async()=>{
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body)).values).toEqual({flag:true});
 });
 it("R-2 presents format_version as a read-only format marker", async()=>{
-  const document=doc();document.entries.push({label:"Settings file format",group:"advanced",unit:"format",minimum:null,maximum:null,never_value:null,key:"format_version",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"File format; must be 2."});
+  const document=doc();document.entries.push({label:"File format",group:"advanced",unit:"format",minimum:null,maximum:null,never_value:null,key:"format_version",saved:2,running:2,default:2,start_only:false,applies_at_next_start:false,meaning:"File format; must be 2."});
   const fetchJSON=vi.fn(async(path:string)=>path.endsWith("plugins")?{plugins:[]}:document);
   const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
   await act(async()=>root.render(<ConfigSettings store={store}/>));

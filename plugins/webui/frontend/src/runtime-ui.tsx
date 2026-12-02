@@ -191,7 +191,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
     <Presence>{confirmOff && <Dialog open actions="footer" title={`Turn off ${pluginName(confirmOff)}?`} context={confirmOff.plugin_id} confirmLabel="Turn off" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
-        ? <p>Managed agents stop being controlled: their running controllers are stopped. Their conversations and the room history are kept.</p>
+        ? <p>Managed agents stop. Conversations and history are kept.</p>
         : <p>It stops until you turn it on again. Room history is kept.</p>}
     </Dialog>}</Presence>
     <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : confirm.plugin.plugin_id === "teamup.session-manager" ? "Remove the session manager?" : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}

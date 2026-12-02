@@ -45,15 +45,15 @@ describe("the composer's priority choice", () => {
     expect(priorityExplanation("normal", at(1_001, 61_000))).toBe(after("2 seconds"));
     expect(priorityExplanation("low", at(1_001, 61_000))).toBe(after("61 seconds"));
     expect(priorityExplanation("normal", at(1_000, 120_000))).toBe(after("1 second"));
-    expect(priorityExplanation("normal", at(0, 0))).toBe("Agents get it at once.");
-    expect(priorityExplanation("low", at(0, 0))).toBe("Agents get it at once.");
+    expect(priorityExplanation("normal", at(0, 0))).toBe("Arrives now.");
+    expect(priorityExplanation("low", at(0, 0))).toBe("Arrives now.");
     expect(priorityExplanation("low", at(60_000, -1))).toBe("Arrives only with other mail.");
     expect(priorityExplanation("normal", at(60_000, -1))).toBe(after("1 minute"));
   });
 
   it("uses the not-loaded text until the configuration has been read, and never says wake", () => {
-    expect(priorityExplanation("normal")).toBe("Agents get it after a wait, or sooner if other mail goes first.");
-    expect(priorityExplanation("low")).toBe("Agents get it after a wait, or sooner if other mail goes first.");
+    expect(priorityExplanation("normal")).toBe("Arrives after a short wait.");
+    expect(priorityExplanation("low")).toBe("Arrives after a short wait.");
     for (const priority of composerPriorities) for (const delays of [undefined, {normal_delay_ms: 0, low_delay_ms: -1}, {normal_delay_ms: 5_000, low_delay_ms: 60_000}])
       expect(priorityExplanation(priority, delays)).not.toMatch(/wake/i);
   });

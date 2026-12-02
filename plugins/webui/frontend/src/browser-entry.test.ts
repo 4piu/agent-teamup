@@ -32,7 +32,7 @@ describe("metadata-first entry", () => {
     expect(fetcher.mock.calls.every(call => String(call[0]).endsWith("browser-session"))).toBe(true);
   });
   it("an uncertain pair has exact repair text and exactly one submission", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("lost"));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toThrow(uncertainPairing);expect(fetcher).toHaveBeenCalledTimes(1);
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("lost"));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toThrow(new Error("Pairing may have worked. Go back to the project, or enter the new code."));expect(fetcher).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({name:"Laptop",code:"ABCD-EFGH"});
   });
 });

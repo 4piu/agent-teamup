@@ -6,35 +6,35 @@ import {Alert, Button, FormDisclosure, FormRow, FormSection, Input, Select, Swit
 
 import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
 
-// Page wording is keyed by the setting's wire name. The same document serves other clients.
-const settingCopy: Partial<Record<string, [label: string, help?: string]>> = {
-  display_name: ["Room name", "Shown at the top. Leave empty for none."],
-  on_demand: ["Auto start/stop", "Stops when idle; starts when needed."],
-  idle_timeout_ms: ["Idle timeout"],
-  allow_dismissed_rejoin: ["Allow rejoin", "Removed agents may join again."],
-  max_message_bytes: ["Max message size"],
-  land_message_count: ["Messages per delivery", "0 shows only a count."],
-  excerpt_bytes: ["Excerpt length", "Used in history and notices."],
-  max_tool_result_bytes: ["Max tool result"],
-  normal_delay_ms: ["Normal delay", "Wait before a normal message wakes an agent."],
-  low_delay_ms: ["Low delay", "Never: it waits for other mail."],
-  fetch_interval_ms: ["Mail check interval"],
-  max_attachment_bytes: ["Max file size"],
-  max_message_attachments: ["Files per message"],
-  attachments_warn_bytes: ["Attachment warning", "Shown in diagnostics. Nothing is deleted."],
-  usage_warn_percent: ["Usage warning", "Warns when an app's limit is nearly used."],
-  log_max_bytes: ["Log file size"],
-  log_keep: ["Logs kept"],
-  backup_keep: ["Backups kept", "Older ones are removed."],
-  connection_timeout_ms: ["Connection timeout"],
-  dormant_probe_interval_ms: ["Room check interval"],
-  event_batch_window_ms: ["Event batch window"],
-  event_retention_ms: ["Change log retention", "Pages away longer reload fully."],
-  max_replay_events: ["Replay limit", "Beyond this, pages reload fully."],
-  idempotency_ttl_ms: ["Retry window"],
-  service_change_rate_per_s: ["Plugin change rate"],
-  service_change_burst: ["Plugin change burst"],
-  format_version: ["File format"],
+// Page tips supplement the room catalog. A null tip omits help for that key.
+const settingTips: Partial<Record<string, string | null>> = {
+  display_name: "Shown at the top. Leave empty for none.",
+  on_demand: "Stops when idle; starts when needed.",
+  idle_timeout_ms: null,
+  allow_dismissed_rejoin: "Removed agents may join again.",
+  max_message_bytes: null,
+  land_message_count: "0 shows only a count.",
+  excerpt_bytes: "Used in history and notices.",
+  max_tool_result_bytes: null,
+  normal_delay_ms: "Wait before a normal message wakes an agent.",
+  low_delay_ms: "Never: it waits for other mail.",
+  fetch_interval_ms: null,
+  max_attachment_bytes: null,
+  max_message_attachments: null,
+  attachments_warn_bytes: "Shown in diagnostics. Nothing is deleted.",
+  usage_warn_percent: "Warns when an app's limit is nearly used.",
+  log_max_bytes: null,
+  log_keep: null,
+  backup_keep: "Older ones are removed.",
+  connection_timeout_ms: null,
+  dormant_probe_interval_ms: null,
+  event_batch_window_ms: null,
+  event_retention_ms: "Pages away longer reload fully.",
+  max_replay_events: "Beyond this, pages reload fully.",
+  idempotency_ttl_ms: null,
+  service_change_rate_per_s: null,
+  service_change_burst: null,
+  format_version: null,
 };
 
 const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : typeof entry.saved === "string" ? entry.saved : String(entry.saved);
@@ -143,9 +143,9 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});resetDraft(confirmed);setFailure(undefined);setSaved(false);}
   };
   const choices = unitChoices(entry.unit);
-  const copy = settingCopy[entry.key];
-  const label = copy?.[0] ?? entry.label;
-  const help = copy ? copy[1] : <><p>{entry.meaning}</p><p>Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p></>;
+  const {label} = entry;
+  const tip = settingTips[entry.key];
+  const help = tip !== undefined ? tip : <><p>{entry.meaning}</p><p>Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p></>;
   return <FormRow className="config-entry" data-config-key={entry.key} label={label} htmlFor={entry.unit === "format" ? undefined : id} help={help}>
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"

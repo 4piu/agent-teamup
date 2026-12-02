@@ -21,12 +21,12 @@ const delayText = (ms: number): string => {
   const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
   return ms % 60_000 === 0 ? unit(ms / 60_000, "minute") : unit(Math.ceil(ms / 1000), "second");
 };
-const delayedText = (ms: number): string => ms === 0 ? "Agents get it at once."
+const delayedText = (ms: number): string => ms === 0 ? "Arrives now."
   : `Arrives in about ${delayText(ms)}; busy agents get it after their task.`;
 /** W5-8: what each priority does when it lands, from the room's running settings. */
 export function priorityExplanation(priority: ComposerPriority, delays?: PriorityDelays): string {
   if (priority === "urgent") return "Arrives now, even mid-task.";
-  if (!delays) return "Agents get it after a wait, or sooner if other mail goes first.";
+  if (!delays) return "Arrives after a short wait.";
   if (priority === "low" && delays.low_delay_ms === -1) return "Arrives only with other mail.";
   return delayedText(priority === "low" ? delays.low_delay_ms : delays.normal_delay_ms);
 }

@@ -3,7 +3,7 @@ import {locatorStorageKey} from "./browser-storage";
 
 export interface ProjectEntry {projectID: string; publicPrefix: string}
 export interface EntryRoute {entry: ProjectEntry; authenticatedPath?: string}
-export const uncertainPairing = "Pairing may have succeeded. Try returning to the project; otherwise enter the current code again.";
+export const uncertainPairing = "Pairing may have worked. Go back to the project, or enter the new code.";
 export const storageNotice = "This browser can't save the address. Reloading may need pairing again.";
 export class BrowserStorageUnavailableError extends Error {
   constructor() {super("Browser storage is unavailable. Enter the current code to pair.");}
