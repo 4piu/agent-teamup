@@ -1,3 +1,13 @@
+/* Keep iOS from zooming editable controls on focus. Keep the existing leading
+   and control height so the larger text fits without growing the field. */
+@media (pointer: coarse) {
+  :is(input:not([type]), input[type="text"], input[type="search"], input[type="number"],
+      input[type="email"], input[type="url"], input[type="password"], textarea, select, [contenteditable]) {
+    font-size: var(--text-base) !important;
+  }
+  input.pairing-code-input { font-size: var(--text-2xl) !important; }
+}
+
 .composer-box { display: contents; }
 /* AT-361: the compact phone layout, at 640 px and below. Wider than that nothing here applies. Controls the kit sizes with
    utilities carry !important where they must differ. A control drawn smaller than 44 px is a real 44 px box (a transparent
@@ -87,6 +97,9 @@
   .composer .add-recipient.icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-2) * -1) 0 calc(var(--space-2) * -1) calc(var(--space-1) * -1); border: 8px solid transparent !important; background-clip: padding-box; box-shadow: var(--shadow-inset-border); border-radius: 50% !important; }
   .composer .priority-field { flex: none; margin: 0; min-height: 32px; font-size: var(--text-none); }
   .composer .priority-field select { box-sizing: border-box; width: 94px !important; max-width: none !important; height: 44px !important; margin: calc(var(--space-1_5) * -1); padding: 0 var(--space-6) 0 var(--space-2_5) !important; border: var(--space-1_5) solid transparent !important; border-inline-end-width: 0 !important; margin-inline-end: 0; background-clip: padding-box; border-radius: var(--radius-xl) !important; font-size: var(--text-phonesm) !important; background-color: transparent !important; box-shadow: var(--shadow-inset-input) !important; }
+  @media (pointer: coarse) {
+    .composer .priority-field select { font-size: var(--text-base) !important; }
+  }
 
   /* The addressing row's tap areas reach 6 px below it and the text box's own reaches 2 px above it: 10 px between leaves clear space. The text box keeps 2 px clear of Send as well. */
   .composer-box { margin-top: var(--space-1); display: grid; grid-template-columns: 4px 32px minmax(0, 1fr) 32px 4px; align-items: end; row-gap: 0; position: relative; }
@@ -101,4 +114,108 @@
   .composer-box .attachment-picker { grid-column: 2; grid-row: 2; align-self: end; position: relative; width: 32px; height: 32px; margin-bottom: var(--space-1); }
   .composer-box .attachment-picker > .icon-button { box-sizing: border-box; position: absolute; inset: -6px; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; padding: 0; border: 6px solid transparent !important; background-clip: padding-box; border-radius: var(--radius-xl) !important; }
   .composer-box .send-button { box-sizing: border-box; grid-column: 4; grid-row: 2; align-self: end; justify-self: center; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-1_5) * -1) calc(var(--space-1_5) * -1) calc(var(--space-0_5) * -1); padding: 0; border: 6px solid transparent !important; background-clip: padding-box; border-radius: var(--radius-xl) !important; }
+}
+
+/* Picker and menu dimensions are local: the rest of the phone controls keep
+   their existing hit areas. */
+@media (max-width: 640px) {
+  :is(.recipient-picker, .mention-picker, .model-picker, .reaction-popover, .status-popover, .ui-menu, .ui-sheet-actions) {
+    --hit-height: var(--space-10);
+  }
+  :is(.recipient-picker, .mention-picker) {
+    padding: var(--space-2);
+    gap: 0;
+  }
+  .recipient-choices { padding-inline: 0 !important; }
+  :is(.recipient-choices [role="group"] > p, .model-picker-heading) {
+    display: flex;
+    align-items: center;
+    height: var(--space-6);
+    margin: 0 0 var(--space-1);
+    padding: 0 var(--space-2);
+    font-size: var(--text-xs);
+  }
+  .mention-picker { max-height: calc(8 * var(--hit-height) + 2 * var(--space-2)); }
+  :is(.recipient-choices, .mention-picker) button {
+    box-sizing: border-box;
+    width: 100%;
+    height: var(--hit-height);
+    min-height: var(--hit-height);
+    padding-block: 0;
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+  }
+  :is(.recipient-choices, .mention-picker) button > .member-avatar {
+    flex: none;
+    width: var(--space-6);
+    height: var(--space-6);
+  }
+  .recipient-choices button[data-recipient-id="*"] { display: block; }
+  .model-picker-list { padding: var(--space-2) !important; }
+  .model-picker-list .model-picker-row {
+    display: block;
+    height: var(--hit-height);
+    min-height: var(--hit-height);
+    padding-block: 0;
+    font-size: var(--text-sm);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  :is(.ui-menu, .status-popover) { padding: var(--space-2) !important; }
+  .ui-sheet-body:has(> .ui-sheet-actions) { padding: 0 var(--space-2) var(--space-2) !important; }
+  .status-popover .status-choice.ui-button,
+  .ui-sheet-actions .ui-sheet-action.ui-button {
+    height: var(--hit-height);
+    min-height: var(--hit-height);
+    padding: 0 var(--space-2);
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
+  .ui-sheet-action > span:not(.visually-hidden) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ui-menu .ui-menu-item,
+  .ui-menu.more-menu .ui-menu-item {
+    height: var(--hit-height);
+    min-height: var(--hit-height);
+    padding-block: 0 !important;
+    white-space: nowrap;
+  }
+  .ui-menu.more-menu .ui-menu-item + .ui-menu-item { margin-top: 0; }
+  .ui-menu .member-menu-separator {
+    position: relative;
+    height: 0 !important;
+    margin: 0 !important;
+  }
+  .ui-menu .member-menu-separator::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    border-top: 1px solid var(--border);
+    pointer-events: none;
+  }
+  .ui-menu-item > span:not(.ui-menu-detail, .ui-menu-check, .ui-menu-value) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ui-menu-item :is(.icon, .ui-menu-check), .ui-sheet-action > .icon {
+    width: var(--space-6) !important;
+    height: var(--space-6) !important;
+  }
+  .ui-menu .ui-menu-item:has(.ui-menu-detail) {
+    height: auto;
+    row-gap: 0;
+    padding-block: var(--space-2) !important;
+  }
+  .ui-menu-item .ui-menu-detail {
+    margin-top: 0;
+    padding-inline-start: calc(var(--space-6) + var(--space-2));
+  }
+  .more-menu .ui-menu-item .ui-menu-detail {
+    padding-inline-start: calc(var(--space-6) + var(--space-3));
+  }
 }
