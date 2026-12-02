@@ -14,9 +14,7 @@ import {failureText} from "./failure";
 import {revealEvent} from "./conversation-scroll";
 import {measureUnfoldEvent} from "./conversation-virtual";
 import {useOpenFailure} from "./open-failure";
-
-/** A body taller than this many lines is folded behind "Show more" (plan D4). */
-const foldLines = 12;
+import {measureFoldSoon, overFold} from "./fold-measure";
 
 /** What a reply shows of the message it answers. */
 export interface ReplyPreview {
@@ -207,17 +205,15 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const measure = () => {
-      const lineHeight = Number.parseFloat(getComputedStyle(body).lineHeight) || 24;
-      const next = body.scrollHeight > lineHeight * foldLines + 2;
+    const apply = (next: boolean) => {
       setFoldable(next);
       onFoldable(next);
     };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
+    const cancel = measureFoldSoon(body, apply);
+    if (typeof ResizeObserver === "undefined") return cancel;
+    const observer = new ResizeObserver(() => apply(overFold(body)));
     observer.observe(body);
-    return () => observer.disconnect();
+    return () => { cancel(); observer.disconnect(); };
   }, [message.content.text, onFoldable]);
 
   const folded = foldable && !expanded;

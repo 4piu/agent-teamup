@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import {describe, expect, it} from "vitest";
-import {caretOffset, scrollToShow} from "./caret-view";
+import {caretOffset, createTextMirror, scrollToShow} from "./caret-view";
 
 // REPLYCARET RC-2: the least scroll that shows the caret's line.
 describe("scrollToShow", () => {
@@ -14,5 +15,39 @@ describe("caretOffset", () => {
     expect(caretOffset(3, 9, "forward")).toBe(9);
     expect(caretOffset(3, 9, "none")).toBe(9);
     expect(caretOffset(3, 9, "backward")).toBe(3);
+  });
+});
+
+// AT-448: the hidden copy that tells the box when its line count changed, without a forced layout per key.
+describe("createTextMirror", () => {
+  it("writes the text and a marker, copies the width and typography, and goes away with the box", () => {
+    const box = document.createElement("textarea");
+    box.style.fontSize = "17px"; box.style.paddingTop = "6px";
+    Object.defineProperty(box, "clientWidth", {value: 300});
+    document.body.append(box);
+    const mirror = createTextMirror(box);
+    expect(mirror.node.isConnected).toBe(true);
+    expect(mirror.node.getAttribute("aria-hidden")).toBe("true");
+    box.value = "one\ntwo\n";
+    mirror.setText(); mirror.sync();
+    expect(mirror.node.textContent).toBe("one\ntwo\n\u200b");
+    expect(mirror.node.style.width).toBe("300px");
+    expect(mirror.node.style.fontSize).toBe("17px");
+    expect(mirror.node.style.paddingTop).toBe("6px");
+    expect(mirror.node.style.whiteSpace).toBe("pre-wrap");
+    mirror.dispose();
+    expect(mirror.node.isConnected).toBe(false);
+    box.remove();
+  });
+  it("reads nothing about size when the text changes", () => {
+    const box = document.createElement("textarea");
+    const reads: string[] = [];
+    for (const key of ["clientWidth", "clientHeight", "scrollHeight", "offsetHeight"]) Object.defineProperty(box, key, {get() { reads.push(key); return 100; }});
+    const mirror = createTextMirror(box);
+    reads.length = 0;
+    box.value = "a longer text now";
+    mirror.setText();
+    expect(reads).toEqual([]);
+    mirror.dispose();
   });
 });

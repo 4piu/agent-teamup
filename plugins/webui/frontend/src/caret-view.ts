@@ -38,12 +38,51 @@ export function caretLine(element: HTMLTextAreaElement): {top: number; bottom: n
   return {top, bottom};
 }
 
-/** Scroll the text box by the least amount that shows the caret's line; does nothing when the box doesn't scroll. */
-export function keepCaretInView(element: HTMLTextAreaElement): void {
+/**
+ * Scroll the text box by the least amount that shows the caret's line; does nothing when the box doesn't scroll. With a caret mirror
+ * (AT-448) the text is written first and every read comes after, so the page is laid out once, where a fresh mirror took two.
+ */
+export function keepCaretInView(element: HTMLTextAreaElement, caretMirror?: TextMirror): void {
+  caretMirror?.setText();
   if (element.scrollHeight <= element.clientHeight + 1) return;
-  const {top, bottom} = caretLine(element);
   const style = getComputedStyle(element);
+  let top: number, bottom: number;
+  if (caretMirror) {
+    bottom = caretMirror.node.getBoundingClientRect().height - parseFloat(style.paddingBottom || "0");
+    top = bottom - (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2 || 16);
+  } else ({top, bottom} = caretLine(element));
   // The line plus the box's inner padding on each side stays visible: the first line scrolls to the very top, the last to the bottom.
   const next = scrollToShow(element.scrollTop, element.clientHeight, top - parseFloat(style.paddingTop || "0"), bottom + parseFloat(style.paddingBottom || "0"));
   if (next !== element.scrollTop) element.scrollTop = next;
+}
+
+/**
+ * AT-448: a hidden copy of the text box's text with the same typography and width. Its height changes exactly when the number of lines
+ * does, and a ResizeObserver reports that after layout, so a keystroke that keeps the line count costs the page no forced layout. The
+ * copy is only written here; nothing on the keystroke's path reads its size. With `toCaret` it holds the text up to the caret instead, which
+ * the caret follower measures.
+ */
+export interface TextMirror {node: HTMLDivElement; sync: () => void; setText: () => void; dispose: () => void}
+export function createTextMirror(element: HTMLTextAreaElement, toCaret = false): TextMirror {
+  const doc = element.ownerDocument;
+  const node = doc.createElement("div");
+  node.setAttribute("aria-hidden", "true");
+  Object.assign(node.style, {position: "fixed", visibility: "hidden", pointerEvents: "none", top: "0", left: "-9999px", height: "auto", overflow: "hidden",
+    whiteSpace: "pre-wrap", overflowWrap: "break-word", boxSizing: "border-box"});
+  doc.body.appendChild(node);
+  return {
+    node,
+    // The style and the width are read here, where the page has just been laid out (a resize observer or the first bind), never per key.
+    sync: () => {
+      const style = doc.defaultView!.getComputedStyle(element);
+      for (const key of MIRRORED) (node.style as unknown as Record<string, string>)[key] = style[key];
+      node.style.width = `${element.clientWidth}px`;
+    },
+    // The trailing marker keeps an empty last line (a text ending in a newline) as tall as it is in the box.
+    setText: () => {
+      const text = toCaret ? element.value.slice(0, caretOffset(element.selectionStart, element.selectionEnd, element.selectionDirection ?? "none")) : element.value;
+      node.textContent = `${text}\u200b`;
+    },
+    dispose: () => node.remove(),
+  };
 }

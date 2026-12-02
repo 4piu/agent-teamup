@@ -2,7 +2,7 @@ import {flushSync} from "react-dom";
 import {composerKeyText, useComposerKeyboard} from "./composer-keys";
 import {useErrorReports} from "./error-reports-runtime";
 import {useComposerSendFocus} from "./compose-focus";
-import {keepCaretInView} from "./caret-view";
+import {createTextMirror, keepCaretInView} from "./caret-view";
 import {cancelReply, rememberAddressing} from "./reply-cancel";
 import {RecipientPicker} from "./recipient-picker";
 import {observeRecipientStrip} from "./recipient-strip";
@@ -1447,7 +1447,7 @@ function MentionPicker({state, listID, composer, locked, candidatesFor, choose}:
 
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void, sizing: ComposerSizing): void {
   const manualHeight = sizing.height;
-  const binding = useRef<{element: HTMLTextAreaElement; measure: () => void; dispose: () => void}>(undefined);
+  const binding = useRef<{element: HTMLTextAreaElement; measure: () => void; textChanged: () => void; dispose: () => void}>(undefined);
   useEffect(() => () => binding.current?.dispose(), []);
   // Decision: require a resize-corner gesture and an inline-height change.
   // Serves: preserve deliberate sizing while allowing layout-driven growth.
@@ -1456,6 +1456,7 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
   // also need measurement. Alternative: box deltas include layout changes.
   // Cost: pointer/style tracking and reflow listeners.
   useLayoutEffect(() => {
+    const hadManualHeight = manualHeight.current !== undefined;
     const changedText = trackComposerText(sizing, text);
     const element = ref.current;
     if (binding.current?.element !== element) {
@@ -1465,6 +1466,19 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       let dragging = false;
       let startInlineHeight = "";
       let width = element.getBoundingClientRect().width;
+      // AT-448: whether the text outgrows the box (it then scrolls and the caret has to be followed). It is read where the page has just
+      // been laid out (after a resize of the box, or when the line count changed), never per keystroke.
+      let overflowing = false;
+      const updateOverflow = () => {
+        const next = element.scrollHeight > element.clientHeight + 1;
+        const changed = next !== overflowing;
+        overflowing = next;
+        followed = "";
+        // The scrollbar of a box that has begun to scroll (or stopped) changes its text width; the copies follow.
+        if (changed) { mirror.sync(); caretMirror.sync(); }
+        if (changed && next) followCaret();
+      };
+      const mirror = createTextMirror(element);
       const measure = (keepConversation = true) => {
         if (dragging) return;
         const resize = () => {
@@ -1478,8 +1492,9 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
           element.scrollTop = scrolled;
         };
         if (keepConversation) preserveLayout(resize); else resize();
+        updateOverflow();
       };
-      const measureViewport = () => measure(false);
+      const measureViewport = () => { mirror.sync(); caretMirror.sync(); measure(false); };
       const rememberDrag = () => {
         if (!dragging) return;
         const height = parseFloat(element.style.height);
@@ -1503,19 +1518,36 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
         rememberDrag();
         const nextWidth = element.getBoundingClientRect().width;
-        if (Math.abs(nextWidth - width) > .5) { width = nextWidth; measure(); }
+        if (Math.abs(nextWidth - width) > .5) { width = nextWidth; mirror.sync(); caretMirror.sync(); measure(); }
       });
       observer?.observe(element);
+      // The box is as tall as its lines: it is measured when the hidden copy's height, which follows the text, changes.
+      let mirrorHeight: number | undefined;
+      const mirrorObserver = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(entries => {
+        const entry = entries[entries.length - 1];
+        const next = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        const seen = mirrorHeight;
+        mirrorHeight = next;
+        if (seen === undefined || seen === next) return;
+        if (manualHeight.current === undefined) measure(); else updateOverflow();
+      });
+      mirror.sync();
+      mirror.setText();
+      mirrorObserver?.observe(mirror.node);
       // RC-2: every caret change leaves the caret's line in view.
       // selectionchange arrives in a later task than the key press that moved the caret, so a key's release follows the caret too; a
       // caret already followed (same selection, same scroll height) is not measured again.
       let followed = "";
+      // AT-448: only a box that outgrows its height scrolls, and only then is the caret followed. It is measured on a persistent hidden copy
+      // (one layout per key, not a new copy and two layouts), and a caret already followed is not measured again.
+      const caretMirror = createTextMirror(element, true);
+      caretMirror.sync();
       const followCaret = () => {
-        if (element.ownerDocument.activeElement !== element || dragging) return;
-        const state = `${element.selectionStart}:${element.selectionEnd}:${element.selectionDirection}:${element.scrollHeight}:${element.clientHeight}`;
+        if (element.ownerDocument.activeElement !== element || dragging || !overflowing) return;
+        const state = `${element.selectionStart}:${element.selectionEnd}:${element.selectionDirection}:${element.value.length}`;
         if (state === followed) return;
-        keepCaretInView(element);
-        followed = `${element.selectionStart}:${element.selectionEnd}:${element.selectionDirection}:${element.scrollHeight}:${element.clientHeight}`;
+        followed = state;
+        keepCaretInView(element, caretMirror);
       };
       element.ownerDocument.addEventListener("selectionchange", followCaret);
       element.addEventListener("keyup", followCaret);
@@ -1524,8 +1556,11 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       window.addEventListener("pointercancel", finish);
       window.addEventListener("resize", measureViewport);
       window.visualViewport?.addEventListener("resize", measureViewport);
-      binding.current = {element, measure, dispose: () => {
+      binding.current = {element, measure, textChanged: () => { mirror.setText(); followCaret(); }, dispose: () => {
         observer?.disconnect();
+        mirrorObserver?.disconnect();
+        mirror.dispose();
+        caretMirror.dispose();
         element.ownerDocument.removeEventListener("selectionchange", followCaret);
         element.removeEventListener("keyup", followCaret);
         element.removeEventListener("pointerdown", start);
@@ -1536,8 +1571,10 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       }};
       measure();
     } else if (changedText) {
-      binding.current?.measure();
-      if (element && element.ownerDocument.activeElement === element) keepCaretInView(element);
+      // The hidden copy is written; the box is measured if the copy's height shows the lines changed, and the caret of a box that scrolls is followed.
+      binding.current?.textChanged();
+      // Emptying the draft forgets a dragged height; the box returns to its lines at once, whether or not their number changed.
+      if (hadManualHeight && manualHeight.current === undefined) binding.current?.measure();
     }
   });
 }
