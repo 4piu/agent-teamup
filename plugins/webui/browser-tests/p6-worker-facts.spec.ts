@@ -97,7 +97,7 @@ for (const option of ["keep", "archive", "delete"] as const)
         await row.hover();
         await row.getByRole("button", { name: `Actions for ${name}`, exact: true }).click();
         await page.getByRole("menuitem", { name: "Remove from room", exact: true }).click();
-        const dialog = page.getByRole("dialog", { name: `Remove ${name} from the room?`, exact: true });
+        const dialog = page.getByRole("dialog", { name: `Remove ${name}?`, exact: true });
         const conversation = dialog.getByRole("combobox", { name: "Conversation", exact: true });
         await expect(conversation).toHaveValue("keep");
         await expect(conversation.locator("option")).toHaveText(["Keep", "Archive", "Delete"]);

@@ -136,7 +136,7 @@ test.describe("AT-361 compact phone", () => {
 for (const width of [320,390,640]) for (const theme of ["light","dark"] as const) {
   test.describe(`AT-361 geometry ${width} ${theme}`, () => {
     test.use({viewport:{width,height:844},isMobile:true,hasTouch:true});
-    test("B-3 compact regions and 44px tap areas without horizontal page scroll", async ({page, request}, info) => {
+    test("B-3 compact regions, 40px menu rows and 44px primary tap areas without horizontal page scroll", async ({page, request}, info) => {
       test.skip(info.project.name === "phone", "Own widths and themes");
       await request.post(`${mock}/test/project-config`, {data:{display_name:"A deliberately long project name that must fit one line on a phone"}});
       const snapshot=await (await request.get(`${mock}/test/snapshot`)).json();
@@ -154,7 +154,7 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       expect.soft(addressing.height).toBeGreaterThanOrEqual(31);
       for (const pill of await page.locator(".recipient-chips li").all()) {await height(pill,28);await expect(pill).toHaveCSS("font-size","13px");await paintedHeight(pill.getByRole("button"),20);}
       const priority = await page.getByRole("combobox",{name:"Priority",exact:true}).evaluate(el => {const b=el.getBoundingClientRect(),s=getComputedStyle(el);return {drawnHeight:b.height-parseFloat(s.borderTopWidth)-parseFloat(s.borderBottomWidth),font:s.fontSize};});
-      expect.soft(Math.abs(priority.drawnHeight-32)).toBeLessThanOrEqual(1); expect.soft(priority.font).toBe("13px");
+      expect.soft(Math.abs(priority.drawnHeight-32)).toBeLessThanOrEqual(1); expect.soft(priority.font).toBe("16px");
       const box=(await page.locator(".composer-box").boundingBox());
       expect(box,"text box region exists").not.toBeNull(); expect.soft(box!.height).toBeGreaterThanOrEqual(39);
       await page.getByRole("textbox",{name:"Message",exact:true}).fill("One line");
@@ -185,8 +185,21 @@ for (const width of [320,390,640]) for (const theme of ["light","dark"] as const
       await button(page,"More").tap(); await settleAnimations(page); const m=(await menu(page).boundingBox())!;
       expect.soft(Math.abs(m.width-260)).toBeLessThanOrEqual(1);
       const trigger=(await button(page,"More").boundingBox())!;expect.soft(Math.abs(m.x+m.width-trigger.x-trigger.width)).toBeLessThanOrEqual(1);
-      for(const item of await menu(page).getByRole("menuitem").all()) await height(item,44);
-      await tapAreas(page,'[role="menu"] [role="menuitem"]');await page.keyboard.press("Escape");
+      const menuItems=menu(page).getByRole("menuitem");await expect(menuItems).toHaveCount(3);
+      const menuRows=await menuItems.evaluateAll(items=>items.map(item=>{
+        const box=item.getBoundingClientRect(),y=box.top+box.height/2,failures:string[]=[];
+        for(const x of [box.left+2,box.left+box.width/2,box.right-2]) {
+          const hit=document.elementFromPoint(x,y);
+          if(!hit || (hit!==item && !item.contains(hit))) failures.push(`${item.textContent?.trim()}: row target blocked at ${x},${y} by ${hit?.tagName ?? "nothing"}`);
+        }
+        return {left:box.left,right:box.right,top:box.top,bottom:box.bottom,height:box.height,failures};
+      }));
+      for(const item of menuRows) {
+        expect.soft(Math.abs(item.height-40),"compact menu row height is 40px").toBeLessThanOrEqual(1);
+      }
+      expect.soft(menuRows.flatMap(item=>item.failures),"menu items own their full row width").toEqual([]);
+      for(let index=1;index<menuRows.length;index++) expect.soft(Math.abs(menuRows[index].top-menuRows[index-1].bottom),"compact menu rows are contiguous").toBeLessThanOrEqual(1);
+      await page.keyboard.press("Escape");
       await button(page,"Search").tap();await settleAnimations(page);await paintedHeight(field(page),36);await height(page.locator("header.topbar"),48);
       await tapAreas(page,'.banner-search button, .banner-search input[type="search"]');
       expect.soft(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);

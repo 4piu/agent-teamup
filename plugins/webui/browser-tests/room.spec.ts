@@ -35,7 +35,7 @@ test("P6 R-31: BYOC dismissal retains the native conversation and offers no dele
   await person.hover();
   await opener.click();
   await page.getByRole("menuitem", {name: "Remove from room"}).click();
-  const confirmation = page.getByRole("dialog", {name: "Remove Dismiss worker from the room?", exact: true});
+  const confirmation = page.getByRole("dialog", {name: "Remove Dismiss worker?", exact: true});
   await expect(confirmation.getByText("Its own conversation history in its app is kept.")).toBeVisible();
   await expect(confirmation.getByRole("checkbox")).toHaveCount(0);
   await expect(confirmation.getByRole("button", {name: "Remove from room"})).toBeVisible();
