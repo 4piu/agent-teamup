@@ -43,7 +43,7 @@ const tokensCSS = stylesheets["tokens.css"];
 const neutrals: Record<ThemeName, Record<string, string>> = {light: tokenBlock(tokensCSS, ":root {"), dark: tokenBlock(tokensCSS, ':root[data-theme="dark"]')};
 
 /** Every pair a preset is used in, with its threshold (spec09 §3.1: 4.5:1 for text, 3:1 for borders and indicators). */
-const pairs: Array<{name: string; foreground: string; background: string; minimum: number}> = [
+const pairs: Array<{name: string; foreground: string; background: string; minimum: number; theme?: ThemeName}> = [
   {name: "text on a filled button", foreground: "--primary-foreground", background: "--primary", minimum: 4.5},
   {name: "accent text on the page", foreground: "--primary-ink", background: "--background", minimum: 4.5},
   {name: "accent text on a card", foreground: "--primary-ink", background: "--card", minimum: 4.5},
@@ -52,18 +52,22 @@ const pairs: Array<{name: string; foreground: string; background: string; minimu
   {name: "accent fill as text or an indicator on a card", foreground: "--primary", background: "--card", minimum: 4.5},
   {name: "focus ring on the page", foreground: "--ring", background: "--background", minimum: 3},
   {name: "focus ring on a card", foreground: "--ring", background: "--card", minimum: 3},
-  {name: "text on the top bar", foreground: "--primary-deep-foreground", background: "--primary-deep", minimum: 4.5},
-  {name: "quiet text on the top bar", foreground: "--primary-deep-muted", background: "--primary-deep", minimum: 4.5},
-  {name: "text on the unread badge in the top bar", foreground: "--primary-bright-foreground", background: "--primary-bright", minimum: 4.5},
-  {name: "unread badge against the top bar", foreground: "--primary-bright", background: "--primary-deep", minimum: 3}
+  // The top bar is the deep accent in the dark theme and the accent's light tint in the light one (AT-455).
+  {name: "text on the top bar", foreground: "--primary-deep-foreground", background: "--primary-deep", minimum: 4.5, theme: "dark"},
+  {name: "quiet text on the top bar", foreground: "--primary-deep-muted", background: "--primary-deep", minimum: 4.5, theme: "dark"},
+  {name: "text on the unread badge in the top bar", foreground: "--primary-bright-foreground", background: "--primary-bright", minimum: 4.5, theme: "dark"},
+  {name: "unread badge against the top bar", foreground: "--primary-bright", background: "--primary-deep", minimum: 3, theme: "dark"},
+  {name: "text and icons on the top bar", foreground: "--foreground", background: "--primary-soft", minimum: 4.5, theme: "light"},
+  {name: "quiet text on the top bar", foreground: "--muted-foreground", background: "--primary-soft", minimum: 4.5, theme: "light"}
 ];
+const appliesTo = (pair: (typeof pairs)[number], theme: ThemeName) => pair.theme === undefined || pair.theme === theme;
 const resolved = (preset: (typeof accentPresets)[number], theme: ThemeName) => ({...neutrals[theme], ...accentTokens(preset, theme)});
 
 describe("preset × theme × pair contrast", () => {
   for (const preset of accentPresets) for (const theme of ["light", "dark"] as const) {
     it(`${preset.label} in ${theme} meets every threshold`, () => {
       const tokens = resolved(preset, theme);
-      for (const pair of pairs) {
+      for (const pair of pairs.filter(pair => appliesTo(pair, theme))) {
         expect(contrast(parseColor(tokens[pair.foreground]), parseColor(tokens[pair.background])), `${preset.label} ${theme}: ${pair.name}`).toBeGreaterThanOrEqual(pair.minimum);
       }
     });
@@ -72,6 +76,7 @@ describe("preset × theme × pair contrast", () => {
     const worst = pairs.map((pair) => {
       let lowest = Infinity;
       for (const preset of accentPresets) for (const theme of ["light", "dark"] as const) {
+        if (!appliesTo(pair, theme)) continue;
         const tokens = resolved(preset, theme);
         lowest = Math.min(lowest, contrast(parseColor(tokens[pair.foreground]), parseColor(tokens[pair.background])));
       }

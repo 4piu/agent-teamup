@@ -45,6 +45,10 @@
   --tooltip: oklch(0.22 0.01 170); --tooltip-foreground: oklch(0.97 0.005 170);
   --viewer-surface: oklch(0.2 0 0 / 80%); --viewer-bar: oklch(0.18 0 0); --viewer-foreground: #fff; --viewer-border: oklch(0.7 0 0); --viewer-hover: oklch(0.32 0 0);
   --on-deep-hover: oklch(1 0 0 / 12%);
+  /* The top bar: a soft accent tint in the light theme, the deep accent in the dark one (AT-455). */
+  --topbar-bg: var(--primary-soft); --topbar-foreground: var(--foreground); --topbar-muted: var(--muted-foreground);
+  --topbar-line: var(--border); --topbar-hover: var(--accent);
+  --shadow-topbar-search-focus: inset 0 0 0 1px var(--ring), inset 0 0 0 3px color-mix(in oklab, var(--ring) 40%, transparent);
   --ring-width: 2px;
   --scrollbar-thumb: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
   --scrollbar-thumb-hover: var(--muted-foreground);
@@ -92,6 +96,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --topbar-bg: var(--primary-deep); --topbar-foreground: var(--primary-deep-foreground); --topbar-muted: var(--primary-deep-muted); --topbar-line: var(--primary-bright-foreground); --topbar-hover: var(--on-deep-hover); --shadow-topbar-search-focus: var(--shadow-inset-input);
     --background: oklch(0.145 0 0);
     --surface-panel: oklch(0.185 0 0);
     --popover: oklch(0.225 0 0);
@@ -127,6 +132,7 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --topbar-bg: var(--primary-deep); --topbar-foreground: var(--primary-deep-foreground); --topbar-muted: var(--primary-deep-muted); --topbar-line: var(--primary-bright-foreground); --topbar-hover: var(--on-deep-hover); --shadow-topbar-search-focus: var(--shadow-inset-input);
   --background: oklch(0.145 0 0);
   --surface-panel: oklch(0.185 0 0);
   --popover: oklch(0.225 0 0);
