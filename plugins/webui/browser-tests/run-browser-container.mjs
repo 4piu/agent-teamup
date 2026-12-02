@@ -15,7 +15,7 @@ const settingError = 'TEAMUP_BROWSER_SHARDS must be a whole number from 1 to 16.
 const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '2';
 if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); process.exit(2);}
 const [suite = 'browser', ...extra] = process.argv.slice(2);
-if (!['browser', 'catalog', 'at367', 'at367-touch', 'at428-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
+if (!['browser', 'catalog', 'at367', 'at367-touch', 'at428-webkit', 'at445-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
 if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
 process.umask(0o077);
 mkdirSync(output, {recursive: true});
@@ -28,7 +28,7 @@ function resources() {
   samples.push(value);
   return value;
 }
-const loadLimit = suite.startsWith('at367') ? 8 : 12;
+const loadLimit = suite.startsWith('at367') || suite === 'at445-webkit' ? 8 : 12;
 const enough = (value, limit = loadLimit) => value.disk >= 5_000_000_000 && value.load < limit && value.memory >= 4_000_000_000;
 let stopped = false, child, scratch, container, floorFailure, timer, stoppingHosts;
 const owned = new Map();
