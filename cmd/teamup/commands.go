@@ -74,7 +74,7 @@ selection only; existing enablement and running services are unchanged.
 	default:
 		return dispatch(append([]string{"help"}, args...))
 	}
-	_, _ = fmt.Fprint(os.Stdout, page)
+	_, _ = fmt.Fprint(os.Stdout, commandset.WrapHelp(page))
 	return nil
 }
 

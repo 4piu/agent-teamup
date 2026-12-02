@@ -97,7 +97,7 @@ func run(args []string) error {
 func dispatch(args []string) error {
 	selected, err := currentProject()
 	if err != nil {
-		return fmt.Errorf("project core is unavailable: %w; run 'teamup init' first", err)
+		return fmt.Errorf(`project core is unavailable: %w; run "teamup setup" first`, err)
 	}
 	path := corePath(selected.Root)
 	if err := toolchain.VerifyCore(selected.Root, path); err != nil {

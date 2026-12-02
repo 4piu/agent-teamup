@@ -530,13 +530,14 @@ func TestContextualHelp(t *testing.T) {
 			} else if stderr != "" {
 				t.Fatalf("unexpected stderr=%q", stderr)
 			}
+			lineIndependent := strings.ReplaceAll(output, "\n", " ")
 			for _, value := range test.want {
-				if !strings.Contains(output, value) {
+				if !strings.Contains(lineIndependent, value) {
 					t.Fatalf("output missing %q:\n%s", value, output)
 				}
 			}
 			for _, value := range test.doNotWant {
-				if strings.Contains(output, value) {
+				if strings.Contains(lineIndependent, value) {
 					t.Fatalf("output unexpectedly contains %q:\n%s", value, output)
 				}
 			}

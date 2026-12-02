@@ -95,7 +95,7 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 	if !ok {
 		return usageError(stderr, "unknown help topic %q; run 'teamup help' for available commands", strings.Join(args, " "))
 	}
-	_, _ = io.WriteString(stdout, page)
+	_, _ = io.WriteString(stdout, commandset.WrapHelp(page))
 	if !strings.HasSuffix(page, "\n") {
 		_, _ = io.WriteString(stdout, "\n")
 	}

@@ -4,7 +4,48 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
+
+func TestCoreCommandHelpWidth(t *testing.T) {
+	var topics [][]string
+	for _, name := range dispatchSwitchNames(t, "cli.go", "RunWithIO") {
+		if name != "server" && !strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "__") {
+			topics = append(topics, []string{name})
+		}
+	}
+	for group, commands := range map[string]map[string]helpCommand{
+		"server": {"ensure": serverHelp["ensure"]},
+		"config": configHelp, "plugin": pluginHelp, "service": serviceHelp, "agent": workerHelp,
+	} {
+		for name := range commands {
+			topics = append(topics, []string{group, name})
+		}
+	}
+	topics = append(topics, []string{"check", "profile"})
+	for _, harness := range []string{"claude", "codex", "copilot", "opencode", "antigravity"} {
+		for _, suffix := range [][]string{nil, {"install"}, {"uninstall"}} {
+			topics = append(topics, append([]string{"connector", harness}, suffix...))
+		}
+	}
+	for _, topic := range topics {
+		t.Run(strings.Join(topic, " "), func(t *testing.T) {
+			code, page, stderr := invoke(t, append([]string{"help"}, topic...), nil)
+			if code != ExitOK || page == "" || stderr != "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, page, stderr)
+			}
+			source, _ := resolveHelp(topic)
+			if strings.Join(strings.Fields(page), " ") != strings.Join(strings.Fields(source), " ") {
+				t.Errorf("wrapping changed help words:\n%s", page)
+			}
+			for _, line := range strings.Split(page, "\n") {
+				if width := utf8.RuneCountInString(line); width > 80 {
+					t.Errorf("help line has %d columns: %q", width, line)
+				}
+			}
+		})
+	}
+}
 
 func TestWebUIHelpDescribesSavedDefaultPort(t *testing.T) {
 	page, ok := resolveHelp([]string{"open"})
