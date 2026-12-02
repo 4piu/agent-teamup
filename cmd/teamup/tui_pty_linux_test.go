@@ -156,9 +156,13 @@ func TestAT441TerminalMenuPTY(t *testing.T) {
 		pty.confirm(pty.send(core+"\r"), "install "+core)
 		pty.resumeSetup("→ Connect coding tools")
 		pty.await(pty.send("s"), "skip connecting coding tools", "→ Start the server")
-		pty.confirm(pty.send("\r"), "server up -d")
+		start := pty.send("\r")
+		pty.confirm(start, "server up -d")
 		pty.resumeSetup("→ Open the Web UI")
-		pty.await(pty.send("s"), "finish setup with the room running", "● Running", "Stop the room")
+		pty.await(pty.send("s"), "show the setup summary", "Setup summary")
+		pty.await(pty.send("\r"), "return Home with the room running", "Stop the room")
+		// An unchanged status line need not be repainted on return to Home.
+		pty.await(start, "show the running status after starting the room", "● Running")
 
 		pty.await(pty.send("\t"), "switch to the wide Agents tab", "[Agents]", "No agents yet.")
 		from := pty.checkpoint()
