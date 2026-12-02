@@ -19,7 +19,7 @@ it("W3b auto-compact accepts default and inclusive bounds, rejecting non-integer
 });
 afterEach(() => cleanup());
 const command: WorkerCommand = { command_id: "wcmd_r", member_id: "mem_a", kind: "remove", args: { conversation: "keep" }, sender: { kind: "operator", member_id: null }, state: "failed", result_text: "Could not stop the process.", created_at: "2026-10-29T14:00:00Z", finished_at: "2026-10-29T14:00:01Z" };
-it("room refusal wording is verbatim", () => { expect(workerFailure(new HTTPError(409, { error: { code: "host_offline", message: "Host offline" } }))).toBe("Host offline"); });
+it("room refusal wording is verbatim", () => { expect(workerFailure(new HTTPError(409, { error: { code: "host_offline", message: "Agent manager offline" } }))).toBe("Agent manager offline"); });
 it("a failed Remove stays on the same command, never offers page retry, and closes on its later done result", async () => {
     const fetchJSON = vi.fn(async () => command), controller = new RoomController({ fetchJSON, later: () => 1, cancelLater: () => { } } as unknown as RoomTransport), element = document.createElement("div"), root = createRoot(element), done = vi.fn();
     document.body.append(element);
@@ -59,7 +59,7 @@ it("Remove unknown shows its result and model changes show their pending operati
     expect(element.textContent).toBe(command.result_text);
     expect(element.textContent).not.toContain("unknown");
     await act(async () => root.render(<WorkerCommandStatus command={{ ...command, kind: "change_model", state: "pending" }}/>));
-    expect(element.textContent).toContain("Changing model… Waiting for the host ·");
+    expect(element.textContent).toContain("Changing model… Waiting for the agent manager ·");
 });
 it("a disabled model form cannot send an invalid choice through submit", async () => {
     const fetchJSON = vi.fn(), controller = new RoomController({ fetchJSON } as unknown as RoomTransport), element = document.createElement("div"), root = createRoot(element);

@@ -104,7 +104,7 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
 }
 
 const pluginNames: Record<string, [string, string]> = {
-  "teamup.session-manager": ["Managed agents", "Runs managed agents."],
+  "teamup.session-manager": ["Agent manager", "Runs managed agents."],
   "teamup.discord-bridge": ["Discord bridge", "Mirrors channels to Discord."],
   "teamup.webui": ["Web UI", "This page."]
 };
@@ -198,7 +198,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
         ? <p>Managed agents stop. Conversations and history are kept.</p>
         : <p>It stops until you turn it on again. Room history is kept.</p>}
     </Dialog>}</Presence>
-    <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : confirm.plugin.plugin_id === "teamup.session-manager" ? "Remove the session manager?" : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
+    <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : confirm.plugin.plugin_id === "teamup.session-manager" ? "Remove the agent manager?" : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
       onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
       {confirm.version ? <PluginUpdateEffect pluginID={confirm.plugin.plugin_id} enabled={Boolean(confirm.plugin.enabled)} controller={controller} membersAvailable={membersAvailable}/>
         : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop. Conversations and settings are kept." : "Its settings are kept."}</p>}
@@ -317,7 +317,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
   }, [plugin.display_name, plugin.plugin_id]);
   const pending = runtime.pluginPending[plugin.plugin_id];
   const act = async (action: "disable" | "stop" | "restart") => {
-    if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable session manager and stop its owned controllers? The active controller count is unknown and may change. Native conversations and room history remain.")) return;
+    if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Turn off the agent manager? Its managed agents stop. Conversations and history are kept.")) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
   const warning = detailWarning(plugin);
@@ -351,18 +351,18 @@ export function ManagerRestartButton({plugin,controller,disabled,label="Restart"
   const available=membersAvailable??(room.connection==="connected"&&!room.error);
   const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
   const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
-  return <>{error&&<Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the session manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
+  return <>{error&&<Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the agent manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
     <ManagerImpactText impact={impact}/>
   </Dialog>}</>;
 }
 
 function ManagerImpactText({impact}:{impact:RestartImpact}) { return <>
-    <p>Restarting stops every managed agent's controller. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
+    <p>Restarting stops every managed agent. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
     {!impact.loaded?<p>Couldn't check which agents are working</p>:impact.managed===0?<p>No managed agents.</p>:<>
       {impact.working.length>0&&<p><strong>Working now:</strong> {impact.working.join(", ")}</p>}
       {impact.unknown.length>0&&<p><strong>Activity unknown:</strong> {impact.unknown.join(", ")}</p>}
       {impact.idle>0&&<p><strong>Idle:</strong> {impact.idle}</p>}
-      {impact.offline>0&&<p><strong>Not connected now:</strong> {impact.offline}. They have no running controller now; agents set to run may start after the restart.</p>}
+      {impact.offline>0&&<p><strong>Not connected now:</strong> {impact.offline}. They are not running now; agents set to run may start after the restart.</p>}
     </>}
   </>; }
 

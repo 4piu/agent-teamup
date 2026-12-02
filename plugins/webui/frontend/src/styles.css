@@ -1286,3 +1286,8 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 /* AT-437: while the lines show, the list keeps their height clear below its last message and Jump to latest sits above them. */
 .message-pane > .messages-region { padding-bottom: calc(var(--space-4) + var(--pane-notes-height, 0px)); scroll-padding-bottom: calc(var(--space-14) + var(--pane-notes-height, 0px)); }
 .message-pane > .new-messages { bottom: calc(var(--pane-notes-height, 0px) + .75rem); }
+
+/* AT-452 W-3: the automatic-revocation switch with its After select: side by side, the select below the switch when the row is narrow. */
+.expiry-control { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-width: 0; }
+.expiry-after { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
+.expiry-popover { min-width: 0; }

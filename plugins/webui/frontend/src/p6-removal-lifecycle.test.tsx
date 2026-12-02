@@ -19,7 +19,7 @@ it("the page keeps its Remove dialog after the roster row disappears, until the 
  await act(async()=>root.render(<Page rowVisible/>));await act(async()=>element.querySelector("button")!.click());
  await act(async()=>document.querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
  await act(async()=>root.render(<Page rowVisible={false}/>));
- expect(element.querySelector("button")).toBeNull();expect(document.querySelector("[role='dialog']")?.textContent).toContain("Removing Ada… Waiting for the host");
+ expect(element.querySelector("button")).toBeNull();expect(document.querySelector("[role='dialog']")?.textContent).toContain("Removing Ada… Waiting for the agent manager");
  fetchJSON.mockResolvedValue({...command,state:"done"});await act(async()=>controller.workers.refreshExact("mem_a","wcmd_remove"));
  expect(document.querySelector("[role='dialog']")).toBeNull();expect(fetchJSON.mock.calls.filter(call=>(call as unknown[])[1]!==undefined)).toHaveLength(1);
 });

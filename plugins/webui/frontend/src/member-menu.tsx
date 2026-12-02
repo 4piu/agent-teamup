@@ -77,7 +77,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     if (!self && operator && member.kind === "agent") addGroup(managedActions(member,workers.hosts,chooseWorker));
     const roomActions: MenuAction[] = [];
     if (permissions?.roomAdministration && !dismissed && !hostOffline && (!self || profileMenu)) roomActions.push({icon:"edit",label:"Edit details",run:()=>setDialog({kind:"details"})});
-    if (!self && permissions?.coordinatorAssignment && member.kind === "agent" && !dismissed) roomActions.push({icon:"role",label:member.profile === "coordinator" ? "Make a worker" : "Make a coordinator",run:()=>setDialog({kind:"profile"})});
+    if (!self && permissions?.coordinatorAssignment && member.kind === "agent" && !dismissed) roomActions.push({icon:"role",label:member.profile === "coordinator" ? "Remove coordinator role" : "Make a coordinator",run:()=>setDialog({kind:"profile"})});
     if (!self && operator && member.kind === "agent") {
       const operation = member.mail_paused ? "resume" : "pause", label = member.mail_paused ? "Resume room delivery" : "Pause room delivery";
       roomActions.push({icon:member.mail_paused?"play":"pause",label,run:()=>chooseWorker(operation,label)});
@@ -128,7 +128,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
   <Presence>{dialog?.kind === "profile" && <MemberProfileDialog member={member} controller={controller} returnTo={opener} onClose={close}/>}</Presence>
   <Presence>{dialog?.kind === "details" && <Dialog open returnTo={opener} title={`Edit ${member.display_name}`} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}</Presence>
   <Presence>{dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? `Clear ${member.display_name}?` : dialog.operation === "compact" ? `Compact ${member.display_name}'s conversation?` : `${dialog.label} for ${member.display_name}?`} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? "Clear" : dialog.label}>
-   {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread in its mailbox until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}
+   {dialog.operation === "pause" && <><p>It is not woken for new messages, which stay unread until you resume.</p><p>Work it is already doing is not stopped, and room history is kept.</p></>}
    {dialog.operation === "clear" && <p>{member.display_name} starts a new conversation. The old conversation is {archivesOnClear(member, workers.hosts) ? "archived in" : "kept by"} {adapterName(member.worker!.adapter)}.</p>}
    {dialog.operation === "compact" && <p>{adapterName(member.worker!.adapter)} shortens it to save space.</p>}
    {dialog.operation === "stop_task" && <p>{adapterName(member.worker!.adapter)} stops what it's doing now. The conversation is kept.</p>}
@@ -139,10 +139,10 @@ export function ChangeAutocompactForm({member, controller, onDone}: {member: Mem
     const workers = useWorkers(controller), worker = member.worker;
     const [range] = useState(() => workers.hosts.find(host => host.host_id === worker?.host_id)?.report?.adapters.find(adapter => adapter.adapter === worker?.adapter)?.autocompact);
     const [value, setValue] = useState<AutocompactValue>(() => ({selection: worker?.autocompact === null ? "" : worker?.autocompact === "auto" ? "auto" : "limit", text: typeof worker?.autocompact === "number" ? String(worker.autocompact) : ""}));
-    if (!range || !worker) return <p role="status">Host offline</p>;
+    if (!range || !worker) return <p role="status">Agent manager offline</p>;
     const choice = autocompactChoice(value.selection, value.text, range);
     return <WorkerCommandForm memberID={member.id} kind="change_autocompact" args={"value" in choice ? {autocompact: choice.value} : {}} controller={controller} onDone={onDone} label="Change limit" disabled={!("value" in choice)}>
-        <p>Applies when the worker next starts.</p>
+        <p>Applies when the agent next starts.</p>
         <AutocompactFields app={adapterName(worker.adapter)} range={range} value={value} onChange={setValue}/>
     </WorkerCommandForm>;
 }
@@ -159,7 +159,7 @@ export function ChangeModelForm({ member, controller, onDone }: {
     const whileBusy = worker?.state === "running" && worker.sub_state === "busy";
     const [model, setModel] = useState(worker?.model ?? ""), [effort, setEffort] = useState(worker?.effort ?? "");
     if (!choices)
-        return <p role="status">Host offline</p>;
+        return <p role="status">Agent manager offline</p>;
     const choice = choices.models.find(item => item.model === model), valid = Boolean(choice && (!choice.efforts.length || choice.efforts.includes(effort)));
     return <WorkerCommandForm memberID={member.id} kind="change_model" args={{ model, effort: choice?.efforts.length ? effort : null }} controller={controller} onDone={onDone} label="Change model" disabled={!valid} closeOnAdmission={whileBusy}>
   <p>{worker?.state === "stopped" || worker?.state === "needs_you" ? "Applies when it next starts." : whileBusy ? "Applies from its next turn." : "Applies to its next turns; the conversation and its history stay the same."}</p>

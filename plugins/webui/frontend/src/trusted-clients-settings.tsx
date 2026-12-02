@@ -1,11 +1,11 @@
-import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from "react";
 import {copyText} from "./copy-text";
 import {createBrowserTransport} from "./transport";
 import {BrowserAccess} from "./browser-session";
 import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./trusted-clients";
 import {PairingCountdown} from "./pairing-countdown";
-import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Menu, Select, Time} from "./ui";
-import {formatTime, type TimeOptions} from "./time-format";
+import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Popover, Select, Switch, Time} from "./ui";
+import {formatTime} from "./time-format";
 import {failureText} from "./failure";
 import {Presence} from "./presence";
 
@@ -15,29 +15,50 @@ function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (e
     action={retry ? {label: "Try again", onClick: retry} : undefined} onDismiss={() => dismiss(error)} dismissLabel="Dismiss error" />;
 }
 
-/** The expiry presets: one select, Never or a number of days. Each browser has its own; the default seeds new ones. */
-export const expiryPresets: Array<{value: string; label: string}> = [
-  {value: "never", label: "Never"}, {value: "1", label: "After 1 day"}, {value: "7", label: "After 7 days"}, {value: "30", label: "After 30 days"}, {value: "90", label: "After 90 days"}
+/** The After choices of the automatic-revocation setting (W-3). */
+export const afterPresets: Array<{value: string; label: string}> = [
+  {value: "1", label: "1 day"}, {value: "7", label: "7 days"}, {value: "30", label: "30 days"}, {value: "90", label: "90 days"}
 ];
-/** The options to show for the stored value: the presets, plus "14 days (current)" when it is none of them. */
-export function expiryOptions(stored: string | null | undefined): {options: Array<{value: string; label: string}>; selected: string} {
-  if (stored === null || stored === undefined) return {options: expiryPresets, selected: "never"};
-  if (expiryPresets.some((preset) => preset.value === stored)) return {options: expiryPresets, selected: stored};
-  return {options: [...expiryPresets, {value: "current", label: `${stored} ${stored === "1" ? "day" : "days"} (current)`}], selected: "current"};
+/** What After shows when none is stored (the switch turns on to this). */
+export const defaultAfterDays = "30";
+/** The After options for a value: the presets, plus "14 days (current)" when it is none of them. */
+export function afterOptions(days: string): {options: Array<{value: string; label: string}>; selected: string} {
+  if (afterPresets.some((preset) => preset.value === days)) return {options: afterPresets, selected: days};
+  return {options: [...afterPresets, {value: "current", label: `${days} ${days === "1" ? "day" : "days"} (current)`}], selected: "current"};
 }
 
-/** Saves a chosen preset ("current" is the already-stored non-preset value and does nothing); resolves to the failure's message, or nothing when it saved. */
-export async function saveExpiry(save: (days: string | null) => Promise<void>, value: string): Promise<string | undefined> {
-  if (value === "current") return undefined;
-  try { await save(value === "never" ? null : value); return undefined; }
+/** Saves a chosen number of days, or null for no automatic revocation; resolves to the failure's message, or nothing when it saved. */
+export async function saveExpiry(save: (days: string | null) => Promise<void>, days: string | null): Promise<string | undefined> {
+  try { await save(days); return undefined; }
   catch (reason) { return failureText(reason); }
 }
 
-/** "Expires 24 Oct 2026, 18:20", "Never expires", or a plain note when the date is too far ahead to show. timeZone is for tests. */
-export function expiryText(client: Pick<TrustedClient, "expire_after_days" | "expires_at">, options: Pick<TimeOptions, "now" | "timeZone" | "locale"> = {}): string {
-  if (client.expire_after_days === null || client.expire_after_days === undefined) return "Never expires";
-  if (!client.expires_at) return "Expiry too far ahead to show";
-  return `Expires ${formatTime(client.expires_at, options)}`;
+/** "Revoked after 30 days inactive" or "Not revoked automatically" (the row's line 2 after the date). */
+export function expiryText(client: Pick<TrustedClient, "expire_after_days">): string {
+  const days = client.expire_after_days;
+  if (days === null || days === undefined) return "Not revoked automatically";
+  return `Revoked after ${days} ${days === "1" ? "day" : "days"} inactive`;
+}
+
+/**
+ * The switch **Automatically revoke if inactive** with its **After** select (W-3). Off saves no automatic revocation and disables After;
+ * on saves the shown After value (30 days when none was stored); choosing a value saves it. `days` is the stored value: a string, null for
+ * none, undefined while it is not known yet.
+ */
+export function ExpiryControl({id, days, disabled, onSave, switchLabel = null, switchName}: {id: string; days: string | null | undefined; disabled?: boolean; onSave: (days: string | null) => void; switchLabel?: ReactNode; switchName?: string}) {
+  const last = useRef(defaultAfterDays);
+  if (typeof days === "string") last.current = days;
+  const on = typeof days === "string";
+  const {options, selected} = afterOptions(on ? days : last.current);
+  return <div className="expiry-control">
+    <Switch id={id} aria-label={switchName} label={switchLabel} checked={on} disabled={disabled || days === undefined}
+      onChange={event => onSave(event.target.checked ? last.current : null)} />
+    <label className="expiry-after"><span>After</span>
+      <Select id={`${id}-after`} disabled={disabled || !on} value={selected} onChange={event => { if (event.target.value !== "current") onSave(event.target.value); }}>
+        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </Select>
+    </label>
+  </div>;
 }
 
 export const codeCopied = "Code copied.";
@@ -85,7 +106,7 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
   const store = useMemo(() => new TrustedClientsStore(createBrowserTransport(access, access.path), () => access.deny()), [access]);
   const [, update] = useState(0);
   const [error, setError] = useState<Notice | null>(null);
-  const [pending, setPending] = useState<string>();
+  const [pending, setPending] = useState(false);
   const saving = useRef(false);
   useEffect(() => {
     const unsubscribe = store.subscribe(() => update(value => value + 1));
@@ -95,24 +116,21 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
     window.addEventListener("focus", refresh);
     return () => {unsubscribe();window.clearInterval(timer);window.removeEventListener("focus", refresh);};
   }, [store]);
-  // Choosing a preset saves it at once; a failure shows its notice and the stored value stays selected.
-  const choose = async (value: string) => {
-    if (saving.current || value === "current") return;
-    saving.current = true;setPending(value);setError(null);
-    const message = await saveExpiry(days => store.policy(days), value);
+  // Switching it or choosing After saves at once; a failure shows its notice and the stored value stays shown.
+  const choose = async (days: string | null) => {
+    if (saving.current) return;
+    saving.current = true;setPending(true);setError(null);
+    const message = await saveExpiry(value => store.policy(value), days);
     if (message !== undefined) setError({message});
-    saving.current = false;setPending(undefined);
+    saving.current = false;setPending(false);
   };
   const browsers = store.value;
-  const {options, selected} = expiryOptions(browsers?.default_expire_after_days);
   const codeExpired = useCallback(() => void store.loadCode(), [store]);
   return <div className="trusted-settings" role="region" aria-label="Trusted browsers">
     <FormSection>
       <PairingCodeBlock code={store.code} receivedAt={store.codeReceivedAt} onExpired={codeExpired} />
-      <FormRow label="New browser expiry" htmlFor="browser-default-expiry">
-        <Select id="browser-default-expiry" disabled={!browsers || pending !== undefined} value={pending ?? selected} onChange={event => void choose(event.target.value)}>
-          {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </Select>
+      <FormRow label="Automatically revoke if inactive" htmlFor="browser-default-expiry" help="Applies to browsers paired later.">
+        <ExpiryControl id="browser-default-expiry" days={browsers?.default_expire_after_days} disabled={!browsers || pending} onSave={days => void choose(days)} />
       </FormRow>
     </FormSection>
     {Object.values(store.errors).map(error => <ErrorNotice key={error.origin} error={error} dismiss={() => store.dismissError(error)} retry={() => {
@@ -122,7 +140,7 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
     <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
     {browsers && <FormSection title="Trusted browsers">
       {browsers.clients.length === 0 ? <p className="ui-form-row">No trusted browsers.</p> : <ul className="trusted-browser-list">
-        {browsers.clients.map(client => <ClientRow key={client.id} client={client} current={client.id === browsers.current_client_id} store={store} />)}
+        {[...browsers.clients].sort((a, b) => Number(b.id === browsers.current_client_id) - Number(a.id === browsers.current_client_id)).map(client => <ClientRow key={client.id} client={client} current={client.id === browsers.current_client_id} store={store} />)}
       </ul>}
     </FormSection>}
   </div>;
@@ -172,14 +190,13 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
     catch (reason) {setError({message: failureText(reason)});}
     finally {busy.current = false;setPending(false);}
   };
-  // Choosing an expiry saves it at once; a failure shows its notice and the stored value stays selected.
-  const chooseExpiry = async (value: string) => {
-    if (busy.current || value === "current") return;busy.current = true;setSavingExpiry(true);setError(null);
-    const message = await saveExpiry(days => store.setExpiry(client.id, days), value);
+  // Switching automatic revocation or choosing After saves at once; a failure shows its notice and the stored value stays shown.
+  const chooseExpiry = async (days: string | null) => {
+    if (busy.current) return;busy.current = true;setSavingExpiry(true);setError(null);
+    const message = await saveExpiry(value => store.setExpiry(client.id, value), days);
     if (message !== undefined) setError({message});
     busy.current = false;setSavingExpiry(false);
   };
-  const expiry = expiryOptions(client.expire_after_days);
   const revoke = async () => {
     if (busy.current) return;busy.current = true;setPending(true);setError(null);
     try {await store.revoke(client.id);setMode("view");}
@@ -212,9 +229,10 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
         </> : <Button ref={renameButton} variant="outline" aria-describedby={nameID} disabled={actionPending} onClick={() => {
           setName(client.name); setError(null); setEditing(true);
         }}>Rename</Button>}
-        <Menu trigger={<Button variant="outline" aria-describedby={editing ? undefined : nameID} disabled={actionPending}>Expiry</Button>}
-          items={expiry.options.map(option => ({id: option.value, label: option.label}))}
-          onSelect={value => void chooseExpiry(value)} />
+        <Popover label={`Automatic revocation for ${client.name}`} className="expiry-popover" align="end"
+          trigger={<Button variant="outline" aria-describedby={editing ? undefined : nameID} disabled={pending}>Change</Button>}>
+          <ExpiryControl id={`expiry-${client.id}`} days={client.expire_after_days} disabled={savingExpiry} switchLabel="Automatically revoke if inactive" onSave={days => void chooseExpiry(days)} />
+        </Popover>
         <Button ref={revokeButton} variant="outline" className="text-error-ink hover:text-error-ink" aria-describedby={editing ? undefined : nameID} disabled={actionPending}
           onClick={() => {setMode("revoke");setError(null);}}>Revoke</Button>
       </div>

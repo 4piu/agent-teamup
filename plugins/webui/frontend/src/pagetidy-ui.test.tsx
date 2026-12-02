@@ -44,7 +44,7 @@ it("L-1 uses the room's label for a known setting and retains its page help", as
   expect(row.querySelector('input[type="number"]')!.getAttribute("aria-label")).toBe("Deferred delivery");
   expect(row.querySelector("select")!.getAttribute("aria-label")).toBe("Unit for Deferred delivery");
   const info = row.querySelector('[aria-label="About Deferred delivery"]')!;
-  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other mail.");
+  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other messages.");
 });
 it("TD-12 refuses past maximum without sending and supports Enter via form submit",async()=>{
   const {fetchJSON}=await setup([entry({key:"max_message_bytes",label:"Max message size",group:"messages",unit:"bytes",minimum:1024,maximum:1048576,saved:16384,default:16384})]);
@@ -54,7 +54,7 @@ it("TD-11 Never disables number and unit, saves -1 and restores a numeric draft 
   const {fetchJSON}=await setup([entry({key:"low_delay_ms",label:"Low delay",group:"delivery",minimum:0,maximum:86400000,never_value:-1})]);
   const toggle=()=>host.querySelector<HTMLInputElement>('[role="switch"]')!;
   const info = host.querySelector<HTMLButtonElement>('[aria-label="About Low delay"]')!;
-  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other mail.");
+  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other messages.");
   await act(async()=>toggle().click());expect(host.querySelector("input")!.disabled).toBe(true);expect(host.querySelector("select")!.disabled).toBe(true);await submit();
   expect(JSON.parse(String(fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT")?.[1]?.body)).values).toEqual({low_delay_ms:-1});
   await act(async()=>toggle().click());expect(host.querySelector("input")!.disabled).toBe(false);await fill("10");await submit();

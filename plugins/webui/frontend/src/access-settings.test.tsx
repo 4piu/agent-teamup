@@ -6,7 +6,7 @@ import {renderedMarkup} from "./test-render";
 Element.prototype.scrollIntoView = () => {};
 import {describe, expect, it, vi} from "vitest";
 import {OwnWording} from "./failure";
-import {codeCopied, codeCopyFailed, copyPairingCode, expiryOptions, expiryPresets, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
+import {afterOptions, afterPresets, codeCopied, codeCopyFailed, copyPairingCode, defaultAfterDays, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
 import * as trustedModule from "./trusted-clients-settings";
 import {WebUISettings} from "./settings-webui";
 import type {BrowserAccess} from "./browser-session";
@@ -18,27 +18,26 @@ import type {RoomInstructionsStore} from "./room-instructions";
 import type {ProjectStore} from "./project";
 import type {Member, RoomInstructions, RoomSnapshot} from "./types";
 
-describe("the expiry presets", () => {
-  it("offers Never, After 1 day, 7, 30 and 90 days", () => {
-    expect(expiryPresets.map((preset) => preset.label)).toEqual(["Never", "After 1 day", "After 7 days", "After 30 days", "After 90 days"]);
-    expect(expiryOptions(null)).toEqual({options: expiryPresets, selected: "never"});
-    expect(expiryOptions("30")).toEqual({options: expiryPresets, selected: "30"});
+describe("the After choices", () => {
+  it("offers 1, 7, 30 and 90 days, and shows the stored value or 30 days", () => {
+    expect(afterPresets.map((preset) => preset.label)).toEqual(["1 day", "7 days", "30 days", "90 days"]);
+    expect(defaultAfterDays).toBe("30");
+    expect(afterOptions("30")).toEqual({options: afterPresets, selected: "30"});
+    expect(afterOptions("1")).toEqual({options: afterPresets, selected: "1"});
   });
-  it("shows a stored non-preset value as an extra current option until a preset is chosen", () => {
-    const {options, selected} = expiryOptions("14");
+  it("shows a stored non-preset value as an extra current option", () => {
+    const {options, selected} = afterOptions("14");
     expect(selected).toBe("current");
     expect(options.at(-1)).toEqual({value: "current", label: "14 days (current)"});
-    expect(options.slice(0, -1)).toEqual(expiryPresets);
-    expect(expiryOptions("14").options.map((option) => option.label)).not.toContain("1 day (current)");
+    expect(options.slice(0, -1)).toEqual(afterPresets);
+    expect(afterOptions("21").options.map((option) => option.label)).not.toContain("1 day (current)");
   });
-  it("saves a chosen preset at once, Never as null, and does nothing for the current value", async () => {
+  it("saves the chosen days, or null for no automatic revocation", async () => {
     const save = vi.fn(async (_days: string | null) => {});
     expect(await saveExpiry(save, "7")).toBeUndefined();
     expect(save).toHaveBeenLastCalledWith("7");
-    expect(await saveExpiry(save, "never")).toBeUndefined();
+    expect(await saveExpiry(save, null)).toBeUndefined();
     expect(save).toHaveBeenLastCalledWith(null);
-    expect(await saveExpiry(save, "current")).toBeUndefined();
-    expect(save).toHaveBeenCalledTimes(2);
   });
   it("reports a failed save with its message", async () => {
     expect(await saveExpiry(async () => { throw new OwnWording("Trusted browsers changed elsewhere. Review the list and try again."); }, "30")).toBe("Trusted browsers changed elsewhere. Review the list and try again.");
@@ -47,16 +46,11 @@ describe("the expiry presets", () => {
 });
 
 describe("the expiry shown for a browser", () => {
-  it("is the date and time it expires, or Never expires", () => {
-    const now = Date.parse("2026-10-20T10:00:00Z");
-    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, {timeZone: "UTC", locale: "en-GB", now})).toBe("Expires 24 Oct");
-    expect(expiryText({expire_after_days: "7", expires_at: "2026-10-24T18:20:00Z"}, {timeZone: "Asia/Tokyo", locale: "en-GB", now})).toBe("Expires 25 Oct");
-    expect(expiryText({expire_after_days: "90", expires_at: "2027-01-18T18:20:00Z"}, {timeZone: "UTC", locale: "en-GB", now})).toBe("Expires 18 Jan 2027");
-    expect(expiryText({expire_after_days: "1", expires_at: "2026-10-20T18:20:00Z"}, {timeZone: "UTC", locale: "en-GB", now})).toBe("Expires 18:20");
-    expect(expiryText({expire_after_days: null, expires_at: null})).toBe("Never expires");
-  });
-  it("says so when a duration is too far ahead to show a date", () => {
-    expect(expiryText({expire_after_days: "9223372036854775807", expires_at: null})).toBe("Expiry too far ahead to show");
+  it("says how many days of inactivity revoke it, or that nothing does", () => {
+    expect(expiryText({expire_after_days: "7"})).toBe("Revoked after 7 days inactive");
+    expect(expiryText({expire_after_days: "1"})).toBe("Revoked after 1 day inactive");
+    expect(expiryText({expire_after_days: "9223372036854775807"})).toBe("Revoked after 9223372036854775807 days inactive");
+    expect(expiryText({expire_after_days: null})).toBe("Not revoked automatically");
   });
   it("no longer carries the help texts about what the days count from or whom the default applies to (UI round 2, B.4)", () => {
     expect(Object.keys(trustedModule)).not.toContain("expiryHelp");
@@ -191,8 +185,43 @@ it("U-1 groups General rows in layout order", () => {
 it("U-1 groups Access pairing and default expiry and omits the list while loading", () => {
   const markup = renderToStaticMarkup(<trustedModule.TrustedClientSettings access={{path: "/example/"} as BrowserAccess} />);
   expect(settingsGroups(markup)).toEqual([
-    [null, ["Pair a browser", "New browser expiry"]],
+    [null, ["Pair a browser", "Automatically revoke if inactive"]],
   ]);
+});
+
+it("W-4 lists this browser first and keeps the others in their order", async () => {
+  const access = {path: "/example/", wait: async () => () => undefined} as unknown as BrowserAccess;
+  const id = (letter: string) => `wcl_${letter.repeat(32)}`;
+  const client = (id: string) => ({id, name: id, created_at: "2026-10-15T00:00:00Z", last_used_at: "2026-10-15T00:00:00Z", last_activated_at: "2026-10-15T00:00:00Z", state: "active", expire_after_days: null, expires_at: null});
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/trusted-clients")
+    ? Response.json({revision: "1", default_expire_after_days: "30", current_client_id: id("c"), clients: [client(id("a")), client(id("b")), client(id("c"))]})
+    : Response.json({code: null, remaining_ms: 0, locked: true})));
+  try {
+    const markup = await renderedMarkup(<trustedModule.TrustedClientSettings access={access} />);
+    expect([...markup.matchAll(/data-client-id="([^"]+)"/g)].map(match => match[1])).toEqual([id("c"), id("a"), id("b")]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+describe("W-3 the automatic-revocation control", () => {
+  const render = (days: string | null | undefined) => renderToStaticMarkup(<trustedModule.ExpiryControl id="x" days={days} onSave={() => {}} switchLabel="Automatically revoke if inactive" />);
+  it("off: the switch is unchecked and After is disabled, showing 30 days", () => {
+    const markup = render(null);
+    expect(markup).toMatch(/role="switch"[^>]*/);
+    expect(markup).not.toMatch(/<input[^>]*role="switch"[^>]*checked/);
+    expect(markup).toMatch(/<select[^>]*\sdisabled=""/);
+    expect(markup).toMatch(/<option value="30" selected="">30 days<\/option>/);
+  });
+  it("on: the switch is checked, After is enabled and shows the stored value, or the current one when it is no preset", () => {
+    expect(render("7")).toMatch(/<input[^>]*checked/);
+    expect(render("7")).not.toMatch(/<select[^>]*\sdisabled=""/);
+    expect(render("7")).toMatch(/<option value="7" selected="">7 days<\/option>/);
+    expect(render("14")).toContain("14 days (current)");
+  });
+  it("is disabled until the stored value is known", () => {
+    expect(render(undefined)).toMatch(/<input[^>]*role="switch"[^>]*\sdisabled=""/);
+  });
 });
 
 it("U-1 shows the Trusted browsers group once its list has loaded", async () => {
@@ -203,7 +232,7 @@ it("U-1 shows the Trusted browsers group once its list has loaded", async () => 
   try {
     const markup = await renderedMarkup(<trustedModule.TrustedClientSettings access={access} />);
     expect(settingsGroups(markup)).toEqual([
-      [null, ["Pair a browser", "New browser expiry"]],
+      [null, ["Pair a browser", "Automatically revoke if inactive"]],
       ["Trusted browsers", []],
     ]);
     expect(markup).toContain("No trusted browsers.");

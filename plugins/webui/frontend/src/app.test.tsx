@@ -118,11 +118,12 @@ describe("room shell", () => {
       ]};
     const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     const markup = renderToStaticMarkup(<TestApp controller={controller} />);
-    // The untracked message has no footer; the other two do (W5-2: any non-empty read state).
-    expect(markup.match(/aria-label="Read state"/g)).toHaveLength(2);
+    // The untracked message has no footer; the group message has one (W5-2: any non-empty read state). The unread message holds only the
+    // person's own receipt, which is hidden by default (AT-452 W-5).
+    expect(markup.match(/aria-label="Read state"/g)).toHaveLength(1);
     // Ada and Dee read the group message; Bob has not: the line says "Seen by 2". The owner has not seen the third: "Sent".
     expect(markup).toContain('aria-label="Seen by 2; show who"');
-    expect(markup).toContain('aria-label="Sent; show who"');
+    expect(markup).not.toContain('aria-label="Sent; show who"'); // the person's own receipt is hidden by default (W-5)
     expect(markup).not.toContain("Seen by 3");
     // Observation times are diagnostics, not people-panel facts.
     expect(markup).not.toContain("Last observed");
@@ -175,7 +176,7 @@ describe("room shell", () => {
         const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     // The row no longer carries the note; the profile card does, for a differing build only.
     expect(renderToStaticMarkup(<TestApp controller={controller} />)).not.toContain("connector-skew");
-    const note = (member: typeof members[number]) => memberFacts(member as never, String).some((fact) => fact.label === "Connector" && fact.value === connectorBuildNote);
+    const note = (member: typeof members[number]) => memberFacts(member as never, String).some((fact) => fact.label === "App connection" && fact.value === connectorBuildNote);
     expect(members.filter(note).map((member) => member.display_name)).toEqual(["Aaa"]);
   });
 

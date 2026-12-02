@@ -19,7 +19,7 @@ async function mount(controller:RoomController,node:React.ReactNode){
  return element;
 }
 it.each([
- ["pending",null,"Removing Ada… Waiting for the host · "],
+ ["pending",null,"Removing Ada… Waiting for the agent manager · "],
  ["failed","Cannot stop it.","Removing Ada: Cannot stop it."],
  ["refused","The worker host refused this.","Removing Ada: The worker host refused this."],
  ["unknown","The worker host stopped answering.","The worker host stopped answering."],

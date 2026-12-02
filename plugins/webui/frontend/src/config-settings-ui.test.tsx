@@ -202,3 +202,17 @@ it("AT-400 clearing a text setting whose empty value is the empty string saves \
   await act(async () => root.render(<ConfigSettings store={new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries: [text("text_with_empty_default", "", "")]})} as unknown as RoomTransport)} />));
   expect(field("text_with_empty_default").querySelector("button[type=submit]")).toBeNull();
 });
+
+it("W-2 puts a unit suffix inside the field's own line, after its input, never as a sibling that can wrap under it", async () => {
+  const entry = (key:string,unit:string,saved:number):ConfigEntry=>({label:key,group:"room",unit,minimum:0,maximum:null,never_value:null,key,saved,running:saved,default:saved,start_only:false,applies_at_next_start:false,meaning:"A value."} as ConfigEntry);
+  const fetchJSON=vi.fn(async (path:string):Promise<unknown>=>path.endsWith("plugins")?{plugins:[]}:{revision:"r1",problems:[],files_edited:true,templates:{},plugins:{},entries:[entry("usage_pct","percent",80),entry("rate","per_second",5),entry("plain","count",3)]});
+  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async()=>root.render(<ConfigSettings store={store}/>));
+  for (const [key, suffix] of [["usage_pct","%"],["rate","per second"]]) {
+    const unit=field(key).querySelector(".config-field-unit")!;
+    expect(unit.children[0].tagName).toBe("INPUT");
+    expect(unit.children[1].textContent).toBe(suffix);
+    expect(field(key).querySelector("form > span:not(.config-field-unit):not(.config-save-status)")).toBeNull();
+  }
+  expect(field("plain").querySelector(".config-field-unit")).toBeNull();
+});

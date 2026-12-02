@@ -88,7 +88,7 @@ it("Create requires Name, uses the host folder and nested response, then follows
     await act(async () => element.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
     const post = fetchJSON.mock.calls.find(([path]) => path === "/api/v1/workers")!;
     expect(JSON.parse(String(post[1]!.body))).toEqual({ kind: "create", args: { host: "svc_h", template: "second", folder: "/project", model: "listed", effort: "high", autocompact: "auto", display_name: "Ada", description: "" }, idempotency_key: expect.any(String) });
-    expect(element.textContent).toContain("Waiting for the host");
+    expect(element.textContent).toContain("Waiting for the agent manager");
     expect(done).not.toHaveBeenCalled();
     fetchJSON.mockResolvedValue({ ...command, state: "done" });
     await act(async () => controller.workers.refreshExact("mem_a", "wcmd_a"));
@@ -107,7 +107,7 @@ it("a lost Create retries identical args and key while template/mode remain lock
     expect(posts).toHaveLength(2);
     expect(posts[1][1]).toEqual(posts[0][1]);
 });
-it.each([[[], "Managed agents are starting or not running. Check them in Settings."], [[host, { ...host, host_id: "svc_second" }], "More than one host found. Can't choose yet."]] as const)("does not invent a host choice", async (hosts, text) => { const { element } = await mount([...hosts]); expect(element.querySelector('[role="status"]')?.textContent).toBe(text); expect(element.querySelector("form")).not.toBeNull(); expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true); expect(element.textContent).toContain("Cancel"); });
+it.each([[[], "Managed agents are starting or not running. Check them in Settings."], [[host, { ...host, host_id: "svc_second" }], "More than one agent manager found. Can't choose yet."]] as const)("does not invent a host choice", async (hosts, text) => { const { element } = await mount([...hosts]); expect(element.querySelector('[role="status"]')?.textContent).toBe(text); expect(element.querySelector("form")).not.toBeNull(); expect(element.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true); expect(element.textContent).toContain("Cancel"); });
 
 it.each(["hostResult", "configResult"] as const)("R-46a mounts the full form before %s answers and keeps its drafts and nodes", async key => {
     let resolve!: (value: unknown) => void;
@@ -190,7 +190,7 @@ it("host loss after admission keeps the original pending command and frozen entr
     const previous = fetchJSON.getMockImplementation()!;
     fetchJSON.mockImplementation((path, init) => path === "/api/v1/hosts" ? Promise.resolve({ hosts: [] }) : previous(path, init));
     await act(async () => controller.workers.refreshHosts());
-    expect(element.textContent).toContain("Waiting for the host");
+    expect(element.textContent).toContain("Waiting for the agent manager");
     expect(label(element, "Name").querySelector("input")!.disabled).toBe(false);
     expect(label(element, "Name").querySelector("input")!.closest("fieldset")!.disabled).toBe(true);
     expect(fetchJSON.mock.calls.filter(([path]) => path === "/api/v1/workers")).toHaveLength(1);
@@ -202,7 +202,7 @@ it("capability replacement cannot unmount an admitted entry",async()=>{
  const previous=fetchJSON.getMockImplementation()!;
  fetchJSON.mockImplementation((path,init)=>path==="/api/v1/hosts"?Promise.resolve({hosts:[{...host,report:{default_folder:"/new",adapters:[]}}]}):previous(path,init));
  await act(async()=>controller.workers.refreshHosts());
- expect(element.textContent).toContain("Creating Ada… Waiting for the host");expect(label(element,"Folder").querySelector("input")!.value).toBe("/project");
+ expect(element.textContent).toContain("Creating Ada… Waiting for the agent manager");expect(label(element,"Folder").querySelector("input")!.value).toBe("/project");
 });
 
 it.each(["create","add_existing"] as const)("seam %s Description counts code points and disables with exact refusal",async mode=>{

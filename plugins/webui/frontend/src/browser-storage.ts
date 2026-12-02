@@ -37,7 +37,7 @@ const labels: Record<PreferenceName, string> = {
 };
 const defaults: PreferenceValues = {
   theme: "system", accent: defaultAccent, animations: "system", "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
-  "show-read-receipts": true, "hide-own-receipts": false, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true, "error-reports": false,
+  "show-read-receipts": true, "hide-own-receipts": true, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true, "error-reports": false,
   notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, "last-channel": "",
 };
 function valid<K extends PreferenceName>(name: K, value: unknown): value is PreferenceValues[K] {

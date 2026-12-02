@@ -41,15 +41,15 @@ export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind"
     if (isManaged(member)) {
         const worker = member.worker;
         const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: "Creating…", tone: "neutral", busy: true } : { label: "Not reported yet", tone: "outline" }) : worker.state === "starting" ? { label: "Starting", tone: "neutral", busy: true } : worker.state === "recovering" ? { label: "Recovering", tone: "warning", busy: true } : worker.state === "limited" ? { label: "Limit reached", tone: "warning" } : worker.state === "stopped" ? { label: "Stopped", tone: "outline" } : worker.state === "needs_you" ? { label: "Needs you", tone: "warning" } : worker.state !== "running" ? { label: worker.state, tone: "outline" } : worker.sub_state === "busy" ? { label: "Busy", tone: "accent" } : { label: "Idle", tone: "neutral" };
-        return { ...badge, label: badge.label + (member.mail_paused ? " · mail paused" : "") };
+        return { ...badge, label: badge.label + (member.mail_paused ? " · messages paused" : "") };
     }
     if (member.presence !== "online")
-        return { label: member.mail_paused ? "Mail paused" : "Offline", tone: "outline" };
+        return { label: member.mail_paused ? "Messages paused" : "Offline", tone: "outline" };
     const activity = member.activity;
     if (!activity || activity.historical)
-        return { label: member.mail_paused ? "Unknown · mail paused" : "Unknown", tone: "outline" };
+        return { label: member.mail_paused ? "Unknown · messages paused" : "Unknown", tone: "outline" };
     const badge = ({ busy: { label: "Busy", tone: "accent" }, waiting: { label: "Waiting", tone: "warning" }, idle: { label: "Idle", tone: "neutral" }, unavailable: { label: "Unavailable", tone: "warning" }, unknown: { label: "Unknown", tone: "outline" } } as const)[activity.status] ?? { label: "Unknown", tone: "outline" };
-    return {...badge, label: badge.label + (member.mail_paused ? " · mail paused" : "")};
+    return {...badge, label: badge.label + (member.mail_paused ? " · messages paused" : "")};
 }
 export interface RowFact {
     kind: "task";
@@ -68,7 +68,7 @@ export function rowStatus(member: Member, pending?: Pick<WorkerCommand, "kind" |
 }
 export const workerBusy = (member: Member): boolean => isManaged(member) && member.worker?.state === "running" && member.worker.sub_state === "busy";
 export const workerActivity = (member: Member): string | undefined => workerBusy(member) ? member.worker?.activity?.text : undefined;
-export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => isManaged(member) ? app : ["BYOC", app].filter(Boolean).join(" · ");
+export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => isManaged(member) ? app : ["Unmanaged", app].filter(Boolean).join(" · ");
 
 /** Whether a click is on the row itself: inside it in the page, and not on one of its controls. A click inside a card the row opened (drawn in a portal) bubbles to the row through React and is neither. */
 export function isRowBodyClick(row: Element, target: EventTarget | null): boolean {

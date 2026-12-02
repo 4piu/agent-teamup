@@ -8,10 +8,9 @@ vi.mock("react",async importOriginal=>({...await importOriginal<typeof import("r
  useId:()=>"client-name",
  useLayoutEffect:(effect:()=>void)=>{hooks.effects.push(effect)}
 }));
-import {ClientRow} from "./trusted-clients-settings";
+import {ClientRow, ExpiryControl} from "./trusted-clients-settings";
 import type {TrustedClientsStore} from "./trusted-clients";
-import {formatTime} from "./time-format";
-import {Button,Input,Menu} from "./ui";
+import {Button,Input,Popover} from "./ui";
 const client={id:`wcl_${"a".repeat(32)}`,name:"Current browser",created_at:"2026-10-15T00:00:00Z",last_used_at:"2026-10-15T00:00:00Z",last_activated_at:"2026-10-15T00:00:00Z",state:"active",expire_after_days:"7" as string|null,expires_at:"2026-10-22T00:00:00Z" as string|null};
 function nodes(tree:any):any[]{if(!tree)return[];if(Array.isArray(tree))return tree.flatMap(nodes);if(typeof tree!=="object")return[];return[tree,...nodes(tree.props?.children)]}
 function fixture(row=client){
@@ -90,31 +89,31 @@ it("Close dismisses row validation without a write, retry or draft reset",()=>{
  expect(f.find(n=>n.type===Input).props.value).toBe("");
 });
 
-const expiryMenu=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type===Menu);
-const labels=(menu:any)=>menu.props.items.map((item:{label:string})=>item.label);
-it("U-3 Expiry opens a menu with the existing presets and the browser shows its expiry",()=>{
- const f=fixture();const menu=expiryMenu(f);
- expect(menu.props.trigger.props.children).toBe("Expiry");
- expect(labels(menu)).toEqual(["Never","After 1 day","After 7 days","After 30 days","After 90 days"]);
+const expiryControl=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type===ExpiryControl);
+it("W-3 Change opens a popover with the switch and After for that browser, and the row says how it is revoked",()=>{
+ const f=fixture();const popover=f.find(n=>n.type===Popover);
+ expect(popover.props.trigger.props.children).toBe("Change");
+ expect(expiryControl(f).props.days).toBe("7");
+ expect(expiryControl(f).props.switchLabel).toBe("Automatically revoke if inactive");
  const facts=f.find(n=>n.props?.className==="trusted-browser-times");
- expect(facts.props.children.at(-1)).toBe(`Expires ${formatTime(client.expires_at!)}`);
+ expect(facts.props.children.at(-1)).toBe("Revoked after 7 days inactive");
  expect(facts.props.children.join("")).not.toContain("used");
 });
-it("a browser set to Never says it never expires; another stored value is a current option",()=>{
+it("a browser that is not revoked automatically says so; the control gets its stored value",()=>{
  const never=fixture({...client,expire_after_days:null,expires_at:null});
- expect(never.find(n=>n.props?.className==="trusted-browser-times").props.children.at(-1)).toBe("Never expires");
- const odd=fixture({...client,expire_after_days:"14"});
- expect(labels(expiryMenu(odd)).at(-1)).toBe("14 days (current)");
+ expect(never.find(n=>n.props?.className==="trusted-browser-times").props.children.at(-1)).toBe("Not revoked automatically");
+ expect(expiryControl(never).props.days).toBeNull();
 });
-it("U-3 choosing expiry saves it at once for that browser, Never as null, and the current value does nothing",async()=>{
+it("W-3 changing the switch or After saves at once for that browser, null when off",async()=>{
  const f=fixture();
- expiryMenu(f).props.onSelect("30");await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,"30"));await new Promise(done=>setTimeout(done));
- expiryMenu(f).props.onSelect("never");await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,null));await new Promise(done=>setTimeout(done));
- expiryMenu(f).props.onSelect("current");await Promise.resolve();expect(f.setExpiry).toHaveBeenCalledTimes(2);
+ expiryControl(f).props.onSave("30");await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,"30"));await new Promise(done=>setTimeout(done));
+ expiryControl(f).props.onSave(null);await vi.waitFor(()=>expect(f.setExpiry).toHaveBeenLastCalledWith(client.id,null));await new Promise(done=>setTimeout(done));
+ expect(f.setExpiry).toHaveBeenCalledTimes(2);
 });
 it("a failed expiry save shows its notice and preserves the stored expiry",async()=>{
  const f=fixture();f.setExpiry.mockRejectedValueOnce(new OwnWording("Trusted browsers changed elsewhere. Review the list and try again."));
- expiryMenu(f).props.onSelect("90");
+ expiryControl(f).props.onSave("90");
  await vi.waitFor(()=>{f.render();expect(f.find(n=>n.props?.error?.message).props.error.message).toBe("Trusted browsers changed elsewhere. Review the list and try again.")});
- expect(f.find(n=>n.props?.className==="trusted-browser-times").props.children.at(-1)).toBe(`Expires ${formatTime(client.expires_at!)}`);
+ expect(f.find(n=>n.props?.className==="trusted-browser-times").props.children.at(-1)).toBe("Revoked after 7 days inactive");
+ expect(expiryControl(f).props.days).toBe("7");
 });

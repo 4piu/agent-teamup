@@ -210,6 +210,6 @@ describe("connector build state", () => {
       expect(memberCondition({...online, connector_build_state: state})).toBe("online");
     }
     expect(connectorBuildDiffers({...online, connector_build_state: "different"})).toBe(true);
-    expect(memberCondition({...online, connector_build_state: "different"})).toBe("online · connector build differs");
+    expect(memberCondition({...online, connector_build_state: "different"})).toBe("online · app connection out of date");
   });
 });

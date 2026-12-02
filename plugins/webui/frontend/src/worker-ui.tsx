@@ -48,7 +48,7 @@ const pendingWords = ({command, member_name}: OpenCommand, busy: boolean): strin
         return [`Model changes to ${model}${effort ? ` · ${effort}` : ""} after this turn`];
     }
     const kindLine = command.kind === "create" || command.kind === "add_existing" ? `Creating ${member_name}…` : command.kind === "change_model" ? "Changing model…" : undefined;
-    return [...(kindLine ? [kindLine] : []), `Waiting for the host · ${commandAge(command.created_at)}`];
+    return [...(kindLine ? [kindLine] : []), `Waiting for the agent manager · ${commandAge(command.created_at)}`];
 };
 const useSecondTick = () => {
     const [, tick] = useState(0);
@@ -79,12 +79,12 @@ export function WorkerCommandStatus({ command, removing, creating }: {
     useEffect(() => { if (command.state !== "pending" && !(removing && command.state === "unknown"))
         return; const timer = window.setInterval(() => tick(n => n + 1), 1000); return () => window.clearInterval(timer); }, [command.state, removing]);
     if (command.state === "done")
-        return removing ? <p role="status">Removed from the room; its managed worker is stopped. A removed member does not come back.</p> : null;
+        return removing ? <p role="status">Removed from the room; the agent is stopped. A removed agent does not come back.</p> : null;
     if (command.state === "refused" || command.state === "failed")
         return <Alert tone="error" title={removing ? `Removing ${removing}: ${command.result_text ?? ""}` : command.result_text ?? ""}/>;
     if (command.state === "unknown")
         return <p className="dialog-result result-unknown" role="alert">{command.result_text}</p>;
-    return <p role="status">{removing && <>Removing {removing}… </>}{creating && <>Creating {creating}… </>}{command.kind === "change_model" && <>Changing model… </>}Waiting for the host · {commandAge(command.created_at)}</p>;
+    return <p role="status">{removing && <>Removing {removing}… </>}{creating && <>Creating {creating}… </>}{command.kind === "change_model" && <>Changing model… </>}Waiting for the agent manager · {commandAge(command.created_at)}</p>;
 }
 /** One admission per deliberate action. A lost admission retries its identical frozen args and key. */
 export function WorkerCommandForm({ memberID, kind, args, controller, onDone, label, disabled, children, removing, closeOnAdmission }: {

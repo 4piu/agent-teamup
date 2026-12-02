@@ -53,12 +53,12 @@ it("seam pending row age ticks even when preload is false",async()=>{
  const reorder:Reorder={key:"",sorted:items=>items,rowProps:id=>({"data-order-id":id}),handleProps:()=>({draggable:true}),menuOrder:()=>({up:()=>{},down:()=>{}})};
  const element=document.createElement("div"),root=createRoot(element);document.body.append(element);
  try{await act(async()=>root.render(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={()=>{}} onRemove={()=>{}}/>));
- expect(element.textContent).toContain("Creating…");expect(element.textContent).toContain("Waiting for the host · 0s");
- await act(async()=>vi.advanceTimersByTime(1000));expect(element.textContent).toContain("Waiting for the host · 1s");
+ expect(element.textContent).toContain("Creating…");expect(element.textContent).toContain("Waiting for the agent manager · 0s");
+ await act(async()=>vi.advanceTimersByTime(1000));expect(element.textContent).toContain("Waiting for the agent manager · 1s");
  }finally{act(()=>root.unmount());controller.stop();element.remove();vi.restoreAllMocks();vi.useRealTimers();}
 });
 
-it("UIFIX shows an offline paused agent as Mail paused, text only", () => {
+it("UIFIX shows an offline paused agent as Messages paused, text only", () => {
  const member = {id:"mem_agent",kind:"agent",display_name:"Agent",presence:"offline",membership:"active",control_mode:"byoc",mail_paused:true,worker:null,activity:null,runtime:null,last_online_at:null} as Member;
  const controller = new RoomController({} as RoomTransport);
  const reorder: Reorder = {key: "", sorted: items => items, rowProps: id => ({"data-order-id": id}), handleProps: () => ({draggable: true}), menuOrder: () => ({up: () => {}, down: () => {}})};
@@ -66,7 +66,7 @@ it("UIFIX shows an offline paused agent as Mail paused, text only", () => {
  try {
   host.innerHTML = renderToStaticMarkup(<MemberRow member={member} controller={controller} room={controller.current()} preload={false} reorder={reorder} busy={false} onMessage={() => {}} onRemove={() => {}} />);
   const badge = host.querySelector(".person-badge");
-  expect(badge?.textContent).toBe("Mail paused");
+  expect(badge?.textContent).toBe("Messages paused");
   expect(badge?.querySelector(".ui-badge-dot, .ui-badge-spinner")).toBeNull();
  } finally { controller.stop(); }
 });
@@ -94,10 +94,10 @@ it("AT-335 U-1 line 2 holds no presence word: the pending command, else the fact
     expect(line(base)).toMatchObject({text: "Idle", draggable: "true", handle: null});
     expect(line(busy).text).toBe("Busy · Reading the spec");
     const hostGone = vi.spyOn(controller.workers, "current").mockReturnValue({...controller.workers.current(), hostsLoaded: true, hosts: [], openCommands: []});
-    expect(line(busy)).toMatchObject({text: "BusyHost offline", badges: 2});
+    expect(line(busy)).toMatchObject({text: "BusyAgent manager offline", badges: 2});
     hostGone.mockRestore();
     const spy = pendingView({kind: "change_model", args: {model: "m", effort: null}});
-    expect(line(base).text).toBe("Idle · Changing model… · Waiting for the host · 0s");
+    expect(line(base).text).toBe("Idle · Changing model… · Waiting for the agent manager · 0s");
     spy.mockRestore();
     pendingView({kind: "change_model", args: {model: "m", effort: "high"}});
     expect(line({...busy}).text).toContain("Model changes to m · high after this turn");

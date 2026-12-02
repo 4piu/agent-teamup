@@ -350,7 +350,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
 export function MemberProfileDialog({member, controller, returnTo, onClose}: {member: Member; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void}) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
   const coordinator = member.profile === "coordinator";
-  return <Dialog title={`Make ${member.display_name} a ${coordinator ? "worker" : "coordinator"}?`} actions="footer" confirmLabel={coordinator ? "Make worker" : "Make coordinator"} confirmBusy={busy} returnTo={returnTo} onClose={onClose} onConfirm={async () => {
+  return <Dialog title={coordinator ? `Remove ${member.display_name}'s coordinator role?` : `Make ${member.display_name} a coordinator?`} actions="footer" confirmLabel={coordinator ? "Remove role" : "Make coordinator"} confirmBusy={busy} returnTo={returnTo} onClose={onClose} onConfirm={async () => {
     if (busy) return;
     setBusy(true); setError(undefined);
     try {
@@ -388,7 +388,7 @@ function RemoveWorkerForm({member,controller,onDone}: {member:Member;controller:
   const dismissed=member.membership==="dismissed"||Boolean(member.dismissed_at);
   if(dismissed)return <><DismissedStatus member={member} controller={controller}/><div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>Close</Button></div></>;
   return <WorkerCommandForm memberID={member.id} kind="remove" args={{conversation}} controller={controller} onDone={onDone} label="Remove from room" removing={member.display_name}>
-    <p>Its sessions and unread mail end for good.</p>
+    <p>Its sessions and unread messages end for good.</p>
     <label>Conversation<Select value={conversation} onChange={event=>setConversation(event.target.value)}><option value="keep">Keep</option>{adapter?.remove_options.filter(option=>option!=="keep").map(option=><option key={option} value={option}>{option==="archive"?"Archive":"Delete"}</option>)}</Select></label>
   </WorkerCommandForm>;
 }
@@ -399,7 +399,7 @@ function RemoveBYOCForm({member, controller, onDone}: {member: Member; controlle
   const dismissed = member.membership === "dismissed" || Boolean(member.dismissed_at);
   if (dismissed) return <><DismissedStatus member={member} controller={controller} /><div className="dialog-actions"><Button variant="outline" type="button" autoFocus onClick={onDone}>Close</Button></div></>;
   return <>
-    <p>Its sessions and unread mail end for good.</p>
+    <p>Its sessions and unread messages end for good.</p>
     <p>Its own conversation history in its app is kept.</p>
     {submitted && <p>Retrying repeats this exact request.</p>}
     {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel="Dismiss error" />}

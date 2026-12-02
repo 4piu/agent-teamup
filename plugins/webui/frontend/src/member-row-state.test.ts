@@ -39,7 +39,7 @@ it("W3b adapter offer uses matching static capabilities even when unavailable", 
 });
 describe("P6 report-based roster state", () => {
     it.each([["starting", null, "Starting"], ["running", "busy", "Busy"], ["running", "idle", "Idle"], ["recovering", null, "Recovering"], ["stopped", null, "Stopped"], ["needs_you", null, "Needs you"]] as const)("%s/%s reads %s regardless of room presence", (state, sub_state, label) => { expect(memberBadge({ ...agent, worker: { ...worker, state, sub_state } }).label).toBe(label); });
-    it("null report waits for an admission, and mail pause does not change the app state", () => { expect(memberBadge({ ...agent, worker: null }).label).toBe("Not reported yet"); expect(memberBadge({ ...agent, mail_paused: true }).label).toBe("Busy · mail paused"); });
+    it("null report waits for an admission, and message pause does not change the app state", () => { expect(memberBadge({ ...agent, worker: null }).label).toBe("Not reported yet"); expect(memberBadge({ ...agent, mail_paused: true }).label).toBe("Busy · messages paused"); });
     it("ownership comes solely from control_mode and host presence is separate", () => { expect(isManaged(agent)).toBe(true); expect(isManaged({ ...agent, control_mode: "byoc" })).toBe(false); expect(hostOffline(agent, [])).toBe(true); expect(hostOffline(agent, [{ host_id: "svc_host" } as WorkerHost])).toBe(false); expect(cardChipText(agent, "Claude Code")).toBe("Claude Code"); });
     it("retains human and BYOC state words and only a current task fact", () => { expect(memberBadge({ ...agent, kind: "human", human_status: undefined, presence: "online" }).label).toBe("Online"); expect(memberBadge({ ...agent, control_mode: "byoc" }).label).toBe("Offline"); expect(rowStatus({ ...agent, control_mode: "byoc", presence: "online", activity: {status: "busy", historical: false} as Member["activity"], runtime: { title: { text: "Review patch" } } as Member["runtime"] }).fact?.text).toBe("Review patch"); expect(rowStatus({ ...agent, worker: { ...worker, state: "stopped" } }).fact).toBeUndefined(); });
 });
@@ -51,9 +51,9 @@ it("seam null report needs an actual pending admission for Creating", () => {
  expect(memberBadge(empty,{kind:"start",state:"pending"} as never).label).toBe("Not reported yet");
  expect(memberBadge(empty,{kind:"create",state:"done"} as never).label).toBe("Not reported yet");
 });
-it.each(["online","offline"] as const)("seam BYOC %s badge retains mail pause",presence=>{
+it.each(["online","offline"] as const)("seam BYOC %s badge retains message pause",presence=>{
  const member={...agent,control_mode:"byoc" as const,presence,activity:{status:"idle" as const,historical:false,observed_at:null,reason:null},mail_paused:true};
- expect(memberBadge(member).label).toBe(presence==="online"?"Idle · mail paused":"Mail paused");
+ expect(memberBadge(member).label).toBe(presence==="online"?"Idle · messages paused":"Messages paused");
 });
 
 describe("AUTORESUME L-15 limited workers", () => {

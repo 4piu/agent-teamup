@@ -46,11 +46,11 @@ it("R-47 pending card age ticks each second and its timer leaves with the line",
  vi.useFakeTimers();vi.setSystemTime(Date.parse(at)+59000);
  const element=document.createElement("div"),root=createRoot(element);cleanup=()=>act(()=>root.unmount());
  await act(async()=>root.render(<PendingWorkerStatus item={entry("wcmd_create","create")}/>));
- expect(element.textContent).toBe("Creating Returned member name…Waiting for the host · 59s");
+ expect(element.textContent).toBe("Creating Returned member name…Waiting for the agent manager · 59s");
  expect(element.querySelectorAll("p")).toHaveLength(2);
- await act(async()=>vi.advanceTimersByTimeAsync(1000));expect(element.textContent).toContain("Waiting for the host · 1m");
+ await act(async()=>vi.advanceTimersByTimeAsync(1000));expect(element.textContent).toContain("Waiting for the agent manager · 1m");
  await act(async()=>root.render(<PendingWorkerStatus item={entry("wcmd_start","start")}/>));
- expect(element.textContent).toBe("Waiting for the host · 1m");
+ expect(element.textContent).toBe("Waiting for the agent manager · 1m");
  await act(async()=>root.render(null));expect(vi.getTimerCount()).toBe(0);
 });
 it("R-47 projects newest pending status onto row and profile, and removes finished removal lines on a reread",async()=>{
@@ -76,5 +76,5 @@ it("M-7 the busy waiting line names the pair, with and without effort, and has n
  await act(async()=>root.render(<PendingWorkerStatus item={item({model:"big",effort:null})} busy/>));
  expect(element.textContent).toBe("Model changes to big after this turn");
  await act(async()=>root.render(<PendingWorkerStatus item={item({model:"big",effort:null})}/>));
- expect(element.textContent).toMatch(/^Changing model…Waiting for the host · /);
+ expect(element.textContent).toMatch(/^Changing model…Waiting for the agent manager · /);
 });

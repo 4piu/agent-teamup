@@ -76,7 +76,7 @@ describe("the profile card keeps every detail that left the row", () => {
     const facts = label(person);
     expect(facts["Kind"]).toBeUndefined();
     expect(facts["Status"]).toBeUndefined();
-    for (const name of ["Activity", "Delivery", "Connector"]) expect(facts[name]).toBeUndefined();
+    for (const name of ["Activity", "Delivery", "App connection"]) expect(facts[name]).toBeUndefined();
   });
   it("never shows observation sources", () => {
     expect(renderToStaticMarkup(<MemberCardBody member={agent({...full, harness: {...item, source: "codex.rollout.turn_context", id: "codex", version: null}})} />)).not.toContain("codex.rollout");
@@ -157,7 +157,7 @@ it("W3, MC-4 shows the host reason as its own line under the card badge and repl
   expect(markup).toContain('<p class="member-card-reason">Can&#x27;t reach Claude Code. Still trying.</p>');
   expect(markup).not.toContain("Recovering · Can");
   expect(markup).toContain('data-historical="true"');
-  expect(markup).toContain("Host offline · last reported ");
+  expect(markup).toContain("Agent manager offline · last reported ");
   expect(markup).toContain(`dateTime="${new Date(at).toISOString()}"`);
   expect(label(member).Reason).toBeUndefined();
   const recovered = renderToStaticMarkup(<MemberCardHeader member={{...member,worker:{...worker,reason:null}}}/>);

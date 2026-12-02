@@ -17,7 +17,7 @@ const settingTips: Partial<Record<string, string | null>> = {
   excerpt_bytes: "Used in history and notices.",
   max_tool_result_bytes: null,
   normal_delay_ms: "Wait before a normal message wakes an agent.",
-  low_delay_ms: "Never: it waits for other mail.",
+  low_delay_ms: "Never: it waits for other messages.",
   fetch_interval_ms: null,
   max_attachment_bytes: null,
   max_message_attachments: null,
@@ -146,13 +146,17 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const {label} = entry;
   const tip = settingTips[entry.key];
   const help = tip !== undefined ? tip : <><p>{entry.meaning}</p><p>Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p></>;
+  // W-2: a unit suffix sits inside the field's own line, never wrapped under it.
+  const unitSuffix = entry.unit === "percent" ? "%" : entry.unit === "per_second" ? "per second" : undefined;
+  const field = <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>;
   return <FormRow className="config-entry" data-config-key={entry.key} label={label} htmlFor={entry.unit === "format" ? undefined : id} help={help}>
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
         ? <Switch id={id} aria-label={label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
-        : <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>}
+        : unitSuffix
+          ? <span className="config-field-unit">{field}<span>{unitSuffix}</span></span>
+          : field}
       {choices.length > 0 && <Select aria-label={`Unit for ${label}`} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
-      {entry.unit === "percent" && <span>%</span>}{entry.unit === "per_second" && <span>per second</span>}
       {entry.never_value !== null && <Switch aria-label="Never" label="Never" checked={never} disabled={saving} onChange={event=>{if (!dirty) setBase({entry,revision:document.revision});setNever(event.target.checked);setFailure(undefined);setSaved(false);}}/>}
       {dirty && <Button variant="outline" type="submit" disabled={!!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>}
       <span className="config-save-status" role="status">{saved ? "Saved" : ""}</span>

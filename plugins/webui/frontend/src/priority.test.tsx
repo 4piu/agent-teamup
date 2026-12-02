@@ -47,7 +47,7 @@ describe("the composer's priority choice", () => {
     expect(priorityExplanation("normal", at(1_000, 120_000))).toBe(after("1 second"));
     expect(priorityExplanation("normal", at(0, 0))).toBe("Arrives now.");
     expect(priorityExplanation("low", at(0, 0))).toBe("Arrives now.");
-    expect(priorityExplanation("low", at(60_000, -1))).toBe("Arrives only with other mail.");
+    expect(priorityExplanation("low", at(60_000, -1))).toBe("Arrives only with other messages.");
     expect(priorityExplanation("normal", at(60_000, -1))).toBe(after("1 minute"));
   });
 

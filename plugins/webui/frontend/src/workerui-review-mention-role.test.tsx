@@ -37,7 +37,7 @@ it('WU-7/WU-12 mention card follows the canonical member after standalone role c
   expect(document.querySelector('.member-card,.member-sheet')?.textContent).toContain('Updated description');
   await act(async()=>document.querySelector('.member-card,.member-sheet')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
   await act(async()=>element.querySelector<HTMLButtonElement>('[aria-label="Actions for Ada renamed"]')!.click());
-  expect([...document.querySelectorAll('[role="menuitem"]')].map(b=>b.textContent)).toContain('Make a worker');
+  expect([...document.querySelectorAll('[role="menuitem"]')].map(b=>b.textContent)).toContain('Remove coordinator role');
   expect([...document.querySelectorAll('[role="menuitem"]')].map(b=>b.textContent)).not.toContain('Make a coordinator');
  }finally{act(()=>root.unmount());element.remove();controller.stop();vi.restoreAllMocks();}
 });

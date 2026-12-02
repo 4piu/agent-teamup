@@ -27,7 +27,7 @@ const delayedText = (ms: number): string => ms === 0 ? "Arrives now."
 export function priorityExplanation(priority: ComposerPriority, delays?: PriorityDelays): string {
   if (priority === "urgent") return "Arrives now, even mid-task.";
   if (!delays) return "Arrives after a short wait.";
-  if (priority === "low" && delays.low_delay_ms === -1) return "Arrives only with other mail.";
+  if (priority === "low" && delays.low_delay_ms === -1) return "Arrives only with other messages.";
   return delayedText(priority === "low" ? delays.low_delay_ms : delays.normal_delay_ms);
 }
 /** The refusal shown wherever a person could try to answer Teamup (W5-6). */
@@ -380,7 +380,7 @@ export const connectorBuildNote = "Out of date. Reconnect it to the room.";
 export function memberCondition(member: Member): string {
   const activity = member.activity;
   const reported = activity && !(activity.status === "unknown" && !activity.observed_at);
-  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.kind === "agent" && member.mail_paused ? "delivery paused" : "", connectorBuildDiffers(member) ? "connector build differs" : "",
+  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.kind === "agent" && member.mail_paused ? "delivery paused" : "", connectorBuildDiffers(member) ? "app connection out of date" : "",
     activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
 /** Receipts with a first presentation time. Membership supplies Removed in the view. */

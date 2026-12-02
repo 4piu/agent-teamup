@@ -41,7 +41,7 @@ afterEach(() => {
 const rows = (h: HTMLElement) => Object.fromEntries([...h.querySelectorAll("li.plugin-row")].map(li => [li.querySelector("strong")!.textContent!, li.querySelector("div")!.textContent!]));
 describe("PLUGINNAME U-1", () => {
   it("PN-1 names", () => {
-    expect(pluginName(plugins[0])).toBe("Managed agents");
+    expect(pluginName(plugins[0])).toBe("Agent manager");
     expect(pluginName(plugins[1])).toBe("Fixture service");
     expect(pluginName(plugins[2])).toBe("p3.blank");
     expect(pluginName(plugins[3])).toBe("p4.missing");
@@ -50,7 +50,7 @@ describe("PLUGINNAME U-1", () => {
     const h = render();
     const r = [...h.querySelectorAll("li.plugin-row")].map(li => li.querySelector("div")!);
     const text = r.map(d => d.textContent);
-    expect(text[0]).toBe("Managed agents Runs managed agents.");
+    expect(text[0]).toBe("Agent manager Runs managed agents.");
     expect(text[1]).toBe("Fixture service p2.fixture");
     expect(r[1].querySelector(".hint")!.textContent).toBe(" p2.fixture");
     expect(text[2]).toBe("p3.blank");

@@ -11,6 +11,13 @@ class MemoryStorage {
 const entry = {projectID:"prj_one",publicPrefix:"/a:\"\\]%2F/"};
 
 describe("scoped browser storage", () => {
+  it("W-5 hides the person's own read receipts by default and keeps a stored choice", () => {
+    const fresh = new BrowserPreferenceStore(entry,()=>new MemoryStorage() as unknown as Storage);
+    expect(fresh.read("hide-own-receipts")).toBe(true);
+    const storage = new MemoryStorage();
+    storage.values.set(preferenceKey(entry,"hide-own-receipts"),"false");
+    expect(new BrowserPreferenceStore(entry,()=>storage as unknown as Storage).read("hide-own-receipts")).toBe(false);
+  });
   it("uses collision-free project, prefix, and member keys", () => {
     const keys = [preferenceKey(entry,"theme"), preferenceKey({...entry,projectID:"prj_two"},"theme"), preferenceKey({...entry,publicPrefix:"/a/"},"theme")];
     expect(new Set(keys).size).toBe(3);

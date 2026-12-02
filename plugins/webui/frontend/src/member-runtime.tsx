@@ -51,7 +51,7 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
 }
 
 const commandKinds: Record<string, string> = {create: "Create", add_existing: "Add existing conversation", pause: "Pause room delivery", resume: "Resume room delivery", start: "Start", stop: "Stop", clear: "Clear conversation", compact: "Compact", change_model: "Change model", change_autocompact: "Change auto-compact limit", stop_task: "Stop current task", remove: "Remove from room"};
-const commandStates = {pending: "Waiting for the host", done: "Done", refused: "Refused", failed: "Failed", unknown: "Result unknown"};
+const commandStates = {pending: "Waiting for the agent manager", done: "Done", refused: "Refused", failed: "Failed", unknown: "Result unknown"};
 
 /** The result lifetime starts at its hint's read, even if the card opens later. */
 export function WorkerCardResult({member, controller}: {member: Member; controller: RoomController}) {
@@ -135,7 +135,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
         {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.label === "Busy" || badge.label === "Idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : ""}</span>}</Badge>}
-        {hosts && hostOffline(member, hosts) && <Badge tone="neutral">Host offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
+        {hosts && hostOffline(member, hosts) && <Badge tone="neutral">Agent manager offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
         {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
       </div>
@@ -225,7 +225,7 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
         {activity.reason && <span className="activity-reason">{activity.reason.summary}{activity.reason.retry_at ? <> · until {time(activity.reason.retry_at)}</> : ""}</span>}</>});
     }
     if (member.mail_paused) facts.push({label: "Delivery", value: "Paused"});
-    if (connectorBuildDiffers(member)) facts.push({label: "Connector", role: "note", value: connectorBuildNote});
+    if (connectorBuildDiffers(member)) facts.push({label: "App connection", role: "note", value: connectorBuildNote});
 
   }
   return facts;
