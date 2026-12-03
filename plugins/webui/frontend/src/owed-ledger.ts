@@ -84,9 +84,9 @@ export class OwedLedger {
     }
   }
 
-  /** A channel change empties the window: the changes owed for rows that are no longer shown are dropped (arrivals stay). */
-  dropChanges(): void {
-    for (const entry of [...this.entries.values()]) if (entry.kind === "change") this.entries.delete(entry.id);
+  /** A channel change: drops the owed changes of the rows `gone` names (rows no view retains any longer). Arrivals stay. */
+  dropChanges(gone: (id: string) => boolean): void {
+    for (const entry of [...this.entries.values()]) if (entry.kind === "change" && gone(entry.id)) this.entries.delete(entry.id);
   }
 
   /** OL-1: the notice shows while any entry is failed. */

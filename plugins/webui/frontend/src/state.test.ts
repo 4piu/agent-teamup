@@ -342,11 +342,11 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(401);expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
  it("Jump does not show a gap when an earlier announcement's own read fails: it is read again with the next read (OL-4)",async()=>{
-  const slow=deferred<Message>();
+  const slow=deferred<Message>();let tt!:FakeTransport;
   const c=await jumpWithArrival((t,_s,announce)=>{
-    t.messageReads.set("msg_401",[slow.promise,peer(401)]);t.messageReads.set("msg_402",[peer(402)]);announce(401);announce(402);
+    tt=t;t.messageReads.set("msg_401",[slow.promise,peer(401)]);t.messageReads.set("msg_402",[peer(402)]);announce(401);announce(402);
   },t=>{slow.reject(new HTTPError(503,"unavailable"));t.responses.push(raceRange(303,402,true));},raceRange(301,400));
-  await settle();
+  await settle();tt.runTimer(tt.timers.length-1);await settle();
   expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([400,401,402]);
   expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
@@ -1651,8 +1651,9 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","seen"]])]);
     source.emit("durable.event",readUpdate(5,"msg_2"));
     transport.runDelay(100);await settle();
-    expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
-    // The stale history arrives last; the stream will not repeat event 5.
+    // OL-5: no read starts while the refresh is out.
+    expect(transport.requests.filter((path)=>/batch-get/.test(path))).toHaveLength(0);
+    // The stale history arrives last; the stream will not repeat event 5, so the change is read right after the refresh.
     held.resolve(history(tracked("msg_2",2,[["mem_agent","unseen"]])));await settle();
     expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
     expect(transport.sources).toHaveLength(1);

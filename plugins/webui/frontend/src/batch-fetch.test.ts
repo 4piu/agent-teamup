@@ -473,3 +473,110 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
     } finally { controller.stop(); }
   });
 });
+
+describe("AT-469 review: the ledger at the controller boundary", () => {
+  const batch = "/api/v1/messages:batch-get";
+  const reaction = {emoji:"👍", count:1, reacted_by_caller:false, member_ids:["mem_other"], more_members:0};
+  const reacted = (sequence: number) => message(sequence, channelA, {reactions:{sequence:1, items:[reaction], more_emoji:0, next_cursor:null}});
+
+  it("OL-5: a change raised during a held refresh is read once after the refresh answers", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    try {
+      const snapshot = room.snapshot();
+      let release!: (answer: typeof snapshot) => void;
+      room.extra.set("/api/v1/snapshot", () => new Promise(resolve => { release = resolve; }));
+      const mark = room.requests.length;
+      const refreshing = controller.refreshAfterActivation();
+      await settle(60);
+      expect(release).toBeTypeOf("function");
+      expect(room.since(mark)).toContain("/api/v1/snapshot");
+      const changed = reacted(1);
+      room.channels.get(channelA)![0] = changed;
+      room.durable(2001, "message.reactions.updated", "message", changed.id);
+      runOnly(room, 100); await settle(60);
+      const whileRefreshing = room.since(mark).filter(path => batchPath.test(path));
+      room.extra.delete("/api/v1/snapshot");
+      release(snapshot);
+      await refreshing;
+      room.runTimers(); await settle(60);
+      expect(controller.current().messages[0]?.reactions?.items).toEqual([reaction]);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[changed.id]]);
+      expect(whileRefreshing).toEqual([]);
+    } finally { controller.stop(); }
+  });
+
+  it("OL-3/BF-4: a burst of 41 arrivals waiting behind a held batch uses a refresh", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    try {
+      const first = message(41);
+      let release!: (answer: {messages: [typeof first]; missing_message_ids: []}) => void;
+      room.extra.set(batch, () => new Promise(resolve => { release = resolve; }));
+      room.channels.get(channelA)!.push(first);
+      room.durable(2001, "message.accepted", "message", first.id);
+      runOnly(room, 50); await settle(60);
+      expect(release).toBeTypeOf("function");
+      room.extra.delete(batch);
+      const mark = room.requests.length;
+      for (const item of range(42, 82)) {
+        room.channels.get(channelA)!.push(item);
+        room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id);
+      }
+      release({messages:[first], missing_message_ids:[]});
+      await settle(60);
+      room.runTimers(); await settle(60);
+      expect(controller.current().messages.at(-1)?.id).toBe(message(82).id);
+      expect(room.since(mark).filter(path => batchPath.test(path))).toEqual([]);
+      expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+    } finally { controller.stop(); }
+  });
+
+  it("BF-4: a mixed response publishes the arrival and reaction in one view update", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    const previous = message(1);
+    const first = message(41);
+    const arriving = message(42);
+    const views: Array<[boolean, number]> = [];
+    const unsubscribe = controller.subscribe(view => {
+      const hasArrival = view.messages.some(item => item.id === arriving.id);
+      const ticks = view.messages.find(item => item.id === previous.id)?.reactions?.items[0]?.count ?? 0;
+      if (views.at(-1)?.[0] !== hasArrival || views.at(-1)?.[1] !== ticks) views.push([hasArrival, ticks]);
+    });
+    try {
+      let release!: (answer: {messages: [typeof first]; missing_message_ids: []}) => void;
+      room.extra.set(batch, () => new Promise(resolve => { release = resolve; }));
+      room.channels.get(channelA)!.push(first);
+      room.durable(2000, "message.accepted", "message", first.id);
+      runOnly(room, 50); await settle(60);
+      expect(release).toBeTypeOf("function");
+      const mark = room.requests.length;
+      room.channels.get(channelA)![0] = reacted(1);
+      room.channels.get(channelA)!.push(arriving);
+      room.durable(2001, "message.reactions.updated", "message", previous.id);
+      room.durable(2002, "message.accepted", "message", arriving.id);
+      runOnly(room, 50);
+      runOnly(room, 100); await settle(60);
+      room.extra.delete(batch);
+      release({messages:[first], missing_message_ids:[]});
+      await settle(60);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[previous.id, arriving.id]]);
+      expect(views).toEqual([[false, 0], [true, 1]]);
+    } finally { unsubscribe(); controller.stop(); }
+  });
+
+  it("OL-1: switching channels leaves a still-retained row owed", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [message(50, channelB)]});
+    const id = message(1).id;
+    const owner = Symbol();
+    controller.retainMessageWindow(owner, [message(1)]);
+    try {
+      room.channels.get(channelA)![0] = reacted(1);
+      room.durable(2001, "message.reactions.updated", "message", id);
+      const mark = room.requests.length;
+      await controller.selectChannel(channelB);
+      room.runTimers(); await settle(60);
+      expect(controller.current().selectedChannelID).toBe(channelB);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[id]]);
+      expect(controller.knownMessage(id)?.reactions?.items).toEqual([reaction]);
+    } finally { controller.releaseMessageWindow(owner); controller.stop(); }
+  });
+});

@@ -30,9 +30,11 @@ function fixture() {
 
 it('an older read-state GET cannot erase a newer reader',async()=>{
  const f=fixture(); await f.start(); const old=deferred(),fresh=deferred();f.reads.push(old.promise,fresh.promise);
+ // OL-3: one read is out at a time; the second change waits for the first answer, and the newer answer is the one that stays.
  f.event(2);f.fireRead(); await tick(); f.event(3);f.fireRead(); await tick();
- fresh.resolve(msg(['mem_human','mem_peer']));await tick();
  old.resolve(msg(['mem_peer']));await tick();
+ f.fireRead(); await tick();
+ fresh.resolve(msg(['mem_human','mem_peer']));await tick();
  expect(f.controller.current().messages[0].read_state?.find((x:any)=>x.member_id==='mem_human')?.seen_at).toBe('2026-01-01T00:00:01Z');
  f.controller.stop();
 });
