@@ -276,7 +276,7 @@ const ConversationEntry = memo(function ConversationEntry({item, running, expand
   return <li data-conversation-item={item.id} data-kind={item.kind}>
     {item.kind === "gap" ? <p className="worker-conversation-note">{item.text}</p> : item.kind === "tool" && tool ? <>
       <div className="worker-conversation-tool">
-        {status ? <span role="img" aria-label={{running: "Running", done: "Done", failed: "Failed"}[status]} className={`worker-conversation-icon ${status}`}><span aria-hidden="true">{{running: "◌", done: "✓", failed: "×"}[status]}</span></span> : <span className="worker-conversation-note">No result shown</span>}
+        {status ? <span role="img" aria-label={{running: "Running", done: "Done", failed: "Failed"}[status]} className={`worker-conversation-icon ${status}`}><Icon name={{running: "circleDashed", done: "check", failed: "close"}[status] as "circleDashed" | "check" | "close"} /></span> : <span className="worker-conversation-note">No result shown</span>}
         <span className="worker-conversation-summary" onClick={()=>button.current && onToggle?.(button.current)}>{tool.summary}</span>
         <Button ref={button} className="worker-tool-details" variant="ghost" size="icon" aria-label="Details" data-tooltip={expanded?"Hide details":"Show details"} aria-expanded={expanded} aria-controls={id} onClick={event=>onToggle?.(event.currentTarget)}><Chevron expanded={expanded}/></Button>
       </div>

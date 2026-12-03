@@ -128,7 +128,8 @@ describe("room shell", () => {
     // Observation times are diagnostics, not people-panel facts.
     expect(markup).not.toContain("Last observed");
     expect(markup).not.toContain(">Evidence ");
-    expect(markup).toContain("⚠ Cyd: Removed");
+    expect(markup).toContain("Cyd: Removed");
+    expect(markup).toMatch(/class="read-closed"><svg[^>]*data-icon="alert-triangle"/);
     // The channel list carries unread counts; the top bar has no total.
     expect(markup).not.toContain('class="unread-total"');
     // The row keeps the activity line; delivery state lives in the profile card.

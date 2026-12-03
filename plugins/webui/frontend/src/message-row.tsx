@@ -129,7 +129,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
         {refusal && <span id={refusalID} className="visually-hidden" aria-hidden="true">{refusal}</span>}
         {copied && <span role="status">{copied}</span>}
       </div>
-      <span className="recipients"><span className="recipient-address" title={recipientNames}><span aria-hidden="true">→ </span><span className="visually-hidden">to </span><TruncatedText text={recipientNames || "no recipients"} /></span>
+      <span className="recipients"><span className="recipient-address" title={recipientNames}><span className="recipient-arrow" aria-hidden="true"><Icon name="arrowRight" /></span><span className="visually-hidden">to </span><TruncatedText text={recipientNames || "no recipients"} /></span>
         {message.reply_by && <span className="reply-deadline">Reply by {formatReplyDeadline(message.reply_by, {now, timeZone})}</span>}</span>
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}

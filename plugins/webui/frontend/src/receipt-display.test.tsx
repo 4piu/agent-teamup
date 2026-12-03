@@ -29,7 +29,7 @@ describe("read receipt display", () => {
     const markup = render(message, false);
     expect(markup).not.toContain("Seen by");
     expect(markup).not.toContain("receipt-trigger");
-    expect(markup).toContain("⚠ closed: Removed");
+    expect(markup).toContain("closed: Removed");
     expect(JSON.stringify(message)).toBe(before);
   });
   it("omits an empty receipts footer when there are no failures", () => {
@@ -77,7 +77,7 @@ describe("W5-1 the list keeps removed recipients", () => {
     const value: Message = {...message, recipient_member_ids: ["gone", "a"], read_state: [entry("gone", {seen_at: at}), entry("a", {seen_at: at})]};
     const markup = renderToStaticMarkup(<ReadReceipts message={value} memberByID={names} />);
     expect(markup).toContain('aria-label="Seen by Ann; show who"');
-    expect(markup).toContain("⚠ a removed member: Removed");
+    expect(markup).toContain("a removed member: Removed");
     const rows = [{id: "gone", label: recipientLabel(value.read_state![0], {dismissed: true, isSender: false, withdrawn: false})}];
     expect(renderToStaticMarkup(<ReceiptList rows={rows} memberByID={names} />)).toContain("Removed");
   });
@@ -115,7 +115,7 @@ describe("W5-2 the footer button", () => {
     const failed = renderToStaticMarkup(<ReadReceipts message={unknown} memberByID={none} lookupPending={() => false} />);
     expect(failed).toContain('aria-label="Sent; show who"');
     expect(renderToStaticMarkup(<ReadReceipts message={unknown} memberByID={new Map([["mem_gone", {display_name: "a removed member", membership: "dismissed"} as Member]])} lookupPending={() => false} />))
-      .toContain("⚠ a removed member: Removed");
+      .toContain("a removed member: Removed");
   });
   it("marks a withdrawn answerer from the question batch", () => {
     const asked = {...build(0, 0, 2), recipient_member_ids: ["p0", "p1"], question_batch: {answerer_member_id: "p0", state: "withdrawn"}} as unknown as Message;

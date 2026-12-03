@@ -1,6 +1,6 @@
 import {useOpenFailure} from "./open-failure";
 import {useEffect, useId, useReducer, useRef, useState} from "react";
-import {IconButton} from "./icons";
+import {Icon, IconButton} from "./icons";
 import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, questionCount, retryPending,
   setText, submitAnswers, type AnswersPayload, type QuestionActions, type QuestionDraft, type QuestionStore, type SubmitOutcome} from "./question-batch";
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
@@ -133,7 +133,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     const bodyID = `${formID}-body`;
     return <section className="question-card" data-compact="true" aria-label={`Questions for ${names(batch.answerer_member_id)}`}>
       <Button variant="ghost" type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
-        <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(batch)}</Badge></Button>
+        <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(batch)}</Badge><span className="question-summary-chevron" aria-hidden="true"><Icon name={expanded ? "caret-down" : "chevronRight"} /></span></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />
         {outcome}{withdrawControls}{noticeLine}
@@ -205,7 +205,7 @@ function ReadOnlyQuestions({batch, answers}: {batch: QuestionBatch; answers: Que
           {question.choices.map((choice) => {
             const chosen = answer?.choice_ids.includes(choice.id) ?? false;
             return <li key={choice.id} data-chosen={chosen}>
-              <span className="question-mark" aria-hidden="true">{chosen ? "✓" : ""}</span>
+              <span className="question-mark" aria-hidden="true">{chosen && <Icon name="check" />}</span>
               <span className="question-label">{choice.label}</span>
               {choice.recommended && <Badge className="question-recommended" tone="accent">Recommended</Badge>}
               {chosen && <span className="visually-hidden"> (chosen)</span>}

@@ -41,13 +41,13 @@ async function mount(read: () => Promise<Member>) {
   await act(async()=>root.render(<BrowserStorageProvider store={store}><App controller={controller}/></BrowserStorageProvider>));
   return fetchJSON;
 }
-const warning=()=>host.querySelector(".read-closed")?.textContent;
+const warning=()=>host.querySelector(".read-closed")?.textContent?.trim();
 async function reread() { await act(async()=>{state={...state,snapshot:snapshot()};notify(state);}); }
 describe("P5 R-14 real reader shape",()=>{
   it("looks up the dismissed recipient omitted by a fresh snapshot and renders its retained name",async()=>{
     const read=vi.fn(async()=>removed);await mount(read);
     expect(state.snapshot!.members.some(member=>member.id===removed.id)).toBe(false);
-    expect(warning()).toBe("⚠ RemovedRecipient: Removed");expect(read).toHaveBeenCalledOnce();
+    expect(warning()).toBe("RemovedRecipient: Removed");expect(read).toHaveBeenCalledOnce();
     await reread();expect(read).toHaveBeenCalledOnce();
   });
   it("omits pending receipts, including seen ones, and updates after the member resolves",async()=>{
@@ -55,16 +55,16 @@ describe("P5 R-14 real reader shape",()=>{
     state={...state,messages:[{...message,read_state:[{...message.read_state![0],seen_at:at}]}]};
     await mount(()=>new Promise(done=>{resolve=done;}));
     expect(host.querySelector(".read-state")).toBeNull();
-    await act(async()=>resolve(removed));expect(warning()).toBe("⚠ RemovedRecipient: Removed");
+    await act(async()=>resolve(removed));expect(warning()).toBe("RemovedRecipient: Removed");
   });
   it("lets the authoritative snapshot win over a cached answer",async()=>{
-    await mount(async()=>removed);expect(warning()).toBe("⚠ RemovedRecipient: Removed");
+    await mount(async()=>removed);expect(warning()).toBe("RemovedRecipient: Removed");
     await act(async()=>{state={...state,snapshot:{...snapshot(),members:[owner,{...removed,display_name:"Authoritative name"}]}};notify(state);});
-    expect(warning()).toBe("⚠ Authoritative name: Removed");
+    expect(warning()).toBe("Authoritative name: Removed");
   });
   it("uses the specified stand-in on an authoritative 404",async()=>{
     await mount(async()=>{throw new HTTPError(404);});
-    expect(warning()).toBe("⚠ a removed member: Removed");
+    expect(warning()).toBe("a removed member: Removed");
   });
   it("logs a failure, omits its receipt and retries only once at the next authoritative snapshot",async()=>{
     const log=vi.spyOn(console,"error").mockImplementation(()=>undefined);

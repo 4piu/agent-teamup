@@ -44,6 +44,7 @@ it("WV-18 renders prompt text, safe Markdown, and a tool disclosure with explici
   expect(document.querySelector('[data-kind="reply"] strong:not(.worker-conversation-label)')?.textContent).toBe("reply");
   expect(document.querySelector("script")).toBeNull(); expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
   expect(document.querySelector('[aria-label="Running"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="Running"] svg[data-icon="circle-dashed"]')).not.toBeNull();
   const details=[...document.querySelectorAll("button")].find(button=>button.getAttribute("aria-label")==="Details")!;
   expect(details.getAttribute("aria-expanded")).toBe("false");expect(document.querySelector(".worker-conversation-details")?.hasAttribute("hidden")).toBe(true);
   await act(async()=>details.click());expect(details.getAttribute("aria-expanded")).toBe("true");

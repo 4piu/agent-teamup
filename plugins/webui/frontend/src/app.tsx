@@ -47,7 +47,7 @@ import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
 import {attachmentErrors, attachmentFailure, AttachmentItems, AttachmentList, AttachmentPicker, DraftAttachments, useAttachmentLimits} from "./attachments";
 import type {AttachmentEntry} from "./types";
-import {IconButton} from "./icons";
+import {Icon, IconButton} from "./icons";
 import {JumpToLatestButton} from "./jump-to-latest-button";
 import {useNotifications, bellView} from "./notifications";
 import {moreMenuItems} from "./more-menu";
@@ -1246,7 +1246,7 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
     {people.length > 0 && (narrow
       ? <>{trigger}<Presence>{sheet && <Sheet title="Seen by" onClose={() => setSheet(false)}>{list}</Sheet>}</Presence></>
       : <Popover label="Who has seen this message" trigger={trigger}>{list}</Popover>)}
-    {closed.map(row => <span key={row.id} className="read-closed">⚠ {memberName(memberByID, row.id)}: Removed</span>)}
+    {closed.map(row => <span key={row.id} className="read-closed"><Icon name="alertTriangle" /> {memberName(memberByID, row.id)}: Removed</span>)}
   </div>;
 }
 
