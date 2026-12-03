@@ -33,6 +33,8 @@ import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
 import {usePreference} from "./browser-storage";
+import {useFailedLanguage} from "./language-runtime";
+import {languageNotices} from "./language-notice";
 import {WebUISettings} from "./settings-webui";
 import {ConfigReload, ConfigSettings} from "./config-settings-ui";
 import {ProjectName} from "./project-name";
@@ -393,7 +395,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText(room.blocked),
     action: {label: t("app.reload"), onClick: () => {if(room.blocked === "replaced") browserAccess?.forgetTabID();window.location.reload();}}}] : [];
   const usage = useUsageSummary(members, controller.configSettings);
-  const notices: StackNotice[] = room.blocked ? blockedNotice : [...connectionNotice, ...backgroundNotices(room, controller), ...usage.notices];
+  const languageFailed = useFailedLanguage();
+  const notices: StackNotice[] = room.blocked ? blockedNotice : [...languageNotices(languageFailed, t("language.dismiss")), ...connectionNotice, ...backgroundNotices(room, controller), ...usage.notices];
   const checkUnreadBoundary = () => {
     const entry = controller.current().unreadEntry;
     const scroller = scroll.scrollerRef.current;

@@ -2,7 +2,7 @@
 import {act, type ReactElement} from "react";
 import {createRoot} from "react-dom/client";
 import {afterEach, describe, expect, it} from "vitest";
-import {FatalScreen, PreMountFrame, TabLimitScreen} from "./pre-mount";
+import {FatalScreen, TabLimitScreen} from "./pre-mount";
 import {applyLanguage, resetLanguageForTest} from "./language-runtime";
 import {PairingView} from "./pairing-view";
 import {words} from "./words";
@@ -41,28 +41,21 @@ describe("the screens before the app mounts", () => {
       expect(noticeText(host)).toBeUndefined();
       await stop();
     });
-    it("failed: stays in English and says so, in English", async () => {
+    it("failed: stays in English, silently (the room page tells it, L-3)", async () => {
       const {host, stop} = await mount();
       await act(async () => { await applyLanguage("fr", [], failing); });
       expect(host.querySelector("h1")!.textContent).toBe(english);
       expect(host.querySelector("h1 ~ p")!.textContent).toBe(englishBody);
-      expect(noticeText(host)).toBe("Couldn't load Français. Showing English.");
+      expect(noticeText(host)).toBeUndefined();
+      expect(host.textContent).not.toContain("Couldn't load");
       await stop();
     });
   });
-  it("the frame shows the failure notice around any child", async () => {
-    const host = document.createElement("div"); const root = createRoot(host);
-    await act(async () => { root.render(<PreMountFrame><p id="child">child</p></PreMountFrame>); });
-    await act(async () => { await applyLanguage("fr", [], failing); });
-    expect(noticeText(host)).toBe("Couldn't load Français. Showing English.");
-    expect(host.querySelector("#child")!.textContent).toBe("child");
-    await act(async () => root.unmount());
-  });
-  it("the pairing form keeps its stored error as words: English at once, the language after load, the notice when it fails", async () => {
+  it("the pairing form keeps its stored error as words: English at once, the language after load, English and no notice of its own when it fails", async () => {
     const entry = {projectID: "prj_test", publicPrefix: "/test-launch/"};
     const show = async (answer: () => Promise<Response>) => {
       const host = document.createElement("div"); const root = createRoot(host);
-      await act(async () => { root.render(<PreMountFrame><PairingView entry={entry} initialError={words("browserEntry.pairAgain")} onComplete={() => {}}/></PreMountFrame>); });
+      await act(async () => { root.render(<PairingView entry={entry} initialError={words("browserEntry.pairAgain")} onComplete={() => {}}/>); });
       const english = host.textContent!;
       await act(async () => { await applyLanguage("fr", [], answer); });
       const after = host.textContent!;
@@ -75,6 +68,6 @@ describe("the screens before the app mounts", () => {
     resetLanguageForTest();
     const bad = await show(failing);
     expect(bad.after).toContain("Pair this browser again");
-    expect(bad.after).toContain("Couldn't load Français. Showing English.");
+    expect(bad.after).not.toContain("Couldn't load");
   });
 });

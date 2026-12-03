@@ -521,6 +521,7 @@
   "forYou.reply": "Reply to a message",
   "forYou.retry": "Retry",
   "forYou.urgent": "Urgent",
+  "language.dismiss": "Dismiss",
   "language.loadFailed": "Couldn't load {{language}}. Showing English.",
   "main.connection": "Browser connection",
   "main.fatal": "Teamup could not connect",

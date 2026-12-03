@@ -16,11 +16,11 @@ import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
 import {languageSettings, type LanguageSetting} from "./language";
 import type {ProjectEntry} from "./browser-entry";
-import {LanguageNotice, applyLanguage, useLanguageSetting} from "./language-runtime";
+import {applyLanguage, useLanguageSetting} from "./language-runtime";
 import {preferenceKey, BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
 import {acquireBrowserTabSlot} from "./browser-tab-slot";
-import {FatalScreen, PreMountFrame, TabLimitScreen} from "./pre-mount";
+import {FatalScreen, TabLimitScreen} from "./pre-mount";
 import {t, useT} from "./i18n";
 import {say, words, type Text} from "./words";
 
@@ -46,7 +46,7 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
     if (blocked) overlay.current?.querySelector<HTMLElement>("button, a")?.focus();
     else {if (priorFocus.current?.isConnected) priorFocus.current.focus({preventScroll:true});priorFocus.current = null;}
   }, [blocked, access.state]);
-  return <div className="authenticated-frame"><BrowserStorageNotice/><LanguageNotice/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} locatorNotice={notice} /></div>
+  return <div className="authenticated-frame"><BrowserStorageNotice/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} locatorNotice={notice} /></div>
     {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label={t("main.connection")}><div>
       <p role="alert">{say(access.error)}</p>
       {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>{t("main.tryAgain")}</Button> : <a href={access.entry.publicPrefix}>{t("main.openAddress")}</a>}
@@ -97,14 +97,14 @@ async function main() {
       console.warn("Teamup remembered address failed", reason);
       if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice();
       else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? words("browserEntry.pairAgain") : authMessage(reason, words("main.returnFailed"));
-      if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PreMountFrame><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></PreMountFrame></StrictMode>);return;}
+      if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
     }
-    react.render(<StrictMode><PreMountFrame><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></PreMountFrame></StrictMode>);return;
+    react.render(<StrictMode><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></StrictMode>);return;
   }
   // Metadata already identifies P; repair must show it even if A is denied.
   window.history.replaceState(null, "", route.entry.publicPrefix);
   try {await proveLocator(route.authenticatedPath, route.entry, fetch);}
-  catch (reason) {react.render(<StrictMode><PreMountFrame><PairingView entry={route.entry} initialError={authMessage(reason, words("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} /></PreMountFrame></StrictMode>);return;}
+  catch (reason) {react.render(<StrictMode><PairingView entry={route.entry} initialError={authMessage(reason, words("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} /></StrictMode>);return;}
   let notice: Text = "";
   try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);}
   catch {notice = storageNotice();}

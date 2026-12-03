@@ -1,4 +1,4 @@
-import {createElement, useEffect, useSyncExternalStore, type ReactElement} from "react";
+import {useEffect, useSyncExternalStore} from "react";
 import {usePreference} from "./browser-storage";
 import {i18n, languages, type Language} from "./i18n";
 import {chooseLanguage, type LanguageSetting} from "./language";
@@ -18,8 +18,10 @@ const emit = () => listeners.forEach(fn => fn());
 
 /** The language the page shows now (L-2). */
 export const shownLanguage = (): Language => shown;
-/** The language whose catalog failed to load and is not shown (L-3), until a later switch or load succeeds. */
+/** The language whose catalog failed to load and is not shown (L-3), until it is dismissed or a later switch or load succeeds. */
 export const failedLanguage = (): Language | undefined => failed;
+/** The person has seen the failure notice on the room page: it is not shown again for this failure. */
+export function dismissLanguageFailure(): void { if (failed) { failed = undefined; emit(); } }
 export const subscribeLanguage = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export function useFailedLanguage(): Language | undefined { return useSyncExternalStore(subscribeLanguage, failedLanguage, failedLanguage); }
 /** L-3, always in English: the page stays in the language it had. */
@@ -81,10 +83,4 @@ export function useLanguageSetting(): [LanguageSetting, (value: LanguageSetting)
   const [setting, set] = usePreference("language");
   useEffect(() => { void applyLanguage(setting); }, [setting]);
   return [setting, set];
-}
-
-/** L-3: shown while the chosen language's catalog is not loaded; always in English. */
-export function LanguageNotice(): ReactElement | null {
-  const language = useFailedLanguage();
-  return language ? createElement("div", {className: "authenticated-notice storage-notice preference-notice language-notice", role: "status"}, createElement("p", null, languageFailureText(language))) : null;
 }
