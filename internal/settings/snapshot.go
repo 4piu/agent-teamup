@@ -31,6 +31,8 @@ type RoomValues struct {
 	LowDelayMS            int64 `json:"low_delay_ms"`
 	FetchIntervalMS       int64 `json:"fetch_interval_ms"`
 	LandMessageCount      int64 `json:"land_message_count"`
+	IdleReminderAfterMS   int64 `json:"idle_reminder_after_ms"`
+	IdleNoticeAfterMS     int64 `json:"idle_notice_after_ms"`
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst    int64 `json:"service_change_burst"`
 	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
@@ -69,10 +71,10 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		"idle_timeout_ms", "connection_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
 		"low_delay_ms", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
-		"fetch_interval_ms", "land_message_count",
+		"fetch_interval_ms", "land_message_count", "idle_reminder_after_ms", "idle_notice_after_ms",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 18 fields")
+		return errors.New("settings values must contain exactly 20 fields")
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
@@ -104,6 +106,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 		s.IdleTimeoutMS, s.ConnectionTimeoutMS,
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
 		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LandMessageCount,
+		s.IdleReminderAfterMS, s.IdleNoticeAfterMS,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
 	}
 }
@@ -123,6 +126,7 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 		MaxMessageAttachments: v.MaxMessageAttachments, ExcerptBytes: v.ExcerptBytes,
 		NormalDelayMS: v.NormalDelayMS, LowDelayMS: v.LowDelayMS,
 		FetchIntervalMS: v.FetchIntervalMS, LandMessageCount: v.LandMessageCount,
+		IdleReminderAfterMS: v.IdleReminderAfterMS, IdleNoticeAfterMS: v.IdleNoticeAfterMS,
 		ServiceChangeRatePerS: v.ServiceChangeRatePerS,
 		ServiceChangeBurst:    v.ServiceChangeBurst, EventBatchWindowMS: v.EventBatchWindowMS,
 	}

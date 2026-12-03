@@ -27,7 +27,7 @@ func TestR46HostFolderAndWorkerAdapterRoundTrip(t *testing.T) {
 			t.Fatalf("stored folder = %q, %v", stored, err)
 		}
 	}
-	body := `{"adapter":"claude-stream-json","state":"stopped","sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","background_tasks":0,"state":"stopped","sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
 	response := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, body, host, nil)
 	if response.Code != 204 {
 		t.Fatalf("worker report: %d %s", response.Code, response.Body)
@@ -41,7 +41,7 @@ func TestR46HostFolderAndWorkerAdapterRoundTrip(t *testing.T) {
 		t.Fatalf("stored adapter = %q, %v", stored, err)
 	}
 	var keys map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(detail), &keys); err != nil || len(keys) != 7 || string(keys["autocompact"]) != "null" || keys["adapter"] != nil {
+	if err := json.Unmarshal([]byte(detail), &keys); err != nil || len(keys) != 8 || string(keys["autocompact"]) != "null" || keys["adapter"] != nil {
 		t.Fatalf("report detail keys = %s, %v", detail, err)
 	}
 }

@@ -8,6 +8,25 @@ import "sync"
 type Holder struct {
 	mu    sync.RWMutex
 	value Settings
+	// onChange are called, outside the lock, after every accepted change.
+	onChange []func()
+}
+
+// OnChange registers a function called after each accepted Set or
+// UpdateForTest, so a live setting can re-time what waits on it.
+func (h *Holder) OnChange(f func()) {
+	h.mu.Lock()
+	h.onChange = append(h.onChange, f)
+	h.mu.Unlock()
+}
+
+func (h *Holder) changed() {
+	h.mu.RLock()
+	callbacks := append([]func(){}, h.onChange...)
+	h.mu.RUnlock()
+	for _, f := range callbacks {
+		f()
+	}
 }
 
 // NewHolder validates the first value.
@@ -34,6 +53,7 @@ func (h *Holder) Set(next Settings) error {
 	h.mu.Lock()
 	h.value = next
 	h.mu.Unlock()
+	h.changed()
 	return nil
 }
 
@@ -43,4 +63,5 @@ func (h *Holder) UpdateForTest(change func(*Settings)) {
 	h.mu.Lock()
 	change(&h.value)
 	h.mu.Unlock()
+	h.changed()
 }

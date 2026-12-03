@@ -1,0 +1,373 @@
+package chat
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
+)
+
+type idleRoom struct {
+	*roomFixture
+	host            HostRef
+	hostActor       Actor
+	sender, worker  AgentAttachment
+	scheduler       *fakeLiveScheduler
+	requestID       string
+	deadlineSeconds int64
+}
+
+func newIdleRoom(t *testing.T, state string, sub *string, background int, within time.Duration) *idleRoom {
+	t.Helper()
+	scheduler := &fakeLiveScheduler{}
+	room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+	host, actor := installWorkerHost(t, room)
+	ir := &idleRoom{roomFixture: room, host: host, hostActor: actor, scheduler: scheduler}
+	ir.sender = mustAttachAgent(t, room, "idle-sender")
+	ir.worker = mustAttachAgent(t, room, "idle-worker")
+	ir.report(t, state, sub, background)
+	withinMS := within.Milliseconds()
+	request := basicMessageRequest(room, "idle-request", []string{ir.worker.Member.ID})
+	request.ReplyFromMemberIDs = request.RecipientIDs
+	request.ReplyWithinMS = &withinMS
+	ir.requestID = mustSendAs(t, room, ir.sender, request)
+	return ir
+}
+
+func mustSendAs(t *testing.T, room *roomFixture, from AgentAttachment, request SendMessageRequest) string {
+	t.Helper()
+	result, err := room.repo.SendMessage(room.ctx, ActorFromSession(from.Issued.Session), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.Message.ID
+}
+
+func sp(s string) *string { return &s }
+
+func (ir *idleRoom) report(t *testing.T, state string, sub *string, background int) {
+	t.Helper()
+	if _, err := ir.store.DB().Exec(`UPDATE plugin_service_sessions SET expires_at_us=?`, ir.clock.Now().Add(time.Hour).UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	err := ir.repo.PutWorkerReport(ir.ctx, ir.hostActor, ir.host, ir.worker.Member.ID, WorkerReport{
+		Adapter: "claude-stream-json", State: state, SubState: sub, Limits: []RuntimeLimitWindow{}, BackgroundTasks: background,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (ir *idleRoom) pass(t *testing.T) {
+	t.Helper()
+	if err := ir.repo.ReconcileIdleReminders(ir.ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// idleMails returns the texts of Teamup mail whose text starts with prefix and
+// that went to the given member's private channel.
+func (ir *idleRoom) mails(t *testing.T, to string, prefix string) []string {
+	t.Helper()
+	rows, err := ir.store.DB().Query(`SELECT m.content_text FROM messages m JOIN channels c ON c.channel_id=m.channel_id WHERE c.private_member_id=? AND m.regarding_message_id=? AND m.content_text LIKE ? ESCAPE '\' ORDER BY m.accepted_sequence`, to, ir.requestID, strings.NewReplacer(`%`, `\%`, `_`, `\_`).Replace(prefix)+"%")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (ir *idleRoom) reminders(t *testing.T) []string {
+	return ir.mails(t, ir.worker.Member.ID, "Idle with a reply owed")
+}
+func (ir *idleRoom) notices(t *testing.T) []string {
+	return ir.mails(t, ir.sender.Member.ID, ir.worker.Member.DisplayName+" is still idle")
+}
+func (ir *idleRoom) stoppedNotices(t *testing.T) []string {
+	return ir.mails(t, ir.sender.Member.ID, ir.worker.Member.DisplayName+" is stopped")
+}
+
+func (ir *idleRoom) wantCounts(t *testing.T, when string, reminders, notices int) {
+	t.Helper()
+	if got := len(ir.reminders(t)); got != reminders {
+		t.Fatalf("%s: %d reminders, want %d", when, got, reminders)
+	}
+	if got := len(ir.notices(t)); got != notices {
+		t.Fatalf("%s: %d notices, want %d", when, got, notices)
+	}
+}
+
+const day = 24 * time.Hour
+
+// A-1 (I-1, I-3, I-4): one reminder after 15 minutes, one notice 5 minutes
+// later, nothing more; the texts are the specified ones.
+func TestIdleReminderThenNoticeOnce(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(15*time.Minute - time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "before 15 min", 0, 0)
+	ir.clock.Advance(time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "at 15 min", 1, 0)
+	due := testEpoch.Add(day).UTC().Format(time.RFC3339)
+	want := fmt.Sprintf("Idle with a reply owed to %s for message %s, due %s: message idle-request\nIf you're waiting on work, run it as a background task your app tracks, so it wakes you.", ir.sender.Member.DisplayName, ir.requestID, due)
+	if got := ir.reminders(t)[0]; got != want {
+		t.Fatalf("reminder = %q\nwant %q", got, want)
+	}
+	ir.clock.Advance(5*time.Minute - time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "before notice", 1, 0)
+	ir.clock.Advance(time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "at notice", 1, 1)
+	wantNotice := fmt.Sprintf("%s is still idle and hasn't replied to message %s, due %s: message idle-request", ir.worker.Member.DisplayName, ir.requestID, due)
+	if got := ir.notices(t)[0]; got != wantNotice {
+		t.Fatalf("notice = %q\nwant %q", got, wantNotice)
+	}
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "an hour later", 1, 1)
+	// I-7: the idle mails change no reply state.
+	assertCountArgs(t, ir.store.DB(), `SELECT count(*) FROM message_receipts WHERE message_id=? AND member_id=? AND reply_state IS NULL AND open_reply_by_us IS NOT NULL`, 1, ir.requestID, ir.worker.Member.ID)
+}
+
+// A-2 (I-1): background work keeps the member from being quiet; the reminder
+// counts from the report that made it quiet.
+func TestIdleBackgroundWorkDelaysReminder(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 2, day)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "background hour", 0, 0)
+	ir.report(t, "running", sp("idle"), 0)
+	ir.clock.Advance(15*time.Minute - time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "before 15 min of quiet", 0, 0)
+	ir.clock.Advance(time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "15 min of quiet", 1, 0)
+}
+
+// Further reports that leave the member quiet don't restart its quiet time.
+func TestIdleQuietStartSurvivesRepeatedQuietReports(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	for i := 0; i < 4; i++ {
+		ir.clock.Advance(4 * time.Minute)
+		ir.report(t, "running", sp("idle"), 0)
+	}
+	ir.pass(t)
+	ir.wantCounts(t, "16 min", 1, 0)
+}
+
+// A-3 (I-4): busy, then idle again, after the reminder: no notice, no second
+// reminder.
+func TestIdleBusyAfterReminderCancelsNotice(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(15 * time.Minute)
+	ir.pass(t)
+	ir.wantCounts(t, "reminded", 1, 0)
+	ir.clock.Advance(time.Minute)
+	ir.report(t, "running", sp("busy"), 0)
+	ir.clock.Advance(time.Minute)
+	ir.report(t, "running", sp("idle"), 0)
+	ir.clock.Advance(day / 2)
+	ir.pass(t)
+	ir.wantCounts(t, "after busy and idle again", 1, 0)
+}
+
+// A-4 (I-2): a reply before the reminder is due leaves nothing to remind.
+func TestIdleReplyEndsReminder(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(time.Minute)
+	reply := basicMessageRequest(ir.roomFixture, "idle-reply", []string{ir.sender.Member.ID})
+	reply.ContentText = "Completed " + ir.requestID + " (" + ir.requestID + ")"
+	mustSendAs(t, ir.roomFixture, ir.worker, reply)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "after reply", 0, 0)
+}
+
+// A-5 (I-7): when the deadline passes first, only section 11's mail is sent.
+func TestIdleDeadlineFirstSendsOnlyDeadlineMail(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, 10*time.Minute)
+	ir.clock.Advance(10 * time.Minute)
+	if err := ir.repo.ReconcileReplyDeadlines(ir.ctx); err != nil {
+		t.Fatal(err)
+	}
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "after the deadline", 0, 0)
+	assertString(t, ir.store.DB(), `SELECT reply_state FROM message_receipts WHERE message_id=? AND member_id=?`, "reminded", ir.requestID, ir.worker.Member.ID)
+}
+
+// A-6 (I-5, I-6): a stopped worker's sender is told once after 15 minutes and
+// the worker is not reminded; limited, recovering, starting and paused
+// members are left alone.
+func TestIdleStoppedTellsSenderOnce(t *testing.T) {
+	ir := newIdleRoom(t, "stopped", nil, 0, day)
+	ir.clock.Advance(15*time.Minute - time.Second)
+	ir.pass(t)
+	if got := len(ir.stoppedNotices(t)); got != 0 {
+		t.Fatalf("%d texts before 15 min", got)
+	}
+	ir.clock.Advance(time.Second)
+	ir.pass(t)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	got := ir.stoppedNotices(t)
+	due := testEpoch.Add(day).UTC().Format(time.RFC3339)
+	want := fmt.Sprintf("%s is stopped and hasn't replied to message %s, due %s: message idle-request", ir.worker.Member.DisplayName, ir.requestID, due)
+	if len(got) != 1 || got[0] != want {
+		t.Fatalf("stopped texts = %q, want [%q]", got, want)
+	}
+	ir.wantCounts(t, "stopped", 0, 0)
+}
+
+func TestIdleNeedsYouTellsSenderWithReason(t *testing.T) {
+	ir := newIdleRoom(t, "starting", nil, 0, day)
+	reason := "Sign in again"
+	if err := ir.repo.PutWorkerReport(ir.ctx, ir.hostActor, ir.host, ir.worker.Member.ID, WorkerReport{Adapter: "claude-stream-json", State: "needs_you", Reason: &reason, Limits: []RuntimeLimitWindow{}}); err != nil {
+		t.Fatal(err)
+	}
+	ir.clock.Advance(15 * time.Minute)
+	ir.pass(t)
+	got := ir.mails(t, ir.sender.Member.ID, ir.worker.Member.DisplayName+" is needs attention: Sign in again and hasn't replied")
+	if len(got) != 1 {
+		t.Fatalf("needs attention texts = %q", got)
+	}
+}
+
+func TestIdleLeavesOtherStatesAndPausedMembersAlone(t *testing.T) {
+	for _, state := range []string{"starting", "recovering", "limited"} {
+		t.Run(state, func(t *testing.T) {
+			ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+			report := WorkerReport{Adapter: "claude-stream-json", State: state, Limits: []RuntimeLimitWindow{}}
+			if state == "limited" {
+				resumes := testEpoch.Add(2 * day)
+				report.ResumesAt = &resumes
+			}
+			if err := ir.repo.PutWorkerReport(ir.ctx, ir.hostActor, ir.host, ir.worker.Member.ID, report); err != nil {
+				t.Fatal(err)
+			}
+			ir.clock.Advance(2 * time.Hour)
+			ir.pass(t)
+			ir.wantCounts(t, state, 0, 0)
+			if got := len(ir.stoppedNotices(t)); got != 0 {
+				t.Fatalf("%d stopped texts", got)
+			}
+		})
+	}
+	t.Run("paused", func(t *testing.T) {
+		ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+		if _, err := ir.store.DB().Exec(`UPDATE agent_members SET mail_paused=1 WHERE member_id=?`, ir.worker.Member.ID); err != nil {
+			t.Fatal(err)
+		}
+		ir.clock.Advance(2 * time.Hour)
+		ir.pass(t)
+		ir.wantCounts(t, "paused", 0, 0)
+	})
+	t.Run("dismissed", func(t *testing.T) {
+		ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+		if _, err := ir.store.DB().Exec(`UPDATE members SET status='dismissed',dismissed_at_us=? WHERE member_id=?`, ir.clock.Now().UnixMicro(), ir.worker.Member.ID); err != nil {
+			t.Fatal(err)
+		}
+		ir.clock.Advance(2 * time.Hour)
+		ir.pass(t)
+		ir.wantCounts(t, "dismissed", 0, 0)
+	})
+	t.Run("session without a worker", func(t *testing.T) {
+		scheduler := &fakeLiveScheduler{}
+		room := newRoomFixtureWithConfig(t, Config{Live: LiveConfig{AfterFunc: scheduler.AfterFunc}})
+		sender, recipient := mustAttachAgent(t, room, "plain-sender"), mustAttachAgent(t, room, "plain-recipient")
+		within := day.Milliseconds()
+		request := basicMessageRequest(room, "plain-request", []string{recipient.Member.ID})
+		request.ReplyFromMemberIDs, request.ReplyWithinMS = request.RecipientIDs, &within
+		mustSendAs(t, room, sender, request)
+		room.clock.Advance(2 * time.Hour)
+		if err := room.repo.ReconcileIdleReminders(room.ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertCount(t, room.store.DB(), `SELECT count(*) FROM messages WHERE regarding_message_id IS NOT NULL`, 0)
+	})
+}
+
+// A-7 (I-9): a setting change re-times a waiting reminder and notice.
+func TestIdleSettingsAreLive(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	timers := ir.scheduler.Count()
+	ir.repo.settings.UpdateForTest(func(s *settings.Settings) { s.IdleReminderAfterMS, s.IdleNoticeAfterMS = 60000, 120000 })
+	if ir.scheduler.Count() <= timers {
+		t.Fatal("changing the setting did not re-arm the idle timer")
+	}
+	ir.clock.Advance(time.Minute)
+	ir.pass(t)
+	ir.wantCounts(t, "1 min", 1, 0)
+	ir.clock.Advance(2 * time.Minute)
+	ir.pass(t)
+	ir.wantCounts(t, "3 min", 1, 1)
+}
+
+// I-8: reminded state is in memory; after a restart one more of each at most.
+func TestIdleStateIsNotDurable(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(15 * time.Minute)
+	ir.pass(t)
+	ir.repo.idleMarks, ir.repo.idleQuietSince = nil, nil
+	ir.pass(t)
+	ir.wantCounts(t, "after restart", 2, 0)
+	ir.pass(t)
+	ir.wantCounts(t, "second pass", 2, 0)
+}
+
+// I-10 (A-10): the pass reads open deadlines through the existing index.
+func TestIdleCandidateQueryUsesOpenDeadlineIndex(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	rows, err := ir.store.DB().Query("EXPLAIN QUERY PLAN " + idleCandidatesQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "message_receipts_open_deadline") {
+		t.Fatalf("plan does not use the index:\n%s", strings.Join(plan, "\n"))
+	}
+	var _ *sql.DB
+}
+
+func TestIdleWorkerReportBackgroundTasksIsPartOfTheChangeKey(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	count := func() int {
+		var n int
+		if err := ir.store.DB().QueryRow(`SELECT count(*) FROM durable_events WHERE event_type='worker.state'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := count()
+	ir.report(t, "running", sp("idle"), 0)
+	if count() != before {
+		t.Fatal("an identical report produced a hint")
+	}
+	ir.report(t, "running", sp("idle"), 3)
+	if count() != before+1 {
+		t.Fatal("a change of the count alone produced no hint")
+	}
+}

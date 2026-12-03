@@ -13,7 +13,7 @@ func TestHTTPWorkerAutocompactRoundTripAndCommandShape(t *testing.T) {
 	operator, _ := bootstrapOperator(t, f, true)
 	created := createHTTPWorker(t, f, operator, directory.info.ServiceID)
 	for _, value := range []string{`"auto"`, `150000`, `null`} {
-		body := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":` + value + `,"limits":[],"resumes_at":null,"recovering_since":null}`
+		body := `{"adapter":"claude-stream-json","background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":` + value + `,"limits":[],"resumes_at":null,"recovering_since":null}`
 		r := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, body, host, nil)
 		if r.Code != 204 {
 			t.Fatalf("report: %d %s", r.Code, r.Body)

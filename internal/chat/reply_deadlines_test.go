@@ -268,7 +268,8 @@ func TestReplyDeadlineTimerQueryFailureIsReportedAndRearmed(t *testing.T) {
 	room.repo.mu.Lock()
 	room.repo.scheduleReplyDeadline()
 	room.repo.mu.Unlock()
-	if reported == nil || scheduler.Count() != 1 {
+	// The deadline timer and the idle timer each re-arm after a failed query.
+	if reported == nil || scheduler.Count() != 2 {
 		t.Fatalf("reported=%v timers=%d", reported, scheduler.Count())
 	}
 }

@@ -17,7 +17,7 @@ func TestHTTPWorkerContextLatestReport(t *testing.T) {
 		`{"used_tokens":12000,"window_tokens":null}`,
 		`null`,
 	} {
-		body := fmt.Sprintf(`{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":%s,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`, expected)
+		body := fmt.Sprintf(`{"adapter":"claude-stream-json","background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":%s,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`, expected)
 		response := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, body, host, nil)
 		if response.Code != http.StatusNoContent {
 			t.Fatalf("report = %d %s", response.Code, response.Body)

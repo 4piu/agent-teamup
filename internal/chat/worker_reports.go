@@ -72,7 +72,10 @@ type WorkerReport struct {
 	Limits          []RuntimeLimitWindow `json:"limits"`
 	ResumesAt       *time.Time           `json:"resumes_at"`
 	RecoveringSince *time.Time           `json:"recovering_since"`
-	Rebind          *WorkerRebind        `json:"rebind,omitempty"`
+	// BackgroundTasks counts the background tasks the app tracks and will wake
+	// the agent for (0-10000); 0 in every state but running.
+	BackgroundTasks int           `json:"background_tasks"`
+	Rebind          *WorkerRebind `json:"rebind,omitempty"`
 }
 
 // Worker is the display-only projection of the latest accepted report.
@@ -90,6 +93,8 @@ type Worker struct {
 	Limits      []RuntimeLimitWindow `json:"limits"`
 	ResumesAt   *time.Time           `json:"resumes_at"`
 	ReportedAt  time.Time            `json:"reported_at"`
+	// backgroundTasks is read by the idle pass; it is not part of the projection.
+	backgroundTasks int
 }
 
 type workerReportDetail struct {
@@ -100,6 +105,7 @@ type workerReportDetail struct {
 	Limits          []RuntimeLimitWindow `json:"limits"`
 	ResumesAt       *time.Time           `json:"resumes_at"`
 	RecoveringSince *time.Time           `json:"recovering_since"`
+	BackgroundTasks int                  `json:"background_tasks"`
 }
 
 type WorkerModelChoice struct {
@@ -232,7 +238,7 @@ func canonicalHostReport(report CapabilityReport) string {
 // usage windows and resume time. Observation time, context and adapter alone do not change it.
 // Reports are compared by this opaque key, so the diff never reads a worker's
 // state as a decision of its own.
-func workerReportKey(state string, subState, reason, model, effort *string, limits []RuntimeLimitWindow, resumesAt *time.Time) string {
+func workerReportKey(state string, subState, reason, model, effort *string, limits []RuntimeLimitWindow, resumesAt *time.Time, backgroundTasks int) string {
 	optional := func(value *string) string {
 		if value == nil {
 			return "-"
@@ -246,7 +252,7 @@ func workerReportKey(state string, subState, reason, model, effort *string, limi
 	}
 	sort.Strings(pairs)
 	pairs = slices.Compact(pairs)
-	key, err := json.Marshal([]any{state, optional(subState), optional(reason), optional(model), optional(effort), resumesAt, pairs})
+	key, err := json.Marshal([]any{state, optional(subState), optional(reason), optional(model), optional(effort), resumesAt, pairs, backgroundTasks})
 	if err != nil {
 		return ""
 	}
@@ -262,11 +268,11 @@ func workerReportIsNew(stored *Worker, report WorkerReport) bool {
 }
 
 func storedWorkerKey(w *Worker) string {
-	return workerReportKey(w.State, w.SubState, w.Reason, w.Model, w.Effort, w.Limits, w.ResumesAt)
+	return workerReportKey(w.State, w.SubState, w.Reason, w.Model, w.Effort, w.Limits, w.ResumesAt, w.backgroundTasks)
 }
 
 func incomingWorkerKey(r WorkerReport) string {
-	return workerReportKey(r.State, r.SubState, r.Reason, r.Model, r.Effort, r.Limits, r.ResumesAt)
+	return workerReportKey(r.State, r.SubState, r.Reason, r.Model, r.Effort, r.Limits, r.ResumesAt, r.BackgroundTasks)
 }
 
 // HostReports reads reports only for the host directory snapshot supplied by
@@ -341,7 +347,7 @@ func (r *Repository) PutWorkerReport(ctx context.Context, actor Actor, host Host
 		if err != nil {
 			return err
 		}
-		detail, err := json.Marshal(workerReportDetail{report.Autocompact, report.Model, report.Effort, report.Context, report.Limits, report.ResumesAt, report.RecoveringSince})
+		detail, err := json.Marshal(workerReportDetail{report.Autocompact, report.Model, report.Effort, report.Context, report.Limits, report.ResumesAt, report.RecoveringSince, report.BackgroundTasks})
 		if err != nil {
 			return err
 		}
@@ -351,6 +357,7 @@ sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_
 			memberID, report.Adapter, host.HostID, report.State, report.SubState, report.Reason, string(detail), r.now().UnixMicro()); err != nil {
 			return fmt.Errorf("store worker report: %w", err)
 		}
+		r.trackQuietLocked(memberID, stored, report)
 		if !workerReportIsNew(stored, report) {
 			return nil
 		}
@@ -358,6 +365,7 @@ sub_state=excluded.sub_state,reason=excluded.reason,detail_json=excluded.detail_
 	})
 	if err == nil {
 		r.syncLiveMemberAfterCommitLocked(ctx, memberID, true, true)
+		r.scheduleIdlePass()
 	}
 	return err
 }
@@ -435,6 +443,7 @@ func projectWorker(ctx context.Context, database queryer, memberID string, now t
 		worker.Limits[i].Historical = now.Sub(worker.Limits[i].ObservedAt) > 15*time.Minute
 	}
 	worker.Context = detail.Context
+	worker.backgroundTasks = detail.BackgroundTasks
 	worker.Autocompact = detail.Autocompact
 	worker.ReportedAt = time.UnixMicro(reported).UTC()
 	return &worker, nil

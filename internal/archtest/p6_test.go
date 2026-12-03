@@ -235,7 +235,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 						bad = append(bad, "worker_commands write outside worker_commands.go")
 					}
 				}
-				if filepath.Base(path) != "reply_deadlines.go" && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
+				if !p6DeadlineEngineFile(path) && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
 					readsState := strings.Contains(words, " state ") || strings.Contains(value, "*")
 					displayProjection := fn != nil && fn.Name.Name == "projectWorker" && sql == "select adapter host_id state sub_state reason detail_json reported_at_us from worker_reports where member_id"
 					// IDLEHOLD H-1 and AUTORESUME L-13 authorize this count seam; worker state
@@ -246,7 +246,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 					}
 				}
 			}
-			if filepath.Base(path) != "reply_deadlines.go" && fn != nil {
+			if !p6DeadlineEngineFile(path) && fn != nil {
 				if comparison, ok := n.(*ast.BinaryExpr); ok && workerviewBusyCaller(path, fn) && isPredicate(comparison) && hasState(comparison) {
 					bad = append(bad, "WV-12a activity caller compares worker state directly")
 				}
@@ -464,4 +464,12 @@ func workerviewBusyCaller(path string, fn *ast.FuncDecl) bool {
 		return fn.Name.Name == "replaceMemberWithPublication" && receiver.Name == "liveHub"
 	}
 	return false
+}
+
+// p6DeadlineEngineFile names the files that decide from worker state by
+// design: the reply-deadline engine (room.md section 11) and the idle pass
+// built on it (AT-459). Every other room-side file keeps worker state display-only.
+func p6DeadlineEngineFile(path string) bool {
+	base := filepath.Base(path)
+	return base == "reply_deadlines.go" || base == "idle_reminders.go"
 }

@@ -43,6 +43,11 @@ func (r *Repository) ensurePrivateChannelTx(ctx context.Context, tx *sql.Tx, rec
 }
 
 func (r *Repository) sendTeamupMailTx(ctx context.Context, tx *sql.Tx, recipient, regarding, prefix, excerpt string) error {
+	return r.sendTeamupMailSuffixTx(ctx, tx, recipient, regarding, prefix, excerpt, "")
+}
+
+// sendTeamupMailSuffixTx is sendTeamupMailTx with fixed text after the excerpt.
+func (r *Repository) sendTeamupMailSuffixTx(ctx context.Context, tx *sql.Tx, recipient, regarding, prefix, excerpt, suffix string) error {
 	channel, err := r.ensurePrivateChannelTx(ctx, tx, recipient)
 	if err != nil {
 		return err
@@ -51,7 +56,7 @@ func (r *Repository) sendTeamupMailTx(ctx context.Context, tx *sql.Tx, recipient
 	if err != nil {
 		return err
 	}
-	prepared, err := prepareMessageRequest(SendMessageRequest{ChannelID: channel, RecipientIDs: []string{recipient}, ContentFormat: "text/plain", ContentText: prefix + excerptText(excerpt, int(r.settings.Get().ExcerptBytes)), Priority: "normal", IdempotencyKey: key})
+	prepared, err := prepareMessageRequest(SendMessageRequest{ChannelID: channel, RecipientIDs: []string{recipient}, ContentFormat: "text/plain", ContentText: prefix + excerptText(excerpt, int(r.settings.Get().ExcerptBytes)) + suffix, Priority: "normal", IdempotencyKey: key})
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,7 @@ func TestWorkerAttachUsesSubjectWithoutManagedAuthority(t *testing.T) {
 	operator, _ := bootstrapOperator(t, f, true)
 	created := createHTTPWorker(t, f, operator, directory.info.ServiceID)
 	subject := "11111111-1111-4111-8111-111111111111"
-	report := `{"adapter":"claude-stream-json","state":"starting","sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null,"rebind":{"command_id":"` + created.Command.CommandID + `","subject":{"namespace":"test-subject","value":"` + subject + `"}}}`
+	report := `{"adapter":"claude-stream-json","background_tasks":0,"state":"starting","sub_state":null,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null,"rebind":{"command_id":"` + created.Command.CommandID + `","subject":{"namespace":"test-subject","value":"` + subject + `"}}}`
 	if r := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, report, host, nil); r.Code != 204 {
 		t.Fatalf("rebind: %d %s", r.Code, r.Body)
 	}

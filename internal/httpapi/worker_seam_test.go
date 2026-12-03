@@ -55,7 +55,7 @@ func TestWorkerDismissalMissingUsesExactNotFound(t *testing.T) {
 
 func TestWorkerReportSchemaRejectsStateSubStateCombinations(t *testing.T) {
 	for _, tc := range []struct{ state, sub string }{{"running", "null"}, {"stopped", `"idle"`}, {"recovering", `"busy"`}} {
-		request, _ := http.NewRequest(http.MethodPut, "/", strings.NewReader(`{"adapter":"claude-stream-json","state":"`+tc.state+`","sub_state":`+tc.sub+`,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`))
+		request, _ := http.NewRequest(http.MethodPut, "/", strings.NewReader(`{"adapter":"claude-stream-json","background_tasks":0,"state":"`+tc.state+`","sub_state":`+tc.sub+`,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`))
 		request.Header.Set("Content-Type", "application/json")
 		var body any
 		if err := decodeWorkerBody(request, &body, "WorkerReport"); err == nil {
@@ -84,7 +84,7 @@ func TestWorkerDismissalDoesNotPublishLegacyKind(t *testing.T) {
 
 func TestWorkerReportSchemaAcceptsValidStateSubStateCombinations(t *testing.T) {
 	for _, tc := range []struct{ state, sub string }{{"running", `"idle"`}, {"running", `"busy"`}, {"starting", "null"}, {"recovering", "null"}, {"stopped", "null"}, {"needs_you", "null"}} {
-		request, _ := http.NewRequest(http.MethodPut, "/", strings.NewReader(`{"adapter":"claude-stream-json","state":"`+tc.state+`","sub_state":`+tc.sub+`,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`))
+		request, _ := http.NewRequest(http.MethodPut, "/", strings.NewReader(`{"adapter":"claude-stream-json","background_tasks":0,"state":"`+tc.state+`","sub_state":`+tc.sub+`,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`))
 		request.Header.Set("Content-Type", "application/json")
 		var body any
 		if err := decodeWorkerBody(request, &body, "WorkerReport"); err != nil {

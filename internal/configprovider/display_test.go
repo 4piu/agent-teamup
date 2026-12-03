@@ -28,6 +28,8 @@ func TestU1DisplayRows(t *testing.T) {
 		{"normal_delay_ms", "delivery", "Normal priority delay", "duration_ms", n(0), n(3600000), nil},
 		{"low_delay_ms", "delivery", "Low priority delay", "duration_ms", n(0), n(86400000), n(-1)},
 		{"fetch_interval_ms", "delivery", "Message check interval", "duration_ms", n(1000), n(600000), nil},
+		{"idle_reminder_after_ms", "delivery", "Idle reminder", "duration_ms", n(60000), n(86400000), nil},
+		{"idle_notice_after_ms", "delivery", "Idle notice", "duration_ms", n(60000), n(86400000), nil},
 		{"max_attachment_bytes", "attachments", "Max file size", "bytes", n(1), n(9007199254740991), nil},
 		{"max_message_attachments", "attachments", "Files per message", "count", n(1), nil, nil},
 		{"attachments_warn_bytes", "attachments", "Attachment warning", "bytes", n(1048576), n(9007199254740991), nil},

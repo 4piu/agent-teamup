@@ -67,7 +67,7 @@ func TestHTTPHostReportsUseDirectoryAndCanonicalMemberWorker(t *testing.T) {
 	}
 	directory.connected = true
 	missing := "mem_00000000000000000000000000"
-	body := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	body := `{"adapter":"claude-stream-json","background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
 	response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/"+missing, body, host, nil)
 	if response.Code != 404 || strings.TrimSpace(response.Body.String()) != `{"error":{"code":"not_found","message":"No such worker."}}` {
 		t.Fatalf("missing member: %d %s", response.Code, response.Body)
@@ -113,7 +113,7 @@ func TestHTTPNonHostRefusedBeforeBodyOnEverySelfRoute(t *testing.T) {
 func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 	fixture := newAPIFixture(t, nil)
 	handle, _ := installHTTPWorkerHost(t, fixture)
-	base := `{"adapter":"claude-stream-json","state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	base := `{"adapter":"claude-stream-json","background_tasks":0,"state":"running","sub_state":"idle","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
 	for _, mutation := range []struct {
 		field  string
 		value  any
@@ -125,6 +125,7 @@ func TestHTTPWorkerReportSchemaRejectsMalformedNestedFields(t *testing.T) {
 		{"recovering_since", "yesterday", false}, {"effort", nil, true}, {"rebind", nil, false},
 		{"limits", []any{map[string]any{"account": "a", "figure": "f", "as_of": "not-a-time"}}, false},
 		{"sub_state", nil, false},
+		{"background_tasks", nil, true}, {"background_tasks", -1, false}, {"background_tasks", 10001, false}, {"background_tasks", 1.5, false}, {"background_tasks", "2", false},
 	} {
 		t.Run(fmt.Sprintf("%s-%v-%v", mutation.field, mutation.value, mutation.remove), func(t *testing.T) {
 			var document map[string]any

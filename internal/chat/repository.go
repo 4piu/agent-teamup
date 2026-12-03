@@ -59,6 +59,9 @@ type Repository struct {
 	instructions             InstructionFiles
 	gate                     *activity.Gate
 	replyDeadlineTimer       LiveTimer
+	idleTimer                LiveTimer
+	idleMarks                map[string]idleMarks
+	idleQuietSince           map[string]time.Time
 	pruneTimer               LiveTimer
 	pruneAfter               LiveAfterFunc
 	replyDeadlineAfter       LiveAfterFunc
@@ -149,6 +152,11 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if err := repository.resumeChannelDeletions(ctx); err != nil {
 		return nil, err
 	}
+	repository.idleQuietSince = make(map[string]time.Time)
+	repository.mu.Lock()
+	repository.scheduleIdlePass()
+	repository.mu.Unlock()
+	holder.OnChange(repository.onIdleSettingsChanged)
 	return repository, nil
 }
 
@@ -265,6 +273,10 @@ func (r *Repository) BeginDrain() bool {
 	if r.replyDeadlineTimer != nil {
 		r.replyDeadlineTimer.Stop()
 		r.replyDeadlineTimer = nil
+	}
+	if r.idleTimer != nil {
+		r.idleTimer.Stop()
+		r.idleTimer = nil
 	}
 	done := r.channelPurgeDone
 	if r.channelPurgeCancel != nil {

@@ -47,7 +47,13 @@ type Settings struct {
 	// wakes by itself and only rides along with another wake.
 	LowDelayMS int64 `json:"low_delay_ms"`
 	// Delivery keys are applied live by each member's connector.
-	FetchIntervalMS       int64 `json:"fetch_interval_ms"`
+	FetchIntervalMS int64 `json:"fetch_interval_ms"`
+	// IdleReminderAfterMS is how long an idle agent that owes a reply waits
+	// before the room reminds it. Applied live.
+	IdleReminderAfterMS int64 `json:"idle_reminder_after_ms"`
+	// IdleNoticeAfterMS is how long after that reminder the sender is told.
+	// Applied live.
+	IdleNoticeAfterMS     int64 `json:"idle_notice_after_ms"`
 	LandMessageCount      int64 `json:"land_message_count"`
 	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
 	ServiceChangeBurst    int64 `json:"service_change_burst"`
@@ -87,6 +93,7 @@ func Defaults() Settings {
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		NormalDelayMS: 60000, LowDelayMS: 1800000,
 		FetchIntervalMS: 30000, LandMessageCount: 10,
+		IdleReminderAfterMS: 900000, IdleNoticeAfterMS: 300000,
 		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
 		EventRetentionMS: 604800000, MaxReplayEvents: 5000, IdempotencyTTLMS: 86400000,
 	}
@@ -141,6 +148,8 @@ var ranges = []Range{
 	{Name: "idempotency_ttl_ms", Min: 3600000, Max: 31536000000},
 	{Name: "normal_delay_ms", Min: 0, Max: 3600000},
 	{Name: "land_message_count", Min: 0, Max: 100},
+	{Name: "idle_reminder_after_ms", Min: 60000, Max: 86400000},
+	{Name: "idle_notice_after_ms", Min: 60000, Max: 86400000},
 	{Name: "event_batch_window_ms", Min: 0, Max: 2000},
 }
 
@@ -182,6 +191,7 @@ func (s Settings) rangedValues() map[string]int64 {
 		"service_change_rate_per_s": s.ServiceChangeRatePerS, "service_change_burst": s.ServiceChangeBurst,
 		"event_retention_ms": s.EventRetentionMS, "max_replay_events": s.MaxReplayEvents,
 		"idempotency_ttl_ms": s.IdempotencyTTLMS, "normal_delay_ms": s.NormalDelayMS,
+		"idle_reminder_after_ms": s.IdleReminderAfterMS, "idle_notice_after_ms": s.IdleNoticeAfterMS,
 		"land_message_count": s.LandMessageCount, "event_batch_window_ms": s.EventBatchWindowMS,
 	}
 }

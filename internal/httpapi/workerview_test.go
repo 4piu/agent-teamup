@@ -18,7 +18,7 @@ func TestWorkerviewActivityHTTP(t *testing.T) {
 	host, directory := installHTTPWorkerHost(t, f)
 	operator, _ := bootstrapOperator(t, f, true)
 	created := createHTTPWorker(t, f, operator, directory.info.ServiceID)
-	report := `{"adapter":"claude-stream-json","state":"running","sub_state":"busy","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
+	report := `{"adapter":"claude-stream-json","background_tasks":0,"state":"running","sub_state":"busy","reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":null,"recovering_since":null}`
 	if res := f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, report, host, nil); res.Code != 204 {
 		t.Fatalf("report: %d %s", res.Code, res.Body)
 	}

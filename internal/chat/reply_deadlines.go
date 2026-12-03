@@ -161,6 +161,7 @@ func (r *Repository) fireReplyDeadlineTx(ctx context.Context, tx *sql.Tx, v dead
 }
 
 func (r *Repository) scheduleReplyDeadline() {
+	r.scheduleIdlePass()
 	if r.replyDeadlineTimer != nil {
 		r.replyDeadlineTimer.Stop()
 		r.replyDeadlineTimer = nil

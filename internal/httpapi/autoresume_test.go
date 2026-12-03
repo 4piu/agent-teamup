@@ -12,7 +12,7 @@ func TestLimitedWorkerReportWireAdmission(t *testing.T) {
 	host, directory := installHTTPWorkerHost(t, f)
 	operator, _ := bootstrapOperator(t, f, true)
 	created := createHTTPWorker(t, f, operator, directory.info.ServiceID)
-	const base = `{"adapter":"claude-stream-json","state":"limited","sub_state":null,"reason":"Claude Code reached its usage limit.","model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":"2026-11-06T01:00:00Z","recovering_since":null}`
+	const base = `{"adapter":"claude-stream-json","background_tasks":0,"state":"limited","sub_state":null,"reason":"Claude Code reached its usage limit.","model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":"2026-11-06T01:00:00Z","recovering_since":null}`
 	window := map[string]any{"bucket_id": "claude", "bucket_label": nil, "slot": "five_hour", "kind": "five_hour", "window_minutes": 300, "used_percent": 6, "resets_at": "2026-11-06T01:00:00Z", "observed_at": "2026-11-05T23:00:00Z", "source": "claude.stream", "historical": false}
 	for _, tc := range []struct {
 		name   string
