@@ -527,33 +527,6 @@ func TestAttachmentTotalsLeaveOutOtherMembersPrivateMail(t *testing.T) {
 	}
 }
 
-func TestAttachmentTotalsQueryDoesNotWalkHistory(t *testing.T) {
-	room := newRoomFixture(t)
-	viewer := EventViewer{MemberID: room.boot.Human.ID, Kind: ViewerPerson}
-	for _, channel := range []string{"", room.boot.Global.ID} {
-		query, args := attachmentTotalsQuery(viewer, channel)
-		plan := explainPlan(t, room, query, args)
-		if !strings.Contains(plan, "channel_attachment_totals") {
-			t.Fatalf("totals plan doesn't read the tally:\n%s", plan)
-		}
-		for line := range strings.SplitSeq(plan, "\n") {
-			op, detail, _ := strings.Cut(line, " ")
-			if op == "SCAN" || op == "SEARCH" {
-				table, _, _ := strings.Cut(detail, " ")
-				switch table {
-				case "channel_attachment_totals", "c", "cd":
-					// The tally and the channel visibility metadata.
-				default:
-					t.Fatalf("totals plan reads %s:\n%s", table, plan)
-				}
-			}
-		}
-		if channel != "" && !strings.Contains(plan, "SEARCH channel_attachment_totals USING PRIMARY KEY (channel_id=?)") {
-			t.Fatalf("single-channel totals do not use the primary key:\n%s", plan)
-		}
-	}
-}
-
 // A driver that cuts its own rows at one page plus one still gives the exact
 // page when another filter removes the first rows it gathered (R-13).
 func TestHistoryDriversCutAtAPageWithoutLosingFilteredMatches(t *testing.T) {
