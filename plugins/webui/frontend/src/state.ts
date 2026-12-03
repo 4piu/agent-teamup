@@ -143,6 +143,8 @@ export class RoomController {
   private generation = 0;
   /** Moves on a refresh or channel change, so read batches still out are stale (B-3). */
   private readBatchEpoch = 0;
+  /** The shown messages whose change read is out: a refresh that supersedes the read keeps them owed (BF-6). */
+  private readonly changeInflight = new Set<string>();
   private durableCursor = 0;
   private stopped = false;
   private retry = 0;
@@ -938,7 +940,8 @@ export class RoomController {
       this.transport.cancelLater(this.readStateTimer);
       this.readStateTimer = undefined;
     }
-    // The collected changes stay: the rows this refresh reads fresh are dropped from them below, and a retained row it doesn't read keeps its change.
+    // The collected changes stay, and so do those whose read is out (its answer is discarded below): the rows this refresh reads fresh are dropped from them, and a retained row it doesn't read keeps its change.
+    for (const id of this.changeInflight) this.readStatePending.add(id);
     this.readBatchEpoch++;
     // A refresh while connected keeps the open stream: it re-reads the room
     // beside it, and events arriving meanwhile schedule another refresh.
@@ -1068,7 +1071,9 @@ export class RoomController {
       for (const id of [...this.readStatePending]) if (!retained.has(id)) this.readStatePending.delete(id);
       for (const kind of this.staleReads.keys()) {
         const id = /^message:/.test(kind) ? kind.slice(kind.indexOf(":") + 1) : undefined;
-        if (id !== undefined && retained.has(id) && !fresh.has(id)) this.readStatePending.add(id);
+        if (id === undefined || fresh.has(id)) continue;
+        // A row that has left the window has nothing to be out of date; a retained one the refresh didn't read is owed a read.
+        if (retained.has(id)) this.readStatePending.add(id); else this.readSucceeded(kind);
       }
       if (this.readStatePending.size && !this.hiddenTab()) this.armReadStateTimer(this.generation);
       this.scheduleUnreadRead();
@@ -1246,8 +1251,9 @@ export class RoomController {
         const recoveringLoss = this.state.connection === "lost";
         // The reconnect refresh below reads the unread summary once.
         if (resumed && recoveringLoss) { this.holding = true; this.heldEvents = []; }
-        // One retry per failed batch: the IDs of a batch share one closure.
-        const failed = recoveringLoss ? [...new Set(this.staleReads.values())] : [];
+        // One retry per failed batch: the IDs of a batch share one closure. The reads of announced and changed messages aren't retried here:
+        // the refresh this reopening starts reads the window, and decides which retained rows still owe a read (BF-4, BF-6).
+        const failed = recoveringLoss ? [...new Set([...this.staleReads].filter(([kind]) => !/^(accepted|message):/.test(kind)).map(([, retry]) => retry))] : [];
         const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
         for (const retry of failed) void retry().catch(() => undefined);
         if (!openReadStarted) { openReadStarted = true; if (!retryOpen) void this.workers.refreshOpen(); }
@@ -1655,6 +1661,11 @@ export class RoomController {
   private async refetchReadStates(generation: number, messageIDs: string[]): Promise<void> {
     // BF-5: a hidden tab doesn't read changes to shown messages, whoever asks (a reconnect's retry included); they wait for the tab to be shown.
     if (this.hiddenTab()) { for (const id of messageIDs) this.readStatePending.add(id); return; }
+    for (const id of messageIDs) this.changeInflight.add(id);
+    try { await this.readChanges(generation, messageIDs); } finally { for (const id of messageIDs) this.changeInflight.delete(id); }
+  }
+
+  private async readChanges(generation: number, messageIDs: string[]): Promise<void> {
     const epoch = this.readBatchEpoch;
     const outcomes = await this.batchRead(messageIDs);
     if (generation !== this.generation || this.stopped || epoch !== this.readBatchEpoch) return;
