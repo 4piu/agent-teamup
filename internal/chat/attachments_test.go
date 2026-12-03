@@ -61,6 +61,7 @@ func TestFailedAdmissionRemovesStoredFiles(t *testing.T) {
 	if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM message_attachments"); count != 0 {
 		t.Fatalf("rows = %d", count)
 	}
+	assertAttachmentTallies(t, room)
 }
 
 // The startup sweep makes the directory follow the table after any crash
@@ -139,11 +140,23 @@ func TestChannelDeleteRemovesAttachments(t *testing.T) {
 	}
 	request := basicMessageRequest(room, "in-channel", []string{room.boot.Human.ID})
 	request.ChannelID = channel.Channel.ID
-	request.Attachments = []StagedAttachment{stage(t, room, "a.log", []byte("a"))}
-	mustSend(t, room, request)
+	request.Attachments = []StagedAttachment{
+		stage(t, room, "a.log", []byte("a")),
+		stage(t, room, "removed.log", []byte("removed")),
+	}
+	sent := mustSend(t, room, request)
+	assertAttachmentTallies(t, room)
+	removed := sent.Message.Attachments[1].ID
+	for range 2 {
+		if _, err := room.repo.RemoveAttachment(room.ctx, room.actor, removed); err != nil {
+			t.Fatal(err)
+		}
+		assertAttachmentTallies(t, room)
+	}
 	other := basicMessageRequest(room, "elsewhere", []string{room.boot.Human.ID})
-	other.Attachments = []StagedAttachment{stage(t, room, "b.log", []byte("b"))}
+	other.Attachments = []StagedAttachment{stage(t, room, "b.log", []byte("keep"))}
 	kept := mustSend(t, room, other)
+	assertAttachmentTallies(t, room)
 	current, err := room.repo.GetChannel(room.ctx, EventViewer{}, channel.Channel.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -157,6 +170,26 @@ func TestChannelDeleteRemovesAttachments(t *testing.T) {
 	}
 	if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM message_attachments"); count != 1 {
 		t.Fatalf("rows = %d", count)
+	}
+	assertAttachmentTallies(t, room)
+	if count := queryCount(t, room.store.DB(), "SELECT count(*) FROM channel_attachment_totals"); count != 1 {
+		t.Fatalf("tally rows after purge = %d, want 1", count)
+	}
+}
+
+func assertAttachmentTallies(t *testing.T, room *roomFixture) {
+	t.Helper()
+	const query = `SELECT count(*)
+FROM channels c LEFT JOIN channel_attachment_totals t ON t.channel_id=c.channel_id
+LEFT JOIN (
+    SELECT m.channel_id, count(*) AS n, sum(a.size_bytes) AS bytes
+    FROM message_attachments a JOIN messages m USING (message_id)
+    WHERE a.removed_at_us IS NULL GROUP BY m.channel_id
+) a ON a.channel_id=c.channel_id
+WHERE coalesce(t.current_count, 0) <> coalesce(a.n, 0)
+   OR coalesce(t.current_bytes, 0) <> coalesce(a.bytes, 0)`
+	if mismatches := queryCount(t, room.store.DB(), query); mismatches != 0 {
+		t.Fatalf("tallies differ from the current attachments in %d channels", mismatches)
 	}
 }
 
