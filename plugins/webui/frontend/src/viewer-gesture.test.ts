@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {BACKDROP_TAP_MAX_MS, BackdropCloser, DOUBLE_TAP_MS, FIT, anchorAt, doubleTap, drag, isBackdropTap, isDoubleTap, pinch, type Point, type View} from "./viewer-gesture";
+import {BACKDROP_TAP_MAX_MS, BackdropCloser, DOUBLE_TAP_MS, FIT, anchorAt, doubleTap, drag, isBackdropTap, isDoubleTap, pinch, safariPinch, wheelZoom, type Point, type View} from "./viewer-gesture";
 
 // Where an image point (from the image centre, unscaled) is drawn.
 const draw = (view: View, p: Point): Point => ({x: view.x + view.scale * p.x, y: view.y + view.scale * p.y});
@@ -71,6 +71,34 @@ describe("image viewer gestures", () => {
     const p = {x: 33, y: -12};
     const next = anchorAt(view, 4, p, p);
     near(draw(next, under(view, p)), p);
+  });
+  it("safariPinch scales from startScale, clamps at 25%–800% and keeps the point under the pointer (IV-6)", () => {
+    const start: View = {scale: 1.5, x: 10, y: -20};
+    const at = {x: 120, y: -90};
+    const before = under(start, at);
+    const doubled = safariPinch(start, start.scale, 2, at);
+    expect(doubled.scale).toBeCloseTo(3);
+    near(draw(doubled, before), at);
+    const clampedLow = safariPinch(doubled, start.scale, 0.1, at);
+    expect(clampedLow.scale).toBe(.25);
+    near(draw(clampedLow, before), at);
+    const clampedHigh = safariPinch(clampedLow, start.scale, 10, at);
+    expect(clampedHigh.scale).toBe(8);
+    near(draw(clampedHigh, before), at);
+  });
+  it("wheelZoom scales by exp(-deltaY * 0.002), clamps at limits and keeps the point under the pointer (IV-7)", () => {
+    const view: View = {scale: 1.25, x: -15, y: 25};
+    const at = {x: 80, y: -60};
+    const before = under(view, at);
+    const zoomed = wheelZoom(view, -100, at);
+    expect(zoomed.scale).toBeCloseTo(1.25 * Math.exp(.2));
+    near(draw(zoomed, before), at);
+    const clampedHigh = wheelZoom(zoomed, -5000, at);
+    expect(clampedHigh.scale).toBe(8);
+    near(draw(clampedHigh, before), at);
+    const clampedLow = wheelZoom(clampedHigh, 5000, at);
+    expect(clampedLow.scale).toBe(.25);
+    near(draw(clampedLow, before), at);
   });
 });
 

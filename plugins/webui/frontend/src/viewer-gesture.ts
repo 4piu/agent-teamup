@@ -1,4 +1,4 @@
-// Gesture arithmetic for the image viewer (AT-367, IV-1 to IV-4). The image is
+// Gesture arithmetic for the image viewer (AT-367, AT-478, IV-1 to IV-7). The image is
 // centred in the viewport and drawn as translate(x, y) scale(scale) about its
 // own centre, so every point below is measured from the viewport centre.
 export type View = {scale: number; x: number; y: number};
@@ -7,6 +7,7 @@ export const MIN_SCALE = .25;
 export const MAX_SCALE = 8;
 export const DOUBLE_TAP_MS = 300;
 export const DOUBLE_TAP_PX = 24;
+export const WHEEL_ZOOM_RATE = .002;
 export const FIT: View = {scale: 1, x: 0, y: 0};
 
 export const clampScale = (value: number) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
@@ -25,6 +26,20 @@ export function pinch(start: {view: View; a: Point; b: Point}, a: Point, b: Poin
   const base = distance(start.a, start.b);
   const ratio = base > 0 ? distance(a, b) / base : 1;
   return anchorAt(start.view, clampScale(start.view.scale * ratio), midpoint(start.a, start.b), midpoint(a, b));
+}
+
+/** IV-6: Safari's gesturechange scales from `startScale` (captured at
+ * gesturestart), clamped to the zoom limits, keeping the image point under `at`. */
+export function safariPinch(view: View, startScale: number, eventScale: number, at: Point): View {
+  if (!Number.isFinite(eventScale) || eventScale < 0) return view;
+  return anchorAt(view, clampScale(startScale * eventScale), at, at);
+}
+
+/** IV-7: a wheel step (mouse wheel, or Chrome/Firefox ctrlKey trackpad pinch)
+ * zooms by exp(-deltaY * 0.002), keeping the image point under `at`. */
+export function wheelZoom(view: View, deltaY: number, at: Point): View {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return view;
+  return anchorAt(view, clampScale(view.scale * Math.exp(-deltaY * WHEEL_ZOOM_RATE)), at, at);
 }
 
 /** IV-3: one pointer moved; the image follows it. */

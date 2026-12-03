@@ -2,7 +2,8 @@ import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {Icon, IconButton} from "./icons";
 import {Button, Dialog} from "./ui";
-import {FIT, clampScale, doubleTap, drag as dragView, BackdropCloser, isBackdropTap, isDoubleTap, pinch, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
+import {FIT, clampScale, doubleTap, drag as dragView, BackdropCloser, isBackdropTap, isDoubleTap, pinch, safariPinch, wheelZoom, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
+import {useClosing} from "./presence";
 import {useT} from "./i18n";
 
 export function FileDownload({url, name}: {url: string; name: string}) {
@@ -26,9 +27,13 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   const closer = useRef<BackdropCloser>(undefined);
   closer.current ??= new BackdropCloser(close);
   const lastTap = useRef<{t: number; at: Point}>(undefined);
+  const closing = useClosing();
+  const safariScale = useRef<number>(undefined);
   const current = useRef<View>({scale: 1, x: 0, y: 0});
   const [view, setView] = useState({scale: 1, x: 0, y: 0});
   const [unavailable, setUnavailable] = useState(false);
+  const unavailableRef = useRef(false);
+  unavailableRef.current = unavailable;
   const scale = clampScale;
   const apply = (next: View) => { current.current = next; setView(next); };
   const zoom = (factor: number) => apply({...current.current, scale: scale(current.current.scale * factor)});
@@ -37,6 +42,10 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
     const box = viewport.current!.getBoundingClientRect();
     return {x: event.clientX - box.left - box.width / 2, y: event.clientY - box.top - box.height / 2};
   };
+  const eventPoint = (event: {clientX?: unknown; clientY?: unknown}): Point =>
+    typeof event.clientX === "number" && Number.isFinite(event.clientX) && typeof event.clientY === "number" && Number.isFinite(event.clientY)
+      ? local({clientX: event.clientX, clientY: event.clientY})
+      : {x: 0, y: 0};
   // Restart the gesture from where the view is now, so changing the number of
   // fingers never jumps (IV-3).
   const rebase = () => {
@@ -44,22 +53,57 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
     gesture.current = points.length >= 2 ? {view: current.current, a: points[0], b: points[1]} : undefined;
   };
   useEffect(() => {
+    if (closing) return;
     // React focuses autoFocus before showModal; focus the close control once
     // the dialog is in the top layer instead of leaving it on Zoom out.
     closeButton.current?.focus();
-    const element = viewport.current;
+    const active = () => Boolean(viewport.current && !viewport.current.closest("[inert]"));
     const wheel = (event: WheelEvent) => {
+      if (!active()) return;
       event.preventDefault();
-      zoom(Math.exp(-event.deltaY * .002));
+      if (unavailableRef.current || safariScale.current !== undefined) return;
+      closer.current?.press();
+      apply(wheelZoom(current.current, event.deltaY, eventPoint(event)));
     };
-    // IV-5: Safari zooms the page with its own gesture events; the viewer
-    // covers the page, so take them all while it is open.
-    const gestures = (event: Event) => event.preventDefault();
-    const names = ["gesturestart", "gesturechange", "gestureend"];
-    element?.addEventListener("wheel", wheel, {passive: false});
-    for (const name of names) document.addEventListener(name, gestures, {passive: false});
-    return () => { closer.current?.cancel(); element?.removeEventListener("wheel", wheel); for (const name of names) document.removeEventListener(name, gestures); };
-  }, []);
+    // IV-5 and IV-6: Safari zooms the page with its own gesture events; take
+    // them while the viewer is open, zoom around clientX/clientY from the
+    // gesturestart scale, and suppress wheel zoom until gestureend.
+    const gestureStart = (event: Event) => {
+      event.preventDefault();
+      if (!active() || unavailableRef.current) return;
+      closer.current?.press();
+      safariScale.current = current.current.scale;
+    };
+    const gestureChange = (event: Event) => {
+      event.preventDefault();
+      if (safariScale.current === undefined || !active() || unavailableRef.current) return;
+      const nextScale = (event as {scale?: unknown}).scale;
+      if (typeof nextScale !== "number" || !Number.isFinite(nextScale) || nextScale < 0) return;
+      apply(safariPinch(current.current, safariScale.current, nextScale, eventPoint(event as {clientX?: unknown; clientY?: unknown})));
+    };
+    const gestureEnd = (event: Event) => {
+      event.preventDefault();
+      safariScale.current = undefined;
+    };
+    const clearGesture = () => { safariScale.current = undefined; };
+    const opts = {capture: true, passive: false} as const;
+    document.addEventListener("wheel", wheel, opts);
+    document.addEventListener("gesturestart", gestureStart, opts);
+    document.addEventListener("gesturechange", gestureChange, opts);
+    document.addEventListener("gestureend", gestureEnd, opts);
+    document.addEventListener("gesturecancel", gestureEnd, opts);
+    window.addEventListener("blur", clearGesture);
+    return () => {
+      closer.current?.cancel();
+      safariScale.current = undefined;
+      document.removeEventListener("wheel", wheel, true);
+      document.removeEventListener("gesturestart", gestureStart, true);
+      document.removeEventListener("gesturechange", gestureChange, true);
+      document.removeEventListener("gestureend", gestureEnd, true);
+      document.removeEventListener("gesturecancel", gestureEnd, true);
+      window.removeEventListener("blur", clearGesture);
+    };
+  }, [closing]);
   // Lists hide their own row actions until hover. A body portal keeps the
   // viewer out of those selectors and of the drawer's inherited styles.
   return createPortal(<Dialog open title={name} className="image-viewer" actions="none" onClose={close}>
