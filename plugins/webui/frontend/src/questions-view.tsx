@@ -1,5 +1,5 @@
 import {useOpenFailure} from "./open-failure";
-import {useEffect, useLayoutEffect, useRef, useState} from "react";
+import {useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {Avatar} from "./avatar";
 import {questionCount, type QuestionStore} from "./question-batch";
@@ -33,6 +33,41 @@ export function mergeFirstQuestionPage(old: Results | undefined, fresh: Results,
   // Past the limit the far end drops; a question list continues after any row by that row's sequence.
   const cut = trimFarEnd(rows, questionRowLimit, row => row.accepted_sequence);
   return cut ? {...merged, items: cut.rows, next: cut.cursor!, hasMore: true} : merged;
+}
+
+/** The message's first lines shown before Show more (QD-2). */
+const clampLines = 5;
+/**
+ * The asker's message in the detail card: its first five lines, the last fading out, with Show more under it when it is longer. The message
+ * element itself has no scroll box and no tabindex (QD-3); a clip around it hides the rest. The clamp is judged again when the card's width
+ * changes. The parent keys it by message, so another question set starts clamped.
+ */
+export function ClampedMessage({children}: {children: ReactNode}) {
+  const t = useT();
+  const id = useId();
+  const text = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const element = text.current;
+    if (!element) return;
+    const judge = () => setLong(element.getBoundingClientRect().height > (Number.parseFloat(getComputedStyle(element).lineHeight) || 20) * clampLines + 1);
+    judge();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(judge);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [children]);
+  const shown = expanded || !long;
+  return <div className="question-detail-message">
+    <div className="question-source-clip" data-clamped={!shown}>
+      <div className="question-source" id={id} ref={text}>{children}</div>
+    </div>
+    {long && <Button variant="link" type="button" className="question-link question-show-more" ref={button} aria-expanded={expanded} aria-controls={id}
+      onClick={() => { const next = !expanded; setExpanded(next); if (!next) requestAnimationFrame(() => button.current?.scrollIntoView({block: "nearest"})); }}>
+      {expanded ? t("message.showLess") : t("message.showMore")}</Button>}
+  </div>;
 }
 
 /** What the Questions view needs from the room controller. */
@@ -178,17 +213,25 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
       <div className="question-detail-bar">
         <Button variant="link" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>{t("questionsView.all")}</Button>
       </div>
-      <h3 id="question-detail-heading" ref={detailHeading} tabIndex={-1} className="question-detail-heading">
-        {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · {t("questionsView.inactive")}</span>}</h3>
-      <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? t("questionsView.deletedChannel")}</span>
-        <Time value={message.created_at} />
-        <Button variant="link" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>{t("questionsView.openMessage")}</Button>
-        {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}</p>
-      {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">{t("questionsView.deleted")}</p> : <>
-        <div className="question-source" tabIndex={0}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</div>
-        <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
+      <article className="question-detail-card">
+        <header className="question-detail-head">
+          <Avatar memberID={message.sender_member_id} size={24} />
+          <h3 id="question-detail-heading" ref={detailHeading} tabIndex={-1} className="question-detail-heading">
+            {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · {t("questionsView.inactive")}</span>}</h3>
+          <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? t("questionsView.deletedChannel")}</span> · <Time value={message.created_at} /></p>
+          <div className="question-detail-open">
+            <Button variant="link" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>{t("questionsView.openMessage")}</Button>
+            {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}
+          </div>
+        </header>
+        {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">{t("questionsView.deleted")}</p> : <>
+          <ClampedMessage key={message.id}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</ClampedMessage>
+          <div className="question-detail-questions">
+            <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
           store={store} variant="detail" openMessage={openMessage} />
-      </>}
+          </div>
+        </>}
+      </article>
     </section>;
   }
 

@@ -1249,8 +1249,6 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .plugin-source h3 { font-size: var(--text-base); line-height: var(--leading-base); }
 
 /* AT-342 DSYS-2: remaining list and detail surfaces use the shared page rhythm. */
-.question-detail > * { width: 100%; max-width: 40rem; margin-inline: 0; }
-.question-detail .question-card { max-width: 40rem; }
 .question-detail-heading-spacer { display: block; width: 0; height: var(--control-height); }
 .banner-search .search-results { margin-bottom: 0; gap: 0; }
 .details-panel section.attachment-list { margin-block-start: 0; }
