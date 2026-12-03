@@ -142,7 +142,7 @@
     padding: 0 var(--space-2);
     font-size: var(--text-xs);
   }
-  .mention-picker { max-height: calc(8 * var(--hit-height) + 2 * var(--space-2)); }
+  .mention-picker { max-height: min(calc(8 * var(--hit-height) + 2 * var(--space-2)), var(--mention-room, 100dvh)); }
   :is(.recipient-choices, .mention-picker) button {
     box-sizing: border-box;
     width: 100%;
