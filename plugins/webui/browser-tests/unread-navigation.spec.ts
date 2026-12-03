@@ -432,7 +432,26 @@ test("reach hides the banner but retains the divider until explicit latest or le
   await banner(page).click(); await expect(article(page)).toBeFocused();
   await settleSeen(page);
   await expect(banner(page)).toHaveCount(0); await expect(page.locator(".unread-divider")).toHaveCount(1);
-  await readMessageEnd(page, await reachMessage(page, "unread_60"));
+  // The unread anchor releases on reader input. Use a real wheel to reach the
+  // second unread instead of setting scrollTop from the test.
+  const scroller = page.locator("#message-scroller");
+  const target = article(page, "unread_60");
+  const isInView = () => target.evaluateAll(nodes => nodes.some(node => {
+    const box = node.getBoundingClientRect();
+    const viewport = node.closest("#message-scroller")!.getBoundingClientRect();
+    return box.bottom > viewport.top && box.top < viewport.bottom;
+  }));
+  const box = await scroller.boundingBox();
+  if (!box) throw new Error("Messages region is not visible");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let step = 0; step < 24 && !(await isInView()); step++) {
+    const before = await scroller.evaluate(node => node.scrollTop);
+    await page.mouse.wheel(0, Math.floor(box.height * 0.7));
+    await expect.poll(() => scroller.evaluate(node => node.scrollTop)).toBeGreaterThan(before);
+    await paint(page);
+  }
+  await expect(target).toBeInViewport();
+  await readMessageEnd(page, row(page, "unread_60"));
   await page.getByRole("button", {name: "Jump to latest", exact: true}).click();
   await expect(article(page, "unread_200")).toBeInViewport();
   await expect(page.locator(".unread-divider")).toHaveCount(0);
