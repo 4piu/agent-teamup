@@ -173,7 +173,7 @@ for (const refusal of [
     const input = row.locator("input").first();
     await input.fill(`${await input.inputValue()} AT460`);
     await row.getByRole("button", {name: translated("es", "Save"), exact: true}).click();
-    await expect(row.getByRole("alert")).toHaveText(refusal.expected());
+    await expect(row.getByRole("alert").locator("p").first()).toHaveText(refusal.expected());
   });
 }
 
