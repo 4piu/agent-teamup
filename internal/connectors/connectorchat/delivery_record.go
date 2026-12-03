@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/4piu/agent-teamup/internal/identity"
 )
@@ -196,7 +197,7 @@ func (r DeliveryRecord) Validate() error {
 			return bad()
 		}
 		for _, line := range b.Usage {
-			if !strings.HasPrefix(line, "Usage: ") || len(line) > 512 || strings.ContainsAny(line, "\r\n") {
+			if !strings.HasPrefix(line, "Usage: ") || utf8.RuneCountInString(line) > maxUsageLineRunes || strings.ContainsAny(line, "\r\n") {
 				return bad()
 			}
 		}

@@ -163,3 +163,30 @@ func TestUsageAppIsTheDisplayNameThePageShows(t *testing.T) {
 		}
 	}
 }
+
+// The room orders the app as the page does: case first ignored.
+func TestUsageEntriesOrderAppIgnoringCase(t *testing.T) {
+	room := newRoomFixture(t)
+	agent := mustAttachAgent(t, room, "usage-case")
+	if _, err := room.store.DB().Exec(`UPDATE agent_members SET control_mode='managed' WHERE member_id=?`, agent.Member.ID); err != nil {
+		t.Fatal(err)
+	}
+	host, hostActor := installWorkerHost(t, room)
+	host.Adapters = map[string]string{"claude-stream-json": "x"}
+	now := room.clock.Now()
+	idle := "idle"
+	window := func(bucket string) RuntimeLimitWindow {
+		return RuntimeLimitWindow{BucketID: bucket, Slot: "weekly", Kind: "weekly", WindowMinutes: 10080, UsedPercent: 90, ObservedAt: now, Source: "test"}
+	}
+	if err := room.repo.PutWorkerReport(room.ctx, hostActor, host, agent.Member.ID, WorkerReport{Adapter: "claude-stream-json", State: "running", SubState: &idle,
+		Limits: []RuntimeLimitWindow{window("claude"), window("amp"), window("Zed")}}); err != nil {
+		t.Fatal(err)
+	}
+	var apps []string
+	for _, entry := range usageSummary(t, room, agent.Member.ID) {
+		apps = append(apps, entry.App)
+	}
+	if !reflect.DeepEqual(apps, []string{"amp", "Claude", "Zed"}) {
+		t.Fatalf("order = %v", apps)
+	}
+}

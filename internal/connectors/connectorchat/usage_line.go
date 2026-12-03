@@ -24,6 +24,11 @@ type UsageEntry struct {
 // at most 8 windows.
 const maxUsageLines = 8
 
+// maxUsageLineRunes bounds a stored usage line in characters, the unit the
+// record schema's maxLength counts: the longest line is a 256-character
+// display name used as the app, and a 256-character group, plus fixed text.
+const maxUsageLineRunes = 512
+
 var usageModelsSuffix = regexp.MustCompile(`(?i)(?:^|\s+)models$`)
 
 // usageModelGroup names the model group of an Antigravity bucket, shortened as

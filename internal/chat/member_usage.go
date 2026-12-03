@@ -148,6 +148,10 @@ func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageE
 	}
 	sort.Slice(result, func(i, j int) bool {
 		a, b := result[i], result[j]
+		// The page orders the app with localeCompare, which ignores case first.
+		if la, lb := strings.ToLower(a.entry.App), strings.ToLower(b.entry.App); la != lb {
+			return la < lb
+		}
 		if a.entry.App != b.entry.App {
 			return a.entry.App < b.entry.App
 		}

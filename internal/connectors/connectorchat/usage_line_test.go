@@ -198,10 +198,18 @@ func TestDeliveryRecordValidatesUsageLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDeliverySchema(t, body)
+	// The bound counts characters, as the schema does: 505 multibyte characters
+	// are far over 512 bytes and still fit.
+	record.Batch.Usage = []string{"Usage: " + strings.Repeat("界", 505)}
+	if body, err = EncodeDeliveryRecord(record); err != nil {
+		t.Fatalf("a line within the character bound: %v", err)
+	}
+	checkDeliverySchema(t, body)
 	for name, lines := range map[string][]string{
-		"not a usage line": {"Hello"},
-		"embedded newline": {"Usage: a\nb"},
-		"too many":         {"Usage: 1", "Usage: 2", "Usage: 3", "Usage: 4", "Usage: 5", "Usage: 6", "Usage: 7", "Usage: 8", "Usage: 9"},
+		"not a usage line":         {"Hello"},
+		"embedded newline":         {"Usage: a\nb"},
+		"over the character bound": {"Usage: " + strings.Repeat("界", 506)},
+		"too many":                 {"Usage: 1", "Usage: 2", "Usage: 3", "Usage: 4", "Usage: 5", "Usage: 6", "Usage: 7", "Usage: 8", "Usage: 9"},
 	} {
 		record.Batch.Usage = lines
 		if _, err := EncodeDeliveryRecord(record); err == nil {
