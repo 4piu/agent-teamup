@@ -481,6 +481,55 @@ def c4c_page_source(run: Run) -> None:
     expect(not findings, f"W-1 words in page source strings ({len(findings)}):\n" + "\n".join(findings))
 
 
+# ---- C-5: enable and disable (AT-454, E-1): no text a person reads says "turn on"/"turn off" for a plugin ----
+TURN = re.compile(r"\bturn(?:s|ed|ing)?\b(?:\s+\S+){0,2}?\s+(?:on|off)\b|\bon or off\b", re.IGNORECASE)
+
+
+def turn_scan(run: Run, which: str) -> list[str]:
+    root = run.checkout
+    findings: list[str] = []
+    if which == "go":
+        files = sorted([*root.glob("internal/cli/*.go"), *root.glob("internal/cli/commandset/*.go"), *root.glob("cmd/teamup/*.go"), *root.glob("internal/httpapi/*.go")])
+        for path in files:
+            if path.name.endswith("_test.go"):
+                continue
+            for line, value in go_literals(path):
+                if prose(value) and TURN.search(value):
+                    findings.append(f"{path.relative_to(root)}:{line}: {norm(value)[:110]}")
+    else:
+        src = root / "plugins" / "webui" / "frontend" / "src"
+        for path in sorted([*src.rglob("*.ts"), *src.rglob("*.tsx")]):
+            if re.search(r"\.(test|spec)\.tsx?$", path.name) or path.name == "emoji-data.ts" or "__tests__" in path.parts:
+                continue
+            text = path.read_text()
+            seen = [(text.count("\n", 0, m.start()) + 1, m.group(1) if m.group(1) is not None else m.group(2)) for m in STRING.finditer(text)]
+            seen += [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in JSX_TEXT.finditer(text)]
+            for line, value in seen:
+                value = re.sub(r"\$\{[^{}]*\}", " ", value)
+                if page_prose(value) and TURN.search(value):
+                    findings.append(f"{path.relative_to(root)}:{line}: {norm(value)[:110]}")
+    return findings
+
+
+def c5a_runtime(run: Run) -> None:
+    project = room(run)
+    findings = [f"{name}: {m.group(0)!r}" for name, text in help_pages(run, project).items() if (m := TURN.search(text))]
+    expect(not findings, "turn on/off in the terminal's output:\n" + "\n".join(findings))
+    index = run.command(project, "help").stdout
+    expect(has(index, "plugin Enable or disable plugins, and change their settings"), "help index line for plugin is not the Enable/Disable line")
+
+
+def c5b_go(run: Run) -> None:
+    found = turn_scan(run, "go")
+    expect(not found, f"turn on/off in Go strings ({len(found)}):\n" + "\n".join(found))
+
+
+def c5c_page(run: Run) -> None:
+    found = turn_scan(run, "page")
+    expect(not found, f"turn on/off in page strings ({len(found)}):\n" + "\n".join(found))
+
+
+
 CASES = (
     ("C-1 room catalog", c1_catalog),
     ("C-2 help texts", c2_help),
@@ -488,6 +537,9 @@ CASES = (
     ("C-4a one word: terminal output", c4a_runtime),
     ("C-4b one word: Go source", c4b_go_source),
     ("C-4c one word: page source", c4c_page_source),
+    ("C-5a enable/disable: terminal output", c5a_runtime),
+    ("C-5b enable/disable: Go source", c5b_go),
+    ("C-5c enable/disable: page source", c5c_page),
 )
 
 

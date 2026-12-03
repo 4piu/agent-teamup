@@ -38,7 +38,7 @@ Messages
 
 Maintenance
   update         Update Teamup in this project
-  plugin         Turn plugins on or off, and change their settings
+  plugin         Enable or disable plugins, and change their settings
   check          Find problems and collect a report
   delete         Remove Teamup from this project
 
