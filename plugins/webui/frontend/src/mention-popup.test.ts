@@ -40,4 +40,11 @@ describe("where the mention list stands (AT-373)", () => {
     const defined = ["tokens.css", "accent-presets.css", "shadcn.css"].some(file => new RegExp(`${name}\\s*:`).test(here(file)));
     expect(defined).toBe(true);
   });
+  it("AT-464 a mention of the person is tinted with a colour the page defines", () => {
+    const here = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+    const rule = /\.mention-chip\.ui-button\[data-self\]\{([^}]*)\}/.exec(here("styles.css"))![1];
+    const name = /background:var\((--[a-z-]+)\)/.exec(rule)![1];
+    expect(name).toBe("--primary-soft");
+    expect(["tokens.css", "accent-presets.css", "shadcn.css"].some(file => new RegExp(`${name}\\s*:`).test(here(file)))).toBe(true);
+  });
 });
