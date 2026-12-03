@@ -182,6 +182,8 @@ export class RoomController {
   private recoveryRefresh: unknown;
   /** OL-14: the stream whose reconnect refresh has answered, and the sequence it reached: a first-frame reset not beyond it needs no second refresh. */
   private recoveryGeneration = 0;
+  /** OL-14, R-34a: the stream's reconnect work (re-queue the failed reads, ask for the originals, record the reset coverage) is owed to the first refresh that answers, whichever one that is. */
+  private reconnectOwed = false;
   private reconnectCover?: {stream: unknown; through: number};
   /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it (P-1). */
   private listsStale = false;
@@ -1087,7 +1089,7 @@ export class RoomController {
       // OL-5: an entry whose message the refresh read is settled. Every other entry stays and is read next.
       this.owed.refreshEnd(owedAtStart, fresh);
       // R-34a: the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
-      if (reconnect) { this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
+      if (reconnect || this.reconnectOwed) { this.reconnectOwed = false; this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
       this.syncNotice();
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
@@ -1437,6 +1439,7 @@ export class RoomController {
     if (reconnect) this.listsStale = true;
     if (this.heldTimer !== undefined) { this.transport.cancelLater(this.heldTimer); this.heldTimer = undefined; }
     this.recoveryGeneration = generation;
+    this.reconnectOwed = this.reconnectOwed || reconnect;
     void this.resynchronize("refresh", "live", reconnect);
   }
 
