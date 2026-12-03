@@ -31,10 +31,7 @@ func (r *Repository) GetMessageFor(ctx context.Context, viewer EventViewer, mess
 		return Message{}, err
 	}
 	defer tx.Rollback()
-	if err := readableMessage(ctx, tx, viewer, messageID); err != nil {
-		return Message{}, err
-	}
-	message, err := loadMessage(ctx, tx, viewer.MemberID, messageID, r.messageReadAfterEnvelope)
+	message, err := r.loadReadableMessage(ctx, tx, viewer, messageID)
 	if err != nil {
 		return Message{}, err
 	}

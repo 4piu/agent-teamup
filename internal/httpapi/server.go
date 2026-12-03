@@ -332,6 +332,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("POST /v1/messages", server.authenticatedNoQuery(server.createMessage))
 	mux.HandleFunc("POST /v1/bridge/messages", server.createBridgeMessage)
 	mux.HandleFunc("GET /v1/messages", server.roomReadAuthenticated(server.listMessages))
+	mux.HandleFunc("GET /v1/messages:batch-get", server.roomReadAuthenticated(server.batchGetMessages))
 	mux.HandleFunc("GET /v1/messages/{message_id}", server.roomReadAuthenticatedNoQuery(server.getMessage))
 	mux.HandleFunc("POST /v1/messages/{message_id}/reactions", server.authenticatedNoQuery(server.addReaction))
 	mux.HandleFunc("DELETE /v1/messages/{message_id}/reactions", server.authenticatedNoQuery(server.removeReaction))

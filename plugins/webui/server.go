@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -523,6 +524,19 @@ func withoutTabQuery(values url.Values) url.Values {
 	}
 	return copy
 }
+
+// withoutRawTabQuery removes browser identity while preserving the encoding
+// and order of all parameters forwarded to the room.
+func withoutRawTabQuery(raw string) string {
+	fields := strings.Split(raw, "&")
+	fields = slices.DeleteFunc(fields, func(field string) bool {
+		name, _, _ := strings.Cut(field, "=")
+		decoded, err := url.QueryUnescape(name)
+		return err == nil && (decoded == "tab" || decoded == "load")
+	})
+	return strings.Join(fields, "&")
+}
+
 func tabLeaseKey(clientID, tab, load string) string { return clientID + "\x00" + tab + "\x00" + load }
 func tabOnlyKey(clientID, tab string) string        { return clientID + "\x00" + tab }
 
@@ -828,7 +842,11 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 		writeConfigError(writer, http.StatusBadRequest, "invalid_request", "A valid browser tab and load are required.", nil)
 		return
 	}
-	request.URL.RawQuery = withoutTabQuery(request.URL.Query()).Encode()
+	if corePath == "/v1/messages:batch-get" {
+		request.URL.RawQuery = withoutRawTabQuery(request.URL.RawQuery)
+	} else {
+		request.URL.RawQuery = withoutTabQuery(request.URL.Query()).Encode()
+	}
 	grant.ctx = withBrowserConnection(grant.ctx, grant.clientID, tab, load)
 	releaseTab, admitted := launcher.admitBrowserTab(grant, tab, load, isSSE)
 	if !admitted {

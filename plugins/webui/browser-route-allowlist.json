@@ -47,6 +47,7 @@
     ["POST", "/v1/channels/{}:delete"],
     ["GET", "/v1/messages"],
     ["POST", "/v1/messages"],
+    ["GET", "/v1/messages:batch-get"],
     ["GET", "/v1/messages/{}"],
     ["GET", "/v1/messages/{}/reactions"],
     ["POST", "/v1/messages/{}/reactions"],

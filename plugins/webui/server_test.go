@@ -62,9 +62,9 @@ type coreFixture struct {
 	messageMu               sync.Mutex
 	messageBodies           map[string]string
 	intentMu                sync.Mutex
-	intents                 []string     // "METHOD path intent", in arrival order
-	searches                []string     // q values of GET /v1/messages, guarded by intentMu
-	reactions               []string     // "METHOD path?query key body" of reaction routes, guarded by intentMu
+	intents                 []string // "METHOD path intent", in arrival order
+	searches                []string // q values of GET /v1/messages, guarded by intentMu
+	reactions               []string // "METHOD path?query key body" of reaction routes, guarded by intentMu
 }
 
 func (fixture *coreFixture) recordedIntents() []string {
@@ -148,6 +148,12 @@ func (fixture *coreFixture) handle(writer http.ResponseWriter, request *http.Req
 		fixture.intentMu.Unlock()
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(writer, `{"messages":[],"has_more":false,"next_at_or_before_sequence":null}`)
+	case request.Method == http.MethodGet && request.URL.Path == "/v1/messages:batch-get":
+		if !fixture.authorized(request) {
+			http.Error(writer, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(writer, request.URL.RawQuery)
 	case request.URL.Path == "/v1/messages/msg_safe/reactions":
 		if !fixture.authorized(request) {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)

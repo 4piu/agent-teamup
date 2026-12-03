@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -728,11 +729,15 @@ func messageFilterFromRequest(request *http.Request) (chat.MessageFilter, error)
 }
 
 func validateQuery(request *http.Request, allowed ...string) error {
+	return validateQueryValues(request.URL.Query(), allowed...)
+}
+
+func validateQueryValues(query url.Values, allowed ...string) error {
 	accepted := make(map[string]struct{}, len(allowed))
 	for _, name := range allowed {
 		accepted[name] = struct{}{}
 	}
-	for name, values := range request.URL.Query() {
+	for name, values := range query {
 		if _, ok := accepted[name]; !ok {
 			return fmt.Errorf("unsupported query parameter %q", name)
 		}
