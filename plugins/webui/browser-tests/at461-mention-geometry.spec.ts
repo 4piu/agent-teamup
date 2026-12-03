@@ -1,3 +1,5 @@
+import AxeBuilder from "./axe";
+import {boundsFindings} from "./bounds";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 import {settleSeen} from "./seen-helpers";
@@ -103,5 +105,43 @@ for (const theme of ["light", "dark"] as const) {
     });
     expect(activeGeometry.optionTop, `active option starts inside the list: ${JSON.stringify(activeGeometry)}`).toBeGreaterThanOrEqual(activeGeometry.listTop - 1);
     expect(activeGeometry.optionBottom, `active option ends inside the list: ${JSON.stringify(activeGeometry)}`).toBeLessThanOrEqual(activeGeometry.listBottom + 1);
+  });
+
+  test(`AT-463 every mention arrow moves once and the active row is highlighted in ${theme}`, async ({page}, testInfo) => {
+    test.skip(testInfo.project.name !== "phone", "the phone project owns the real-key and real-cascade case");
+    await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+    await openKeyboardViewport(page);
+
+    const message = page.getByRole("textbox", {name: "Message", exact: true});
+    await message.fill("A tall draft\nline two\nline three\nline four\nline five\n@");
+    const list = page.getByRole("listbox", {name: "Members to mention", exact: true});
+    const options = list.getByRole("option");
+    await expect(list).toBeVisible();
+    await expect(options).toHaveCount(16);
+    await list.evaluate(async element => {
+      await Promise.all(element.getAnimations().map(animation => animation.finished.catch(() => undefined)));
+    });
+
+    const activeIndex = () => options.evaluateAll(rows => rows.findIndex(row => row.getAttribute("aria-selected") === "true"));
+    await expect.poll(activeIndex, "the list starts on its first option").toBe(0);
+    const active = options.nth(0);
+    const colours = await active.evaluate(element => ({
+      active: getComputedStyle(element).backgroundColor,
+      accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+    }));
+    expect.soft(colours.active, `the active option paints the page's accent: ${JSON.stringify(colours)}`).toBe(colours.accent);
+    expect.soft(colours.active, "the active option is visibly marked").not.toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/);
+
+    const observed: number[] = [];
+    for (const key of ["ArrowDown", "ArrowDown", "ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown"] as const) {
+      await message.press(key);
+      observed.push(await activeIndex());
+    }
+    expect.soft(observed, "each real arrow key moves once, including the first, and wraps").toEqual([1, 2, 1, 0, 15, 0]);
+
+    const findings = await boundsFindings(page, `AT-463 mention list ${theme}`, ".mention-picker");
+    expect(findings.map(finding => `${finding.kind}: ${finding.elements.join(" | ")} (${finding.note})`), "mention-list layout bounds").toEqual([]);
+    const axe = await new AxeBuilder({page}).include(".mention-picker").analyze();
+    expect(axe.violations, "mention-list accessibility scan").toEqual([]);
   });
 }
