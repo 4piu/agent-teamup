@@ -36,8 +36,16 @@ describe("showing a language (AT-460 L-1 to L-4)", () => {
     expect(failedLanguage()).toBe("ru");
     expect(languageFailureText("ru")).toBe("Couldn't load Русский. Showing English.");
     await applyLanguage("ru", [], () => answer({"settings.language": "Язык"}));
+    expect(failedLanguage()).toBe("ru"); // the same language asked for again is the same load: its failure stays shown
+    await applyLanguage("en", []);
+    await applyLanguage("ru", [], () => answer({"settings.language": "Язык"}));
     expect(failedLanguage()).toBeUndefined();
     expect(t("settings.language")).toBe("Язык");
+  });
+  it("the page start and the mounted app asking for one language make one request", async () => {
+    const fetcher = vi.fn(() => answer({}));
+    await Promise.all([applyLanguage("zh", [], fetcher), applyLanguage("zh", [], fetcher)]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it("a load that was superseded by a later choice is dropped", async () => {
     let release!: (value: Response) => void;

@@ -2,7 +2,7 @@ import {readdirSync, readFileSync} from "node:fs";
 import {describe, expect, it} from "vitest";
 
 // AT-460 A-2: every catalog is valid JSON, has every English key (no extras), the same {{variables}}, and exactly the plural
-// categories Intl.PluralRules gives its language. Languages that have no catalog yet are not checked.
+// categories Intl.PluralRules gives its language. A missing catalog is itself a failure.
 const directory = new URL("./locales/", import.meta.url);
 const files = readdirSync(directory).filter(name => /^[a-z]{2}\.json$/.test(name)).sort();
 const read = (name: string) => JSON.parse(readFileSync(new URL(name, directory), "utf8")) as Record<string, unknown>;
@@ -22,7 +22,7 @@ function baseKeys(catalog: Record<string, unknown>) {
 }
 
 describe("the locale catalogs", () => {
-  it("has English", () => { expect(files).toContain("en.json"); });
+  it("has exactly the five catalogs", () => { expect(files).toEqual(["en.json", "es.json", "fr.json", "ru.json", "zh.json"]); });
   it("English keys are <area>.<name> in lower camel case, and every value is a string", () => {
     for (const [key, text] of Object.entries(english)) {
       expect(key, key).toMatch(/^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9<>_-]+)+$/);

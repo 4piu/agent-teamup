@@ -1,0 +1,25 @@
+import {describe, expect, it} from "vitest";
+import {scanSource} from "../tools/scan-text.mjs";
+
+// AT-460 A-3: the scanner itself finds what it must (a text that is only visible, whatever its shape) and leaves catalog keys alone.
+const found = (source: string) => scanSource("probe.tsx", `export const X = () => ${source};`, {}).map(item => item.text);
+
+describe("the stray-text scanner", () => {
+  it("finds JSX text, one word or several, in a child or an expression child", () => {
+    expect(found("<p>retry</p>")).toEqual(["retry"]);
+    expect(found('<p>{"retry"}</p>')).toEqual(["retry"]);
+    expect(found('<p>{"try again"}</p>')).toEqual(["try again"]);
+    expect(found('<p>{ok ? "yes" : "no"}</p>')).toEqual(["yes", "no"]);
+    expect(found('<p>{ok && "Oops"}</p>')).toEqual(["Oops"]);
+  });
+  it("finds a literal fallback after a catalog key and a literal title", () => {
+    expect(found('<Alert title={t("probe.title", "Visible fallback")} />')).toEqual(["Visible fallback"]);
+    expect(found('<Alert title="Visible title" />')).toEqual(["Visible title"]);
+  });
+  it("leaves catalog keys, class names and comparisons alone", () => {
+    expect(found('<p>{t("probe.title")}</p>')).toEqual([]);
+    expect(found('<p>{ok ? t("probe.a") : valueText("probe.b", x)}</p>')).toEqual([]);
+    expect(found('<p className={on ? "a b" : "c"}>{t("x.y")}</p>')).toEqual([]);
+    expect(found('<p>{kind === "retry" ? t("x.y") : null}</p>')).toEqual([]);
+  });
+});

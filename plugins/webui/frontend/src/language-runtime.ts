@@ -12,6 +12,7 @@ const loaded = new Set<Language>(["en"]);
 let shown: Language = "en";
 let failed: Language | undefined;
 let sequence = 0;
+let requested: Language | undefined;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach(fn => fn());
 
@@ -50,6 +51,9 @@ async function fetchCatalog(language: Language, fetcher: Fetcher): Promise<Catal
  */
 export async function applyLanguage(setting: LanguageSetting, browserLanguages: readonly string[] = navigator.languages ?? [], fetcher: Fetcher = (input, init) => fetch(input, init)): Promise<void> {
   const target = chooseLanguage(setting, browserLanguages);
+  // The same language asked for again (the page start, then the mounted app) is one load: its failure stays shown and the next page load tries again.
+  if (target === requested) return;
+  requested = target;
   const turn = ++sequence;
   if (loaded.has(target)) { if (target !== shown || failed) show(target); return; }
   try {
@@ -69,7 +73,7 @@ export async function applyLanguage(setting: LanguageSetting, browserLanguages: 
 /** For tests: back to a page that has only English. */
 export function resetLanguageForTest(): void {
   for (const language of languages) if (language !== "en") { i18n.removeResourceBundle(language, "translation"); loaded.delete(language); }
-  sequence++; shown = "en"; failed = undefined; void i18n.changeLanguage("en"); emit();
+  sequence++; requested = undefined; shown = "en"; failed = undefined; void i18n.changeLanguage("en"); emit();
 }
 
 /** The Language choice of this browser (Settings → General); a change, from this tab or another, applies at once (L-2). */

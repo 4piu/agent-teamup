@@ -72,7 +72,7 @@ async function main() {
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   const route = await resolveEntry(new URL("./", document.baseURI).pathname, fetch);
   // This browser's chosen language shows from the first screen, pairing included (L-1, L-2).
-  await applyLanguage(storedLanguage(route.entry));
+  void applyLanguage(storedLanguage(route.entry));
   // Admit the tab before either the returning-browser or pairing path can activate.
   const lifetime = new AbortController();
   let releaseSlot = () => {};

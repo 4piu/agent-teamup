@@ -21,7 +21,7 @@ function comparisonOperand(node) {
   if (ts.isPropertyAssignment(parent) && parent.name === node || ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isLiteralTypeNode(parent) || ts.isImportTypeNode?.(parent)) return true;
   if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["require", "String", "Symbol"].includes(parent.expression.text)) return true;
   // The key of a translation call is not text; a literal after it (a fallback) is.
-  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["t", "withSlot"].includes(parent.expression.text) && parent.arguments[0] === node) return true;
+  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["t", "withSlot", "valueText"].includes(parent.expression.text) && parent.arguments[0] === node) return true;
   if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "t" && parent.arguments[0] === node) return true;
   return false;
 }
@@ -40,6 +40,16 @@ function literalsUnder(node, out = []) {
   };
   visit(node);
   return out;
+}
+
+/** Whether the literal is itself the child's text: `{"retry"}`, or a branch of `{ok ? "a" : "b"}`, `{x && "a"}`; one word is then text too, as in JSX text. */
+function renderedDirectly(literal, expression) {
+  for (let n = literal; n && n !== expression; n = n.parent) {
+    if (n === literal) continue;
+    const through = ts.isParenthesizedExpression(n) || ts.isConditionalExpression(n) && n.condition !== literal || ts.isBinaryExpression(n) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(n.operatorToken.kind);
+    if (!through) return false;
+  }
+  return true;
 }
 
 export function scanSource(path, source, {textModule = false} = {}) {
@@ -64,7 +74,7 @@ export function scanSource(path, source, {textModule = false} = {}) {
       }
       return;
     } else if (ts.isJsxExpression(n) && n.expression && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent))) {
-      for (const literal of literalsUnder(n.expression)) if (hasLetter(literal.text) && (!/^[\w-]+$/.test(literal.text) || /^\p{Lu}\p{Ll}+$/u.test(literal.text))) add(literal.node, literal.text, "jsx-expression");
+      for (const literal of literalsUnder(n.expression)) if (hasLetter(literal.text) && (renderedDirectly(literal.node, n) || !/^[\w-]+$/.test(literal.text) || /^\p{Lu}\p{Ll}+$/u.test(literal.text))) add(literal.node, literal.text, "jsx-expression");
       // A nested element inside the expression is visited on its own, so only the literals outside it count: handled by literalsUnder above visiting all, accepted as a superset.
     } else if (textModule && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) && !jsxContext(n)) {
       const text = ts.isTemplateExpression(n) ? [n.head.text, ...n.templateSpans.map(span => span.literal.text)].join("{}") : n.text;

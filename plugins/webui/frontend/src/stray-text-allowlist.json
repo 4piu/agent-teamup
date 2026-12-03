@@ -590,21 +590,6 @@
     "reason": "developer-only component gallery (reached from main.tsx in development), not a product screen"
   },
   {
-    "file": "mentions.tsx",
-    "text": "mention.status",
-    "reason": "catalog key prefix: the shown word is the catalog's <prefix>.<room value>, resolved by valueText"
-  },
-  {
-    "file": "runtime-ui.tsx",
-    "text": "runtime.pending",
-    "reason": "catalog key prefix: the shown word is the catalog's <prefix>.<room value>, resolved by valueText"
-  },
-  {
-    "file": "runtime-ui.tsx",
-    "text": "runtime.kind",
-    "reason": "catalog key prefix: the shown word is the catalog's <prefix>.<room value>, resolved by valueText"
-  },
-  {
     "file": "trusted-clients-settings.tsx",
     "text": "trusted.addedLabel",
     "reason": "catalog key passed to slotted(), which puts the catalog sentence around the <time> element"
