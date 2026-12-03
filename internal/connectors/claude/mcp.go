@@ -480,6 +480,7 @@ type sessionEventInput struct {
 	Event         string  `json:"event" jsonschema:"Teamup-owned Claude lifecycle event name"`
 	AgentID       string  `json:"agent_id,omitempty" jsonschema:"Claude subagent ID when this event originated inside a subagent"`
 	Error         string  `json:"error,omitempty" jsonschema:"structured Claude StopFailure error type"`
+	PromptID      string  `json:"prompt_id,omitempty" jsonschema:"native Claude prompt identity"`
 	Prompt        *string `json:"prompt,omitempty" jsonschema:"full submitted prompt; required for user_prompt_submit"`
 }
 
@@ -525,7 +526,7 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 		}
 	}
 	person := input.Prompt != nil && connector.ownPort != nil && !connector.ownPort.ownsPrompt(*input.Prompt)
-	connector.observeDeliveryLimit(ctx, room, input.NativeSubject, input.Event, input.Error, person, *status.ObservedAt)
+	connector.observeDeliveryLimit(ctx, room, input.NativeSubject, input.Event, input.Error, input.PromptID, person, *status.ObservedAt)
 
 	if err := connector.publishNewerStatus(ctx, room, status); err != nil {
 		return nil, sessionEventOutput{}, err

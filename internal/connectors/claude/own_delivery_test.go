@@ -66,11 +66,14 @@ func TestOwnPortHookCanArriveDuringHandOver(t *testing.T) {
 	prompt := ownTestPrompt()
 	var p *ownDeliveryPort
 	p = newOwnDeliveryPort(testSessionID, "tmux", func(_ context.Context, got connectorchat.Prompt) error {
-		p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(got.Text)})
+		p.observeNow(sessionEventInput{NativeSubject: testSessionID, Event: "user_prompt_submit", Prompt: ptr(got.Text), PromptID: otherSessionID})
 		return nil
 	})
-	if got := p.Submit(context.Background(), prompt, false); got.Outcome != localroom.DeliveryAccepted {
+	if got := p.Submit(context.Background(), prompt, false); got.Outcome != localroom.DeliveryAccepted || got.NativeID != otherSessionID {
 		t.Fatalf("result=%+v", got)
+	}
+	if got := p.Lookup(context.Background(), connectorchat.LandingBatch{}); got.Outcome != localroom.DeliveryAccepted || got.NativeID != otherSessionID {
+		t.Fatalf("looked up receipt=%+v", got)
 	}
 }
 

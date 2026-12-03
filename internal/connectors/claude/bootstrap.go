@@ -566,6 +566,9 @@ func claudeSessionEventHook(event string, includeError, includePrompt bool) map[
 	input := map[string]any{
 		"native_subject": "${session_id}", "event": event, "agent_id": "${agent_id}",
 	}
+	if includePrompt || event == "stop" {
+		input["prompt_id"] = "${prompt_id}"
+	}
 	if includeError {
 		input["error"] = "${error}"
 	}

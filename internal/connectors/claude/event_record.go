@@ -26,6 +26,7 @@ type eventRecord struct {
 	ObservedAt    time.Time             `json:"observed_at"`
 	Event         string                `json:"event"`
 	Failure       string                `json:"failure,omitempty"`
+	PromptID      string                `json:"prompt_id,omitempty"`
 	PersonStarted bool                  `json:"person_started,omitempty"`
 }
 
@@ -205,7 +206,7 @@ func (connector *Connector) publishEventRecord(projectRoot string) {
 		if connector.ownPort != nil {
 			connector.ownPort.observeRecord(record)
 		}
-		connector.observeDeliveryLimit(connector.ctx, room, connector.expectedSubject, record.Event, record.Failure, record.PersonStarted, record.ObservedAt)
+		connector.observeDeliveryLimit(connector.ctx, room, connector.expectedSubject, record.Event, record.Failure, record.PromptID, record.PersonStarted, record.ObservedAt)
 		_ = connector.publishNewerStatus(connector.ctx, room, record.agentStatus())
 	}
 	connector.publishRuntimeRecord(projectRoot, room)

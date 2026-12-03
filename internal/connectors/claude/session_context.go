@@ -34,6 +34,7 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 		Source         string  `json:"source"`
 		AgentID        string  `json:"agent_id"`
 		Error          string  `json:"error"`
+		PromptID       string  `json:"prompt_id"`
 		Prompt         *string `json:"prompt"`
 		CWD            string  `json:"cwd"`
 		Model          any     `json:"model"`
@@ -50,6 +51,9 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 	// Subagent events describe a subagent's turn, not the session's.
 	if hook.AgentID == "" {
 		if record, ok := hookEventRecord(hook.HookEventName, hook.Source, hook.Error, observed); ok {
+			if record.Event == "stop" {
+				record.PromptID = nativePromptID(hook.PromptID)
+			}
 			if record.Event == "user_prompt_submit" && hook.Prompt != nil {
 				record.PersonStarted = !isDeliveryPrompt(*hook.Prompt)
 			}

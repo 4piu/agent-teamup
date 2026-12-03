@@ -9,7 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
-func claudeLimitObservation(subject, event, failure string, person bool, at time.Time, limits []connectorchat.RuntimeLimitWindow) localroom.LimitObservation {
+func claudeLimitObservation(subject, event, failure, promptID string, person bool, at time.Time, limits []connectorchat.RuntimeLimitWindow) localroom.LimitObservation {
 	o := localroom.LimitObservation{Subject: subject, At: at}
 	switch {
 	case event == "stop_failure" && failure == "rate_limit":
@@ -17,13 +17,16 @@ func claudeLimitObservation(subject, event, failure string, person bool, at time
 		o.ResetsAt = connectorchat.LatestExhaustedReset(limits)
 	case event == "stop":
 		o.Succeeded = true
+		if id := nativePromptID(promptID); id != "" {
+			o.Taken = []string{id}
+		}
 	case event == "user_prompt_submit" && person:
 		o.PersonStarted = true
 	}
 	return o
 }
 
-func (connector *Connector) observeDeliveryLimit(ctx context.Context, room Room, subject, event, failure string, person bool, at time.Time) {
+func (connector *Connector) observeDeliveryLimit(ctx context.Context, room Room, subject, event, failure, promptID string, person bool, at time.Time) {
 	observer, ok := room.(interface {
 		ObserveLimitDelivery(context.Context, localroom.LimitObservation)
 	})
@@ -40,10 +43,18 @@ func (connector *Connector) observeDeliveryLimit(ctx context.Context, room Room,
 			limits = patch.Limits
 		}
 	}
-	o := claudeLimitObservation(subject, event, failure, person, at, limits)
+	o := claudeLimitObservation(subject, event, failure, promptID, person, at, limits)
 	if o.Source != "" || o.Succeeded || o.PersonStarted {
 		observer.ObserveLimitDelivery(ctx, o)
 	}
+}
+
+func nativePromptID(value string) string {
+	canonical, err := canonicalSubject(value)
+	if err == nil && value == canonical {
+		return value
+	}
+	return ""
 }
 
 func (p *ownDeliveryPort) ownsPrompt(prompt string) bool {

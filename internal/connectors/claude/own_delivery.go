@@ -15,7 +15,7 @@ const ownDeliveryCapacity = 327680
 
 type ownSubmission struct {
 	header   string
-	accepted chan struct{}
+	accepted chan string
 }
 
 type activityObservation struct {
@@ -43,9 +43,10 @@ type ownDeliveryPort struct {
 	// The headers of every hand-over of the batch in flight, and whether any of
 	// them reached the conversation (R-9). lookedUp marks the next Submit as a
 	// replay of the same batch rather than a new one.
-	lineage  []string
-	landed   bool
-	lookedUp bool
+	lineage        []string
+	landed         bool
+	landedPromptID string
+	lookedUp       bool
 	// changed is closed and replaced whenever the session's busy state changes.
 	changed chan struct{}
 }
@@ -141,10 +142,10 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
 	}
 	header := deliveryHeader(prompt.Text)
-	pending := &ownSubmission{header: header, accepted: make(chan struct{}, 1)}
+	pending := &ownSubmission{header: header, accepted: make(chan string, 1)}
 	p.mu.Lock()
 	if !p.lookedUp {
-		p.lineage, p.landed = nil, false
+		p.lineage, p.landed, p.landedPromptID = nil, false, ""
 	}
 	p.lookedUp = false
 	p.lineage = append(p.lineage, header)
@@ -191,11 +192,11 @@ func (p *ownDeliveryPort) awaitReceipt(ctx context.Context, pending *ownSubmissi
 			expired = timer.C
 		}
 		select {
-		case <-pending.accepted:
+		case promptID := <-pending.accepted:
 			if timer != nil {
 				timer.Stop()
 			}
-			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+			return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted, NativeID: promptID}
 		case <-ctx.Done():
 			if timer != nil {
 				timer.Stop()
@@ -218,8 +219,9 @@ func (p *ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) lo
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.landed {
-		p.lineage, p.landed, p.lookedUp = nil, false, false
-		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+		promptID := p.landedPromptID
+		p.lineage, p.landed, p.lookedUp, p.landedPromptID = nil, false, false, ""
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted, NativeID: promptID}
 	}
 	p.lookedUp = true
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
@@ -242,10 +244,12 @@ func (p *ownDeliveryPort) observe(input sessionEventInput, status localroom.Agen
 			continue
 		}
 		p.landed = true
+		promptID := nativePromptID(input.PromptID)
+		p.landedPromptID = promptID
 		// Any hand-over of the batch counts, also while a later one waits.
 		if p.pending != nil {
 			select {
-			case p.pending.accepted <- struct{}{}:
+			case p.pending.accepted <- promptID:
 			default:
 			}
 		}

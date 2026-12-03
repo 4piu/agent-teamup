@@ -118,6 +118,10 @@ func TestSessionContextHookRecordsTheLifecycle(t *testing.T) {
 	if record, _, _ := readEventRecord(root, testSessionID); record.Status != "busy" {
 		t.Fatalf("a subagent Stop changed the session's record: %+v", record)
 	}
+	run(hook("Stop", `,"prompt_id":"`+otherSessionID+`"`))
+	if record, _, _ := readEventRecord(root, testSessionID); record.Status != "idle" || record.PromptID != otherSessionID {
+		t.Fatalf("root Stop did not retain its prompt identity: %+v", record)
+	}
 	outside := t.TempDir()
 	run(`{"session_id":"` + testSessionID + `","hook_event_name":"Stop","cwd":"` + outside + `"}`)
 	if _, err := os.Stat(filepath.Join(outside, ".teamup")); !os.IsNotExist(err) {
