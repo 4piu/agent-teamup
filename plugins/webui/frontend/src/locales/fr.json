@@ -183,6 +183,7 @@
   "app.receipt.Withdrawn": "Retirée",
   "app.reload": "Recharger",
   "app.remove": "Retirer {{name}}",
+  "app.removeTooltip": "Retirer",
   "app.removedRow": "{{name}} : Retiré",
   "app.replaced": "Cet onglet a été remplacé par un plus récent.",
   "app.replyingTo": "En réponse à",

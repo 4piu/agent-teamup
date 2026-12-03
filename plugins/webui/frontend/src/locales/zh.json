@@ -177,6 +177,7 @@
   "app.receipt.Withdrawn": "已撤回",
   "app.reload": "重新加载",
   "app.remove": "移除 {{name}}",
+  "app.removeTooltip": "移除",
   "app.removedRow": "{{name}}：已移除",
   "app.replaced": "此标签页已被更新的标签页替换。",
   "app.replyingTo": "正在回复",

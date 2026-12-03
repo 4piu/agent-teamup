@@ -183,6 +183,7 @@
   "app.receipt.Withdrawn": "Retirado",
   "app.reload": "Recargar",
   "app.remove": "Quitar a {{name}}",
+  "app.removeTooltip": "Quitar",
   "app.removedRow": "{{name}}: Eliminado",
   "app.replaced": "Esta pestaña fue reemplazada por una más reciente.",
   "app.replyingTo": "Respondiendo a",

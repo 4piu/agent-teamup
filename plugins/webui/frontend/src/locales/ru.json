@@ -186,6 +186,7 @@
   "app.receipt.Withdrawn": "Отозвано",
   "app.reload": "Перезагрузить",
   "app.remove": "Удалить {{name}}",
+  "app.removeTooltip": "Удалить",
   "app.removedRow": "{{name}}: Удалён",
   "app.replaced": "Эта вкладка была заменена более новой.",
   "app.replyingTo": "Ответ на",
