@@ -13,6 +13,8 @@ class Model {
     const generation = ++this.clock, entry = this.entries[id];
     if (!entry) { this.entries[id] = {kind, generation, state: kind === "change" && this.hidden ? "held" : "queued"}; return; }
     entry.generation = generation;
+    // A new event for a message whose read failed asks for it again (R-34a).
+    if (entry.state === "failed") entry.state = kind === "change" && this.hidden ? "held" : "queued";
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
   }
   hide() { this.hidden = true; for (const entry of Object.values(this.entries)) if (entry.kind === "change" && entry.state === "queued") entry.state = "held"; }

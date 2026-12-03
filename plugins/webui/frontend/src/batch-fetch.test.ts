@@ -162,7 +162,7 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     controller.stop();
   });
 
-  it("a failed change to an older row that stays in the window stays owed through a hidden reconnect, and Retry reads it", async () => {
+  it("a change to an older row that stays in the window is read when the tab is shown, not lost by the reconnect's refresh", async () => {
     const {room, controller} = await started({[channelA]: range(1, 300)});
     while (controller.current().hasMore) await controller.loadOlder();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -174,11 +174,8 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     await reconnect(room);
     const mark = room.requests.length;
     show("visible"); room.runTimers(); await settle(60);
-    // OL-9: a failed entry counts in no start step; it waits for the notice's Retry, and the notice stays.
-    noBatchSince(room, mark);
-    expect(controller.current().outOfDate).toBe(true);
-    await retryNotice(room, controller);
-    expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[older]]);
+    const reads = room.since(mark).filter(path => batchPath.test(path));
+    expect(reads.map(idsOf)).toEqual([[older]]);
     expect(controller.current().outOfDate).toBe(false);
     controller.stop();
   });
@@ -198,11 +195,9 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     expect(controller.current().outOfDate).toBe(true);
     const mark = room.requests.length;
     await reconnect(room); room.runTimers(); await settle(60);
-    noBatchSince(room, mark);
-    await retryNotice(room, controller);
     const asked = room.since(mark).filter(path => batchPath.test(path)).flatMap(idsOf).sort();
-    // The change to a failed entry re-raised it but didn't queue it (OL-9), so the second read carried only row 3 and the failed ones: all three failed together, and Retry asks each once.
-    expect(asked).toEqual([1, 2, 3].map(index => `msg_${channelA}_${index}`));
+    // Row 1 recovered with the read a later event for row 2 started (it was carried with the failed entries); the reconnect asks again for rows 2 and 3 once (R-34a).
+    expect(asked).toEqual([2, 3].map(index => `msg_${channelA}_${index}`));
     expect(controller.current().outOfDate).toBe(false);
     controller.stop();
   });
@@ -221,7 +216,7 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     controller.stop();
   });
 
-  it("a visible reconnect leaves a failed change to a retained older row owed; Retry reads it once", async () => {
+  it("a visible reconnect reads a failed change to a retained older row once, after the refresh", async () => {
     const {room, controller} = await started({[channelA]: range(1, 300)});
     while (controller.current().hasMore) await controller.loadOlder();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -231,16 +226,13 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     const mark = room.requests.length;
     await reconnect(room);
     room.runTimers(); await settle(60);
-    noBatchSince(room, mark);
-    expect(controller.current().outOfDate).toBe(true);
-    await retryNotice(room, controller);
     const reads = room.since(mark).filter(path => batchPath.test(path));
     expect(reads.map(idsOf)).toEqual([[`msg_${channelA}_5`]]);
     expect(controller.current().outOfDate).toBe(false);
     controller.stop();
   });
 
-  it("a change whose read is out when the tab is hidden and reconnects stays owed (failed) for a retained older row", async () => {
+  it("a change whose read is out when the tab is hidden and reconnects stays owed (failed) until Retry for a retained older row", async () => {
     const {room, controller} = await started({[channelA]: range(1, 300)});
     while (controller.current().hasMore) await controller.loadOlder();
     const older = `msg_${channelA}_5`;
@@ -254,7 +246,9 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     release({messages: [], missing_message_ids: []}); await settle(60);
     const mark = room.requests.length;
     show("visible"); room.runTimers(); await settle(60);
+    // The read failed after the reconnect's refresh answered, so nothing re-queued it: becoming visible doesn't (R-34a); the notice's Retry reads it once.
     noBatchSince(room, mark);
+    expect(controller.current().outOfDate).toBe(true);
     await retryNotice(room, controller);
     expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[older]]);
     controller.stop();
@@ -317,8 +311,6 @@ describe("BF-4/BF-6 reconnect retains only the work actually owed", () => {
       expect(reactions()).toBeUndefined();
       show("visible");
       room.runTimers(); await settle(60);
-      expect(reactions()).toBeUndefined();
-      await retryNotice(room, controller);
       expect(reactions()).toEqual([reaction]);
     } finally {controller.stop();}
   });
@@ -362,8 +354,6 @@ describe("BF-4/BF-6 reconnect accounts for outstanding changes to retained rows"
       await reconnect(room);
       room.runTimers();
       await settle(60);
-      expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
-      await retryNotice(room, controller);
       expect(row()?.reactions?.items).toEqual([reaction]);
       expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[id]]);
     } finally { controller.stop(); }
@@ -460,7 +450,6 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
       expect(controller.current().outOfDate).toBe(true);
       await reconnect(room);
       room.runTimers(); await settle(60);
-      await retryNotice(room, controller);
       expect(controller.current().messages.at(-1)?.accepted_sequence).toBe(101);
       expect(controller.current().newerCount).toBe(1);
       expect(controller.current().outOfDate).toBe(false);
@@ -488,8 +477,6 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
       await openRetry(room, retry);
       room.runTimers(); await settle(60);
       expect(controller.current().connection).toBe("connected");
-      noBatchSince(room, mark);
-      await retryNotice(room, controller);
       expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[id]]);
       expect(row()?.reactions?.items).toEqual([reaction]);
     } finally { controller.stop(); }

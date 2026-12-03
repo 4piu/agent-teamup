@@ -925,9 +925,9 @@ export class RoomController {
    * connection as it is: a refresh is not a reconnect. A loss stays visible
    * until a stream opens.
    */
-  private resynchronize(connection: ConnectionState | "refresh", reason: "live" | "resync" = "resync"): Promise<void> {
+  private resynchronize(connection: ConnectionState | "refresh", reason: "live" | "resync" = "resync", reconnect = false): Promise<void> {
     this.refreshesOut++;
-    const reading = this.readSynchronization(connection, reason);
+    const reading = this.readSynchronization(connection, reason, reconnect);
     this.refreshRead = reading;
     void reading.finally(() => {
       if (this.refreshRead === reading) this.refreshRead = undefined;
@@ -938,7 +938,7 @@ export class RoomController {
     return reading;
   }
 
-  private async readSynchronization(connection: ConnectionState | "refresh", reason: "live" | "resync"): Promise<void> {
+  private async readSynchronization(connection: ConnectionState | "refresh", reason: "live" | "resync", reconnect: boolean): Promise<void> {
     if (this.retryTimer !== undefined) {
       this.transport.cancelLater(this.retryTimer);
       this.retryTimer = undefined;
@@ -1075,6 +1075,8 @@ export class RoomController {
       for (const kind of [...this.staleReads.keys()]) if (/^question:/.test(kind) && fresh.has(kind.slice(kind.indexOf(":") + 1))) this.readSucceeded(kind);
       // OL-5: an entry whose message the refresh read is settled. Every other entry stays and is read next.
       this.owed.refreshEnd(owedAtStart, fresh);
+      // R-34a: the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
+      if (reconnect) this.owed.requeueFailed(this.clock());
       this.syncNotice();
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
@@ -1417,7 +1419,7 @@ export class RoomController {
     this.recoveryRefresh = true;
     if (reconnect) this.listsStale = true;
     if (this.heldTimer !== undefined) { this.transport.cancelLater(this.heldTimer); this.heldTimer = undefined; }
-    void this.resynchronize("refresh", "live").finally(() => {
+    void this.resynchronize("refresh", "live", reconnect).finally(() => {
       const through = this.state.snapshot?.through_sequence ?? 0, held = this.heldEvents;
       this.heldEvents = []; this.holding = false; this.recoveryRefresh = false; this.replayFloor = Math.max(this.replayFloor, through);
       if (generation !== this.generation || this.stopped) return;
@@ -1519,6 +1521,8 @@ export class RoomController {
     const now = this.clock();
     this.syncVisibility();
     this.owed.raise(id, kind, now);
+    // A failed entry the event queued again no longer shows the notice (it returns if the read fails).
+    this.syncNotice();
     this.decideOwed(now, true);
   }
 

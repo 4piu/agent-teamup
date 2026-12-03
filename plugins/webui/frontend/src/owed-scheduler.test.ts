@@ -73,7 +73,10 @@ class Reference {
     const entry = this.entries.get(id), gen = ++this.clock;
     if (!entry) { this.entries.set(id, {kind, gen, raisedAt: this.now, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
     entry.gen = gen;
+    // R-34a: a new event for a message whose read failed asks for it again, and the notice clears while it waits.
+    if (entry.state === "failed") { entry.state = kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; }
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
+    this.emit();
   }
   setHidden(hidden: boolean): void {
     this.hidden = hidden;
@@ -144,13 +147,15 @@ class Reference {
     this.trace.push("S");
     return {token: ++this.latestRefresh, started: new Map([...this.entries].map(([id, entry]) => [id, entry.gen])), onB: this.onB};
   }
-  refreshFinish(refresh: Refresh): void {
+  refreshFinish(refresh: Refresh, reconnect = false): void {
     if (refresh.token === this.latestRefresh) {
       this.trace.push(refresh.onB ? "HB" : "H");
       const fetched = this.fetchedByRefresh(refresh.onB);
       if (refresh.onB) this.shown = new Map([[bID, this.serverCount(bID)]]);
       else for (const id of fetched) this.shown.set(id, this.serverCount(id));
       for (const id of fetched) { const entry = this.entries.get(id); if (entry && refresh.started.get(id) === entry.gen) this.entries.delete(id); }
+      // R-34a: the answer of the refresh a reconnect starts asks again for every failed read.
+      if (reconnect) for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; }
       this.emit();
     }
     this.refreshesOut--;
@@ -314,7 +319,7 @@ async function run(seed: number): Promise<void> {
         room.sources.at(-1)!.onerror?.(); await settle();
         const retry = room.timers[count]; retry.cancelled = true; retry.callback(); await settle();
         room.sources.at(-1)!.onopen?.();
-        const refresh = model.refreshBegin(); await settle(40); model.refreshFinish(refresh);
+        const refresh = model.refreshBegin(); await settle(40); model.refreshFinish(refresh, true);
       } return;
       case "toB": if (model.refreshesOut === 0 && !model.onB) { await controller.selectChannel(channelB); model.select(true); } return;
       case "toA": if (model.refreshesOut === 0 && model.onB) { await controller.selectChannel(channelA); model.select(false); } return;

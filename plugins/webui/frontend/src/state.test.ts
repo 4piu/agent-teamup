@@ -1990,9 +1990,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.messageReads.set("msg_1",[new HTTPError(500),tracked("msg_1",1,[["mem_human","seen"]])]);
       source.emit("durable.event",readUpdate(3,"msg_1"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(true);
-      // OL-9: a failed entry is read again with the next read; an event for another message starts one, and it carries the failed message too.
-      transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","seen"]])]);
-      source.emit("durable.event",readUpdate(4,"msg_2"));transport.runDelay(100);await settle();
+      source.emit("durable.event",readUpdate(4,"msg_1"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(false);
       transport.messageReads.set("msg_2",[new HTTPError(404)]);
       source.emit("durable.event",reactionsUpdate(5,"msg_2"));transport.runDelay(100);await settle();

@@ -25,6 +25,8 @@ export class OwedLedger {
     const generation = ++this.clock;
     if (!entry) { this.entries.set(id, {id, kind, generation, raisedAt: now, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
     entry.generation = generation;
+    // R-34a: a new event for a message whose read failed asks for it again.
+    if (entry.state === "failed") { entry.state = kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; }
     // An arrival is read while hidden too, so it outranks a change to the same ID.
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
   }
@@ -63,8 +65,11 @@ export class OwedLedger {
   }
 
   /** The Retry on the notice: failed entries are asked for again with the next read. */
-  requeueFailed(): void {
-    for (const entry of this.entries.values()) if (entry.state === "failed") entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
+  requeueFailed(now?: number): void {
+    for (const entry of this.entries.values()) if (entry.state === "failed") {
+      entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
+      if (now !== undefined) entry.raisedAt = now;
+    }
   }
 
   /** OL-5: a refresh records every entry's generation when it starts. */
