@@ -1,3 +1,4 @@
+import {useDirectionChange} from "./use-direction-change";
 import {menuItemClass, menuPopupClass} from "@/components/ui/dropdown-menu";
 import {Menu as BaseMenu} from "@base-ui/react/menu";
 import {useCallback, useEffect, useRef, useState, type ReactNode} from "react";
@@ -29,6 +30,7 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
   const press = useRef<{x:number;y:number;timer:ReturnType<typeof setTimeout>}>(undefined);
   const suppressClick = useRef(false);
   const cancelPress = () => {if (press.current) clearTimeout(press.current.timer);press.current=undefined;};
+  useDirectionChange(() => { cancelPress(); setOpen(false); setPoint(undefined); });
   useEffect(()=>cancelPress,[]);
   const order = reorder.menuOrder(id);
   const items = channelMenuItems(administrator,unread,marking,order);

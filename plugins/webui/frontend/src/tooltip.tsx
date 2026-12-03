@@ -1,3 +1,4 @@
+import {useDirectionChange} from "./use-direction-change";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {motionOn} from "./motion";
 
@@ -18,6 +19,7 @@ export function TooltipLayer() {
   const tipShown = useRef(false);
   tipShown.current = Boolean(tip);
   const box = useRef<HTMLDivElement>(null);
+  useDirectionChange(() => { setTip(undefined); });
   const [position, setPosition] = useState<{left: number; top: number}>();
 
   useEffect(() => {

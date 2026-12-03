@@ -1,3 +1,5 @@
+import {inlineSign} from "./inline-direction";
+import {usePageDirection} from "./language-runtime";
 import {panelBounds as bounds, usePreference} from "./browser-storage";
 
 type Panel = keyof typeof bounds;
@@ -23,8 +25,8 @@ export function usePanelWidths(): {style: React.CSSProperties; widths: Record<Pa
  */
 export function PanelResizer({panel, label, width, onResize}: {panel: Panel; label: string; width: number; onResize: (width: number) => void}) {
   const [min, max] = bounds[panel];
-  // Dragging the channels handle right widens it; the roster handle widens leftwards.
-  const direction = panel === "channels" ? 1 : -1;
+  // Each panel widens when its handle moves toward the conversation.
+  const direction = inlineSign(usePageDirection()) * (panel === "channels" ? 1 : -1);
   return <div className="panel-resizer" role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0}
     aria-valuenow={width} aria-valuemin={min} aria-valuemax={max}
     onPointerDown={(event) => {

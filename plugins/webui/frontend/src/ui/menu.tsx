@@ -1,3 +1,4 @@
+import {useDirectionChange} from "../use-direction-change";
 import {useMovingAnchor} from "./moving-anchor";
 import {Menu as BaseMenu} from "@base-ui/react/menu";
 import {Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode} from "react";
@@ -40,7 +41,14 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
   const base = useId();
   const [triggerElement, setTriggerElement] = useState<HTMLElement | null>(null);
   const [internalOpen, setInternalOpen] = useState(false);
-  const movingAnchor = useMovingAnchor(triggerElement, !point && (open ?? internalOpen));
+  const isOpen = open ?? internalOpen;
+  useDirectionChange(() => {
+    if (!isOpen) return;
+    closeReason.current = undefined;
+    setInternalOpen(false);
+    onOpenChange?.(false);
+  });
+  const movingAnchor = useMovingAnchor(triggerElement, !point && isOpen);
   const [popup, setPopup] = usePopupFocusRef(triggerElement);
   // Base UI would return focus when the exit motion ends; it returns now (AT-364, MO-2).
   useReturnFocusAtClose(open ?? internalOpen, popup, () => finalFocus ? (closeReason.current === "escape-key" ? finalFocus() : null) : triggerElement);
@@ -52,11 +60,11 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
     const frame = requestAnimationFrame(() => popup.current?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])')?.focus());
     return () => cancelAnimationFrame(frame);
   }, [open, focusFirst]);
-  return <BaseMenu.Root open={open} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;setInternalOpen(open);onOpenChange?.(open);}}>
+  return <BaseMenu.Root open={isOpen} onOpenChange={(open, details) => {closeReason.current = open ? undefined : details.reason;setInternalOpen(open);onOpenChange?.(open);}}>
     <BaseMenu.Trigger ref={setTriggerElement} render={trigger} />
     {/* A menu that has started to close takes no Tab stop and no pointer while its exit motion runs (CP-7). The positioner is inert, not only the popup: Base UI's focus guards sit beside the popup inside it (AT-396). */}
     {/* Keep the press point inside the menu gutter even when collision makes it open above. */}
-    <BaseMenu.Portal keepMounted><BaseMenu.Positioner inert={!(open ?? internalOpen)} positionMethod="fixed" className="ui-positioner z-toast" align={point ? "start" : align} sideOffset={point ? -2 : 4} collisionPadding={edge} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
+    <BaseMenu.Portal keepMounted><BaseMenu.Positioner inert={!isOpen} positionMethod="fixed" className="ui-positioner z-toast" align={point ? "start" : align} sideOffset={point ? -2 : 4} collisionPadding={edge} anchor={point ? {getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0)} : movingAnchor}>
       <BaseMenu.Popup ref={setPopup} tabIndex={0} finalFocus={false} className={cn("ui-popup ui-menu max-w-(--available-width) min-w-48", menuPopupClass, className)}>
         {note && <div className="ui-menu-note m-0 px-2 py-1.5 text-sm wrap-anywhere text-muted-foreground" role="status">{note}</div>}
         {choices ? <BaseMenu.RadioGroup value={items.find((item) => item.checked)?.id ?? ""}>{items.map((item) => { const Item = (item.checked === undefined ? BaseMenu.Item : BaseMenu.RadioItem) as typeof BaseMenu.Item; return <Fragment key={item.id}>{item.separatorBefore && <BaseMenu.Separator className="member-menu-separator -mx-1 my-1 h-px bg-border"/>}<Item {...(item.checked === undefined ? {} : {value: item.id})} className={`ui-menu-item ${menuItemClass}`} data-variant={item.destructive ? "destructive" : undefined} data-destructive={item.destructive || undefined} data-unavailable={item.unavailable || undefined}

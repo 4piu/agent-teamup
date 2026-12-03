@@ -1,3 +1,4 @@
+import {useDirectionChange} from "./use-direction-change";
 import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from "react";
 import {Avatar} from "./avatar";
 import type {Member} from "./types";
@@ -75,6 +76,7 @@ export function RecipientPicker(props: Props) {
   const changed = previousChannel.current !== props.channelID;previousChannel.current = props.channelID;
   if (props.open && (changed || props.locked || !props.trigger.current?.isConnected)) close("obsolete");
  });
+ useDirectionChange(() => { if (props.open) close("obsolete"); });
  const choices = recipientChoices(props.members, props.recipients, props.audience, props.channelName, query);
  const eligible = new Set([...choices.inChannel, ...choices.notInChannel].map(member => member.id));
  useLayoutEffect(() => {
@@ -99,12 +101,13 @@ export function RecipientPicker(props: Props) {
    const topSide = above >= 240 || above >= below;
    const sideHeight = topSide ? above : below;
    const available = Math.min(height - edge * 2, sideHeight < 64 ? height - edge * 2 : sideHeight);
-   const key = [at.top,at.left,at.bottom,x,y,width,height,element.scrollHeight].join(":");
+   const key = [at.top,at.left,at.right,at.bottom,x,y,width,height,element.scrollHeight].join(":");
    if (key !== last) {
     last = key;element.style.width = `${panelWidth}px`;element.style.maxHeight = `${Math.max(0, available)}px`;
     // Layout size, not the painted box: the opening animation scales the picker and would shrink this read (AT-364).
     const size = {width: element.offsetWidth, height: element.offsetHeight};
-    element.style.left = `${Math.max(x + edge, Math.min(at.left, x + width - edge - size.width))}px`;
+    const start = getComputedStyle(anchor).direction === "rtl" ? at.right - size.width : at.left;
+    element.style.left = `${Math.max(x + edge, Math.min(start, x + width - edge - size.width))}px`;
     element.style.top = `${Math.max(y + edge, Math.min(topSide ? at.top - gap - size.height : at.bottom + gap, y + height - edge - size.height))}px`;
    }
    frame = requestAnimationFrame(place);

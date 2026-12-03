@@ -1,3 +1,4 @@
+import {useDirectionChange} from "../use-direction-change";
 import {useMovingAnchor} from "./moving-anchor";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {useClosing, useReleaseClosed} from "../presence";
@@ -17,7 +18,8 @@ const skipNativeSelectPress: NonNullable<ComponentProps<typeof BasePopover.Popup
   }
 };
 
-type Side = "top" | "bottom" | "left" | "right";
+type Side = "top" | "bottom" | "inline-start" | "inline-end";
+type OpenDetails = Parameters<NonNullable<ComponentProps<typeof BasePopover.Root>["onOpenChange"]>>[1];
 
 /**
  * How a popover avoids the viewport edge. A `holdSide` popover shifts along its anchor from its first frame, so it never
@@ -46,17 +48,21 @@ export function Popover({trigger, anchor, children, label, open: wantedOpen, onO
   holdSide?: boolean;
   /** Pointer entry and exit of the popover's whole outer box, rounded corners included. */
   onPointerEnter?: PointerEventHandler<HTMLDivElement>; onPointerLeave?: PointerEventHandler<HTMLDivElement>;
-  anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: ComponentProps<typeof BasePopover.Root>["onOpenChange"]; side?: "top" | "bottom" | "left" | "right";
+  anchor?: Element | null; children: ReactNode; label: string; open?: boolean; onOpenChange?: (open: boolean, details?: OpenDetails) => void; side?: Side;
   align?: "start" | "center" | "end"; className?: string; collisionBoundary?: Element | null; /** "none" keeps the popover on its side and lets it shrink, instead of moving beside its anchor when neither side fits (W5-9); unset keeps Base UI's default. */ fallbackAxisSide?: "start" | "end" | "none"; initialFocus?: RefObject<HTMLElement | null> | false; finalFocus?: RefObject<HTMLElement | null> | false}) {
   const closing = useClosing();
   const release = useReleaseClosed();
-  const open = closing ? false : wantedOpen;
   const [triggerElement, setTriggerElement] = useState<HTMLElement | null>(null);
   const [internalOpen, setInternalOpen] = useState(false);
-  const movingAnchor = useMovingAnchor(anchor ?? triggerElement, open ?? internalOpen);
+  const isOpen = !closing && (wantedOpen ?? internalOpen);
+  useDirectionChange(() => {
+    if (!isOpen) return;
+    setInternalOpen(false);
+    onOpenChange?.(false);
+  });
+  const movingAnchor = useMovingAnchor(anchor ?? triggerElement, isOpen);
   const [positioner, setPositioner] = useState<HTMLElement | null>(null);
-  const [held, setHeld] = useState<"top" | "bottom" | "left" | "right">();
-  const isOpen = open ?? internalOpen;
+  const [held, setHeld] = useState<Side>();
   // A popover that has started to close takes no Tab stop and no pointer while its exit motion runs (CP-7); the part stays mounted until the motion ends. The positioner is inert, not only the popup: Base UI's focus guards are tabbable siblings of the popup inside it, and a Tab that lands on one while the part unmounts drops focus to the document (AT-396).
   const [popup, setPopup] = usePopupFocusRef(triggerElement ?? (anchor && anchor instanceof HTMLElement ? anchor : null));
   // Focus returns as the popover starts to close, not when its exit motion ends (MO-2): to `finalFocus`, else the trigger, else where it was on open.
@@ -69,11 +75,11 @@ export function Popover({trigger, anchor, children, label, open: wantedOpen, onO
     let second = 0;
     const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => {
       const value = positioner.getAttribute("data-side");
-      if (value === "top" || value === "bottom" || value === "left" || value === "right") setHeld(value);
+      if (value === "top" || value === "bottom" || value === "inline-start" || value === "inline-end") setHeld(value);
     }); });
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [holdSide, isOpen, positioner]);
-  return <BasePopover.Root open={open} onOpenChangeComplete={(next) => { if (!next) release(); }} onOpenChange={(next, details) => {onOpenChange?.(next, details); if (!details.isCanceled) setInternalOpen(next);}}>
+  return <BasePopover.Root open={isOpen} onOpenChangeComplete={(next) => { if (!next) release(); }} onOpenChange={(next, details) => {onOpenChange?.(next, details); if (!details.isCanceled) setInternalOpen(next);}}>
     {trigger && <BasePopover.Trigger ref={setTriggerElement} render={trigger} openOnHover={openOnHover} />}
     {/* The popover stays 8 CSS pixels inside the viewport, or inside a supplied boundary (the page's popover inset). */}
     <BasePopover.Portal keepMounted><BasePopover.Positioner ref={setPositioner} inert={!isOpen} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} positionMethod="fixed" className="ui-positioner z-toast" anchor={movingAnchor} side={held ?? side} align={align} sideOffset={6} collisionBoundary={collisionBoundary ?? undefined} collisionAvoidance={collisionFor(holdSide, held, fallbackAxisSide)} collisionPadding={collisionPadding}>

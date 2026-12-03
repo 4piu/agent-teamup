@@ -79,8 +79,14 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
+const mirroredIcons = new Set<IconName>(["back", "arrowRight", "chevronLeft", "chevronRight", "send", "reply", "replyAll"]);
+
+export function TabCue({previous = false}: {previous?: boolean}) {
+  return <span data-mirror-inline="" className="text-2xl leading-none">{previous ? "‹" : "›"}</span>;
+}
+
 export const Icon = memo(function Icon({name, percent}: {name: IconName; percent?: number}) {
-  return <svg className="icon" data-icon={name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
+  return <svg className="icon" data-mirror-inline={mirroredIcons.has(name) ? "" : undefined} data-icon={name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor"
     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{paths[name]}{name === "gauge" && percent !== undefined && <path className="usage-gauge-fill" d="M4 19a10 10 0 1 1 16 0" pathLength="100" strokeDasharray={`${Math.min(100, Math.max(0, percent))} 100`}/>}</svg>;
 });
 

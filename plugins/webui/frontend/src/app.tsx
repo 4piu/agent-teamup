@@ -1518,7 +1518,9 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
       };
       const start = (event: PointerEvent) => {
         const box = element.getBoundingClientRect();
-        if (event.button === 0 && event.clientX >= box.right - 20 && event.clientY >= box.bottom - 20) {
+        const rtl = getComputedStyle(element).direction === "rtl";
+        const atInlineEnd = rtl ? event.clientX <= box.left + 20 : event.clientX >= box.right - 20;
+        if (event.button === 0 && atInlineEnd && event.clientY >= box.bottom - 20) {
           dragging = true;
           startInlineHeight = element.style.height;
         }

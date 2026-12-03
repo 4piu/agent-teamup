@@ -1,5 +1,6 @@
 :root { --inline-sign: 1; --toward-inline-start: 270deg; --toward-inline-end: 90deg; background: var(--surface-base); color: var(--foreground); accent-color: var(--primary); }
 :root[dir="rtl"] { --inline-sign: -1; --toward-inline-start: 90deg; --toward-inline-end: 270deg; }
+[data-mirror-inline] { scale: var(--inline-sign) 1; }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; min-width: 20rem; background: var(--surface-base); overflow: hidden; overflow: clip; }
@@ -74,7 +75,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; inset-inl
 .notice { display: flex; gap: var(--space-2); flex-direction: column; }
 .composer .notice > p { margin: 0; }
 .notice.error { border: 1px solid var(--error-border); background: var(--error-soft); color: var(--error-ink); }
-.messages-region { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--gutter) var(--space-4); }
+.messages-region { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--gutter) var(--space-4); }
 .conversation-heading { flex: none; display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--gutter); border-bottom: 1px solid var(--border); }
 .conversation-heading h2 { margin: 0; font-size: var(--text-lg); }
 .conversation-heading > span { color: var(--muted-foreground); font-size: var(--text-sm); }

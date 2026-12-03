@@ -1,3 +1,5 @@
+import {tabIndexForKey} from "./inline-direction";
+import {usePageDirection} from "./language-runtime";
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
 import {say} from "./words";
 import {copyText} from "./copy-text";
@@ -33,6 +35,7 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose, 
     ...(controller.current().snapshot?.caller.role === "operator" && member.control_mode === "managed" && member.worker && workers.hostsLoaded && !hostOffline(member,workers.hosts) ? ["conversation" as const] : []),
     ...(controller.current().snapshot?.caller.role === "operator" ? ["commands" as const] : [])
   ]);
+  const direction = usePageDirection();
   const [selected,setSelected]=useState(()=>tabs.includes(initialTab)?initialTab:tabs[0]);
   const base=useId(), strip=useRef<HTMLDivElement>(null);
   useEffect(()=>{const frame=requestAnimationFrame(()=>strip.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());return()=>cancelAnimationFrame(frame);},[]);
@@ -52,7 +55,7 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose, 
   return <Dialog title={member.display_name} className="worker-conversation-panel" returnTo={returnTo} onClose={onClose} headerFooter={
     <div className="worker-panel-tabs" ref={strip}><Tabs aria-label={t("conversation.views", {name: member.display_name})} onKeyDown={event=>{
       const current=tabs.indexOf(selected);
-      const next=event.key==="ArrowRight" ? (current+1)%tabs.length : event.key==="ArrowLeft" ? (current+tabs.length-1)%tabs.length : event.key==="Home" ? 0 : event.key==="End" ? tabs.length-1 : -1;
+      const next=tabIndexForKey(event.key,current,tabs.length,direction);
       if(next<0)return;event.preventDefault();setSelected(tabs[next]);strip.current?.querySelector<HTMLElement>(`[data-view="${tabs[next]}"]`)?.focus();
     }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?t("conversation.tabConversation"):t("conversation.tabActions")}</Tab>)}</Tabs></div>}>
     <div className="worker-panel-tab" role="tabpanel" id={`${base}-${selected}-panel`} aria-labelledby={`${base}-${selected}`}>

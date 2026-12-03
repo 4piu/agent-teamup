@@ -1,3 +1,4 @@
+import {onVerticalScrollbar} from "./inline-direction";
 import {useEffect, useLayoutEffect, useRef} from "react";
 import type {RoomController} from "./state";
 
@@ -60,9 +61,8 @@ export function useHistoryAutoload(ref: React.RefObject<HTMLElement | null>, con
     let scrollbar = false;
     const pointerDown = (event: PointerEvent) => {
       reset();
-      const box = element.getBoundingClientRect();
       pointerY=event.clientY;
-      scrollbar = event.button === 0 && event.clientX >= box.left + element.clientWidth;
+      scrollbar = event.button === 0 && onVerticalScrollbar(element, event.clientX);
     };
     let pointerY=0;
     const pointerMove = (event:PointerEvent) => { if(scrollbar){arm(event.clientY<pointerY?"older":"newer");pointerY=event.clientY;} };

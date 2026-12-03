@@ -55,7 +55,7 @@ describe("W5-9 popover collision handling", () => {
     expect(seen.positioner[0]!.collisionAvoidance).not.toHaveProperty("side", "none");
   });
   it("AT-363 once the side is held it is kept, and the alignment still shifts", async () => {
-    expect(collisionFor(true, "left", undefined)).toEqual({side: "none", align: "shift", fallbackAxisSide: "none"});
+    expect(collisionFor(true, "inline-start", undefined)).toEqual({side: "none", align: "shift", fallbackAxisSide: "none"});
     expect(collisionFor(false, undefined, undefined)).toBeUndefined();
   });
 });

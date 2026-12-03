@@ -1,6 +1,6 @@
 // @vitest-environment node
-import {readdirSync, readFileSync} from "node:fs";
-import {join, relative} from "node:path";
+import {readdirSync, readFileSync, statSync} from "node:fs";
+import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import ts from "typescript";
 import {expect, it} from "vitest";
@@ -57,14 +57,20 @@ function classFindings(source: string, file: string): string[] {
   return found;
 }
 
+function* sourceFiles(folder = ""): Generator<string> {
+  for (const name of readdirSync(join(sourceRoot, folder))) {
+    const file = join(folder, name);
+    if (statSync(join(sourceRoot, file)).isDirectory()) yield* sourceFiles(file);
+    else yield file;
+  }
+}
+
 it("AR-3 allows physical direction only in explicitly listed artwork", () => {
   const unlisted: string[] = [];
   const listed = new Set<string>();
-  for (const entry of readdirSync(sourceRoot, {recursive: true, withFileTypes: true})) {
-    if (!entry.isFile() || !/\.(?:css|tsx?)$/.test(entry.name) || /\.test\.|\.d\.ts$/.test(entry.name)) continue;
-    const path = join(entry.parentPath, entry.name);
-    if (entry.name === "emoji-data.ts") continue; // Generated emoji names, with no page classes.
-    const file = relative(sourceRoot, path);
+  for (const file of sourceFiles()) {
+    if (!/\.(?:css|tsx?)$/.test(file) || /\.test\.|\.d\.ts$/.test(file) || file === "emoji-data.ts") continue;
+    const path = join(sourceRoot, file);
     const source = readFileSync(path, "utf8");
     const findings = path.endsWith(".css") ? cssFindings(source) : classFindings(source, file);
     for (const finding of findings) {

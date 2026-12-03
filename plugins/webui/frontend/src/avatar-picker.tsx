@@ -1,3 +1,6 @@
+import {TabCue} from "./icons";
+import {inlineScrollEdges, inlineSign} from "./inline-direction";
+import {usePageDirection} from "./language-runtime";
 import {useEffect, useId, useRef, useState} from "react";
 import {avatarFamilies, avatarFamilyIDs, avatarURI, defaultAvatarFamily, knownAvatarFamily, memberPicture, randomPictureSeeds, type AvatarFamily, type AvatarMember} from "./avatar";
 import {Button, Input, Tab, Tabs} from "./ui";
@@ -12,6 +15,7 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
   member: AvatarMember; choice: PictureChoice; onChoose: (choice: PictureChoice) => void; disabled: boolean;
 }) {
   const t = useT();
+  const pageDirection = usePageDirection();
   const id = useId();
   const current = {family: member.avatar_family ?? null, seed: member.avatar_seed};
   const initialTab = current.family ?? defaultAvatarFamily(member);
@@ -19,12 +23,12 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
   const tab = pickedTab ?? (knownAvatarFamily(initialTab) ? initialTab : undefined);
   const [seeds, setSeeds] = useState(randomPictureSeeds);
   const strip = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState({left: false, right: false});
+  const [edges, setEdges] = useState({before: false, after: false});
   const measureTabs = () => {
     const node = strip.current;
     if (!node) return;
-    const left = node.scrollLeft > 1, right = node.scrollLeft + node.clientWidth < node.scrollWidth - 1;
-    setEdges(previous => previous.left === left && previous.right === right ? previous : {left, right});
+    const next = inlineScrollEdges(node, pageDirection);
+    setEdges(previous => previous.before === next.before && previous.after === next.after ? previous : next);
   };
   useEffect(() => {
     const node = strip.current;
@@ -34,13 +38,13 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
     const observer = new ResizeObserver(measureTabs);
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [pageDirection]);
   useEffect(() => {
     if (tab) document.getElementById(`${id}-${tab}`)?.scrollIntoView?.({block: "nearest", inline: "nearest"});
-  }, [id, tab]);
+  }, [id, tab, pageDirection]);
   const scrollTabs = (direction: -1 | 1) => {
     const node = strip.current;
-    node?.scrollBy?.({left: direction * node.clientWidth * 0.6, behavior: "smooth"});
+    node?.scrollBy?.({left: direction * inlineSign(pageDirection) * node.clientWidth * 0.6, behavior: "smooth"});
   };
 
   const urlFor = (option: PictureChoice) => {
@@ -71,8 +75,8 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
           {t(`avatar.family.${family}`)}
         </Tab>)}
       </Tabs>
-      {edges.left && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><span className="text-2xl leading-none">‹</span></Button>}
-      {edges.right && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><span className="text-2xl leading-none">›</span></Button>}
+      {edges.before && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><TabCue previous /></Button>}
+      {edges.after && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><TabCue /></Button>}
     </div>
     <div className="picture-choices" id={`${id}-choices`} role={tab ? "tabpanel" : undefined} aria-labelledby={tab ? `${id}-${tab}` : undefined}>
       <div className="picture-options">

@@ -1,9 +1,10 @@
+import {inlineScrollEdges} from "./inline-direction";
+
 export function observeRecipientStrip(strip: HTMLUListElement): () => void {
   const measure = () => {
-    const maxScroll = strip.scrollWidth - strip.clientWidth;
-    // Measurements are rounded to CSS pixels, while scrollLeft can be fractional.
-    strip.toggleAttribute("data-more-before", maxScroll > 1 && strip.scrollLeft > 1);
-    strip.toggleAttribute("data-more-after", maxScroll > 1 && strip.scrollLeft < maxScroll - 1);
+    const {before, after} = inlineScrollEdges(strip, document.documentElement.dir);
+    strip.toggleAttribute("data-more-before", before);
+    strip.toggleAttribute("data-more-after", after);
   };
 
   const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
@@ -15,11 +16,14 @@ export function observeRecipientStrip(strip: HTMLUListElement): () => void {
   };
   const membership = new MutationObserver(observeSizes);
   membership.observe(strip, {childList: true});
+  const direction = new MutationObserver(measure);
+  direction.observe(document.documentElement, {attributes: true, attributeFilter: ["dir"]});
   strip.addEventListener("scroll", measure, {passive: true});
   observeSizes();
 
   return () => {
     membership.disconnect();
+    direction.disconnect();
     resize?.disconnect();
     strip.removeEventListener("scroll", measure);
     strip.removeAttribute("data-more-before");

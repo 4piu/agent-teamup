@@ -1,3 +1,4 @@
+import {onVerticalScrollbar} from "./inline-direction";
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
 import {t} from "./i18n";
 import type {Message, MessageChange} from "./types";
@@ -219,7 +220,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const reset = () => { scrollIntent.current = false; };
     const key = (event: KeyboardEvent) => { if (scrollKeys.has(event.key) && !inTextField(event.target)) arm(); };
     const pointer = (event: PointerEvent) => {
-      if (event.button === 0 && event.clientX >= element.getBoundingClientRect().left + element.clientWidth) arm();
+      if (event.button === 0 && onVerticalScrollbar(element, event.clientX)) arm();
     };
     // A focus reveal (MD-4) moves the reader off the latest: stop following until they return to the bottom (G-1).
     const reveal = () => {

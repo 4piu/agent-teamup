@@ -77,7 +77,7 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
     <Presence reuse>{open && <Popover anchor={anchor} open label={t("usage.title")} side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={(next, details) => {
       // The external gauge owns its toggle. A touch compatibility mousedown
       // must not dismiss it before the gauge's click can read the pinned state.
-      if (details.reason === "outside-press" && details.event.target instanceof Node && anchor?.contains(details.event.target)) {
+      if (details?.reason === "outside-press" && details.event.target instanceof Node && anchor?.contains(details.event.target)) {
         details.cancel(); return;
       }
       if (!next) close();

@@ -1,9 +1,11 @@
+import {inlineScrollEdges, inlineSign, tabIndexForKey} from "./inline-direction";
+import {usePageDirection} from "./language-runtime";
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
 import {activityLabel} from "./composition";
 import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
 import {releaseLabelText} from "./runtime";
-import {Icon, IconButton} from "./icons";
+import {Icon, IconButton, TabCue} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
 import {Alert, Badge, Button, Dialog, InfoTip, Input, Select, Tab, Tabs, TruncatedText} from "./ui";
@@ -31,6 +33,7 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  */
 export function SettingsPanel({controller, close, panelRef, returnTo, webui, access, attachments, headerActions, roomSettings, generalInstructions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; returnTo?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode}) {
   const t = useT();
+  const pageDirection = usePageDirection();
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
@@ -41,12 +44,12 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
   const tabStrip = useRef<HTMLDivElement | null>(null);
   // The strip mounts with the dialog's content, after this component, so it is observed once it exists.
   const [stripNode, setStripNode] = useState<HTMLDivElement | null>(null);
-  const [edges, setEdges] = useState({left: false, right: false});
+  const [edges, setEdges] = useState({before: false, after: false});
   const measureTabs = () => {
     const strip = tabStrip.current;
     if (!strip) return;
-    const left = strip.scrollLeft > 1, right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
-    setEdges((old) => old.left === left && old.right === right ? old : {left, right});
+    const next = inlineScrollEdges(strip, pageDirection);
+    setEdges(previous => previous.before === next.before && previous.after === next.after ? previous : next);
   };
   // An overlay cue, not a new layout row, exposes hidden tabs. It exists only
   // while the open Settings strip overflows; no polling or background work.
@@ -54,12 +57,12 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
     if (!stripNode) return;
     measureTabs(); if (typeof ResizeObserver === "undefined") return; const observer = new ResizeObserver(measureTabs); observer.observe(stripNode);
     return () => observer.disconnect();
-  }, [stripNode, tabs.length]);
+  }, [stripNode, tabs.length, pageDirection]);
   // The selected tab is always in view, on open and when it changes.
-  useEffect(() => { document.getElementById(`${id}-${shown}-tab`)?.scrollIntoView?.({block: "nearest", inline: "nearest"}); }, [id, shown]);
-  const scrollTabs = (direction: -1 | 1) => { const strip = tabStrip.current; strip?.scrollBy?.({left: direction * strip.clientWidth * 0.6, behavior: "smooth"}); };
-  const move = (offset: number) => {
-    const next = tabs[(tabs.indexOf(shown) + offset + tabs.length) % tabs.length];
+  useEffect(() => { document.getElementById(`${id}-${shown}-tab`)?.scrollIntoView?.({block: "nearest", inline: "nearest"}); }, [id, shown, pageDirection]);
+  const scrollTabs = (direction: -1 | 1) => { const strip = tabStrip.current; strip?.scrollBy?.({left: direction * inlineSign(pageDirection) * strip.clientWidth * 0.6, behavior: "smooth"}); };
+  const move = (index: number) => {
+    const next = tabs[index];
     setTab(next);
     requestAnimationFrame(() => {
       const target = document.getElementById(`${id}-${next}-tab`);
@@ -70,14 +73,12 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
     {tabs.length > 1 && <div className="settings-tabs-wrap"><Tabs ref={(node) => { tabStrip.current = node; setStripNode(node); }} onScroll={measureTabs} className="settings-tabs" data-scroll="" aria-label={t("runtime.settingsSections")}
       onKeyDown={(event) => {
         // The strip activates a tab as focus moves (the kit's Tabs only move focus when this leaves the key alone).
-        if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
-        else if (event.key === "ArrowLeft") { event.preventDefault(); move(-1); }
-        else if (event.key === "Home") { event.preventDefault(); move(-tabs.indexOf(shown)); }
-        else if (event.key === "End") { event.preventDefault(); move(tabs.length - 1 - tabs.indexOf(shown)); }
+        const next = tabIndexForKey(event.key, tabs.indexOf(shown), tabs.length, pageDirection);
+        if (next >= 0) { event.preventDefault(); move(next); }
       }}>
       {tabs.map((value) => <Tab key={value} id={`${id}-${value}-tab`} className="rounded-none border-0 border-b-2 border-transparent min-[640px]:text-base font-medium after:hidden aria-selected:border-primary" aria-selected={shown === value}
         aria-controls={`${id}-panel`} onClick={() => setTab(value)}>{tabName(value)}</Tab>)}
-    </Tabs>{edges.left && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><span className="text-2xl leading-none">‹</span></Button>}{edges.right && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><span className="text-2xl leading-none">›</span></Button>}</div>}
+    </Tabs>{edges.before && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><TabCue previous /></Button>}{edges.after && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><TabCue /></Button>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? <>{webui}{!allowed && generalInstructions}</> : shown === "room" ? roomSettings : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
     </div>
@@ -319,21 +320,22 @@ export function runtimeRowText(plugin: PluginStatus): string {
 export function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const t = useT();
   const [error, setError] = useState<Text>();
+  const rtl = usePageDirection() === "rtl";
   const card = useRef<HTMLDivElement>(null), name = useRef<HTMLSpanElement>(null);
-  const [tipAt, setTipAt] = useState<{left: number; top: number}>();
+  const [tipAt, setTipAt] = useState<{start: number; top: number}>();
   useLayoutEffect(() => {
     const box = card.current, text = name.current;
     if (!box || !text || typeof ResizeObserver === "undefined") return;
-    // Right after the last line of the name, so a wrapped name keeps its icon on the last line.
+    // The inline end of the last line of the name, so a wrapped name keeps its icon on the last line.
     const place = () => {
       const lines = text.getClientRects(), last = lines[lines.length - 1], at = box.getBoundingClientRect();
-      if (last) setTipAt({left: last.right - at.left, top: last.top + last.height / 2 - at.top - box.clientTop});
+      if (last) setTipAt({start: rtl ? at.right - last.left : last.right - at.left, top: last.top + last.height / 2 - at.top - box.clientTop});
     };
     place();
     const watch = new ResizeObserver(place);
     watch.observe(box);
     return () => watch.disconnect();
-  }, [plugin.display_name, plugin.plugin_id]);
+  }, [plugin.display_name, plugin.plugin_id, rtl]);
   const pending = runtime.pluginPending[plugin.plugin_id];
   const act = async (action: "disable" | "stop" | "restart") => {
     if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm(t("runtime.confirmDisableManager"))) return;
@@ -341,7 +343,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
   };
   const warning = detailWarning(plugin);
   // The ⚠ is a button, so it can't sit inside the summary (axe nested-interactive); it is placed right after the name instead. It comes first in the DOM, so in the tab order it sits next to the summary.
-  return <div className={warning ? "runtime-card runtime-card-warned" : "runtime-card"} ref={card}>{warning && <span className="runtime-card-tip" style={tipAt ? {insetInlineStart: tipAt.left, insetBlockStart: tipAt.top} : undefined}><InfoTip kind="warning" label={pluginName(plugin)}>{warning}</InfoTip></span>}<details><summary className="ui-details-summary"><Icon name="caret-down" /><strong><span ref={name}>{pluginName(plugin)}</span></strong><Badge>{plugin.enabled ? t("runtime.stateEnabled", {state: valueText("runtime.pluginState", plugin.state)}) : valueText("runtime.pluginState", plugin.state)}</Badge></summary>
+  return <div className={warning ? "runtime-card runtime-card-warned" : "runtime-card"} ref={card}>{warning && <span className="runtime-card-tip" style={tipAt ? {insetInlineStart: tipAt.start, insetBlockStart: tipAt.top} : undefined}><InfoTip kind="warning" label={pluginName(plugin)}>{warning}</InfoTip></span>}<details><summary className="ui-details-summary"><Icon name="caret-down" /><strong><span ref={name}>{pluginName(plugin)}</span></strong><Badge>{plugin.enabled ? t("runtime.stateEnabled", {state: valueText("runtime.pluginState", plugin.state)}) : valueText("runtime.pluginState", plugin.state)}</Badge></summary>
     <dl className="detail-grid"><dt>{t("runtime.kind")}</dt><dd>{plugin.component_kind ? valueText("runtime.kind", plugin.component_kind) : t("runtime.unknown")}</dd><dt>{t("runtime.selectedVersion")}</dt><dd>{plugin.observed_version ?? t("runtime.none")}</dd><dt>{t("runtime.selectedManifest")}</dt><dd>{plugin.manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.runningVersion")}</dt><dd>{runningVersionText(plugin)}</dd><dt>{t("runtime.pinnedManifest")}</dt><dd>{plugin.pinned_manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.enabledRow")}</dt><dd>{plugin.enabled ? t("runtime.yes") : t("runtime.no")}</dd><dt>{t("runtime.runtime")}</dt><dd>{runtimeRowText(plugin)}</dd><dt>{t("runtime.serviceAvailability")}</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ? valueText("runtime.availability", plugin.service_availability) : t("runtime.unknown") : t("runtime.notApplicable")}</dd></dl>
     {plugin.last_failure && <p className="validation-error">{t("runtime.lastFailure", {failure: plugin.last_failure})}</p>}
     <p>{t("runtime.managedAdapters", {adapters: plugin.managed_adapters.map(adapterLabel).join(", ") || t("runtime.none")})}</p>

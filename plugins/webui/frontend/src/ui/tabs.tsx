@@ -1,3 +1,5 @@
+import {tabIndexForKey} from "../inline-direction";
+import {usePageDirection} from "../language-runtime";
 import {type ButtonHTMLAttributes, type ComponentProps, type KeyboardEvent} from "react";
 import {cn} from "cn";
 import {tabClass, tabStripClass} from "@/components/ui/tabs";
@@ -8,13 +10,14 @@ import {tabClass, tabStripClass} from "@/components/ui/tabs";
  * (it activates as focus moves) calls `preventDefault` and this stays out of its way.
  */
 export function Tabs({className, onKeyDown, ...props}: ComponentProps<"div">) {
+  const direction = usePageDirection();
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
     const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]:not(:disabled)')];
     const at = tabs.indexOf(document.activeElement as HTMLElement);
     if (at < 0) return;
-    const next = event.key === "ArrowRight" ? (at + 1) % tabs.length : event.key === "ArrowLeft" ? (at + tabs.length - 1) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : -1;
+    const next = tabIndexForKey(event.key, at, tabs.length, direction);
     if (next < 0) return;
     event.preventDefault();
     tabs[next].focus();
