@@ -101,7 +101,7 @@ test("W5-T1 W5-1 R-27: every recipient has an ordered main label and independent
     await expect(item.locator("time")).toHaveCount([1,2,4].includes(i) ? 1 : 0);
     if ([1,2,4].includes(i)) await expect(item.locator("time")).toHaveAttribute("datetime", new Date(at).toISOString());
   }
-  await expect(row(page, "msg_w5_table").locator(".read-closed")).toHaveText(`⚠ ${ids[0]}: Removed`);
+  await expect(row(page, "msg_w5_table").locator(".read-closed")).toHaveText(`${ids[0]}: Removed`);
 });
 
 for (const count of [0, 1, 3]) test(`W5-T2 W5-2: footer counts ${count} seen, excludes Sent, adds overdue, opens the device list`, async ({page, request}, info) => {

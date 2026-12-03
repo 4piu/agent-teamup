@@ -114,7 +114,7 @@ test("hide-own receipts preserves other readers, Removed warnings and presentati
   await dismissedReceiptMember(page, request, "human_self");
   await request.post(`${mock}/test/update-read-state`, {data: {id: "msg_own_receipts", read_state: [
     p5Receipt("human_self", at), p5Receipt("mem_claude", at)]}});
-  await expect(reloadedRow.locator(".read-closed")).toHaveText("⚠ Owner: Removed");
+  await expect(reloadedRow.locator(".read-closed")).toHaveText("Owner: Removed");
 });
 
 

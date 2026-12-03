@@ -53,13 +53,13 @@ test("receipts default on, hide locally across reload, and leave failure warning
   await setChoiceByHit(panel.getByRole("checkbox", {name: "Show receipts", exact: true}), false);
   await panel.getByRole("button", {name: "Close", exact: true}).click();
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
-  await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: Removed");
+  await expect(row(page).locator(".read-closed")).toHaveText("Reviewer: Removed");
   expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe("false");
   await page.reload();
   await expectPageConnected(page);
   await reachMessage(page, id);
   await expect(receiptsTrigger(row(page))).toHaveCount(0);
-  await expect(row(page).locator(".read-closed")).toHaveText("⚠ Reviewer: Removed");
+  await expect(row(page).locator(".read-closed")).toHaveText("Reviewer: Removed");
   await setDisplay(page, true);
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by 2; show who");
 });

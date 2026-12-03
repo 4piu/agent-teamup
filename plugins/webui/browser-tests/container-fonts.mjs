@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
-import {copyFileSync, mkdirSync, readFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// FONTFACE FF-1/FF-2: the four Inter faces the page's own font stack names, installed into the container's
+// FONTFACE FF-1/FF-2: the four Inter faces installed into the container's
 // $XDG_DATA_HOME/fonts, each checked against the SHA-256 recorded in fonts/inter/SOURCE before and after the copy.
 export const faces = ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf', 'Inter-Bold.ttf'];
 export const defaultSource = join(dirname(fileURLToPath(import.meta.url)), 'fonts/inter');
@@ -34,4 +34,23 @@ export function installFonts(destination, source = defaultSource) {
     verified[name] = expected;
   }
   return verified;
+}
+
+/** Maps the system stack to the pinned container font within a shard's config home. */
+export function installSystemFontAlias(configHome) {
+  const directory = join(configHome, 'fontconfig/conf.d');
+  mkdirSync(directory, {recursive: true, mode: 0o700});
+  writeFileSync(join(directory, '99-teamup-system-font.conf'), `<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <match target="pattern">
+    <test name="family"><string>system-ui</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>Inter</string></edit>
+  </match>
+  <match target="pattern">
+    <test name="family"><string>ui-sans-serif</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>Inter</string></edit>
+  </match>
+</fontconfig>
+`);
 }

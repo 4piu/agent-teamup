@@ -60,7 +60,7 @@ for (const arm of ["dismissed", "missing-document", "active-absent"] as const) {
         await expect(row.locator(".read-state")).toHaveCount(0);
         release();
       } else {
-        await expect(row.locator(".read-closed")).toHaveText(`⚠ ${arm === "missing-document" ? "a removed member" : name}: Removed`);
+        await expect(row.locator(".read-closed")).toHaveText(`${arm === "missing-document" ? "a removed member" : name}: Removed`);
       }
       await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
       await info.attach("canonical-c7.json", {body: JSON.stringify({product_head: process.env.TEAMUP_W6_PRODUCT_HEAD,

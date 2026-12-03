@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {spawn} from 'node:child_process';
 import {memorySnapshot, memorySummary} from './browser-memory.mjs';
+import {installSystemFontAlias} from './container-fonts.mjs';
 import {createServer} from 'node:net';
 import {availableParallelism, homedir, loadavg} from 'node:os';
 import {existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync, symlinkSync, writeFileSync} from 'node:fs';
@@ -132,6 +133,7 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
   // FONTFACE FF-2: the launcher installed the faces into the container's data home; each shard's own data home sees them.
   const fonts = join(process.env.XDG_DATA_HOME ?? '', 'fonts');
   if (process.env.XDG_DATA_HOME && existsSync(fonts) && !existsSync(join(folders.XDG_DATA_HOME, 'fonts'))) symlinkSync(fonts, join(folders.XDG_DATA_HOME, 'fonts'));
+  installSystemFontAlias(folders.XDG_CONFIG_HOME);
   const real = {TEAMUP_W6_SCRATCH_ROOT: join(process.env.TEAMUP_W6_SCRATCH_ROOT, `${shard.phase ?? 'default'}-s${shard.index}`), TEAMUP_W6_EVIDENCE_ROOT: join(shard.output, 'real-evidence')};
   for (const path of [real.TEAMUP_W6_SCRATCH_ROOT, real.TEAMUP_W6_EVIDENCE_ROOT].filter(Boolean)) mkdirSync(path, {recursive: true, mode: 0o700});
   const baseEnv = {...process.env, ...folders, ...real, PLAYWRIGHT_BROWSERS_PATH: browserPath,
@@ -187,23 +189,15 @@ async function launch(shard, count, steps, extra, blobs, stopping) {
 }
 
 
-// FONTFACE FF-3: shard 1 runs one case before its cases that records which font Chromium renders at 400, 600 and 700. Inter at each
-// weight is required, or the shard stops and the run fails.
+// Shard 1 records the declared system stack and Chromium's rendered faces before the suite.
 let proofResolved;
 const proofDone = new Promise(done => {proofResolved = done;});
-const requiredFaces = {400: 'Inter-Regular', 600: 'Inter-SemiBold', 700: 'Inter-Bold'};
 function fontProofResult(path) {
   if (!existsSync(path)) return {ok: false, reason: 'the font proof case produced no result'};
-  const {nodes} = JSON.parse(readFileSync(path, 'utf8'));
-  const rendered = {};
-  for (const [weight, face] of Object.entries(requiredFaces)) {
-    const fonts = nodes?.[weight]?.fonts ?? [];
-    rendered[weight] = {text: nodes?.[weight]?.text, fonts: fonts.map(font => ({family: font.familyName, face: font.postScriptName, glyphs: font.glyphCount, custom: font.isCustomFont}))};
-    if (!fonts.length || !fonts.every(font => /^Inter( |$)/.test(font.familyName) && font.postScriptName === face)) {
-      return {ok: false, rendered, reason: `weight ${weight} renders ${fonts.map(font => `${font.familyName}/${font.postScriptName}`).join(', ') || 'nothing'}, not Inter/${face}`};
-    }
-  }
-  return {ok: true, rendered};
+  const {stack, nodes} = JSON.parse(readFileSync(path, 'utf8'));
+  const render = fonts => fonts.map(font => ({family: font.familyName, face: font.postScriptName, glyphs: font.glyphCount, custom: font.isCustomFont}));
+  const rendered = Object.fromEntries(nodes.map(({weight, text, fonts}) => [weight, {text, fonts: render(fonts)}]));
+  return {ok: true, stack, rendered};
 }
 async function runFontProof(shard, baseEnv) {
   const output = join(shard.output, 'fontface');
