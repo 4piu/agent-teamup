@@ -938,7 +938,7 @@ export class RoomController {
       this.transport.cancelLater(this.readStateTimer);
       this.readStateTimer = undefined;
     }
-    this.readStatePending.clear();
+    // The collected changes stay: the rows this refresh reads fresh are dropped from them below, and a retained row it doesn't read keeps its change.
     this.readBatchEpoch++;
     // A refresh while connected keeps the open stream: it re-reads the room
     // beside it, and events arriving meanwhile schedule another refresh.
@@ -973,6 +973,8 @@ export class RoomController {
       const preserveWindow = windowed && this.state.hasNewer;
       let page: MessagePage = {messages: [], has_more: false};
       let aroundRead = false;
+      // The messages this refresh actually read: only these carry current ticks, reactions and question cards (a retained older row isn't one).
+      let fresh = new Set<string>();
       if (selectedChannelID) {
         const headBeforeRead = this.channelHeads.get(selectedChannelID) ?? 0;
         const anchorID = preserveWindow ? (this.viewAnchor() ?? this.state.messages[0].id) : undefined;
@@ -985,11 +987,13 @@ export class RoomController {
         if (channelRequest !== this.channelRequest) { void this.resynchronize("refresh"); return; }
           this.acceptAroundHead(selectedChannelID, anchor.accepted_sequence, later, headBeforeRead);
           page = {messages: mergeMessages(older.messages, later.messages), has_more: older.has_more, next_at_or_before_sequence: older.next_at_or_before_sequence};
+          fresh = new Set([...older.messages, ...later.messages].map((message) => message.id));
           aroundRead = true;
         } else {
           const latest = await this.fetchHistory(selectedChannelID, snapshot.through_sequence);
           if (stale()) return;
         if (channelRequest !== this.channelRequest) { void this.resynchronize("refresh"); return; }
+          fresh = new Set(latest.messages.map((message) => message.id));
           const first = latest.messages[0]?.accepted_sequence;
           const last = this.state.messages.at(-1)?.accepted_sequence ?? 0;
           // The latest page joins a window that reaches it; with no overlap it replaces the window.
@@ -1054,11 +1058,19 @@ export class RoomController {
         this.openEvents(generation, snapshot.through_sequence);
       }
       // The history just read carries the current ticks, reactions and question card of every message it holds.
-      const shown = new Set(this.state.messages.map((message) => message.id));
       for (const kind of [...this.staleReads.keys()]) {
         // A message the room announced and this tab could not read is covered by any full read of the room.
-        if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && shown.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
+        if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && fresh.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
       }
+      // A change to a row this refresh read is covered; one to a row it kept without reading stays owed (read when the tab can), and one to a row that left the window is dropped.
+      const retained = this.retainedMessageIDs();
+      for (const id of fresh) this.readStatePending.delete(id);
+      for (const id of [...this.readStatePending]) if (!retained.has(id)) this.readStatePending.delete(id);
+      for (const kind of this.staleReads.keys()) {
+        const id = /^message:/.test(kind) ? kind.slice(kind.indexOf(":") + 1) : undefined;
+        if (id !== undefined && retained.has(id) && !fresh.has(id)) this.readStatePending.add(id);
+      }
+      if (this.readStatePending.size && !this.hiddenTab()) this.armReadStateTimer(this.generation);
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
       // latest-page read has not seen every arrival, so it moves the Attachments list once (P-5); arrivals never move the Questions lists (P-6).
@@ -1572,7 +1584,7 @@ export class RoomController {
       // A failed request is a failed read of each of its messages, retried together as one batch (BF-4).
       const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
       // A retry asks only for the IDs the page still owes: one a later event recovered is not read again.
-      const retryFailed = () => { const owed = failedIDs.filter((id) => this.staleReads.has(`accepted:${id}`)); return owed.length ? this.applyAccepted(generation, owed) : Promise.resolve(); };
+      const retryFailed = (): Promise<unknown> => { const owed = failedIDs.filter((id) => this.staleReads.get(`accepted:${id}`) === retryFailed); return owed.length ? this.applyAccepted(generation, owed) : Promise.resolve(); };
       const oldEnd=messages.at(-1)?.accepted_sequence??0;
       for (const outcome of outcomes) {
         if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, retryFailed); continue; }
@@ -1649,7 +1661,7 @@ export class RoomController {
     // A missing message was purged with its channel: it is gone and is never read again. Any other failure leaves the old ticks on
     // screen with the out-of-date notice, and its messages are retried together (BF-4).
     const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
-    const retryFailed = () => { const owed = failedIDs.filter((id) => this.staleReads.has(`message:${id}`)); return owed.length ? this.refetchReadStates(generation, owed) : Promise.resolve(); };
+    const retryFailed = (): Promise<unknown> => { const owed = failedIDs.filter((id) => this.staleReads.get(`message:${id}`) === retryFailed); return owed.length ? this.refetchReadStates(generation, owed) : Promise.resolve(); };
     for (const outcome of outcomes) if (outcome.failed !== undefined) this.readFailed(`message:${outcome.id}`, outcome.failed, retryFailed);
     const results = outcomes.map((outcome) => ({id: outcome.id, message: outcome.message, failed: outcome.failed !== undefined}));
     const answered = results.filter((result) => !result.failed);

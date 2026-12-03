@@ -151,6 +151,42 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     controller.stop();
   });
 
+  it("a change to an older row that stays in the window is read when the tab is shown, not lost by the reconnect's refresh", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 300)});
+    while (controller.current().hasMore) await controller.loadOlder();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const older = `msg_${channelA}_5`;
+    room.failing.set("/api/v1/messages:batch-get", 503);
+    change(room, 4000, 5);
+    runOnly(room, 100); await settle(60);
+    show("hidden");
+    await reconnect(room);
+    const mark = room.requests.length;
+    show("visible"); room.runTimers(); await settle(60);
+    const reads = room.since(mark).filter(path => batchPath.test(path));
+    expect(reads.map(idsOf)).toEqual([[older]]);
+    expect(controller.current().outOfDate).toBe(false);
+    controller.stop();
+  });
+
+  it("an ID that recovered and failed again is retried by one batch only", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    room.failing.set("/api/v1/messages:batch-get", 503);
+    change(room, 4001, 1); change(room, 4002, 2);
+    runOnly(room, 100); await settle(60);
+    change(room, 4003, 2);
+    runOnly(room, 100); await settle(60);
+    room.failing.set("/api/v1/messages:batch-get", 503);
+    change(room, 4004, 2); change(room, 4005, 3);
+    runOnly(room, 100); await settle(60);
+    const mark = room.requests.length;
+    await reconnect(room);
+    const asked = room.since(mark).filter(path => batchPath.test(path)).flatMap(idsOf).sort();
+    expect(asked).toEqual([1, 2, 3].map(index => `msg_${channelA}_${index}`));
+    controller.stop();
+  });
+
   it("asks only for the IDs the page still owes", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
