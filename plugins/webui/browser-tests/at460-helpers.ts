@@ -45,6 +45,12 @@ const interpolation = /{{\s*([\w.]+)\s*}}/g;
 const interpolate = (value: string, values: Record<string, string | number>) =>
   value.replace(interpolation, (_whole, name: string) => String(values[name] ?? `{{${name}}}`));
 
+export function catalogText(locale: AT460Locale, key: string, values: Record<string, string | number> = {}): string {
+  const value = catalog(locale)[key];
+  if (typeof value !== "string") throw new Error(`${locale} catalog has no ${key}`);
+  return interpolate(value, values);
+}
+
 export function translated(locale: AT460Locale, english: string): string {
   const source = catalog("en"), target = catalog(locale);
   const exact = Object.entries(source).find(([, value]) => value === english);

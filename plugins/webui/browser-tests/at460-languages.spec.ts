@@ -2,7 +2,8 @@ import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {openSettings} from "./phone-controls";
 import {seedCatalogRoom, useMock} from "./catalog-surfaces";
-import {at460Locales, catalog, chooseLanguage, languageStorageKey, openInStoredLanguage, pluralText, setStoredLanguage, translated, type AT460Locale} from "./at460-helpers";
+import {reachMessage} from "./conversation-window";
+import {at460Locales, catalog, catalogText, chooseLanguage, languageStorageKey, openInStoredLanguage, pluralText, setStoredLanguage, translated, type AT460Locale} from "./at460-helpers";
 
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
 const mock = `http://127.0.0.1:${port}`;
@@ -50,6 +51,70 @@ test("AT-460 A-5 a failed Russian catalog keeps English painted and retries the 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "ru");
   expect(attempts, "the saved choice asks for Russian again").toBeGreaterThanOrEqual(2);
+});
+
+test("AT-460 L-10 a live Spanish switch retranslates a rendered code block and a retained error", async ({page, request}) => {
+  await openPaired(page);
+  const message = await reachMessage(page, "msg_055");
+  const snippet = message.locator(".code-snippet").first();
+  await expect(snippet.getByRole("button", {name: "Copy code", exact: true})).toBeVisible();
+  await expect(snippet.getByRole("group", {name: "Code block", exact: true})).toBeVisible();
+
+  await request.post(`${mock}/test/at12`, {data: {setting: {save: "500"}}});
+  await openSettings(page);
+  const settings = page.getByRole("dialog").filter({has: page.locator('[role="tablist"]')});
+  await expect(settings).toHaveAccessibleName("Settings");
+  await settings.getByRole("tab", {name: "Room", exact: true}).click();
+  const restart = settings.getByRole("combobox", {name: "After a restart", exact: true});
+  await restart.selectOption("off");
+  const error = settings.getByRole("alert").filter({hasText: "Couldn't save"});
+  await expect(error).toHaveText("Couldn't save: Something went wrong. Try again.");
+
+  await settings.getByRole("tab", {name: "General", exact: true}).click();
+  const language = settings.getByRole("combobox", {name: "Language", exact: true});
+  await expect(language).toBeVisible();
+  await language.selectOption("es");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  await settings.getByRole("tab", {name: catalogText("es", "runtime.tab.room"), exact: true}).click();
+  await expect(settings.getByRole("alert")).toHaveText(catalogText("es", "agentsAfterRestart.saveFailed", {
+    reason: catalogText("es", "failure.server"),
+  }));
+
+  await settings.locator(".ui-dialog-close").click();
+  await expect(snippet.getByRole("button", {name: catalogText("es", "markdown.copyCode"), exact: true})).toBeVisible();
+  await expect(snippet.getByRole("group", {name: catalogText("es", "markdown.codeBlock"), exact: true})).toBeVisible();
+});
+
+test("AT-460 F-1 an updating plugin badge is Spanish", async ({page}) => {
+  await page.route(/\/api\/v1\/plugin-releases$/, route => route.fulfill({json: {
+    releases_state: "available",
+    plugins: [{plugin_id: "teamup.session-manager", newest_version: "1.0.0", versions: ["1.0.0"]}],
+  }}));
+  await openPaired(page);
+  await chooseLanguage(page, "es");
+  const settings = page.getByRole("dialog").filter({has: page.locator('[role="tablist"]')});
+  await settings.getByRole("tab", {name: catalogText("es", "runtime.tab.plugins"), exact: true}).click();
+
+  const update = settings.getByRole("button", {name: catalogText("es", "runtime.updateTo", {version: "1.0.0"}), exact: true});
+  const plugin = update.locator("xpath=ancestor::li[contains(@class, 'plugin-row')]");
+  await update.click();
+  const dialog = page.getByRole("dialog").last();
+
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/v1\/plugin-releases:install$/, async route => {
+    await held;
+    await route.fulfill({json: {outcome: "installed"}});
+  });
+  try {
+    await dialog.getByRole("button", {name: catalogText("es", "runtime.update"), exact: true}).click();
+    await expect(plugin.locator(".plugin-state")).toHaveText(catalogText("es", "runtime.pendingLabel", {
+      label: catalogText("es", "runtime.release.Updating"),
+    }));
+  } finally {
+    release();
+    await page.unroute(/\/api\/v1\/plugin-releases:install$/);
+  }
 });
 
 async function openSpanishRoom(page: import("@playwright/test").Page) {
