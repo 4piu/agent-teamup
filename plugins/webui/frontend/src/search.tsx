@@ -160,8 +160,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           const first = panelRef?.current?.querySelector<HTMLButtonElement>(".ui-list-primary");
           if (first) { event.preventDefault(); first.focus(); }
         } }}
-        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else if (!phone) close(); setQuery(event.target.value); }} /></span>
-      {phone && expanded && <IconButton className="search-clear-button" type="button" icon="close" label="Clear search" onClick={() => { setQuery(""); inputRef.current?.focus(); }} />}
+        aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else if (!phone) close(); setQuery(event.target.value); }} />
+        {phone && expanded && query !== "" && <IconButton className="search-clear-button" type="button" icon="circleX" label="Clear search" onClick={() => { setQuery(""); inputRef.current?.focus(); }} />}</span>
     </form>
     {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
       <div className="search-scope" role="group" aria-label="Where to search">

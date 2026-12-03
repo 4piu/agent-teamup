@@ -46,6 +46,12 @@
   header.topbar .banner-search[data-phone-search="open"] .search-form input[type="search"]:focus-visible { box-shadow: var(--shadow-topbar-search-focus) !important; }
   header.topbar .banner-search[data-phone-search="open"] { z-index: var(--z-dropdown); }
   header.topbar .search-form input[type="search"]::-webkit-search-cancel-button { display: none; }
+  /* AT-462: Clear is the standard clear-field control: Lucide circle-x at the field's end, inside it, only while the field has text; its 44 px target is unchanged and the field's text stops short of it. */
+  header.topbar .banner-search[data-phone-search="open"] .search-input-wrap > input[type="search"] { width: 100%; padding-inline-end: var(--space-10) !important; }
+  header.topbar .search-input-wrap > .search-clear-button.icon-button { position: absolute; inset-inline-end: 0; top: 50%; transform: translateY(-50%); background: transparent !important; color: var(--muted-foreground); }
+  header.topbar .search-input-wrap > .search-clear-button.icon-button:is(:active, :focus-visible) { background: transparent !important; color: var(--foreground); }
+  @media (hover: hover) { header.topbar .search-input-wrap > .search-clear-button.icon-button:hover { background: transparent !important; color: var(--foreground); } }
+  header.topbar .search-input-wrap > .search-clear-button .icon { width: var(--space-4); height: var(--space-4); }
   header.topbar .banner-search .search-dropdown { position: fixed; top: calc(var(--room-viewport-top, 0px) + 48px); left: 0; right: 0; width: auto; max-width: none; height: calc(var(--room-viewport-height, 100dvh) - 48px); max-height: none; transform: none; border-width: 1px 0 0; border-radius: 0; margin: 0; }
 
   /* Channel banner: every phone banner is 44 px. A control in it (Edit, For you's Mark all as read, Questions' switch) is drawn 32 px, centred; its tap area is the banner's full height, inside the banner (an invisible extension, PL-5). */
