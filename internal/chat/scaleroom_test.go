@@ -485,20 +485,71 @@ func TestAttachmentTotalsLeaveOutOtherMembersPrivateMail(t *testing.T) {
 		return id
 	}
 	add(room.boot.Global.ID, "room", 10)
-	add(privateOf(mine.Member.ID), "mine", 100)
-	add(privateOf(other.Member.ID), "theirs", 1000)
+	myChannel := privateOf(mine.Member.ID)
+	otherChannel := privateOf(other.Member.ID)
+	add(myChannel, "mine", 100)
+	add(otherChannel, "theirs", 1000)
+	deleted, err := room.repo.CreateChannel(room.ctx, room.actor, "attachment-totals-deleted", "deleted", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(deleted.Channel.ID, "mine-deleted", 10000)
+	// A logically deleted channel still owns rows until its purge resumes.
+	if _, err := db.Exec("INSERT INTO channel_deletions(channel_id, started_at_us) VALUES (?, 1)", deleted.Channel.ID); err != nil {
+		t.Fatal(err)
+	}
+	myViewer := EventViewer{MemberID: mine.Member.ID, Kind: ViewerAgent}
 	for _, test := range []struct {
-		viewer EventViewer
-		count  int64
-		bytes  string
+		name    string
+		viewer  EventViewer
+		channel string
+		query   string
+		count   int64
+		bytes   string
 	}{
-		{EventViewer{MemberID: mine.Member.ID, Kind: ViewerAgent}, 2, "110"},
-		{EventViewer{MemberID: other.Member.ID, Kind: ViewerAgent}, 2, "1010"},
-		{EventViewer{}, 1, "10"},
+		{"own mail", myViewer, "", "", 2, "110"},
+		{"other viewer", EventViewer{MemberID: other.Member.ID, Kind: ViewerAgent}, "", "", 2, "1010"},
+		{"room only", EventViewer{}, "", "", 1, "10"},
+		{"service", EventViewer{MemberID: mine.Member.ID, Kind: ViewerService}, "", "", 1, "10"},
+		{"readable channel", myViewer, myChannel, "", 1, "100"},
+		{"unreadable channel", myViewer, otherChannel, "", 0, "0"},
+		{"deleted channel", myViewer, deleted.Channel.ID, "", 0, "0"},
+		{"search", myViewer, "", "MINE", 1, "100"},
 	} {
-		page, err := room.repo.ListAttachments(room.ctx, AttachmentFilter{Order: "newest", Limit: 10, Viewer: test.viewer})
-		if err != nil || page.TotalCount != test.count || page.TotalBytes != test.bytes || int64(len(page.Entries)) != test.count {
-			t.Fatalf("viewer %+v: total %d / %s bytes, %d entries, %v; want %d / %s", test.viewer, page.TotalCount, page.TotalBytes, len(page.Entries), err, test.count, test.bytes)
+		t.Run(test.name, func(t *testing.T) {
+			page, err := room.repo.ListAttachments(room.ctx, AttachmentFilter{
+				Order: "newest", Limit: 10, Viewer: test.viewer, ChannelID: test.channel, Query: test.query,
+			})
+			if err != nil || page.TotalCount != test.count || page.TotalBytes != test.bytes || int64(len(page.Entries)) != test.count {
+				t.Fatalf("total %d / %s bytes, %d entries, %v; want %d / %s", page.TotalCount, page.TotalBytes, len(page.Entries), err, test.count, test.bytes)
+			}
+		})
+	}
+}
+
+func TestAttachmentTotalsQueryDoesNotWalkHistory(t *testing.T) {
+	room := newRoomFixture(t)
+	viewer := EventViewer{MemberID: room.boot.Human.ID, Kind: ViewerPerson}
+	for _, channel := range []string{"", room.boot.Global.ID} {
+		query, args := attachmentTotalsQuery(viewer, channel)
+		plan := explainPlan(t, room, query, args)
+		if !strings.Contains(plan, "channel_attachment_totals") {
+			t.Fatalf("totals plan doesn't read the tally:\n%s", plan)
+		}
+		for line := range strings.SplitSeq(plan, "\n") {
+			op, detail, _ := strings.Cut(line, " ")
+			if op == "SCAN" || op == "SEARCH" {
+				table, _, _ := strings.Cut(detail, " ")
+				switch table {
+				case "channel_attachment_totals", "c", "cd":
+					// The tally and the channel visibility metadata.
+				default:
+					t.Fatalf("totals plan reads %s:\n%s", table, plan)
+				}
+			}
+		}
+		if channel != "" && !strings.Contains(plan, "SEARCH channel_attachment_totals USING PRIMARY KEY (channel_id=?)") {
+			t.Fatalf("single-channel totals do not use the primary key:\n%s", plan)
 		}
 	}
 }

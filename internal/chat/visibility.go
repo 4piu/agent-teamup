@@ -82,16 +82,18 @@ func targetMessageEvent(ctx context.Context, tx *sql.Tx, messageID string, seque
 	return err
 }
 
-// unreadableAttachmentTotals counts the current attachments, and their bytes,
-// in channels the viewer can't read: only private mail channels, so the walk
-// goes from the few non-room channels and not from every attachment.
-func unreadableAttachmentTotals(ctx context.Context, db queryer, viewer EventViewer) (count, bytes int64, err error) {
+// attachmentTotalsQuery reads one tally per channel and applies the same
+// channel visibility rule as the attachment page.
+func attachmentTotalsQuery(viewer EventViewer, channelID string) (string, []any) {
 	readable, args := readableChannelSQL("c", viewer)
-	err = db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(a.size_bytes), 0)
-FROM channels c CROSS JOIN messages m INDEXED BY messages_by_channel_sequence
-CROSS JOIN message_attachments a ON a.message_id = m.message_id AND a.removed_at_us IS NULL
-WHERE m.channel_id = c.channel_id AND (c.kind <> 'room' OR NOT (`+liveChannelSQL("c")+`)) AND NOT (`+readable+`)`, args...).Scan(&count, &bytes)
-	return count, bytes, err
+	query := `SELECT coalesce(sum(current_count), 0), coalesce(sum(current_bytes), 0)
+FROM channel_attachment_totals
+WHERE EXISTS (SELECT 1 FROM channels c WHERE c.channel_id=channel_attachment_totals.channel_id AND ` + readable + `)`
+	if channelID != "" {
+		query += " AND channel_id = ?"
+		args = append(args, channelID)
+	}
+	return query, args
 }
 
 // All identifiers and predicates are fixed by the callers. Only the one
