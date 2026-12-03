@@ -68,7 +68,7 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
           className="rounded-none border-0 border-b-2 border-transparent text-base font-medium after:hidden aria-selected:border-primary"
           aria-selected={family === tab} aria-controls={`${id}-choices`}
           tabIndex={family === (tab ?? avatarFamilyIDs[0]) ? 0 : -1} onClick={() => setPickedTab(family)}>
-          {avatarFamilies[family].label}
+          {t(`avatar.family.${family}`)}
         </Tab>)}
       </Tabs>
       {edges.left && <Button variant="ghost" size="icon-sm" type="button" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><span className="text-2xl leading-none">‹</span></Button>}

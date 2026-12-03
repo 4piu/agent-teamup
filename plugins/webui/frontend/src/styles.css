@@ -1297,3 +1297,6 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 
 /* AT-456: numbers that change in place keep their width. */
 time, .ui-badge, .icon-text, .unread-bar, .pairing-code-expiry, .question-count-badge, .attachment-page-number, .question-number { font-variant-numeric: tabular-nums; }
+
+/* AT-460: the Language select and its ⓘ share one line under the section title. */
+.language-control { display: flex; align-items: center; gap: var(--space-2); }

@@ -7,16 +7,16 @@ import {oklch} from "./color";
  * in both themes (accent-presets.test.ts), which a free choice could not guarantee.
  */
 export type AccentID = "teal" | "blue" | "violet" | "rose" | "amber" | "slate";
-export interface AccentPreset { id: AccentID; label: string; family: string; hue: number; chroma: number }
+export interface AccentPreset { id: AccentID; family: string; hue: number; chroma: number }
 
 export const defaultAccent: AccentID = "teal";
 export const accentPresets: AccentPreset[] = [
-  {id: "teal", label: "Teal", family: "teal-600", hue: 184.7, chroma: 0.118},
-  {id: "blue", label: "Blue", family: "blue-600", hue: 262.9, chroma: 0.245},
-  {id: "violet", label: "Violet", family: "violet-600", hue: 293, chroma: 0.281},
-  {id: "rose", label: "Rose", family: "rose-600", hue: 17.6, chroma: 0.253},
-  {id: "amber", label: "Amber", family: "amber-600", hue: 58.3, chroma: 0.179},
-  {id: "slate", label: "Slate", family: "slate-600", hue: 257.3, chroma: 0.043}
+  {id: "teal", family: "teal-600", hue: 184.7, chroma: 0.118},
+  {id: "blue", family: "blue-600", hue: 262.9, chroma: 0.245},
+  {id: "violet", family: "violet-600", hue: 293, chroma: 0.281},
+  {id: "rose", family: "rose-600", hue: 17.6, chroma: 0.253},
+  {id: "amber", family: "amber-600", hue: 58.3, chroma: 0.179},
+  {id: "slate", family: "slate-600", hue: 257.3, chroma: 0.043}
 ];
 export const isAccent = (value: unknown): value is AccentID => accentPresets.some((preset) => preset.id === value);
 
@@ -54,7 +54,7 @@ export function renderAccentCSS(): string {
   for (const preset of accentPresets) {
     const light = accentTokens(preset, "light"), dark = accentTokens(preset, "dark");
     const base = preset.id === defaultAccent;
-    lines.push(`/* ${preset.label}: ${preset.family} */`);
+    lines.push(`/* ${preset.id[0].toUpperCase()}${preset.id.slice(1)}: ${preset.family} */`);
     lines.push(block(base ? ":root" : `:root[data-accent="${preset.id}"]`, light));
     lines.push(`@media (prefers-color-scheme: dark) { ${block(base ? ':root:not([data-theme="light"])' : `:root[data-accent="${preset.id}"]:not([data-theme="light"])`, dark)} }`);
     lines.push(block(base ? ':root[data-theme="dark"]' : `:root[data-theme="dark"][data-accent="${preset.id}"]`, dark));

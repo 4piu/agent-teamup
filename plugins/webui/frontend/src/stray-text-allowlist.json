@@ -593,5 +593,30 @@
     "file": "trusted-clients-settings.tsx",
     "text": "trusted.addedLabel",
     "reason": "catalog key passed to slotted(), which puts the catalog sentence around the <time> element"
+  },
+  {
+    "file": "paths-fixture.ts",
+    "all": true,
+    "reason": "test fixture data shaped like room answers; never shown by the page"
+  },
+  {
+    "file": "question-fixtures.ts",
+    "all": true,
+    "reason": "test fixture data shaped like room answers; never shown by the page"
+  },
+  {
+    "file": "config-units.ts",
+    "text": "KB",
+    "reason": "unit symbol, the same in every supported language"
+  },
+  {
+    "file": "config-units.ts",
+    "text": "MB",
+    "reason": "unit symbol, the same in every supported language"
+  },
+  {
+    "file": "config-units.ts",
+    "text": "GB",
+    "reason": "unit symbol, the same in every supported language"
   }
 ]

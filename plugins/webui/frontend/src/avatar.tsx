@@ -10,19 +10,19 @@ import * as thumbs from "@dicebear/thumbs";
 import {memo, createContext, useContext} from "react";
 import type {Member} from "./types";
 
-function familyStyle(label: string, style: Style<object>) {
-  return {label, draw: (seed: string) => createAvatar(style, {seed, radius: 20}).toDataUri()};
+function familyStyle(style: Style<object>) {
+  return {draw: (seed: string) => createAvatar(style, {seed, radius: 20}).toDataUri()};
 }
 
 export const avatarFamilies = {
-  robots: familyStyle("Robots", robots),
-  thumbs: familyStyle("Thumbs", thumbs),
-  pixel: familyStyle("Pixel art", pixel),
-  faces: familyStyle("Faces", faces),
-  icons: familyStyle("Icons", icons),
-  identicon: familyStyle("Identicon", identicon),
-  shapes: familyStyle("Shapes", shapes),
-  initials: {label: "Initials", draw: drawInitials},
+  robots: familyStyle(robots),
+  thumbs: familyStyle(thumbs),
+  pixel: familyStyle(pixel),
+  faces: familyStyle(faces),
+  icons: familyStyle(icons),
+  identicon: familyStyle(identicon),
+  shapes: familyStyle(shapes),
+  initials: {draw: drawInitials},
 };
 
 export type AvatarFamily = keyof typeof avatarFamilies;

@@ -7,7 +7,7 @@ import {stylesheets, tokenBlock} from "./tokens-fixtures";
 describe("the accent presets", () => {
   it("are Teal (the default), Blue, Violet, Rose, Amber and Slate, each from a Tailwind family", () => {
     expect(accentPresets.map((preset) => preset.id)).toEqual(["teal", "blue", "violet", "rose", "amber", "slate"]);
-    expect(accentPresets.map((preset) => preset.label)).toEqual(["Teal", "Blue", "Violet", "Rose", "Amber", "Slate"]);
+    expect(accentPresets.map((preset) => preset.id)).toEqual(["teal", "blue", "violet", "rose", "amber", "slate"]);
     expect(defaultAccent).toBe("teal");
     for (const preset of accentPresets) expect(preset.family).toMatch(/^[a-z]+-600$/);
   });
@@ -65,10 +65,10 @@ const resolved = (preset: (typeof accentPresets)[number], theme: ThemeName) => (
 
 describe("preset × theme × pair contrast", () => {
   for (const preset of accentPresets) for (const theme of ["light", "dark"] as const) {
-    it(`${preset.label} in ${theme} meets every threshold`, () => {
+    it(`${preset.id} in ${theme} meets every threshold`, () => {
       const tokens = resolved(preset, theme);
       for (const pair of pairs.filter(pair => appliesTo(pair, theme))) {
-        expect(contrast(parseColor(tokens[pair.foreground]), parseColor(tokens[pair.background])), `${preset.label} ${theme}: ${pair.name}`).toBeGreaterThanOrEqual(pair.minimum);
+        expect(contrast(parseColor(tokens[pair.foreground]), parseColor(tokens[pair.background])), `${preset.id} ${theme}: ${pair.name}`).toBeGreaterThanOrEqual(pair.minimum);
       }
     });
   }
