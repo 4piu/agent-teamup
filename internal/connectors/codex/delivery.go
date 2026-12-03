@@ -22,8 +22,17 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 	defer cancelRuntime()
 	room.rollout.publishRuntime = func(patch connectorchat.RuntimePatch) error { return room.UpdateRuntime(runtimeCtx, patch) }
 	room.rollout.runtimeError = room.reportRuntimeError
+	room.rollout.publishLimit = func(observed localroom.LimitObservation) {
+		observed.Subject = room.subject
+		room.ObserveLimitDelivery(runtimeCtx, observed)
+	}
 	status, display, publish := room.rollout.publishable(time.Now())
 	room.nativeActivity = status
+	// A failed root turn has ended even if its display status is unavailable.
+	idle := status.Status == "idle" || status.Status == "unavailable" && room.rollout.busyRoot() == nil
+	if room.nativeIdle.Swap(idle) != idle {
+		room.DeliveryChanged()
+	}
 	if !publish {
 		return
 	}

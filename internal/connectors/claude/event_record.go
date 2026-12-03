@@ -21,10 +21,12 @@ import (
 // activity only; native routing gates use live hooks received by a running
 // connector.
 type eventRecord struct {
-	Status     string                `json:"status"`
-	Reason     *connectorchat.Reason `json:"reason"`
-	ObservedAt time.Time             `json:"observed_at"`
-	Event      string                `json:"event"`
+	Status        string                `json:"status"`
+	Reason        *connectorchat.Reason `json:"reason"`
+	ObservedAt    time.Time             `json:"observed_at"`
+	Event         string                `json:"event"`
+	Failure       string                `json:"failure,omitempty"`
+	PersonStarted bool                  `json:"person_started,omitempty"`
 }
 
 func (record eventRecord) agentStatus() localroom.AgentStatus {
@@ -136,7 +138,7 @@ func hookEventRecord(event, source, failure string, observed time.Time) (eventRe
 	if err != nil {
 		return eventRecord{}, false
 	}
-	return eventRecord{Status: status.Status, Reason: status.Reason, ObservedAt: observed, Event: name}, true
+	return eventRecord{Status: status.Status, Reason: status.Reason, ObservedAt: observed, Event: name, Failure: failure}, true
 }
 
 // eventRecordPollInterval is how often a connector re-reads its session's
@@ -203,6 +205,7 @@ func (connector *Connector) publishEventRecord(projectRoot string) {
 		if connector.ownPort != nil {
 			connector.ownPort.observeRecord(record)
 		}
+		connector.observeDeliveryLimit(connector.ctx, room, connector.expectedSubject, record.Event, record.Failure, record.PersonStarted, record.ObservedAt)
 		_ = connector.publishNewerStatus(connector.ctx, room, record.agentStatus())
 	}
 	connector.publishRuntimeRecord(projectRoot, room)

@@ -57,7 +57,7 @@
         "since": {"type": "string", "format": "date-time"},
         "resets_at": {"type": ["string", "null"], "format": "date-time"},
         "retry_at": {"type": "string", "format": "date-time"},
-        "source": {"type": "string", "minLength": 1},
+        "source": {"enum": ["claude", "codex", "opencode", "copilot"]},
         "refused": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/batch"}]}
       }
     },

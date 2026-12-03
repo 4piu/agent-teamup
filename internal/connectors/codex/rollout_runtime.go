@@ -72,6 +72,7 @@ func (observer *rolloutObserver) emitRuntime(line []byte) {
 		}
 		return
 	}
+	observer.observeLimitWindows(patch.Limits)
 	if patch.Empty() || observer.runtimeOverflow {
 		return
 	}

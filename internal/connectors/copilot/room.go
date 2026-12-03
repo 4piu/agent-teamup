@@ -101,10 +101,11 @@ func (room *copilotRoom) closedErr() error {
 
 func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorType string, observedAt time.Time) error {
 	room.mu.Lock()
-	status := room.status
+	previous := room.status
 	room.mu.Unlock()
+	status := previous
 	switch kind {
-	case "working":
+	case "working", "person_working":
 		if errorType != "" {
 			return errors.New("working signal cannot contain an error type")
 		}
@@ -121,6 +122,9 @@ func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorTyp
 			// provider limit recovered, so retain the earlier availability evidence.
 			status.workState = "idle"
 		}
+	case "failed":
+		status.workState = "unknown"
+		status.observedAt = observedAt.UTC()
 	case "error":
 		status = nativeStatus{availability: "unavailable", workState: "unknown", observedAt: observedAt.UTC()}
 		switch errorType {
@@ -139,15 +143,28 @@ func (room *copilotRoom) observeNativeSignal(ctx context.Context, kind, errorTyp
 		return errors.New("unsupported Copilot native status signal")
 	}
 	room.mu.Lock()
-	if !observedAt.Before(room.status.observedAt) {
+	fresh := !observedAt.Before(room.status.observedAt)
+	if fresh {
 		room.status = status
 	}
 	room.mu.Unlock()
+	if fresh {
+		o := copilotLimitObservation(room.subject, kind, errorType, previous, observedAt)
+		if o.Source != "" || o.Succeeded || o.PersonStarted {
+			room.ObserveLimitDelivery(ctx, o)
+		}
+	}
 	requestCtx, cancel := context.WithTimeout(connectorchat.Passive(ctx), roomRequestTimeout)
 	defer cancel()
 	room.publishMu.Lock()
 	defer room.publishMu.Unlock()
 	return room.UpdateStatus(requestCtx, room.agentStatus(time.Now().UTC()))
+}
+
+func (room *copilotRoom) resumeBusy() bool {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	return room.status.workState != "idle"
 }
 
 // agentStatus maps the latest native observation to the published status;

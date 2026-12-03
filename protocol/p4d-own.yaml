@@ -7,12 +7,20 @@ bridge_frames:   # on the existing connector ↔ plugin bridge (bridgeFrame {ver
     direction: connector → plugin
     frame: {version: 1, kind: "event", method: "mail.land", payload: {batch_id: "bat_…", prompt: "FMT-31 text", delivery: "queue | steer"}}
     delivery: "steer for an urgent landing while the session is busy; queue otherwise"
+    resume: "For the limit resume note only, adds resume: true and uses delivery: steer while the session is idle."
+  quota:
+    direction: plugin → connector
+    frame: {version: 1, kind: "request", method: "session.signal", payload: {kind: "provider.quota", retry_after_ms: "optional nonnegative integer"}}
+    source: "session.execution.failed whose error.type is provider.quota; copy error.retryAfterMs when present"
+  recovery:
+    direction: plugin → connector
+    frame: {version: 1, kind: "request", method: "session.signal", payload: {kind: "person_working | succeeded"}}
   land_result:
     direction: plugin → connector
     frame: {version: 1, kind: "event", method: "mail.land_result", payload: {batch_id: "bat_…", outcome: "accepted | refused", reason: "string, only with refused"}}
   removed: ["mailbox.wake"]
 native_call:   # what the plugin does for each `mail.land`
-  call: "ctx.session.prompt({sessionID, id, text, delivery, resume: false})"
+  call: "ctx.session.prompt({sessionID, id, text, delivery, resume: payload.resume === true})"
   sessionID: "the root session the bridge serves"
   id: "\"msg_\" + the batch ID's 26-character suffix (bat_X → msg_X)"
   text: "payload.prompt"

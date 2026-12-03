@@ -38,6 +38,7 @@ type ownDeliveryPort struct {
 	receiptTimeout time.Duration
 	mu             sync.Mutex
 	pending        *ownSubmission
+	busyForResume  func() bool
 }
 
 func newOwnDeliveryPort(send func(landPayload) error) *ownDeliveryPort {
@@ -48,6 +49,7 @@ func (*ownDeliveryPort) Name() string                           { return "Copilo
 func (*ownDeliveryPort) ReplayMode() localroom.ReplayMode       { return localroom.ReplayNewID }
 func (*ownDeliveryPort) Capacity() int64                        { return ownDeliveryCapacity }
 func (*ownDeliveryPort) EncodedSize(p connectorchat.Prompt) int { return len(p.Text) }
+func (p *ownDeliveryPort) ResumeBusy() bool                     { return p.busyForResume == nil || p.busyForResume() }
 func (*ownDeliveryPort) State() localroom.DeliveryAppState      { return localroom.DeliveryAppState{} }
 func (*ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) localroom.DeliveryResult {
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}

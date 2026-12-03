@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -544,25 +545,38 @@ func encodeBridgeResult(frame bridgeFrame, dispatch func() (any, error)) bridgeF
 
 // decodeSignal maps a native session signal to the published status. Only a
 // native observation implies busy or idle; attachment alone implies nothing.
-func decodeSignal(payload json.RawMessage) (localroom.AgentStatus, error) {
+func decodeSignal(subject string, now time.Time, payload json.RawMessage) (localroom.AgentStatus, localroom.LimitObservation, error) {
 	var input struct {
-		Kind string `json:"kind"`
+		Kind         string `json:"kind"`
+		RetryAfterMS *int64 `json:"retry_after_ms,omitempty"`
 	}
 	if err := decodePayload(payload, &input); err != nil {
-		return localroom.AgentStatus{}, err
+		return localroom.AgentStatus{}, localroom.LimitObservation{}, err
 	}
 	status := localroom.AgentStatus{Status: "unknown"}
-	now := time.Now().UTC()
+	observation := localroom.LimitObservation{Subject: subject, At: now}
+	if input.RetryAfterMS != nil && (input.Kind != "provider.quota" || *input.RetryAfterMS < 0 || *input.RetryAfterMS > int64(math.MaxInt64/time.Millisecond)) {
+		return status, observation, errors.New("invalid OpenCode quota retry interval")
+	}
 	switch input.Kind {
-	case "working":
+	case "working", "person_working":
 		status.Status, status.ObservedAt = "busy", &now
-	case "idle":
+		observation.PersonStarted = input.Kind == "person_working"
+	case "idle", "succeeded", "provider.quota":
 		status.Status, status.ObservedAt = "idle", &now
+		observation.Succeeded = input.Kind == "succeeded"
+		if input.Kind == "provider.quota" {
+			observation.Source = "opencode"
+			if input.RetryAfterMS != nil {
+				reset := now.Add(time.Duration(*input.RetryAfterMS) * time.Millisecond)
+				observation.ResetsAt = &reset
+			}
+		}
 	case "waiting", "unknown":
 	default:
-		return localroom.AgentStatus{}, errors.New("invalid OpenCode session signal")
+		return status, observation, errors.New("invalid OpenCode session signal")
 	}
-	return status, nil
+	return status, observation, nil
 }
 
 // runtimeSource names the OpenCode session read as the source of each item.

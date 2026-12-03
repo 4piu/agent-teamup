@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
@@ -32,6 +33,7 @@ type localRoom struct {
 
 	// The own-session observer exclusively owns native activity observation.
 	nativeActivity nativeActivity
+	nativeIdle     atomic.Bool
 	rollout        *rolloutObserver
 	runtimeWarned  bool
 	wake           chan struct{} // a hook changed the display; publish it now

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
 )
 
 const (
@@ -35,6 +36,8 @@ type rolloutObserver struct {
 	locate          func() (string, error)
 	lastSearch      time.Time
 	publishRuntime  func(connectorchat.RuntimePatch) error
+	publishLimit    func(localroom.LimitObservation)
+	limitRefusalAt  time.Time
 	runtimeError    func(error)
 	runtimePending  connectorchat.RuntimePatch // temporary batch, cleared after each poll
 	runtimeOverflow bool
@@ -79,10 +82,13 @@ type rolloutRecord struct {
 	Timestamp string `json:"timestamp"`
 	Type      string `json:"type"`
 	Payload   struct {
-		Type       string           `json:"type"`
-		TurnID     string           `json:"turn_id"`
-		RootTurnID string           `json:"root_turn_id"`
-		Error      *json.RawMessage `json:"error"`
+		Type            string           `json:"type"`
+		TurnID          string           `json:"turn_id"`
+		RootTurnID      string           `json:"root_turn_id"`
+		Error           *json.RawMessage `json:"error"`
+		TurnAttribution struct {
+			Trigger string `json:"turn_trigger"`
+		} `json:"turn_attribution"`
 	} `json:"payload"`
 }
 
@@ -409,6 +415,9 @@ func (observer *rolloutObserver) apply(record *rolloutRecord) bool {
 	case "task_started":
 		observer.open[turn] = record
 		if record.Payload.RootTurnID == "" || record.Payload.RootTurnID == turn {
+			if observer.live {
+				observer.observeLimitTurn(record)
+			}
 			observer.roots[turn] = record
 		}
 		if observer.live {
@@ -422,6 +431,9 @@ func (observer *rolloutObserver) apply(record *rolloutRecord) bool {
 		delete(observer.open, turn)
 		delete(observer.liveOpen, turn)
 		if start.Payload.RootTurnID == "" || start.Payload.RootTurnID == turn {
+			if observer.live {
+				observer.observeLimitTurn(record)
+			}
 			observer.settled = true
 		}
 		// Keep a completed root's start while a child is still open, so child

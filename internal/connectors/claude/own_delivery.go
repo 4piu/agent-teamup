@@ -106,7 +106,7 @@ func (p *ownDeliveryPort) observeStatus(source, event string, status localroom.A
 		previousStatus = p.activity.status.Status
 	}
 	p.activity = selected
-	p.busy = selected.status.Status != "idle"
+	p.busy = selected.status.Status != "idle" && (selected.event != "stop_failure" || selected.status.Reason == nil || selected.status.Reason.Code != "rate_limited")
 	if p.tracing && selected.status.Status != previousStatus {
 		p.traceActivityLocked(*selected)
 	}
@@ -140,7 +140,7 @@ func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Pr
 	if err := parent.Err(); err != nil {
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryRefused, Err: err}
 	}
-	header, _, _ := strings.Cut(prompt.Text, "\n")
+	header := deliveryHeader(prompt.Text)
 	pending := &ownSubmission{header: header, accepted: make(chan struct{}, 1)}
 	p.mu.Lock()
 	if !p.lookedUp {

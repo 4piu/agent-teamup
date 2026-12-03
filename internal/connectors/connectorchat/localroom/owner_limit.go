@@ -87,16 +87,17 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 	}
 	observedAt := o.At.UTC()
 	r.LimitObservedAt = &observedAt
+	retryBase := observedAt
 	if o.ResetOnly {
-		observedAt = h.Since
+		retryBase = h.Since
 	}
 	h.ResetsAt = nil
 	interval := a.room.deliverySettings().LimitRetryIntervalMS
-	h.RetryAt = observedAt.Add(time.Duration(interval) * time.Millisecond)
+	h.RetryAt = retryBase.Add(time.Duration(interval) * time.Millisecond)
 	if o.ResetsAt != nil {
 		reset := o.ResetsAt.UTC()
 		h.ResetsAt = &reset
-		if reset.After(observedAt) && reset.Before(h.RetryAt) {
+		if reset.After(retryBase) && reset.Before(h.RetryAt) {
 			h.RetryAt = reset
 		}
 	}

@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
+	"github.com/4piu/agent-teamup/internal/identity"
 )
 
 var tmuxBatchHeader = regexp.MustCompile(`^Teamup mail(: (1 message|[0-9]+ messages))? · batch bat_([0-9a-z]{26})$`)
@@ -67,12 +70,21 @@ func (submitter *TmuxSubmitter) Submit(ctx context.Context, prompt string) error
 	}
 	submitter.mu.Lock()
 	defer submitter.mu.Unlock()
-	header, _, _ := strings.Cut(prompt, "\n")
-	match := tmuxBatchHeader.FindStringSubmatch(header)
-	if match == nil {
+
+	match := tmuxBatchHeader.FindStringSubmatch(deliveryHeader(prompt))
+	var name string
+	if prompt == connectorchat.LimitResumeNote {
+		id, err := identity.Generate("bat")
+		if err != nil {
+			return &DriverError{Operation: "validate-terminal-input", DefiniteNoEffect: true, Cause: err}
+		}
+		name = "teamup-" + strings.TrimPrefix(id, "bat_")
+	} else if match != nil {
+		name = "teamup-" + match[3]
+	} else {
 		return &DriverError{Operation: "validate-terminal-input", DefiniteNoEffect: true, Cause: errors.New("invalid Teamup batch header")}
 	}
-	name := "teamup-" + match[3]
+
 	load := exec.CommandContext(ctx, submitter.executable, "load-buffer", "-b", name, "-")
 	load.Stdin = strings.NewReader(prompt)
 	cleanup := func() {

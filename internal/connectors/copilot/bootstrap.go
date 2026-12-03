@@ -440,11 +440,12 @@ function queueLanding(payload) {
 }
 
 `)
+	output.WriteString("let nativeSignals = Promise.resolve();\n")
 	output.WriteString("function publishNativeSignal(kind, errorType) {\n")
 	output.WriteString("  if (!ready || closing) return;\n")
 	output.WriteString("  const payload = { kind };\n")
 	output.WriteString("  if (errorType !== undefined) payload.error_type = errorType;\n")
-	output.WriteString("  void requestBridge(\"session.signal\", payload).catch(() => {});\n")
+	output.WriteString("  nativeSignals = nativeSignals.then(() => requestBridge(\"session.signal\", payload)).catch(() => {});\n")
 	output.WriteString("}\n\n")
 	output.WriteString("function stopBridge() {\n")
 	output.WriteString("  if (closing) return;\n")
@@ -614,12 +615,28 @@ bridge.stderr.on("data", (chunk) => {
 	output.WriteString("  void reportBridgeStop();\n")
 	output.WriteString("});\n\n")
 
-	output.WriteString("session.on(\"assistant.turn_start\", (event) => { if (event?.type === \"assistant.turn_start\" && event.agentId === undefined) publishNativeSignal(\"working\"); });\n")
-	output.WriteString("session.on(\"session.idle\", (event) => { if (event?.type === \"session.idle\" && event.agentId === undefined) publishNativeSignal(\"idle\"); });\n")
-	output.WriteString("session.on(\"session.error\", (event) => {\n")
-	output.WriteString("  const errorType = event?.data?.errorType;\n")
-	output.WriteString("  if (event?.type === \"session.error\" && event.agentId === undefined && [\"authentication\", \"authorization\", \"quota\", \"rate_limit\"].includes(errorType)) publishNativeSignal(\"error\", errorType);\n")
-	output.WriteString("});\n")
+	output.WriteString(`let personTurn;
+session.on("user.message", (event) => {
+  if (event?.type !== "user.message" || event.agentId !== undefined || typeof event.data?.turnId !== "string") return;
+  if (event.data.source !== "agent-teamup" && event.data.source !== "memory") personTurn = event.data.turnId;
+});
+session.on("assistant.turn_start", (event) => {
+  if (event?.type !== "assistant.turn_start" || event.agentId !== undefined) return;
+  publishNativeSignal(personTurn !== undefined && event.data?.turnId === personTurn ? "person_working" : "working");
+  personTurn = undefined;
+});
+session.on("session.idle", (event) => {
+  if (event?.type !== "session.idle" || event.agentId !== undefined) return;
+  if (event.data?.aborted === true) publishNativeSignal("failed");
+  publishNativeSignal("idle");
+});
+session.on("session.error", (event) => {
+  if (event?.type !== "session.error" || event.agentId !== undefined) return;
+  const errorType = event.data?.errorType;
+  if (["authentication", "authorization", "quota", "rate_limit"].includes(errorType)) publishNativeSignal("error", errorType);
+  else publishNativeSignal("failed");
+});
+`)
 	output.WriteString("session.on(\"session.shutdown\", stopBridge);\n")
 	output.WriteString("process.stdin.once(\"end\", stopBridge);\n")
 	output.WriteString("process.stdin.once(\"close\", stopBridge);\n")

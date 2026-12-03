@@ -181,7 +181,9 @@ export default {
           if (this.readyState && hasExactKeys(frame, ["version", "kind", "method", "payload"]) &&
               frame.version === 1 && frame.kind === "event" && frame.method === "mail.land") {
             const land = frame.payload;
-            if (!hasExactKeys(land, ["batch_id", "prompt", "delivery"]) ||
+            const ordinary = hasExactKeys(land, ["batch_id", "prompt", "delivery"]);
+            const resume = hasExactKeys(land, ["batch_id", "prompt", "delivery", "resume"]) && land.resume === true && land.delivery === "steer";
+            if ((!ordinary && !resume) ||
                 !/^bat_[0123456789abcdefghjkmnpqrstvwxyz]{25}[048cgmrw]$/.test(land.batch_id) ||
                 typeof land.prompt !== "string" || !land.prompt || (land.delivery !== "queue" && land.delivery !== "steer")) {
               this.stop(new Error("Teamup connector sent an invalid mail landing")); return;
@@ -259,8 +261,11 @@ export default {
         return this.contextTail;
       }
 
-      signal(kind) {
-        if (this.readyState && !this.stopping) void this.request("session.signal", { kind }).catch(() => {});
+      signal(kind, retryAfterMs) {
+        if (!this.readyState || this.stopping) return;
+        const payload = { kind };
+        if (Number.isSafeInteger(retryAfterMs) && retryAfterMs >= 0) payload.retry_after_ms = retryAfterMs;
+        this.signalTail = (this.signalTail ?? Promise.resolve()).then(() => this.request("session.signal", payload)).catch(() => {});
       }
 
       stop(reason = new Error("Teamup bridge stopped")) {
@@ -382,6 +387,9 @@ export default {
       if (bridge.landing) clearTimeout(bridge.landing.timer);
       const attempt = { id: "msg_" + land.batch_id.slice(4) };
       bridge.landing = attempt;
+      bridge.teamupInbox ??= new Set();
+      bridge.teamupInbox.add(attempt.id);
+      if (bridge.teamupInbox.size > 100) bridge.teamupInbox.delete(bridge.teamupInbox.values().next().value);
       const current = () => !closing && !bridge.stopping && bridges.get(bridge.sessionID) === bridge && bridge.landing === attempt;
       const finish = (payload) => {
         if (!current()) return;
@@ -391,7 +399,7 @@ export default {
       };
       attempt.timer = setTimeout(() => finish(), landObservationTimeout);
       attempt.timer.unref();
-      void Promise.resolve().then(() => ctx.session.prompt({sessionID: bridge.sessionID, id: attempt.id, text: land.prompt, delivery: land.delivery, resume: false})).then((item) => {
+      void Promise.resolve().then(() => ctx.session.prompt({sessionID: bridge.sessionID, id: attempt.id, text: land.prompt, delivery: land.delivery, resume: land.resume === true})).then((item) => {
         if (item?.id === attempt.id && item?.sessionID === bridge.sessionID) finish({outcome: "accepted"});
       }, (error) => {
         // Cut by UTF-8 bytes, retaining complete characters.
@@ -483,11 +491,22 @@ export default {
           if (!bridge) continue;
           if (event.type === "session.inbox.enqueued" && typeof event.data.inboxID === "string") {
             console.warn("Teamup: OpenCode inbox enqueued " + boundedError(event.data.inboxID) + " in " + sessionID);
+            if (event.data.item?.type === "user" && !bridge.teamupInbox?.has(event.data.inboxID)) {
+              bridge.personInbox ??= new Set();
+              bridge.personInbox.add(event.data.inboxID);
+              if (bridge.personInbox.size > 100) bridge.personInbox.delete(bridge.personInbox.values().next().value);
+            }
+          } else if (event.type === "session.inbox.delivered") {
+            if (bridge.personInbox?.delete(event.data.inboxID)) bridge.signal("person_working");
+            bridge.teamupInbox?.delete(event.data.inboxID);
           } else if (event.type === "session.execution.started") {
             bridge.signal("working");
             wantRuntime(bridge);
           } else if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
-            bridge.signal("idle");
+            if (event.type === "session.execution.succeeded") bridge.signal("succeeded");
+            else if (event.type === "session.execution.failed" && event.data.error?.type === "provider.quota") {
+              bridge.signal("provider.quota", event.data.error.retryAfterMs);
+            } else bridge.signal("idle");
             wantRuntime(bridge);
           }
         }

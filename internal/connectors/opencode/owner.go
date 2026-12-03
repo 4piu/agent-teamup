@@ -79,6 +79,7 @@ type byocOwner struct {
 	mu           sync.Mutex
 	closed       bool
 	nativeBusy   bool
+	nativeKnown  bool
 	active       *byocAttachment
 	retired      []*byocAttachment
 	refusal      error
@@ -322,7 +323,7 @@ func (o *byocOwner) attachLocked(setup context.Context) (*byocAttachment, error)
 		return nil, failure
 	}
 	o.active, o.refusal = a, nil
-	o.nativeBusy = false
+	o.nativeBusy, o.nativeKnown = false, false
 	o.presentation.mu.Lock()
 	o.presentation.active = room
 	o.presentation.instructionPresentation.capture(room)
@@ -491,7 +492,7 @@ func (o *byocOwner) join(ctx context.Context, payload json.RawMessage) (map[stri
 }
 
 func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, error) {
-	status, err := decodeSignal(payload)
+	status, observation, err := decodeSignal(o.subject, time.Now().UTC(), payload)
 	if err != nil {
 		return nil, err
 	}
@@ -510,8 +511,16 @@ func (o *byocOwner) signal(ctx context.Context, payload json.RawMessage) (any, e
 	o.mu.Lock()
 	if o.active == a {
 		o.nativeBusy = status.Status == "busy"
+		o.nativeKnown = status.Status == "busy" || status.Status == "idle"
 	}
 	o.mu.Unlock()
+
+	if observer, ok := a.room.(interface {
+		ObserveLimitDelivery(context.Context, localroom.LimitObservation)
+	}); ok &&
+		(observation.Succeeded || observation.PersonStarted || observation.Source != "") {
+		observer.ObserveLimitDelivery(ctx, observation)
+	}
 	if err := a.room.UpdateStatus(ctx, status); err != nil {
 		return nil, err
 	}

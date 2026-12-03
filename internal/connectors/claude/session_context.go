@@ -29,15 +29,16 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 		return nil
 	}
 	var hook struct {
-		SessionID      string `json:"session_id"`
-		HookEventName  string `json:"hook_event_name"`
-		Source         string `json:"source"`
-		AgentID        string `json:"agent_id"`
-		Error          string `json:"error"`
-		CWD            string `json:"cwd"`
-		Model          any    `json:"model"`
-		TranscriptPath string `json:"transcript_path"`
-		SessionTitle   string `json:"session_title"`
+		SessionID      string  `json:"session_id"`
+		HookEventName  string  `json:"hook_event_name"`
+		Source         string  `json:"source"`
+		AgentID        string  `json:"agent_id"`
+		Error          string  `json:"error"`
+		Prompt         *string `json:"prompt"`
+		CWD            string  `json:"cwd"`
+		Model          any     `json:"model"`
+		TranscriptPath string  `json:"transcript_path"`
+		SessionTitle   string  `json:"session_title"`
 	}
 	if json.Unmarshal(data, &hook) != nil {
 		return nil
@@ -49,6 +50,9 @@ func RunSessionContext(input io.Reader, output, diagnostics io.Writer) error {
 	// Subagent events describe a subagent's turn, not the session's.
 	if hook.AgentID == "" {
 		if record, ok := hookEventRecord(hook.HookEventName, hook.Source, hook.Error, observed); ok {
+			if record.Event == "user_prompt_submit" && hook.Prompt != nil {
+				record.PersonStarted = !isDeliveryPrompt(*hook.Prompt)
+			}
 			if err := recordHookEvent(hook.CWD, hook.SessionID, record); err != nil {
 				fmt.Fprintf(diagnostics, "teamup: Claude lifecycle record not written: %v\n", err)
 			}

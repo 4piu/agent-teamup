@@ -19,6 +19,7 @@ type mailLandEvent struct {
 	BatchID  string `json:"batch_id"`
 	Prompt   string `json:"prompt"`
 	Delivery string `json:"delivery"`
+	Resume   bool   `json:"resume,omitempty"`
 }
 
 func landFrame(land mailLandEvent) bridgeFrame {
@@ -52,8 +53,18 @@ func (*ownLandPort) State() localroom.DeliveryAppState {
 	// Native queue scheduling accepts normal/low even while the app is busy.
 	return localroom.DeliveryAppState{}
 }
+func (p *ownLandPort) ResumeBusy() bool {
+	p.owner.mu.Lock()
+	defer p.owner.mu.Unlock()
+	return !p.owner.nativeKnown || p.owner.nativeBusy
+}
+
 func (*ownLandPort) EncodedSize(prompt connectorchat.Prompt) int {
-	encoded, err := json.Marshal(landFrame(mailLandEvent{BatchID: prompt.BatchID, Prompt: prompt.Text, Delivery: "queue"}))
+	delivery := "queue"
+	if prompt.Resume {
+		delivery = "steer"
+	}
+	encoded, err := json.Marshal(landFrame(mailLandEvent{BatchID: prompt.BatchID, Prompt: prompt.Text, Delivery: delivery, Resume: prompt.Resume}))
 	if err != nil {
 		return -1
 	}
@@ -81,13 +92,13 @@ func (p *ownLandPort) Submit(parent context.Context, prompt connectorchat.Prompt
 	busy := p.owner.nativeBusy
 	p.owner.mu.Unlock()
 	delivery := "queue"
-	if urgent && busy {
+	if prompt.Resume || urgent && busy {
 		delivery = "steer"
 	}
 	if p.owner.onLand == nil {
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: errors.New("OpenCode bridge is unavailable")}
 	}
-	if err := p.owner.onLand(mailLandEvent{BatchID: prompt.BatchID, Prompt: prompt.Text, Delivery: delivery}); err != nil {
+	if err := p.owner.onLand(mailLandEvent{BatchID: prompt.BatchID, Prompt: prompt.Text, Delivery: delivery, Resume: prompt.Resume}); err != nil {
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: err}
 	}
 	select {

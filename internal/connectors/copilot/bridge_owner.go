@@ -179,6 +179,7 @@ func (o *bridgeOwner) attachLocked(ctx context.Context) (*bridgeAttachment, erro
 		return nil, errors.New("Copilot factory returned no attachment")
 	}
 	a := &bridgeAttachment{room: room, delivery: newOwnDeliveryPort(o.onLand), stop: make(chan struct{}), watchDone: make(chan struct{}), done: make(chan struct{})}
+	a.delivery.busyForResume = room.resumeBusy
 	o.mu.Lock()
 	value := room.Attachment()
 	invalid := o.closed || ctx.Err() != nil || o.ctx.Err() != nil || value.NativeSubject != o.hello.SessionID || room.closedErr() != nil

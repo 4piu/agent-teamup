@@ -53,6 +53,7 @@ func (ownQueuePort) Name() string                           { return "Codex" }
 func (ownQueuePort) Capacity() int64                        { return ownQueueCapacity }
 func (ownQueuePort) EncodedSize(p connectorchat.Prompt) int { return len(p.Text) }
 func (ownQueuePort) State() localroom.DeliveryAppState      { return localroom.DeliveryAppState{} }
+func (p ownQueuePort) ResumeBusy() bool                     { return !p.room.nativeIdle.Load() }
 func (p ownQueuePort) Submit(ctx context.Context, prompt connectorchat.Prompt, _ bool) localroom.DeliveryResult {
 	result := runNativeQueue(ctx, p.room.codexBinary, p.room.subject, prompt.Text)
 	switch result.state {

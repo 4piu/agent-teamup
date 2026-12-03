@@ -524,6 +524,9 @@ func (connector *Connector) sessionEvent(ctx context.Context, _ *mcp.CallToolReq
 			return nil, sessionEventOutput{}, connector.abandonUnpumped(room, err)
 		}
 	}
+	person := input.Prompt != nil && connector.ownPort != nil && !connector.ownPort.ownsPrompt(*input.Prompt)
+	connector.observeDeliveryLimit(ctx, room, input.NativeSubject, input.Event, input.Error, person, *status.ObservedAt)
+
 	if err := connector.publishNewerStatus(ctx, room, status); err != nil {
 		return nil, sessionEventOutput{}, err
 	}

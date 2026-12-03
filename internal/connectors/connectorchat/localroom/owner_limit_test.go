@@ -21,7 +21,7 @@ func TestOwnerLimitResumeReplaysOnlyUnsettledMail(t *testing.T) {
 				f.observeLimit(LimitObservation{Succeeded: true})
 			}
 			reset := f.clock().Add(time.Minute)
-			f.observeLimit(LimitObservation{Source: "provider.quota", ResetsAt: &reset})
+			f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
 			f.add("urgent", 31)
 			f.pump()
 			if f.port.submissions != 1 || f.actor.record.DeliveredThrough != 1 || f.actor.record.LimitHold == nil {
