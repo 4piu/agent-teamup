@@ -313,6 +313,8 @@ describe("a replaced tab makes no further request (AT-474, R-38)",()=>{
   const refusal=await access.wait().then(()=>undefined,(error:unknown)=>error);
   expect(refusal).toBeInstanceOf(HTTPError);expect((refusal as HTTPError).status).toBe(401);
   expect(((refusal as HTTPError).document as {error:{code:string}}).error.code).toBe("replaced");
+  // The local refusal holds no words: the page shows its own catalog sentence for a replaced tab (AT-460 L-10, L-11).
+  expect((refusal as HTTPError).document).toEqual({error:{code:"replaced"}});
   expect(closed).toBe(true);expect(access.state).not.toBe("denied");
  }));
  it("a replaced seen only by the lease renewal ends the room view blocked replaced, with no room request made",()=>withClock(async()=>{

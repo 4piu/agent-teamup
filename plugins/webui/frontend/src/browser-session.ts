@@ -11,8 +11,9 @@ export function authDenied(error: unknown): boolean {
 export function tabReplaced(error: unknown): boolean {
   return error instanceof HTTPError && error.status === 401 && (error.document as {error?: {code?: string}} | null | undefined)?.error?.code === "replaced";
 }
+/** The refusal the session makes locally once replaced: the room answers 401 `replaced` and this mimics only its code. The page shows its own catalog sentence (`app.replaced`); this body's text is never shown, so it carries none. */
 function replacedRefusal(): HTTPError {
-  return new HTTPError(401, {error: {code: "replaced", message: "This tab was replaced by a newer one."}});
+  return new HTTPError(401, {error: {code: "replaced"}});
 }
 /** One activation attempt is abandoned after this long and counts as a network failure. */
 export const activationTimeoutMs = 10_000;
