@@ -52,9 +52,8 @@ export class ConfigSettingsStore {
   private listeners = new Set<()=>void>();
   private read = 0;
   private inflight?: Promise<ConfigDocument | undefined>;
-  private followUp?: Promise<ConfigDocument | undefined>;
-  private invalidated = false;
-  private waiting: Array<() => void> = [];
+  private queue: Array<(document: ConfigDocument | undefined) => void> = [];
+  private readBackReady = false;
   private reloadTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly transport: RoomTransport, private readonly confirmed?: (document: ConfigDocument) => void) {}
   current = (): View => this.view;
@@ -68,46 +67,35 @@ export class ConfigSettingsStore {
     },10000);
   }
   /**
-   * CF-3: one read at a time. A read asked for while another is in flight isn't sent then; one read is sent when the one in flight
-   * ends, and its answer serves every request made meanwhile. A request during a save or reload waits for it (C-1).
+   * CF-3: one read at a time. A request made while a read is in flight, or while a save or reload runs, waits; one read is sent when
+   * it can be (the one in flight has ended, the save or reload is over or is sending its own read-back), and its answer serves every
+   * request made before it was sent. A request made after it was sent needs the next read.
    */
-  async load(): Promise<void> {
-    if (this.view.saving || this.view.reloading) {
-      this.invalidated = true;
-      return new Promise<void>(resolve => {this.waiting.push(resolve);});
-    }
-    await this.queuedRead();
+  load(): Promise<void> { return this.request().then(() => undefined); }
+  private request(): Promise<ConfigDocument | undefined> {
+    return new Promise(resolve => {this.queue.push(resolve);this.pump();});
   }
-  /** Every GET goes through here (CF-3): one at a time, and a read asked for while one is in flight is the one that follows it. */
-  private queuedRead(): Promise<ConfigDocument | undefined> {
-    if (this.inflight === undefined) return this.startRead();
-    this.followUp ??= this.inflight.then(() => {this.followUp = undefined; return this.startRead();});
-    return this.followUp;
-  }
-  /** For a part that shows the document: a read only when nothing has been read, nothing is being read and no read has failed (a failed one has its own Retry). */
-  ensure(): void {
-    if (this.view.document === undefined && this.view.error === undefined && this.inflight === undefined && !this.view.saving && !this.view.reloading) void this.load();
-  }
-  private startRead(): Promise<ConfigDocument | undefined> {
+  /** Sends the next read when nothing is in flight and no save or reload is running (its own read-back excepted); who it serves is decided here, as it starts. */
+  private pump(): void {
+    if (this.inflight !== undefined || this.queue.length === 0) return;
+    if ((this.view.saving || this.view.reloading) && !this.readBackReady) return;
+    const covered = this.queue.splice(0);
     const reading = this.readDocument();
     this.inflight = reading;
-    void reading.finally(() => {if (this.inflight === reading) this.inflight = undefined;});
-    return reading;
+    void reading.then(document => {
+      this.inflight = undefined;
+      for (const resolve of covered) resolve(document);
+      this.pump();
+    });
   }
-  /**
-   * The read after a save or a reload (R-3a). It is a queued read, and it also serves the requests made while the operation ran: it
-   * starts after them, so a separate read for them would add nothing.
-   */
+  /** For a part that shows the document: a read only when nothing has been read, nothing is being read or waiting and no read has failed (a failed one has its own Retry). */
+  ensure(): void {
+    if (this.view.document === undefined && this.view.error === undefined && this.inflight === undefined && this.queue.length === 0 && !this.view.saving && !this.view.reloading) void this.load();
+  }
+  /** The read after a save or a reload (R-3a): the one read that starts once the write has answered, serving every request made meanwhile. */
   private async readBack(): Promise<ConfigDocument | undefined> {
-    const covered = this.waiting.splice(0);
-    this.invalidated = false;
-    try { return await this.queuedRead(); } finally { for (const resolve of covered) resolve(); }
-  }
-  /** One read after a save or reload ends, for the requests made during it; their callers are answered by it (C-2). */
-  private refreshAfter(refresh: boolean) {
-    if (!refresh) return;
-    const waiters = this.waiting.splice(0);
-    void this.queuedRead().finally(() => {for (const resolve of waiters) resolve();});
+    this.readBackReady = true;
+    try { return await this.request(); } finally { this.readBackReady = false; }
   }
   private async readDocument(): Promise<ConfigDocument | undefined> {
     const request = ++this.read;
@@ -128,8 +116,7 @@ export class ConfigSettingsStore {
       return document;
     } catch (error) {this.publish({problems:configSaveFailure(error,key).problems});throw error;}
     finally {
-      const refresh = this.invalidated;this.invalidated = false;this.publish({saving:undefined});
-      this.refreshAfter(refresh);
+      this.publish({saving:undefined});this.pump();
     }
   }
   async reload(): Promise<void> {
@@ -142,6 +129,6 @@ export class ConfigSettingsStore {
       const confirmed = await this.readBack();
       if (confirmed) this.publish({reloadVersion:this.view.reloadVersion+1});
     } catch (error) {this.showReloadResult(failureShown(error));}
-    finally {const refresh = this.invalidated;this.invalidated = false;this.publish({reloading:false});this.refreshAfter(refresh);}
+    finally {this.publish({reloading:false});this.pump();}
   }
 }

@@ -168,3 +168,31 @@ it("U-1 CF-3 a request made while a save runs is served by the save's read-back,
   release({});await saving;await waiter;
   expect(gets).toBe(1);expect(answered).toBe(true);
 });
+
+it("U-1 CF-3 a request made before the read-back starts is served by it: startup, read-back and a request meanwhile are two GETs", async()=>{
+  const {store,fetchJSON}=setup();
+  const gets:Array<(value:unknown)=>void>=[];
+  fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>init?.method==="PUT"?Promise.resolve({}):new Promise(resolve=>{gets.push(resolve);}));
+  const startup=store.load();
+  const saving=store.save({expected_revision:"r1",values:{timeout_ms:2000}});
+  await turns();
+  const meanwhile=store.load();
+  gets[0]({...config(),revision:"startup"});await turns();
+  expect(gets).toHaveLength(2);
+  gets[1]({...config(),revision:"readback"});await Promise.all([startup,saving,meanwhile]);
+  expect(gets).toHaveLength(2);expect(store.current().document?.revision).toBe("readback");
+});
+it("U-1 CF-3 a read queued behind one in flight does not start while a save is writing; the read-back serves it", async()=>{
+  const {store,fetchJSON}=setup();
+  const gets:Array<(value:unknown)=>void>=[];let releasePut!:(value:unknown)=>void;
+  fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>init?.method==="PUT"?new Promise(resolve=>{releasePut=resolve;}):new Promise(resolve=>{gets.push(resolve);}));
+  const startup=store.load();
+  const queued=store.load();
+  const saving=store.save({expected_revision:"r1",values:{timeout_ms:2000}});
+  gets[0]({...config(),revision:"startup"});await turns();
+  expect(gets).toHaveLength(1);expect(store.current().document).toBeUndefined();
+  releasePut({});await turns();
+  expect(gets).toHaveLength(2);
+  gets[1]({...config(),revision:"readback"});await Promise.all([startup,queued,saving]);
+  expect(gets).toHaveLength(2);expect(store.current().document?.revision).toBe("readback");
+});
