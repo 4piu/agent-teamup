@@ -951,7 +951,6 @@ export class RoomController {
     // replays any later change.
     // OL-5: the generation of every owed entry when this refresh starts; it settles only entries whose generation hasn't moved.
     const owedAtStart = this.owed.refreshStart();
-    const failedAtStart = reconnect ? this.owed.failedNow() : undefined;
     this.refreshGeneration = this.owed.generationNow();
     // A refresh while connected keeps the open stream: it re-reads the room
     // beside it, and events arriving meanwhile schedule another refresh.
@@ -1077,7 +1076,7 @@ export class RoomController {
       // OL-5: an entry whose message the refresh read is settled. Every other entry stays and is read next.
       this.owed.refreshEnd(owedAtStart, fresh);
       // R-34a: the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
-      if (failedAtStart) this.owed.requeueFailed(this.clock(), failedAtStart); // only reads already failed when the refresh started
+      if (reconnect) this.owed.requeueFailed(this.clock());
       this.syncNotice();
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one

@@ -711,7 +711,7 @@ it("OL-9 drains queued arrivals after a full batch fails", async () => {
   } finally { controller.stop(); }
 });
 
-it("R-34a leaves a read that fails after the stream reopens on the notice", async () => {
+it("R-34a retries a read that fails while the reconnect refresh is out", async () => {
   const {room, controller} = await started({[channelA]: range(1, 190)});
   const batch = "/api/v1/messages:batch-get";
   const snapshot = "/api/v1/snapshot";
@@ -752,7 +752,7 @@ it("R-34a leaves a read that fails after the stream reopens on the notice", asyn
     await settle(60);
 
     expect(room.since(mark).filter(path => path === snapshot)).toHaveLength(1);
-    noBatchSince(room, mark);
-    expect(controller.current().outOfDate).toBe(true);
+    expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[retained]]);
+    expect(controller.current().outOfDate).toBe(false);
   } finally { controller.stop(); }
 });
