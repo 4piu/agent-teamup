@@ -15,6 +15,7 @@ import {failureShown} from "./failure";
 import {revealEvent} from "./conversation-scroll";
 import {measureUnfoldEvent} from "./conversation-virtual";
 import {useOpenFailure} from "./open-failure";
+import {ReadOnlyQuestions} from "./question-form";
 import {measureFoldSoon, overFold} from "./fold-measure";
 
 /** What a reply shows of the message it answers. */
@@ -135,7 +136,9 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
         {message.reply_by && <span className="reply-deadline">{t("message.replyBy", {deadline: formatReplyDeadline(message.reply_by, {now, timeZone})})}</span>}</span>
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
-    <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
+    {message.question_batch_answer
+      ? <div className="message-body"><div id={bodyID} className="message-content message-answer"><ReadOnlyQuestions batch={message.question_batch_answer} answers={message.question_batch_answer.answers} /></div></div>
+      : <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>}
     {/* Below the body, where the folded text continues. */}
     {foldable && <Button variant="link" type="button" className="fold-toggle ui-text-action" aria-expanded={expanded} aria-controls={bodyID}
       onClick={(event) => {

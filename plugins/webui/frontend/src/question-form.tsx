@@ -199,7 +199,7 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
 }
 
 /** The questions with given answers (submitted, or a frozen submission), read-only. */
-function ReadOnlyQuestions({batch, answers}: {batch: QuestionBatch; answers: QuestionAnswer[] | null}) {
+export function ReadOnlyQuestions({batch, answers}: {batch: Pick<QuestionBatch, "questions">; answers: QuestionAnswer[] | null}) {
   const t = useT();
   return <ol className="question-list">
     {batch.questions.map((question) => {

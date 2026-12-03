@@ -240,6 +240,8 @@ export interface Message {
   search_files?: Array<{attachment_id: string; ranges: Array<[number, number]>}>;
   /** The message's structured questions for one answerer, or null. */
   question_batch?: QuestionBatch | null;
+  /** Set only on the reply a question-batch submit generated: a copy of the answered batch (AT-487). */
+  question_batch_answer?: QuestionBatchAnswer | null;
   mentions?: Mention[];
 }
 export interface Mention {start:number;length:number;kind:"member"|"channel";id:string;name:string|null;state:string;source:string}
@@ -306,6 +308,13 @@ export interface QuestionBatch {
   closed_at: string | null;
   reply_status: "sent" | null;
   reply_message_id: string | null;
+}
+/** The answered batch a generated reply carries: questions and one answer each, in order. */
+export interface QuestionBatchAnswer {
+  source_message_id: string;
+  questions: Question[];
+  answers: QuestionAnswer[];
+  closed_by_member_id: string;
 }
 /** A submit or withdraw result; reply fields only for answered. */
 export interface QuestionBatchResult {
