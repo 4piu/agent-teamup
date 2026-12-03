@@ -2,7 +2,7 @@ import {setChoiceByHit} from "./choice-hit";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;

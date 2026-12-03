@@ -2,7 +2,7 @@ import {openPhoneSearch} from "./phone-controls";
 import {memberCard} from "./member-card-helpers";
 import {seedDemoRead} from "./readscroll-test-setup";
 import {settleSeen} from "./seen-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 

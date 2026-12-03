@@ -1,7 +1,7 @@
 import {openPhoneSearch} from "./phone-controls";
 import {settleSeen} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "./csp-test";
 import {actionControl, messageAction, touchDevice} from "./message-actions";
 

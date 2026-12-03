@@ -1,7 +1,7 @@
 import {cardEdit} from "./member-card-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page, type Request} from "./csp-test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";

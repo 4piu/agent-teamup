@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import type {Page} from "@playwright/test";
 
 // The UI-7 detectors (contract §7.2): the mechanical classes of layout and structure defects that the audit found, run on

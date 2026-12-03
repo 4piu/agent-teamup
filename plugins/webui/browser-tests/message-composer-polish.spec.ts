@@ -1,5 +1,5 @@
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {reachMessage} from "./conversation-window";

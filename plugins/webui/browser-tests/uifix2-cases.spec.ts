@@ -1,5 +1,5 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {settleSeen} from "./seen-helpers";

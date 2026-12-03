@@ -1,5 +1,5 @@
 import {expect, test, type Page} from "./csp-test";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";

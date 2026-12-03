@@ -1,7 +1,7 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {closeMemberCard, openMemberCard} from "./member-card-helpers";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";

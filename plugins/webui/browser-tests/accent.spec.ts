@@ -2,7 +2,7 @@ import {setChoiceByHit} from "./choice-hit";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 
 // AT-62 C1 (with AT-57's presets): the Appearance setting, six accent presets in both themes, and the semantic colours

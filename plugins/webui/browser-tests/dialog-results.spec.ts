@@ -3,7 +3,7 @@ import {cardEdit} from "./member-card-helpers";
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Locator, type Page} from "./csp-test";
 // P6 R-11/R-46: drive the actual dialogs and inspect the shared HTTP ingress
 // ledger. Successful commands close; pending/unknown requests stay frozen.

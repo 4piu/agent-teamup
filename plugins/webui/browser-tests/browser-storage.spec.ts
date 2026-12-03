@@ -1,6 +1,6 @@
 import {setChoiceByHit} from "./choice-hit";
 import {openSettings as openRoomSettings} from "./phone-controls";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 

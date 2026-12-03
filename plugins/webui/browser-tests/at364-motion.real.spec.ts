@@ -1,7 +1,7 @@
 import {test,expect,type Page} from "./csp-test";
 import {dirname,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {WorkerviewRoom,type WVWorker} from "./workerview-fixture";
 import {personRow,openMemberCard} from "./member-card-helpers";
 import {openSettings as openSettingsControl} from "./phone-controls";

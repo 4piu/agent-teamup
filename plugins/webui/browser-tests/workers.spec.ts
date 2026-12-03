@@ -1,6 +1,6 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page, type Locator} from "./csp-test";
 import {openMemberCard as openWideMemberCard, memberCard, closeMemberCard, personRow} from "./member-card-helpers";
 

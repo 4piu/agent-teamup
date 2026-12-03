@@ -1,5 +1,5 @@
 import {randomUUID} from "node:crypto";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import type {Page} from "@playwright/test";
 import {test, expect, openRoom, navigation} from "./s1s2-fixture";
 import type {W6RealRoom} from "./w6-real-fixture";

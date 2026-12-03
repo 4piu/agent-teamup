@@ -1,6 +1,6 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {test, expect, type Page} from "./csp-test";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 async function openSettings(page:Page,theme:string) {
   await page.addInitScript(value=>localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","theme"]',JSON.stringify(value)),theme);

@@ -2,7 +2,7 @@ import {setChoiceByHit} from "./choice-hit";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {readMessageEnd} from "./seen-helpers";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";

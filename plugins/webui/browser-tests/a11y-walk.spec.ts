@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {test, type APIRequestContext} from "./csp-test";
 import {expect} from "@playwright/test";
 import {openPaired} from "./auth-helpers";

@@ -1,5 +1,5 @@
 import {openSettings as openRoomSettings} from "./phone-controls";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect,test,type Page}from "@playwright/test";
 const mock=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`,prefix="/test-launch/";
 async function code(page:Page){return(await(await page.request.get(`${mock}/test/auth`)).json()).code;}

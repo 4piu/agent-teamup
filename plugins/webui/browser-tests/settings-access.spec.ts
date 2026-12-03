@@ -3,7 +3,7 @@ import {chooseBrowserExpiry, expectBrowserExpiry, trustedBrowserRow} from "./tru
 const trustedClientsURL = (url: URL) => url.pathname.endsWith("/trusted-clients");
 const trustedPolicyURL = (url: URL) => url.pathname.endsWith("/trusted-clients/policy");
 const pairingCodeURL = (url: URL) => url.pathname.endsWith("/pairing-code");
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";
 

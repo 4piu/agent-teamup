@@ -3,7 +3,7 @@ import {togglePreference} from "./preference-controls";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {openProjectRename} from "./preference-controls";

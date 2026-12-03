@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {createServer, type Server} from "node:https";
 import {readFileSync, writeFileSync} from "node:fs";
 import {join, resolve} from "node:path";

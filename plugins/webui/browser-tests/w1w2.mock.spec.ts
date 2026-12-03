@@ -1,7 +1,7 @@
 import {expectLayoutBounds} from "./bounds";
 import {cardEdit} from "./member-card-helpers";
 import {expect, test, type Page} from "./csp-test";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {openPaired} from "./auth-helpers";
 import {settings, entry, profile, fit} from "./w1w2-helpers";
 

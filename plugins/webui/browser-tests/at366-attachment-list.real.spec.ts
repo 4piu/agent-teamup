@@ -1,5 +1,5 @@
 import {expect, test, type Locator, type Page} from "./csp-test";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {AGENT, PolishRoom, sendWithFiles} from "./pagepolish-fixture";
 import {openSettings} from "./phone-controls";
 import {openChannelDetails} from "./message-actions";

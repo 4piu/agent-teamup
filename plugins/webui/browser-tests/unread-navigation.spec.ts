@@ -5,7 +5,7 @@ const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_sel
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 // P5 R-22/R-28/R-34/R-35: migrate presentation callers to Seen; intent/assertions retained.
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
 import {p5Receipt} from "./p5-receipt-fixture";

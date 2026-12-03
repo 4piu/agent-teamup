@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {seedCatalogRoom, surfaces, useMock, settleOpening} from "./catalog-surfaces";

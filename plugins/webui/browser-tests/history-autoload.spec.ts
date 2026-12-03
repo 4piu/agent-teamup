@@ -1,7 +1,7 @@
 import {openSettings as openRoomSettings, toggleChoiceAtPaintedCenter} from "./phone-controls";
 const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {expectWindowCount, firstVisibleArticle} from "./conversation-window";
 

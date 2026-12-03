@@ -1,6 +1,6 @@
 import {emojiSections} from "../frontend/src/emoji-data";
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {messageAction, touchDevice} from "./message-actions";
 import {reachMessage} from "./conversation-window";

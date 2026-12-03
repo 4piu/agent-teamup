@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Locator} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {openMemberCard, personRow} from "./member-card-helpers";

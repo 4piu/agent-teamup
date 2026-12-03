@@ -1,5 +1,5 @@
 import {openPhoneSearch} from "./phone-controls";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {randomUUID} from "node:crypto";
 import {test, expect, openRoom, navigation} from "./s1s2-fixture";
 import {chooseRecipient, clearDefaultRecipients} from "./composer-helpers";

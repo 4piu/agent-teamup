@@ -5,7 +5,7 @@ import {cardEdit} from "./member-card-helpers";
 // Alice 3fffafb, R-46 (msg_20mgwacebxjmbq12th04r6mktc): Name/Description alert rows
 // stay mounted when empty. Error oracles target nonempty alerts and retain strict uniqueness.
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page} from "./csp-test";
 
 // The restructure the owner approved (2026-10-13): no Room admin or

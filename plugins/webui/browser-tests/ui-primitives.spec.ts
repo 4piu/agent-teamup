@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect,test,webkit} from "./csp-test";
 
 const url=`http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}/test-launch/?ui-primitives=1`;

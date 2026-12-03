@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {mock, p6Fixture, p6Worker} from "./p6-fixture";

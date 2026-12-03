@@ -2,7 +2,7 @@ import {newestAttachments} from "./attachment-sort";
 import {openSettings as openRoomSettings} from "./phone-controls";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired} from "./auth-helpers";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page, type APIRequestContext} from "./csp-test";
 import {openChannelDetails} from "./message-actions";
 import {attachmentRowAction} from "./attachment-row-actions";

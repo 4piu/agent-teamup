@@ -1,4 +1,4 @@
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./axe";
 import {expect, test, type Locator, type Page} from "./csp-test";
 import {expectPageConnected, openPaired} from "./auth-helpers";
 import {boundsFindings} from "./bounds";
