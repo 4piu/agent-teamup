@@ -34,7 +34,7 @@ func (a *deliveryActor) managedLimitGate(ctx context.Context, now time.Time, pau
 			a.failHold(err)
 			return true
 		}
-		if generation != a.generation || !a.room.IsCurrentSession(generation) || a.allDeliveryRead(window) {
+		if generation != a.generation || !a.room.IsCurrentSession(generation) || allDeliveryRead(window, a.summary.Count, a.record.ReadAhead) {
 			return true
 		}
 	}

@@ -10,11 +10,11 @@ bridge_frames:   # on the existing connector ↔ plugin bridge (bridgeFrame {ver
     resume: "For the limit resume note only, adds resume: true and uses delivery: steer while the session is idle."
   quota:
     direction: plugin → connector
-    frame: {version: 1, kind: "request", method: "session.signal", payload: {kind: "provider.quota", retry_after_ms: "optional nonnegative integer"}}
+    frame: {version: 1, kind: "request", method: "session.signal", payload: {kind: "provider.quota", retry_after_ms: "optional nonnegative integer", waiting: "optional array of native inbox IDs still enqueued"}}
     source: "session.execution.failed whose error.type is provider.quota; copy error.retryAfterMs when present"
   recovery:
     direction: plugin → connector
-    frame: {version: 1, kind: "request", method: "session.signal", payload: {kind: "person_working | succeeded"}}
+    frame: {version: 1, kind: "request", method: "session.signal", payload: {kind: "person_working | succeeded", taken: "optional array of native inbox IDs delivered in a successful execution"}}
   land_result:
     direction: plugin → connector
     frame: {version: 1, kind: "event", method: "mail.land_result", payload: {batch_id: "bat_…", outcome: "accepted | refused", reason: "string, only with refused"}}

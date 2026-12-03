@@ -197,7 +197,8 @@ type actorPort struct {
 	capacity    int64
 	route       string
 	// onSubmit runs inside Submit, to model a native call that takes time.
-	onSubmit func()
+	onSubmit       func()
+	reportNativeID bool
 }
 
 func (p *actorPort) RouteID() string {
@@ -245,7 +246,11 @@ func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgen
 	if p.onSubmit != nil {
 		p.onSubmit()
 	}
-	return DeliveryResult{Outcome: p.outcome, Err: p.err}
+	outcome := DeliveryResult{Outcome: p.outcome, Err: p.err}
+	if p.reportNativeID && p.outcome == DeliveryAccepted {
+		outcome.NativeID = "msg_" + prompt.BatchID[4:]
+	}
+	return outcome
 }
 func (p *actorPort) Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult {
 	p.mu.Lock()

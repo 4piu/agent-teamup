@@ -129,7 +129,7 @@ func (o *byocOwner) landResult(payload json.RawMessage) error {
 	if err := identity.Validate(result.BatchID, "bat"); err != nil {
 		return err
 	}
-	outcome := localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted}
+	outcome := localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted, NativeID: "msg_" + result.BatchID[4:]}
 	switch result.Outcome {
 	case "accepted":
 		if len(result.Reason) != 0 {

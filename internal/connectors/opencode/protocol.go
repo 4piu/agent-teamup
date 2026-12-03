@@ -547,8 +547,10 @@ func encodeBridgeResult(frame bridgeFrame, dispatch func() (any, error)) bridgeF
 // native observation implies busy or idle; attachment alone implies nothing.
 func decodeSignal(subject string, now time.Time, payload json.RawMessage) (localroom.AgentStatus, localroom.LimitObservation, error) {
 	var input struct {
-		Kind         string `json:"kind"`
-		RetryAfterMS *int64 `json:"retry_after_ms,omitempty"`
+		Kind         string   `json:"kind"`
+		RetryAfterMS *int64   `json:"retry_after_ms,omitempty"`
+		Taken        []string `json:"taken,omitempty"`
+		Waiting      []string `json:"waiting,omitempty"`
 	}
 	if err := decodePayload(payload, &input); err != nil {
 		return localroom.AgentStatus{}, localroom.LimitObservation{}, err
@@ -558,6 +560,18 @@ func decodeSignal(subject string, now time.Time, payload json.RawMessage) (local
 	if input.RetryAfterMS != nil && (input.Kind != "provider.quota" || *input.RetryAfterMS < 0 || *input.RetryAfterMS > int64(math.MaxInt64/time.Millisecond)) {
 		return status, observation, errors.New("invalid OpenCode quota retry interval")
 	}
+	if input.Taken != nil && input.Kind != "succeeded" || input.Waiting != nil && input.Kind != "provider.quota" {
+		return status, observation, errors.New("invalid OpenCode inbox evidence")
+	}
+	for _, ids := range [][]string{input.Taken, input.Waiting} {
+		for _, id := range ids {
+			if identity.Validate(id, "msg") != nil {
+				return status, observation, errors.New("invalid OpenCode inbox evidence")
+			}
+		}
+	}
+	observation.Taken, observation.Waiting = input.Taken, input.Waiting
+
 	switch input.Kind {
 	case "working", "person_working":
 		status.Status, status.ObservedAt = "busy", &now

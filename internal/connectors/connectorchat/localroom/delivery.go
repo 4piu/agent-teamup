@@ -39,8 +39,9 @@ const (
 )
 
 type DeliveryResult struct {
-	Outcome DeliveryOutcome
-	Err     error
+	Outcome  DeliveryOutcome
+	Err      error
+	NativeID string
 }
 type DeliveryAppState struct{ Busy, CanSteer bool }
 
@@ -121,6 +122,8 @@ type deliveryActor struct {
 	managedMailReported         bool
 	limitObservation            *deliveryEvent
 	completedAdmission          string
+	completedNativeIDs          []string
+	limitWaiting                map[string]struct{}
 	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
 	handed     int
 	batchRoute string
@@ -411,7 +414,7 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		}
 		a.nativeActive = false
 		if e.result.Outcome == DeliveryAccepted {
-			a.accept(ctx)
+			a.accept(ctx, e.result.NativeID)
 			return
 		}
 		if e.kind == "lookup" {
@@ -510,6 +513,8 @@ func (a *deliveryActor) resetSession() {
 	}
 	a.nativeActive = false
 	a.completedAdmission = ""
+	a.completedNativeIDs = nil
+	a.limitWaiting = nil
 	a.submitStartedAt = time.Time{}
 	a.batchRoute = ""
 	a.clearHandover()
@@ -711,7 +716,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		a.holdNamed("mail paused")
 		return
 	}
-	if len(a.record.LimitReplay) > 0 && a.planLimitLanding(ctx, false) {
+	if len(a.record.LimitReplay) > 0 && a.planLimitLanding(ctx, a.record.Clone(), a.summary, false) {
 		return
 	}
 	if a.summary.Count == 0 {
@@ -729,7 +734,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			a.failHold(err)
 			return
 		}
-		if a.allDeliveryRead(newest) {
+		if allDeliveryRead(newest, a.summary.Count, a.record.ReadAhead) {
 			r := a.record.Clone()
 			r.DeliveredThrough = a.summary.ThroughSequence
 			r.ReadAhead = []connectorchat.ReadAheadItem{}
@@ -1099,7 +1104,7 @@ func (a *deliveryActor) replay(ctx context.Context) {
 	r.Batch.Attempt++
 	a.save(ctx, r, "submit")
 }
-func (a *deliveryActor) accept(ctx context.Context) {
+func (a *deliveryActor) accept(ctx context.Context, nativeID string) {
 	r := a.workingRecord()
 	b := r.Batch
 	if b == nil {
@@ -1107,12 +1112,19 @@ func (a *deliveryActor) accept(ctx context.Context) {
 	}
 	a.traceLine(fmt.Sprintf("land_started %s, delivered through %d", b.ID, b.Through))
 	subject := a.room.Attachment().NativeSubject
-	completed := a.completedAdmission == b.ID
+	completed := a.completedAdmission == b.ID || nativeID != "" && slices.Contains(a.completedNativeIDs, nativeID)
 	a.completedAdmission = ""
+	a.completedNativeIDs = nil
 	if h := r.LimitHold; h != nil {
-		if h.Refused == nil && !completed {
-			h.Refused = b
-			addLimitReplay(&r, b.Shown)
+		if !completed {
+			if _, waiting := a.limitWaiting[nativeID]; waiting {
+				r.LimitAccepted = append(r.LimitAccepted, acceptedLimitBatch(b, nativeID))
+			} else {
+				if h.Refused == nil {
+					h.Refused = b
+				}
+				addLimitReplay(&r, b.Shown)
+			}
 		}
 	} else {
 		if !b.Resume && b.Through == r.DeliveredThrough && len(b.Shown) == 0 && b.K > 0 {
@@ -1123,7 +1135,7 @@ func (a *deliveryActor) accept(ctx context.Context) {
 		r.LimitReplay = slices.DeleteFunc(r.LimitReplay, func(id string) bool { return slices.Contains(b.Shown, id) })
 		if _, supportsLimit := a.port.(interface{ ResumeBusy() bool }); supportsLimit && subject != "" && !completed {
 			r.LimitSubject = subject
-			r.LimitAccepted = b
+			r.LimitAccepted = append(r.LimitAccepted, acceptedLimitBatch(b, nativeID))
 		}
 	}
 	r.Batch = nil
@@ -1215,12 +1227,12 @@ func (a *deliveryActor) reportSeen(ctx context.Context) {
 
 // allDeliveryRead checks the fixed window without settling it. A limit
 // gate can use the same check while the cursor is frozen.
-func (a *deliveryActor) allDeliveryRead(window []connectorchat.Message) bool {
-	if int64(len(window)) != a.summary.Count {
+func allDeliveryRead(window []connectorchat.Message, count int64, readAhead []connectorchat.ReadAheadItem) bool {
+	if int64(len(window)) != count {
 		return false
 	}
 	for _, message := range window {
-		if !slices.ContainsFunc(a.record.ReadAhead, func(item connectorchat.ReadAheadItem) bool {
+		if !slices.ContainsFunc(readAhead, func(item connectorchat.ReadAheadItem) bool {
 			return item.ID == message.ID
 		}) {
 			return false

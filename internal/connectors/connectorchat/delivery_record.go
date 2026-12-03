@@ -22,19 +22,32 @@ const MaxPendingSeen = 100
 // DeliveryRecord is connector-owned metadata stored opaquely by the room.
 // Message bodies, the stream cursor and a delivery queue never belong here.
 type DeliveryRecord struct {
-	DeliveredThrough    int64              `json:"delivered_through"`
-	InstructionsThrough int64              `json:"instructions_through"`
-	Batch               *LandingBatch      `json:"batch"`
-	SeenPending         []string           `json:"seen_pending"`
-	ReadAhead           []ReadAheadItem    `json:"read_ahead"`
-	SeenDropped         int64              `json:"sd,omitempty"`
-	LimitHold           *DeliveryLimitHold `json:"limit_hold"`
-	LimitSubject        string             `json:"limit_subject,omitempty"`
-	LimitObservedAt     *time.Time         `json:"limit_observed_at,omitempty"`
-	LimitAccepted       *LandingBatch      `json:"limit_accepted,omitempty"`
-	LimitReplay         []string           `json:"limit_replay,omitempty"`
-	LimitPartialReads   []ReadAheadItem    `json:"limit_partial_reads,omitempty"`
-	LimitTryNow         bool               `json:"limit_try_now,omitempty"`
+	DeliveredThrough    int64                `json:"delivered_through"`
+	InstructionsThrough int64                `json:"instructions_through"`
+	Batch               *LandingBatch        `json:"batch"`
+	SeenPending         []string             `json:"seen_pending"`
+	ReadAhead           []ReadAheadItem      `json:"read_ahead"`
+	SeenDropped         int64                `json:"sd,omitempty"`
+	LimitHold           *DeliveryLimitHold   `json:"limit_hold"`
+	LimitSubject        string               `json:"limit_subject,omitempty"`
+	LimitObservedAt     *time.Time           `json:"limit_observed_at,omitempty"`
+	LimitAccepted       []AcceptedLimitBatch `json:"limit_accepted,omitempty"`
+	LimitReplay         []string             `json:"limit_replay,omitempty"`
+	LimitPartialReads   []ReadAheadItem      `json:"limit_partial_reads,omitempty"`
+	LimitTryNow         bool                 `json:"limit_try_now,omitempty"`
+}
+
+// AcceptedLimitBatch keeps only the metadata needed after native admission.
+type AcceptedLimitBatch struct {
+	ID       string   `json:"id"`
+	Through  int64    `json:"through"`
+	Shown    []string `json:"shown"`
+	NativeID string   `json:"native_id,omitempty"`
+}
+
+func (b *AcceptedLimitBatch) UnmarshalJSON(body []byte) error {
+	type plain AcceptedLimitBatch
+	return recordObject(body, (*plain)(b), []string{"id", "through", "shown"}, "")
 }
 
 type DeliveryLimitHold struct {
@@ -91,7 +104,10 @@ func (r DeliveryRecord) Clone() DeliveryRecord {
 	r.SeenPending = append([]string{}, r.SeenPending...)
 	r.ReadAhead = append([]ReadAheadItem{}, r.ReadAhead...)
 	r.Batch = r.Batch.clone()
-	r.LimitAccepted = r.LimitAccepted.clone()
+	r.LimitAccepted = slices.Clone(r.LimitAccepted)
+	for i := range r.LimitAccepted {
+		r.LimitAccepted[i].Shown = slices.Clone(r.LimitAccepted[i].Shown)
+	}
 	r.LimitReplay = slices.Clone(r.LimitReplay)
 	r.LimitPartialReads = slices.Clone(r.LimitPartialReads)
 	if r.LimitObservedAt != nil {
@@ -232,7 +248,7 @@ func (r DeliveryRecord) Validate() error {
 		ids[v.ID] = true
 	}
 	h := r.LimitHold
-	if h == nil && r.LimitTryNow || (h != nil || r.LimitAccepted != nil || r.LimitObservedAt != nil) && r.LimitSubject == "" {
+	if h == nil && r.LimitTryNow || (h != nil || len(r.LimitAccepted) > 0 || r.LimitObservedAt != nil) && r.LimitSubject == "" {
 		return bad()
 	}
 	if h != nil {
@@ -252,10 +268,6 @@ func (r DeliveryRecord) Validate() error {
 		}
 		ids[id] = true
 	}
-	// At most one bounded batch is unsettled in addition to previously owed IDs.
-	if len(r.LimitReplay) > 200 {
-		return bad()
-	}
 	if r.Batch != nil && (r.Batch.Through < r.DeliveredThrough || r.Batch.Through == r.DeliveredThrough && !r.Batch.Resume && len(r.LimitReplay) == 0) {
 		return bad()
 	}
@@ -267,7 +279,22 @@ func (r DeliveryRecord) Validate() error {
 		}
 		ids[item.ID] = true
 	}
-	batches := []*LandingBatch{r.Batch, r.LimitAccepted}
+	acceptedIDs := map[string]bool{}
+	for _, batch := range r.LimitAccepted {
+		if identity.Validate(batch.ID, "bat") != nil || acceptedIDs[batch.ID] || !deliveryInteger(batch.Through) ||
+			batch.Shown == nil || len(batch.Shown) > 100 || len(batch.NativeID) > 128 {
+			return bad()
+		}
+		acceptedIDs[batch.ID] = true
+		ids = map[string]bool{}
+		for _, id := range batch.Shown {
+			if identity.Validate(id, "msg") != nil || ids[id] {
+				return bad()
+			}
+			ids[id] = true
+		}
+	}
+	batches := []*LandingBatch{r.Batch}
 	if h != nil {
 		batches = append(batches, h.Refused)
 	}

@@ -261,9 +261,9 @@ export default {
         return this.contextTail;
       }
 
-      signal(kind, retryAfterMs) {
+      signal(kind, retryAfterMs, evidence) {
         if (!this.readyState || this.stopping) return;
-        const payload = { kind };
+        const payload = { kind, ...evidence };
         if (Number.isSafeInteger(retryAfterMs) && retryAfterMs >= 0) payload.retry_after_ms = retryAfterMs;
         this.signalTail = (this.signalTail ?? Promise.resolve()).then(() => this.request("session.signal", payload)).catch(() => {});
       }
@@ -491,22 +491,41 @@ export default {
           if (!bridge) continue;
           if (event.type === "session.inbox.enqueued" && typeof event.data.inboxID === "string") {
             console.warn("Teamup: OpenCode inbox enqueued " + boundedError(event.data.inboxID) + " in " + sessionID);
-            if (event.data.item?.type === "user" && !bridge.teamupInbox?.has(event.data.inboxID)) {
-              bridge.personInbox ??= new Set();
-              bridge.personInbox.add(event.data.inboxID);
-              if (bridge.personInbox.size > 100) bridge.personInbox.delete(bridge.personInbox.values().next().value);
+            if (event.data.item?.type === "user") {
+              if (bridge.teamupInbox?.has(event.data.inboxID)) {
+                bridge.waitingInbox ??= new Set();
+                bridge.waitingInbox.add(event.data.inboxID);
+              } else {
+                bridge.personInbox ??= new Set();
+                bridge.personInbox.add(event.data.inboxID);
+                if (bridge.personInbox.size > 100) bridge.personInbox.delete(bridge.personInbox.values().next().value);
+              }
             }
           } else if (event.type === "session.inbox.delivered") {
             if (bridge.personInbox?.delete(event.data.inboxID)) bridge.signal("person_working");
+            const wasWaiting = bridge.waitingInbox?.delete(event.data.inboxID);
+            if (bridge.teamupInbox?.delete(event.data.inboxID) || wasWaiting) {
+              bridge.takenInbox ??= new Set();
+              bridge.takenInbox.add(event.data.inboxID);
+            }
+          } else if (event.type === "session.inbox.cancelled") {
+            bridge.waitingInbox?.delete(event.data.inboxID);
+            bridge.personInbox?.delete(event.data.inboxID);
             bridge.teamupInbox?.delete(event.data.inboxID);
           } else if (event.type === "session.execution.started") {
             bridge.signal("working");
             wantRuntime(bridge);
           } else if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
-            if (event.type === "session.execution.succeeded") bridge.signal("succeeded");
-            else if (event.type === "session.execution.failed" && event.data.error?.type === "provider.quota") {
-              bridge.signal("provider.quota", event.data.error.retryAfterMs);
+            if (event.type === "session.execution.succeeded") {
+              const taken = [...(bridge.takenInbox ?? [])];
+              if (taken.length || bridge.waitingInbox?.size) {
+                bridge.signal("succeeded", undefined, { taken });
+              } else bridge.signal("succeeded");
+            } else if (event.type === "session.execution.failed" && event.data.error?.type === "provider.quota") {
+              const waiting = [...(bridge.waitingInbox ?? [])];
+              bridge.signal("provider.quota", event.data.error.retryAfterMs, { waiting });
             } else bridge.signal("idle");
+            bridge.takenInbox?.clear();
             wantRuntime(bridge);
           }
         }

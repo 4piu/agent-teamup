@@ -197,3 +197,33 @@ await sleep(200);
 		t.Fatalf("signal = %v", signal)
 	}
 }
+
+func TestOwnerLimitOpenCodeInboxEvidence(t *testing.T) {
+	const taken = "msg_00000000000000000000000004"
+	const waiting = "msg_00000000000000000000000008"
+	const cancelled = "msg_0000000000000000000000000c"
+	body := `prompt = async input => {
+  emit("session.inbox.enqueued", {sessionID, inboxID:input.id, item:{type:"user"}});
+  return {id:input.id,sessionID};
+};` + ownLandStart + `
+for (let i = 0; i < 30 && calls.length < 3; i++) await sleep(10);
+emit("session.inbox.delivered", {sessionID,inboxID:"` + taken + `"});
+emit("session.execution.succeeded", {sessionID});
+emit("session.inbox.cancelled", {sessionID,inboxID:"` + cancelled + `"});
+emit("session.execution.failed", {sessionID,error:{type:"provider.quota"}});
+await sleep(150);
+`
+	got := runOwnLandPlugin(t, body, `[
+	  {"batch_id":"bat_00000000000000000000000004","prompt":"first","delivery":"queue"},
+	  {"batch_id":"bat_00000000000000000000000008","prompt":"second","delivery":"queue"},
+	  {"batch_id":"bat_0000000000000000000000000c","prompt":"third","delivery":"queue"}
+	]`)
+	signals, err := json.Marshal(got["signals"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"kind":"succeeded","taken":["` + taken + `"]},{"kind":"provider.quota","waiting":["` + waiting + `"]}]`
+	if string(signals) != want {
+		t.Fatalf("signals = %s, want %s", signals, want)
+	}
+}

@@ -22,6 +22,10 @@ type LimitObservation struct {
 	ResetOnly     bool
 	Succeeded     bool
 	PersonStarted bool
+	// Taken names native intake items known to have run in the completed turn.
+	// A nil list means the app didn't provide that evidence.
+	Taken   []string
+	Waiting []string
 }
 
 // ObserveLimitDelivery enqueues native evidence for this room's owner-run
@@ -61,19 +65,12 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 		}
 	}
 	if o.Succeeded || o.PersonStarted {
+		if r.LimitHold != nil {
+			accountForNativeWaiting(&r)
+		}
 		settled := false
 		if o.Succeeded {
-			switch {
-			case r.LimitAccepted != nil:
-				// A turn can finish while the next prompt is queued. Its
-				// success settles the older accepted batch only.
-				r.LimitAccepted = nil
-				settled = true
-			case a.nativeActive && r.Batch != nil:
-				// The turn can also finish before its own receipt is handled.
-				a.completedAdmission = r.Batch.ID
-				settled = true
-			}
+			settled = a.settleLimitBatch(&r, o.Taken)
 		}
 		if r.LimitHold != nil || settled {
 			at := o.At.UTC()
@@ -91,12 +88,24 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 	h := r.LimitHold
 	if h == nil {
 		r.LimitSubject = o.Subject
-		h = &connectorchat.DeliveryLimitHold{Since: o.At.UTC(), Source: o.Source, Refused: r.LimitAccepted}
+		h = &connectorchat.DeliveryLimitHold{Since: o.At.UTC(), Source: o.Source}
 		r.LimitHold = h
-		r.LimitAccepted = nil
-		if h.Refused != nil {
-			addLimitReplay(&r, h.Refused.Shown)
+		a.limitWaiting = make(map[string]struct{}, len(o.Waiting))
+		for _, id := range o.Waiting {
+			a.limitWaiting[id] = struct{}{}
 		}
+		var refused []string
+		r.LimitAccepted = slices.DeleteFunc(r.LimitAccepted, func(batch connectorchat.AcceptedLimitBatch) bool {
+			if _, waiting := a.limitWaiting[batch.NativeID]; waiting {
+				return false
+			}
+			if h.Refused == nil {
+				h.Refused = &connectorchat.LandingBatch{ID: batch.ID, Attempt: 1, Through: batch.Through, Shown: batch.Shown}
+			}
+			refused = append(refused, batch.Shown...)
+			return true
+		})
+		addLimitReplay(&r, refused)
 	}
 	if o.At.Before(h.Since) || o.ResetOnly && o.Source != h.Source {
 		return
@@ -123,22 +132,53 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 	a.save(ctx, r, "")
 }
 
+func acceptedLimitBatch(batch *connectorchat.LandingBatch, nativeID string) connectorchat.AcceptedLimitBatch {
+	return connectorchat.AcceptedLimitBatch{ID: batch.ID, Through: batch.Through, Shown: batch.Shown, NativeID: nativeID}
+}
+
+func (a *deliveryActor) settleLimitBatch(r *connectorchat.DeliveryRecord, taken []string) bool {
+	if taken != nil {
+		remaining := slices.DeleteFunc(r.LimitAccepted, func(batch connectorchat.AcceptedLimitBatch) bool {
+			return batch.NativeID != "" && slices.Contains(taken, batch.NativeID)
+		})
+		settled := len(remaining) != len(r.LimitAccepted)
+		r.LimitAccepted = remaining
+		if a.nativeActive && r.Batch != nil {
+			// The matching receipt can still be waiting in the actor mailbox.
+			a.completedNativeIDs = append(a.completedNativeIDs, taken...)
+		}
+		return settled || len(taken) > 0
+	}
+	if len(r.LimitAccepted) > 0 {
+		r.LimitAccepted = r.LimitAccepted[1:]
+		return true
+	}
+	if a.nativeActive && r.Batch != nil {
+		a.completedAdmission = r.Batch.ID
+		return true
+	}
+	return false
+}
+
 func clearDeliveryHold(r *connectorchat.DeliveryRecord) {
 	r.LimitHold = nil
 	r.LimitTryNow = false
-	if r.LimitAccepted == nil && r.LimitObservedAt == nil {
+	if len(r.LimitAccepted) == 0 && r.LimitObservedAt == nil {
 		r.LimitSubject = ""
 	}
 }
 
 func addLimitReplay(r *connectorchat.DeliveryRecord, ids []string) {
-	replay := slices.Clone(ids)
-	for _, existing := range r.LimitReplay {
-		if !slices.Contains(replay, existing) {
-			replay = append(replay, existing)
+	known := make(map[string]bool, len(r.LimitReplay)+len(ids))
+	for _, id := range r.LimitReplay {
+		known[id] = true
+	}
+	for _, id := range ids {
+		if !known[id] {
+			r.LimitReplay = append(r.LimitReplay, id)
+			known[id] = true
 		}
 	}
-	r.LimitReplay = replay
 }
 
 func (a *deliveryActor) requestLimitRetry(ctx context.Context, generation uint64) {
@@ -185,28 +225,56 @@ func (a *deliveryActor) limitDeliveryGate(ctx context.Context, now time.Time, pa
 		a.nextDue = h.RetryAt
 		return true
 	}
+	record, summary, ok := a.limitResumeWindow(ctx)
+	if !ok {
+		return true
+	}
 	if !manual && policy == "mail" &&
-		h.Refused == nil && len(a.record.LimitReplay) == 0 && a.record.Batch == nil &&
-		a.clearLimitWithoutMail(ctx) {
+		h.Refused == nil && len(record.LimitReplay) == 0 && record.Batch == nil &&
+		a.clearLimitWithoutMail(ctx, record, summary) {
 		return true
 	}
 	if a.port == nil || a.resumeBusy() {
 		return true
 	}
-	a.planLimitLanding(ctx, true)
+	a.planLimitLanding(ctx, record, summary, true)
 	return true
+}
+
+// A receipt processed during a hold could not advance the cursor. Once the
+// hold ends, count any explicitly still-queued native batches as delivered.
+func accountForNativeWaiting(r *connectorchat.DeliveryRecord) {
+	for _, batch := range r.LimitAccepted {
+		r.DeliveredThrough = max(r.DeliveredThrough, batch.Through)
+	}
+	r.ReadAhead = slices.DeleteFunc(r.ReadAhead, func(item connectorchat.ReadAheadItem) bool {
+		return item.Sequence <= r.DeliveredThrough
+	})
+}
+
+func (a *deliveryActor) limitResumeWindow(ctx context.Context) (connectorchat.DeliveryRecord, connectorchat.LandingSummary, bool) {
+	record, summary := a.record.Clone(), a.summary
+	accountForNativeWaiting(&record)
+	if record.DeliveredThrough == a.record.DeliveredThrough {
+		return record, summary, true
+	}
+	summary, generation, err := a.room.deliverySummary(ctx, record.DeliveredThrough, record.InstructionsThrough)
+	if err != nil {
+		a.failHold(err)
+		return record, summary, false
+	}
+	return record, summary, generation == a.generation && a.room.IsCurrentSession(generation)
 }
 
 // clearLimitWithoutMail checks the same fixed window as ordinary delivery.
 // Read-ahead IDs must match the window before the cursor can advance.
-func (a *deliveryActor) clearLimitWithoutMail(ctx context.Context) bool {
-	r := a.record.Clone()
-	if a.summary.Count > 0 {
+func (a *deliveryActor) clearLimitWithoutMail(ctx context.Context, r connectorchat.DeliveryRecord, summary connectorchat.LandingSummary) bool {
+	if summary.Count > 0 {
 		maxMessages := a.settings().MessageCount
-		if a.summary.Count > int64(len(r.ReadAhead)) || a.summary.Count > int64(maxMessages) {
+		if summary.Count > int64(len(r.ReadAhead)) || summary.Count > int64(maxMessages) {
 			return false
 		}
-		window, generation, err := a.room.newestDeliveryMessages(ctx, r.DeliveredThrough, a.summary.ThroughSequence, maxMessages)
+		window, generation, err := a.room.newestDeliveryMessages(ctx, r.DeliveredThrough, summary.ThroughSequence, maxMessages)
 		if err != nil {
 			a.failHold(err)
 			return true
@@ -214,14 +282,14 @@ func (a *deliveryActor) clearLimitWithoutMail(ctx context.Context) bool {
 		if generation != a.generation || !a.room.IsCurrentSession(generation) {
 			return true
 		}
-		if !a.allDeliveryRead(window) {
+		if !allDeliveryRead(window, summary.Count, r.ReadAhead) {
 			return false
 		}
-		r.DeliveredThrough = a.summary.ThroughSequence
+		r.DeliveredThrough = summary.ThroughSequence
 		r.ReadAhead = []connectorchat.ReadAheadItem{}
-		a.dirty = true
 	}
 	clearDeliveryHold(&r)
+	a.dirty = true
 	a.save(ctx, r, "")
 	return true
 }
@@ -233,7 +301,7 @@ func (a *deliveryActor) resumeBusy() bool {
 	return a.port.State().Busy
 }
 
-func (a *deliveryActor) planLimitLanding(ctx context.Context, resume bool) bool {
+func (a *deliveryActor) planLimitLanding(ctx context.Context, r connectorchat.DeliveryRecord, summary connectorchat.LandingSummary, resume bool) bool {
 	if a.port == nil {
 		return false
 	}
@@ -244,7 +312,6 @@ func (a *deliveryActor) planLimitLanding(ctx context.Context, resume bool) bool 
 		return true
 	}
 	cfg.BatchID, cfg.Attempt = id, 1
-	r := a.record.Clone()
 	owed, err := a.batchMessages(ctx, connectorchat.LandingBatch{Shown: r.LimitReplay})
 	if err != nil {
 		a.failHold(err)
@@ -262,9 +329,9 @@ func (a *deliveryActor) planLimitLanding(ctx context.Context, resume bool) bool 
 		}
 	}
 	var newest []connectorchat.Message
-	if a.summary.Count > 0 && cfg.MessageCount > 0 {
+	if summary.Count > 0 && cfg.MessageCount > 0 {
 		var generation uint64
-		newest, generation, err = a.room.newestDeliveryMessages(ctx, r.DeliveredThrough, a.summary.ThroughSequence, cfg.MessageCount)
+		newest, generation, err = a.room.newestDeliveryMessages(ctx, r.DeliveredThrough, summary.ThroughSequence, cfg.MessageCount)
 		if err != nil {
 			a.failHold(err)
 			return true
@@ -273,7 +340,7 @@ func (a *deliveryActor) planLimitLanding(ctx context.Context, resume bool) bool 
 			return true
 		}
 	}
-	plan := connectorchat.PlanLimitLanding(a.summary, newest, owed, window, cfg, resume, a.port.EncodedSize)
+	plan := connectorchat.PlanLimitLanding(summary, newest, owed, window, cfg, resume, a.port.EncodedSize)
 	if plan.Err != nil {
 		a.failHold(plan.Err)
 		return true
@@ -296,7 +363,8 @@ func (a *deliveryActor) planLimitLanding(ctx context.Context, resume bool) bool 
 	clearDeliveryHold(&r)
 	r.Batch = plan.Batch
 	a.prompt = plan.Prompt
-	a.promptUrgent = resume || a.summary.Urgent.Count > 0
+	a.promptUrgent = resume || summary.Urgent.Count > 0
+	a.dirty = a.dirty || r.DeliveredThrough != a.record.DeliveredThrough
 	a.save(ctx, r, "submit")
 	return true
 }

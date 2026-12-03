@@ -1,6 +1,7 @@
 package localroom
 
 import (
+	"fmt"
 	"math/rand"
 	"slices"
 	"strconv"
@@ -61,7 +62,8 @@ func (f *actorFixture) observeLimit(o LimitObservation) {
 
 type limitReference struct {
 	delivered, sent    int
-	unsettled, owed    []string
+	unsettled          [][]string
+	owed               []string
 	holdSince, retryAt time.Time
 	resetsAt           *time.Time
 	refused            bool
@@ -95,7 +97,7 @@ func (m *limitReference) evaluate(now time.Time) *modelLanding {
 	}
 	m.owed = nil
 	m.delivered = m.sent
-	m.unsettled = append([]string{}, ids...)
+	m.unsettled = append(m.unsettled, slices.Clone(ids))
 	return &modelLanding{note: note, ids: ids}
 }
 
@@ -138,19 +140,22 @@ func TestOwnerLimitModel(t *testing.T) {
 					model.resetsAt = reset
 					if model.holdSince.IsZero() {
 						model.holdSince = now
-						model.refused = model.unsettled != nil
-						owed := slices.Clone(model.unsettled)
-						for _, id := range model.owed {
-							if !slices.Contains(owed, id) {
-								owed = append(owed, id)
+						model.refused = len(model.unsettled) > 0
+						for _, batch := range model.unsettled {
+							for _, id := range batch {
+								if !slices.Contains(model.owed, id) {
+									model.owed = append(model.owed, id)
+								}
 							}
 						}
-						model.owed = owed
 						model.unsettled = nil
 					}
 					f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: reset})
 				case 4:
-					model.holdSince, model.unsettled, model.tryNow = time.Time{}, nil, false
+					model.holdSince, model.tryNow = time.Time{}, false
+					if len(model.unsettled) > 0 {
+						model.unsettled = model.unsettled[1:]
+					}
 					f.observeLimit(LimitObservation{Succeeded: true})
 				case 5:
 					model.holdSince, model.tryNow = time.Time{}, false
@@ -187,6 +192,14 @@ func TestOwnerLimitModel(t *testing.T) {
 				record := f.actor.record
 				if record.DeliveredThrough != int64(model.delivered) || !slices.Equal(record.LimitReplay, model.owed) || (record.LimitHold == nil) != model.holdSince.IsZero() || record.LimitTryNow != model.tryNow {
 					t.Fatalf("step %d op %d record=%+v model=%+v", step, operation, record, model)
+				}
+				if len(record.LimitAccepted) != len(model.unsettled) {
+					t.Fatalf("step %d op %d accepted=%v want %v", step, operation, record.LimitAccepted, model.unsettled)
+				}
+				for i, batch := range record.LimitAccepted {
+					if !slices.Equal(batch.Shown, model.unsettled[i]) {
+						t.Fatalf("step %d op %d accepted[%d]=%v want %v", step, operation, i, batch.Shown, model.unsettled[i])
+					}
 				}
 				if hold := record.LimitHold; hold != nil && (!hold.Since.Equal(model.holdSince) || !hold.RetryAt.Equal(model.retryAt) ||
 					!sameReset(hold.ResetsAt, model.resetsAt) || record.LimitSubject != subject || (hold.Refused != nil) != model.refused) {
@@ -294,7 +307,7 @@ func TestOwnerLimitReplacementDropsSavedNoteAndKeepsOwedMail(t *testing.T) {
 	f.advance(time.Second)
 	f.observeLimit(LimitObservation{Source: "opencode"})
 	f.port.state.Busy = true
-	f.actor.planLimitLanding(f.room.ctx, true)
+	f.actor.planLimitLanding(f.room.ctx, f.actor.record.Clone(), f.actor.summary, true)
 	if f.actor.record.Batch == nil || !f.actor.record.Batch.Resume || f.port.submissions != 1 {
 		t.Fatalf("resume note should be saved while native admission is blocked: %+v", f.actor.record)
 	}
@@ -327,13 +340,25 @@ func TestOwnerLimitSuccessWhileNextAdmissionIsPending(t *testing.T) {
 	for _, scenario := range []struct {
 		name            string
 		secondSucceeded bool
+		receiptFirst    bool
 	}{
 		{name: "previous turn ends"},
 		{name: "both turns end", secondSucceeded: true},
+		{name: "receipt before previous turn ends", receiptFirst: true},
+		{name: "receipt before both turns end", receiptFirst: true, secondSucceeded: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			f := newActorFixture(t)
 			f.room.attachment.NativeSubject = "thread"
+			if !scenario.secondSucceeded {
+				cfg := settings.Defaults()
+				cfg.LimitResume = "mail"
+				snapshot, err := settings.NewSnapshot(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.room.session.settings = snapshot
+			}
 			f.add("urgent", 20)
 			f.pump()
 
@@ -347,6 +372,9 @@ func TestOwnerLimitSuccessWhileNextAdmissionIsPending(t *testing.T) {
 				t.Fatal("missing second native admission")
 			}
 
+			if scenario.receiptFirst {
+				f.actor.handle(f.room.ctx, confirmation)
+			}
 			f.advance(time.Second)
 			f.observeLimit(LimitObservation{Succeeded: true})
 			// A repeated report of the same completion does not settle B.
@@ -355,11 +383,14 @@ func TestOwnerLimitSuccessWhileNextAdmissionIsPending(t *testing.T) {
 				f.advance(time.Second)
 				f.observeLimit(LimitObservation{Succeeded: true})
 			}
-			f.actor.handle(f.room.ctx, confirmation)
+			if !scenario.receiptFirst {
+				f.actor.handle(f.room.ctx, confirmation)
+			}
 			if got := f.actor.record.DeliveredThrough; got != 2 {
 				t.Fatalf("delivered through %d, want 2", got)
 			}
 
+			f.newActor()
 			reset := f.advance(time.Second).Add(time.Minute)
 			f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
 			f.advance(time.Minute)
@@ -371,6 +402,87 @@ func TestOwnerLimitSuccessWhileNextAdmissionIsPending(t *testing.T) {
 			if !prompt.Resume || strings.Contains(prompt.Text, actorTestID(1)) ||
 				strings.Contains(prompt.Text, actorTestID(2)) == scenario.secondSucceeded {
 				t.Fatalf("resume should replay only unsettled mail: %q", prompt.Text)
+			}
+		})
+	}
+}
+
+func TestOwnerLimitReplaysUnsettledBatchesInOrderAfterRestart(t *testing.T) {
+	f := newActorFixture(t)
+	f.room.attachment.NativeSubject = "thread"
+	for range 3 {
+		f.add("urgent", 20)
+		f.pump()
+		f.advance(time.Second)
+	}
+	f.newActor()
+	reset := f.clock().Add(time.Minute)
+	f.observeLimit(LimitObservation{Source: "codex", ResetsAt: &reset})
+	f.newActor()
+	f.advance(time.Minute)
+	f.pump()
+	if f.port.submissions != 4 || !f.port.prompts[3].Resume {
+		t.Fatalf("expected one resume after three native admissions: %+v", f.port.prompts)
+	}
+	prompt := f.port.prompts[3].Text
+	last := -1
+	for seq := 1; seq <= 3; seq++ {
+		index := strings.Index(prompt, actorTestID(seq))
+		if index <= last || strings.Count(prompt, actorTestID(seq)) != 1 {
+			t.Fatalf("message %d should occur in acceptance order: %q", seq, prompt)
+		}
+		last = index
+	}
+}
+
+func TestOwnerLimitUsesNativeTakeAndWaitingEvidence(t *testing.T) {
+	for _, receiptFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("waiting receipt first=%t", receiptFirst), func(t *testing.T) {
+			f := newActorFixture(t)
+			f.room.attachment.NativeSubject = "thread"
+			f.port.reportNativeID = true
+			for range 2 {
+				f.add("urgent", 20)
+				f.pump()
+				f.advance(time.Second)
+			}
+			// The app names B even though A was admitted first.
+			f.observeLimit(LimitObservation{Succeeded: true, Taken: []string{"msg_" + f.port.prompts[1].BatchID[4:]}})
+			f.advance(time.Second)
+			f.add("urgent", 20)
+			f.actor.step(f.room.ctx, f.clock())
+			var receipt deliveryEvent
+			select {
+			case receipt = <-f.actor.events:
+			case <-time.After(time.Second):
+				t.Fatal("missing third native admission")
+			}
+			if receiptFirst {
+				f.actor.handle(f.room.ctx, receipt)
+			}
+			reset := f.advance(time.Second).Add(time.Minute)
+			f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset, Waiting: []string{receipt.result.NativeID}})
+			if !receiptFirst {
+				f.actor.handle(f.room.ctx, receipt)
+			}
+			wantCursor := int64(2)
+			if receiptFirst {
+				wantCursor = 3
+			}
+			if r := f.actor.record; r.DeliveredThrough != wantCursor || len(r.LimitAccepted) != 1 ||
+				r.LimitAccepted[0].NativeID != receipt.result.NativeID || !slices.Equal(r.LimitReplay, []string{actorTestID(1)}) {
+				t.Fatalf("held record should still owe A and reflect C waiting natively: %+v", r)
+			}
+			f.newActor()
+			f.advance(time.Minute)
+			f.pump()
+			if f.port.submissions != 4 || f.actor.record.DeliveredThrough != 3 {
+				t.Fatalf("expected a single resume after the hold: %+v", f.port.prompts)
+			}
+			prompt := f.port.prompts[3].Text
+			if !f.port.prompts[3].Resume || !strings.Contains(prompt, actorTestID(1)) ||
+				strings.Contains(prompt, actorTestID(2)) || strings.Contains(prompt, actorTestID(3)) {
+				t.Fatalf("resume should replay only A: %q", prompt)
 			}
 		})
 	}
