@@ -503,18 +503,28 @@ func TestIdleTimerAloneDeliversReminder(t *testing.T) {
 	ir.wantCounts(t, "timer", 1, 0)
 }
 
-// I-4: a member that is stopped at the notice time gets the third text.
+// I-4: a member that is stopped at the notice time gets the third text, at
+// the reminder plus the notice wait (not later, from the stop plus the reminder wait).
 func TestIdleNoticeForWorkerStoppedAfterReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	ir.clock.Advance(15 * time.Minute)
 	ir.pass(t)
+	ir.clock.Advance(time.Minute)
 	ir.report(t, "stopped", nil, 0)
-	ir.clock.Advance(5 * time.Minute)
+	ir.clock.Advance(5*time.Minute - time.Minute - time.Second)
 	ir.pass(t)
+	if got := len(ir.stoppedNotices(t)); got != 0 {
+		t.Fatalf("%d stopped texts before reminder+notice wait", got)
+	}
+	ir.clock.Advance(time.Second)
+	ir.pass(t)
+	if got := len(ir.stoppedNotices(t)); got != 1 {
+		t.Fatalf("%d stopped texts at reminder+notice wait, want 1", got)
+	}
 	ir.clock.Advance(time.Hour)
 	ir.pass(t)
 	if got := len(ir.stoppedNotices(t)); got != 1 {
-		t.Fatalf("%d stopped texts, want 1", got)
+		t.Fatalf("%d stopped texts an hour later, want 1", got)
 	}
 	ir.wantCounts(t, "stopped", 1, 0)
 }
