@@ -7,8 +7,8 @@
    from what follows it. Every row in a list has that padding, so their text starts at the same x (SP-9). The handle is
    out of the row's flow; the member row's grid keeps its two columns, with the avatar and the body placed explicitly. */
 .orderable { --drag-handle-width: 1.4rem; position: relative; }
-.channel-row.orderable { padding-left: calc(var(--space-1) * 2 + var(--drag-handle-width)); }
-.orderable > .drag-handle { position: absolute; left: var(--space-1); top: 50%; transform: translateY(-50%); z-index: calc(var(--z-base) + 2); min-width: var(--drag-handle-width); min-height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: grab; opacity: 0; }
+.channel-row.orderable { padding-inline-start: calc(var(--space-1) * 2 + var(--drag-handle-width)); }
+.orderable > .drag-handle { position: absolute; inset-inline-start: var(--space-1); top: 50%; transform: translateY(-50%); z-index: calc(var(--z-base) + 2); min-width: var(--drag-handle-width); min-height: 1.75rem; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted-foreground); cursor: grab; opacity: 0; }
 .orderable > .drag-handle:hover { background: none; }
 /* The dragged row is opaque and lifted, so it covers its neighbours instead of mixing its label with theirs. */
 .orderable[data-dragging="true"] { z-index: calc(var(--z-base) + 3); background: var(--card); box-shadow: var(--shadow-md); }

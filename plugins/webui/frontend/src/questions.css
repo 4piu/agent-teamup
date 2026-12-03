@@ -6,9 +6,9 @@
 .question-card { margin-top: var(--space-1_5); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3); display: grid; gap: var(--space-2); min-width: 0; max-width: 46rem; }
 .question-card[data-compact="true"] { padding: var(--space-2); }
 .question-heading, .question-summary { display: flex; align-items: center; gap: var(--space-1); margin: 0; min-width: 0; font-size: var(--text-sm); font-weight: 650; }
-.question-summary { width: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: var(--text-sm); font-weight: 650; text-align: left; padding: var(--space-1) var(--space-1); cursor: pointer; border-radius: var(--radius-md); }
+.question-summary { width: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: var(--text-sm); font-weight: 650; text-align: start; padding: var(--space-1) var(--space-1); cursor: pointer; border-radius: var(--radius-md); }
 .question-summary:focus-visible { background: var(--row-hover); }
-.question-summary-chevron { margin-left: auto; display: inline-flex; color: var(--muted-foreground); }
+.question-summary-chevron { margin-inline-start: auto; display: inline-flex; color: var(--muted-foreground); }
 .question-summary-chevron .icon { width: 1em; height: 1em; }
 
 .question-form { display: grid; gap: var(--space-2_5); margin: 0; }
@@ -27,20 +27,20 @@
 .question-notice { margin: 0; display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); }
 .question-notice > span { flex: 1; min-width: 0; }
 
-.question-list { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-2); }
+.question-list { margin: 0; padding-inline-start: var(--space-5); display: grid; gap: var(--space-2); }
 .question-choices { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: var(--space-0_5); }
 .question-choices li { display: flex; align-items: flex-start; gap: var(--space-1_5); color: var(--muted-foreground); }
 .question-choices li[data-chosen="true"] { color: var(--foreground); font-weight: 650; }
 .question-mark { flex: none; display: inline-flex; align-items: center; width: 1rem; color: var(--primary-ink); }
 .question-mark .icon { width: 1em; height: 1em; }
-.question-answer-text { margin: var(--space-1) 0 0; padding-left: var(--space-2_5); border-left: 2px solid var(--border); }
+.question-answer-text { margin: var(--space-1) 0 0; padding-inline-start: var(--space-2_5); border-inline-start: 2px solid var(--border); }
 
 .questions-view { display: grid; gap: var(--space-2_5); padding-top: var(--space-2); min-width: 0; align-content: start; }
 .questions-view > .segmented { justify-self: start; margin: 0; }
 .question-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); width: 100%; max-width: none; }
 .question-row { border-radius: var(--radius-md); }
 .question-row:hover, .question-row:focus-within { background: var(--row-hover); }
-.question-row-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2_5); text-align: left; background: none; border: 0; border-radius: var(--radius-md); padding: var(--space-2); color: inherit; font: inherit; cursor: pointer; }
+.question-row-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2_5); text-align: start; background: none; border: 0; border-radius: var(--radius-md); padding: var(--space-2); color: inherit; font: inherit; cursor: pointer; }
 .question-row-body { display: grid; gap: var(--space-1); min-width: 0; }
 .question-row-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); min-width: 0; }
 .question-row-head strong { color: var(--foreground); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
@@ -73,7 +73,7 @@
    number, on the Questions entry and on the phone Channels button. Never
    merged with a channel's unread count. */
 .questions-nav { display: flex; align-items: center; gap: var(--space-2); }
-.questions-nav .question-badge { margin-left: auto; }
+.questions-nav .question-badge { margin-inline-start: auto; }
 .question-badge-anchor { display: inline-flex; align-items: center; gap: var(--space-1); }
 .question-badge-anchor .question-badge { pointer-events: none; }
 

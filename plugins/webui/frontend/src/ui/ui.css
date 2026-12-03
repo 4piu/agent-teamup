@@ -50,7 +50,7 @@
 .ui-dialog > .ui-dialog-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
 .ui-dialog > .ui-dialog-header > .ui-dialog-heading { flex: 1 1 0; min-width: 0; }
 .ui-dialog > .ui-dialog-header > .ui-dialog-header-footer { flex: 0 0 100%; min-width: 0; }
-.ui-dialog.details-panel { inset: 0 0 0 auto; width: min(48rem,96vw); max-width: 96vw; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border-width: 0 0 0 1px; }
+.ui-dialog.details-panel { inset-block: 0; inset-inline: auto 0; width: min(48rem,96vw); max-width: 96vw; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border-width: 0; border-inline-start-width: 1px; }
 
 .ui-menu-item span{min-width:0;overflow-wrap:anywhere}.ui-menu-item{display:flex;align-items:center;gap:var(--space-1_5)}.ui-menu-item .icon{width:1rem;height:1rem;flex:none}
 .ui-choice small{display:block;color:var(--muted-foreground);font-size:var(--text-sm)}.ui-choice strong{display:block}
@@ -88,7 +88,7 @@
 /* Controls inside the row's body or title line sit above the stretched area, like the trailing actions. */
 .ui-list-row :is(.ui-list-body, .ui-list-title-line, .ui-list-footer) :is(button, a, input, select, [role="button"]):not(.ui-list-primary){position:relative;z-index:calc(var(--z-base) + 1)}
 .ui-list-primary:focus-visible{outline:none}
-.ui-list-primary.ui-button{min-height:0;line-height:var(--leading-sm);padding:0;border:0;background:transparent;justify-content:flex-start;text-align:left;color:inherit;height:auto}
+.ui-list-primary.ui-button{min-height:0;line-height:var(--leading-sm);padding:0;border:0;background:transparent;justify-content:flex-start;text-align:start;color:inherit;height:auto}
 
 /* Settings control widths. */
 .ui-form-control .ui-select{width:10rem;max-width:100%}.ui-form-control .ui-input{width:100%;max-width:26.25rem}
@@ -161,8 +161,8 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .ui-dialog.image-viewer[data-starting-style],.ui-dialog.image-viewer:not([data-open]){transform:none}
 @starting-style{.ui-dialog.image-viewer[data-open]{transform:none}}
 /* The side panels (the worker conversation, a channel's details, the room settings) slide in from the right and back out; the worker conversation from the bottom on a phone. */
-.ui-dialog.drawer[data-starting-style],.ui-dialog.drawer:not([data-open]){opacity:1;transform:translateX(100%)}
-@starting-style{.ui-dialog.drawer[data-open]{opacity:1;transform:translateX(100%)}}
+.ui-dialog.drawer[data-starting-style],.ui-dialog.drawer:not([data-open]){opacity:1;transform:translateX(calc(var(--inline-sign) * 100%))}
+@starting-style{.ui-dialog.drawer[data-open]{opacity:1;transform:translateX(calc(var(--inline-sign) * 100%))}}
 .ui-dialog.drawer:not([data-open]){transition-duration:var(--duration-normal)}
 @media(max-width:640px){
   .ui-dialog.worker-conversation-panel[data-starting-style],.ui-dialog.worker-conversation-panel:not([data-open]){transform:translateY(100%)}
@@ -198,7 +198,7 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .ui-info-tip.ui-button { position: relative; width: var(--info-tip-size); height: var(--info-tip-size); min-width: 0; min-height: 0; padding: 0; vertical-align: middle; margin-inline-start: var(--space-0_5); margin-block: var(--info-tip-margin); }
 /* Inline middle aligns to the font's x-height. Raise label tips to the text line's centre. */
 :is(.ui-form-label-tail, .plugin-copy) > .ui-info-tip.ui-button { inset-block-start: calc(-1 * var(--space-0_5)); }
-.ui-info-tip::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: var(--info-tip-target); height: var(--info-tip-target); transform: translate(-50%, -50%); }
+.ui-info-tip::after { content: ""; position: absolute; inset-block-start: 50%; inset-inline-start: 50%; width: var(--info-tip-target); height: var(--info-tip-target); transform: translate(calc(var(--inline-sign) * -50%), -50%); }
 .ui-info-tip.ui-info-tip-info { color: var(--muted-foreground); }
 .ui-info-tip-warning, .ui-info-tip-warning[aria-expanded="true"], .ui-info-tip-warning:hover { color: var(--warning-icon) !important; }
 /* !important: the popover part's utility classes (max-w-popover, p-4, text-sm) sit later in the cascade. */

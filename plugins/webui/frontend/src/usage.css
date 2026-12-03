@@ -1,4 +1,4 @@
-.usage-gauge.ui-button{margin-left:auto;flex:none;color:var(--muted-foreground)}
+.usage-gauge.ui-button{margin-inline-start:auto;flex:none;color:var(--muted-foreground)}
 .usage-gauge .icon>path:first-child{opacity:.3}
 .usage-gauge .usage-gauge-fill{stroke:var(--foreground)}
 .usage-gauge[data-warn],.usage-popover li[data-warn]{color:var(--notice-warning-ink)}
@@ -17,5 +17,5 @@
 .usage-app h4 { font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
 .usage-app li, .usage-freshness { font-size: var(--text-xs); }
 .usage-freshness { color: var(--muted-foreground); }
-.roster .region-heading .usage-gauge~.heading-add{margin-left:0}
+.roster .region-heading .usage-gauge~.heading-add{margin-inline-start:0}
 @media(hover:none){.usage-gauge.ui-button{min-width:44px;min-height:44px}}

@@ -12,7 +12,7 @@ export const Badge = memo(function Badge({tone = "neutral", dot, busy, count, cl
   const bare = Boolean(dot) && !busy && (children === null || children === undefined || children === false);
   return <BadgePart tone={tone === "outline" ? "neutral" : tone} className={`ui-badge${bare ? " bg-transparent px-0 border-transparent" : ""}${className ? ` ${className}` : ""}`} data-tone={tone === "outline" ? "neutral" : tone} data-count={count || undefined} {...props}>
     {dot && <span className="ui-badge-dot size-2 flex-none rounded-full bg-current" aria-hidden="true" />}
-    {busy && <span className="ui-badge-spinner size-2.5 flex-none rounded-full border-2 border-current border-r-transparent motion-safe:animate-spin" aria-hidden="true" />}
+    {busy && <span className="ui-badge-spinner size-2.5 flex-none rounded-full border-2 border-current border-e-transparent motion-safe:animate-spin" aria-hidden="true" />}
     {children}
   </BadgePart>;
 });

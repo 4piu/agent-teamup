@@ -25,7 +25,7 @@ const icons = {error: "alertCircle", warning: "alertTriangle", info: "info"} as 
  * and one secondary action; a dismiss is an icon button labelled "Dismiss".
  */
 export function Alert({tone, title, detail, action, secondaryAction, onDismiss, dismissLabel = "Dismiss", className}: AlertProps) {
-  return <AlertPart role={tone === "info" ? "status" : "alert"} tone={tone} className={`ui-alert${onDismiss ? " pr-12" : ""}${className ? ` ${className}` : ""}`} data-tone={tone}>
+  return <AlertPart role={tone === "info" ? "status" : "alert"} tone={tone} className={`ui-alert${onDismiss ? " pe-12" : ""}${className ? ` ${className}` : ""}`} data-tone={tone}>
     <Icon name={icons[tone]} />
     <AlertTitle>{title}</AlertTitle>
     {detail !== undefined && <AlertDescription>{detail}</AlertDescription>}

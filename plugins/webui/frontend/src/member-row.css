@@ -8,7 +8,7 @@
 .person-badge { flex: none; white-space: nowrap; }
 /* The presence dot (AT-369) is the avatar's own dot, drawn 10 px at its bottom-right corner with an even 2 px halo. Online: filled --success; offline: a 2 px --muted-foreground ring, hollow centre.
    The span after the name carries the presence for assistive technology only. */
-.person .presence-dot { right: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; }
+.person .presence-dot { inset-inline-end: -2px; bottom: -2px; width: 10px; height: 10px; border: 0; }
 .person .presence-dot[data-online="true"] { background: var(--success); }
 .person .presence-dot[data-online="false"] { border: 2px solid var(--muted-foreground); }
 .person-dot { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -30,11 +30,11 @@
   .person[draggable="true"] { cursor: grab; }
   /* Pointer: the ⋯ is laid over the end of line 1 and takes no room, so nothing on either line moves between hover and no hover.
      Hidden, it is still reachable by keyboard (keyboard focus shows it). */
-  .person-head .member-actions { position: absolute; right: 0; top: 0; height: 1.25rem; min-width: 0; width: 1.75rem; pointer-events: none; background: var(--presence-surface, var(--surface-panel)); border-radius: var(--radius-md); opacity: 0; }
-  .person-head .member-actions .ui-button { min-width: 1.75rem; min-height: 1.75rem; position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+  .person-head .member-actions { position: absolute; inset-inline-end: 0; top: 0; height: 1.25rem; min-width: 0; width: 1.75rem; pointer-events: none; background: var(--presence-surface, var(--surface-panel)); border-radius: var(--radius-md); opacity: 0; }
+  .person-head .member-actions .ui-button { min-width: 1.75rem; min-height: 1.75rem; position: absolute; inset-inline-end: 0; top: 50%; transform: translateY(-50%); }
   .person:hover .member-actions, :root[data-input="keyboard"] .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
 }
-.person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
+.person-head .member-actions > [role="status"], .person-head .member-actions > [role="alert"] { position: absolute; inset-inline-end: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: min(16rem, calc(100vw - var(--space-8))); }
 
 /* Line 2, only when it has text: the row's text (its end ellipsized), "Last seen", then its time, which is never cut. */
 .person-line { display: flex; min-width: 0; height: 1.25rem; align-items: center; line-height: normal; font-size: var(--text-sm); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; }
@@ -48,16 +48,16 @@
 @media (pointer: coarse) {
   .person-head { --head-gap: var(--space-2); }
   .person-head .member-actions .ui-button { position: relative; }
-  .person-head .member-actions .ui-button::after { content: ""; position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
+  .person-head .member-actions .ui-button::after { content: ""; position: absolute; inset-inline-start: 50%; top: 50%; width: 44px; height: 44px; transform: translate(calc(var(--inline-sign) * -50%), -50%); }
 }
 
 /* The retry button of an uncertain change opens under the row's ⋯ like its status line. */
 /* A refusal or progress note hangs below its row, over the next one. */
 .person:has(.member-actions > [role="alert"], .member-actions > [role="status"], .member-actions > .member-action-retry) { position: relative; z-index: var(--z-dropdown); }
-.person-head .member-actions > .member-action-retry { position: absolute; right: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: 14rem; }
+.person-head .member-actions > .member-action-retry { position: absolute; inset-inline-end: 0; top: 100%; z-index: var(--z-base); width: max-content; max-width: 14rem; }
 
 /* The signed-in person's profile at the foot of the list: a ghost button holding the picture, name and status. */
-.profile-status-button.ui-button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); width: 100%; height: auto; min-height: 2.5rem; padding: var(--space-0_5); text-align: left; }
+.profile-status-button.ui-button { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); width: 100%; height: auto; min-height: 2.5rem; padding: var(--space-0_5); text-align: start; }
 .status-popover .status-choice.ui-button { justify-content: flex-start; width: 100%; height: auto; min-height: 2.25rem; gap: var(--space-2_5); padding: var(--space-2); }
 .status-popover .status-choice[aria-pressed="true"] { background: var(--primary-soft); }
 

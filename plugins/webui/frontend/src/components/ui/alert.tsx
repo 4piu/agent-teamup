@@ -4,7 +4,7 @@ import { cn } from "cn"
 
 /** Tones are ours: an error, a warning, and an info notice (DS-3 colours from the page's tokens). */
 const alertVariants = cva(
-  "group/alert relative grid w-full gap-0.5 rounded-lg border px-4 py-3 text-left text-sm has-[>svg]:grid-cols-icon-text has-[>svg]:gap-x-3 *:[svg]:row-span-3 *:[svg]:translate-y-0.5 *:[svg]:text-current *:[svg:not([class*='size-'])]:size-4",
+  "group/alert relative grid w-full gap-0.5 rounded-lg border px-4 py-3 text-start text-sm has-[>svg]:grid-cols-icon-text has-[>svg]:gap-x-3 *:[svg]:row-span-3 *:[svg]:translate-y-0.5 *:[svg]:text-current *:[svg:not([class*='size-'])]:size-4",
   {
     variants: {
       tone: {
@@ -79,7 +79,7 @@ function AlertAction({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="alert-action"
-      className={cn("absolute top-2 right-2", className)}
+      className={cn("absolute top-2 end-2", className)}
       {...props}
     />
   )
