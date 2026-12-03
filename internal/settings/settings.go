@@ -47,7 +47,9 @@ type Settings struct {
 	// wakes by itself and only rides along with another wake.
 	LowDelayMS int64 `json:"low_delay_ms"`
 	// Delivery keys are applied live by each member's connector.
-	FetchIntervalMS int64 `json:"fetch_interval_ms"`
+	FetchIntervalMS      int64  `json:"fetch_interval_ms"`
+	LimitResume          string `json:"limit_resume"`
+	LimitRetryIntervalMS int64  `json:"limit_retry_interval_ms"`
 	// IdleReminderAfterMS is how long an idle agent that owes a reply waits
 	// before the room reminds it. Applied live.
 	IdleReminderAfterMS int64 `json:"idle_reminder_after_ms"`
@@ -84,6 +86,13 @@ const MaxToolResultBytesCeiling = 16 << 20
 // Admission streams files, so memory does not bound it.
 const MaxAttachmentBytesCeiling = 1<<53 - 1
 
+const (
+	LimitResumeAlways           = "always"
+	LimitResumeWithMail         = "mail"
+	LimitResumeNever            = "never"
+	DefaultLimitRetryIntervalMS = 1800000
+)
+
 func Defaults() Settings {
 	return Settings{
 		UsageWarnPercent: 80,
@@ -93,6 +102,7 @@ func Defaults() Settings {
 		MaxAttachmentBytes: 25 << 20, MaxMessageAttachments: 10,
 		NormalDelayMS: 60000, LowDelayMS: 1800000,
 		FetchIntervalMS: 30000, LandMessageCount: 10,
+		LimitResume: LimitResumeAlways, LimitRetryIntervalMS: DefaultLimitRetryIntervalMS,
 		IdleReminderAfterMS: 900000, IdleNoticeAfterMS: 300000,
 		ServiceChangeRatePerS: 100, ServiceChangeBurst: 500, EventBatchWindowMS: 100,
 		EventRetentionMS: 604800000, MaxReplayEvents: 5000, IdempotencyTTLMS: 86400000,
@@ -138,6 +148,7 @@ var ranges = []Range{
 	{Name: "connection_timeout_ms", Min: 10000, Max: 600000},
 	{Name: "max_message_bytes", Min: 1024, Max: MaxMessageBytesCeiling},
 	{Name: "fetch_interval_ms", Min: 1000, Max: 600000},
+	{Name: "limit_retry_interval_ms", Min: 60000, Max: 86400000},
 	{Name: "max_tool_result_bytes", Min: 8192, Max: MaxToolResultBytesCeiling},
 	{Name: "excerpt_bytes", Min: 64, Max: 16384},
 	{Name: "max_attachment_bytes", Min: 1, Max: MaxAttachmentBytesCeiling},
@@ -187,7 +198,8 @@ func (s Settings) rangedValues() map[string]int64 {
 		"idle_timeout_ms": s.IdleTimeoutMS, "dormant_probe_interval_ms": s.DormantProbeIntervalMS,
 		"connection_timeout_ms": s.ConnectionTimeoutMS, "max_message_bytes": s.MaxMessageBytes,
 		"fetch_interval_ms": s.FetchIntervalMS, "max_tool_result_bytes": s.MaxToolResultBytes,
-		"excerpt_bytes": s.ExcerptBytes, "max_attachment_bytes": s.MaxAttachmentBytes,
+		"limit_retry_interval_ms": s.LimitRetryIntervalMS,
+		"excerpt_bytes":           s.ExcerptBytes, "max_attachment_bytes": s.MaxAttachmentBytes,
 		"service_change_rate_per_s": s.ServiceChangeRatePerS, "service_change_burst": s.ServiceChangeBurst,
 		"event_retention_ms": s.EventRetentionMS, "max_replay_events": s.MaxReplayEvents,
 		"idempotency_ttl_ms": s.IdempotencyTTLMS, "normal_delay_ms": s.NormalDelayMS,
@@ -202,6 +214,11 @@ func (s Settings) rangedValues() map[string]int64 {
 func (s Settings) ValidationErrors() []error {
 	var problems []error
 	values := s.rangedValues()
+	switch s.LimitResume {
+	case LimitResumeAlways, LimitResumeWithMail, LimitResumeNever:
+	default:
+		problems = append(problems, fmt.Errorf("limit_resume must be always, mail, or never"))
+	}
 	for _, field := range ranges {
 		if value := values[field.Name]; value < field.Min || value > field.Max {
 			problems = append(problems, fmt.Errorf("%s must be between %d and %d", field.Name, field.Min, field.Max))

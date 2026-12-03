@@ -52,6 +52,8 @@ var displayRows = []struct{ Name, Group, Label, Unit string }{
 	{"normal_delay_ms", "delivery", "Normal priority delay", "duration_ms"},
 	{"low_delay_ms", "delivery", "Low priority delay", "duration_ms"},
 	{"fetch_interval_ms", "delivery", "Message check interval", "duration_ms"},
+	{"limit_resume", "delivery", "Resume agent after limit resets", "choice"},
+	{"limit_retry_interval_ms", "delivery", "Limit retry interval", "duration_ms"},
 	{"idle_reminder_after_ms", "delivery", "Idle reminder", "duration_ms"},
 	{"idle_notice_after_ms", "delivery", "Idle notice", "duration_ms"},
 	{"max_attachment_bytes", "attachments", "Max file size", "bytes"},
@@ -100,6 +102,8 @@ var settingMeanings = map[string]string{
 	"normal_delay_ms":           "How long a normal message waits before it wakes its recipient.",
 	"low_delay_ms":              "The same wait for a low message. Never means it waits until something else wakes its recipient.",
 	"fetch_interval_ms":         "How often an agent checks for waiting messages.",
+	"limit_resume":              "What an agent stopped by its usage limit does once the limit resets: carry on by itself, carry on only when mail is waiting, or wait until you start it.",
+	"limit_retry_interval_ms":   "The longest an agent stopped by its usage limit waits before trying again when its app gives no reset time.",
 	"idle_reminder_after_ms":    "Wakes an idle agent that still owes a reply.",
 	"idle_notice_after_ms":      "Tells the sender if the agent stays idle.",
 	"land_message_count":        "The most messages shown in one delivery; 0 shows only a count.",
@@ -131,6 +135,9 @@ func buildKeys() []Key {
 			}
 			delete(known, row.Name)
 			key.kind, key.Meaning, key.StartOnly = "int", settingMeanings[row.Name], startOnlySettings[row.Name]
+			if row.Unit == "choice" {
+				key.kind = "choice"
+			}
 			if r, ok := settings.RangeOf(row.Name); ok {
 				min := r.Min
 				key.Minimum = &min
@@ -222,6 +229,8 @@ func (r Room) Value(name string) any {
 	switch name {
 	case "format_version":
 		return FormatVersion
+	case "limit_resume":
+		return r.LimitResume
 	case "on_demand":
 		return r.OnDemand
 	case "allow_dismissed_rejoin":
@@ -272,6 +281,12 @@ func applyKey(room *Room, key Key, raw json.RawMessage) string {
 			return "must be 1 to 128 characters with no control characters"
 		}
 		room.DisplayName = &trimmed
+	case "choice":
+		var v *string
+		if json.Unmarshal(raw, &v) != nil || v == nil {
+			return "must be always, mail, or never"
+		}
+		room.LimitResume = *v
 	case "int":
 		var v *int64
 		if json.Unmarshal(raw, &v) != nil || v == nil {

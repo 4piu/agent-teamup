@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{80, 10485760, 3, 5, 5368709120, 600000, 2000, 90000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 30000, 900000, 300000, 10, 100, 500, 100, 604800000, 5000, 86400000}
+	want := Settings{80, 10485760, 3, 5, 5368709120, 600000, 2000, 90000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 30000, "always", 1800000, 900000, 300000, 10, 100, 500, 100, 604800000, 5000, 86400000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)
@@ -35,6 +35,7 @@ func TestEverySettingRangeAndCrossRule(t *testing.T) {
 	}{
 		{"IdleTimeoutMS", "idle_timeout_ms", 10000, 86400000},
 		{"DormantProbeIntervalMS", "dormant_probe_interval_ms", 250, 60000},
+		{"LimitRetryIntervalMS", "limit_retry_interval_ms", 60000, 86400000},
 		{"MaxMessageBytes", "max_message_bytes", 1024, 1 << 20},
 		{"MaxToolResultBytes", "max_tool_result_bytes", 8192, 16 << 20},
 		{"ExcerptBytes", "excerpt_bytes", 64, 16384},

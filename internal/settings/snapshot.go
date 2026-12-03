@@ -16,26 +16,28 @@ import (
 // RoomValues is the immutable running-room subset of Settings. Lifecycle-only
 // settings are deliberately absent from this wire value.
 type RoomValues struct {
-	LogMaxBytes           int64 `json:"log_max_bytes"`
-	LogKeep               int64 `json:"log_keep"`
-	BackupKeep            int64 `json:"backup_keep"`
-	AttachmentsWarnBytes  int64 `json:"attachments_warn_bytes"`
-	IdleTimeoutMS         int64 `json:"idle_timeout_ms"`
-	ConnectionTimeoutMS   int64 `json:"connection_timeout_ms"`
-	MaxMessageBytes       int64 `json:"max_message_bytes"`
-	MaxToolResultBytes    int64 `json:"max_tool_result_bytes"`
-	MaxAttachmentBytes    int64 `json:"max_attachment_bytes"`
-	MaxMessageAttachments int64 `json:"max_message_attachments"`
-	ExcerptBytes          int64 `json:"excerpt_bytes"`
-	NormalDelayMS         int64 `json:"normal_delay_ms"`
-	LowDelayMS            int64 `json:"low_delay_ms"`
-	FetchIntervalMS       int64 `json:"fetch_interval_ms"`
-	LandMessageCount      int64 `json:"land_message_count"`
-	IdleReminderAfterMS   int64 `json:"idle_reminder_after_ms"`
-	IdleNoticeAfterMS     int64 `json:"idle_notice_after_ms"`
-	ServiceChangeRatePerS int64 `json:"service_change_rate_per_s"`
-	ServiceChangeBurst    int64 `json:"service_change_burst"`
-	EventBatchWindowMS    int64 `json:"event_batch_window_ms"`
+	LogMaxBytes           int64  `json:"log_max_bytes"`
+	LogKeep               int64  `json:"log_keep"`
+	BackupKeep            int64  `json:"backup_keep"`
+	AttachmentsWarnBytes  int64  `json:"attachments_warn_bytes"`
+	IdleTimeoutMS         int64  `json:"idle_timeout_ms"`
+	ConnectionTimeoutMS   int64  `json:"connection_timeout_ms"`
+	MaxMessageBytes       int64  `json:"max_message_bytes"`
+	MaxToolResultBytes    int64  `json:"max_tool_result_bytes"`
+	MaxAttachmentBytes    int64  `json:"max_attachment_bytes"`
+	MaxMessageAttachments int64  `json:"max_message_attachments"`
+	ExcerptBytes          int64  `json:"excerpt_bytes"`
+	NormalDelayMS         int64  `json:"normal_delay_ms"`
+	LowDelayMS            int64  `json:"low_delay_ms"`
+	FetchIntervalMS       int64  `json:"fetch_interval_ms"`
+	LimitResume           string `json:"limit_resume"`
+	LimitRetryIntervalMS  int64  `json:"limit_retry_interval_ms"`
+	LandMessageCount      int64  `json:"land_message_count"`
+	IdleReminderAfterMS   int64  `json:"idle_reminder_after_ms"`
+	IdleNoticeAfterMS     int64  `json:"idle_notice_after_ms"`
+	ServiceChangeRatePerS int64  `json:"service_change_rate_per_s"`
+	ServiceChangeBurst    int64  `json:"service_change_burst"`
+	EventBatchWindowMS    int64  `json:"event_batch_window_ms"`
 }
 
 // UnmarshalJSON rejects partial and null wire snapshots. Several valid fields
@@ -71,19 +73,15 @@ func (v *RoomValues) UnmarshalJSON(data []byte) error {
 		"idle_timeout_ms", "connection_timeout_ms", "max_message_bytes",
 		"max_tool_result_bytes", "max_attachment_bytes", "max_message_attachments", "excerpt_bytes", "normal_delay_ms",
 		"low_delay_ms", "service_change_rate_per_s", "service_change_burst", "event_batch_window_ms",
-		"fetch_interval_ms", "land_message_count", "idle_reminder_after_ms", "idle_notice_after_ms",
+		"fetch_interval_ms", "limit_resume", "limit_retry_interval_ms", "land_message_count", "idle_reminder_after_ms", "idle_notice_after_ms",
 	}
 	if len(fields) != len(names) {
-		return errors.New("settings values must contain exactly 20 fields")
+		return fmt.Errorf("settings values must contain exactly %d fields", len(names))
 	}
 	for _, name := range names {
 		raw, ok := fields[name]
 		if !ok || string(raw) == "null" {
 			return fmt.Errorf("settings values omitted %s", name)
-		}
-		var number int64
-		if err := json.Unmarshal(raw, &number); err != nil {
-			return fmt.Errorf("invalid settings value %s: %w", name, err)
 		}
 	}
 	type plain RoomValues
@@ -105,7 +103,7 @@ func RoomValuesFrom(s Settings) RoomValues {
 		s.LogMaxBytes, s.LogKeep, s.BackupKeep, s.AttachmentsWarnBytes,
 		s.IdleTimeoutMS, s.ConnectionTimeoutMS,
 		s.MaxMessageBytes, s.MaxToolResultBytes, s.MaxAttachmentBytes, s.MaxMessageAttachments,
-		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LandMessageCount,
+		s.ExcerptBytes, s.NormalDelayMS, s.LowDelayMS, s.FetchIntervalMS, s.LimitResume, s.LimitRetryIntervalMS, s.LandMessageCount,
 		s.IdleReminderAfterMS, s.IdleNoticeAfterMS,
 		s.ServiceChangeRatePerS, s.ServiceChangeBurst, s.EventBatchWindowMS,
 	}
@@ -126,6 +124,7 @@ func (v RoomValues) Settings(dormantProbeIntervalMS int64) Settings {
 		MaxMessageAttachments: v.MaxMessageAttachments, ExcerptBytes: v.ExcerptBytes,
 		NormalDelayMS: v.NormalDelayMS, LowDelayMS: v.LowDelayMS,
 		FetchIntervalMS: v.FetchIntervalMS, LandMessageCount: v.LandMessageCount,
+		LimitResume: v.LimitResume, LimitRetryIntervalMS: v.LimitRetryIntervalMS,
 		IdleReminderAfterMS: v.IdleReminderAfterMS, IdleNoticeAfterMS: v.IdleNoticeAfterMS,
 		ServiceChangeRatePerS: v.ServiceChangeRatePerS,
 		ServiceChangeBurst:    v.ServiceChangeBurst, EventBatchWindowMS: v.EventBatchWindowMS,
@@ -177,7 +176,7 @@ func roomRevision(values RoomValues) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var object map[string]int64
+	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {
 		return "", err
 	}
@@ -201,7 +200,10 @@ func EffectiveFor(room Snapshot, overrides map[string]int64) (Snapshot, error) {
 	fieldType := field.Type()
 	index := make(map[string]int, fieldType.NumField())
 	for i := 0; i < fieldType.NumField(); i++ {
-		index[strings.Split(fieldType.Field(i).Tag.Get("json"), ",")[0]] = i
+		name := strings.Split(fieldType.Field(i).Tag.Get("json"), ",")[0]
+		if name != "limit_resume" && name != "limit_retry_interval_ms" {
+			index[name] = i
+		}
 	}
 	names := make([]string, 0, len(overrides))
 	for name := range overrides {
