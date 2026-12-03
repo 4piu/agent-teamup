@@ -125,6 +125,22 @@ func pageReads() []pageRead {
 			_, err := listMessages(context.Background(), db, MessageFilter{Limit: limit, Viewer: person(pr)})
 			return err
 		}},
+		{"involving page", func(t *testing.T, pr *pageRoom, db queryer, limit int) error {
+			_, err := listMessages(context.Background(), db, MessageFilter{Limit: limit, InvolvingMemberID: pr.agents[0].Member.ID, Viewer: person(pr)})
+			return err
+		}},
+		{"search page", func(t *testing.T, pr *pageRoom, db queryer, limit int) error {
+			filter := MessageFilter{Limit: limit, Text: "message", Viewer: person(pr)}
+			page, err := listMessages(context.Background(), db, filter)
+			if err != nil {
+				return err
+			}
+			expression, err := searchExpression(filter.Text)
+			if err != nil {
+				return err
+			}
+			return searchExcerpts(context.Background(), db, expression, page.Messages, 200)
+		}},
 		{"inbox page", func(t *testing.T, pr *pageRoom, db queryer, limit int) error {
 			_, err := pr.repo.listInbox(context.Background(), db, pr.agents[0].Member.ID, InboxFilter{Limit: limit})
 			return err

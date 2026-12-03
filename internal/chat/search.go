@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -207,44 +208,88 @@ func searchFiles(marked string, open, close rune, files []Attachment) []SearchFi
 	return result
 }
 
-// searchExcerpt asks FTS5 to mark the matches in one message, removes
-// exactly the markers it inserted, and cuts a piece of at most limit bytes
-// around the first match. Mention spans are never cut in two (cutExcerpt).
-// The file names are marked in the same read and reported as the files whose
-// name matched.
-func searchExcerpt(ctx context.Context, database queryer, expression string, sequence int64, text string, mentions [][2]int, limit int, files []Attachment) (*SearchExcerpt, []SearchFile, error) {
-	open, close, ok := searchMarkers(text)
-	if !ok {
-		return nil, nil, errors.New("no free search markers")
+// searchExcerpts asks FTS5 once to mark the matches of every message of a
+// page, removes exactly the markers it inserted, and gives each message a
+// piece of at most limit bytes around its first match (SearchExcerpt) and the
+// files whose name matched (SearchFiles). Mention spans are never cut in two
+// (cutExcerpt). The statement text doesn't depend on the page: each message
+// brings its own markers, absent from its text and file names, in the JSON
+// list the one statement reads. A message the search no longer matches keeps
+// no excerpt.
+func searchExcerpts(ctx context.Context, database queryer, expression string, messages []Message, limit int) error {
+	type probe struct {
+		Sequence  int64  `json:"s"`
+		Open      string `json:"o"`
+		Close     string `json:"c"`
+		FileOpen  string `json:"fo"`
+		FileClose string `json:"fc"`
 	}
-	names := make([]string, 0, len(files))
-	for _, file := range files {
-		names = append(names, file.FileName)
+	type marks struct{ open, close, fileOpen, fileClose rune }
+	if len(messages) == 0 {
+		return nil
 	}
-	fileOpen, fileClose, ok := searchMarkers(strings.Join(names, "\n"))
-	if !ok {
-		return nil, nil, errors.New("no free search markers")
+	probes := make([]probe, 0, len(messages))
+	bySequence := make(map[int64]marks, len(messages))
+	index := make(map[int64]int, len(messages))
+	for i, message := range messages {
+		open, close, ok := searchMarkers(message.ContentText)
+		if !ok {
+			return errors.New("no free search markers")
+		}
+		names := make([]string, 0, len(message.Attachments))
+		for _, file := range message.Attachments {
+			names = append(names, file.FileName)
+		}
+		fileOpen, fileClose, ok := searchMarkers(strings.Join(names, "\n"))
+		if !ok {
+			return errors.New("no free search markers")
+		}
+		probes = append(probes, probe{message.AcceptedSequence, string(open), string(close), string(fileOpen), string(fileClose)})
+		bySequence[message.AcceptedSequence] = marks{open, close, fileOpen, fileClose}
+		index[message.AcceptedSequence] = i
 	}
-	var marked, markedNames sql.NullString
-	err := database.QueryRowContext(ctx, `SELECT highlight(messages_fts, 0, ?, ?), highlight(messages_fts, 1, ?, ?) FROM messages_fts
-WHERE messages_fts MATCH ? AND rowid = ?`, string(open), string(close), string(fileOpen), string(fileClose), expression, sequence).Scan(&marked, &markedNames)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, nil
-	}
+	encoded, err := json.Marshal(probes)
 	if err != nil {
-		return nil, nil, fmt.Errorf("highlight search match: %w", err)
+		return fmt.Errorf("encode search probes: %w", err)
 	}
-	matchedFiles := searchFiles(markedNames.String, fileOpen, fileClose, files)
-	// Ranges are exact only when highlight()'s output, without the markers,
-	// is the message text itself. It can drop characters (around a NUL), and
-	// then no alignment is certain: the excerpt keeps the original text from
-	// its start, without ranges, rather than mark a wrong span.
-	plain := []rune(text)
-	stripped, ranges := markedSpans(marked.String, open, close)
-	if string(stripped) != text {
-		return cutExcerpt(plain, nil, mentions, limit), matchedFiles, nil
+	rows, err := database.QueryContext(ctx, `SELECT messages_fts.rowid,
+highlight(messages_fts, 0, json_extract(j.value, '$.o'), json_extract(j.value, '$.c')),
+highlight(messages_fts, 1, json_extract(j.value, '$.fo'), json_extract(j.value, '$.fc'))
+FROM json_each(?) j CROSS JOIN messages_fts ON messages_fts.rowid = json_extract(j.value, '$.s') AND messages_fts MATCH ?`,
+		string(encoded), expression)
+	if err != nil {
+		return fmt.Errorf("highlight search matches: %w", err)
 	}
-	return cutExcerpt(plain, ranges, mentions, limit), matchedFiles, nil
+	defer rows.Close()
+	type marked struct{ text, names sql.NullString }
+	found := make(map[int64]marked, len(messages))
+	for rows.Next() {
+		var sequence int64
+		var m marked
+		if err := rows.Scan(&sequence, &m.text, &m.names); err != nil {
+			return fmt.Errorf("highlight search matches: %w", err)
+		}
+		found[sequence] = m
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("highlight search matches: %w", err)
+	}
+	for sequence, m := range found {
+		message, mark := &messages[index[sequence]], bySequence[sequence]
+		message.SearchFiles = searchFiles(m.names.String, mark.fileOpen, mark.fileClose, message.Attachments)
+		// Ranges are exact only when highlight()'s output, without the markers,
+		// is the message text itself. It can drop characters (around a NUL), and
+		// then no alignment is certain: the excerpt keeps the original text from
+		// its start, without ranges, rather than mark a wrong span.
+		plain := []rune(message.ContentText)
+		stripped, ranges := markedSpans(m.text.String, mark.open, mark.close)
+		mentions := mentionRuneSpans(message.Mentions)
+		if string(stripped) != message.ContentText {
+			ranges = nil
+		}
+		message.SearchExcerpt = cutExcerpt(plain, ranges, mentions, limit)
+	}
+	return nil
 }
 
 // cutExcerpt keeps at most limit bytes of plain: at most a quarter of the
