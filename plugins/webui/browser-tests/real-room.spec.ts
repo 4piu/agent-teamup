@@ -381,7 +381,7 @@ test("real core preserves exact browser admission and shows live read state", as
   let closed = false;
   try {
     const published = await coreCall(roomID, "PUT", "/v1/session/agent-status", {
-      status: "busy", reason: null, observed_at: new Date().toISOString(),
+      status: "busy", reason: null, observed_at: new Date().toISOString(), limit_hold: null,
       native_support: {start: true, queue: false, steer: true, interrupt: false}
     }, handle);
     expect(published.status).toBe(200);

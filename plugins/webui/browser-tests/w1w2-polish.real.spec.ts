@@ -116,7 +116,7 @@ test("P-5 R-15 presence words occur only in detail while other badge words stay"
  const active=await room.coreCall<{session_handle:string}>("POST","/v1/sessions/agent",identity);expect(active.status,"setup: real self-run agent reconnects").toBe(201);
  try {
   for(const [status,label] of [["idle","Idle"],["busy","Busy"],["waiting","Waiting"]] as const){
-   const result=await room.coreCall("PUT","/v1/session/agent-status",{status,reason:status==="waiting"?{code:"human_answer",summary:"Waiting for a human answer."}:null,observed_at:new Date().toISOString(),native_support:{start:true,queue:false,steer:false,interrupt:false}},active.body.session_handle);
+   const result=await room.coreCall("PUT","/v1/session/agent-status",{status,reason:status==="waiting"?{code:"human_answer",summary:"Waiting for a human answer."}:null,observed_at:new Date().toISOString(),limit_hold:null,native_support:{start:true,queue:false,steer:false,interrupt:false}},active.body.session_handle);
    expect(result.status,"setup: real agent status publication").toBe(200);await expect(agent.locator(".person-badge"),`P-5: retain ${label}`).toHaveText(label);
    await expect(agent.getByRole("img",{name:"Online",exact:true})).toBeVisible();
   }

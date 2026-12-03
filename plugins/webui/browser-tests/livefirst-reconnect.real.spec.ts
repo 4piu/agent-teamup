@@ -33,7 +33,7 @@ test("LF-A4 a reconnecting tab shows another member's status change within 1 s",
     await expect(row.getByLabel("Online", {exact: true}), "setup: the agent's dot is online").toHaveCount(1);
     fault.dropEvents();
     await expect(page.getByText("Lost the live connection. Reconnecting…", {exact: true})).toBeVisible({timeout: 5000});
-    const published = await room.coreCall("PUT", "/v1/session/agent-status", {status: "busy", reason: null, observed_at: new Date().toISOString(),
+    const published = await room.coreCall("PUT", "/v1/session/agent-status", {status: "busy", reason: null, observed_at: new Date().toISOString(), limit_hold: null,
       native_support: {start: true, queue: false, steer: false, interrupt: false}}, agent.body.session_handle);
     expect(published.status, "setup: the agent's status is published while the tab is cut off").toBe(200);
     let snapshots = 0;
