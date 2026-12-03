@@ -28,6 +28,17 @@ previewParser.validateLink = () => true;
 
 renderer.validateLink = (url) => allowedLink.test(url.trim());
 
+for (const kind of ["paragraph_open", "heading_open", "list_item_open", "th_open", "td_open"] as const) {
+  const render = renderer.renderer.rules[kind] ?? ((tokens, index, options, _env, self) => self.renderToken(tokens, index, options));
+  renderer.renderer.rules[kind] = (tokens, index, options, env, self) => {
+    tokens[index].attrSet("dir", "auto");
+    return render(tokens, index, options, env, self);
+  };
+}
+
+const renderInlineCode = renderer.renderer.rules.code_inline!;
+renderer.renderer.rules.code_inline = (...args) => renderInlineCode(...args).replace("<code>", '<code dir="ltr">');
+
 const defaultLinkOpen = renderer.renderer.rules.link_open ?? ((tokens, index, options, _env, self) => self.renderToken(tokens, index, options));
 renderer.renderer.rules.link_open = (tokens, index, options, env, self) => {
   tokens[index].attrSet("target", "_blank");
@@ -52,7 +63,7 @@ renderer.renderer.rules.table_close = () => '</table></div>\n';
 // changes formatting. Cost: one Tab stop/block; no numbering/context machinery.
 for (const kind of ["fence", "code_block"] as const) {
   const renderCode = renderer.renderer.rules[kind]!;
-  renderer.renderer.rules[kind] = (...args) => '<div class="code-snippet"><button type="button" class="ui-button icon-button code-copy" data-variant="ghost" data-size="icon" aria-label="' + escapeHtml(t("markdown.copyCode")) + '" data-tooltip="' + escapeHtml(t("markdown.copyCode")) + '"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h8"/></svg></button><span class="code-copy-status" role="status"></span>' + renderCode(...args).replace('<pre>', '<pre tabindex="0" role="group" aria-label="' + escapeHtml(t("markdown.codeBlock")) + '">') + '</div>\n';
+  renderer.renderer.rules[kind] = (...args) => '<div class="code-snippet"><button type="button" class="ui-button icon-button code-copy" data-variant="ghost" data-size="icon" aria-label="' + escapeHtml(t("markdown.copyCode")) + '" data-tooltip="' + escapeHtml(t("markdown.copyCode")) + '"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h8"/></svg></button><span class="code-copy-status" role="status"></span>' + renderCode(...args).replace('<pre>', '<pre dir="ltr" tabindex="0" role="group" aria-label="' + escapeHtml(t("markdown.codeBlock")) + '">') + '</div>\n';
 }
 
 /** Renders markdown message text to safe HTML. Throws only on renderer failure. */

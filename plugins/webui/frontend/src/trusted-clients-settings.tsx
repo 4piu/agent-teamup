@@ -92,7 +92,7 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
   return <FormRow label={t("trusted.pairBrowser")}>
     {!liveCode && <span className="pairing-code-state">{countdown ? t("trusted.stateWithTimer", {state: stateText, timer: countdown.text()}) : stateText}</span>}
     {code && countdown && liveCode && <div className="pairing-code-row">
-      <output className="pairing-code" aria-label={t("trusted.currentCode")}>{liveCode}</output>
+      <output dir="ltr" className="pairing-code" aria-label={t("trusted.currentCode")}>{liveCode}</output>
       <Button variant="outline" onClick={() => {
         setStatus(undefined);
         void copyPairingCode(liveCode).then(setStatus);

@@ -43,7 +43,7 @@ export interface ListRowProps {
 export function ListRow({media, title, filenameTitle, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
   const t = useT();
   const label = summary ? `${title}: ${firstLine(summary)}` : filenameTitle ? title : undefined;
-  const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : title;
+  const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : <bdi dir="auto">{title}</bdi>;
   const primary = href !== undefined
     ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>
     : onActivate ? <Button variant="ghost" className="ui-list-primary hover:bg-transparent" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>

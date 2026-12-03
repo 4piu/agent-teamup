@@ -24,7 +24,7 @@ export function ModelPickerView({label, models, value, query, onQuery, onChange,
       {groups.map((group) => <div key={group.provider} role="group" aria-label={group.provider} className="model-picker-group">
         <div className="model-picker-heading" aria-hidden="true">{group.provider}</div>
         {group.rows.map((row) => <Button key={row.model} variant="ghost" type="button" role="option" aria-selected={value === row.model} aria-label={row.model}
-          className="model-picker-row" onClick={() => onChange(row.model)}>{row.name}</Button>)}
+          className="model-picker-row" onClick={() => onChange(row.model)}><bdi dir="auto">{row.name}</bdi></Button>)}
       </div>)}
       {groups.length === 0 && typed && <p className="model-picker-empty" role="status">{t("modelPicker.noMatch", {query: typed})} <Button variant="outline" size="sm" type="button" onClick={() => onQuery("")}>{t("modelPicker.clear")}</Button></p>}
     </div>

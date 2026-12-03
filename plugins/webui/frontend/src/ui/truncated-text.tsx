@@ -33,6 +33,7 @@ export const TruncatedText = memo(function TruncatedText({text, middle, filename
     const fit = () => {
       if (!active) return;
       const style = getComputedStyle(node);
+      context.direction = style.direction === "rtl" ? "rtl" : "ltr";
       context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
       const available = node.getBoundingClientRect().width;
       const points = Array.from(head);
@@ -58,7 +59,7 @@ export const TruncatedText = memo(function TruncatedText({text, middle, filename
     try { await copyText(text); setCopied("copied"); } catch { setCopied("failed"); }
   };
   return <span className={`ui-truncated${mono ? " ui-truncated-mono" : ""}${className ? ` ${className}` : ""}`}>
-    <span ref={box} className="ui-truncated-text" title={text} data-fitted={filename && fitted?.text === text || undefined}>
+    <span ref={box} className="ui-truncated-text" dir={mono ? "ltr" : "auto"} title={text} data-fitted={filename && fitted?.text === text || undefined}>
       <span className="ui-truncated-head">{parts.head}</span>
       {parts.tail && <span className="ui-truncated-tail">{parts.tail}</span>}
       {filename && fitted?.text === text && <span className="ui-truncated-fitted" aria-hidden="true">{fitted.label}</span>}

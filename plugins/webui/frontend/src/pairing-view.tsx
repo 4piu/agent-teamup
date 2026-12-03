@@ -104,7 +104,7 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
     <h1>{t("pairing.brand")}</h1>
     {!receipt && <>
       <label htmlFor="pairing-code">{t("pairing.enterCode")}</label>
-      <Input ref={codeInput} id="pairing-code" className="ui-input pairing-code-input" aria-label={t("pairing.enterCode")} placeholder={t("pairing.placeholder")} autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
+      <Input ref={codeInput} id="pairing-code" dir="ltr" className="ui-input pairing-code-input" aria-label={t("pairing.enterCode")} placeholder={t("pairing.placeholder")} autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
         aria-invalid={!!codeError || undefined} aria-describedby={codeError ? "pairing-code-help pairing-code-error" : "pairing-code-help"} value={code}
         onChange={event => {setCode(event.target.value);setCodeError("");}} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={() => {composing.current = false;}}
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />

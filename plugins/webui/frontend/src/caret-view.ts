@@ -7,7 +7,7 @@ export function scrollToShow(scrollTop: number, viewHeight: number, top: number,
   return scrollTop;
 }
 
-const MIRRORED = ["fontFamily", "fontSize", "fontStyle", "fontWeight", "fontVariant", "letterSpacing", "lineHeight", "textTransform", "textIndent",
+const MIRRORED = ["unicodeBidi", "fontFamily", "fontSize", "fontStyle", "fontWeight", "fontVariant", "letterSpacing", "lineHeight", "textTransform", "textIndent",
   "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "tabSize"] as const;
 
 /**
@@ -32,6 +32,7 @@ export function caretLine(element: HTMLTextAreaElement): {top: number; bottom: n
   const style = doc.defaultView!.getComputedStyle(element);
   const mirror = doc.createElement("div");
   for (const key of MIRRORED) (mirror.style as unknown as Record<string, string>)[key] = style[key];
+  mirror.style.direction = style.direction;
   Object.assign(mirror.style, {position: "absolute", visibility: "hidden", top: "0", left: "-9999px", height: "auto", overflow: "hidden",
     whiteSpace: "pre-wrap", overflowWrap: "break-word", boxSizing: "border-box", width: `${element.clientWidth}px`});
   mirror.textContent = element.value.slice(0, caretOffset(element.selectionStart, element.selectionEnd, element.selectionDirection ?? "none"));
@@ -60,6 +61,7 @@ export function keepCaretInView(element: HTMLTextAreaElement, caretMirror?: Text
   const style = getComputedStyle(element);
   let top: number, bottom: number;
   if (caretMirror) {
+    if (caretMirror.node.style.direction !== style.direction) caretMirror.node.style.direction = style.direction;
     bottom = caretMirror.node.getBoundingClientRect().height - parseFloat(style.paddingBottom || "0");
     top = bottom - (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2 || 16);
   } else ({top, bottom} = caretLine(element));
@@ -79,6 +81,7 @@ export function createTextMirror(element: HTMLTextAreaElement, toCaret = false):
   const doc = element.ownerDocument;
   const node = doc.createElement("div");
   node.setAttribute("aria-hidden", "true");
+  node.dir = "auto";
   Object.assign(node.style, {position: "fixed", visibility: "hidden", pointerEvents: "none", top: "0", left: "-9999px", height: "auto", overflow: "hidden",
     whiteSpace: "pre-wrap", overflowWrap: "break-word", boxSizing: "border-box"});
   doc.body.appendChild(node);

@@ -213,7 +213,7 @@ export function Excerpt({excerpt, format, className = "search-excerpt", lead}: {
     at = end;
   }
   if (at < points.length) parts.push(points.slice(at).join(""));
-  return <span className={className}>{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
+  return <span className={className} dir="auto">{excerpt.cut_before && "…"}{parts}{excerpt.cut_after && "…"}</span>;
 }
 
 /** Search names remain literal text; ranges use the same code-point marking as excerpts. Only the first matched name is trimmed to start near its match (MB-5b); the others are shown whole with their ranges marked. */

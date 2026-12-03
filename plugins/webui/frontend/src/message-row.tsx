@@ -178,7 +178,7 @@ export function ReplyQuote({reply, onShowOriginal, label, mentionContext}: {repl
     : t("message.quote", {sender: reply.senderName ?? t("message.unknown"), snippet: reply.snippet ?? ""});
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
-      ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{attachmentsText}</>
+      ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" /><bdi dir="auto">{reply.senderName}</bdi></Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{attachmentsText}</>
       : reply.state === "known" && onShowOriginal
       ? <Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" />{text}</Button>
       : <p><span className="visually-hidden">{t("message.labelColon", {label: quoteLabel})}</span><Icon name="reply" />{text}</p>}
@@ -247,10 +247,10 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
   };
   return <div className="message-body">
     {(message.mentions?.length??0)>0&&mentionContext
-      ? <div ref={bodyRef} id={id} className={`message-content ${isMarkdown(message.content.format)?"markdown":"plain"}`} data-folded={folded} onFocus={revealFocus}>{isMarkdown(message.content.format)?<MentionMarkdown message={message} {...mentionContext}/>:<MentionPreview message={message} limit={Number.MAX_SAFE_INTEGER} {...mentionContext}/>}</div>
+      ? <div ref={bodyRef} id={id} dir={isMarkdown(message.content.format) ? undefined : "auto"} className={`message-content ${isMarkdown(message.content.format)?"markdown":"plain"}`} data-folded={folded} onFocus={revealFocus}>{isMarkdown(message.content.format)?<MentionMarkdown message={message} {...mentionContext}/>:<MentionPreview message={message} limit={Number.MAX_SAFE_INTEGER} {...mentionContext}/>}</div>
       : html !== undefined
-      ? <div ref={bodyRef} id={id} className="message-content markdown" data-folded={folded} onFocus={revealFocus}><RenderedHTML html={html} /></div>
-      : <div ref={bodyRef} id={id} className="message-content plain" data-folded={folded} onFocus={revealFocus}>{message.content.text}</div>}
+      ? <div ref={bodyRef} id={id} dir={isMarkdown(message.content.format) ? undefined : "auto"} className="message-content markdown" data-folded={folded} onFocus={revealFocus}><RenderedHTML html={html} /></div>
+      : <div ref={bodyRef} id={id} className="message-content plain" dir="auto" data-folded={folded} onFocus={revealFocus}>{message.content.text}</div>}
     {folded && <div className="fold-edge" aria-hidden="true" onClick={event => {
       event.currentTarget.dispatchEvent(new CustomEvent(revealEvent, {bubbles: true}));
       onExpand();

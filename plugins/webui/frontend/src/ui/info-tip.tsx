@@ -20,10 +20,10 @@ export function InfoTip({kind, label, children}: {kind: "info" | "warning"; labe
   const closedAt = useRef(-Infinity);
   // A blur closes it without taking focus back from where the person went.
   const [keepFocus, setKeepFocus] = useState(false);
-  const change = (next: boolean, reason?: string) => { if (!next && reason === "escape-key") closedAt.current = performance.now(); if (next) setKeepFocus(false); setOpen(next); };
+  const change = (next: boolean, reason?: string) => { if (!next && (reason === "escape-key" || reason === "direction-change")) closedAt.current = performance.now(); if (next) setKeepFocus(false); setOpen(next); };
   const name = t(kind === "info" ? "ui.infoTip.about" : "ui.infoTip.unavailable", {label});
   const Glyph = kind === "info" ? Info : TriangleAlert;
-  return <Popover openOnHover arrow collisionPadding={16} side="bottom" align="start" label={name} className="ui-info-bubble" open={open} onOpenChange={(next, details) => change(next, details?.reason ?? "escape-key")} initialFocus={false} finalFocus={keepFocus ? false : undefined}
+  return <Popover openOnHover arrow collisionPadding={16} side="bottom" align="start" label={name} className="ui-info-bubble" open={open} onOpenChange={(next, details) => change(next, details?.reason ?? "direction-change")} initialFocus={false} finalFocus={keepFocus ? false : undefined}
     trigger={<Button variant="ghost" size="icon-sm" className={`ui-info-tip ui-info-tip-${kind}`} aria-label={name} aria-describedby={id}
       onPointerDown={() => { pressed.current = true; }} onClick={() => { pressed.current = false; }}
       onKeyDown={(event) => { if (event.key === "Tab") { setKeepFocus(true); change(false); } }}

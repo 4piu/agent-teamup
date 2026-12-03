@@ -267,7 +267,7 @@ function ToolDetail({kind, text}: {kind: "input" | "output"; text: string}) {
   return <div className="worker-tool-detail">
     <div className="worker-tool-caption">{kind === "input" ? t("conversation.input") : t("conversation.output")}</div>
     <div className="worker-tool-box">
-      <pre tabIndex={0} role="group" aria-label={kind === "input" ? t("conversation.input") : t("conversation.output")} data-empty={!text || undefined}>{text || (kind === "input" ? t("conversation.noInput") : t("conversation.noOutput"))}</pre>
+      <pre dir={text ? "ltr" : undefined} tabIndex={0} role="group" aria-label={kind === "input" ? t("conversation.input") : t("conversation.output")} data-empty={!text || undefined}>{text || (kind === "input" ? t("conversation.noInput") : t("conversation.noOutput"))}</pre>
       {text !== "" && <>
         <Button className="worker-tool-copy" variant="ghost" size="icon-sm" aria-label={kind === "input" ? t("conversation.copyInput") : t("conversation.copyOutput")} data-tooltip={t("conversation.copy")} onClick={copy}>
           <Icon name="copy"/>

@@ -37,7 +37,7 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
       trigger={<Button variant="ghost" ref={trigger} type="button" className="profile-status-button" aria-label={t("status.yours")} data-status={status?.state}
         disabled={!status || choices.changing} title={`${status ? statusLabel(status.state) : t("status.unavailable")} · ${presence}`}>
         <span className="profile-picture"><Avatar memberID={member.id} size={32} /><i className="declared-status-dot" data-status={online ? status?.state : "offline"} aria-hidden="true" /></span>
-        <span className="profile-label"><strong title={member.display_name}>{member.display_name}</strong>
+        <span className="profile-label"><strong dir="auto" title={member.display_name}>{member.display_name}</strong>
           <small>{lost ? t("status.offline") : <><span className="member-presence">
             <Badge>{seen ? presence : presence + declared}</Badge>
             {seen && <> · {t("status.lastSeen")} <Time value={seen}/>{declared}</>}

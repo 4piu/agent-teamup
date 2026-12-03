@@ -65,7 +65,7 @@ describe("the pairing code", () => {
     const markup = renderToStaticMarkup(<PairingCodeBlock code={code} receivedAt={0} now={() => 0} />);
     expect(markup).toContain(">Pair a browser<");
     expect(markup).not.toContain("Enter the code in the browser you want to trust.");
-    expect(markup).toMatch(/<output class="pairing-code" aria-label="Current pairing code">ABCD-1234<\/output>/);
+    expect(markup).toMatch(/<output dir="ltr" class="pairing-code" aria-label="Current pairing code">ABCD-1234<\/output>/);
     expect(markup).toMatch(/<button[^>]*>Copy<\/button>/);
     expect(markup).toMatch(/<span class="pairing-code-expiry"[^>]*>4:12 left<\/span>/);
     expect(markup).toContain('class="pairing-copy-status" role="status"');
@@ -278,7 +278,7 @@ describe("recipient avatars", () => {
     const members = [{id: "a", display_name: "Ada", kind: "agent"}, {id: "p", display_name: "Pat", kind: "human"}] as Member[];
     const markup = renderToStaticMarkup(<RecipientPicker open={true} onClose={() => undefined} id="picker" channelID="c" channelName="ops" locked={false} members={members}
       recipients={[]} audience={["a", "p"]} trigger={{current: null}} composer={{current: null}} heading={{current: null}} onSelect={() => undefined} />);
-    expect(markup).toMatch(/data-recipient-id="a"[^>]*><img class="member-avatar"[^>]*width="20" height="20"[^>]*\/><span class="ui-truncated recipient-name"><span class="ui-truncated-text" title="Ada"><span class="ui-truncated-head">Ada<\/span>/);
+    expect(markup).toMatch(/data-recipient-id="a"[^>]*><img class="member-avatar"[^>]*width="20" height="20"[^>]*\/><span class="ui-truncated recipient-name"><span class="ui-truncated-text" dir="auto" title="Ada"><span class="ui-truncated-head">Ada<\/span>/);
     expect(markup).toMatch(/data-recipient-id="p"[^>]*><img class="member-avatar"[^>]*width="20"/);
     expect(markup).toContain('role="group" aria-label="In channel"');
     expect(markup).not.toContain('aria-label="Not in channel"');

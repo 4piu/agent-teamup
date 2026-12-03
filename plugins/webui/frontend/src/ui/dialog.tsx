@@ -86,7 +86,7 @@ export function Dialog({open: wanted = true, title, context, children, onClose, 
       // P-8: header actions such as Reload precede Close in DOM order, so the contracted control takes focus on open, not the first one.
       initialFocus={() => closeRef.current ?? popup.current?.querySelector<HTMLElement>("[data-autofocus]") ?? true} finalFocus={false}
       onClick={(event) => event.stopPropagation()}>
-      <div className="ui-dialog-header"><div className="ui-dialog-heading"><DialogTitle title={title}>{title}</DialogTitle>{context !== undefined && <p className="ui-dialog-context text-sm text-muted-foreground">{context}</p>}</div>{headerActions}
+      <div className="ui-dialog-header"><div className="ui-dialog-heading"><DialogTitle title={title}><bdi dir="auto">{title}</bdi></DialogTitle>{context !== undefined && <p className="ui-dialog-context text-sm text-muted-foreground">{context}</p>}</div>{headerActions}
         {actions === "close-button" && <IconButton ref={closeRef} icon="close" label={t("ui.close")} variant="ghost" onClick={onClose} />}{headerFooter !== undefined && <div className="ui-dialog-header-footer">{headerFooter}</div>}</div>
       {children}
       {actions === "footer" && <DialogFooter className="dialog-actions">

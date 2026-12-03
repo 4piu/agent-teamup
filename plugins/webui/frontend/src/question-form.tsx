@@ -181,11 +181,11 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
       const answer = answerOf(draft, question.id);
       const first = `${formID}-q${index}`;
       return <fieldset key={question.id} className="question">
-        <legend><span className="question-number">{index + 1}.</span> <span className="question-prompt">{question.prompt}</span></legend>
+        <legend><span className="question-number">{index + 1}.</span> <span className="question-prompt" dir="auto">{question.prompt}</span></legend>
         {question.choices.map((choice, choiceIndex) => <label key={choice.id} className="question-choice ui-choice">
           <Input className="ui-choice-mark" type={question.multi_select ? "checkbox" : "radio"} name={`${formID}-q${index}-choice`} id={choiceIndex === 0 ? first : undefined}
             checked={answer.choice_ids.includes(choice.id)} onChange={(event) => update(choose(draft, question, choice.id, event.target.checked))} />
-          <span className="question-label">{choice.label}</span>
+          <span className="question-label" dir="auto">{choice.label}</span>
           {choice.recommended && <Badge className="question-recommended" tone="accent">{t("question.recommended")}</Badge>}
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
@@ -205,19 +205,19 @@ export function ReadOnlyQuestions({batch, answers}: {batch: Pick<QuestionBatch, 
     {batch.questions.map((question) => {
       const answer = answers?.find((item) => item.question_id === question.id);
       return <li key={question.id}>
-        <p className="question-prompt">{question.prompt}</p>
+        <p className="question-prompt" dir="auto">{question.prompt}</p>
         {question.choices.length > 0 && <ul className="question-choices">
           {question.choices.map((choice) => {
             const chosen = answer?.choice_ids.includes(choice.id) ?? false;
             return <li key={choice.id} data-chosen={chosen}>
               <span className="question-mark" aria-hidden="true">{chosen && <Icon name="check" />}</span>
-              <span className="question-label">{choice.label}</span>
+              <span className="question-label" dir="auto">{choice.label}</span>
               {choice.recommended && <Badge className="question-recommended" tone="accent">{t("question.recommended")}</Badge>}
               {chosen && <span className="visually-hidden">{t("question.chosen")}</span>}
             </li>;
           })}
         </ul>}
-        {answer && !isBlank(answer.text) && <p className="question-answer-text"><span className="visually-hidden">{t("question.answerLabel")}</span>{answer.text}</p>}
+        {answer && !isBlank(answer.text) && <p className="question-answer-text" dir="auto"><span className="visually-hidden" dir="ltr">{t("question.answerLabel")}</span>{answer.text}</p>}
       </li>;
     })}
   </ol>;

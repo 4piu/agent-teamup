@@ -1,4 +1,4 @@
-import {useCallback, useLayoutEffect, useState, type CSSProperties, type HTMLAttributes} from "react";
+import {useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes} from "react";
 import {createPortal} from "react-dom";
 import {registerFocusPopup} from "./focus-keeper";
 
@@ -28,6 +28,13 @@ export function mentionBox(form: HTMLElement | null): HTMLElement | null {
 /** The suggestion list, drawn in the popup layer (the page body) above the composer. It never takes focus. */
 export function MentionPopup({composer, box, style, ...props}: {composer: HTMLElement | null; box: HTMLElement | null} & HTMLAttributes<HTMLDivElement>) {
   const [place, setPlace] = useState<MentionPlace>();
+  const popup = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const input = composer?.querySelector<HTMLElement>("#composer-text");
+    if (!input || !popup.current) return;
+    const direction = getComputedStyle(input).direction;
+    if (popup.current.dir !== direction) popup.current.dir = direction;
+  });
   useLayoutEffect(() => {
     if (!composer || !box) return;
     const update = () => {
@@ -42,8 +49,10 @@ export function MentionPopup({composer, box, style, ...props}: {composer: HTMLEl
     return () => { observer.disconnect(); window.removeEventListener("resize", update); window.removeEventListener("scroll", update, true); window.visualViewport?.removeEventListener("resize", update); window.visualViewport?.removeEventListener("scroll", update); };
   }, [composer, box]);
   const setPopup = useCallback((element: HTMLDivElement | null) => {
+    popup.current = element;
     if (element) registerFocusPopup(element, composer?.querySelector<HTMLElement>("#composer-text") ?? null);
   }, [composer]);
   if (!place) return null;
+  // The measured rectangle keeps both edges aligned in viewport coordinates, in either direction.
   return createPortal(<div {...props} ref={setPopup} style={{...style, position: "fixed", left: place.left, width: place.width, bottom: place.bottom, "--mention-room": `${place.room}px`} as CSSProperties} />, document.body);
 }

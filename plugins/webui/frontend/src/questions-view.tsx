@@ -62,7 +62,7 @@ export function ClampedMessage({children}: {children: ReactNode}) {
   const shown = expanded || !long;
   return <div className="question-detail-message">
     <div className="question-source-clip" data-clamped={!shown}>
-      <div className="question-source" id={id} ref={text}>{children}</div>
+      <div className="question-source" dir="auto" id={id} ref={text}>{children}</div>
     </div>
     {long && <Button variant="link" type="button" className="question-link question-show-more" ref={button} aria-expanded={expanded} aria-controls={id}
       onClick={() => { const next = !expanded; setExpanded(next); if (!next) requestAnimationFrame(() => button.current?.scrollIntoView({block: "nearest"})); }}>
@@ -217,8 +217,8 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
         <header className="question-detail-head">
           <Avatar memberID={message.sender_member_id} size={24} />
           <h3 id="question-detail-heading" ref={detailHeading} tabIndex={-1} className="question-detail-heading">
-            {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · {t("questionsView.inactive")}</span>}</h3>
-          <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? t("questionsView.deletedChannel")}</span> · <Time value={message.created_at} /></p>
+            <bdi dir="auto">{name(message.sender_member_id)}</bdi>{asker?.membership === "dismissed" && <span className="question-inactive"> · {t("questionsView.inactive")}</span>}</h3>
+          <p className="question-detail-meta"><span dir="auto"># {channelName(message.channel_id) ?? t("questionsView.deletedChannel")}</span> · <Time value={message.created_at} /></p>
           <div className="question-detail-open">
             <Button variant="link" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>{t("questionsView.openMessage")}</Button>
             {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}

@@ -44,7 +44,7 @@ export function Sheet({open: wanted = true, title, header, children, onClose, re
       <div className="ui-sheet-grab flex touch-none justify-center pt-3 pb-2 cursor-grab" onPointerDown={(event) => { drag.current = event.clientY; event.currentTarget.setPointerCapture?.(event.pointerId); }} onPointerUp={end} onPointerCancel={() => { drag.current = undefined; }}>
         <span className="ui-sheet-handle h-1 w-10 rounded-full bg-border" aria-hidden="true" />
       </div>
-      {header ? header(titleID) : <SheetTitle className="ui-sheet-title px-(--frame-padding) pb-2">{title}</SheetTitle>}
+      {header ? header(titleID) : <SheetTitle className="ui-sheet-title px-(--frame-padding) pb-2"><bdi dir="auto">{title}</bdi></SheetTitle>}
       <div className="ui-sheet-body overflow-y-auto px-(--frame-padding) pb-(--frame-padding)">{children}</div>
     </SheetContent>
   </SheetPart>;

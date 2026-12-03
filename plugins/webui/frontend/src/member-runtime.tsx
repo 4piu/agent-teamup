@@ -193,7 +193,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
   return <><div className="member-card-head" data-managed={isManaged(member) || undefined}>
     <Avatar memberID={member.id} size={40} />
     <div className="member-card-identity">
-      <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
+      <div className="member-card-name-line"><strong id={titleID} className="member-card-name" dir="auto" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
         {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{activityText}</span>}</Badge>}
         {hosts && hostOffline(member, hosts) && <Badge tone="neutral">{t("memberCard.managerOfflineReported")} <Time value={member.worker!.reported_at}/></Badge>}

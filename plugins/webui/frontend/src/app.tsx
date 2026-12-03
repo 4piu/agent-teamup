@@ -1,3 +1,4 @@
+import {useDirectionChange} from "./use-direction-change";
 import {flushSync} from "react-dom";
 import {composerKeyText, useComposerKeyboard} from "./composer-keys";
 import {useErrorReports} from "./error-reports-runtime";
@@ -863,7 +864,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       </section>
       </div>
       {self && <div className="self-profile" aria-label={t("app.profile")}>
-        {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
+        {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong dir="auto" title={self.display_name}>{self.display_name}</strong></>}
         {humanStatus.error && <p className="status-error" role="alert"><span>{t("status.updateFailed")}</span><IconButton icon="close" label={t("app.statusDismiss")} onClick={humanStatus.dismissError} /></p>}
         <MemberMenu profileMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} onRemove={removal.open} />
       </div>}
@@ -1456,9 +1457,12 @@ function MentionPicker({state, listID, composer, locked, candidatesFor, choose}:
   const t = useT();
   useSyncExternalStore(state.subscribe, state.snapshot, state.snapshot);
   const {open, token, index} = state.get();
+  useDirectionChange(() => {
+    if (state.get().open) state.set({open: false, token: undefined, index: 0});
+  });
   const candidates = candidatesFor(token);
   useEffect(()=>{if(!open||candidates.length===0)return;requestAnimationFrame(()=>document.getElementById(`${listID}-${index}`)?.scrollIntoView({block:"nearest"}));},[open,index,candidates.length,listID]);
-  return <Presence reuse closing={{"data-closing": "", inert: true}}>{!locked&&open&&token&&<MentionPopup composer={composer} box={mentionBox(composer)} id={listID} className="mention-picker mention-popover" role="listbox" aria-label={t("app.toMention", {kind: token.kind==="member"?t("app.members"):t("app.channels")})}>{candidates.length===0?<p>{t("app.noMatches")}</p>:candidates.map((item,i)=><Button variant="ghost" key={item.id} id={`${listID}-${i}`} type="button" role="option" aria-selected={i===index} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}>{token.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{token.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>;
+  return <Presence reuse closing={{"data-closing": "", inert: true}}>{!locked&&open&&token&&<MentionPopup composer={composer} box={mentionBox(composer)} id={listID} className="mention-picker mention-popover" role="listbox" aria-label={t("app.toMention", {kind: token.kind==="member"?t("app.members"):t("app.channels")})}>{candidates.length===0?<p>{t("app.noMatches")}</p>:candidates.map((item,i)=><Button variant="ghost" key={item.id} id={`${listID}-${i}`} type="button" role="option" aria-selected={i===index} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}>{token.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span dir="auto">{token.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>;
 }
 
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void, sizing: ComposerSizing): void {

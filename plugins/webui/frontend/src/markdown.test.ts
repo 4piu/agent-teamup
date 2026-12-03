@@ -6,20 +6,26 @@ describe("message markdown", () => {
     const html = renderMarkdown("**bold** and *em* and `code`\n\n- one\n- two\n\n1. first\n\n> quoted\n\n# Heading\n\n```go\nfunc x() {}\n```");
     expect(html).toContain("<strong>bold</strong>");
     expect(html).toContain("<em>em</em>");
-    expect(html).toContain("<code>code</code>");
+    expect(html).toContain("<code dir=\"ltr\">code</code>");
     expect(html).toContain("<ul>");
     expect(html).toContain("<ol>");
     expect(html).toContain("<blockquote>");
-    expect(html).toContain("<h1>Heading</h1>");
-    expect(html).toContain('<pre tabindex="0" role="group" aria-label="Code block"><code class="language-go">func x() {}');
+    expect(html).toContain("<h1 dir=\"auto\">Heading</h1>");
+    expect(html).toContain('<pre dir="ltr" tabindex="0" role="group" aria-label="Code block"><code class="language-go">func x() {}');
   });
 
   it("adds one copy action only to each block and keeps escaped payload bytes", () => {
     const html = renderMarkdown("Prose `inline`\n\n```txt\n  λ & <tag> \\path\t\n\n```\n\n    indented\n");
     expect(html.match(/aria-label="Copy code"/g)).toHaveLength(2);
     expect(html).toContain('<code class="language-txt">  λ &amp; &lt;tag&gt; \\path\t\n\n</code>');
-    expect(html).toContain('<pre tabindex="0" role="group" aria-label="Code block"><code>indented\n</code>');
-    expect(html).toContain('<code>inline</code>');
+    expect(html).toContain('<pre dir="ltr" tabindex="0" role="group" aria-label="Code block"><code>indented\n</code>');
+    expect(html).toContain('<code dir="ltr">inline</code>');
+  });
+
+  it("lets each paragraph resolve its direction while code stays left to right", () => {
+    expect(renderMarkdown("English\n\nالعربية\n\n`teamup --help`")).toContain(
+      '<p dir="auto">English</p>\n<p dir="auto">العربية</p>\n<p dir="auto"><code dir="ltr">teamup --help</code></p>',
+    );
   });
 
   it("keeps raw HTML as text", () => {
@@ -32,8 +38,8 @@ describe("message markdown", () => {
   it("renders tables inside a scroll box, with cell text escaped", () => {
     const html = renderMarkdown("| a | b |\n|---|---|\n| 1 | <script>x</script> |");
     expect(html).toContain('<div class="table-scroll" tabindex="0"><table>');
-    expect(html).toContain("<th>a</th>");
-    expect(html).toContain("<td>1</td>");
+    expect(html).toContain('<th dir="auto">a</th>');
+    expect(html).toContain('<td dir="auto">1</td>');
     expect(html).not.toContain("<script");
   });
 
