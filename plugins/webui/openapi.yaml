@@ -1,0 +1,33 @@
+openapi: 3.1.0
+info:
+  title: Teamup Web UI launcher
+  version: "1"
+  description: Launcher-local browser routes. Paths are relative to the entry or paired page prefix.
+paths:
+  /locales/{lang}.json:
+    get:
+      operationId: getLocaleCatalog
+      summary: Read a page language catalog without waking the room.
+      parameters:
+        - name: lang
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [zh, fr, ru, es]
+      responses:
+        "200":
+          description: The embedded catalog for the requested language.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+        "404":
+          description: The catalog name is unsupported.

@@ -11,7 +11,7 @@ import (
 //go:embed browser-route-allowlist.json
 var browserRouteAllowlistJSON []byte
 
-var browserRoutes = parseBrowserRouteAllowlist(browserRouteAllowlistJSON)
+var browserRoutes, browserCatalogs = parseBrowserRouteAllowlist(browserRouteAllowlistJSON)
 
 type browserRoute struct {
 	method   string
@@ -20,13 +20,14 @@ type browserRoute struct {
 
 // Parse once at package initialization. A malformed rule must fail the build's
 // unit tests rather than silently granting or denying browser access.
-func parseBrowserRouteAllowlist(data []byte) []browserRoute {
+func parseBrowserRouteAllowlist(data []byte) ([]browserRoute, map[string]bool) {
 	refuse := func(reason string, args ...any) {
 		panic("browser-route-allowlist.json: " + fmt.Sprintf(reason, args...))
 	}
 	var file struct {
-		Comment string     `json:"comment"`
-		Allowed [][]string `json:"allowed"`
+		Comment  string     `json:"comment"`
+		Allowed  [][]string `json:"allowed"`
+		Catalogs []string   `json:"catalogs"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		refuse("invalid JSON: %v", err)
@@ -72,5 +73,17 @@ func parseBrowserRouteAllowlist(data []byte) []browserRoute {
 		seen[key] = true
 		routes = append(routes, browserRoute{method: method, segments: segments})
 	}
-	return routes
+	catalogs := make(map[string]bool, len(file.Catalogs))
+	for _, route := range file.Catalogs {
+		name, found := strings.CutPrefix(route, "/locales/")
+		if !found || len(name) != len("zh.json") || !strings.HasSuffix(name, ".json") ||
+			name[0] < 'a' || name[0] > 'z' || name[1] < 'a' || name[1] > 'z' {
+			refuse("invalid catalog path %q", route)
+		}
+		if catalogs[route] {
+			refuse("duplicate catalog path %q", route)
+		}
+		catalogs[route] = true
+	}
+	return routes, catalogs
 }

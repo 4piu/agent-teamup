@@ -400,6 +400,8 @@ func (launcher *launcher) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		launcher.serveAsset(writer, "assets/app.js", "text/javascript; charset=utf-8")
 	case request.Method == http.MethodGet && localPath == "/app.css" && query:
 		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
+	case request.Method == http.MethodGet && browserCatalogs[localPath] && query:
+		launcher.serveAsset(writer, "frontend/src"+localPath, "application/json")
 	case request.Method == http.MethodGet && localPath == "/entry" && query:
 		writeBrowserJSON(writer, map[string]string{"project_id": launcher.bootstrap.ProjectID, "public_prefix": launcher.entryPath})
 	case request.Method == http.MethodPost && localPath == "/pair" && query:
@@ -418,6 +420,8 @@ func (launcher *launcher) serveAuthenticated(writer http.ResponseWriter, request
 		launcher.serveAsset(writer, "assets/app.js", "text/javascript; charset=utf-8")
 	case request.Method == http.MethodGet && localPath == "/app.css" && query:
 		launcher.serveAsset(writer, "assets/app.css", "text/css; charset=utf-8")
+	case request.Method == http.MethodGet && browserCatalogs[localPath] && query:
+		launcher.serveAsset(writer, "frontend/src"+localPath, "application/json")
 	case request.Method == http.MethodGet && localPath == "/browser-session" && query:
 		launcher.browserSession(writer, request)
 	case request.Method == http.MethodPost && localPath == "/error-reports" && query:
