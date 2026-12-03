@@ -5,6 +5,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
 import {expectWindowCount, windowCount} from "./conversation-window";
+import {batchReadsMessage} from "./message-batch-route";
 
 // JUMPTO B-3 / A-4c, dev-notes 110f386. One shared mock per isolated shard.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -92,7 +93,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     const heading = await page.locator("#messages-heading").textContent();
     const originalCount = await windowCount(page);
     let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
-    await page.route(url => url.pathname.endsWith(`/api/v1/messages/${targetID}`), route => {
+    await page.route(url => batchReadsMessage(url, targetID), route => {
       targetReads++; return route.continue();
     });
     await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => {

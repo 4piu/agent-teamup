@@ -2,6 +2,7 @@ import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expectLayoutBounds} from "./bounds";
 import {expect, test, type APIRequestContext, type Page, type Route} from "./csp-test";
+import {batchMessageIDs, batchReadsMessage} from "./message-batch-route";
 
 // Q&A in the browser (AT-25, contract §3-§6), against the mock room.
 // Decision: drive the real inline form and the Questions view and count what
@@ -203,7 +204,7 @@ test("a removed question target reports failure and leaves the list (BASEFIXPAGE
   await expect(rows).toHaveCount(2);
   await rows.filter({hasText: "Remote Boss"}).locator(".ui-list-primary").click();
   await expect(page.getByRole("button", {name: "Open the message"})).toBeVisible();
-  await page.route((url) => url.pathname.endsWith("/api/v1/messages/msg_gone_q"), (route) => route.fulfill({status: 404, json: {error: {code: "not_found", message: "no such message"}}}));
+  await page.route((url) => batchReadsMessage(url, "msg_gone_q"), (route) => route.fulfill({json: {messages: [], missing_message_ids: ["msg_gone_q"]}}));
   await page.getByRole("button", {name: "Open the message"}).click();
   // The list's notice line, no Dismiss, the reader back on the list, and the row gone in the same render.
   const notice = page.getByRole("alert").filter({hasText: "This message isn't available."});
@@ -222,7 +223,7 @@ test("a lost response is retried only as itself: one key, one body, one reply", 
   // b3758db: hold terminal-state, live-reply and the asked message's own re-read (R-36c) until the exact retry is clicked.
   const held: Route[] = [];
   let releasing = false;
-  const heldReads = (url: URL) => url.pathname.endsWith("/api/v1/messages") || /\/api\/v1\/messages\/msg_(qa_reply_[^/]+|q1)$/.test(url.pathname) || url.pathname.endsWith("/api/v1/members/human_self/question-batches");
+  const heldReads = (url: URL) => url.pathname.endsWith("/api/v1/messages") || batchMessageIDs(url).some(id => /^msg_(qa_reply_[^/]+|q1)$/.test(id)) || url.pathname.endsWith("/api/v1/members/human_self/question-batches");
   const holdRead = async (route: Route) => { if (route.request().method() === "GET" && !releasing) held.push(route); else await route.continue(); };
   await page.route(heldReads, holdRead);
   const form = inline(page);

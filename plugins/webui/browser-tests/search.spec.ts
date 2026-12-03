@@ -4,6 +4,7 @@ const messagesURL = (url: URL) => url.pathname.endsWith("/api/v1/messages");
 import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
+import {batchReadsMessage} from "./message-batch-route";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const panel = (page: Page) => page.getByRole("dialog", {name: "Search messages", exact: true});
@@ -169,9 +170,9 @@ test("a removed cross-channel result reports its absence and keeps the panel ope
   await open(page);
   await search(page);
   let intercepted = 0;
-  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_search_24"), async route => {
+  await page.route(url => batchReadsMessage(url, "msg_search_24"), async route => {
     intercepted++;
-    await route.fulfill({status: 404, json: {error: {code: "not_found"}}});
+    await route.fulfill({json: {messages: [], missing_message_ids: ["msg_search_24"]}});
   });
   await results(page).filter({hasText: "confirmed 24 "}).click();
   await expect.poll(() => intercepted).toBeGreaterThan(0);

@@ -3,6 +3,7 @@ import {openPaired} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {receiptsTrigger} from "./message-actions";
 import {reachMessage} from "./conversation-window";
+import {batchMessageIDs} from "./message-batch-route";
 
 // Spec ONEBATCH (AT-304) O-4 (B-1, MB-10): twenty shown messages become Seen inside one 100 ms
 // read batch while the person is at the bottom. Every footer shows the new state, in one page
@@ -29,10 +30,10 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
   // Each read answers a little later than the one before, as on a loaded room, so a page that applies
   // answers one by one cannot hide it by chance of timing. The batch is still one 100 ms batch.
   const reads: string[] = [];
-  await page.route(url => /\/api\/v1\/messages\/msg_ob_\d+$/.test(url.pathname), async route => {
-    const id = new URL(route.request().url()).pathname.split("/").pop()!;
-    reads.push(id);
-    await new Promise(done => setTimeout(done, 12 * (ids.indexOf(id) + 1)));
+  await page.route(url => batchMessageIDs(url).some(id => /^msg_ob_\d+$/.test(id)), async route => {
+    const requested = batchMessageIDs(new URL(route.request().url())).filter(id => /^msg_ob_\d+$/.test(id));
+    reads.push(...requested);
+    await new Promise(done => setTimeout(done, 12 * Math.max(...requested.map(id => ids.indexOf(id) + 1))));
     await route.continue().catch(() => undefined);
   });
   await openPaired(page);

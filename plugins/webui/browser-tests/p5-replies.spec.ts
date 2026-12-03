@@ -227,7 +227,7 @@ test("P5 C-3 R-40: read-state events drive Overdue and a late reply clears it", 
   const refreshed: Array<{ok: boolean; state: Promise<ReplyState>}> = [];
   page.on("response", response => {
     if (batchReadsMessage(new URL(response.url()), item.id)) {
-      refreshed.push({ok: response.ok(), state: response.json().then(body => body.read_state[0].reply_state)});
+      refreshed.push({ok: response.ok(), state: response.json().then(body => body.messages[0].read_state[0].reply_state)});
     }
   });
   for (const state of ["reminded", "notified", "replied"] as const) {
