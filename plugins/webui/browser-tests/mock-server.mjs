@@ -621,7 +621,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (url.pathname === "/test/core-up" && request.method === "POST") { coreDown = false; return json(response, {ok: true}); }
   if (!url.pathname.startsWith(`${prefix}/`)) { response.writeHead(404, securityHeaders); return response.end(); }
   const path = `/${url.pathname.slice(prefix.length + 1)}`;
-  if ((pagepaths && path.startsWith("/api/")) || request.method === "GET" && (path === "/api/v1/messages" || path.startsWith("/api/v1/messages/") || path.endsWith("/inbox") || path === "/api/v1/events")) traceRead(request, response, url, path);
+  if ((pagepaths && path.startsWith("/api/")) || request.method === "GET" && (path === "/api/v1/messages" || path === "/api/v1/messages:batch-get" || path.startsWith("/api/v1/messages/") || path.endsWith("/inbox") || path === "/api/v1/events")) traceRead(request, response, url, path);
   // The new unread route is part of the frozen ROOMSCALE interface. This
   // test-only reply models the frozen interface until the proxy lands it.
   if(request.method === 'GET' && path==='/api/v1/members/human_self/unread') {
@@ -812,6 +812,22 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     }
     if (reactionLose[request.method] > 0) { reactionLose[request.method]--; response.writeHead(200, {...securityHeaders, "Content-Type": "application/json"}); response.write('{"message_id":', () => response.destroy()); return; }
     return json(response, receipt);
+  }
+  if (request.method === "GET" && path === "/api/v1/messages:batch-get") {
+    readLog.push({path, query: url.search, at: Date.now()});
+    const values = url.searchParams.getAll("message_ids");
+    const ids = values.length === 1 ? values[0].split(",") : [];
+    if (ids.length < 1 || ids.length > 100 || ids.some(id => id.length === 0) || new Set(ids).size !== ids.length) {
+      return json(response, {error: {code: "invalid_request", message: "message_ids must name 1 to 100 distinct message IDs."}}, 400);
+    }
+    const messages = [], missing_message_ids = [];
+    for (const id of ids) {
+      const message = history.find(item => item.id === id);
+      if (!message) { missing_message_ids.push(id); continue; }
+      const {all_reactions, reactor_pages, ...wire} = structuredClone(message);
+      messages.push(wire);
+    }
+    return json(response, {messages, missing_message_ids});
   }
   if (request.method === "GET" && path.startsWith("/api/v1/messages/")) {
     readLog.push({path, query: url.search, at: Date.now()});
