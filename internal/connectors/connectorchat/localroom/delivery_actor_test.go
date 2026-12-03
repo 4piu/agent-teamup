@@ -248,10 +248,12 @@ func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgen
 	}
 	outcome := DeliveryResult{Outcome: p.outcome, Err: p.err}
 	if p.reportNativeID && p.outcome == DeliveryAccepted {
-		outcome.NativeID = "msg_" + prompt.BatchID[4:]
+		outcome.NativeID = p.NativeIntakeID(prompt.BatchID)
 	}
 	return outcome
 }
+func (*actorPort) NativeIntakeID(batchID string) string { return "msg_" + batchID[4:] }
+
 func (p *actorPort) Lookup(context.Context, connectorchat.LandingBatch) DeliveryResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()

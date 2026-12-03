@@ -86,17 +86,14 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 		return
 	}
 	h := r.LimitHold
+	afterSave := ""
 	if h == nil {
 		r.LimitSubject = o.Subject
 		h = &connectorchat.DeliveryLimitHold{Since: o.At.UTC(), Source: o.Source}
 		r.LimitHold = h
-		a.limitWaiting = make(map[string]struct{}, len(o.Waiting))
-		for _, id := range o.Waiting {
-			a.limitWaiting[id] = struct{}{}
-		}
 		var refused []string
 		r.LimitAccepted = slices.DeleteFunc(r.LimitAccepted, func(batch connectorchat.AcceptedLimitBatch) bool {
-			if _, waiting := a.limitWaiting[batch.NativeID]; waiting {
+			if batch.NativeID != "" && slices.Contains(o.Waiting, batch.NativeID) {
 				return false
 			}
 			if h.Refused == nil {
@@ -106,6 +103,9 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 			return true
 		})
 		addLimitReplay(&r, refused)
+		if a.confirmWaitingAdmission(&r, o.Waiting) {
+			afterSave = "seen"
+		}
 	}
 	if o.At.Before(h.Since) || o.ResetOnly && o.Source != h.Source {
 		return
@@ -129,7 +129,33 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 			h.RetryAt = reset
 		}
 	}
-	a.save(ctx, r, "")
+	a.save(ctx, r, afterSave)
+}
+
+// A positively identified inbox item proves admission even if the submit
+// response is still in flight. Save it with the hold and leave its cursor
+// frozen until the hold ends.
+func (a *deliveryActor) confirmWaitingAdmission(r *connectorchat.DeliveryRecord, waiting []string) bool {
+	port, ok := a.port.(interface{ NativeIntakeID(batchID string) string })
+	if !ok || r.Batch == nil || len(waiting) == 0 {
+		return false
+	}
+	nativeID := port.NativeIntakeID(r.Batch.ID)
+	if nativeID == "" || !slices.Contains(waiting, nativeID) {
+		return false
+	}
+	r.LimitAccepted = append(r.LimitAccepted, acceptedLimitBatch(r.Batch, nativeID))
+	r.LimitReplay = slices.DeleteFunc(r.LimitReplay, func(id string) bool {
+		return slices.Contains(r.Batch.Shown, id)
+	})
+	if a.nativeCancel != nil {
+		a.nativeCancel()
+	}
+	a.nativeActive = false
+	a.completedAdmission = ""
+	a.completedNativeIDs = nil
+	a.finishAccepted(r)
+	return true
 }
 
 func acceptedLimitBatch(batch *connectorchat.LandingBatch, nativeID string) connectorchat.AcceptedLimitBatch {

@@ -652,7 +652,7 @@ func TestBYOCBridgeRoundTripsMailLanding(t *testing.T) {
 	if _, err := io.WriteString(inputWriter, `{"version":1,"kind":"event","method":"mail.land_result","payload":{"batch_id":"bat_00000000000000000000000004","outcome":"accepted"}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-result; got.Outcome != localroom.DeliveryAccepted {
+	if got := <-result; got.Outcome != localroom.DeliveryAccepted || got.NativeID != "msg_00000000000000000000000004" {
 		t.Fatalf("native result = %+v", got)
 	}
 	go func() { _, _ = io.WriteString(inputWriter, `{"version":1,"kind":"goodbye"}`+"\n") }()

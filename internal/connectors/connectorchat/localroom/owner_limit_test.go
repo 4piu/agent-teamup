@@ -1,7 +1,6 @@
 package localroom
 
 import (
-	"fmt"
 	"math/rand"
 	"slices"
 	"strconv"
@@ -243,6 +242,7 @@ func sameReset(a, b *time.Time) bool {
 func TestOwnerLimitBeforeNativeAdmissionConfirmation(t *testing.T) {
 	f := newActorFixture(t)
 	f.room.attachment.NativeSubject = "thread"
+	f.port.reportNativeID = true
 	f.add("urgent", 20)
 	f.actor.step(f.room.ctx, f.clock())
 	var confirmation deliveryEvent
@@ -253,7 +253,10 @@ func TestOwnerLimitBeforeNativeAdmissionConfirmation(t *testing.T) {
 	}
 	f.advance(time.Second)
 	reset := f.clock().Add(time.Minute)
-	f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
+	f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset, Waiting: []string{actorTestID(2)}})
+	if f.actor.record.Batch == nil || len(f.actor.record.LimitAccepted) != 0 {
+		t.Fatal("unrelated intake ID confirmed the in-flight batch")
+	}
 	f.actor.handle(f.room.ctx, confirmation)
 	if f.actor.record.DeliveredThrough != 0 {
 		t.Fatal("late native confirmation advanced a held cursor")
@@ -436,8 +439,16 @@ func TestOwnerLimitReplaysUnsettledBatchesInOrderAfterRestart(t *testing.T) {
 }
 
 func TestOwnerLimitUsesNativeTakeAndWaitingEvidence(t *testing.T) {
-	for _, receiptFirst := range []bool{false, true} {
-		t.Run(fmt.Sprintf("waiting receipt first=%t", receiptFirst), func(t *testing.T) {
+	for _, scenario := range []struct {
+		name                 string
+		receiptBeforeHold    bool
+		restartBeforeReceipt bool
+	}{
+		{name: "receipt before hold", receiptBeforeHold: true},
+		{name: "receipt after hold"},
+		{name: "restart before receipt", restartBeforeReceipt: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
 			f := newActorFixture(t)
 			f.room.attachment.NativeSubject = "thread"
 			f.port.reportNativeID = true
@@ -457,19 +468,19 @@ func TestOwnerLimitUsesNativeTakeAndWaitingEvidence(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("missing third native admission")
 			}
-			if receiptFirst {
+			if scenario.receiptBeforeHold {
 				f.actor.handle(f.room.ctx, receipt)
 			}
 			reset := f.advance(time.Second).Add(time.Minute)
 			f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset, Waiting: []string{receipt.result.NativeID}})
-			if !receiptFirst {
+			if !scenario.receiptBeforeHold && !scenario.restartBeforeReceipt {
 				f.actor.handle(f.room.ctx, receipt)
 			}
 			wantCursor := int64(2)
-			if receiptFirst {
+			if scenario.receiptBeforeHold {
 				wantCursor = 3
 			}
-			if r := f.actor.record; r.DeliveredThrough != wantCursor || len(r.LimitAccepted) != 1 ||
+			if r := f.actor.record; r.Batch != nil || r.DeliveredThrough != wantCursor || len(r.LimitAccepted) != 1 ||
 				r.LimitAccepted[0].NativeID != receipt.result.NativeID || !slices.Equal(r.LimitReplay, []string{actorTestID(1)}) {
 				t.Fatalf("held record should still owe A and reflect C waiting natively: %+v", r)
 			}
@@ -480,6 +491,9 @@ func TestOwnerLimitUsesNativeTakeAndWaitingEvidence(t *testing.T) {
 				t.Fatalf("expected a single resume after the hold: %+v", f.port.prompts)
 			}
 			prompt := f.port.prompts[3].Text
+			if queued := f.actor.record.LimitAccepted; len(queued) != 2 || queued[0].NativeID != receipt.result.NativeID {
+				t.Fatalf("native waiting batch should remain first after resume: %+v", queued)
+			}
 			if !f.port.prompts[3].Resume || !strings.Contains(prompt, actorTestID(1)) ||
 				strings.Contains(prompt, actorTestID(2)) || strings.Contains(prompt, actorTestID(3)) {
 				t.Fatalf("resume should replay only A: %q", prompt)

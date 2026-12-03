@@ -45,10 +45,11 @@ type ownLandPort struct {
 // tested build accepted (connector.md §4).
 const ownLandCapacity = 1048576
 
-func (p *ownLandPort) RouteID() string                { return p.routeID }
-func (*ownLandPort) Name() string                     { return "OpenCode" }
-func (*ownLandPort) ReplayMode() localroom.ReplayMode { return localroom.ReplaySameID }
-func (*ownLandPort) Capacity() int64                  { return ownLandCapacity }
+func (p *ownLandPort) RouteID() string                    { return p.routeID }
+func (*ownLandPort) NativeIntakeID(batchID string) string { return "msg_" + batchID[4:] }
+func (*ownLandPort) Name() string                         { return "OpenCode" }
+func (*ownLandPort) ReplayMode() localroom.ReplayMode     { return localroom.ReplaySameID }
+func (*ownLandPort) Capacity() int64                      { return ownLandCapacity }
 func (*ownLandPort) State() localroom.DeliveryAppState {
 	// Native queue scheduling accepts normal/low even while the app is busy.
 	return localroom.DeliveryAppState{}
@@ -129,7 +130,7 @@ func (o *byocOwner) landResult(payload json.RawMessage) error {
 	if err := identity.Validate(result.BatchID, "bat"); err != nil {
 		return err
 	}
-	outcome := localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted, NativeID: "msg_" + result.BatchID[4:]}
+	outcome := localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted, NativeID: o.port.NativeIntakeID(result.BatchID)}
 	switch result.Outcome {
 	case "accepted":
 		if len(result.Reason) != 0 {

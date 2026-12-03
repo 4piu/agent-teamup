@@ -123,7 +123,6 @@ type deliveryActor struct {
 	limitObservation            *deliveryEvent
 	completedAdmission          string
 	completedNativeIDs          []string
-	limitWaiting                map[string]struct{}
 	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
 	handed     int
 	batchRoute string
@@ -409,7 +408,11 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		}
 		a.dirty = true
 	case "native", "lookup":
-		if e.generation != a.generation || a.record.Batch == nil || e.id != a.record.Batch.ID {
+		batch := a.record.Batch
+		if a.pending != nil {
+			batch = a.pending.Batch
+		}
+		if e.generation != a.generation || batch == nil || e.id != batch.ID {
 			return
 		}
 		a.nativeActive = false
@@ -514,7 +517,6 @@ func (a *deliveryActor) resetSession() {
 	a.nativeActive = false
 	a.completedAdmission = ""
 	a.completedNativeIDs = nil
-	a.limitWaiting = nil
 	a.submitStartedAt = time.Time{}
 	a.batchRoute = ""
 	a.clearHandover()
@@ -1117,14 +1119,10 @@ func (a *deliveryActor) accept(ctx context.Context, nativeID string) {
 	a.completedNativeIDs = nil
 	if h := r.LimitHold; h != nil {
 		if !completed {
-			if _, waiting := a.limitWaiting[nativeID]; waiting {
-				r.LimitAccepted = append(r.LimitAccepted, acceptedLimitBatch(b, nativeID))
-			} else {
-				if h.Refused == nil {
-					h.Refused = b
-				}
-				addLimitReplay(&r, b.Shown)
+			if h.Refused == nil {
+				h.Refused = b
 			}
+			addLimitReplay(&r, b.Shown)
 		}
 	} else {
 		if !b.Resume && b.Through == r.DeliveredThrough && len(b.Shown) == 0 && b.K > 0 {
@@ -1138,10 +1136,15 @@ func (a *deliveryActor) accept(ctx context.Context, nativeID string) {
 			r.LimitAccepted = append(r.LimitAccepted, acceptedLimitBatch(b, nativeID))
 		}
 	}
+	a.finishAccepted(&r)
+	a.save(ctx, r, "seen")
+}
+
+func (a *deliveryActor) finishAccepted(r *connectorchat.DeliveryRecord) {
+	mergePendingSeen(r, r.Batch.Shown)
 	r.Batch = nil
 	a.batchRoute = ""
 	a.clearHandover()
-	mergePendingSeen(&r, b.Shown)
 	read := []connectorchat.ReadAheadItem{}
 	for _, item := range r.LimitPartialReads {
 		if !slices.ContainsFunc(r.ReadAhead, func(existing connectorchat.ReadAheadItem) bool { return item.ID == existing.ID }) {
@@ -1156,9 +1159,9 @@ func (a *deliveryActor) accept(ctx context.Context, nativeID string) {
 	}
 	r.ReadAhead = read[:min(100, len(read))]
 	r.LimitPartialReads = nil
-	a.save(ctx, r, "seen")
 	a.dirty = true
 }
+
 func mergePendingSeen(r *connectorchat.DeliveryRecord, ids []string) {
 	known := map[string]bool{}
 	for _, id := range r.SeenPending {
