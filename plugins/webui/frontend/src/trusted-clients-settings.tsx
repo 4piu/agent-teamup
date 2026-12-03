@@ -4,7 +4,7 @@ import {createBrowserTransport} from "./transport";
 import {BrowserAccess} from "./browser-session";
 import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./trusted-clients";
 import {PairingCountdown} from "./pairing-countdown";
-import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Popover, Select, Switch, Time} from "./ui";
+import {Alert, Badge, Button, Dialog, FormRow, FormSection, IconButton, Input, Popover, Select, Switch, Time} from "./ui";
 import {formatTime} from "./time-format";
 import {failureShown} from "./failure";
 import {Presence} from "./presence";
@@ -230,15 +230,17 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
         {editing ? <>
           <Button variant="outline" type="submit" form={`rename-${client.id}`} disabled={!dirty || actionPending}>{t("trusted.save")}</Button>
           <Button variant="outline" disabled={actionPending} onClick={cancelName}>{t("trusted.cancel")}</Button>
-        </> : <Button ref={renameButton} variant="outline" aria-describedby={nameID} disabled={actionPending} onClick={() => {
+        </> : <IconButton ref={renameButton} variant="ghost" compact icon="pencil" className="text-muted-foreground hover:text-foreground" label={t("trusted.renameFor", {name: client.name})}
+          data-tooltip={t("trusted.rename")} disabled={actionPending} onClick={() => {
           setName(client.name); setError(null); setEditing(true);
-        }}>{t("trusted.rename")}</Button>}
+        }} />}
         <Popover label={t("trusted.autoRevokeFor", {name: client.name})} className="expiry-popover" align="end"
-          trigger={<Button variant="outline" aria-describedby={editing ? undefined : nameID} disabled={pending}>{t("trusted.change")}</Button>}>
+          trigger={<IconButton variant="ghost" compact icon="timer" className="text-muted-foreground hover:text-foreground aria-expanded:text-foreground" label={t("trusted.autoRevokeFor", {name: client.name})}
+            data-tooltip={t("trusted.autoRevokeTip")} disabled={pending} />}>
           <ExpiryControl id={`expiry-${client.id}`} days={client.expire_after_days} disabled={savingExpiry} switchLabel={t("trusted.autoRevoke")} onSave={days => void chooseExpiry(days)} />
         </Popover>
-        <Button ref={revokeButton} variant="outline" className="text-error-ink hover:text-error-ink" aria-describedby={editing ? undefined : nameID} disabled={actionPending}
-          onClick={() => {setMode("revoke");setError(null);}}>{t("trusted.revoke")}</Button>
+        <IconButton ref={revokeButton} variant="ghost" compact icon="logOut" className="text-error-ink hover:text-error-ink" label={t("trusted.revokeFor", {name: client.name})}
+          data-tooltip={t("trusted.revoke")} disabled={actionPending} onClick={() => {setMode("revoke");setError(null);}} />
       </div>
     </div>
     <Presence>{mode === "revoke" && <Dialog open actions="footer" title={t("trusted.revokeTitle", {name: client.name})} context={current ? t("trusted.thisBrowser") : client.name}

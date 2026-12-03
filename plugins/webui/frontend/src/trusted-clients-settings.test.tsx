@@ -10,7 +10,7 @@ vi.mock("react",async importOriginal=>({...await importOriginal<typeof import("r
 }));
 import {ClientRow, ExpiryControl} from "./trusted-clients-settings";
 import type {TrustedClientsStore} from "./trusted-clients";
-import {Button,Input,Popover} from "./ui";
+import {Button,IconButton,Input,Popover} from "./ui";
 const client={id:`wcl_${"a".repeat(32)}`,name:"Current browser",created_at:"2026-10-15T00:00:00Z",last_used_at:"2026-10-15T00:00:00Z",last_activated_at:"2026-10-15T00:00:00Z",state:"active",expire_after_days:"7" as string|null,expires_at:"2026-10-22T00:00:00Z" as string|null};
 function nodes(tree:any):any[]{if(!tree)return[];if(Array.isArray(tree))return tree.flatMap(nodes);if(typeof tree!=="object")return[];return[tree,...nodes(tree.props?.children)]}
 function fixture(row=client){
@@ -22,8 +22,9 @@ function fixture(row=client){
  const type=(value:string)=>{find(n=>n.type===Input).props.onChange({target:{value}});render()};
  const submit=()=>find(n=>n.type==="form").props.onSubmit({preventDefault(){}});
  const button=(label:string)=>find(n=>n.type===Button&&n.props.children===label);
- const startRename=()=>{button("Rename").props.onClick();render()};
- render();return{render,find,has,type,submit,button,startRename,store,rename,revoke,setExpiry,focus};
+ const icon=(label:string)=>find(n=>n.type===IconButton&&n.props.label===label);
+ const startRename=()=>{icon("Rename Current browser").props.onClick();render()};
+ render();return{render,find,has,type,submit,button,icon,startRename,store,rename,revoke,setExpiry,focus};
 }
 beforeEach(()=>{hooks.slots=[];hooks.cursor=0;hooks.effects=[]});
 it("U-3 Rename opens the name in place with Save and Cancel; Escape closes it",()=>{
@@ -39,7 +40,7 @@ it("U-3 Rename opens the name in place with Save and Cancel; Escape closes it",(
  f.find(n=>n.props?.className==="trusted-browser-row").props.onKeyDown(event);f.render();
  expect(event.stopPropagation).toHaveBeenCalled();
  expect(f.has(n=>n.type===Input)).toBe(false);
- expect(f.button("Rename")).toBeTruthy();
+ expect(f.icon("Rename Current browser")).toBeTruthy();
  expect(f.rename).not.toHaveBeenCalled();
 });
 it("U-3 Escape keeps a pending rename open until the save completes", async () => {
@@ -79,7 +80,7 @@ it("a changed Save retains FEFF and sends the exact name",async()=>{
  f.render();expect(f.has(n=>n.type===Input)).toBe(false);
 });
 it("U-3 Revoke uses the destructive Dialog and returns focus to its trigger",()=>{
- const f=fixture();f.button("Revoke").props.onClick();f.render();const dialog=f.find(n=>n.props?.confirmLabel==="Revoke");
+ const f=fixture();f.icon("Revoke Current browser").props.onClick();f.render();const dialog=f.find(n=>n.props?.confirmLabel==="Revoke");
  expect(dialog.props.confirmVariant).toBe("destructive");expect(dialog.props.returnTo.current).toBeTruthy();dialog.props.onClose();f.render();expect(f.revoke).not.toHaveBeenCalled();
 });
 it("Close dismisses row validation without a write, retry or draft reset",()=>{
@@ -92,7 +93,8 @@ it("Close dismisses row validation without a write, retry or draft reset",()=>{
 const expiryControl=(f:ReturnType<typeof fixture>)=>f.find(n=>n.type===ExpiryControl);
 it("W-3 Change opens a popover with the switch and After for that browser, and the row says how it is revoked",()=>{
  const f=fixture();const popover=f.find(n=>n.type===Popover);
- expect(popover.props.trigger.props.children).toBe("Change");
+ expect(popover.props.label).toBe("Automatic revocation for Current browser");
+ expect(popover.props.trigger.props.label).toBe("Automatic revocation for Current browser");
  expect(expiryControl(f).props.days).toBe("7");
  expect(expiryControl(f).props.switchLabel).toBe("Automatically revoke if inactive");
  const facts=f.find(n=>n.props?.className==="trusted-browser-times");
@@ -116,4 +118,19 @@ it("a failed expiry save shows its notice and preserves the stored expiry",async
  await vi.waitFor(()=>{f.render();expect(f.find(n=>n.props?.error?.message).props.error.message).toBe("Trusted browsers changed elsewhere. Review the list and try again.")});
  expect(f.find(n=>n.props?.className==="trusted-browser-times").props.children.props.children.at(-1)).toBe(" · Revoked after 7 days inactive");
  expect(expiryControl(f).props.days).toBe("7");
+});
+
+it("AT-480 the row ends with three icon buttons: Rename, Automatic revocation, Revoke, each named for its browser with the short tooltip",()=>{
+ const f=fixture();
+ const tip=(b:any)=>[b.props.icon,b.props.label,b.props["data-tooltip"]];
+ expect(tip(f.icon("Rename Current browser"))).toEqual(["pencil","Rename Current browser","Rename"]);
+ expect(tip(f.find(n=>n.type===Popover).props.trigger)).toEqual(["timer","Automatic revocation for Current browser","Automatic revocation"]);
+ expect(tip(f.icon("Revoke Current browser"))).toEqual(["logOut","Revoke Current browser","Revoke"]);
+});
+it("AT-480 renaming swaps Rename for Save and Cancel; Revoke stays",async()=>{
+ const f=fixture();
+ f.startRename();
+ expect(f.has(n=>n.type===IconButton&&n.props.icon==="pencil")).toBe(false);
+ expect(f.button("Save")).toBeTruthy();expect(f.button("Cancel")).toBeTruthy();
+ expect(f.icon("Revoke Current browser").props.disabled).toBe(false);
 });

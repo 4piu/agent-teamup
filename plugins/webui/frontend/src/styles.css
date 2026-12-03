@@ -1085,7 +1085,8 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .trusted-browser-name-form { flex: 1; min-width: 0; }
 .trusted-browser-current { flex-shrink: 0; }
 .trusted-browser-times { display: block; font-size: var(--text-sm); color: var(--muted-foreground); }
-.trusted-browser-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.trusted-browser-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+/* AT-480: Rename, Automatic revocation and Revoke are icon buttons (colours are the kit's utilities on the buttons: they sit above this sheet). */
 
 /* Phone targets (artboards 5 and 6, contract A5): the header Channels and Members buttons and every sheet's Close are 44 px. */
 @media (max-width: 52rem) {
