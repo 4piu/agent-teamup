@@ -36,7 +36,7 @@ func TestReplyFromMigrationBackfillsEveryPriorDeadlineRecipient(t *testing.T) {
 	}
 	current := openMigrationTestStore(t, testProjectA, path)
 	db = current.DB()
-	assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 53)
+	assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 54)
 	assertSingleInt(t, db, `SELECT count(*) FROM message_receipts`, 9)
 	assertSingleInt(t, db, `SELECT count(*) FROM message_receipts WHERE owes_reply=1`, 4)
 	assertSingleInt(t, db, `SELECT count(*) FROM message_receipts e JOIN messages m USING(message_id) WHERE e.owes_reply<>(m.reply_by_us IS NOT NULL AND e.member_id<>m.sender_member_id)`, 0)

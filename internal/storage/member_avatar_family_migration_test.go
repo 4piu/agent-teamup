@@ -65,7 +65,7 @@ func TestMemberAvatarFamilyMigrationOnARoomAt0052(t *testing.T) {
 	}
 	defer current.Close()
 	db = current.DB()
-	assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 53)
+	assertSingleInt(t, db, `SELECT count(*) FROM schema_migrations`, 54)
 	assertSingleText(t, db, `SELECT avatar_family||'/'||avatar_seed FROM members WHERE member_id='`+testMemberA+`'`, "thumbs/fox")
 	assertSingleInt(t, db, `SELECT count(*) FROM members WHERE member_id='`+testMemberB+`' AND avatar_family IS NULL AND avatar_seed IS NULL`, 1)
 }
