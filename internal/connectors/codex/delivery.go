@@ -2,9 +2,10 @@ package codex
 
 import (
 	"context"
+	"time"
+
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat/localroom"
-	"time"
 )
 
 type nativeActivity = localroom.AgentStatus
@@ -28,8 +29,9 @@ func (room *localRoom) refreshRolloutActivity(ctx context.Context) {
 	}
 	status, display, publish := room.rollout.publishable(time.Now())
 	room.nativeActivity = status
-	// A failed root turn has ended even if its display status is unavailable.
-	idle := status.Status == "idle" || status.Status == "unavailable" && room.rollout.busyRoot() == nil
+	// A recorded failure ends the turn even when the displayed status is unknown.
+	endedWithFailure := status.Reason != nil && status.Reason.Code == "unknown_failure" && status.ObservedAt != nil
+	idle := room.rollout.busyRoot() == nil && (status.Status == "idle" || endedWithFailure)
 	if room.nativeIdle.Swap(idle) != idle {
 		room.DeliveryChanged()
 	}

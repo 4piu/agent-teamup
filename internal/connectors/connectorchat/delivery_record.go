@@ -33,6 +33,7 @@ type DeliveryRecord struct {
 	LimitObservedAt     *time.Time         `json:"limit_observed_at,omitempty"`
 	LimitAccepted       *LandingBatch      `json:"limit_accepted,omitempty"`
 	LimitReplay         []string           `json:"limit_replay,omitempty"`
+	LimitPartialReads   []ReadAheadItem    `json:"limit_partial_reads,omitempty"`
 	LimitTryNow         bool               `json:"limit_try_now,omitempty"`
 }
 
@@ -92,6 +93,7 @@ func (r DeliveryRecord) Clone() DeliveryRecord {
 	r.Batch = r.Batch.clone()
 	r.LimitAccepted = r.LimitAccepted.clone()
 	r.LimitReplay = slices.Clone(r.LimitReplay)
+	r.LimitPartialReads = slices.Clone(r.LimitPartialReads)
 	if r.LimitObservedAt != nil {
 		at := *r.LimitObservedAt
 		r.LimitObservedAt = &at
@@ -249,6 +251,14 @@ func (r DeliveryRecord) Validate() error {
 	}
 	if r.Batch != nil && (r.Batch.Through < r.DeliveredThrough || r.Batch.Through == r.DeliveredThrough && !r.Batch.Resume && len(r.LimitReplay) == 0) {
 		return bad()
+	}
+	ids = map[string]bool{}
+	for _, item := range r.LimitPartialReads {
+		if r.Batch == nil || !slices.Contains(r.Batch.Shown, item.ID) || !deliveryInteger(item.Sequence) ||
+			item.Sequence <= r.Batch.Through || ids[item.ID] {
+			return bad()
+		}
+		ids[item.ID] = true
 	}
 	batches := []*LandingBatch{r.Batch, r.LimitAccepted}
 	if h != nil {

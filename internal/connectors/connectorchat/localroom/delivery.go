@@ -444,6 +444,9 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 				a.publishDeliveryDiagnostics()
 			}
 			a.retryAt = a.submitStartedAt.Add(time.Duration(a.interval()) * time.Millisecond)
+			if a.record.Batch.Resume {
+				a.needsSubmission = true
+			}
 			return
 		}
 		// Space repeated handovers from their start. A native timeout has
@@ -1029,6 +1032,8 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 		} else {
 			if !a.room.IsCurrentSession(generation) {
 				result = DeliveryResult{Outcome: DeliveryUncertain, Err: errDeliveryGenerationChanged}
+			} else if b.Resume && connectorchat.MailPaused(a.room) {
+				result = DeliveryResult{Outcome: DeliveryNotTaken}
 			} else if connectorchat.MailPaused(a.room) {
 				result = DeliveryResult{Outcome: DeliveryRefused, Err: errors.New("mail is paused")}
 			} else {
@@ -1063,6 +1068,7 @@ func (a *deliveryActor) batchMessages(ctx context.Context, b connectorchat.Landi
 func (a *deliveryActor) refuse(ctx context.Context, err error) {
 	r := a.workingRecord()
 	r.Batch = nil
+	r.LimitPartialReads = nil
 	a.needsSubmission = false
 	a.prompt = connectorchat.Prompt{}
 	a.batchRoute = ""
@@ -1112,10 +1118,13 @@ func (a *deliveryActor) accept(ctx context.Context) {
 			addLimitReplay(&r, b.Shown)
 		}
 	} else {
+		if !b.Resume && b.Through == r.DeliveredThrough && len(b.Shown) == 0 && b.K > 0 {
+			r.LimitReplay = nil
+		}
 		r.DeliveredThrough = b.Through
 		r.InstructionsThrough = b.InstructionsThrough
 		r.LimitReplay = slices.DeleteFunc(r.LimitReplay, func(id string) bool { return slices.Contains(b.Shown, id) })
-		if subject != "" && !a.nativeSucceeded && a.room.options.ManagedContext == nil {
+		if _, supportsLimit := a.port.(interface{ ResumeBusy() bool }); supportsLimit && subject != "" && !a.nativeSucceeded {
 			r.LimitSubject = subject
 			r.LimitAccepted = b
 		}
@@ -1125,12 +1134,19 @@ func (a *deliveryActor) accept(ctx context.Context) {
 	a.clearHandover()
 	mergePendingSeen(&r, b.Shown)
 	read := []connectorchat.ReadAheadItem{}
+	for _, item := range r.LimitPartialReads {
+		if !slices.ContainsFunc(r.ReadAhead, func(existing connectorchat.ReadAheadItem) bool { return item.ID == existing.ID }) {
+			r.ReadAhead = append(r.ReadAhead, item)
+		}
+	}
+	sort.SliceStable(r.ReadAhead, func(i, j int) bool { return r.ReadAhead[i].Sequence > r.ReadAhead[j].Sequence })
 	for _, v := range r.ReadAhead {
 		if v.Sequence > r.DeliveredThrough {
 			read = append(read, v)
 		}
 	}
-	r.ReadAhead = read
+	r.ReadAhead = read[:min(100, len(read))]
+	r.LimitPartialReads = nil
 	a.save(ctx, r, "seen")
 	a.dirty = true
 }

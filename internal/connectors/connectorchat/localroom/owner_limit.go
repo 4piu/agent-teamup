@@ -203,8 +203,19 @@ func (a *deliveryActor) planLimitLanding(ctx context.Context, resume bool) bool 
 		a.failHold(err)
 		return true
 	}
+	// A limit can arrive before the app confirms admission. Those IDs are
+	// owed, but their sequences are still above the frozen delivery cursor.
+	// Keep them out of the waiting window while they are accounted for by replay.
+	window := r.Clone()
+	for _, message := range owed {
+		if message.AcceptedSequence > window.DeliveredThrough {
+			window.ReadAhead = append(window.ReadAhead, connectorchat.ReadAheadItem{
+				ID: message.ID, Sequence: message.AcceptedSequence, Urgent: message.Priority == "urgent",
+			})
+		}
+	}
 	var newest []connectorchat.Message
-	if a.summary.Count > 0 && a.summary.Count <= int64(cfg.MessageCount) {
+	if a.summary.Count > 0 && cfg.MessageCount > 0 {
 		var generation uint64
 		newest, generation, err = a.room.newestDeliveryMessages(ctx, r.DeliveredThrough, a.summary.ThroughSequence, cfg.MessageCount)
 		if err != nil {
@@ -215,13 +226,25 @@ func (a *deliveryActor) planLimitLanding(ctx context.Context, resume bool) bool 
 			return true
 		}
 	}
-	plan := connectorchat.PlanLimitLanding(a.summary, newest, owed, r, cfg, resume, a.port.EncodedSize)
+	plan := connectorchat.PlanLimitLanding(a.summary, newest, owed, window, cfg, resume, a.port.EncodedSize)
 	if plan.Err != nil {
 		a.failHold(plan.Err)
 		return true
 	}
 	if plan.Batch == nil {
 		return false
+	}
+	// Persist the sequences selected from an unfinished window with the
+	// batch. They become read-ahead only when the app accepts the batch.
+	r.LimitPartialReads = nil
+	for _, message := range append(owed, newest...) {
+		if message.AcceptedSequence > plan.Batch.Through &&
+			slices.Contains(plan.Batch.Shown, message.ID) &&
+			!slices.ContainsFunc(r.LimitPartialReads, func(item connectorchat.ReadAheadItem) bool { return item.ID == message.ID }) {
+			r.LimitPartialReads = append(r.LimitPartialReads, connectorchat.ReadAheadItem{
+				ID: message.ID, Sequence: message.AcceptedSequence, Urgent: message.Priority == "urgent",
+			})
+		}
 	}
 	clearDeliveryHold(&r)
 	r.Batch = plan.Batch

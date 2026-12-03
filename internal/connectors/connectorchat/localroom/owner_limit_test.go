@@ -1,9 +1,14 @@
 package localroom
 
 import (
+	"math/rand"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 func TestOwnerLimitResumeReplaysOnlyUnsettledMail(t *testing.T) {
@@ -19,6 +24,7 @@ func TestOwnerLimitResumeReplaysOnlyUnsettledMail(t *testing.T) {
 			f.pump()
 			if successful {
 				f.observeLimit(LimitObservation{Succeeded: true})
+				f.advance(time.Second)
 			}
 			reset := f.clock().Add(time.Minute)
 			f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
@@ -50,4 +56,231 @@ func (f *actorFixture) observeLimit(o LimitObservation) {
 		o.At = f.clock()
 	}
 	f.actor.handle(f.room.ctx, deliveryEvent{kind: "limit-observation", observed: o, generation: f.room.SessionGeneration()})
+}
+
+type limitReference struct {
+	delivered, sent    int
+	unsettled, owed    []string
+	holdSince, retryAt time.Time
+	resetsAt           *time.Time
+	refused            bool
+	tryNow, paused     bool
+	policy             string
+}
+
+type modelLanding struct {
+	note bool
+	ids  []string
+}
+
+func (m *limitReference) evaluate(now time.Time) *modelLanding {
+	if m.paused {
+		return nil
+	}
+	var note bool
+	if !m.holdSince.IsZero() {
+		if !m.tryNow && (m.policy == "never" || now.Before(m.retryAt)) {
+			return nil
+		}
+		note = m.tryNow || m.policy == "always" || m.refused || len(m.owed) > 0 || m.delivered != m.sent
+		m.holdSince, m.tryNow = time.Time{}, false
+	}
+	ids := append([]string(nil), m.owed...)
+	for seq := m.delivered + 1; seq <= m.sent; seq++ {
+		ids = append(ids, actorTestID(seq))
+	}
+	if len(ids) == 0 && !note {
+		return nil
+	}
+	m.owed = nil
+	m.delivered = m.sent
+	m.unsettled = append([]string{}, ids...)
+	return &modelLanding{note: note, ids: ids}
+}
+
+func TestOwnerLimitModel(t *testing.T) {
+	for seed := int64(0); seed < 1000; seed++ {
+		t.Run(strconv.FormatInt(seed, 10), func(t *testing.T) {
+			rng := rand.New(rand.NewSource(seed))
+			f := newActorFixture(t)
+			subject := "owner-thread"
+			f.room.attachment.NativeSubject = subject
+			activePolicy := settings.Defaults()
+			activePolicy.LimitRetryIntervalMS = 60_000
+			changePolicy := func(value string) {
+				activePolicy.LimitResume = value
+				snapshot, err := settings.NewSnapshot(activePolicy)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.room.session.settings = snapshot
+			}
+			model := limitReference{policy: "always"}
+			changePolicy(model.policy)
+			for step := 0; step < 20; step++ {
+				now := f.advance(time.Second)
+				operation := rng.Intn(11)
+				switch operation {
+				case 0, 1:
+					model.sent++
+					f.add("urgent", 20)
+				case 2, 3:
+					var reset *time.Time
+					model.retryAt = now.Add(time.Minute)
+					if operation == 3 {
+						value := now.Add(time.Duration(20+rng.Intn(100)) * time.Second)
+						reset = &value
+						if value.Before(model.retryAt) {
+							model.retryAt = value
+						}
+					}
+					model.resetsAt = reset
+					if model.holdSince.IsZero() {
+						model.holdSince = now
+						model.refused = model.unsettled != nil
+						owed := slices.Clone(model.unsettled)
+						for _, id := range model.owed {
+							if !slices.Contains(owed, id) {
+								owed = append(owed, id)
+							}
+						}
+						model.owed = owed
+						model.unsettled = nil
+					}
+					f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: reset})
+				case 4:
+					model.holdSince, model.unsettled, model.tryNow = time.Time{}, nil, false
+					f.observeLimit(LimitObservation{Succeeded: true})
+				case 5:
+					model.holdSince, model.tryNow = time.Time{}, false
+					f.observeLimit(LimitObservation{PersonStarted: true})
+				case 6:
+					if !model.holdSince.IsZero() {
+						model.tryNow = true
+					}
+					f.actor.handle(f.room.ctx, deliveryEvent{kind: "limit-retry", generation: f.room.SessionGeneration()})
+				case 7:
+					model.policy = []string{"always", "mail", "never"}[rng.Intn(3)]
+					changePolicy(model.policy)
+				case 8:
+					f.newActor()
+				case 9:
+					old := f.room.attachment.NativeSubject
+					subject += "x"
+					f.room.attachment.NativeSubject = subject
+					f.room.session.generation++
+					f.newActor()
+					f.observeLimit(LimitObservation{Subject: old, Source: "opencode"})
+					model.holdSince, model.unsettled, model.tryNow = time.Time{}, nil, false
+				case 10:
+					if rng.Intn(2) == 0 {
+						now = f.advance(70 * time.Second)
+					} else {
+						model.paused = !model.paused
+						f.pause(model.paused)
+					}
+				}
+				before := f.port.submissions
+				expected := model.evaluate(now)
+				f.pump()
+				record := f.actor.record
+				if record.DeliveredThrough != int64(model.delivered) || !slices.Equal(record.LimitReplay, model.owed) || (record.LimitHold == nil) != model.holdSince.IsZero() || record.LimitTryNow != model.tryNow {
+					t.Fatalf("step %d op %d record=%+v model=%+v", step, operation, record, model)
+				}
+				if hold := record.LimitHold; hold != nil && (!hold.Since.Equal(model.holdSince) || !hold.RetryAt.Equal(model.retryAt) ||
+					!sameReset(hold.ResetsAt, model.resetsAt) || record.LimitSubject != subject || (hold.Refused != nil) != model.refused) {
+					t.Fatalf("step %d op %d hold=%+v model=%+v", step, operation, hold, model)
+				}
+				if expected == nil {
+					if f.port.submissions != before {
+						t.Fatalf("step %d op %d unexpected landing %q", step, operation, f.port.prompts[before].Text)
+					}
+					continue
+				}
+				if f.port.submissions != before+1 {
+					t.Fatalf("step %d op %d got %d landings, want one", step, operation, f.port.submissions-before)
+				}
+				prompt := f.port.prompts[before]
+				if prompt.Resume != expected.note {
+					t.Fatalf("step %d unexpected note flag: %q", step, prompt.Text)
+				}
+				var ids []string
+				for _, line := range strings.Split(prompt.Text, "\n") {
+					if rest, ok := strings.CutPrefix(line, "— msg_"); ok {
+						id, _, _ := strings.Cut(rest, " ")
+						ids = append(ids, "msg_"+id)
+					}
+				}
+				if !slices.Equal(ids, expected.ids) {
+					t.Fatalf("step %d shown=%v want=%v", step, ids, expected.ids)
+				}
+			}
+		})
+	}
+}
+
+func sameReset(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+func TestOwnerLimitBeforeNativeAdmissionConfirmation(t *testing.T) {
+	f := newActorFixture(t)
+	f.room.attachment.NativeSubject = "thread"
+	f.add("urgent", 20)
+	f.actor.step(f.room.ctx, f.clock())
+	var confirmation deliveryEvent
+	select {
+	case confirmation = <-f.actor.events:
+	case <-time.After(time.Second):
+		t.Fatal("native call did not return")
+	}
+	f.advance(time.Second)
+	reset := f.clock().Add(time.Minute)
+	f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
+	f.actor.handle(f.room.ctx, confirmation)
+	if f.actor.record.DeliveredThrough != 0 {
+		t.Fatal("late native confirmation advanced a held cursor")
+	}
+	f.add("urgent", 20)
+	f.advance(time.Minute)
+	f.pump()
+	if f.port.submissions != 2 || f.actor.record.DeliveredThrough != 2 {
+		t.Fatalf("submissions=%d record=%+v", f.port.submissions, f.actor.record)
+	}
+	prompt := f.port.prompts[1].Text
+	for seq := 1; seq <= 2; seq++ {
+		if strings.Count(prompt, actorTestID(seq)) != 1 {
+			t.Fatalf("message %d should appear once: %s", seq, prompt)
+		}
+	}
+}
+
+func TestOwnerLimitResumeLeavesOverflowForNormalDelivery(t *testing.T) {
+	f := newActorFixture(t)
+	f.room.attachment.NativeSubject = "thread"
+	f.add("urgent", 20)
+	f.pump()
+	reset := f.advance(time.Second).Add(time.Minute)
+	f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
+	f.add("urgent", 20)
+	f.add("urgent", 20)
+	f.port.capacity = int64(f.port.EncodedSize(f.port.prompts[0])) + 190
+	f.advance(time.Minute)
+	f.pump()
+	if f.port.submissions < 3 || !f.port.prompts[1].Resume ||
+		!strings.Contains(f.port.prompts[1].Text, actorTestID(1)) {
+		t.Fatalf("expected resume with refused mail and normal overflow: %+v", f.port.prompts)
+	}
+	for seq := 1; seq <= 3; seq++ {
+		count := 0
+		for _, prompt := range f.port.prompts[1:] {
+			count += strings.Count(prompt.Text, actorTestID(seq))
+		}
+		if count != 1 {
+			t.Fatalf("message %d appeared %d times after the hold: %+v", seq, count, f.port.prompts)
+		}
+	}
 }

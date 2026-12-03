@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
@@ -229,5 +230,11 @@ func TestActivityReserveMatchesValidation(t *testing.T) {
 	room.options.NativeSupport = connectorchat.NativeSupport{Start: true, Queue: true, Steer: true, Interrupt: true}
 	if body := room.statusBody(); len(body) > maxActivityBytes() {
 		t.Fatalf("largest activity body %d exceeds the reserve %d", len(body), maxActivityBytes())
+	}
+	stamp := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
+	room.limitHold = &connectorprotocol.LimitHold{Since: stamp, ResetsAt: &stamp, RetryAt: stamp}
+	room.limitApp = "Claude Code"
+	if body := room.statusBody(); len(body) > maxActivityBytes() {
+		t.Fatalf("limit status body %d exceeds the reserve %d", len(body), maxActivityBytes())
 	}
 }

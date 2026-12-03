@@ -55,6 +55,9 @@ func (ownQueuePort) EncodedSize(p connectorchat.Prompt) int { return len(p.Text)
 func (ownQueuePort) State() localroom.DeliveryAppState      { return localroom.DeliveryAppState{} }
 func (p ownQueuePort) ResumeBusy() bool                     { return !p.room.nativeIdle.Load() }
 func (p ownQueuePort) Submit(ctx context.Context, prompt connectorchat.Prompt, _ bool) localroom.DeliveryResult {
+	if prompt.Resume && p.ResumeBusy() {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryNotTaken}
+	}
 	result := runNativeQueue(ctx, p.room.codexBinary, p.room.subject, prompt.Text)
 	switch result.state {
 	case "succeeded":

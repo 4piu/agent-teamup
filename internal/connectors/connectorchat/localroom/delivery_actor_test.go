@@ -218,6 +218,7 @@ func (p *actorPort) EncodedSize(prompt connectorchat.Prompt) int {
 	b, _ := json.Marshal(map[string]string{"input": prompt.Text, "id": prompt.BatchID})
 	return len(b)
 }
+func (p *actorPort) ResumeBusy() bool        { return p.State().Busy }
 func (p *actorPort) State() DeliveryAppState { p.mu.Lock(); defer p.mu.Unlock(); return p.state }
 func (p *actorPort) Submit(_ context.Context, prompt connectorchat.Prompt, urgent bool) DeliveryResult {
 	p.mu.Lock()
@@ -280,22 +281,30 @@ func (f *actorFixture) advance(d time.Duration) time.Time {
 	return f.now
 }
 
-func newActorFixture(t *testing.T) *actorFixture {
-	t.Helper()
-	f := &actorFixture{t: t, now: time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)}
+var actorRecordSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
 	schemaBytes, err := os.ReadFile("../testdata/delivery_record.schema.json")
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	var schemaDoc any
 	if err := json.Unmarshal(schemaBytes, &schemaDoc); err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	compiler := jsonschema.NewCompiler()
 	if err := compiler.AddResource("urn:delivery-model", schemaDoc); err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	schema, err := compiler.Compile("urn:delivery-model")
+	if err != nil {
+		return nil, err
+	}
+	return schema, nil
+})
+
+func newActorFixture(t *testing.T) *actorFixture {
+	t.Helper()
+	f := &actorFixture{t: t, now: time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)}
+	schema, err := actorRecordSchema()
 	if err != nil {
 		t.Fatal(err)
 	}

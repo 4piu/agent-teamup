@@ -38,6 +38,7 @@ func maxActivityBytes() int {
 		"status": "unavailable", "reason": reason, "observed_at": &retry,
 		"native_support": connectorchat.NativeSupport{Start: true, Queue: true, Steer: true, Interrupt: true},
 		"runtime":        json.RawMessage("{}"),
+		"limit_hold":     map[string]time.Time{"since": retry, "resets_at": retry, "retry_at": retry},
 	})
 	return len(body)
 }

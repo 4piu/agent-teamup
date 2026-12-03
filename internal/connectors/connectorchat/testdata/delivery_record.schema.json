@@ -65,6 +65,7 @@
     "limit_observed_at": {"type": "string", "format": "date-time"},
     "limit_accepted": {"$ref": "#/$defs/batch"},
     "limit_replay": {"type": "array", "maxItems": 200, "uniqueItems": true, "items": {"$ref": "#/$defs/message_id"}},
+    "limit_partial_reads": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/read_ahead"}},
     "limit_try_now": {"type": "boolean"},
     "sd": {
       "type": "integer",
