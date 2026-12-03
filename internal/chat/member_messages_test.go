@@ -112,7 +112,7 @@ func TestMemberMessagesRandomSummaryAndNewest(t *testing.T) {
 		for _, cursor := range []int64{0, expected[len(expected)/2].AcceptedSequence} {
 			var want []Message
 			var wantSummary MemberMessageSummary
-			wantSummary.ThroughSequence = cursor
+			wantSummary.ThroughSequence, wantSummary.Usage = cursor, []UsageEntry{}
 			for _, m := range expected {
 				if m.AcceptedSequence > cursor {
 					want = append(want, m)

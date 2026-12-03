@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/4piu/agent-teamup/internal/identity"
 )
@@ -45,6 +46,9 @@ type LandingBatch struct {
 	V                   int64                `json:"v"`
 	Instructions        []LandingInstruction `json:"ins,omitempty"`
 	InstructionCount    int64                `json:"ic,omitempty"`
+	// Usage holds the landing's usage lines as the plan wrote them, so a
+	// rebuilt prompt carries the same text.
+	Usage []string `json:"usage,omitempty"`
 }
 
 func EmptyDeliveryRecord() DeliveryRecord {
@@ -58,6 +62,7 @@ func (r DeliveryRecord) Clone() DeliveryRecord {
 		b := *r.Batch
 		b.Shown = append([]string{}, b.Shown...)
 		b.Instructions = append([]LandingInstruction(nil), b.Instructions...)
+		b.Usage = append([]string(nil), b.Usage...)
 		r.Batch = &b
 	}
 	return r
@@ -186,6 +191,14 @@ func (r DeliveryRecord) Validate() error {
 				return bad()
 			}
 			ids[id] = true
+		}
+		if len(b.Usage) > maxUsageLines {
+			return bad()
+		}
+		for _, line := range b.Usage {
+			if !strings.HasPrefix(line, "Usage: ") || len(line) > 512 || strings.ContainsAny(line, "\r\n") {
+				return bad()
+			}
 		}
 		ids = map[string]bool{}
 		for _, v := range b.Instructions {

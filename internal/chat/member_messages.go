@@ -32,6 +32,9 @@ type MemberMessageSummary struct {
 	Urgent          MessagePrioritySummary `json:"urgent"`
 	Normal          MessagePrioritySummary `json:"normal"`
 	Low             MessagePrioritySummary `json:"low"`
+	// Usage is the member's usage windows at or above the room's warning
+	// percent, always present (possibly empty).
+	Usage []UsageEntry `json:"usage"`
 }
 
 // The recipient index is the driving side. Receipt and record tables never
@@ -113,7 +116,7 @@ func (r *Repository) SummarizeMemberMessages(ctx context.Context, memberID strin
 	if err := validateMemberMessageCursor(memberID, after); err != nil {
 		return MemberMessageSummary{}, err
 	}
-	summary := MemberMessageSummary{ThroughSequence: after}
+	summary := MemberMessageSummary{ThroughSequence: after, Usage: []UsageEntry{}}
 	predicate, args := readableChannelSQL("vc", EventViewer{MemberID: memberID, Kind: ViewerAgent})
 	args = append([]any{memberID, after, memberID}, args...)
 	rows, err := r.store.DB().QueryContext(ctx, `SELECT m.priority,count(*),min(m.created_at_us),max(mr.accepted_sequence)`+memberMessageFrom+` AND EXISTS(SELECT 1 FROM channels vc WHERE vc.channel_id=m.channel_id AND `+predicate+`) GROUP BY m.priority`, args...)
@@ -147,7 +150,13 @@ func (r *Repository) SummarizeMemberMessages(ctx context.Context, memberID strin
 			summary.ThroughSequence = through
 		}
 	}
-	return summary, closeRows(rows, "member summary")
+	if err := closeRows(rows, "member summary"); err != nil {
+		return summary, err
+	}
+	if summary.Usage, err = r.memberUsage(ctx, memberID); err != nil {
+		return summary, err
+	}
+	return summary, nil
 }
 
 type InstructionChange struct {

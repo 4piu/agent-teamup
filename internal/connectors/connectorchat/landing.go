@@ -31,6 +31,9 @@ type LandingSummary struct {
 		ThroughSequence int64               `json:"through_sequence"`
 		Changed         []InstructionChange `json:"changed"`
 	} `json:"instructions"`
+	// Usage is always sent by the room (the delivery summary refuses a
+	// summary without it); empty means no usage line.
+	Usage []UsageEntry `json:"usage"`
 }
 type LandingSettings struct {
 	MessageCount        int
@@ -77,6 +80,12 @@ func PlanLanding(summary LandingSummary, newest []Message, rec DeliveryRecord, c
 			b.Instructions = append(b.Instructions, LandingInstruction{Source: v.Source, ChannelID: v.ChannelID, Revision: v.Revision})
 		}
 	}
+	usage, err := usageLines(summary.Usage)
+	if err != nil {
+		plan.Err = err
+		return plan
+	}
+	b.Usage = usage
 	window := append([]Message(nil), newest...)
 	sort.SliceStable(window, func(i, j int) bool { return window[i].AcceptedSequence > window[j].AcceptedSequence })
 	if len(window) > cfg.MessageCount {
@@ -221,6 +230,9 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 				fmt.Fprintf(&text, "\nInstructions changed (#%s revision %d). Read them with read_instructions.", singleLine(cfg.ChannelNames[v.ChannelID]), v.Revision)
 			}
 		}
+	}
+	for _, line := range b.Usage {
+		text.WriteString("\n" + line)
 	}
 	text.WriteString("\n\n")
 	if b.K > 0 {
