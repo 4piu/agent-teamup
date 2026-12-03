@@ -54,18 +54,28 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 	if o.RecoveryOnly && (r.LimitHold == nil || !o.At.After(r.LimitHold.Since)) {
 		return
 	}
-	if r.LimitObservedAt != nil && o.At.Before(*r.LimitObservedAt) {
-		return
-	}
-	if !o.ResetOnly && !o.Succeeded && !o.PersonStarted && r.LimitObservedAt != nil && o.At.Equal(*r.LimitObservedAt) {
-		return
+	if r.LimitObservedAt != nil {
+		last := *r.LimitObservedAt
+		if o.At.Before(last) || o.At.Equal(last) && !o.ResetOnly && !o.PersonStarted {
+			return
+		}
 	}
 	if o.Succeeded || o.PersonStarted {
+		settled := false
 		if o.Succeeded {
-			r.LimitAccepted = nil
-			a.nativeSucceeded = a.nativeActive
+			switch {
+			case r.LimitAccepted != nil:
+				// A turn can finish while the next prompt is queued. Its
+				// success settles the older accepted batch only.
+				r.LimitAccepted = nil
+				settled = true
+			case a.nativeActive && r.Batch != nil:
+				// The turn can also finish before its own receipt is handled.
+				a.completedAdmission = r.Batch.ID
+				settled = true
+			}
 		}
-		if r.LimitHold != nil || o.Succeeded && a.workingRecord().LimitAccepted != nil {
+		if r.LimitHold != nil || settled {
 			at := o.At.UTC()
 			r.LimitSubject = o.Subject
 			r.LimitObservedAt = &at
@@ -175,16 +185,44 @@ func (a *deliveryActor) limitDeliveryGate(ctx context.Context, now time.Time, pa
 		a.nextDue = h.RetryAt
 		return true
 	}
-	if !manual && policy == "mail" && h.Refused == nil && len(a.record.LimitReplay) == 0 && a.record.Batch == nil && a.summary.Count == 0 {
-		r := a.record.Clone()
-		clearDeliveryHold(&r)
-		a.save(ctx, r, "")
+	if !manual && policy == "mail" &&
+		h.Refused == nil && len(a.record.LimitReplay) == 0 && a.record.Batch == nil &&
+		a.clearLimitWithoutMail(ctx) {
 		return true
 	}
 	if a.port == nil || a.resumeBusy() {
 		return true
 	}
 	a.planLimitLanding(ctx, true)
+	return true
+}
+
+// clearLimitWithoutMail checks the same fixed window as ordinary delivery.
+// Read-ahead IDs must match the window before the cursor can advance.
+func (a *deliveryActor) clearLimitWithoutMail(ctx context.Context) bool {
+	r := a.record.Clone()
+	if a.summary.Count > 0 {
+		maxMessages := a.settings().MessageCount
+		if a.summary.Count > int64(len(r.ReadAhead)) || a.summary.Count > int64(maxMessages) {
+			return false
+		}
+		window, generation, err := a.room.newestDeliveryMessages(ctx, r.DeliveredThrough, a.summary.ThroughSequence, maxMessages)
+		if err != nil {
+			a.failHold(err)
+			return true
+		}
+		if generation != a.generation || !a.room.IsCurrentSession(generation) {
+			return true
+		}
+		if !a.allDeliveryRead(window) {
+			return false
+		}
+		r.DeliveredThrough = a.summary.ThroughSequence
+		r.ReadAhead = []connectorchat.ReadAheadItem{}
+		a.dirty = true
+	}
+	clearDeliveryHold(&r)
+	a.save(ctx, r, "")
 	return true
 }
 

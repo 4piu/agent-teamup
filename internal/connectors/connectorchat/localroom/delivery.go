@@ -120,7 +120,7 @@ type deliveryActor struct {
 	lastInterval                int64
 	managedMailReported         bool
 	limitObservation            *deliveryEvent
-	nativeSucceeded             bool
+	completedAdmission          string
 	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
 	handed     int
 	batchRoute string
@@ -509,7 +509,7 @@ func (a *deliveryActor) resetSession() {
 		a.nativeCancel()
 	}
 	a.nativeActive = false
-	a.nativeSucceeded = false
+	a.completedAdmission = ""
 	a.submitStartedAt = time.Time{}
 	a.batchRoute = ""
 	a.clearHandover()
@@ -1010,7 +1010,6 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 	ctx, cancel := context.WithCancel(ctx)
 	a.nativeCancel = cancel
 	a.nativeActive = true
-	a.nativeSucceeded = false
 	if !lookup {
 		a.submitStartedAt = a.now()
 		a.batchRoute = a.port.RouteID()
@@ -1108,8 +1107,10 @@ func (a *deliveryActor) accept(ctx context.Context) {
 	}
 	a.traceLine(fmt.Sprintf("land_started %s, delivered through %d", b.ID, b.Through))
 	subject := a.room.Attachment().NativeSubject
+	completed := a.completedAdmission == b.ID
+	a.completedAdmission = ""
 	if h := r.LimitHold; h != nil {
-		if h.Refused == nil {
+		if h.Refused == nil && !completed {
 			h.Refused = b
 			addLimitReplay(&r, b.Shown)
 		}
@@ -1120,7 +1121,7 @@ func (a *deliveryActor) accept(ctx context.Context) {
 		r.DeliveredThrough = b.Through
 		r.InstructionsThrough = b.InstructionsThrough
 		r.LimitReplay = slices.DeleteFunc(r.LimitReplay, func(id string) bool { return slices.Contains(b.Shown, id) })
-		if _, supportsLimit := a.port.(interface{ ResumeBusy() bool }); supportsLimit && subject != "" && !a.nativeSucceeded {
+		if _, supportsLimit := a.port.(interface{ ResumeBusy() bool }); supportsLimit && subject != "" && !completed {
 			r.LimitSubject = subject
 			r.LimitAccepted = b
 		}

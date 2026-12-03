@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
 
@@ -319,5 +320,114 @@ func TestOwnerLimitResetEvidenceUsesLatestRefusalTime(t *testing.T) {
 	want := refusedAt.Add(time.Duration(f.room.deliverySettings().LimitRetryIntervalMS) * time.Millisecond)
 	if hold.ResetsAt != nil || !hold.RetryAt.Equal(want) {
 		t.Fatalf("hold=%+v, retry should be %v", hold, want)
+	}
+}
+
+func TestOwnerLimitSuccessWhileNextAdmissionIsPending(t *testing.T) {
+	for _, scenario := range []struct {
+		name            string
+		secondSucceeded bool
+	}{
+		{name: "previous turn ends"},
+		{name: "both turns end", secondSucceeded: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := newActorFixture(t)
+			f.room.attachment.NativeSubject = "thread"
+			f.add("urgent", 20)
+			f.pump()
+
+			f.advance(time.Second)
+			f.add("urgent", 20)
+			f.actor.step(f.room.ctx, f.clock())
+			var confirmation deliveryEvent
+			select {
+			case confirmation = <-f.actor.events:
+			case <-time.After(time.Second):
+				t.Fatal("missing second native admission")
+			}
+
+			f.advance(time.Second)
+			f.observeLimit(LimitObservation{Succeeded: true})
+			// A repeated report of the same completion does not settle B.
+			f.observeLimit(LimitObservation{Succeeded: true})
+			if scenario.secondSucceeded {
+				f.advance(time.Second)
+				f.observeLimit(LimitObservation{Succeeded: true})
+			}
+			f.actor.handle(f.room.ctx, confirmation)
+			if got := f.actor.record.DeliveredThrough; got != 2 {
+				t.Fatalf("delivered through %d, want 2", got)
+			}
+
+			reset := f.advance(time.Second).Add(time.Minute)
+			f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
+			f.advance(time.Minute)
+			f.pump()
+			if f.port.submissions != 3 {
+				t.Fatalf("landings=%d, want two ordinary and one resume", f.port.submissions)
+			}
+			prompt := f.port.prompts[2]
+			if !prompt.Resume || strings.Contains(prompt.Text, actorTestID(1)) ||
+				strings.Contains(prompt.Text, actorTestID(2)) == scenario.secondSucceeded {
+				t.Fatalf("resume should replay only unsettled mail: %q", prompt.Text)
+			}
+		})
+	}
+}
+
+func TestOwnerLimitResumeWithWholeReadMail(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		policy    string
+		manual    bool
+		unread    bool
+		wantNotes int
+	}{
+		{name: "mail only", policy: settings.LimitResumeWithMail},
+		{name: "mail only with unread", policy: settings.LimitResumeWithMail, unread: true, wantNotes: 1},
+		{name: "always", policy: settings.LimitResumeAlways, wantNotes: 1},
+		{name: "try now", policy: settings.LimitResumeWithMail, manual: true, wantNotes: 1},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			f := newActorFixture(t)
+			f.room.attachment.NativeSubject = "thread"
+			policy := settings.Defaults()
+			policy.LimitResume = scenario.policy
+			snapshot, err := settings.NewSnapshot(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.room.session.settings = snapshot
+			reset := f.clock().Add(time.Minute)
+			f.observeLimit(LimitObservation{Source: "opencode", ResetsAt: &reset})
+			f.add("urgent", 20)
+			f.backend.allowedSeen[actorTestID(1)] = true
+			f.actor.handle(f.room.ctx, deliveryEvent{kind: "read", items: []connectorchat.ReadAheadItem{
+				{ID: actorTestID(1), Sequence: 1, Urgent: true},
+			}})
+			wantThrough := int64(1)
+			if scenario.unread {
+				f.add("urgent", 20)
+				wantThrough++
+			}
+			if scenario.manual {
+				f.actor.requestLimitRetry(f.room.ctx, f.room.SessionGeneration())
+			} else {
+				f.advance(time.Minute)
+			}
+			f.pump()
+			if f.port.submissions != scenario.wantNotes || f.actor.record.LimitHold != nil ||
+				f.actor.record.DeliveredThrough != wantThrough {
+				t.Fatalf("landings=%d, want %d and a settled read window: %+v", f.port.submissions, scenario.wantNotes, f.actor.record)
+			}
+			if scenario.wantNotes != 0 {
+				prompt := f.port.prompts[0]
+				if !prompt.Resume || strings.Contains(prompt.Text, actorTestID(1)) ||
+					strings.Contains(prompt.Text, actorTestID(2)) != scenario.unread {
+					t.Fatalf("resume should carry only unread mail: %q", prompt.Text)
+				}
+			}
+		})
 	}
 }
