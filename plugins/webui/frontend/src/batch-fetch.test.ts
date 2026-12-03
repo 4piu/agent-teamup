@@ -125,3 +125,44 @@ describe("BF-4 a failed batch has one retry, not one per message", () => {
     controller.stop();
   });
 });
+
+describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
+  const reconnect = async (room: PathsRoom) => {
+    room.sources.at(-1)!.onerror?.(); await settle();
+    room.runTimers(); await settle();
+    room.sources.at(-1)!.onopen?.(); await settle(60);
+  };
+  const change = (room: PathsRoom, sequence: number, index: number) => room.durable(sequence, "message.reactions.updated", "message", `msg_${channelA}_${index}`);
+
+  it("does not read a shown-message change while the tab is hidden; the reconnect's window refresh covers it", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    room.failing.set("/api/v1/messages:batch-get", 503);
+    for (let index = 1; index <= 3; index++) change(room, 3000 + index, index);
+    runOnly(room, 100); await settle(60);
+    show("hidden");
+    const mark = room.requests.length;
+    await reconnect(room);
+    expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
+    expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+    show("visible"); room.runTimers(); await settle(60);
+    expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
+    expect(controller.current().outOfDate).toBe(false);
+    controller.stop();
+  });
+
+  it("asks only for the IDs the page still owes", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    room.failing.set("/api/v1/messages:batch-get", 503);
+    change(room, 3001, 1); change(room, 3002, 2);
+    runOnly(room, 100); await settle(60);
+    change(room, 3003, 2);
+    runOnly(room, 100); await settle(60);
+    const mark = room.requests.length;
+    await reconnect(room);
+    const reads = room.since(mark).filter(path => batchPath.test(path));
+    expect(reads.map(idsOf)).toEqual([[`msg_${channelA}_1`]]);
+    controller.stop();
+  });
+});

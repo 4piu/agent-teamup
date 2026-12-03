@@ -1571,7 +1571,8 @@ export class RoomController {
       const wasBehind=this.state.hasNewer;
       // A failed request is a failed read of each of its messages, retried together as one batch (BF-4).
       const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
-      const retryFailed = () => this.applyAccepted(generation, failedIDs);
+      // A retry asks only for the IDs the page still owes: one a later event recovered is not read again.
+      const retryFailed = () => { const owed = failedIDs.filter((id) => this.staleReads.has(`accepted:${id}`)); return owed.length ? this.applyAccepted(generation, owed) : Promise.resolve(); };
       const oldEnd=messages.at(-1)?.accepted_sequence??0;
       for (const outcome of outcomes) {
         if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, retryFailed); continue; }
@@ -1640,13 +1641,15 @@ export class RoomController {
    * channel change while the reads are out makes the batch stale (B-3).
    */
   private async refetchReadStates(generation: number, messageIDs: string[]): Promise<void> {
+    // BF-5: a hidden tab doesn't read changes to shown messages, whoever asks (a reconnect's retry included); they wait for the tab to be shown.
+    if (this.hiddenTab()) { for (const id of messageIDs) this.readStatePending.add(id); return; }
     const epoch = this.readBatchEpoch;
     const outcomes = await this.batchRead(messageIDs);
     if (generation !== this.generation || this.stopped || epoch !== this.readBatchEpoch) return;
     // A missing message was purged with its channel: it is gone and is never read again. Any other failure leaves the old ticks on
     // screen with the out-of-date notice, and its messages are retried together (BF-4).
     const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
-    const retryFailed = () => this.refetchReadStates(generation, failedIDs);
+    const retryFailed = () => { const owed = failedIDs.filter((id) => this.staleReads.has(`message:${id}`)); return owed.length ? this.refetchReadStates(generation, owed) : Promise.resolve(); };
     for (const outcome of outcomes) if (outcome.failed !== undefined) this.readFailed(`message:${outcome.id}`, outcome.failed, retryFailed);
     const results = outcomes.map((outcome) => ({id: outcome.id, message: outcome.message, failed: outcome.failed !== undefined}));
     const answered = results.filter((result) => !result.failed);
