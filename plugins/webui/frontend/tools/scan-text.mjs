@@ -7,6 +7,8 @@ import ts from "typescript";
 export const textProps = new Set(["label", "title", "aria-label", "aria-description", "aria-roledescription", "placeholder", "tooltip", "data-tooltip", "alt", "text", "summary", "heading", "description", "help", "warning", "hint", "empty", "note", "message", "caption", "legend", "subtitle", "emptyText", "ariaLabel"]);
 /** Props that never carry text, so a literal in them is a name, a class or a token. */
 const quietProps = new Set(["className", "id", "role", "type", "name", "href", "htmlFor", "key", "style", "variant", "size", "tone", "icon", "autoComplete", "inputMode", "tabIndex", "target", "rel", "aria-live", "aria-haspopup", "aria-controls", "aria-describedby", "aria-labelledby", "aria-current", "aria-sort", "aria-orientation", "aria-autocomplete", "aria-relevant", "aria-atomic", "dir", "lang", "src", "srcSet", "value", "defaultValue", "side", "align", "mode", "kind", "state", "slot", "as", "wrap", "pattern", "accept", "capture", "loading", "decoding", "crossOrigin", "referrerPolicy", "sizes", "media", "method", "action", "encType", "enterKeyHint", "spellCheck", "autoCapitalize", "autoCorrect", "color", "form", "list", "scope", "shape", "trigger", "position", "placement", "orientation", "density", "layout", "priority", "status", "level", "scale", "format", "locale", "timeZone", "component", "render", "ref", "buttonRef", "inputRef", "panelRef", "tag", "d", "points", "fill", "stroke", "viewBox", "transform", "xmlns", "cx", "cy", "r", "x", "y", "width", "height", "rx", "ry", "preserveAspectRatio", "strokeLinecap", "strokeLinejoin", "strokeWidth", "classNames", "containerClassName", "iconClassName", "contentClassName", "rowClassName"]);
+/** Object keys whose string value is a text a person reads. */
+const objectTextProps = new Set(["label", "title", "text", "description", "summary", "heading", "message", "tooltip", "placeholder", "help", "hint", "caption", "legend", "subtitle"]);
 const classLike = (text) => /^[\w:/\[\]().%#,!-]+( [\w:/\[\]().%#,!-]+)*$/.test(text) && (/[-_:/\[\]]/.test(text) || /^[a-z]+( [a-z]+)*$/.test(text) && text.split(" ").length > 1);
 
 const hasLetter = (text) => /\p{L}/u.test(text);
@@ -21,7 +23,7 @@ function comparisonOperand(node) {
   if (ts.isPropertyAssignment(parent) && parent.name === node || ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isLiteralTypeNode(parent) || ts.isImportTypeNode?.(parent)) return true;
   if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["require", "String", "Symbol"].includes(parent.expression.text)) return true;
   // The key of a translation call is not text; a literal after it (a fallback) is.
-  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["t", "withSlot", "valueText"].includes(parent.expression.text) && parent.arguments[0] === node) return true;
+  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["t", "withSlot", "valueText", "words"].includes(parent.expression.text) && parent.arguments[0] === node) return true;
   if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "t" && parent.arguments[0] === node) return true;
   return false;
 }
@@ -76,6 +78,9 @@ export function scanSource(path, source, {textModule = false} = {}) {
     } else if (ts.isJsxExpression(n) && n.expression && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent))) {
       for (const literal of literalsUnder(n.expression)) if (hasLetter(literal.text) && (renderedDirectly(literal.node, n) || !/^[\w-]+$/.test(literal.text) || /^\p{Lu}\p{Ll}+$/u.test(literal.text))) add(literal.node, literal.text, "jsx-expression");
       // A nested element inside the expression is visited on its own, so only the literals outside it count: handled by literalsUnder above visiting all, accepted as a superset.
+    } else if (ts.isPropertyAssignment(n) && n.name && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) && objectTextProps.has(n.name.text) && !jsxContext(n)) {
+      // A text kept in a table or an object (`{label: "Teal"}`) is shown by whoever renders it, so it is text wherever it sits.
+      for (const literal of literalsUnder(n.initializer)) if (hasLetter(literal.text)) add(literal.node, literal.text, `object ${n.name.text}`);
     } else if (textModule && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) && !jsxContext(n)) {
       const text = ts.isTemplateExpression(n) ? [n.head.text, ...n.templateSpans.map(span => span.literal.text)].join("{}") : n.text;
       if (!comparisonOperand(n) && looksLikeText(text) && !ts.isTemplateSpan(n.parent) && !ts.isImportDeclaration(n.parent)) add(n, text, "text-module");
