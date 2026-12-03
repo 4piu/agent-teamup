@@ -9,7 +9,11 @@ export async function expectWindowCount(page: Page, count: number) {
 }
 
 export async function windowCount(page: Page) {
-  return Number(await conversationList(page).getAttribute("data-window-count"));
+  const count = await conversationList(page).getAttribute("data-window-count");
+  if (count === null || !/^(0|[1-9]\d*)$/.test(count) || !Number.isSafeInteger(Number(count))) {
+    throw new Error(`Expected a nonnegative integer data-window-count on the conversation list, got ${JSON.stringify(count)}`);
+  }
+  return Number(count);
 }
 
 /** Pin the first message article a reader can actually see, not an overscan row. */

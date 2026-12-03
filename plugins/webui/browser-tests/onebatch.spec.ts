@@ -3,6 +3,7 @@ import {openPaired} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {receiptsTrigger} from "./message-actions";
 import {reachMessage} from "./conversation-window";
+import {personScroll, readToLatest} from "./readscroll-test-setup";
 import {batchMessageIDs} from "./message-batch-route";
 
 // Spec ONEBATCH (AT-304) O-4 (B-1, MB-10): twenty shown messages become Seen inside one 100 ms
@@ -29,10 +30,10 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
   }
   // Each read answers a little later than the one before, as on a loaded room, so a page that applies
   // answers one by one cannot hide it by chance of timing. The batch is still one 100 ms batch.
-  const reads: string[] = [];
+  const reads: string[][] = [];
   await page.route(url => batchMessageIDs(url).some(id => /^msg_ob_\d+$/.test(id)), async route => {
     const requested = batchMessageIDs(new URL(route.request().url())).filter(id => /^msg_ob_\d+$/.test(id));
-    reads.push(...requested);
+    reads.push(requested);
     await new Promise(done => setTimeout(done, 12 * Math.max(...requested.map(id => ids.indexOf(id) + 1))));
     await route.continue().catch(() => undefined);
   });
@@ -43,8 +44,13 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
     const message = await reachMessage(page, id);
     await expect(receiptsTrigger(message), "setup: sent, not yet Seen").toHaveAttribute("aria-label", "Sent; show who");
   }
-  await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
-  await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight), {message: "setup: within 48 px of the bottom"}).toBeLessThan(48);
+  // Scripted reaching can leave the initial unread placement active. Move away
+  // and back with trusted input so the page records a reader following latest.
+  const bottomGap = () => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+  await personScroll(page, -120);
+  await expect.poll(bottomGap, {message: "setup: wheel away from latest"}).toBeGreaterThan(48);
+  await readToLatest(page);
+  await expect.poll(bottomGap, {message: "setup: within 48 px of the bottom"}).toBeLessThan(48);
   await page.waitForTimeout(500);
   reads.length = 0;
 
@@ -65,15 +71,17 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
     }).observe(box, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"]});
     box.addEventListener("scroll", () => { if (box.scrollTop !== last) { w.__ob.scrolls++; last = box.scrollTop; } });
   });
-  await Promise.all(ids.map(id => request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [p5Receipt("mem_codex", at)]}})));
-  await expect.poll(() => new Set(reads).size, {message: "all loaded messages are refreshed"}).toBe(COUNT);
+  const updates = await Promise.all(ids.map(id => request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [p5Receipt("mem_codex", at)]}})));
+  expect(updates.every(update => update.ok()), "setup: all twenty Seen updates were admitted").toBe(true);
+  await expect.poll(() => new Set(reads.flat()).size, {message: "all loaded messages are refreshed"}).toBe(COUNT);
   await page.waitForTimeout(1000);
 
   const seen = await page.evaluate(() => (window as unknown as {__ob: {footerFrames: number[]; scrolls: number}}).__ob);
-  expect(new Set(reads).size, "one read per distinct shown message (R-36b)").toBe(COUNT);
-  expect(reads.length, "no message is read twice").toBe(COUNT);
+  expect(reads, "one batch reads each of the twenty distinct messages once (R-36b)").toHaveLength(1);
+  expect([...reads[0]].sort(), "the batch contains the twenty fixture messages").toEqual([...ids].sort());
   expect(new Set(seen.footerFrames).size, "all twenty footers changed in one page update (B-1)").toBe(1);
   expect(seen.scrolls, "the scroller moved at most once after the reads (MB-10)").toBeLessThanOrEqual(1);
+  expect(await bottomGap(), "the following reader stays within 48 px of the bottom").toBeLessThan(48);
   for (const id of ids) {
     const message = await reachMessage(page, id);
     await expect(receiptsTrigger(message), `${id} footer shows Seen`).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who");

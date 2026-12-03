@@ -4,7 +4,7 @@ import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
-import {expectWindowCount, windowCount} from "./conversation-window";
+import {conversationList, expectWindowCount, windowCount} from "./conversation-window";
 
 // JUMPTO B-3 / A-4c, dev-notes 110f386. One shared mock per isolated shard.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -90,7 +90,9 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
       await expect(control).toBeVisible();
     }
     const heading = await page.locator("#messages-heading").textContent();
-    const originalCount = await windowCount(page);
+    // Questions detail has no conversation window. A failed jump must leave it that way.
+    const originalCount = origin === "Open the reply" ? undefined : await windowCount(page);
+    if (originalCount === undefined) await expect(conversationList(page)).toHaveCount(0);
     let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
     await page.route(url => url.pathname.endsWith(`/api/v1/messages/${targetID}`), route => {
       targetReads++; return route.continue();
@@ -119,7 +121,8 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     await expect(retry).toBeVisible();
     if (overlay) await expect(overlay).toBeVisible();
     await expect(page.locator("#messages-heading")).toHaveText(heading!);
-    expect(await windowCount(page)).toBe(originalCount);
+    if (originalCount === undefined) await expect(conversationList(page)).toHaveCount(0);
+    else expect(await windowCount(page)).toBe(originalCount);
     await expect(row(page, targetID)).toHaveCount(0);
     if (origin === "Open the reply") {
       await expect(control).toBeVisible();
