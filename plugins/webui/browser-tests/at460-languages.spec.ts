@@ -164,7 +164,7 @@ async function openSpanishRoom(page: import("@playwright/test").Page) {
 
 for (const refusal of [
   {name: "known", code: "channel_archived", message: "room English must not leak", expected: () => catalog("es")["room.error.channel_archived"]},
-  {name: "unknown", code: "future_room_reason", message: "The room's exact English future refusal.", expected: () => "The room's exact English future refusal."},
+  {name: "unknown", code: "future_room_reason", message: "The room's exact English future refusal.", expected: () => catalog("es")["failure.conflict"]},
 ] as const) {
   test(`AT-460 A-6 Spanish Room settings and a ${refusal.name} room refusal`, async ({page}) => {
     await page.route(url => url.pathname.endsWith("/api/v1/config/settings"), route => route.request().method() === "PUT"
