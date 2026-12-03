@@ -32,22 +32,35 @@ test("AT-460 A-4 a chosen Russian language applies immediately and survives relo
   await expect(page.locator("html")).toHaveAttribute("lang", "ru");
 });
 
-test("AT-460 A-5 a failed Russian catalog keeps English painted and retries the saved choice on reload", async ({page}) => {
+test("AT-460 A-5 a failed Russian catalog is silent before mount, then shows one dismissible room notice and retries", async ({page}) => {
   let attempts = 0;
+  let fail = true;
   await page.route(url => /(?:^|[./_-])ru(?:[./_-]|$)/i.test(url.pathname), route => {
     attempts++;
-    return attempts === 1 ? route.abort("failed") : route.continue();
+    return fail ? route.abort("failed") : route.continue();
   });
-  await openPaired(page);
-  await openSettings(page);
-  const settings = page.getByRole("dialog", {name: "Settings", exact: true});
-  await settings.getByRole("tab", {name: "General", exact: true}).click();
-  const language = settings.getByRole("combobox", {name: "Language", exact: true});
-  await expect(language).toBeVisible();
-  await language.selectOption("ru");
-  await expect(page.getByText("Couldn't load Russian. Showing English.", {exact: true})).toBeVisible();
+
+  await setStoredLanguage(page, "ru");
+  const fixture = await (await page.request.get(`${mock}/test/auth`)).json() as {public_prefix: string};
+  await page.goto(`${mock}${fixture.public_prefix}`);
+  await expect(page.getByRole("textbox", {name: "Enter code", exact: true})).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(page.getByText("Couldn't load Russian. Showing English.", {exact: true})).toHaveCount(0);
+
+  await openPaired(page);
+  const notice = page.getByRole("alert").filter({hasText: "Couldn't load Russian. Showing English."});
+  await expect(notice).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  expect(await notice.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const painted = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return painted !== null && element.contains(painted);
+  }), "the mounted room's language notice is the painted element at its centre").toBe(true);
+  await notice.getByRole("button", {name: "Dismiss", exact: true}).click();
+  await expect(notice).toHaveCount(0);
   expect(await page.evaluate(key => localStorage.getItem(key), languageStorageKey)).toBe('"ru"');
+
+  fail = false;
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang", "ru");
   expect(attempts, "the saved choice asks for Russian again").toBeGreaterThanOrEqual(2);
