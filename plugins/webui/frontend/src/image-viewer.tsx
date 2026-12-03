@@ -62,7 +62,6 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
       if (!active()) return;
       event.preventDefault();
       if (unavailableRef.current || safariScale.current !== undefined) return;
-      closer.current?.press();
       apply(wheelZoom(current.current, event.deltaY, eventPoint(event)));
     };
     // IV-5 and IV-6: Safari zooms the page with its own gesture events; take
@@ -71,7 +70,6 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
     const gestureStart = (event: Event) => {
       event.preventDefault();
       if (!active() || unavailableRef.current) return;
-      closer.current?.press();
       safariScale.current = current.current.scale;
     };
     const gestureChange = (event: Event) => {
@@ -91,16 +89,13 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
     document.addEventListener("gesturestart", gestureStart, opts);
     document.addEventListener("gesturechange", gestureChange, opts);
     document.addEventListener("gestureend", gestureEnd, opts);
-    document.addEventListener("gesturecancel", gestureEnd, opts);
     window.addEventListener("blur", clearGesture);
     return () => {
       closer.current?.cancel();
-      safariScale.current = undefined;
       document.removeEventListener("wheel", wheel, true);
       document.removeEventListener("gesturestart", gestureStart, true);
       document.removeEventListener("gesturechange", gestureChange, true);
       document.removeEventListener("gestureend", gestureEnd, true);
-      document.removeEventListener("gesturecancel", gestureEnd, true);
       window.removeEventListener("blur", clearGesture);
     };
   }, [closing]);

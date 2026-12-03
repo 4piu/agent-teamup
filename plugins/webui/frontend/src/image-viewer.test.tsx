@@ -3,6 +3,7 @@ import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, describe, expect, it, vi} from "vitest";
 import {ImageViewer} from "./image-viewer";
+import {Presence} from "./presence";
 import {DOUBLE_TAP_MS, type Point, type View} from "./viewer-gesture";
 
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
@@ -78,6 +79,9 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
       activeRoot = undefined;
       await act(async () => root.unmount());
     }
+    delete (document.documentElement as unknown as {getAnimations?: unknown}).getAnimations;
+    delete document.documentElement.dataset.motion;
+    vi.useRealTimers();
     document.body.innerHTML = "";
   });
 
@@ -89,9 +93,11 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     await act(async () => { activeRoot!.render(<ImageViewer url="/shot.png" name="shot.png" close={close} />); });
     const viewport = document.querySelector<HTMLElement>(".image-viewport")!;
     viewport.getBoundingClientRect = () => VIEWPORT_BOX;
+    viewport.setPointerCapture = vi.fn();
+    viewport.releasePointerCapture = vi.fn();
     const image = viewport.querySelector<HTMLImageElement>("img")!;
     const zoomOutput = document.querySelector<HTMLOutputElement>('output[aria-label="Image zoom"]')!;
-    return {viewport, image, zoomOutput, zoomInButton: document.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!};
+    return {close, viewport, image, zoomOutput, zoomInButton: document.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!};
   }
 
   it("A-1: Safari gesturestart/gesturechange zooms around the event point and clamps at 25%–800% (IV-6)", async () => {
@@ -201,5 +207,76 @@ describe("image viewer trackpad pinch and wheel zoom (IV-6, IV-7)", () => {
     document.body.dispatchEvent(afterWheel);
     expect(afterStart.defaultPrevented).toBe(false);
     expect(afterWheel.defaultPrevented).toBe(false);
+  });
+
+  it("backdrop tap pending close is not cancelled by a wheel or Safari gesturestart (CO-19)", async () => {
+    vi.useFakeTimers();
+    const {close, viewport, image} = await mountViewer();
+    image.getBoundingClientRect = () => ({x: 300, y: 200, left: 300, top: 200, width: 400, height: 300, right: 700, bottom: 500, toJSON: () => ({})});
+
+    await act(async () => { press(viewport, "pointerdown", 5, 5); press(viewport, "pointerup", 5, 5); });
+    expect(close).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+      viewport.dispatchEvent(new WheelEvent("wheel", {bubbles: true, cancelable: true, deltaY: -100, clientX: 620, clientY: 270}));
+      viewport.dispatchEvent(gestureEvent("gesturestart", {scale: 1, clientX: 620, clientY: 270}));
+      viewport.dispatchEvent(gestureEvent("gestureend", {scale: 1, clientX: 620, clientY: 270}));
+      vi.advanceTimersByTime(DOUBLE_TAP_MS - 100);
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("window blur clears an interrupted Safari gesture so wheel zooms again", async () => {
+    const {viewport, image} = await mountViewer();
+    const clientX = 620, clientY = 270;
+
+    await act(async () => {
+      viewport.dispatchEvent(gestureEvent("gesturestart", {scale: 1, clientX, clientY}));
+      viewport.dispatchEvent(gestureEvent("gesturechange", {scale: 2, clientX, clientY}));
+      window.dispatchEvent(new Event("blur"));
+      viewport.dispatchEvent(new WheelEvent("wheel", {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -100, clientX, clientY}));
+    });
+    expect(readView(image).scale).toBeCloseTo(2 * Math.exp(0.2));
+  });
+
+  it("with an inert ancestor, wheel neither prevents default nor zooms and Safari gesture does not zoom", async () => {
+    const {viewport, image} = await mountViewer();
+    viewport.parentElement!.setAttribute("inert", "");
+
+    const wheel = new WheelEvent("wheel", {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -100, clientX: 620, clientY: 270});
+    await act(async () => {
+      viewport.dispatchEvent(wheel);
+      viewport.dispatchEvent(gestureEvent("gesturestart", {scale: 1, clientX: 620, clientY: 270}));
+      viewport.dispatchEvent(gestureEvent("gesturechange", {scale: 2, clientX: 620, clientY: 270}));
+    });
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(readView(image).scale).toBe(1);
+  });
+
+  it("releases gesture and wheel listeners while Presence holds the closing viewer (CP-7, IV-5)", async () => {
+    vi.useFakeTimers();
+    (document.documentElement as unknown as {getAnimations: () => unknown[]}).getAnimations = () => [];
+    const close = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeRoot = createRoot(host);
+
+    const view = (wanted: boolean) => <Presence>{wanted && <ImageViewer url="/shot.png" name="shot.png" close={close} />}</Presence>;
+    await act(async () => { activeRoot!.render(view(true)); });
+    const dialog = document.querySelector<HTMLElement>("dialog.image-viewer")!;
+    (dialog as unknown as {getAnimations: () => unknown[]}).getAnimations = () => [];
+    expect(document.querySelector(".image-viewport")).not.toBeNull();
+
+    await act(async () => { activeRoot!.render(view(false)); });
+    const closingViewport = document.querySelector<HTMLElement>(".image-viewport");
+    expect(closingViewport).not.toBeNull();
+
+    const start = gestureEvent("gesturestart", {scale: 1, clientX: 620, clientY: 270});
+    const wheel = new WheelEvent("wheel", {bubbles: true, cancelable: true, ctrlKey: true, deltaY: -100, clientX: 620, clientY: 270});
+    closingViewport!.dispatchEvent(start);
+    closingViewport!.dispatchEvent(wheel);
+    expect(start.defaultPrevented).toBe(false);
+    expect(wheel.defaultPrevented).toBe(false);
   });
 });
