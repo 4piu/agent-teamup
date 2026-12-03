@@ -48,6 +48,7 @@ type LandingSettings struct {
 type Prompt struct {
 	BatchID string
 	Text    string
+	Resume  bool
 }
 type LandingPlan struct {
 	Batch       *LandingBatch
@@ -210,8 +211,17 @@ func RebuildLandingAttempt(b LandingBatch, messages []Message, cfg LandingSettin
 	return prompt, nil
 }
 
+const LimitResumeNote = "Teamup: your usage limit has reset. Carry on with your work."
+
 func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, includeSeen bool) (Prompt, error) {
 	var text strings.Builder
+	if b.Resume {
+		if len(b.Shown) == 0 && b.K == 0 {
+			return Prompt{BatchID: b.ID, Text: LimitResumeNote, Resume: true}, nil
+		}
+		text.WriteString(LimitResumeNote)
+		text.WriteByte('\n')
+	}
 	switch len(b.Shown) {
 	case 0:
 		fmt.Fprintf(&text, "Teamup mail · batch %s", b.ID)
@@ -316,7 +326,7 @@ func rebuildLanding(b LandingBatch, messages []Message, cfg LandingSettings, inc
 			}
 		}
 	}
-	return Prompt{BatchID: b.ID, Text: text.String()}, nil
+	return Prompt{BatchID: b.ID, Text: text.String(), Resume: b.Resume}, nil
 }
 
 func landingSenderName(cfg LandingSettings, msg Message) string {

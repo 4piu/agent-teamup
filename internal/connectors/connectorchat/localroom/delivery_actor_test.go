@@ -45,6 +45,8 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	switch {
+	case strings.HasSuffix(r.URL.Path, "/agent-status"):
+		w.WriteHeader(204)
 	case strings.HasSuffix(r.URL.Path, "/client-record"):
 		w.Header().Set("Teamup-Revision", strconv.FormatInt(b.revision, 10))
 		if r.Method == "GET" {

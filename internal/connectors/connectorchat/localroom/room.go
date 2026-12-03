@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"net"
 	"net/http"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/logrotate"
@@ -66,6 +66,8 @@ type Room struct {
 	pendingBuildNotice    bool
 	roomInstructionsReady chan struct{}
 	status                AgentStatus
+	limitHold             *connectorprotocol.LimitHold
+	limitApp              string
 	// runtime is the cached runtime items, republished with every status
 	// PUT at their original observation times.
 	runtime connectorchat.RuntimePatch
@@ -575,10 +577,14 @@ func (room *Room) statusBody() []byte {
 	room.mu.RLock()
 	status := room.status
 	runtime := room.runtime
+	hold := room.limitHold
+	if hold != nil {
+		status = AgentStatus{Status: "unavailable", ObservedAt: &hold.Since, Reason: &connectorchat.Reason{Code: "usage_limited", Summary: room.limitApp + " reached its usage limit."}}
+	}
 	room.mu.RUnlock()
 	document := map[string]any{
 		"status": status.Status, "reason": status.Reason, "observed_at": status.ObservedAt,
-		"native_support": room.options.NativeSupport, "limit_hold": nil,
+		"native_support": room.options.NativeSupport, "limit_hold": hold,
 	}
 	if !runtime.Empty() {
 		document["runtime"] = runtime

@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/identity"
 )
 
@@ -19,12 +22,38 @@ const MaxPendingSeen = 100
 // DeliveryRecord is connector-owned metadata stored opaquely by the room.
 // Message bodies, the stream cursor and a delivery queue never belong here.
 type DeliveryRecord struct {
-	DeliveredThrough    int64           `json:"delivered_through"`
-	InstructionsThrough int64           `json:"instructions_through"`
-	Batch               *LandingBatch   `json:"batch"`
-	SeenPending         []string        `json:"seen_pending"`
-	ReadAhead           []ReadAheadItem `json:"read_ahead"`
-	SeenDropped         int64           `json:"sd,omitempty"`
+	DeliveredThrough    int64              `json:"delivered_through"`
+	InstructionsThrough int64              `json:"instructions_through"`
+	Batch               *LandingBatch      `json:"batch"`
+	SeenPending         []string           `json:"seen_pending"`
+	ReadAhead           []ReadAheadItem    `json:"read_ahead"`
+	SeenDropped         int64              `json:"sd,omitempty"`
+	LimitHold           *DeliveryLimitHold `json:"limit_hold"`
+	LimitSubject        string             `json:"limit_subject,omitempty"`
+	LimitObservedAt     *time.Time         `json:"limit_observed_at,omitempty"`
+	LimitAccepted       *LandingBatch      `json:"limit_accepted,omitempty"`
+	LimitReplay         []string           `json:"limit_replay,omitempty"`
+	LimitTryNow         bool               `json:"limit_try_now,omitempty"`
+}
+
+type DeliveryLimitHold struct {
+	Since    time.Time     `json:"since"`
+	ResetsAt *time.Time    `json:"resets_at"`
+	RetryAt  time.Time     `json:"retry_at"`
+	Source   string        `json:"source"`
+	Refused  *LandingBatch `json:"refused"`
+}
+
+func (h *DeliveryLimitHold) Status() *connectorprotocol.LimitHold {
+	if h == nil {
+		return nil
+	}
+	return (&connectorprotocol.LimitHold{Since: h.Since, ResetsAt: h.ResetsAt, RetryAt: h.RetryAt}).Clone()
+}
+
+func (h *DeliveryLimitHold) UnmarshalJSON(body []byte) error {
+	type plain DeliveryLimitHold
+	return recordObject(body, (*plain)(h), []string{"since", "resets_at", "retry_at", "source", "refused"}, "resets_at", "refused")
 }
 
 type ReadAheadItem struct {
@@ -49,7 +78,8 @@ type LandingBatch struct {
 	InstructionCount    int64                `json:"ic,omitempty"`
 	// Usage holds the landing's usage lines as the plan wrote them, so a
 	// rebuilt prompt carries the same text.
-	Usage []string `json:"usage,omitempty"`
+	Usage  []string `json:"usage,omitempty"`
+	Resume bool     `json:"resume,omitempty"`
 }
 
 func EmptyDeliveryRecord() DeliveryRecord {
@@ -59,14 +89,31 @@ func EmptyDeliveryRecord() DeliveryRecord {
 func (r DeliveryRecord) Clone() DeliveryRecord {
 	r.SeenPending = append([]string{}, r.SeenPending...)
 	r.ReadAhead = append([]ReadAheadItem{}, r.ReadAhead...)
-	if r.Batch != nil {
-		b := *r.Batch
-		b.Shown = append([]string{}, b.Shown...)
-		b.Instructions = append([]LandingInstruction(nil), b.Instructions...)
-		b.Usage = append([]string(nil), b.Usage...)
-		r.Batch = &b
+	r.Batch = r.Batch.clone()
+	r.LimitAccepted = r.LimitAccepted.clone()
+	r.LimitReplay = slices.Clone(r.LimitReplay)
+	if r.LimitObservedAt != nil {
+		at := *r.LimitObservedAt
+		r.LimitObservedAt = &at
+	}
+	if r.LimitHold != nil {
+		h := *r.LimitHold
+		h.ResetsAt = h.Status().ResetsAt
+		h.Refused = h.Refused.clone()
+		r.LimitHold = &h
 	}
 	return r
+}
+
+func (b *LandingBatch) clone() *LandingBatch {
+	if b == nil {
+		return nil
+	}
+	copy := *b
+	copy.Shown = append([]string{}, b.Shown...)
+	copy.Instructions = slices.Clone(b.Instructions)
+	copy.Usage = slices.Clone(b.Usage)
+	return &copy
 }
 
 func EncodeDeliveryRecord(r DeliveryRecord) ([]byte, error) {
@@ -85,7 +132,7 @@ func DecodeDeliveryRecord(body []byte) (DeliveryRecord, error) {
 	if len(body) > MaxDeliveryRecordBytes {
 		return r, errors.New("delivery record exceeds its schema bound")
 	}
-	if err := recordObject(body, &r, []string{"delivered_through", "instructions_through", "batch", "seen_pending", "read_ahead"}, "batch"); err != nil {
+	if err := recordObject(body, &r, []string{"delivered_through", "instructions_through", "batch", "seen_pending", "read_ahead"}, "batch", "limit_hold"); err != nil {
 		return r, err
 	}
 	return r, r.Validate()
@@ -123,7 +170,7 @@ func (v *LandingInstruction) UnmarshalJSON(body []byte) error {
 	return nil
 }
 
-func recordObject(body []byte, target any, required []string, nullable string) error {
+func recordObject(body []byte, target any, required []string, nullable ...string) error {
 	d := json.NewDecoder(bytes.NewReader(body))
 	start, err := d.Token()
 	if err != nil || start != json.Delim('{') {
@@ -140,7 +187,7 @@ func recordObject(body []byte, target any, required []string, nullable string) e
 		if err = d.Decode(&raw); err != nil {
 			return err
 		}
-		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) && name != nullable {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) && !slices.Contains(nullable, name) {
 			return fmt.Errorf("delivery record field %s is null", name)
 		}
 		fields[name] = raw
@@ -182,8 +229,36 @@ func (r DeliveryRecord) Validate() error {
 		}
 		ids[v.ID] = true
 	}
-	if b := r.Batch; b != nil {
-		if identity.Validate(b.ID, "bat") != nil || !deliveryInteger(b.Attempt) || b.Attempt < 1 || !deliveryInteger(b.Through) || b.Through <= r.DeliveredThrough || !deliveryInteger(b.InstructionsThrough) || b.Shown == nil || len(b.Shown) > 100 || !deliveryInteger(b.K) || !deliveryInteger(b.V) || b.V > b.K || !deliveryInteger(b.InstructionCount) || len(b.Instructions) > 100 || (len(b.Instructions) > 0 && b.InstructionCount > 0) {
+	h := r.LimitHold
+	if h == nil && r.LimitTryNow || (h != nil || r.LimitAccepted != nil || r.LimitObservedAt != nil) && r.LimitSubject == "" {
+		return bad()
+	}
+	if h != nil && (h.Since.IsZero() || h.RetryAt.Before(h.Since) || h.Source == "") {
+		return bad()
+	}
+	ids = map[string]bool{}
+	for _, id := range r.LimitReplay {
+		if identity.Validate(id, "msg") != nil || ids[id] {
+			return bad()
+		}
+		ids[id] = true
+	}
+	// At most one bounded batch is unsettled in addition to previously owed IDs.
+	if len(r.LimitReplay) > 200 {
+		return bad()
+	}
+	if r.Batch != nil && (r.Batch.Through < r.DeliveredThrough || r.Batch.Through == r.DeliveredThrough && !r.Batch.Resume && len(r.LimitReplay) == 0) {
+		return bad()
+	}
+	batches := []*LandingBatch{r.Batch, r.LimitAccepted}
+	if h != nil {
+		batches = append(batches, h.Refused)
+	}
+	for _, b := range batches {
+		if b == nil {
+			continue
+		}
+		if identity.Validate(b.ID, "bat") != nil || !deliveryInteger(b.Attempt) || b.Attempt < 1 || !deliveryInteger(b.Through) || !deliveryInteger(b.InstructionsThrough) || b.Shown == nil || len(b.Shown) > 100 || !deliveryInteger(b.K) || !deliveryInteger(b.V) || b.V > b.K || !deliveryInteger(b.InstructionCount) || len(b.Instructions) > 100 || (len(b.Instructions) > 0 && b.InstructionCount > 0) {
 			return bad()
 		}
 		ids = map[string]bool{}

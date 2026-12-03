@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
@@ -120,6 +121,13 @@ func (room *Room) observeEvent(ctx context.Context, source session, event server
 	}
 	if event.kind == "live.snapshot" {
 		return room.observeLiveSnapshot(source, event)
+	}
+	if event.kind == connectorprotocol.MemberLimitRetry {
+		var retry connectorprotocol.LimitRetryEvent
+		if err := json.Unmarshal([]byte(event.data), &retry); err != nil {
+			return err
+		}
+		return room.observeLimitRetry(ctx, source.generation, retry)
 	}
 	if event.kind == "live.member" {
 		var member connectorchat.Member

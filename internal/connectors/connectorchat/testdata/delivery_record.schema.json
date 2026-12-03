@@ -49,6 +49,23 @@
         "$ref": "#/$defs/read_ahead"
       }
     },
+    "limit_hold": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["since", "resets_at", "retry_at", "source", "refused"],
+      "properties": {
+        "since": {"type": "string", "format": "date-time"},
+        "resets_at": {"type": ["string", "null"], "format": "date-time"},
+        "retry_at": {"type": "string", "format": "date-time"},
+        "source": {"type": "string", "minLength": 1},
+        "refused": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/batch"}]}
+      }
+    },
+    "limit_subject": {"type": "string", "minLength": 1},
+    "limit_observed_at": {"type": "string", "format": "date-time"},
+    "limit_accepted": {"$ref": "#/$defs/batch"},
+    "limit_replay": {"type": "array", "maxItems": 200, "uniqueItems": true, "items": {"$ref": "#/$defs/message_id"}},
+    "limit_try_now": {"type": "boolean"},
     "sd": {
       "type": "integer",
       "minimum": 0,
@@ -154,7 +171,7 @@
         },
         "through": {
           "type": "integer",
-          "minimum": 1,
+          "minimum": 0,
           "maximum": 9007199254740991
         },
         "instructions_through": {
@@ -180,6 +197,7 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
+        "resume": {"type": "boolean"},
         "ins": {
           "type": "array",
           "minItems": 1,

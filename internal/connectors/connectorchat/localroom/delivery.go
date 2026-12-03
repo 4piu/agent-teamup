@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,6 +83,7 @@ type deliveryEvent struct {
 	generation uint64
 	diagnostic string
 	done       chan struct{}
+	observed   LimitObservation
 }
 
 // Only this goroutine owns or writes the record. Native helpers return
@@ -117,6 +119,8 @@ type deliveryActor struct {
 	saveLine, problemLine       string
 	lastInterval                int64
 	managedMailReported         bool
+	limitObservation            *deliveryEvent
+	nativeSucceeded             bool
 	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
 	handed     int
 	batchRoute string
@@ -343,6 +347,10 @@ func (a *deliveryActor) handle(ctx context.Context, e deliveryEvent) {
 		}
 		a.port = e.port
 		a.dirty = true
+	case "limit-observation":
+		a.observeLimit(ctx, e)
+	case "limit-retry":
+		a.requestLimitRetry(ctx, e.generation)
 	case "connect":
 		a.resetSession()
 	case "hint", "reset":
@@ -498,6 +506,7 @@ func (a *deliveryActor) resetSession() {
 		a.nativeCancel()
 	}
 	a.nativeActive = false
+	a.nativeSucceeded = false
 	a.submitStartedAt = time.Time{}
 	a.batchRoute = ""
 	a.clearHandover()
@@ -582,6 +591,16 @@ func (a *deliveryActor) load(ctx context.Context) bool {
 		a.unloadedReads = false
 	}
 	a.dirty = true
+	subject := a.room.Attachment().NativeSubject
+	if r.LimitSubject != "" && r.LimitSubject != subject {
+		candidate := a.workingRecord()
+		candidate.LimitAccepted = nil
+		candidate.LimitObservedAt = nil
+		clearDeliveryHold(&candidate)
+		a.save(ctx, candidate, "seen")
+	} else {
+		a.syncLimitStatus(ctx, r.LimitHold)
+	}
 	a.problemLine = ""
 	a.publishDeliveryDiagnostics()
 	return true
@@ -616,6 +635,10 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			return
 		}
 		a.nextCheck = now.Add(time.Duration(interval) * time.Millisecond)
+	}
+	if e := a.limitObservation; e != nil {
+		a.limitObservation = nil
+		a.observeLimit(ctx, *e)
 	}
 	check := !now.Before(a.nextCheck)
 	if check {
@@ -659,7 +682,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		a.summary = summary
 		a.dirty = false
 	}
-	if a.managedLimitGate(ctx, now, paused) {
+	if a.managedLimitGate(ctx, now, paused) || a.limitDeliveryGate(ctx, now, paused) {
 		return
 	}
 	if a.record.Batch != nil {
@@ -679,6 +702,9 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		// Paused mail reads nothing, so whether mail waits is unknown: the
 		// hold is named without that check (T-1).
 		a.holdNamed("mail paused")
+		return
+	}
+	if len(a.record.LimitReplay) > 0 && a.planLimitLanding(ctx, false) {
 		return
 	}
 	if a.summary.Count == 0 {
@@ -917,6 +943,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 		a.log(fmt.Sprintf("Seen could not be recorded for %d messages: the room did not accept Seen reports.", a.record.SeenDropped))
 	}
 	a.publishDeliveryDiagnostics()
+	a.syncLimitStatus(ctx, a.record.LimitHold)
 	if action == "submit" {
 		a.needsSubmission = true
 		if reason := a.native(ctx, false, a.prompt); reason != "" {
@@ -929,7 +956,7 @@ func (a *deliveryActor) flushSave(ctx context.Context) {
 }
 
 func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connectorchat.Prompt) (held string) {
-	if a.port == nil || a.record.Batch == nil || a.nativeActive {
+	if a.port == nil || a.record.Batch == nil || a.nativeActive || a.record.LimitHold != nil {
 		return ""
 	}
 	b := *a.record.Batch
@@ -947,7 +974,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 				a.fail(err)
 				return "room not loaded"
 			}
-			urgent = b.V > 0
+			urgent = b.Resume || b.V > 0
 			for _, m := range messages {
 				urgent = urgent || m.Priority == "urgent"
 			}
@@ -973,7 +1000,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 			}
 		}
 		state := a.port.State()
-		if state.Busy && (!urgent || !state.CanSteer) {
+		if b.Resume && a.resumeBusy() || state.Busy && (!urgent || !state.CanSteer) {
 			return "app busy"
 		}
 		a.needsSubmission = false
@@ -984,6 +1011,7 @@ func (a *deliveryActor) native(ctx context.Context, lookup bool, prompt connecto
 	ctx, cancel := context.WithCancel(ctx)
 	a.nativeCancel = cancel
 	a.nativeActive = true
+	a.nativeSucceeded = false
 	if !lookup {
 		a.submitStartedAt = a.now()
 		a.batchRoute = a.port.RouteID()
@@ -1077,15 +1105,28 @@ func (a *deliveryActor) accept(ctx context.Context) {
 		return
 	}
 	a.traceLine(fmt.Sprintf("land_started %s, delivered through %d", b.ID, b.Through))
-	r.DeliveredThrough = b.Through
-	r.InstructionsThrough = b.InstructionsThrough
+	subject := a.room.Attachment().NativeSubject
+	if h := r.LimitHold; h != nil {
+		if h.Refused == nil {
+			h.Refused = b
+			addLimitReplay(&r, b.Shown)
+		}
+	} else {
+		r.DeliveredThrough = b.Through
+		r.InstructionsThrough = b.InstructionsThrough
+		r.LimitReplay = slices.DeleteFunc(r.LimitReplay, func(id string) bool { return slices.Contains(b.Shown, id) })
+		if subject != "" && !a.nativeSucceeded && a.room.options.ManagedContext == nil {
+			r.LimitSubject = subject
+			r.LimitAccepted = b
+		}
+	}
 	r.Batch = nil
 	a.batchRoute = ""
 	a.clearHandover()
 	mergePendingSeen(&r, b.Shown)
 	read := []connectorchat.ReadAheadItem{}
 	for _, v := range r.ReadAhead {
-		if v.Sequence > b.Through {
+		if v.Sequence > r.DeliveredThrough {
 			read = append(read, v)
 		}
 	}

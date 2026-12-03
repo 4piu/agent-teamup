@@ -442,3 +442,15 @@ type RuntimeTitleView struct {
 	RuntimeTitle
 	Historical bool `json:"historical"`
 }
+
+// LatestExhaustedReset selects the last reset time among fully used windows.
+func LatestExhaustedReset(windows []RuntimeLimitWindow) *time.Time {
+	var latest *time.Time
+	for _, window := range windows {
+		if window.UsedPercent == 100 && window.ResetsAt != nil && (latest == nil || window.ResetsAt.After(*latest)) {
+			reset := window.ResetsAt.UTC()
+			latest = &reset
+		}
+	}
+	return latest
+}
