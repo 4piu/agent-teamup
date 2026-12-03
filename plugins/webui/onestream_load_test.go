@@ -300,3 +300,16 @@ func TestSlowRoomCloseDoesNotStallAdmission(t *testing.T) {
 	close(block)
 	<-done
 }
+
+// claimTabStream and renewTab are the admission path's lease steps with the
+// displaced leases closed at once; production closes them after releasing
+// authMu (admitBrowserTab), tests call these directly.
+func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, load string) (context.Context, func()) {
+	ctx, release, displaced := launcher.claimTabStreamD(parent, clientID, tab, load)
+	launcher.endDisplaced(displaced)
+	return ctx, release
+}
+
+func (launcher *launcher) renewTab(clientID, tab, load string) {
+	launcher.endDisplaced(launcher.renewTabD(clientID, tab, load))
+}

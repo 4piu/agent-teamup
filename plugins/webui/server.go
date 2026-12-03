@@ -628,12 +628,6 @@ func logLeaseEnded(lease *tabLease, why string) {
 
 // Multiple calls may share a connection. Admission never cancels another call:
 // only the room determines replacement. Each call releases just its own entry.
-func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, load string) (context.Context, func()) {
-	ctx, release, displaced := launcher.claimTabStreamD(parent, clientID, tab, load)
-	launcher.endDisplaced(displaced)
-	return ctx, release
-}
-
 // claimTabStreamD is claimTabStream without closing the displaced leases: the
 // caller closes them after it released its locks (endDisplaced calls the room).
 func (launcher *launcher) claimTabStreamD(parent context.Context, clientID, tab, load string) (context.Context, func(), []*tabLease) {
@@ -656,10 +650,6 @@ func (launcher *launcher) claimTabStreamD(parent context.Context, clientID, tab,
 		launcher.mu.Unlock()
 	}, displaced
 }
-func (launcher *launcher) renewTab(clientID, tab, load string) {
-	launcher.endDisplaced(launcher.renewTabD(clientID, tab, load))
-}
-
 func (launcher *launcher) renewTabD(clientID, tab, load string) []*tabLease {
 	launcher.mu.Lock()
 	_, displaced := launcher.leaseLocked(clientID, tab, load)
