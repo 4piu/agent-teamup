@@ -77,7 +77,7 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite", sqliteDSN(absPath))
+	db, err := sql.Open(cachedDriverName, sqliteDSN(absPath))
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}

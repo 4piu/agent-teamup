@@ -75,7 +75,7 @@ func runAttachmentListWithTrace(t *testing.T) {
 		return strings.Replace(body, before, after, 1)
 	}
 	storagePath := filepath.Join(storage, "storage.go")
-	store := replace(read(storagePath), `sql.Open("sqlite", sqliteDSN(absPath))`, `sql.Open(driverName(), sqliteDSN(absPath))`)
+	store := replace(read(storagePath), `sql.Open(cachedDriverName, sqliteDSN(absPath))`, `sql.Open(driverName(), sqliteDSN(absPath))`)
 	_, tracer, ok := strings.Cut(read(filepath.Join(root, "acceptance", "at453", "sqltrace.patch.txt")), "\npackage storage\n")
 	if !ok {
 		t.Fatal("SQL trace fixture has no driver source")
