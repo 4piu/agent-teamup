@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/4piu/agent-teamup/internal/session"
 )
@@ -178,7 +179,7 @@ func TestMessagePageMatchesPerMessageLoaders(t *testing.T) {
 	for _, viewer := range []struct {
 		name string
 		id   string
-	}{{"empty", ""}, {"person", pr.boot.Human.ID}, {"agent", pr.agents[1].Member.ID}} {
+	}{{"empty", ""}, {"person", pr.boot.Human.ID}, {"agent", pr.agents[1].Member.ID}, {"agent who did not react", pr.agents[4].Member.ID}} {
 		t.Run(viewer.name, func(t *testing.T) {
 			tx := pr.tx(t)
 			page, err := listMessages(context.Background(), tx, MessageFilter{Limit: 100, Viewer: EventViewer{MemberID: viewer.id, Kind: ViewerPerson}})
@@ -194,6 +195,13 @@ func TestMessagePageMatchesPerMessageLoaders(t *testing.T) {
 					g, _ := json.Marshal(got)
 					w, _ := json.Marshal(want)
 					t.Fatalf("message %s differs\n got  %s\n want %s", got.ID, g, w)
+				}
+			}
+			for _, m := range page.Messages {
+				for _, summary := range m.Reactions.Items {
+					if want := viewer.id == pr.boot.Human.ID || viewer.id == pr.agents[1].Member.ID; summary.ReactedByCaller != want {
+						t.Fatalf("viewer %s: reacted_by_caller = %v on %s, want %v", viewer.name, summary.ReactedByCaller, summary.Emoji, want)
+					}
 				}
 			}
 			// The single read is the same code with a page of one.
@@ -312,6 +320,43 @@ func TestMemberListStatementCountIsFixed(t *testing.T) {
 		for i := 0; i < v.members; i++ {
 			mustAttachAgent(t, room, fmt.Sprintf("list-agent-%d", i))
 		}
+		agentsOf := func() []Member {
+			var agents []Member
+			room.repo.mu.Lock()
+			all, err := room.repo.listMembersLocked(room.ctx, room.store.DB())
+			room.repo.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range all {
+				if m.Kind == MemberAgent {
+					agents = append(agents, m)
+				}
+			}
+			return agents
+		}()
+		// A paused agent, a managed one, and two with worker reports (limits
+		// and background tasks) so the batched projection is compared in full.
+		if _, err := room.store.DB().Exec(`UPDATE agent_members SET mail_paused=1 WHERE member_id=?`, agentsOf[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := room.store.DB().Exec(`UPDATE agent_members SET control_mode='managed' WHERE member_id IN (?,?)`, agentsOf[1].ID, agentsOf[2].ID); err != nil {
+			t.Fatal(err)
+		}
+		host, hostActor := installWorkerHost(t, room)
+		host.Adapters = map[string]string{"claude-stream-json": "x"}
+		resets := room.clock.Now().Add(time.Hour)
+		model, effort, reason := "model-x", "high", "Sign in again"
+		idle := "idle"
+		for i, report := range []WorkerReport{
+			{Adapter: "claude-stream-json", State: "running", SubState: &idle, Model: &model, Effort: &effort, BackgroundTasks: 3,
+				Context: &WorkerContext{UsedTokens: 10}, Limits: []RuntimeLimitWindow{{BucketID: "claude", Slot: "five_hour", Kind: "five_hour", WindowMinutes: 300, UsedPercent: 12.5, ResetsAt: &resets, ObservedAt: room.clock.Now().Add(-15*time.Minute - 30*time.Second), Source: "test"}}},
+			{Adapter: "claude-stream-json", State: "needs_you", Reason: &reason, Limits: []RuntimeLimitWindow{}},
+		} {
+			if err := room.repo.PutWorkerReport(room.ctx, hostActor, host, agentsOf[1+i].ID, report); err != nil {
+				t.Fatal(err)
+			}
+		}
 		for i := 1; i < v.sessions; i++ {
 			if _, err := room.repo.IssueOperatorSession(room.ctx, true, session.HumanKey{Client: "wcl_list", Tab: fmt.Sprintf("%032x", i)}); err != nil {
 				t.Fatal(err)
@@ -382,7 +427,7 @@ func legacyListMembers(t *testing.T, room *roomFixture) []Member {
 		if err := db.QueryRowContext(ctx, `SELECT mail_paused, control_mode FROM agent_members WHERE member_id=?`, member.ID).Scan(&member.MailPaused, &member.ControlMode); err != nil {
 			t.Fatal(err)
 		}
-		if member.Worker, err = projectWorker(ctx, db, member.ID, room.repo.now()); err != nil {
+		if member.Worker, err = legacyProjectWorker(ctx, db, member.ID, room.repo.now()); err != nil {
 			t.Fatal(err)
 		}
 		room.repo.live.mu.Lock()
@@ -459,7 +504,7 @@ func TestMessagePageStatementsUseIndexes(t *testing.T) {
 			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
 				t.Fatal(err)
 			}
-			if strings.HasPrefix(detail, "SCAN message") || strings.HasPrefix(detail, "SCAN question_batches") {
+			if strings.HasPrefix(detail, "SCAN") && !strings.Contains(detail, "json_each") && !strings.Contains(detail, "SUBQUERY") && !strings.HasPrefix(detail, "SCAN summaries") && !strings.HasPrefix(detail, "SCAN ranked") && !strings.HasPrefix(detail, "SCAN (subquery") {
 				t.Fatalf("a page statement scans a table: %s\n%s", detail, text)
 			}
 		}
@@ -478,4 +523,12 @@ func replaceArgs(args []any, ids string) []any {
 		out[i] = a
 	}
 	return out
+}
+
+// A message that isn't there is ErrNotFound for the single read, as before.
+func TestLoadMessageOfAnUnknownIDIsNotFound(t *testing.T) {
+	pr := newPageRoom(t, 1, false)
+	if _, err := loadMessage(context.Background(), pr.tx(t), "", mustGenerateID(t, "msg")); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
 }

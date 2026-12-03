@@ -3,8 +3,10 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // The per-message loaders AT-468 replaced with page loaders (message_page.go),
@@ -157,4 +159,36 @@ WHERE mm.message_id = ? ORDER BY mm.position`, messageID)
 		return nil, fmt.Errorf("load message mentions: %w", err)
 	}
 	return mentions, nil
+}
+
+// legacyProjectWorker is the per-member worker projection the batched
+// projectWorkers replaced.
+func legacyProjectWorker(ctx context.Context, database queryer, memberID string, now time.Time) (*Worker, error) {
+	var worker Worker
+	var data []byte
+	var reported int64
+	err := database.QueryRowContext(ctx, `SELECT adapter,host_id,state,sub_state,reason,detail_json,reported_at_us FROM worker_reports WHERE member_id=?`, memberID).
+		Scan(&worker.Adapter, &worker.HostID, &worker.State, &worker.SubState, &worker.Reason, &data, &reported)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("project worker report: %w", err)
+	}
+	var detail workerReportDetail
+	if err := json.Unmarshal(data, &detail); err != nil {
+		return nil, fmt.Errorf("decode worker report: %w", err)
+	}
+	worker.Model, worker.Effort, worker.Limits, worker.ResumesAt = detail.Model, detail.Effort, detail.Limits, detail.ResumesAt
+	if worker.Limits == nil {
+		worker.Limits = []RuntimeLimitWindow{}
+	}
+	for i := range worker.Limits {
+		worker.Limits[i].Historical = now.Sub(worker.Limits[i].ObservedAt) > 15*time.Minute
+	}
+	worker.Context = detail.Context
+	worker.backgroundTasks = detail.BackgroundTasks
+	worker.Autocompact = detail.Autocompact
+	worker.ReportedAt = time.UnixMicro(reported).UTC()
+	return &worker, nil
 }
