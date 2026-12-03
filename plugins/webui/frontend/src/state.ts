@@ -256,6 +256,7 @@ export class RoomController {
   constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error, retry) => this.readFailed(key, error, retry), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined, () => this.sidebarOrder.load())); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
     this.configSettings.subscribe(() => {if (this.configSettings.current().saving || this.configSettings.current().reloading) this.project.retireReads();});
     base.onReplaced?.(() => this.block("replaced"));
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.visibilityChanged);
   }
 
   subscribe(listener: (state: RoomView) => void): () => void {
@@ -333,6 +334,7 @@ export class RoomController {
 
   stop(): void {
     this.stopped = true;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.visibilityChanged);
     this.generation++;
     this.source?.close();
     if (this.retryTimer !== undefined) this.transport.cancelLater(this.retryTimer);
@@ -1507,27 +1509,74 @@ export class RoomController {
     }, 50);
   }
 
+  /**
+   * BF-1: messages named by ID are read together. At most 100 go in one request; more go in requests sent at the same time. Each
+   * outcome is a message, `gone` (the room has none readable) or `failed` (its request failed or answered something else).
+   */
+  private async batchRead(ids: string[]): Promise<Array<{id: string; message?: Message; gone?: true; failed?: unknown}>> {
+    const unique = [...new Set(ids)];
+    const chunks: string[][] = [];
+    for (let at = 0; at < unique.length; at += 100) chunks.push(unique.slice(at, at + 100));
+    const parts = await Promise.all(chunks.map(async (chunk) => {
+      try {
+        const answer = await this.transport.fetchJSON<{messages?: Message[]; missing_message_ids?: string[]}>(
+          `/api/v1/messages:batch-get?message_ids=${chunk.map(encodeURIComponent).join(",")}`);
+        if (typeof answer !== "object" || answer === null || !Array.isArray(answer.messages) || !Array.isArray(answer.missing_message_ids)) throw new Error("The room returned the wrong message.");
+        const found = new Map<string, Message>();
+        for (const message of answer.messages) {
+          if (typeof message === "object" && message !== null && chunk.includes(message.id) && typeof message.channel_id === "string" &&
+            Number.isSafeInteger(message.accepted_sequence) && Array.isArray(message.recipient_member_ids)) found.set(message.id, message);
+        }
+        const missing = new Set(answer.missing_message_ids);
+        return chunk.map((id): {id: string; message?: Message; gone?: true; failed?: unknown} => found.has(id) ? {id, message: found.get(id)}
+          : missing.has(id) ? {id, gone: true} : {id, failed: new Error("The room returned the wrong message.")});
+      } catch (error) {
+        return chunk.map((id) => ({id, failed: error}));
+      }
+    }));
+    return parts.flat();
+  }
+
+  /**
+   * The originals a window's reply quotes need (BF-3), read together. `found` holds the messages, `gone` the IDs the room has none
+   * readable for, `failed` the IDs whose request failed (asked again with the next window change).
+   */
+  async readOriginals(ids: string[]): Promise<{found: Map<string, Message>; gone: string[]; failed: string[]}> {
+    const outcomes = await this.batchRead(ids);
+    const found = new Map<string, Message>(), gone: string[] = [], failed: string[] = [];
+    const messages = outcomes.filter((outcome) => outcome.message);
+    const noted = messages.length ? this.noteRead(messages.map((outcome) => outcome.message!)) : [];
+    messages.forEach((outcome, index) => found.set(outcome.id, noted[index]));
+    for (const outcome of outcomes) {
+      if (outcome.gone) gone.push(outcome.id);
+      else if (outcome.failed !== undefined) failed.push(outcome.id);
+    }
+    if (gone.length) this.scheduleUnreadRead();
+    return {found, gone, failed};
+  }
+
   /** Read announced messages individually, including bursts, and apply mailbox deltas without a full inbox scan. */
+  private hiddenTab(): boolean { return typeof document !== "undefined" && document.visibilityState === "hidden"; }
+
+  /** BF-6: when the tab is shown again, the collected changes are read together within one collection time and the unread summary once. */
+  private readonly visibilityChanged = (): void => {
+    if (this.stopped || this.hiddenTab()) return;
+    if (this.readStatePending.size) this.armReadStateTimer(this.generation);
+    this.scheduleUnreadRead();
+  };
+
   private async applyAccepted(generation: number, ids: string[]): Promise<void> {
     {
-      type Outcome = {id: string; message?: Message; gone?: true; failed?: unknown};
-      const outcomes = await Promise.all(ids.map(async (id): Promise<Outcome> => {
-        try {
-          const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(id)}`);
-          if (typeof message !== "object" || message === null || message.id !== id || typeof message.channel_id !== "string" ||
-            !Number.isSafeInteger(message.accepted_sequence) || !Array.isArray(message.recipient_member_ids)) return {id, failed: new Error("The room returned the wrong message.")};
-          return {id, message};
-        } catch (error) {
-          return error instanceof HTTPError && error.status === 404 ? {id, gone: true} : {id, failed: error};
-        }
-      }));
+      const outcomes = await this.batchRead(ids);
       if (generation !== this.generation || this.stopped) return;
       const memberID = this.state.snapshot?.caller.member_id;
       let messages = this.state.messages, added = false, removed = false, read = false, unreadChanged = false, filesAnnounced = false;
       const wasBehind=this.state.hasNewer;
+      // A failed request is a failed read of each of its messages, retried together as one batch (BF-4).
+      const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
       const oldEnd=messages.at(-1)?.accepted_sequence??0;
       for (const outcome of outcomes) {
-        if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, () => this.applyAccepted(generation, [outcome.id])); continue; }
+        if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, () => this.applyAccepted(generation, failedIDs)); continue; }
         this.readSucceeded(`accepted:${outcome.id}`);
         read = true;
         if (outcome.gone) {
@@ -1568,10 +1617,17 @@ export class RoomController {
 
   private scheduleReadStateRefetch(generation: number, messageID: string): void {
     this.readStatePending.add(messageID);
+    // BF-5: a hidden tab collects the changes to shown messages and doesn't read them; becoming visible reads them (BF-6).
+    if (this.hiddenTab()) return;
+    this.armReadStateTimer(generation);
+  }
+
+  private armReadStateTimer(generation: number): void {
     if (this.readStateTimer !== undefined || this.stopped) return;
     this.readStateTimer = this.transport.later(() => {
       this.readStateTimer = undefined;
       if (generation !== this.generation || this.stopped) return;
+      if (this.hiddenTab()) return;
       const messageIDs = [...this.readStatePending];
       this.readStatePending.clear();
       // Many shown messages changed at once (typically a replay after a gap): read the window again instead of each message.
@@ -1587,21 +1643,13 @@ export class RoomController {
    */
   private async refetchReadStates(generation: number, messageIDs: string[]): Promise<void> {
     const epoch = this.readBatchEpoch;
-    const results = await Promise.all(messageIDs.map(async (messageID): Promise<{id: string; message?: Message; failed?: boolean}> => {
-      try {
-        const message = await this.transport.fetchJSON<Message>(`/api/v1/messages/${encodeURIComponent(messageID)}`);
-        if (typeof message !== "object" || message === null || message.id !== messageID) throw new Error("The room returned the wrong message.");
-        return {id: messageID, message};
-      } catch (error) {
-        // 404: the message was purged with its channel, so it is gone and is
-        // never read again. Any other failure leaves the old ticks on screen
-        // with the out-of-date notice; neither path retries on its own.
-        if (error instanceof HTTPError && error.status === 404) return {id: messageID};
-        if (generation === this.generation && !this.stopped && epoch === this.readBatchEpoch) this.readFailed(`message:${messageID}`, error, () => this.refetchReadStates(generation, [messageID]));
-        return {id: messageID, failed: true};
-      }
-    }));
+    const outcomes = await this.batchRead(messageIDs);
     if (generation !== this.generation || this.stopped || epoch !== this.readBatchEpoch) return;
+    // A missing message was purged with its channel: it is gone and is never read again. Any other failure leaves the old ticks on
+    // screen with the out-of-date notice, and its messages are retried together (BF-4).
+    const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
+    for (const outcome of outcomes) if (outcome.failed !== undefined) this.readFailed(`message:${outcome.id}`, outcome.failed, () => this.refetchReadStates(generation, failedIDs));
+    const results = outcomes.map((outcome) => ({id: outcome.id, message: outcome.message, failed: outcome.failed !== undefined}));
     const answered = results.filter((result) => !result.failed);
     if (!answered.length) return;
     const found = new Map<string, Message>();

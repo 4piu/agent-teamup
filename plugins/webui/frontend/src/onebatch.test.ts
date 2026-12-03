@@ -1,4 +1,5 @@
 import {it, expect} from "vitest";
+import {answerBatch} from "./batch-fake";
 import {RoomController} from "./state";
 
 const tick = async () => {for (let i = 0; i < 30; i++) await Promise.resolve();};
@@ -19,8 +20,8 @@ function fixture() {
   const transport: any = {fetchJSON: async (path: string) => {
     if (path === "/api/v1/snapshot") return snapshot;
     if (path.startsWith("/api/v1/messages?")) { if (flags.failHistory) throw new Error("history down"); return {messages: ids.map(id => flags.questions ? {...msg(id), question_batch: questionBatch(id, 1)} : msg(id)), has_more: false}; }
-    const read = /^\/api\/v1\/messages\/(msg_\d+)$/.exec(path);
-    if (read) {requested.push(read[1]); const message = await answers.get(read[1])!.shift()!(); return flags.questions ? {...message, question_batch: questionBatch(read[1], 2)} : message;}
+    const batch = await answerBatch(path, async (id) => {requested.push(id); const message = await answers.get(id)!.shift()!(); return flags.questions ? {...message, question_batch: questionBatch(id, 2)} : message;});
+    if (batch) return batch;
     if (path.endsWith("/inbox:seen")) return {items: []};
     if (path.endsWith("/unread")) return {through_sequence: 0, total: 0, urgent: 0, channels: []};
     throw Error(path);
@@ -49,25 +50,27 @@ it("seven read-state events in one window are applied in one update", async () =
   f.controller.stop();
 });
 
-// O-2
-it("a failed read leaves its message and does not hold back the others; its retry is a batch of its own", async () => {
+// O-2 (AT-469 BF-4): a failed request is a failed read of each of its messages, and they are retried together as one batch.
+it("a failed batch request leaves every message of it and its retry is one batch of them", async () => {
   const f = fixture(); await f.start();
   const five = ids.slice(0, 5);
-  for (const id of five.slice(0, 4)) f.answer(id, async () => msg(id, true));
+  for (const id of five.slice(0, 4)) {f.answer(id, async () => msg(id, true)); f.answer(id, async () => msg(id, true));}
   f.answer(five[4], async () => {throw new Error("down");});
   f.answer(five[4], async () => msg(five[4], true));
   const updates = f.readUpdates();
   for (const id of five) f.event(id);
   f.fireRead(); await tick();
   const seen = (id: string) => !!f.controller.current().messages.find(m => m.id === id)?.read_state?.find(r => r.member_id === "mem_human")?.seen_at;
-  expect(updates()).toBe(1);
-  expect(five.map(seen)).toEqual([true, true, true, true, false]);
-  expect((f.controller as any).staleReads.has(`message:${five[4]}`)).toBe(true);
-  await (f.controller as any).staleReads.get(`message:${five[4]}`)();
+  expect(updates()).toBe(0);
+  expect(five.map(seen)).toEqual([false, false, false, false, false]);
+  for (const id of five) expect((f.controller as any).staleReads.has(`message:${id}`)).toBe(true);
+  const before = f.requested.length;
+  await (f.controller as any).staleReads.get(`message:${five[0]}`)();
   await tick();
-  expect(updates()).toBe(2);
+  expect(f.requested.slice(before).sort()).toEqual(five);
+  expect(updates()).toBe(1);
   expect(five.map(seen)).toEqual([true, true, true, true, true]);
-  expect((f.controller as any).staleReads.has(`message:${five[4]}`)).toBe(false);
+  for (const id of five) expect((f.controller as any).staleReads.has(`message:${id}`)).toBe(false);
   f.controller.stop();
 });
 
@@ -76,11 +79,13 @@ it("a batch answered after a channel change or a refresh applies nothing", async
   for (const change of ["channel", "refresh"] as const) {
     const f = fixture(); await f.start();
     const gates: (() => void)[] = [];
-    for (const id of ids.slice(0, 3)) f.answer(id, () => new Promise(resolve => gates.push(() => resolve(msg(id, true)))));
+    const three = ids.slice(0, 3);
+    f.answer(three[0], () => new Promise(resolve => gates.push(() => resolve(msg(three[0], true)))));
+    for (const id of three.slice(1)) f.answer(id, async () => msg(id, true));
     const updates = f.readUpdates();
-    for (const id of ids.slice(0, 3)) f.event(id);
+    for (const id of three) f.event(id);
     f.fireRead(); await tick();
-    expect(gates.length).toBe(3);
+    expect(gates.length).toBe(1);
     if (change === "channel") await f.controller.selectChannel("chn_other"); else void f.controller.refreshAfterActivation();
     await tick();
     const before = updates();
@@ -95,8 +100,8 @@ it("a failed jump to the latest messages does not drop a read batch in flight", 
   const f = fixture(); await f.start();
   const gates: (() => void)[] = [];
   const three = ids.slice(0, 3);
-  for (const id of three.slice(0, 2)) f.answer(id, () => new Promise(resolve => gates.push(() => resolve(msg(id, true)))));
-  f.answer(three[2], () => new Promise((_, reject) => gates.push(() => reject(new Error("down")))));
+  f.answer(three[0], () => new Promise(resolve => gates.push(() => resolve(msg(three[0], true)))));
+  for (const id of three.slice(1)) f.answer(id, async () => msg(id, true));
   const updates = f.readUpdates();
   for (const id of three) f.event(id);
   f.fireRead(); await tick();
@@ -105,8 +110,7 @@ it("a failed jump to the latest messages does not drop a read batch in flight", 
   gates.forEach(open => open()); await tick();
   const seen = (id: string) => !!f.controller.current().messages.find(m => m.id === id)?.read_state?.find(r => r.member_id === "mem_human")?.seen_at;
   expect(updates()).toBe(1);
-  expect(three.map(seen)).toEqual([true, true, false]);
-  expect((f.controller as any).staleReads.has(`message:${three[2]}`)).toBe(true);
+  expect(three.map(seen)).toEqual([true, true, true]);
   f.controller.stop();
 });
 

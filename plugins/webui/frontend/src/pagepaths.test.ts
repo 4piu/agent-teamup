@@ -14,7 +14,7 @@ async function started(channels: Parameters<typeof range>[0] extends never ? nev
   await settle();
   return {room, controller};
 }
-const history = (room: PathsRoom, mark: number) => room.since(mark).filter(path => path.startsWith("/api/v1/messages?") || /^\/api\/v1\/messages\/msg_/.test(path));
+const history = (room: PathsRoom, mark: number) => room.since(mark).filter(path => path.startsWith("/api/v1/messages?") || /^\/api\/v1\/messages(?:\/|:batch-get\?message_ids=)msg_/.test(path));
 const ids = (controller: RoomController) => controller.current().messages.map(m => m.accepted_sequence);
 
 describe("P-1 a refresh keeps the window, not the history", () => {
@@ -74,7 +74,7 @@ describe("P-2 unread counts come from the summary", () => {
 });
 
 describe("P-3 per-message events touch only what is shown", () => {
-  it("A-4 Seen marks of messages that are not shown cost no message read; shown ones are read once each", async () => {
+  it("A-4 Seen marks of messages that are not shown cost no message read; shown ones are read once each, together", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: range(1, 3000, channelB)});
     const mark = room.requests.length;
     const base = room.through() + 100;
@@ -82,9 +82,10 @@ describe("P-3 per-message events touch only what is shown", () => {
     for (let index = 1; index <= 40; index++) room.durable(base + 5000 + index, "message.read_state.updated", "message", `msg_chn_a_${index}`);
     room.runTimers();
     await settle(60);
-    const reads = room.since(mark).filter(path => /^\/api\/v1\/messages\/msg_/.test(path));
-    expect(reads.length).toBeGreaterThan(0);
-    expect(reads.length).toBeLessThanOrEqual(40);
+    const reads = room.since(mark).filter(path => /^\/api\/v1\/messages(?:\/|:batch-get\?message_ids=)msg_/.test(path));
+    // AT-469 BF-4: the 40 shown messages are read in one request, each once.
+    expect(reads).toHaveLength(1);
+    expect(reads[0].split("message_ids=")[1].split(",")).toHaveLength(40);
     expect(reads.some(path => path.includes("msg_chn_b_"))).toBe(false);
     controller.stop();
   });
@@ -97,7 +98,7 @@ describe("P-3 per-message events touch only what is shown", () => {
     room.runTimers();
     await settle(60);
     expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
-    expect(room.since(mark).filter(path => /^\/api\/v1\/messages\/msg_/.test(path)).length).toBeLessThanOrEqual(1);
+    expect(room.since(mark).filter(path => /^\/api\/v1\/messages(?:\/|:batch-get\?message_ids=)msg_/.test(path)).length).toBeLessThanOrEqual(1);
     controller.stop();
   });
 });
@@ -190,7 +191,7 @@ describe("review findings: the real paths", () => {
     room.runTimers();
     await settle(100);
     const made = room.since(mark);
-    expect(made.filter(path => /^\/api\/v1\/messages\/msg_/.test(path))).toHaveLength(0);
+    expect(made.filter(path => /^\/api\/v1\/messages(?:\/|:batch-get\?message_ids=)msg_/.test(path))).toHaveLength(0);
     expect(made.filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
     expect(history(room, mark).length).toBeLessThanOrEqual(2);
     expect(ids(controller).at(-1)).toBe(1000);
@@ -285,7 +286,7 @@ describe("review delta findings", () => {
     }
     await settle(100);
     const made = room.since(mark);
-    expect(made.filter(path => /^\/api\/v1\/messages\/msg_/.test(path))).toHaveLength(0);
+    expect(made.filter(path => /^\/api\/v1\/messages(?:\/|:batch-get\?message_ids=)msg_/.test(path))).toHaveLength(0);
     expect(made.filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
     expect(ids(controller).at(-1)).toBe(1000);
     controller.stop();

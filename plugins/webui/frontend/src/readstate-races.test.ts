@@ -1,4 +1,5 @@
 import {it, expect} from "vitest";
+import {answerBatch} from "./batch-fake";
 import {RoomController} from "./state";
 
 function deferred() { let resolve: (x:any)=>void = ()=>{}; const promise = new Promise(r=>resolve=r); return {promise,resolve}; }
@@ -13,7 +14,8 @@ function fixture() {
  const transport:any={fetchJSON:async(path:string,init:any)=>{
   if(path==='/api/v1/snapshot') return snapshot;
   if(path.startsWith('/api/v1/messages?')) return {messages:[msg()],has_more:false};
-  if(path==='/api/v1/messages/msg_x') return await reads.shift();
+  const batch=await answerBatch(path,()=>reads.shift());
+  if(batch) return batch;
   if(path.endsWith('/inbox:seen')) return {items:[{id:'msg_x',state:'seen',seen_at:'2026-01-01T00:00:01Z'}]};
   if(path.endsWith('/unread')) return {through_sequence:0,total:0,urgent:0,channels:[]};
   throw Error(path);

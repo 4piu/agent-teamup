@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {answerBatch} from "./batch-fake";
 import {act, useEffect, useState} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
@@ -21,7 +22,7 @@ beforeEach(()=>{
 afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();delete (HTMLElement.prototype as unknown as {scrollTop?:number}).scrollTop;});
 
 async function mount(){
-  const controller=new RoomController({fetchJSON:async(path:string)=>message(Number(path.split("/m").at(-1))),later:vi.fn(),cancelLater:vi.fn(),now:()=>0} as unknown as RoomTransport);
+  const controller=new RoomController({fetchJSON:async(path:string)=>await answerBatch(path,(id)=>message(Number(id.split("m").at(-1))))??message(Number(path.split("/m").at(-1))),later:vi.fn(),cancelLater:vi.fn(),now:()=>0} as unknown as RoomTransport);
   Object.assign(controller,{state:{connection:"connected",selectedChannelID:"global",messages:Array.from({length:40},(_,i)=>message(i+1)),hasMore:true,loadingOlder:false,snapshot:{caller:{member_id:"self"}}} as RoomView});
   function View(){
     const [room,setRoom]=useState(controller.current());useEffect(()=>controller.subscribe(setRoom),[]);

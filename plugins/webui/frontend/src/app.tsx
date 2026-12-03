@@ -1372,7 +1372,7 @@ function connectionLabel(room: RoomView): string {
  * What each reply shows of the message it answers: taken from the loaded
  * messages when it is there, otherwise read once from the room.
  */
-function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, controller: RoomController, draftReplyTo?: string): Map<string, ReplyPreview> {
+export function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, controller: RoomController, draftReplyTo?: string): Map<string, ReplyPreview> {
   const [fetched,setFetched]=useState<Map<string,Message|null>>(()=>new Map());
   const requested=useRef(new Set<string>()),previews=useRef(new Map<string,ReplyPreview>());
   const loaded=useMemo(()=>new Map(messages.map(m=>[m.id,m])),[messages]);
@@ -1384,13 +1384,15 @@ function useReplyPreviews(messages: Message[], memberByID: Map<string, Member>, 
   useEffect(()=>{
     for(const id of requested.current)if(!wanted.has(id))requested.current.delete(id);
     setFetched(current=>{const kept=new Map([...current].filter(([id])=>wanted.has(id)));return kept.size===current.size?current:kept;});
-    for(const id of wanted){
-      if(loaded.has(id)||requested.current.has(id))continue;
-      requested.current.add(id);
-      void controller.message(id).then(message=>{
-        if(currentWanted.current.has(id))setFetched(current=>new Map(current).set(id,message??null));
-      },()=>requested.current.delete(id));
-    }
+    // BF-3: the originals this window needs, neither shown nor already read, are read together; a failed request is asked again with the next change.
+    const needed=[...wanted].filter(id=>!loaded.has(id)&&!requested.current.has(id));
+    if(!needed.length)return;
+    for(const id of needed)requested.current.add(id);
+    void controller.readOriginals(needed).then(({found,gone,failed})=>{
+      for(const id of failed)requested.current.delete(id);
+      const answers:Array<readonly [string,Message|null]>=[...found,...gone.map(id=>[id,null] as const)].filter(([id])=>currentWanted.current.has(id));
+      if(answers.length)setFetched(current=>{const next=new Map(current);for(const [id,message] of answers)next.set(id,message);return next;});
+    },()=>{for(const id of needed)requested.current.delete(id);});
   },[wanted,loaded,controller]);
   useEffect(()=>()=>{currentWanted.current=new Set();},[]);
   return useMemo(()=>{

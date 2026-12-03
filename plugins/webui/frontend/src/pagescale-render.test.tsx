@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import {answerBatch} from "./batch-fake";
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
@@ -92,8 +93,8 @@ it.each([true,false])("PAGESCALE updates only dependent rows and keeps mounted i
       if (before === "0") return {messages: [message(0)], has_more: false};
       return {messages: [...(loaded ? [first] : []), reply, other], has_more: true, next_at_or_before_sequence: 0};
     }
-    if(path===`/api/v1/messages/${first.id}`){if(originalRead instanceof HTTPError)throw originalRead;return originalRead;}
-    if(path.startsWith("/api/v1/messages/"))return next;
+    const batch=await answerBatch(path,(id)=>{if(id!==first.id)return next;if(originalRead instanceof HTTPError)throw originalRead;return originalRead;});
+    if(batch)return batch;
     if(path.endsWith("/unread"))return {through_sequence:0,total:0,urgent:0,channels:[]};
     if(path==="/api/v1/hosts")return {hosts:[]};
     if(path.includes("open-commands"))return {items:[],has_more:false};

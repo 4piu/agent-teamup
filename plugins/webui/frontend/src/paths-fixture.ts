@@ -1,4 +1,5 @@
 // Test fixture for the JUMPTO and PAGEPATHS tests: a room served by route, with a request log.
+import {answerBatch} from "./batch-fake";
 import {HTTPError, type EventSourceLike, type RoomTransport} from "./state";
 import type {InboxView, LiveSnapshot, Message, RoomSnapshot} from "./types";
 
@@ -60,6 +61,12 @@ export class PathsRoom implements RoomTransport {
     if (path.startsWith("/api/v1/workers/open-commands")) return {items: [], has_more: false} as T;
     if (path.startsWith(`/api/v1/members/${me}/unread`)) return this.unread as T;
     if (path.startsWith(`/api/v1/members/${me}/inbox`)) return {messages: [], has_more: false, next_after_sequence: 0, unseen_total: 0, unseen_urgent: 0} as T;
+    const batch = await answerBatch(path, (id) => {
+      const found = [...this.channels.values()].flat().find(m => m.id === id);
+      if (!found) throw new HTTPError(404, {error: {message: "No such message."}});
+      return found;
+    });
+    if (batch) return batch as T;
     const one = /^\/api\/v1\/messages\/([^/?]+)$/.exec(path);
     if (one) {
       const found = [...this.channels.values()].flat().find(m => m.id === decodeURIComponent(one[1]));

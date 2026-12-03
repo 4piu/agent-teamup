@@ -1,4 +1,5 @@
 import {describe, expect, it, vi} from "vitest";
+import {batchIDs} from "./batch-fake";
 import {readReceipts, unreadFor} from "./composition";
 import {goneTextFn, serverTextFn, unreachableTextFn} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
@@ -88,6 +89,22 @@ class FakeTransport implements RoomTransport {
     if (/^\/api\/v1\/members\/[^/]+\/inbox:seen-through$/.test(path)) return next(this.seenThroughResponses, () => ({seen: 0}));
     if (this.memberReads.has(path)) return next(this.memberReads.get(path)!, () => undefined);
     if (path === "/api/v1/session:use") return next(this.activityResponses, () => undefined);
+    const batch = batchIDs(path);
+    if (batch) {
+      // AT-469: a batch read answers each ID from that message's queue, as the room answers the single reads it replaces.
+      const messages: unknown[] = [], missing: string[] = [];
+      for (const id of batch) {
+        const queue = this.messageReads.get(id);
+        if (!queue || queue.length === 0) throw new Error("unexpected message read");
+        let value: unknown;
+        value = queue.shift();
+        if (typeof (value as {then?: unknown} | undefined)?.then === "function") { try { value = await value; } catch (error) { value = error; } }
+        if (value instanceof HTTPError && value.status === 404) missing.push(id);
+        else if (value instanceof Error) throw value;
+        else messages.push(value);
+      }
+      return {messages, missing_message_ids: missing} as T;
+    }
     const messageRead = /^\/api\/v1\/messages\/([^/?]+)$/.exec(path);
     if (messageRead && (init?.method ?? "GET") === "GET") {
       const queue = this.messageReads.get(decodeURIComponent(messageRead[1]));
@@ -1663,7 +1680,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.messageReads.set("msg_5",[tracked("msg_5",5,[["mem_agent","unseen"]])]);
       const before=transport.requests.length;
       source.emit("durable.event",accepted(3,"msg_5"));await fire(transport);
-      expect(since(transport,before)).toEqual(["/api/v1/messages/msg_5"]);
+      expect(since(transport,before)).toEqual(["/api/v1/messages:batch-get?message_ids=msg_5"]);
       expect(idsOf(controller)).toEqual(["msg_1","msg_5","msg_9"]);
       expect(controller.current().messageChange?.reason).toBe("live");
       expect(controller.current().messageFeedRevision).toBe(1);
@@ -1674,7 +1691,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.messageReads.set("msg_b",[tracked("msg_b",5,[["mem_agent","unseen"]],"chn_build")]);
       const before=transport.requests.length;
       source.emit("durable.event",accepted(3,"msg_b"));await fire(transport);
-      expect(since(transport,before)).toEqual(["/api/v1/messages/msg_b"]);
+      expect(since(transport,before)).toEqual(["/api/v1/messages:batch-get?message_ids=msg_b"]);
       expect(idsOf(controller)).toEqual(["msg_1"]);
       expect(controller.current().messageFeedRevision).toBe(1);
     });
@@ -1686,7 +1703,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.inboxResponses=[inbox({messages:[mine]})];
       const before=transport.requests.length;
       source.emit("durable.event",accepted(3,"msg_m"));await fire(transport);transport.runPending();await settle();
-      expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages/msg_m","/api/v1/members/mem_human/unread"]);
+      expect(since(transport,before).map((path)=>path.replace(/\?.*/,""))).toEqual(["/api/v1/messages:batch-get","/api/v1/members/mem_human/unread"]);
       expect(controller.current().inbox?.byChannel).toEqual({chn_global:1});
       expect(controller.current().inbox?.unreadTotal).toBe(1);
     });
@@ -1721,13 +1738,14 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       await fire(transport);
       expect(snapshots()).toBe(3);
       // PS-6: a burst of up to 40 announcements is applied message by message, with no room scan.
-      const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_bulk/.test(path)).length;
+      const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages:batch-get\?message_ids=msg_bulk/.test(path)).length;
       for(let index=0;index<40;index++){
         transport.messageReads.set(`msg_bulk_${index}`,[tracked(`msg_bulk_${index}`,10+index,[["mem_agent","unseen"]])]);
         source.emit("durable.event",accepted(10+index,`msg_bulk_${index}`));
       }
       await fire(transport);await fire(transport);
-      expect(messageReads()).toBe(40);
+      // AT-469 BF-4: the 40 announced together are read in one request.
+      expect(messageReads()).toBe(1);
       expect(snapshots()).toBe(3);
       // A deleted message: dropped with its copy, no read of the room, and the views move.
       transport.messageReads.set("msg_1",[new HTTPError(404)]);
@@ -1753,21 +1771,21 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
 
     it("PS-6 a burst of 40 announcements updates only their messages; a larger one reads the window once",async()=>{
       const {transport,controller,source}=await started();
-      const reads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages\/msg_page_/.test(path)).length;
+      const reads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages:batch-get\?message_ids=msg_page_/.test(path)).length;
       const snapshots=()=>transport.requests.filter((path)=>path==="/api/v1/snapshot").length;
       for(let index=0;index<40;index++){
         transport.messageReads.set(`msg_page_${index}`,[tracked(`msg_page_${index}`,10+index,[["mem_agent","unseen"]])]);
         source.emit("durable.event",accepted(3+index,`msg_page_${index}`));
       }
       await fire(transport);
-      expect(reads()).toBe(40);
+      expect(reads()).toBe(1);
       expect(snapshots()).toBe(1);
       expect(idsOf(controller)).toHaveLength(40);
       // P-1: more than 40 announced together (the replay after a dropped stream) is one window read, not one read each.
       transport.responses=[snapshot(101),history(...Array.from({length:40},(_,index)=>tracked(`msg_latest_${index}`,62+index,[["mem_agent","unseen"]])))];
       for(let index=0;index<41;index++) source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
       await fire(transport);await fire(transport);
-      expect(reads()).toBe(40);
+      expect(reads()).toBe(1);
       expect(snapshots()).toBe(2);
       expect(idsOf(controller)).toHaveLength(40);
     });
@@ -2137,7 +2155,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     source.emit("durable.event",readUpdate(4,"msg_1"));
     expect(transport.timers.filter(timer=>timer.delay===100)).toHaveLength(1);
     transport.runDelay(100);await settle();
-    expect(transport.requests.filter(r=>r==="/api/v1/messages/msg_1")).toHaveLength(1);
+    expect(transport.requests.filter(r=>r==="/api/v1/messages:batch-get?message_ids=msg_1")).toHaveLength(1);
     expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
     expect(readers(controller,"msg_1")).toEqual(["mem_agent","mem_peer"]);
   });
@@ -2164,7 +2182,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     transport.runDelay(100);await settle();await settle();
     expect(controller.current().messages.map(m=>m.id)).toEqual(["msg_kept"]);
     expect(controller.current().connection).toBe("connected");
-    expect(transport.requests.filter(r=>r==="/api/v1/messages/msg_gone")).toHaveLength(1);
+    expect(transport.requests.filter(r=>r==="/api/v1/messages:batch-get?message_ids=msg_gone")).toHaveLength(1);
     expect(transport.timers.filter(timer=>timer.delay===100)).toHaveLength(1);
     expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
   });
