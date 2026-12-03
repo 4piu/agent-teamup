@@ -41,6 +41,7 @@ func TestSearchExcerptsMatchThePerMessageLookup(t *testing.T) {
 	attach(sent[2], 0, "target-report.txt")
 	attach(sent[2], 1, "other.txt")
 	attach(sent[7], 0, "the target file.txt")
+	attach(sent[0], 0, "target "+string(rune(0xE000))+" private.txt")
 	attach(sent[3], 0, "plain.txt")
 	attach(sent[3], 1, "the target plan.txt")
 	filters := []MessageFilter{
