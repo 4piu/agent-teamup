@@ -47,6 +47,11 @@ func (r *Repository) IssueOperatorSession(ctx context.Context, attachHuman bool,
 	}
 	if key != nil {
 		r.sessions.IndexHumanSession(*key, issued.Session.ID)
+		replaces := prior.ConnectionID
+		if replaces == "" {
+			replaces = "none"
+		}
+		log.Printf("operator session %s for client %s tab %s replaces %s", issued.Session.ConnectionID, key.Client, key.Tab, replaces)
 	}
 	if humanID != "" {
 		r.syncLiveMemberAfterCommitLocked(ctx, humanID, true)

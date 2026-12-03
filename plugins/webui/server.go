@@ -166,6 +166,9 @@ type launcher struct {
 	stopped    context.Context
 	stopCancel context.CancelFunc
 	tabLeases  map[string]*tabLease
+	// endedLoads are the loads of a tab whose lease a newer load ended; they
+	// never take the tab again while the tab has a live lease (OL-1, OL-2).
+	endedLoads map[string]map[string]struct{}
 	// errorReportsDSN is read once, when the launcher starts (AT-402).
 	errorReportsDSN string
 
@@ -203,14 +206,16 @@ func newLauncher(bootstrap ClientBootstrap, options Options) (*launcher, error) 
 		output = io.Discard
 	}
 	stopped, stopCancel := context.WithCancel(context.Background())
-	return &launcher{
+	l := &launcher{
 		bootstrap: bootstrap, options: options, core: newCoreClient(bootstrap.SocketPath, options.Wake, options.HeartbeatInterval), public: public,
 		cookieName: browserCookieNamePrefix + bootstrap.ProjectID, secureCookie: public != nil && public.scheme == "https",
 		stop: make(chan struct{}), tabConnected: make(chan struct{}, 1), stopped: stopped, stopCancel: stopCancel,
 		tabLeases: map[string]*tabLease{},
 		activated: map[string]string{}, lastUsed: map[string]time.Time{}, registry: map[string]map[*registration]bool{},
 		realClock: realClock, output: output, errorReportsDSN: errorReportsDSNFromEnvironment(),
-	}, nil
+	}
+	l.core.loadEnded = l.loadEnded
+	return l, nil
 }
 
 func randomToken(entropy io.Reader) (string, error) {
@@ -515,10 +520,39 @@ func withoutTabQuery(values url.Values) url.Values {
 	return copy
 }
 func tabLeaseKey(clientID, tab, load string) string { return clientID + "\x00" + tab + "\x00" + load }
-func (launcher *launcher) leaseLocked(clientID, tab, load string) *tabLease {
+func tabOnlyKey(clientID, tab string) string        { return clientID + "\x00" + tab }
+
+// leaseLocked takes or renews a lease. A new lease ends every other live lease
+// of the same browser and tab at once (OL-1); the caller finishes those with
+// endDisplaced after releasing the lock.
+func (launcher *launcher) leaseLocked(clientID, tab, load string) (*tabLease, []*tabLease) {
 	key := tabLeaseKey(clientID, tab, load)
 	lease := launcher.tabLeases[key]
+	var displaced []*tabLease
 	if lease == nil {
+		for otherKey, other := range launcher.tabLeases {
+			if other.clientID != clientID || other.identity.Tab != tab || other.identity.Load == load {
+				continue
+			}
+			if other.timer != nil {
+				other.timer.Stop()
+			}
+			other.cancel()
+			delete(launcher.tabLeases, otherKey)
+			if launcher.liveTabs > 0 {
+				launcher.liveTabs--
+			}
+			if launcher.endedLoads == nil {
+				launcher.endedLoads = map[string]map[string]struct{}{}
+			}
+			ended := launcher.endedLoads[tabOnlyKey(clientID, tab)]
+			if ended == nil {
+				ended = map[string]struct{}{}
+				launcher.endedLoads[tabOnlyKey(clientID, tab)] = ended
+			}
+			ended[other.identity.Load] = struct{}{}
+			displaced = append(displaced, other)
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		lease = &tabLease{clientID: clientID, identity: tabLoadKey{tab, load}, ctx: ctx, cancel: cancel, room: map[*tabStream]bool{}}
 		if launcher.tabLeases == nil {
@@ -532,7 +566,48 @@ func (launcher *launcher) leaseLocked(clientID, tab, load string) *tabLease {
 		}
 	}
 	launcher.resetTabDeadlineLocked(key, lease)
-	return lease
+	return lease, displaced
+}
+
+// loadEnded reports whether a newer load ended this load's lease (OL-2).
+func (launcher *launcher) loadEnded(clientID string, tab, load string) bool {
+	launcher.mu.Lock()
+	defer launcher.mu.Unlock()
+	_, ended := launcher.endedLoads[tabOnlyKey(clientID, tab)][load]
+	return ended
+}
+
+// forgetEndedLocked drops a tab's ended loads once the tab has no live lease.
+func (launcher *launcher) forgetEndedLocked(clientID, tab string) {
+	for _, lease := range launcher.tabLeases {
+		if lease.clientID == clientID && lease.identity.Tab == tab {
+			return
+		}
+	}
+	delete(launcher.endedLoads, tabOnlyKey(clientID, tab))
+}
+
+// endDisplaced closes what a newer load's lease displaced: streams first, then
+// the room connection, one log line each.
+func (launcher *launcher) endDisplaced(displaced []*tabLease) {
+	for _, lease := range displaced {
+		for stream := range lease.room {
+			stream.cancel()
+		}
+		logLeaseEnded(lease, "newer load")
+		if launcher.core == nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), launcher.options.ShutdownTimeout)
+		if err := launcher.core.closeTab(ctx, lease.clientID, lease.identity); err != nil {
+			_, _ = fmt.Fprintln(launcherLog, "teamup-webui: close replaced tab:", err)
+		}
+		cancel()
+	}
+}
+
+func logLeaseEnded(lease *tabLease, why string) {
+	_, _ = fmt.Fprintf(launcherLog, "teamup-webui: tab %s load %s: lease ended (%s)\n", lease.identity.Tab, lease.identity.Load, why)
 }
 
 // Multiple calls may share a connection. Admission never cancels another call:
@@ -542,9 +617,10 @@ func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, 
 	stream := &tabStream{cancel: cancel}
 	key := tabLeaseKey(clientID, tab, load)
 	launcher.mu.Lock()
-	lease := launcher.leaseLocked(clientID, tab, load)
+	lease, displaced := launcher.leaseLocked(clientID, tab, load)
 	lease.room[stream] = true
 	launcher.mu.Unlock()
+	launcher.endDisplaced(displaced)
 	return ctx, func() {
 		cancel()
 		launcher.mu.Lock()
@@ -559,8 +635,9 @@ func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, 
 }
 func (launcher *launcher) renewTab(clientID, tab, load string) {
 	launcher.mu.Lock()
-	launcher.leaseLocked(clientID, tab, load)
+	_, displaced := launcher.leaseLocked(clientID, tab, load)
 	launcher.mu.Unlock()
+	launcher.endDisplaced(displaced)
 }
 
 // Serialize admission with denyLocked (authMu, then mu). Authorization may
@@ -570,6 +647,11 @@ func (launcher *launcher) admitBrowserTab(grant *browserGrant, tab, load string,
 	launcher.authMu.Lock()
 	defer launcher.authMu.Unlock()
 	if _, active := launcher.activated[grant.clientID]; !active || grant.ctx.Err() != nil {
+		return func() {}, false
+	}
+	if launcher.loadEnded(grant.clientID, tab, load) {
+		// A newer load of this tab holds the connection; this load's lease
+		// has ended and never takes it back (OL-2).
 		return func() {}, false
 	}
 	if stream {
@@ -602,7 +684,9 @@ func (launcher *launcher) expireTab(key string, expected *tabLease, generation u
 	if launcher.liveTabs > 0 {
 		launcher.liveTabs--
 	}
+	launcher.forgetEndedLocked(lease.clientID, lease.identity.Tab)
 	launcher.mu.Unlock()
+	logLeaseEnded(lease, "expired")
 	for stream := range lease.room {
 		stream.cancel()
 	}
@@ -614,6 +698,7 @@ func (launcher *launcher) expireTab(key string, expected *tabLease, generation u
 }
 func (launcher *launcher) cancelTabLeases(clientID string) {
 	var streams []*tabStream
+	var ended []*tabLease
 	launcher.mu.Lock()
 	for key, lease := range launcher.tabLeases {
 		if clientID != "" && lease.clientID != clientID {
@@ -630,8 +715,21 @@ func (launcher *launcher) cancelTabLeases(clientID string) {
 			launcher.liveTabs--
 		}
 		delete(launcher.tabLeases, key)
+		ended = append(ended, lease)
+	}
+	for tabKey := range launcher.endedLoads {
+		if clientID == "" || strings.HasPrefix(tabKey, clientID+"\x00") {
+			delete(launcher.endedLoads, tabKey)
+		}
 	}
 	launcher.mu.Unlock()
+	why := "revoked"
+	if clientID == "" {
+		why = "stopped"
+	}
+	for _, lease := range ended {
+		logLeaseEnded(lease, why)
+	}
 	for _, stream := range streams {
 		stream.cancel()
 	}

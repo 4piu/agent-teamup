@@ -45,6 +45,9 @@ type coreClient struct {
 	// wakeSlot serializes wakes; waiting for it honours the caller's context.
 	wakeSlot chan struct{}
 	closing  atomic.Bool
+	// loadEnded tells whether a newer load ended a load (OL-2); an ended load
+	// never opens a room connection. Nil in tests that need no launcher.
+	loadEnded func(clientID, tab, load string) bool
 }
 
 // A failed operator bootstrap cannot have sent the requested API mutation.
@@ -174,6 +177,9 @@ func (client *coreClient) tabConnection(ctx context.Context) (*tabConn, browserC
 	if !ok || identity.Client == "" || identity.Key.Tab == "" || identity.Key.Load == "" {
 		return nil, identity, errors.New("browser connection identity is required")
 	}
+	if client.loadEnded != nil && client.loadEnded(identity.Client, identity.Key.Tab, identity.Key.Load) {
+		return nil, identity, errors.New("a newer load of this tab holds the room connection")
+	}
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	if client.closed {
@@ -297,8 +303,9 @@ func (client *coreClient) bootstrapConnection(ctx context.Context, intent string
 		return "", fmt.Errorf("open Teamup operator session: core returned %s", response.Status)
 	}
 	var doc struct {
-		Handle   roomHandle `json:"session_handle"`
-		Protocol *int       `json:"connector_protocol"`
+		Handle       roomHandle `json:"session_handle"`
+		ConnectionID string     `json:"connection_id"`
+		Protocol     *int       `json:"connector_protocol"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, maximumCoreResponseBytes+1)).Decode(&doc); err != nil || doc.Handle == "" {
 		return "", errors.New("open Teamup operator session: invalid core response")
@@ -315,6 +322,7 @@ func (client *coreClient) bootstrapConnection(ctx context.Context, intent string
 		_ = client.closeHandle(ctx, doc.Handle)
 		return "", refusal
 	}
+	_, _ = fmt.Fprintf(launcherLog, "teamup-webui: tab %s load %s: bootstrap opened %s\n", identity.Key.Tab, identity.Key.Load, doc.ConnectionID)
 	return doc.Handle, nil
 }
 func coreErrorCode(data []byte) string {
@@ -360,7 +368,12 @@ func (client *coreClient) authorizedRequest(ctx context.Context, method, path st
 			return nil, &coreRequestError{cause: readErr, mayHaveReachedCore: true}
 		}
 		response.Body = io.NopCloser(bytes.NewReader(data))
-		replaced := coreErrorCode(data) == "replaced"
+		code := coreErrorCode(data)
+		replaced := code == "replaced"
+		if code == "" {
+			code = "unauthenticated"
+		}
+		_, _ = fmt.Fprintf(launcherLog, "teamup-webui: tab %s load %s: refused %s\n", identity.Key.Tab, identity.Key.Load, code)
 		client.mu.Lock()
 		if conn.handle == handle {
 			if replaced {
