@@ -7,10 +7,11 @@ import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
 import { failureShown } from "./failure";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
-import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
+import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, ownerLimitHold, workerActions } from "./member-row-state";
 import {WorkerConversationPanel} from "./worker-conversation-panel";
 import {Presence} from "./presence";
 import {t, useT} from "./i18n";
+import {useSay, type Text} from "./words";
 type MenuDialog = {
     kind: "worker";
     operation: WorkerKind;
@@ -22,7 +23,7 @@ type MenuDialog = {
 } | {
     kind: "explain";
     title: string;
-    text: string;
+    text: Text;
 };
 interface MenuAction {
     separatorBefore?: boolean;
@@ -58,6 +59,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     profileMenu?: boolean;
 }) {
     const t = useT();
+    const say = useSay();
     const [open, setOpen] = useState(false), [dialog, setDialog] = useState<MenuDialog>();
     const [focusFirst, setFocusFirst] = useState(false);
     const [point, setPoint] = useState<{x:number; y:number}>();
@@ -77,6 +79,9 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
     if (!self && !hostOffline) opens.push({icon:"message",label:channelName ? t("member.messageInChannel", {name: member.display_name, channel: channelName}) : t("member.message", {name: member.display_name}),run:()=>onMessage(member)});
     addGroup(opens);
     if (!self && operator && member.kind === "agent") addGroup(managedActions(member,workers.hosts,chooseWorker));
+    if (!self && operator && ownerLimitHold(member)) addGroup([{icon:"play", label:t("member.tryNow"), run:()=>{
+      void controller.retryMemberLimit(member.id).catch(error=>setDialog({kind:"explain", title:t("member.notAvailable", {label:t("member.tryNow")}), text:failureShown(error)}));
+    }}]);
     const roomActions: MenuAction[] = [];
     if (permissions?.roomAdministration && !dismissed && !hostOffline && (!self || profileMenu)) roomActions.push({icon:"edit",label:t("member.editDetails"),run:()=>setDialog({kind:"details"})});
     if (!self && permissions?.coordinatorAssignment && member.kind === "agent" && !dismissed) roomActions.push({icon:"role",label:member.profile === "coordinator" ? t("member.removeCoordinatorRole") : t("member.makeCoordinator"),run:()=>setDialog({kind:"profile"})});
@@ -126,7 +131,7 @@ export function MemberMenu({ member, room, controller, onMessage, onRemove, chan
   {profileMenu && self && actions.length === 1 ? <IconButton buttonRef={opener} icon={actions[0].icon} label={t("member.editProfile")} onClick={() => choose(actions[0])}/> : <Menu className="member-menu" open={open} point={point} focusFirst={focusFirst} finalFocus={() => rowRef?.current?.querySelector<HTMLElement>(".member-actions button") ?? opener.current ?? rowRef?.current?.querySelector<HTMLElement>(".member-avatar-button") ?? null} onOpenChange={next=>{setOpen(next);if(next) rowRef?.current?.dispatchEvent(new Event("member-card-close"));else {setPoint(undefined);setFocusFirst(false);}}} items={items} onSelect={id => { const action = actions.find(item => item.label === id); if (action)
         choose(action); }} trigger={<IconButton buttonRef={opener} icon="more" label={t("member.actionsFor", {name: member.display_name})}/>}/>}
   <Presence>{dialog?.kind === "conversation" && <WorkerConversationPanel member={member} controller={controller} returnTo={opener} onClose={close}/>}</Presence>
-  <Presence>{dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{dialog.text}</p></Dialog>}</Presence>
+  <Presence>{dialog?.kind === "explain" && <Dialog open actions="footer" returnTo={opener} title={dialog.title} onClose={close}><p>{say(dialog.text)}</p></Dialog>}</Presence>
   <Presence>{dialog?.kind === "profile" && <MemberProfileDialog member={member} controller={controller} returnTo={opener} onClose={close}/>}</Presence>
   <Presence>{dialog?.kind === "details" && <Dialog open returnTo={opener} title={t("member.editTitle", {name: member.display_name})} onClose={close} actions="none"><MemberDetailsForm member={member} controller={controller} onDone={close}/></Dialog>}</Presence>
   <Presence>{dialog?.kind === "worker" && <Dialog open returnTo={opener} title={dialog.operation === "clear" ? t("member.clearTitle", {name: member.display_name}) : dialog.operation === "compact" ? t("member.compactTitle", {name: member.display_name}) : t("member.workerTitle", {label: dialog.label, name: member.display_name})} onClose={close} actions="none"><WorkerCommandForm memberID={member.id} kind={dialog.operation} args={{}} controller={controller} onDone={close} label={dialog.operation === "clear" ? t("member.clear") : dialog.label}>

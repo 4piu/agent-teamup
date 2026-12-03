@@ -17,6 +17,8 @@ function withPaused(badge: RowBadge, paused: boolean): RowBadge {
 }
 const humanBadges = () => ({ available: { label: t("memberRow.available"), tone: "success" }, busy: { label: t("memberRow.busy"), tone: "danger", kind: "busy" }, away: { label: t("memberRow.away"), tone: "warning" } } as const);
 export const isManaged = (member: Pick<Member, "control_mode">) => member.control_mode === "managed";
+export const ownerLimitHold = (member: Member) => member.kind === "agent" && member.control_mode === "byoc" &&
+    member.membership === "active" && member.presence === "online" && !member.activity?.historical ? member.activity?.limit_hold : undefined;
 export const hostOffline = (member: Member, hosts: WorkerHost[]) => isManaged(member) && Boolean(member.worker) && !hosts.some(host => host.host_id === member.worker!.host_id);
 export interface AdapterOffer {compact: boolean; stop_task: boolean; change_model: boolean; autocompact: boolean}
 /** Capabilities are static even when the adapter is temporarily unavailable. */
@@ -53,6 +55,7 @@ export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind"
         const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: t("memberRow.creating"), tone: "neutral", busy: true } : { label: t("memberRow.notReported"), tone: "outline" }) : worker.state === "starting" ? { label: t("memberRow.starting"), tone: "neutral", busy: true } : worker.state === "recovering" ? { label: t("memberRow.recovering"), tone: "warning", busy: true } : worker.state === "limited" ? { label: t("memberRow.limitReached"), tone: "warning" } : worker.state === "stopped" ? { label: t("memberRow.stopped"), tone: "outline" } : worker.state === "needs_you" ? { label: t("memberRow.needsYou"), tone: "warning" } : worker.state !== "running" ? { label: worker.state, tone: "outline" } : worker.sub_state === "busy" ? { label: t("memberRow.busy"), tone: "accent", kind: "busy" } : { label: t("memberRow.idle"), tone: "neutral", kind: "idle" };
         return withPaused(badge, Boolean(member.mail_paused));
     }
+    if (ownerLimitHold(member)) return {label: t("memberRow.limitReached"), tone: "warning"};
     if (member.presence !== "online")
         return { label: member.mail_paused ? t("memberRow.messagesPaused") : t("memberRow.offline"), tone: "outline", kind: member.mail_paused ? undefined : "offline" };
     const activity = member.activity;

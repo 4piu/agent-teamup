@@ -7,12 +7,12 @@ import {failureShown} from "./failure";
 import {Avatar} from "./avatar";
 import {connectorBuildDiffers, connectorBuildNoteText} from "./composition";
 import {limitHue} from "./member-card-state";
-import {adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, workerActivity} from "./member-row-state";
+import {adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, ownerLimitHold, workerActivity} from "./member-row-state";
 import type {RoomController} from "./state";
 import {usageModelGroup, usageWindowName} from "./usage-window-label";
 import {say, type Text} from "./words";
 import {fullTime, formatResumeTime, formatTime} from "./time-format";
-import type {Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
+import type {LimitResumePolicy, Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText, useNarrow} from "./ui";
 import {i18n, t, useT} from "./i18n";
 
@@ -50,12 +50,25 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   const [, tick] = useState(0);
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
   const room = useSyncExternalStore(useCallback(listener => controller.subscribe(listener), [controller]), useCallback(() => controller.current(), [controller]), useCallback(() => controller.current(), [controller]));
-  const offers = cardOffers(member, room.snapshot?.caller.role === "operator", workers.hostsLoaded, workers.hosts);
+  const operator = room.snapshot?.caller.role === "operator";
+  const project = useSyncExternalStore(useCallback(listener => controller.project.subscribe(listener), [controller]), useCallback(() => controller.project.current(), [controller]));
+  const offers = cardOffers(member, operator, workers.hostsLoaded, workers.hosts);
+  const retry = operator && ownerLimitHold(member);
+  const [retrying, setRetrying] = useState(false), [retryError, setRetryError] = useState<Text>();
+  const tryNow = async () => {
+    setRetrying(true);
+    setRetryError(undefined);
+    try { await controller.retryMemberLimit(member.id); }
+    catch (error) { setRetryError(failureShown(error)); }
+    finally { setRetrying(false); }
+  };
   const change = (action: CardAction) => onAction ? () => onAction(action) : undefined;
   const pending = newestPendingCommand(workers.openCommands, member.id);
-  return <>{part !== "rest" && <MemberCardHeader member={member} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
+  return <>{part !== "rest" && <MemberCardHeader member={member} limitResume={project.limitResume} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
     {part !== "header" && <>{pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}{isManaged(member) && <WorkerCardResult member={member} controller={controller}/>}
       <MemberCardBody member={member} changes={{[t("memberCard.fact.model")]: offers.model ? change("model") : undefined, [t("memberCard.fact.autocompact")]: offers.autocompact ? change("autocompact") : undefined}}/>
+      {retryError && <Alert tone="error" title={say(retryError)}/>}
+      {retry && <div className="member-card-footer"><Button size="sm" disabled={retrying} onClick={()=>void tryNow()}>{t("member.tryNow")}</Button></div>}
       {(offers.conversation || offers.commands) && <div className="member-card-footer"><Button size="sm" onClick={() => onAction?.(offers.conversation ? "conversation" : "commands")}>{offers.conversation ? t("memberCard.conversation") : t("memberCard.actions")}</Button></div>}</>}</>;
 }
 
@@ -157,13 +170,24 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
 }
 
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
-export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {member: Member; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
+export function MemberCardHeader({member, hosts, titleID, onClose, pending, limitResume}: {member: Member; limitResume?: LimitResumePolicy; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
   const t = useT();
   const narrow = useNarrow();
   const badge = memberBadge(member, pending);
   const presenceOnly = badge.kind === "online" || badge.kind === "offline";
   // A limited worker says when it resumes (AUTORESUME L-15); its reason repeats the badge, so it is not added.
   const resumes = isManaged(member) && member.worker?.state === "limited" && member.worker.resumes_at ? member.worker.resumes_at : undefined;
+  const hold = ownerLimitHold(member);
+  let activityText = badge.label;
+  if (hold) {
+    if (limitResume === "never") activityText = t("memberCard.badgeWaitingForYou", {label: badge.label});
+    else if (hold.resets_at) activityText = t("memberCard.badgeResumes", {label: badge.label, time: formatResumeTime(hold.resets_at)});
+    else activityText = t("memberCard.badgeTriesAgain", {label: badge.label, time: formatResumeTime(hold.retry_at)});
+  } else if (isManaged(member) && member.worker?.state === "limited") {
+    activityText = resumes
+      ? t("memberCard.badgeResumes", {label: badge.label, time: formatResumeTime(resumes)})
+      : t("memberCard.badgeWaitingForYou", {label: badge.label});
+  }
   const app = appName(member);
   const chipText = cardChipText(member, app);
   return <><div className="member-card-head" data-managed={isManaged(member) || undefined}>
@@ -171,12 +195,12 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
     <div className="member-card-identity">
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
-        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{resumes ? t("memberCard.badgeResumes", {label: badge.label, time: formatResumeTime(resumes)}) : badge.label}</span>}</Badge>}
+        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{activityText}</span>}</Badge>}
         {hosts && hostOffline(member, hosts) && <Badge tone="neutral">{t("memberCard.managerOfflineReported")} <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
         {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
       </div>
-      {isManaged(member) && !resumes && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}</p>}
+      {isManaged(member) && member.worker?.state !== "limited" && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}</p>}
     </div>
     {onClose && <IconButton icon="close" label={t("memberCard.close")} variant="ghost" className="member-card-close" onClick={onClose} />}
   </div>

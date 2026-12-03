@@ -38,7 +38,14 @@ export interface Member {
   profile?: string;
 }
 
+export type LimitResumePolicy = "always" | "mail" | "never";
+export interface LimitHold {
+  since: string;
+  resets_at: string | null;
+  retry_at: string;
+}
 export interface MemberActivity {
+  limit_hold?: LimitHold | null;
   status: "idle" | "busy" | "waiting" | "unavailable" | "unknown";
   reason: Reason | null;
   /** Time of the last observation of this state, not how long it has lasted. */

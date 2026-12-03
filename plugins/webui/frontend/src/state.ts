@@ -64,7 +64,7 @@ function validWorker(value:LiveMember["worker"]):boolean {
     ["idle","busy",null].includes(value.sub_state) && nullable(value.reason) && nullable(value.model) && nullable(value.effort) &&
     (value.context === null || typeof value.context === "object" && value.context !== null && Number.isInteger(value.context.used_tokens) && value.context.used_tokens >= 0 && (value.context.window_tokens === null || Number.isInteger(value.context.window_tokens) && value.context.window_tokens >= 1)) &&
     typeof value.host_id==="string" && value.host_id.startsWith("svc_") && ["claude-stream-json","codex-app-server","copilot-acp","opencode-service","antigravity-acp"].includes(value.adapter) &&
-    (value.state==="limited" ? date(value.resumes_at) : value.resumes_at===null) &&
+    (value.resumes_at===null || value.state==="limited" && date(value.resumes_at)) &&
     (value.activity === null || typeof value.activity === "object" && value.activity !== null && typeof value.activity.text === "string" && Array.from(value.activity.text).length >= 1 && Array.from(value.activity.text).length <= 120 && date(value.activity.since)) &&
     date(value.reported_at) && Array.isArray(value.limits) && value.limits.every(entry=>typeof entry==="object"&&entry!==null&&typeof entry.slot==="string"&&["five_hour","weekly","other"].includes(entry.kind)&&typeof entry.used_percent==="number"&&(entry.resets_at===null||date(entry.resets_at))&&date(entry.observed_at));
 }
@@ -75,7 +75,12 @@ function validRuntime(value: LiveMember["runtime"]): boolean {
 
 function validActivity(value: LiveMember["activity"]): boolean {
   return value === null || (typeof value === "object" && ["idle", "busy", "waiting", "unavailable", "unknown"].includes(value.status) &&
-    typeof value.historical === "boolean");
+    typeof value.historical === "boolean" && validLimitHold(value.limit_hold));
+}
+
+function validLimitHold(value: NonNullable<LiveMember["activity"]>["limit_hold"]): boolean {
+  const date = (field: unknown) => typeof field === "string" && Number.isFinite(Date.parse(field));
+  return value == null || typeof value === "object" && date(value.since) && date(value.retry_at) && (value.resets_at === null || date(value.resets_at));
 }
 
 /**
@@ -841,6 +846,10 @@ export class RoomController {
     if (snapshot && value && typeof value === "object") this.patch({snapshot: {...snapshot, instructions: [...snapshot.instructions.filter(item => item.channel_id !== channelID), value]}});
   }
   async updateMember(memberID: string, body: {expected_revision: number; display_name?: string; description?: string; avatar_seed?: string; avatar_family?: string}): Promise<void> { this.applyMember(await this.roomMutation<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`, "PATCH", body)); }
+  async retryMemberLimit(memberID: string): Promise<void> {
+    await this.transport.fetchJSON(`/api/v1/members/${encodeURIComponent(memberID)}/limit-retry`, {method: "POST", decodeJSON: () => undefined});
+  }
+
   async dismissMember(memberID: string, body: DismissBody): Promise<void> { await this.roomMutation(`/api/v1/members/${encodeURIComponent(memberID)}:dismiss`, "POST", body); }
   workerConversation(memberID: string, query: {before?: string; after?: string}, signal?: AbortSignal): Promise<import("./types").ConversationPage> {
     const params = new URLSearchParams(query);

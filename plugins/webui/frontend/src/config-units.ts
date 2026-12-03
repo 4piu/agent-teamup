@@ -2,7 +2,7 @@ import type {ConfigEntry} from "./config-settings";
 import {say, words, type Words} from "./words";
 import {t} from "./i18n";
 
-export type ConfigUnit = "duration_ms" | "bytes" | "count" | "percent" | "per_second" | "boolean" | "text" | "format";
+export type ConfigUnit = "duration_ms" | "bytes" | "count" | "percent" | "per_second" | "boolean" | "text" | "format" | "choice";
 export interface NumberDraft {number: string; factor: number}
 export interface UnitChoice {name: string; label: string; factor: number}
 // The words are keyed (singular and plural) and looked up when asked, so a language change applies.

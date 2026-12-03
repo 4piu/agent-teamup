@@ -39,6 +39,8 @@ const settingTips: Partial<Record<string, string | null>> = {
   format_version: null,
 };
 
+const limitResumeChoices = ["always", "mail", "never"] as const;
+
 const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : typeof entry.saved === "string" ? entry.saved : String(entry.saved);
 
 export function ConfigReload({store}: {store: ConfigSettingsStore}) {
@@ -154,7 +156,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const label = hasKey(`room.setting.${entry.key}.label`) ? t(`room.setting.${entry.key}.label`) : entry.label;
   const meaning = hasKey(`room.setting.${entry.key}.help`) ? t(`room.setting.${entry.key}.help`) : entry.meaning;
   const tip = settingTips[entry.key];
-  const help = tip !== undefined ? (tip === null ? null : t(tip)) : <><p>{meaning}</p><p>{t("config.default", {value: formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
+  const help = tip !== undefined ? (tip === null ? null : t(tip)) : <><p>{meaning}</p><p>{t("config.default", {value: entry.unit === "choice" ? t(`config.limitResume.${entry.default}`) : formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
   // W-2: a unit suffix sits inside the field's own line, never wrapped under it.
   const unitSuffix = entry.unit === "percent" ? "%" : entry.unit === "per_second" ? t("config.perSecond") : undefined;
   const field = <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>;
@@ -162,6 +164,10 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" data-with-unit={choices.length > 0 ? "true" : undefined} noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
         ? <Switch id={id} aria-label={label} label={null} checked={currentDraft==="true"} disabled={saving} onChange={event=>edit(String(event.target.checked))}/>
+        : entry.unit === "choice"
+          ? <Select id={id} aria-label={label} value={currentDraft} disabled={saving} onChange={event=>edit(event.target.value)}>
+              {limitResumeChoices.map(value=><option key={value} value={value}>{t(`config.limitResume.${value}`)}</option>)}
+            </Select>
         : unitSuffix
           ? <span className="config-field-unit">{field}<span>{unitSuffix}</span></span>
           : field}
