@@ -236,6 +236,7 @@ func TestJSONRoutingErrorsAndQueryValidation(t *testing.T) {
 	}{
 		{http.MethodGet, "/v1/does-not-exist", http.StatusNotFound},
 		{http.MethodPost, "/v1/members", http.StatusMethodNotAllowed},
+		{http.MethodPost, messageBatchRoute, http.StatusMethodNotAllowed},
 		{http.MethodGet, "/v1/members?unexpected=1", http.StatusBadRequest},
 		{http.MethodGet, "/v1/messages?limit=1&limit=2", http.StatusBadRequest},
 		{http.MethodGet, "/v1/messages?importance=urgent", http.StatusBadRequest},

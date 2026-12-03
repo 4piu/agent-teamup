@@ -392,6 +392,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/members", "/v1/members/{member_id}", "/v1/members/{member_id}/profile",
 		"/v1/channels", "/v1/channels/{channel_id}", "/v1/channels/{channel_id}/cohort",
 		"/v1/channels/{channel_id}/instructions", "/v1/messages", "/v1/bridge/messages", "/v1/messages/{message_id}",
+		"/v1/messages:batch-get",
 		"/v1/messages/{message_id}/reactions", "/v1/messages/{message_id}/question-batch:submit",
 		"/v1/messages/{message_id}/question-batch:withdraw", "/v1/members/{member_id}/question-batches",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",

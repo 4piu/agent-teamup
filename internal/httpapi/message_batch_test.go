@@ -42,17 +42,20 @@ func TestBatchGetMessagesMatchesSingleReads(t *testing.T) {
 		t.Fatalf("react: %d %s", code, body)
 	}
 
-	const malformed = " malformed with spaces "
+	const malformed = " malformed; with spaces "
 	const unknown = "msg_00000000000000000000000000"
 	ids := []string{second, malformed, private, deleted, first, unknown}
 	for _, tc := range []struct {
 		name, handle string
+		ids          []string
 		missing      []string
 	}{
-		{"person", f.operator, []string{malformed, private, deleted, unknown}},
-		{"agent", f.agentHandle, []string{malformed, deleted, unknown}},
+		{"person", f.operator, ids, []string{malformed, private, deleted, unknown}},
+		{"agent", f.agentHandle, ids, []string{malformed, deleted, unknown}},
+		{"all readable", f.operator, []string{second, first}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			ids := tc.ids
 			response := f.api.request(http.MethodGet, messageBatchRoute+"?message_ids="+url.QueryEscape(strings.Join(ids, ",")), "", tc.handle, nil)
 			if response.Code != http.StatusOK {
 				t.Fatalf("batch read: %d %s", response.Code, response.Body)
@@ -98,6 +101,9 @@ func TestBatchGetMessagesQueryRefusals(t *testing.T) {
 		{"too long", "?message_ids=" + url.QueryEscape(strings.Repeat("é", 4001)), listError},
 		{"duplicate ID", "?message_ids=x,y,x", listError},
 		{"empty entry", "?message_ids=x,,y", listError},
+		{"raw semicolon", "?message_ids=a;b", listError},
+		{"invalid percent escape", "?message_ids=%zz", listError},
+		{"invalid UTF-8", "?message_ids=%ff", listError},
 		{"repeated parameter", "?message_ids=x&message_ids=y", `query parameter "message_ids" must appear exactly once`},
 		{"extra parameter", "?message_ids=x&other=y", `unsupported query parameter "other"`},
 	} {

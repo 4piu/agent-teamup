@@ -41,7 +41,7 @@ func (server *Server) batchGetMessages(writer http.ResponseWriter, request *http
 func batchMessageIDs(rawQuery string) ([]string, error) {
 	query, err := url.ParseQuery(rawQuery)
 	if err != nil {
-		return nil, err
+		return nil, errBatchMessageIDs
 	}
 	if err := validateQueryValues(query, "message_ids"); err != nil {
 		return nil, err
