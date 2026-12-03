@@ -51,26 +51,28 @@ it("seven read-state events in one window are applied in one update", async () =
 });
 
 // O-2 (AT-469 BF-4): a failed request is a failed read of each of its messages, and they are retried together as one batch.
-it("a failed batch request leaves every message of it and its retry is one batch of them", async () => {
+it("a failed batch request leaves every message of it owed, and they ride the next read as one batch", async () => {
   const f = fixture(); await f.start();
-  const five = ids.slice(0, 5);
+  const five = ids.slice(0, 5), later = ids[5];
   for (const id of five.slice(0, 4)) {f.answer(id, async () => msg(id, true)); f.answer(id, async () => msg(id, true));}
   f.answer(five[4], async () => {throw new Error("down");});
   f.answer(five[4], async () => msg(five[4], true));
+  f.answer(later, async () => msg(later, true));
   const updates = f.readUpdates();
   for (const id of five) f.event(id);
   f.fireRead(); await tick();
   const seen = (id: string) => !!f.controller.current().messages.find(m => m.id === id)?.read_state?.find(r => r.member_id === "mem_human")?.seen_at;
   expect(updates()).toBe(0);
   expect(five.map(seen)).toEqual([false, false, false, false, false]);
-  for (const id of five) expect((f.controller as any).staleReads.has(`message:${id}`)).toBe(true);
+  expect(f.controller.current().outOfDate).toBe(true);
+  expect((f.controller as any).owed.entriesOf().filter((entry: any) => entry.state === "failed").map((entry: any) => entry.id).sort()).toEqual(five);
   const before = f.requested.length;
-  await (f.controller as any).staleReads.get(`message:${five[0]}`)();
-  await tick();
-  expect(f.requested.slice(before).sort()).toEqual(five);
+  f.event(later); f.fireRead(); await tick();
+  expect(f.requested.slice(before).sort()).toEqual([...five, later]);
   expect(updates()).toBe(1);
-  expect(five.map(seen)).toEqual([true, true, true, true, true]);
-  for (const id of five) expect((f.controller as any).staleReads.has(`message:${id}`)).toBe(false);
+  expect([...five, later].map(seen)).toEqual([true, true, true, true, true, true]);
+  expect((f.controller as any).owed.hasFailed()).toBe(false);
+  expect((f.controller as any).owed.size()).toBe(0);
   f.controller.stop();
 });
 
@@ -86,7 +88,7 @@ it("a batch answered after a channel change or a refresh applies nothing", async
     for (const id of three) f.event(id);
     f.fireRead(); await tick();
     expect(gates.length).toBe(1);
-    if (change === "channel") await f.controller.selectChannel("chn_other"); else void f.controller.refreshAfterActivation();
+    if (change === "channel") await f.controller.selectChannel("chn_other"); else await f.controller.refreshAfterActivation(); // OL-5: the refresh that answered settled the entries; the older read applies nothing
     await tick();
     const before = updates();
     gates.forEach(open => open()); await tick();

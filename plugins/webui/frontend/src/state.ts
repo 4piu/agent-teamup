@@ -1,3 +1,4 @@
+import {OwedLedger} from "./owed-ledger";
 import {newRequestKey} from "./request-key";
 import type {SeenResponse, Channel, ConnectionState, Dismissal, DismissBody, InboxView, UnreadSummary, LiveMember, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageChange, MessageChangeReason, MessageCreateRequest, MessagePage, ReactionReceipt, ReactionSummaryListPage, ReactorPage, ReadState, RoomSnapshot, RoomView} from "./types";
 import {unreadFor} from "./composition";
@@ -141,10 +142,8 @@ export class RoomController {
   private readonly listeners = new Set<(state: RoomView) => void>();
   private source?: EventSourceLike;
   private generation = 0;
-  /** Moves on a refresh or channel change, so read batches still out are stale (B-3). */
-  private readBatchEpoch = 0;
-  /** The shown messages whose change read is out: a refresh that supersedes the read keeps them owed (BF-6). */
-  private readonly changeInflight = new Set<string>();
+  /** AT-469 OL-1: the only record of the message reads the page owes (announced arrivals, changes to shown messages, failed reads). */
+  private readonly owed = new OwedLedger();
   private durableCursor = 0;
   private stopped = false;
   private retry = 0;
@@ -153,10 +152,8 @@ export class RoomController {
   private retryTimer?: number;
   private refetchTimer?: number;
   private readStateTimer?: number;
-  private readonly readStatePending = new Set<string>();
   // Messages the room announced (message.accepted) and this tab has yet to read, one by one, in a 50 ms collection window (AT-134).
   private acceptedTimer?: number;
-  private readonly acceptedPending = new Set<string>();
   // Entries this view already presented since the last
   // resynchronization. A failed Seen write is not retried until the next
   // resynchronization reads the authoritative state again.
@@ -266,6 +263,7 @@ export class RoomController {
 
   constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error, retry) => this.readFailed(key, error, retry), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined, () => this.sidebarOrder.load())); this.project = new ProjectStore(); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport, this.configSettings);
     base.onReplaced?.(() => this.block("replaced"));
+    this.syncVisibility();
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.visibilityChanged);
   }
 
@@ -363,7 +361,6 @@ export class RoomController {
     if (!this.state.snapshot || (this.state.selectedChannelID === channelID && !retryInitialRead)) return;
     if (!activeChannels(this.state.snapshot).some((channel) => channel.id === channelID)) return;
     const request = ++this.channelRequest;
-    this.readBatchEpoch++;
     const headBeforeRead = this.channelHeads.get(channelID) ?? 0;
     this.pagingError = undefined;
     this.pagingErrorDismissed = false;
@@ -371,6 +368,8 @@ export class RoomController {
     this.newerPagingError = undefined;
     this.olderOwner = request;
     this.patch({hasNewer: false, newerCount: 0, selectedChannelID: channelID, submission: this.messageSubmission(channelID), messages: [], hasMore: false, olderCursor: undefined, error: undefined, messageChange: this.messageChange("channel")});
+    this.owed.dropChanges();
+    this.syncNotice();
     try {
       const page = await this.fetchHistory(channelID, this.firstPageBound());
       if (request !== this.channelRequest || this.stopped) return;
@@ -940,9 +939,8 @@ export class RoomController {
       this.transport.cancelLater(this.readStateTimer);
       this.readStateTimer = undefined;
     }
-    // The collected changes stay, and so do those whose read is out (its answer is discarded below): the rows this refresh reads fresh are dropped from them, and a retained row it doesn't read keeps its change.
-    for (const id of this.changeInflight) this.readStatePending.add(id);
-    this.readBatchEpoch++;
+    // OL-5: the generation of every owed entry when this refresh starts; it settles only entries whose generation hasn't moved.
+    const owedAtStart = this.owed.refreshStart();
     // A refresh while connected keeps the open stream: it re-reads the room
     // beside it, and events arriving meanwhile schedule another refresh.
     // Closing and reopening a healthy stream on every change exposed
@@ -1061,21 +1059,14 @@ export class RoomController {
         this.openEvents(generation, snapshot.through_sequence);
       }
       // The history just read carries the current ticks, reactions and question card of every message it holds.
-      for (const kind of [...this.staleReads.keys()]) {
-        // A message the room announced and this tab could not read is covered by any full read of the room.
-        if (kind.startsWith("accepted:") || (/^(message|question):/.test(kind) && fresh.has(kind.slice(kind.indexOf(":") + 1)))) this.readSucceeded(kind);
-      }
-      // A change to a row this refresh read is covered; one to a row it kept without reading stays owed (read when the tab can), and one to a row that left the window is dropped.
+      for (const kind of [...this.staleReads.keys()]) if (/^question:/.test(kind) && fresh.has(kind.slice(kind.indexOf(":") + 1))) this.readSucceeded(kind);
+      // OL-5: an entry whose message the refresh read is settled; a change to a row that left the window has nothing to be out of date about. Every other entry stays and is read next.
       const retained = this.retainedMessageIDs();
-      for (const id of fresh) this.readStatePending.delete(id);
-      for (const id of [...this.readStatePending]) if (!retained.has(id)) this.readStatePending.delete(id);
-      for (const kind of this.staleReads.keys()) {
-        const id = /^message:/.test(kind) ? kind.slice(kind.indexOf(":") + 1) : undefined;
-        if (id === undefined || fresh.has(id)) continue;
-        // A row that has left the window has nothing to be out of date; a retained one the refresh didn't read is owed a read.
-        if (retained.has(id)) this.readStatePending.add(id); else this.readSucceeded(kind);
-      }
-      if (this.readStatePending.size && !this.hiddenTab()) this.armReadStateTimer(this.generation);
+      const covered = new Set(fresh);
+      for (const entry of this.owed.entriesOf()) if (entry.kind === "change" && !retained.has(entry.id)) covered.add(entry.id);
+      this.owed.refreshEnd(owedAtStart, covered);
+      this.syncNotice();
+      this.armOwed(this.generation, 50, "all");
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
       // latest-page read has not seen every arrival, so it moves the Attachments list once (P-5); arrivals never move the Questions lists (P-6).
@@ -1253,7 +1244,7 @@ export class RoomController {
         if (resumed && recoveringLoss) { this.holding = true; this.heldEvents = []; }
         // One retry per failed batch: the IDs of a batch share one closure. The reads of announced and changed messages aren't retried here:
         // the refresh this reopening starts reads the window, and decides which retained rows still owe a read (BF-4, BF-6).
-        const failed = recoveringLoss ? [...new Set([...this.staleReads].filter(([kind]) => !/^(accepted|message):/.test(kind)).map(([, retry]) => retry))] : [];
+        const failed = recoveringLoss ? [...new Set([...this.staleReads].map(([, retry]) => retry))] : [];
         const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
         for (const retry of failed) void retry().catch(() => undefined);
         if (!openReadStarted) { openReadStarted = true; if (!retryOpen) void this.workers.refreshOpen(); }
@@ -1376,7 +1367,7 @@ export class RoomController {
     const type = document.event_type ?? "", id = document.resource_id;
     // A new message names only itself: that message alone is read, and the rest of the room is not read again (AT-134).
     if (type === "message.accepted") {
-      if (document.resource_type === "message" && typeof id === "string" && id.length > 0) this.scheduleAcceptedRead(generation, id);
+      if (document.resource_type === "message" && typeof id === "string" && id.length > 0) this.raiseOwed(generation, id, "arrival");
       // An announcement that names no message cannot be applied alone: the window is read again rather than missing it.
       else this.scheduleAuthoritativeRefetch(generation);
       return;
@@ -1384,7 +1375,7 @@ export class RoomController {
     // The per-message changes touch only what is shown (P-3).
     if (document.resource_type === "message" && typeof id === "string" && id.length > 0 &&
       ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed"].includes(type)) {
-      if (this.retainedMessageIDs().has(id)) this.scheduleReadStateRefetch(generation, id);
+      if (this.retainedMessageIDs().has(id)) this.raiseOwed(generation, id, "change");
       if (type === "message.question_batch.updated") this.scheduleQuestionCount(id);
       if (type === "message.read_state.updated") this.scheduleUnreadRead();
     }
@@ -1510,18 +1501,61 @@ export class RoomController {
     }
   }
 
-  private scheduleAcceptedRead(generation: number, messageID: string): void {
-    this.acceptedPending.add(messageID);
-    if (this.acceptedTimer !== undefined || this.stopped) return;
-    this.acceptedTimer = this.transport.later(() => {
-      this.acceptedTimer = undefined;
-      const ids = [...this.acceptedPending];
-      this.acceptedPending.clear();
-      if (generation !== this.generation || this.stopped) return;
-      // A burst (typically the replay after a dropped stream) is one window read, not one read per message (P-1).
-      if (ids.length > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
-      void this.applyAccepted(generation, ids);
-    }, 50);
+  /** OL-2: an announcement or a change raises the ID's generation; the read starts after the collection time (BF-4). */
+  private raiseOwed(generation: number, id: string, kind: "arrival" | "change"): void {
+    this.syncVisibility();
+    this.owed.raise(id, kind);
+    this.armOwed(generation, kind === "arrival" ? 50 : 100);
+  }
+
+  private syncVisibility(): void { this.owed.setHidden(this.hiddenTab()); }
+
+  /** `queued` starts a read at once for entries waiting to be read, `all` also for failed ones (after a refresh or a Retry); otherwise one is armed after the collection time. */
+  private armOwed(generation: number, delay: number, now?: "queued" | "all"): void {
+    if (this.stopped) return;
+    this.syncVisibility();
+    if (now) { if (now === "all" ? this.owed.size() > 0 : this.owed.hasQueued()) this.pumpOwed(generation, true); return; }
+    const arrival = delay === 50;
+    if ((arrival ? this.acceptedTimer : this.readStateTimer) !== undefined) return;
+    const timer = this.transport.later(() => {
+      if (arrival) this.acceptedTimer = undefined; else this.readStateTimer = undefined;
+      this.pumpOwed(generation);
+    }, delay);
+    if (arrival) this.acceptedTimer = timer; else this.readStateTimer = timer;
+  }
+
+  /** OL-3: one read for the ledger is out at a time; a burst over R-36b's limit is one refresh instead (BF-4). */
+  private pumpOwed(generation: number, afterRefresh = false): void {
+    if (generation !== this.generation || this.stopped) return;
+    this.syncVisibility();
+    if (!afterRefresh) {
+      if (this.owed.queued("arrival") > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
+      if (!this.hiddenTab() && this.owed.queued("change") > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
+    }
+    const ids = this.owed.startRead();
+    if (ids) void this.readOwed(generation, ids);
+  }
+
+  /** OL-4: the read that is out answered: every message in it is applied, then each entry settles by its generation. */
+  private async readOwed(generation: number, ids: string[]): Promise<void> {
+    const outcomes = await this.batchRead(ids);
+    if (this.stopped) return;
+    if (generation !== this.generation) { this.owed.finishRead(() => "released"); this.syncNotice(); this.armOwed(this.generation, 50, "queued"); return; }
+    const live = outcomes.filter((outcome) => this.owed.get(outcome.id)?.state === "reading");
+    this.applyArrivals(generation, live.filter((outcome) => this.owed.get(outcome.id)!.kind === "arrival"));
+    this.applyChanges(live.filter((outcome) => this.owed.get(outcome.id)!.kind === "change"));
+    const byID = new Map(outcomes.map((outcome) => [outcome.id, outcome]));
+    this.owed.finishRead((id) => {
+      const failed = byID.get(id)?.failed;
+      return failed !== undefined && !(failed instanceof HTTPError && failed.status === 404) ? "failed" : "settled";
+    });
+    this.syncNotice();
+    this.armOwed(this.generation, 50, "queued");
+  }
+
+  private syncNotice(): void {
+    const stale = this.staleReads.size > 0 || this.owed.hasFailed();
+    if (this.state.outOfDate !== stale && !(stale === false && this.state.outOfDate === undefined)) this.patch({outOfDate: stale});
   }
 
   /**
@@ -1575,26 +1609,22 @@ export class RoomController {
 
   /** BF-6: when the tab is shown again, the collected changes are read together within one collection time and the unread summary once. */
   private readonly visibilityChanged = (): void => {
-    if (this.stopped || this.hiddenTab()) return;
-    if (this.readStatePending.size) this.armReadStateTimer(this.generation);
+    if (this.stopped) return;
+    this.syncVisibility();
+    if (this.hiddenTab()) return;
+    if (this.owed.size()) this.armOwed(this.generation, 100);
     this.scheduleUnreadRead();
   };
 
-  private async applyAccepted(generation: number, ids: string[]): Promise<void> {
+  private applyArrivals(generation: number, outcomes: Array<{id: string; message?: Message; gone?: true; failed?: unknown}>): void {
+    if (!outcomes.length) return;
     {
-      const outcomes = await this.batchRead(ids);
-      if (generation !== this.generation || this.stopped) return;
       const memberID = this.state.snapshot?.caller.member_id;
       let messages = this.state.messages, added = false, removed = false, read = false, unreadChanged = false, filesAnnounced = false;
       const wasBehind=this.state.hasNewer;
-      // A failed request is a failed read of each of its messages, retried together as one batch (BF-4).
-      const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
-      // A retry asks only for the IDs the page still owes: one a later event recovered is not read again.
-      const retryFailed = (): Promise<unknown> => { const owed = failedIDs.filter((id) => this.staleReads.get(`accepted:${id}`) === retryFailed); return owed.length ? this.applyAccepted(generation, owed) : Promise.resolve(); };
       const oldEnd=messages.at(-1)?.accepted_sequence??0;
       for (const outcome of outcomes) {
-        if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, retryFailed); continue; }
-        this.readSucceeded(`accepted:${outcome.id}`);
+        if (outcome.failed !== undefined) continue;
         read = true;
         if (outcome.gone) {
           this.scheduleUnreadRead();
@@ -1632,54 +1662,15 @@ export class RoomController {
     }
   }
 
-  private scheduleReadStateRefetch(generation: number, messageID: string): void {
-    this.readStatePending.add(messageID);
-    // BF-5: a hidden tab collects the changes to shown messages and doesn't read them; becoming visible reads them (BF-6).
-    if (this.hiddenTab()) return;
-    this.armReadStateTimer(generation);
-  }
-
-  private armReadStateTimer(generation: number): void {
-    if (this.readStateTimer !== undefined || this.stopped) return;
-    this.readStateTimer = this.transport.later(() => {
-      this.readStateTimer = undefined;
-      if (generation !== this.generation || this.stopped) return;
-      if (this.hiddenTab()) return;
-      const messageIDs = [...this.readStatePending];
-      this.readStatePending.clear();
-      // Many shown messages changed at once (typically a replay after a gap): read the window again instead of each message.
-      if (messageIDs.length > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
-      void this.refetchReadStates(generation, messageIDs);
-    }, 100);
-  }
-
-  /**
-   * One R-36b batch: every shown message is read, and the answers are applied
-   * in one update once all have answered or failed (B-1, B-2). A refresh or a
-   * channel change while the reads are out makes the batch stale (B-3).
-   */
-  private async refetchReadStates(generation: number, messageIDs: string[]): Promise<void> {
-    // BF-5: a hidden tab doesn't read changes to shown messages, whoever asks (a reconnect's retry included); they wait for the tab to be shown.
-    if (this.hiddenTab()) { for (const id of messageIDs) this.readStatePending.add(id); return; }
-    for (const id of messageIDs) this.changeInflight.add(id);
-    try { await this.readChanges(generation, messageIDs); } finally { for (const id of messageIDs) this.changeInflight.delete(id); }
-  }
-
-  private async readChanges(generation: number, messageIDs: string[]): Promise<void> {
-    const epoch = this.readBatchEpoch;
-    const outcomes = await this.batchRead(messageIDs);
-    if (generation !== this.generation || this.stopped || epoch !== this.readBatchEpoch) return;
-    // A missing message was purged with its channel: it is gone and is never read again. Any other failure leaves the old ticks on
-    // screen with the out-of-date notice, and its messages are retried together (BF-4).
-    const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
-    const retryFailed = (): Promise<unknown> => { const owed = failedIDs.filter((id) => this.staleReads.get(`message:${id}`) === retryFailed); return owed.length ? this.refetchReadStates(generation, owed) : Promise.resolve(); };
-    for (const outcome of outcomes) if (outcome.failed !== undefined) this.readFailed(`message:${outcome.id}`, outcome.failed, retryFailed);
+  /** The answer to the changes the page owed: shown messages' ticks, reactions and question cards move forward only (B-1, B-2). */
+  private applyChanges(outcomes: Array<{id: string; message?: Message; gone?: true; failed?: unknown}>): void {
+    if (!outcomes.length) return;
+    // A missing message was purged with its channel: it is gone and is never read again. A failure leaves the old ticks on screen with the out-of-date notice (the ledger keeps it owed).
     const results = outcomes.map((outcome) => ({id: outcome.id, message: outcome.message, failed: outcome.failed !== undefined}));
     const answered = results.filter((result) => !result.failed);
     if (!answered.length) return;
     const found = new Map<string, Message>();
     const gone = new Set<string>();
-    for (const result of answered) this.readSucceeded(`message:${result.id}`);
     // One note for the whole batch, so a question batch among them notifies once.
     const fetched = answered.filter((result) => result.message);
     const noted = this.noteCopies(fetched.map((result) => result.message!));
@@ -1959,7 +1950,7 @@ export class RoomController {
 
   private readSucceeded(kind: string): void {
     if (!this.staleReads.delete(kind)) return;
-    if (this.staleReads.size === 0) this.patch({outOfDate: false});
+    this.syncNotice();
   }
 
   /** Refresh on the out-of-date notice: forgets what failed and reads the room again once; whatever fails again is reported again. */
@@ -1967,7 +1958,9 @@ export class RoomController {
     const retryHosts = this.staleReads.has("worker:hosts");
     const retryOpen = this.staleReads.has("worker:open");
     this.staleReads.clear();
+    this.owed.requeueFailed();
     this.patch({outOfDate: false});
+    this.armOwed(this.generation, 50, "all");
     await Promise.all([this.refreshInbox(), this.resynchronize("refresh"), this.refreshQuestionCount(), this.sidebarOrder.load(), ...(retryHosts ? [this.workers.refreshHosts()] : []), ...(retryOpen ? [this.workers.refreshOpen()] : [])]);
   }
 

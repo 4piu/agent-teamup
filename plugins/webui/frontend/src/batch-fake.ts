@@ -19,3 +19,11 @@ export async function answerBatch(path: string, read: (id: string) => unknown | 
   }
   return {messages, missing_message_ids: missing};
 }
+
+/** Test seam: announces the messages to the controller's owed ledger and reads them now, as the collection time would (OL-2, OL-3). */
+export async function deliverArrivals(controller: unknown, ids: string[]): Promise<void> {
+  const inner = controller as {generation: number; owed: {raise(id: string, kind: "arrival"): void; startRead(): string[] | undefined}; readOwed(generation: number, ids: string[]): Promise<void>};
+  for (const id of ids) inner.owed.raise(id, "arrival");
+  const sent = inner.owed.startRead();
+  if (sent) await inner.readOwed(inner.generation, sent);
+}

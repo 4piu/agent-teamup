@@ -98,7 +98,10 @@ describe("BF-5, BF-6 a hidden tab reads what notifies and catches up when shown"
     const mark = room.requests.length;
     show("visible"); room.runTimers(); await settle(60);
     expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
-    expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
+    // OL-5: the refresh settles the rows it read; a retained older row it didn't read is read afterwards, one read out at a time, at most 100 IDs each.
+    const reads = room.since(mark).filter(path => batchPath.test(path)).map(idsOf);
+    expect(reads.length).toBeLessThanOrEqual(2);
+    for (const ids of reads) expect(ids.length).toBeLessThanOrEqual(100);
     controller.stop();
   });
 });
@@ -107,21 +110,24 @@ describe("BF-5, BF-6 a hidden tab reads what notifies and catches up when shown"
 const runOnly = (room: PathsRoom, delay: number) => { const timer = room.timers.filter(item => item.delay === delay && !item.cancelled).at(-1)!; timer.cancelled = true; timer.callback(); };
 
 describe("BF-4 a failed batch has one retry, not one per message", () => {
-  it("the IDs of a failed arrival batch and of a failed change batch share one retry each", async () => {
+  it("the IDs of a failed arrival batch and of a failed change batch are each one request, and stay owed until read", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40)});
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const stale = () => (controller as unknown as {staleReads: Map<string, () => unknown>}).staleReads;
+    const owed = () => (controller as unknown as {owed: {entriesOf(): Array<{id: string; kind: string; state: string}>}}).owed.entriesOf();
     room.failing.set("/api/v1/messages:batch-get", 503);
+    const mark = room.requests.length;
     for (const item of range(41, 43)) { room.channels.get(channelA)!.push(item); room.durable(item.accepted_sequence + 100, "message.accepted", "message", item.id); }
     runOnly(room, 50); await settle(60);
-    expect([...stale().keys()].filter(key => key.startsWith("accepted:"))).toHaveLength(3);
-    expect(new Set(stale().values()).size).toBe(1);
-    stale().clear();
+    expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toHaveLength(1);
+    expect(owed().filter(entry => entry.kind === "arrival" && entry.state === "failed")).toHaveLength(3);
+    expect(controller.current().outOfDate).toBe(true);
     room.failing.set("/api/v1/messages:batch-get", 503);
     for (let index = 1; index <= 3; index++) room.durable(2000 + index, "message.reactions.updated", "message", `msg_${channelA}_${index}`);
+    const next = room.requests.length;
     runOnly(room, 100); await settle(60);
-    expect([...stale().keys()].filter(key => key.startsWith("message:"))).toHaveLength(3);
-    expect(new Set(stale().values()).size).toBe(1);
+    // The change read also carries the failed arrivals (OL-3: every queued or failed entry, up to 100); one request.
+    expect(room.since(next).filter(path => batchPath.test(path))).toHaveLength(1);
+    expect(owed().filter(entry => entry.state === "failed").length).toBe(6);
     controller.stop();
   });
 });
@@ -170,7 +176,8 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
   });
 
   it("an ID that recovered and failed again is asked by one retry only", async () => {
-    const {room, controller} = await started({[channelA]: range(1, 40)});
+    const {room, controller} = await started({[channelA]: range(1, 300)});
+    while (controller.current().hasMore) await controller.loadOlder();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     room.failing.set("/api/v1/messages:batch-get", 503);
     change(room, 4001, 1); change(room, 4002, 2);
@@ -180,12 +187,13 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     room.failing.set("/api/v1/messages:batch-get", 503);
     change(room, 4004, 2); change(room, 4005, 3);
     runOnly(room, 100); await settle(60);
+    expect(controller.current().outOfDate).toBe(true);
     const mark = room.requests.length;
-    const stale = () => (controller as unknown as {staleReads: Map<string, () => Promise<unknown>>}).staleReads;
-    for (const retry of new Set(stale().values())) await retry();
-    await settle(60);
+    await reconnect(room); room.runTimers(); await settle(60);
     const asked = room.since(mark).filter(path => batchPath.test(path)).flatMap(idsOf).sort();
-    expect(asked).toEqual([1, 2, 3].map(index => `msg_${channelA}_${index}`));
+    // Row 1 recovered with the second read (it was carried with the failed entries); rows 2 and 3 failed again and are asked once.
+    expect(asked).toEqual([2, 3].map(index => `msg_${channelA}_${index}`));
+    expect(controller.current().outOfDate).toBe(false);
     controller.stop();
   });
 
@@ -235,5 +243,233 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     show("visible"); room.runTimers(); await settle(60);
     expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[older]]);
     controller.stop();
+  });
+});
+
+// A-12: the replays of the reviewer's four findings (OL-4, OL-5, OL-6), as the ledger answers them.
+
+describe("BF-4/BF-6 reconnect retains only the work actually owed", () => {
+  const change = (room: PathsRoom, sequence: number, index: number) =>
+    room.durable(sequence, "message.reactions.updated", "message", message(index).id);
+  const reconnect = async (room: PathsRoom) => {
+    const timerCount = room.timers.length;
+    room.sources.at(-1)!.onerror!();
+    const retry = room.timers[timerCount];
+    retry.cancelled = true;
+    retry.callback();
+    await settle(60);
+    room.sources.at(-1)!.onopen!();
+    await settle(60);
+  };
+
+  it("a reconnect serves previously failed shown rows already covered by its latest page", async () => {
+    const {room,controller}=await started({[channelA]:range(1,40)});
+    try {
+      room.failing.set("/api/v1/messages:batch-get",503);
+      change(room,2001,1); change(room,2002,2);
+      runOnly(room,100); await settle(60);
+      change(room,2003,2);
+      runOnly(room,100); await settle(60);
+      room.failing.set("/api/v1/messages:batch-get",503);
+      change(room,2004,2); change(room,2005,3);
+      runOnly(room,100); await settle(60);
+      const mark=room.requests.length;
+      await reconnect(room);
+      expect(room.since(mark).filter(path=>batchPath.test(path)).flatMap(idsOf).sort())
+        .toEqual([]);
+    } finally {controller.stop();}
+  });
+
+  it("a hidden reconnect keeps a failed change for a retained row outside the latest page", async () => {
+    const {room,controller}=await started({[channelA]:range(1,190)});
+    try {
+      await controller.loadOlder();
+      const id=message(1).id;
+      const row=()=>controller.current().messages.find(row=>row.id===id);
+      const reactions=()=>row()?.reactions?.items;
+      expect(row()).toBeDefined();
+      expect(reactions()).toBeUndefined();
+      const reaction={emoji:"👍",count:1,reacted_by_caller:false,member_ids:["mem_other"],more_members:0};
+      room.channels.get(channelA)![0]=message(1,channelA,{reactions:{sequence:1,items:[reaction],more_emoji:0,next_cursor:null}});
+      room.failing.set("/api/v1/messages:batch-get",503);
+      change(room,2001,1); runOnly(room,100); await settle(60);
+      expect(controller.current().outOfDate).toBe(true);
+      show("hidden");
+      const mark=room.requests.length;
+      await reconnect(room);
+      expect(room.since(mark).filter(path=>batchPath.test(path))).toHaveLength(0);
+      expect(row()).toBeDefined();
+      expect(reactions()).toBeUndefined();
+      show("visible");
+      room.runTimers(); await settle(60);
+      expect(reactions()).toEqual([reaction]);
+    } finally {controller.stop();}
+  });
+});
+
+describe("BF-4/BF-6 reconnect accounts for outstanding changes to retained rows", () => {
+  const batch = "/api/v1/messages:batch-get";
+  const reconnect = async (room: PathsRoom) => {
+    const timerCount = room.timers.length;
+    room.sources.at(-1)!.onerror!();
+    const retry = room.timers[timerCount];
+    retry.cancelled = true;
+    retry.callback();
+    await settle(60);
+    room.sources.at(-1)!.onopen!();
+    await settle(60);
+  };
+  const prepare = async () => {
+    const {room, controller} = await started({[channelA]: range(1, 190)});
+    await controller.loadOlder();
+    const id = message(1).id;
+    const row = () => controller.current().messages.find(item => item.id === id);
+    expect(row()).toBeDefined();
+    expect(row()?.reactions?.items).toBeUndefined();
+    const reaction = {emoji:"👍", count:1, reacted_by_caller:false, member_ids:["mem_other"], more_members:0};
+    const updated = message(1, channelA, {reactions:{sequence:1, items:[reaction], more_emoji:0, next_cursor:null}});
+    room.channels.get(channelA)![0] = updated;
+    const change = () => room.durable(2001, "message.reactions.updated", "message", id);
+    return {room, controller, id, row, reaction, updated, change};
+  };
+
+  it("a visible reconnect retries a failed change to a retained older row once", async () => {
+    const {room, controller, id, row, reaction, change} = await prepare();
+    try {
+      room.failing.set(batch, 503);
+      change();
+      runOnly(room, 100);
+      await settle(60);
+      expect(controller.current().outOfDate).toBe(true);
+      const mark = room.requests.length;
+      await reconnect(room);
+      room.runTimers();
+      await settle(60);
+      expect(row()?.reactions?.items).toEqual([reaction]);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[id]]);
+    } finally { controller.stop(); }
+  });
+
+  it("a hidden reconnect preserves a retained older row's first change read when superseding it", async () => {
+    const {room, controller, id, row, reaction, updated, change} = await prepare();
+    try {
+      let finish!: (reply: {messages: [typeof updated]; missing_message_ids: string[]}) => void;
+      room.extra.set(batch, () => new Promise(resolve => { finish = resolve; }));
+      const mark = room.requests.length;
+      change();
+      runOnly(room, 100);
+      await settle(60);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[id]]);
+      expect(finish).toBeTypeOf("function");
+      room.extra.delete(batch);
+      show("hidden");
+      await reconnect(room);
+      expect(row()).toBeDefined();
+      finish({messages:[updated], missing_message_ids:[]});
+      await settle(60);
+      show("visible");
+      room.runTimers();
+      await settle(60);
+      expect(row()?.reactions?.items).toEqual([reaction]);
+    } finally { controller.stop(); }
+  });
+});
+
+describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
+  const batch = "/api/v1/messages:batch-get";
+  const openRetry = async (room: PathsRoom, timer: {callback: () => void; cancelled: boolean}) => {
+    timer.cancelled = true;
+    timer.callback();
+    await settle(60);
+    room.sources.at(-1)!.onopen!();
+    await settle(60);
+  };
+  const reconnect = async (room: PathsRoom) => {
+    const timerCount = room.timers.length;
+    room.sources.at(-1)!.onerror!();
+    await openRetry(room, room.timers[timerCount]);
+  };
+
+  it("an earlier answer cannot release the later in-flight change to the same retained row", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 190)});
+    try {
+      await controller.loadOlder();
+      const id = message(1).id;
+      const row = () => controller.current().messages.find(item => item.id === id);
+      expect(row()).toBeDefined();
+      const one = {emoji:"👍", count:1, reacted_by_caller:false, member_ids:["mem_other"], more_members:0};
+      const two = {...one, count:2, member_ids:["mem_other", "mem_third"]};
+      const withReaction = (sequence: number, reaction: typeof one) => message(1, channelA, {
+        reactions:{sequence, items:[reaction], more_emoji:0, next_cursor:null},
+      });
+      const pending: Array<(reply: {messages: ReturnType<typeof message>[]; missing_message_ids: string[]}) => void> = [];
+      room.extra.set(batch, () => new Promise(resolve => { pending.push(resolve); }));
+      const first = withReaction(1, one), second = withReaction(2, two);
+      room.channels.get(channelA)![0] = first;
+      room.durable(2001, "message.reactions.updated", "message", id);
+      runOnly(room, 100); await settle(60);
+      room.channels.get(channelA)![0] = second;
+      room.durable(2002, "message.reactions.updated", "message", id);
+      runOnly(room, 100); await settle(60);
+      // OL-3: one read is out at a time; the second change raised the entry's generation and waits.
+      expect(pending).toHaveLength(1);
+      show("hidden");
+      pending[0]({messages:[first], missing_message_ids:[]});
+      await settle(60);
+      expect(row()?.reactions?.items).toEqual([one]);
+      room.extra.delete(batch);
+      await reconnect(room);
+      expect(pending).toHaveLength(1);
+      // OL-4: the answered read didn't settle the entry (its generation moved); it is read again once the tab is shown.
+      show("visible"); room.runTimers(); await settle(60);
+      expect(row()?.reactions?.items).toEqual([two]);
+      expect((controller as unknown as {owed: {size(): number}}).owed.size()).toBe(0);
+    } finally { controller.stop(); }
+  });
+
+  it("a failed arrival beyond the refreshed around-window remains counted", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 190)});
+    try {
+      expect(await controller.openAround(message(1).id)).toBe(true);
+      expect(controller.current().hasNewer).toBe(true);
+      expect(controller.current().newerCount).toBe(0);
+      const arrived = message(191);
+      room.channels.get(channelA)!.push(arrived);
+      room.failing.set(batch, 503);
+      room.durable(2001, "message.accepted", "message", arrived.id);
+      runOnly(room, 50); await settle(60);
+      expect(controller.current().outOfDate).toBe(true);
+      await reconnect(room);
+      room.runTimers(); await settle(60);
+      expect(controller.current().messages.at(-1)?.accepted_sequence).toBe(101);
+      expect(controller.current().newerCount).toBe(1);
+      expect(controller.current().outOfDate).toBe(false);
+    } finally { controller.stop(); }
+  });
+
+  it("a failed reconnect refresh keeps the retained change owed for the next refresh", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 190)});
+    try {
+      await controller.loadOlder();
+      const id = message(1).id;
+      const row = () => controller.current().messages.find(item => item.id === id);
+      const reaction = {emoji:"👍", count:1, reacted_by_caller:false, member_ids:["mem_other"], more_members:0};
+      room.channels.get(channelA)![0] = message(1, channelA, {reactions:{sequence:1, items:[reaction], more_emoji:0, next_cursor:null}});
+      room.failing.set(batch, 503);
+      room.durable(2001, "message.reactions.updated", "message", id);
+      runOnly(room, 100); await settle(60);
+      expect(controller.current().outOfDate).toBe(true);
+      room.failing.set("/api/v1/snapshot", 503);
+      const mark = room.requests.length;
+      await reconnect(room);
+      expect(controller.current().connection).toBe("lost");
+      expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
+      const retry = room.timers.filter(item => item.delay === 250 && !item.cancelled).at(-1)!;
+      await openRetry(room, retry);
+      room.runTimers(); await settle(60);
+      expect(controller.current().connection).toBe("connected");
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[id]]);
+      expect(row()?.reactions?.items).toEqual([reaction]);
+    } finally { controller.stop(); }
   });
 });

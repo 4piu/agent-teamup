@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import {answerBatch} from "./batch-fake";
+import {answerBatch, deliverArrivals} from "./batch-fake";
 import {act, useEffect, useState} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
@@ -38,8 +38,7 @@ it("A-2 keeps following through a no-input layout displacement and the 300-row b
   height=5407;client=628;element.scrollTop=4711;
   await act(async()=>element.dispatchEvent(new Event("scroll")));
   expect(element.scrollHeight-element.scrollTop-element.clientHeight).toBe(0);
-  const accepted=controller as unknown as {applyAccepted(generation:number,ids:string[]):Promise<void>};
-  for(let n=41;n<=361;n++)await act(async()=>accepted.applyAccepted(0,[`m${n}`]));
+  for(let n=41;n<=361;n++)await act(async()=>deliverArrivals(controller,[`m${n}`]));
   expect(controller.current().messages).toHaveLength(300);
   expect(controller.current().messages.at(-1)?.id).toBe("m361");
   expect(controller.current().hasNewer).toBe(false);

@@ -436,11 +436,6 @@
   },
   {
     "file": "state.ts",
-    "text": "accepted:",
-    "reason": "prefix of a read kind compared as data (accepted:<id>); an identifier, never shown"
-  },
-  {
-    "file": "state.ts",
     "text": "Teamup room synchronization failed:",
     "reason": "console log prefix; written to the console only, never shown on the page"
   },

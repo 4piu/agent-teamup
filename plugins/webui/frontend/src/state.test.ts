@@ -341,11 +341,12 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   const c=await jumpWithArrival((t,_s,announce)=>{t.messageReads.set("msg_401",[peer(401)]);announce(401);},t=>t.responses.push(raceRange(362,401,true)));
   expect(c.current().messages.at(-1)?.accepted_sequence).toBe(401);expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
- it("Jump does not show a gap when an earlier announcement's own read fails: the latest page is read again",async()=>{
+ it("Jump does not show a gap when an earlier announcement's own read fails: it is read again with the next read (OL-4)",async()=>{
   const slow=deferred<Message>();
   const c=await jumpWithArrival((t,_s,announce)=>{
-    t.messageReads.set("msg_401",[slow.promise]);t.messageReads.set("msg_402",[peer(402)]);announce(401);announce(402);
+    t.messageReads.set("msg_401",[slow.promise,peer(401)]);t.messageReads.set("msg_402",[peer(402)]);announce(401);announce(402);
   },t=>{slow.reject(new HTTPError(503,"unavailable"));t.responses.push(raceRange(303,402,true));},raceRange(301,400));
+  await settle();
   expect(c.current().messages.slice(-3).map(m=>m.accepted_sequence)).toEqual([400,401,402]);
   expect(c.current()).toMatchObject({hasNewer:false,newerCount:0});c.stop();
  });
@@ -1738,9 +1739,10 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.messageReads.set("msg_6",[tracked("msg_other",6,[["mem_agent","unseen"]])]);
       source.emit("durable.event",accepted(4,"msg_6"));await fire(transport);
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_agent","unseen"]]))];
+      transport.responses=[snapshot(4),history(tracked("msg_1",1,[["mem_agent","unseen"]]),tracked("msg_6",6,[["mem_agent","unseen"]]))];
       await fire(transport);
       expect(snapshots()).toBe(3);
+      expect(controller.current().outOfDate).toBe(false);
       // PS-6: a burst of up to 40 announcements is applied message by message, with no room scan.
       const messageReads=()=>transport.requests.filter((path)=>/^\/api\/v1\/messages:batch-get\?message_ids=msg_bulk/.test(path)).length;
       for(let index=0;index<40;index++){
@@ -1788,8 +1790,10 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       // P-1: more than 40 announced together (the replay after a dropped stream) is one window read, not one read each.
       transport.responses=[snapshot(101),history(...Array.from({length:40},(_,index)=>tracked(`msg_latest_${index}`,62+index,[["mem_agent","unseen"]])))];
       for(let index=0;index<41;index++) source.emit("durable.event",accepted(60+index,`msg_page_extra_${index}`));
+      for(let index=0;index<41;index++) transport.messageReads.set(`msg_page_extra_${index}`,[new HTTPError(404)]);
       await fire(transport);await fire(transport);
-      expect(reads()).toBe(1);
+      // OL-5: the refresh read the window once; the announced messages it didn't read are read once after it (they are gone here).
+      expect(reads()).toBe(2);
       expect(snapshots()).toBe(2);
       expect(idsOf(controller)).toHaveLength(40);
     });

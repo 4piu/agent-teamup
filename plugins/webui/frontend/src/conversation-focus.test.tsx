@@ -3,7 +3,7 @@
 // event arrives later: Chromium has scrolled before the focus event, WebKit applies the reveal 10 to 210 ms after it, and in both the list can
 // resize (rows mounting at the new position) before the event is delivered. Every order of those events is checked against one reference:
 // a reader the focus or a hand moved away is never pulled back to the bottom, and a reader nothing moved keeps following the latest.
-import {answerBatch} from "./batch-fake";
+import {answerBatch, deliverArrivals} from "./batch-fake";
 import {act, useEffect, useState} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach, beforeEach, expect, it, vi} from "vitest";
@@ -100,7 +100,6 @@ const longer: Event[][] = [
 it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(sequence => !unrealistic(sequence)).map(sequence => [sequence.join(" > "), sequence] as const))("%s", async (_name, sequence) => {
   const {controller, element, pager} = await mount();
   expect(element.scrollTop).toBe(4450);
-  const accepted = controller as unknown as {applyAccepted(generation: number, ids: string[]): Promise<void>};
   // Whether the focused control is in the scroller's view: out of view at a focus the browser must reveal, in view once its reveal is applied.
   let pagerIn = true;
   pager.getBoundingClientRect = () => pagerIn ? new DOMRect(0, 40, 100, 20) : new DOMRect(0, -4000, 100, 20);
@@ -128,7 +127,7 @@ it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(se
     else if (event === "mdReveal") { away = element.scrollTop; await act(async () => { element.dispatchEvent(new CustomEvent("teamup-focus-reveal")); }); }
     else if (event === "jumpLatest") { away = undefined; window.dispatchEvent(new Event("pointerup")); await act(async () => scroll.jumpToLatest()); }
     else if (event === "jumpTo") { element.scrollTop = 2000; away = 2000; pagerIn = false; await act(async () => scroll.recordPlacement()); }
-    else if (event === "send") { height += 100; away = undefined; window.dispatchEvent(new Event("keyup")); await act(async () => accepted.applyAccepted(0, [`m${1000 + next++}`])); }
+    else if (event === "send") { height += 100; away = undefined; window.dispatchEvent(new Event("keyup")); await act(async () => deliverArrivals(controller, [`m${1000 + next++}`])); }
     else if (event === "wheelStay") await act(async () => { element.dispatchEvent(new WheelEvent("wheel", {deltaY: away === 0 ? -100 : 100})); element.dispatchEvent(new Event("scrollend")); });
     else if (event === "composer") await act(async () => { scroll.preserveLayout(() => { height += 100; }); });
     else if (event === "focusWithin") await act(async () => { pager.dispatchEvent(new FocusEvent("focusout", {bubbles: true, relatedTarget: element.querySelector("ol")})); });
@@ -137,11 +136,11 @@ it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(se
     else if (event === "deliverGrow") { height += 314; await act(async () => element.dispatchEvent(new Event("scroll"))); }
     else if (event === "resize") { height += 314; await act(async () => observers.slice().forEach(callback => callback([]))); }
     else if (event === "grow") height += 314;
-    else if (event === "append") { height += 100; await act(async () => accepted.applyAccepted(0, [`m${next++}`])); }
+    else if (event === "append") { height += 100; await act(async () => deliverArrivals(controller, [`m${next++}`])); }
     else if (event === "appendTrim") {
       const trimmed = 600;
       if (away === undefined) { height += 100 - trimmed; element.scrollTop = element.scrollTop - trimmed; } else height += 100;
-      await act(async () => accepted.applyAccepted(0, [`m${next++}`]));
+      await act(async () => deliverArrivals(controller, [`m${next++}`]));
     }
     else if (event === "toBottom") { element.dispatchEvent(new WheelEvent("wheel", {deltaY: 100})); element.scrollTop = height; away = undefined; pagerIn = false; await act(async () => element.dispatchEvent(new Event("scroll"))); element.dispatchEvent(new Event("scrollend")); }
     else { element.dispatchEvent(new WheelEvent("wheel", {deltaY: -100})); element.scrollTop = 1000; away = 1000; pagerIn = false; await act(async () => element.dispatchEvent(new Event("scroll"))); }
@@ -158,14 +157,13 @@ it.each([...[1, 2, 3].flatMap(length => sequences(length)), ...longer].filter(se
 // which no size-based test can tell apart from a resize. The control being in view is what marks the move as the focus's.
 it.each(["deliverGrow", "observer", "append"] as const)("a 100 px reveal with 120 px of growth is not followed back down (%s)", async (first) => {
   const {controller, element, pager} = await mount();
-  const accepted = controller as unknown as {applyAccepted(generation: number, ids: string[]): Promise<void>};
   let pagerIn = false;
   pager.getBoundingClientRect = () => pagerIn ? new DOMRect(0, 40, 100, 20) : new DOMRect(0, -40, 100, 20);
   await act(async () => { pager.dispatchEvent(new FocusEvent("focusin", {bubbles: true})); });
   element.scrollTop = 4350; pagerIn = true; height += 120;
   if (first === "deliverGrow") await act(async () => element.dispatchEvent(new Event("scroll")));
   else if (first === "observer") await act(async () => observers.slice().forEach(callback => callback([])));
-  else await act(async () => accepted.applyAccepted(0, ["m41"]));
+  else await act(async () => deliverArrivals(controller, ["m41"]));
   await act(async () => element.dispatchEvent(new Event("scroll")));
   expect(element.scrollTop).toBe(4350);
   expect(scroll.atBottom).toBe(false);

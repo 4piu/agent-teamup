@@ -1,0 +1,105 @@
+/**
+ * AT-469 OL-1 to OL-7: the one record of the message reads the page still owes, for announced arrivals and for changes to shown messages.
+ * It does no reading: the controller sends the reads and tells the ledger what happened, and the ledger is the only place an owed ID lives.
+ * Every call applies in the order it is made (one serialized state machine, AGENTS §9).
+ */
+export type OwedKind = "arrival" | "change";
+export type OwedState = "queued" | "held" | "reading" | "failed";
+export interface OwedEntry {id: string; kind: OwedKind; generation: number; state: OwedState}
+/** How an answered read settled one ID: its message was found or is missing (`settled`), the read failed, or the answer was discarded (`released`, no notice). */
+export type OwedOutcome = "settled" | "failed" | "released";
+
+/** The most IDs one ledger read carries (OL-3, and the room's limit). */
+export const owedReadLimit = 100;
+
+export class OwedLedger {
+  private readonly entries = new Map<string, OwedEntry>();
+  /** The generation of each entry in the read that is out, as it was when the read was sent (OL-3); empty when none is out. */
+  private sent = new Map<string, number>();
+  private clock = 0;
+  private hidden = false;
+
+  /** OL-2: an announcement or a change raises the ID's generation, creating its entry `queued` (or `held` for a change while the tab is hidden). */
+  raise(id: string, kind: OwedKind): void {
+    const entry = this.entries.get(id);
+    const generation = ++this.clock;
+    if (!entry) { this.entries.set(id, {id, kind, generation, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
+    entry.generation = generation;
+    // An arrival is read while hidden too, so it outranks a change to the same ID.
+    if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
+  }
+
+  /** OL-7: hiding holds the queued changes; showing queues every held entry. */
+  setHidden(hidden: boolean): void {
+    this.hidden = hidden;
+    for (const entry of this.entries.values()) {
+      if (hidden && entry.kind === "change" && entry.state === "queued") entry.state = "held";
+      else if (!hidden && entry.state === "held") entry.state = "queued";
+    }
+  }
+
+  /** OL-3: the entries the next read carries, up to the limit, in event order; undefined while a read is out or when nothing can be read. */
+  startRead(): string[] | undefined {
+    if (this.sent.size) return undefined;
+    const eligible = [...this.entries.values()].filter((entry) => (entry.state === "queued" || entry.state === "failed") && (entry.kind === "arrival" || !this.hidden))
+      .sort((a, b) => a.generation - b.generation).slice(0, owedReadLimit);
+    if (!eligible.length) return undefined;
+    for (const entry of eligible) { this.sent.set(entry.id, entry.generation); entry.state = "reading"; }
+    return eligible.map((entry) => entry.id);
+  }
+
+  /** OL-4: the read that is out answered. An entry whose generation moved since sending goes back to `queued` whatever the outcome. */
+  finishRead(outcome: (id: string) => OwedOutcome): void {
+    const sent = this.sent;
+    this.sent = new Map();
+    for (const [id, generation] of sent) {
+      const entry = this.entries.get(id);
+      if (!entry || entry.state !== "reading") continue; // a refresh settled it meanwhile (OL-5)
+      const result = outcome(id);
+      if (entry.generation !== generation || result === "released") entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
+      else if (result === "failed") entry.state = "failed";
+      else this.entries.delete(id);
+    }
+  }
+
+  /** The Retry on the notice: failed entries are asked for again with the next read. */
+  requeueFailed(): void {
+    for (const entry of this.entries.values()) if (entry.state === "failed") entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
+  }
+
+  /** OL-5: a refresh records every entry's generation when it starts. */
+  refreshStart(): ReadonlyMap<string, number> {
+    return new Map([...this.entries.values()].map((entry) => [entry.id, entry.generation]));
+  }
+
+  /**
+   * OL-5: when the refresh answers it removes each entry whose ID the refreshed window contains and whose generation hasn't moved since it
+   * started. Every other entry stays. A read that was out still settles by `finishRead` if it answers afterwards.
+   */
+  refreshEnd(started: ReadonlyMap<string, number>, covered: ReadonlySet<string>): void {
+    for (const entry of [...this.entries.values()]) {
+      if (covered.has(entry.id) && started.get(entry.id) === entry.generation) {
+        this.entries.delete(entry.id); // a read still out for it is accounted for when it answers (finishRead skips a missing entry)
+      }
+    }
+  }
+
+  /** A channel change empties the window: the changes owed for rows that are no longer shown are dropped (arrivals stay). */
+  dropChanges(): void {
+    for (const entry of [...this.entries.values()]) if (entry.kind === "change") this.entries.delete(entry.id);
+  }
+
+  /** OL-1: the notice shows while any entry is failed. */
+  /** Whether any entry waits in `queued` (a change held while hidden isn't one). */
+  hasQueued(): boolean { return [...this.entries.values()].some((entry) => entry.state === "queued"); }
+  hasFailed(): boolean { return [...this.entries.values()].some((entry) => entry.state === "failed"); }
+  isHidden(): boolean { return this.hidden; }
+  readOut(): boolean { return this.sent.size > 0; }
+  size(): number { return this.entries.size; }
+  get(id: string): OwedEntry | undefined { const entry = this.entries.get(id); return entry && {...entry}; }
+  entriesOf(): OwedEntry[] { return [...this.entries.values()].map((entry) => ({...entry})).sort((a, b) => a.id.localeCompare(b.id)); }
+  /** The queued entries of one kind (the limit of 40 decides between a read and a refresh, BF-4). */
+  queued(kind: OwedKind): number {
+    return [...this.entries.values()].filter((entry) => entry.kind === kind && (entry.state === "queued" || entry.state === "failed")).length;
+  }
+}
