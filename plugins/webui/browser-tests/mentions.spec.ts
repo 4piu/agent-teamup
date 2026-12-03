@@ -129,7 +129,7 @@ test("picker keeps every candidate and follows saved member order", async ({page
   await expect(options.last()).toBeVisible();
   expect(await list.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
   const box = page.getByRole("textbox", {name: "Message", exact: true});
-  for (let index = 0; index < 10; index++) await box.press("ArrowDown");
+  for (let index = 0; index < 9; index++) await box.press("ArrowDown");
   await expect(box).toHaveAttribute("aria-activedescendant", await options.nth(9).getAttribute("id") ?? "missing-option-id");
   await expect(options.nth(9)).toBeInViewport();
 });

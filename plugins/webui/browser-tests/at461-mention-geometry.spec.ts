@@ -125,10 +125,17 @@ for (const theme of ["light", "dark"] as const) {
     const activeIndex = () => options.evaluateAll(rows => rows.findIndex(row => row.getAttribute("aria-selected") === "true"));
     await expect.poll(activeIndex, "the list starts on its first option").toBe(0);
     const active = options.nth(0);
-    const colours = await active.evaluate(element => ({
-      active: getComputedStyle(element).backgroundColor,
-      accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
-    }));
+    const colours = await active.evaluate(element => {
+      const probe = document.createElement("span");
+      probe.style.background = "var(--accent)";
+      document.body.append(probe);
+      const result = {
+        active: getComputedStyle(element).backgroundColor,
+        accent: getComputedStyle(probe).backgroundColor,
+      };
+      probe.remove();
+      return result;
+    });
     expect.soft(colours.active, `the active option paints the page's accent: ${JSON.stringify(colours)}`).toBe(colours.accent);
     expect.soft(colours.active, "the active option is visibly marked").not.toMatch(/^(rgba\(0, 0, 0, 0\)|transparent)$/);
 
