@@ -424,22 +424,40 @@ func TestAT459IdleReminder(t *testing.T) {
 		r.advance(time.Millisecond)
 		r.mail(q, r.reminder(q))
 	})
-	for _, activity := range []struct {
-		name, sub string
-		count     int
-	}{{"busy", "busy", 0}, {"background", "idle", 1}} {
-		t.Run("A3_"+activity.name+"_cancels_notice", func(t *testing.T) {
+	for _, arm := range []struct {
+		name    string
+		replies bool
+	}{{"busy_then_idle", false}, {"busy_then_replies", true}} {
+		t.Run("A3_"+arm.name, func(t *testing.T) {
 			r := newReminderRoom(t)
 			q := r.ask("a3", r.agent, 4*time.Hour, r.operator)
 			r.report("running", "idle", nil, 0)
 			r.advance(15 * time.Minute)
-			r.mail(q, r.reminder(q))
-			r.advance(time.Minute)
-			r.report("running", activity.sub, nil, activity.count)
-			r.advance(time.Minute)
+			reminder := r.reminder(q)
+			r.mail(q, reminder)
+
+			r.report("running", "busy", nil, 0)
+			r.advance(2 * time.Minute)
+			r.mail(q, reminder)
+			want := []reminderMail{reminder}
+			if arm.replies {
+				_, err := r.repo.SendMessage(t.Context(), chat.ActorFromSession(r.agentSession.Session), chat.SendMessageRequest{
+					IdempotencyKey: "a3-answer", ChannelID: r.channel, RecipientIDs: []string{r.human},
+					ContentFormat: "text/plain", ContentText: "Confirmed.", Priority: "normal", ReplyToMessageID: q.id,
+				})
+				r.check(err)
+				r.receipt(q, r.agent, "replied")
+			} else {
+				r.receipt(q, r.agent, "none")
+				want = append(want, r.notice(q, "still idle"))
+			}
 			r.report("running", "idle", nil, 0)
+			r.advance(3*time.Minute - time.Millisecond)
+			r.mail(q, reminder)
+			r.advance(time.Millisecond)
+			r.mail(q, want...)
 			r.advance(time.Hour)
-			r.mail(q, r.reminder(q))
+			r.mail(q, want...)
 		})
 	}
 	for _, mode := range []string{"threaded", "cited"} {

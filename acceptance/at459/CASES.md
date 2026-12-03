@@ -1,13 +1,13 @@
 # AT-459 idle reminder acceptance
 
 Spec: `dev-notes/implementation/at459-idle-reminder.md`, including the
-host clarification at dev-notes `443b85f`.
+host clarification `443b85f` and the I-4/I-5 ruling `df4d63b`.
 
 | Case | Journey | Evidence |
 | --- | --- | --- |
 | A-1 | A managed worker reports running and idle with zero background work. Admit a request a minute later. Advance to the last millisecond before each threshold, then cross it. Advance another hour, short of the real deadline. | Exactly one private reminder to the worker at 15 minutes from admission and exactly one private notice to the sender 5 minutes later, with the specified text, UTC deadline, and message reference. No further mail. The original receipt row is identical. |
 | A-2 | Admit a request, report running and idle with two background tasks, advance one hour, then report zero. | Nothing during the hour. The first reminder arrives 15 minutes from the zero report. |
-| A-3 | Get a reminder, switch to busy for a minute, then return to idle. In a separate arm, keep the sub-state idle but report one background task instead. | The reminder is the only mail after another hour, including when quiet resumes before the old notice was due. |
+| A-3 | After the reminder, report busy for two minutes. Then return to idle, once without replying and once after replying while busy. Check just before and at five minutes from the reminder, then again after an hour. | With the receipt still open, one notice reaches the sender at +5 min and no second reminder is sent. With the receipt marked replied, no notice is sent even after the worker returns to idle. |
 | A-4 | Reply before the threshold, once through the thread and once by citing the message ID in a direct reply to the sender. | Each receipt goes to `replied`. Neither case produces idle mail. |
 | A-5 | Use a running worker with a two-minute deadline, then advance an hour. | The ordinary §11 reminder is the only mail. The receipt is `reminded` from the two-minute deadline onward. |
 | A-6 | Try stopped, needs attention, limited and human recipients in independent rooms. | Both stopped and needs attention send the corresponding private text to the sender once at 15 minutes. The limited and human cases receive no idle mail. |
