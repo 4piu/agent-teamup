@@ -110,7 +110,7 @@ describe("BF-5, BF-6 a hidden tab reads what notifies and catches up when shown"
   });
 });
 
-/** Runs only the newest waiting timer of one delay: the arrival collection (50 ms) or the change collection (100 ms), not the refetches a failure schedules. */
+/** Runs only the newest waiting timer of one delay: the collection time of the owed reads (100 ms), not the refetches a failure schedules. */
 /** Lets the collection time of the owed reads pass: runs the newest waiting wake-up of the start decision (a read or refresh that is out leaves none: its answer asks again, OL-9). */
 const runOnly = (room: PathsRoom, delay: number) => { const timer = room.timers.filter(item => item.delay <= delay && item.delay >= 50 && !item.cancelled).at(-1); if (!timer) return; timer.cancelled = true; timer.callback(); };
 
@@ -122,7 +122,7 @@ describe("BF-4 a failed batch has one retry, not one per message", () => {
     room.failing.set("/api/v1/messages:batch-get", 503);
     const mark = room.requests.length;
     for (const item of range(41, 43)) { room.channels.get(channelA)!.push(item); room.durable(item.accepted_sequence + 100, "message.accepted", "message", item.id); }
-    runOnly(room, 50); await settle(60);
+    runOnly(room, 100); await settle(60);
     expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toHaveLength(1);
     expect(owed().filter(entry => entry.kind === "arrival" && entry.state === "failed")).toHaveLength(3);
     expect(controller.current().outOfDate).toBe(true);
@@ -446,7 +446,7 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
       room.channels.get(channelA)!.push(arrived);
       room.failing.set(batch, 503);
       room.durable(2001, "message.accepted", "message", arrived.id);
-      runOnly(room, 50); await settle(60);
+      runOnly(room, 100); await settle(60);
       expect(controller.current().outOfDate).toBe(true);
       await reconnect(room);
       room.runTimers(); await settle(60);
@@ -522,7 +522,7 @@ describe("AT-469 review: the ledger at the controller boundary", () => {
       room.extra.set(batch, () => new Promise(resolve => { release = resolve; }));
       room.channels.get(channelA)!.push(first);
       room.durable(2001, "message.accepted", "message", first.id);
-      runOnly(room, 50); await settle(60);
+      runOnly(room, 100); await settle(60);
       expect(release).toBeTypeOf("function");
       room.extra.delete(batch);
       const mark = room.requests.length;
@@ -555,14 +555,14 @@ describe("AT-469 review: the ledger at the controller boundary", () => {
       room.extra.set(batch, () => new Promise(resolve => { release = resolve; }));
       room.channels.get(channelA)!.push(first);
       room.durable(2000, "message.accepted", "message", first.id);
-      runOnly(room, 50); await settle(60);
+      runOnly(room, 100); await settle(60);
       expect(release).toBeTypeOf("function");
       const mark = room.requests.length;
       room.channels.get(channelA)![0] = reacted(1);
       room.channels.get(channelA)!.push(arriving);
       room.durable(2001, "message.reactions.updated", "message", previous.id);
       room.durable(2002, "message.accepted", "message", arriving.id);
-      runOnly(room, 50);
+      runOnly(room, 100);
       runOnly(room, 100); await settle(60);
       room.extra.delete(batch);
       release({messages:[first], missing_message_ids:[]});
@@ -604,7 +604,7 @@ describe("OL-3 controller dispatch review", () => {
       room.extra.set(batch, () => new Promise(resolve => { release = resolve; }));
       room.channels.get(channelA)!.push(first);
       room.durable(2000, "message.accepted", "message", first.id);
-      runOnly(room, 50); await settle(60);
+      runOnly(room, 100); await settle(60);
       expect(release).toBeTypeOf("function");
       room.durable(2001, "message.reactions.updated", "message", message(1).id);
       runOnly(room, 100); await settle(60);
@@ -638,7 +638,7 @@ describe("OL-3 controller dispatch review", () => {
         room.channels.get(channelA)!.push(item);
         room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id);
       }
-      runOnly(room, 50); await settle(60);
+      runOnly(room, 100); await settle(60);
       expect(room.since(mark).filter(path => batchPath.test(path))).toEqual([]);
       expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
       room.extra.delete("/api/v1/snapshot");
@@ -652,9 +652,12 @@ describe("OL-3 controller dispatch review", () => {
 
   it("an overflow of rows outside this channel refreshes once then drains in 100-ID batches", async () => {
     const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [message(1, channelB)]});
+    let clock: {mockRestore(): void} | undefined;
     try {
       const mark = room.requests.length;
       const arrivals = range(41, 190, channelB);
+      // OL-17: event order is the time of the event, then the ID, so each arrival is raised a millisecond after the one before.
+      let millisecond = Date.now(); clock = vi.spyOn(Date, "now").mockImplementation(() => millisecond++);
       for (const item of arrivals) {
         room.channels.get(channelB)!.push(item);
         room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id);
@@ -667,7 +670,7 @@ describe("OL-3 controller dispatch review", () => {
         arrivals.slice(0, 100).map(item => item.id),
         arrivals.slice(100).map(item => item.id)
       ]);
-    } finally { controller.stop(); }
+    } finally { clock?.mockRestore(); controller.stop(); }
   });
 });
 
@@ -689,6 +692,7 @@ describe("OL-9 step 2 counts each kind on its own", () => {
 
 it("OL-9 drains queued arrivals after a full batch fails", async () => {
   const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [message(1, channelB)]});
+  let clock: {mockRestore(): void} | undefined;
   const arrivals = range(41, 190, channelB);
   let attempts = 0;
   room.extra.set("/api/v1/messages:batch-get", path => {
@@ -698,6 +702,8 @@ it("OL-9 drains queued arrivals after a full batch fails", async () => {
   });
   try {
     const mark = room.requests.length;
+    // OL-17: each arrival is raised a millisecond after the one before.
+    let millisecond = Date.now(); clock = vi.spyOn(Date, "now").mockImplementation(() => millisecond++);
     for (const item of arrivals) {
       room.channels.get(channelB)!.push(item);
       room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id);
@@ -708,7 +714,7 @@ it("OL-9 drains queued arrivals after a full batch fails", async () => {
     const reads = room.since(mark).filter(path => batchPath.test(path)).map(idsOf);
     expect(reads[0]).toEqual(arrivals.slice(0, 100).map(item => item.id));
     expect(reads[1]).toContain(arrivals[100].id);
-  } finally { controller.stop(); }
+  } finally { clock?.mockRestore(); controller.stop(); }
 });
 
 it("R-34a retries a read that fails while the reconnect refresh is out", async () => {
@@ -755,4 +761,63 @@ it("R-34a retries a read that fails while the reconnect refresh is out", async (
     expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[retained]]);
     expect(controller.current().outOfDate).toBe(false);
   } finally { controller.stop(); }
+});
+
+describe("OL-10 to OL-19: the closing rules", () => {
+  const ownedEntries = (controller: RoomController) => (controller as unknown as {owed: {entriesOf(): Array<{id: string; kind: string; state: string}>}}).owed.entriesOf();
+
+  it("OL-10, OL-11: Retry is one read of the failed entries at once, no refresh, and the notice stays until it answers", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      room.failing.set("/api/v1/messages:batch-get", 503);
+      const arrival = message(41); room.channels.get(channelA)!.push(arrival); room.durable(2001, "message.accepted", "message", arrival.id);
+      runOnly(room, 100); await settle(60);
+      expect(controller.current().outOfDate).toBe(true);
+      room.failing.delete("/api/v1/messages:batch-get");
+      const views: Array<boolean | undefined> = [];
+      controller.subscribe(view => views.push(view.outOfDate));
+      const mark = room.requests.length;
+      await controller.refreshOutOfDate(); await settle(60);
+      expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(0);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[arrival.id]]);
+      expect(controller.current().outOfDate).toBe(false);
+      expect(views.filter((value, index) => value === true && views[index - 1] === false)).toEqual([]); // OL-11: never off and on again
+      expect(ownedEntries(controller)).toEqual([]);
+    } finally { controller.stop(); }
+  });
+
+  it("OL-11: the notice is off while the stream is lost and shows again when it reopens", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      room.failing.set("/api/v1/messages:batch-get", 503);
+      const arrival = message(41); room.channels.get(channelA)!.push(arrival); room.durable(2001, "message.accepted", "message", arrival.id);
+      runOnly(room, 100); await settle(60);
+      expect(controller.current().outOfDate).toBe(true);
+      const timers = room.timers.length;
+      room.sources.at(-1)!.onerror!(); await settle(60);
+      expect(controller.current().connection).toBe("lost");
+      expect(controller.current().outOfDate).toBe(false);
+      const reconnectTimer = room.timers[timers]; reconnectTimer.cancelled = true; reconnectTimer.callback(); await settle(60);
+      room.sources.at(-1)!.onopen!();
+      expect(controller.current().outOfDate).toBe(true);
+    } finally { controller.stop(); }
+  });
+
+  it("OL-19: a ledger read and a reconnect's refresh answer tell the quotes to ask for their originals again", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    try {
+      let told = 0;
+      controller.onOriginalsRetry(() => { told++; });
+      const arrival = message(41); room.channels.get(channelA)!.push(arrival); room.durable(2001, "message.accepted", "message", arrival.id);
+      runOnly(room, 100); await settle(60);
+      expect(told).toBe(1);
+      const timers = room.timers.length;
+      room.sources.at(-1)!.onerror!(); await settle(60);
+      const reconnectTimer = room.timers[timers]; reconnectTimer.cancelled = true; reconnectTimer.callback(); await settle(60);
+      room.sources.at(-1)!.onopen!(); await settle(60);
+      expect(told).toBe(2);
+    } finally { controller.stop(); }
+  });
 });

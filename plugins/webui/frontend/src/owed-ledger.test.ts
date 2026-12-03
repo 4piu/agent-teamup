@@ -3,29 +3,31 @@ import {describe, expect, it} from "vitest";
 import {OwedLedger, owedReadLimit, type OwedKind, type OwedOutcome, type OwedState} from "./owed-ledger";
 
 // ---- The reference model: the rules OL-1 to OL-7 written as plainly as possible, sharing nothing with the ledger. ----
-interface ModelEntry {kind: OwedKind; generation: number; state: OwedState}
+interface ModelEntry {kind: OwedKind; generation: number; state: OwedState; raisedAt: number; retried: boolean}
 class Model {
   entries: Record<string, ModelEntry> = {};
   out: Record<string, number> | undefined;
   clock = 0;
   hidden = false;
-  event(id: string, kind: OwedKind) {
+  event(id: string, kind: OwedKind, now: number) {
     const generation = ++this.clock, entry = this.entries[id];
-    if (!entry) { this.entries[id] = {kind, generation, state: kind === "change" && this.hidden ? "held" : "queued"}; return; }
+    if (!entry) { this.entries[id] = {kind, generation, raisedAt: now, retried: false, state: kind === "change" && this.hidden ? "held" : "queued"}; return; }
     entry.generation = generation;
-    // A new event for a message whose read failed asks for it again (R-34a).
-    if (entry.state === "failed") entry.state = kind === "change" && this.hidden ? "held" : "queued";
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
+    // A new event for a message whose read failed asks for it again (R-34a, OL-15, OL-16, OL-17).
+    if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; entry.retried = true; }
   }
   hide() { this.hidden = true; for (const entry of Object.values(this.entries)) if (entry.kind === "change" && entry.state === "queued") entry.state = "held"; }
   show() { this.hidden = false; for (const entry of Object.values(this.entries)) if (entry.state === "held") entry.state = "queued"; }
+  /** OL-17: the time of the event, then the ID. */
+  order(x: string, y: string): number { return this.entries[x].raisedAt - this.entries[y].raisedAt || (x < y ? -1 : 1); }
   send(): string[] | undefined {
     if (this.out) return undefined;
     const readable = Object.keys(this.entries).filter((id) => this.entries[id].kind === "arrival" || !this.hidden)
-      .sort((x, y) => this.entries[x].generation - this.entries[y].generation);
+      .sort((x, y) => this.order(x, y));
     const queued = readable.filter((id) => this.entries[id].state === "queued").slice(0, owedReadLimit);
     const failed = readable.filter((id) => this.entries[id].state === "failed").slice(0, owedReadLimit - queued.length);
-    const ids = [...queued, ...failed].sort((x, y) => this.entries[x].generation - this.entries[y].generation);
+    const ids = [...queued, ...failed].sort((x, y) => this.order(x, y));
     if (!ids.length) return undefined;
     this.out = {};
     for (const id of ids) { this.out[id] = this.entries[id].generation; this.entries[id].state = "reading"; }
@@ -38,17 +40,17 @@ class Model {
       if (!entry || entry.state !== "reading") continue;
       const result = outcome(id);
       if (entry.generation !== out[id] || result === "released") entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
-      else if (result === "failed") entry.state = "failed";
+      else if (result === "failed") { entry.state = "failed"; entry.retried = false; }
       else delete this.entries[id];
     }
   }
-  retry() { for (const entry of Object.values(this.entries)) if (entry.state === "failed") entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; }
+  retry(now: number) { for (const entry of Object.values(this.entries)) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; entry.retried = true; } }
   refreshStart() { return Object.fromEntries(Object.entries(this.entries).map(([id, entry]) => [id, entry.generation])); }
   refreshEnd(started: Record<string, number>, covered: string[]) {
     for (const id of Object.keys(this.entries)) if (covered.includes(id) && started[id] === this.entries[id].generation) delete this.entries[id];
   }
-  notice() { return Object.values(this.entries).some((entry) => entry.state === "failed"); }
-  list() { return Object.entries(this.entries).map(([id, entry]) => ({id, ...entry})).sort((a, b) => a.id.localeCompare(b.id)); }
+  notice() { return Object.values(this.entries).some((entry) => entry.state === "failed" || entry.retried); }
+  list() { return Object.entries(this.entries).map(([id, {kind, generation, state, raisedAt}]) => ({id, kind, generation, state, raisedAt})).sort((a, b) => a.id.localeCompare(b.id)); }
 }
 
 // ---- A tiny world around both: the server's latest version of each message, and what the page shows. ----
@@ -65,8 +67,8 @@ describe("the owed ledger agrees with the reference model (A-11)", () => {
       let readIDs: string[] | undefined, readAt: Record<string, number> = {};
       const log: string[] = [];
       const same = () => {
-        expect(ledger.entriesOf().map(({id, kind, generation, state}) => ({id, kind, generation, state})), `seed ${seed}: ${log.join(" ")}`).toEqual(model.list());
-        expect(ledger.hasFailed(), `seed ${seed}: ${log.join(" ")}`).toBe(model.notice());
+        expect(ledger.entriesOf().map(({id, kind, generation, state, raisedAt}) => ({id, kind, generation, state, raisedAt})), `seed ${seed}: ${log.join(" ")}`).toEqual(model.list());
+        expect(ledger.noticeOn(), `seed ${seed}: ${log.join(" ")}`).toBe(model.notice());
       };
       const startRead = () => {
         const heldBefore = new Set(model.list().filter((entry) => entry.state === "held").map((entry) => entry.id));
@@ -87,9 +89,9 @@ describe("the owed ledger agrees with the reference model (A-11)", () => {
         if (action === "announce" || action === "change") {
           const kind: OwedKind = action === "announce" ? "arrival" : "change";
           server[id] = (server[id] ?? 0) + 1;
-          ledger.raise(id, kind); model.event(id, kind);
+          ledger.raise(id, kind, Math.floor(step / 2)); model.event(id, kind, Math.floor(step / 2));
         } else if (action === "start") startRead();
-        else if (action === "retry") { ledger.requeueFailed(); model.retry(); }
+        else if (action === "retry") { ledger.requeueFailed(Math.floor(step / 2)); model.retry(Math.floor(step / 2)); }
         else if (action === "hide") { ledger.setHidden(true); model.hide(); }
         else if (action === "show") { ledger.setHidden(false); model.show(); }
         else if (action === "refreshStart" && !refresh) {
@@ -105,15 +107,28 @@ describe("the owed ledger agrees with the reference model (A-11)", () => {
       // Drain: every read and refresh answers, the tab is shown, and reads go until nothing is owed.
       if (refresh) { ledger.refreshEnd(refresh.ledger, new Set()); model.refreshEnd(refresh.model, []); refresh = undefined; }
       if (readIDs) answerRead("ok");
-      ledger.setHidden(false); model.show(); ledger.requeueFailed(); model.retry(); same();
+      ledger.setHidden(false); model.show(); ledger.requeueFailed(99); model.retry(99); same();
       for (let guard = 0; guard < 100; guard++) {
         startRead();
         if (!readIDs) break;
         answerRead("ok"); same();
       }
       expect(ledger.size(), `seed ${seed}: ${log.join(" ")}`).toBe(0);
-      expect(ledger.hasFailed()).toBe(false);
+      expect(ledger.noticeOn()).toBe(false);
       for (const id of ids) if (server[id] !== undefined) expect(page[id], `seed ${seed}: ${log.join(" ")} (page ${id})`).toBe(server[id]);
     }
+  });
+});
+
+describe("the closing rules on the ledger", () => {
+  it("OL-16: a change for an owed arrival that failed leaves it an arrival, queued even while hidden; OL-17 orders by time, then ID", () => {
+    const ledger = new OwedLedger();
+    ledger.raise("b", "arrival", 5); ledger.raise("a", "arrival", 5); ledger.raise("c", "arrival", 1);
+    ledger.setHidden(true);
+    expect(ledger.startRead()).toEqual(["c", "a", "b"]);
+    ledger.finishRead(() => "failed");
+    ledger.raise("b", "change", 9);
+    expect(ledger.get("b")).toMatchObject({kind: "arrival", state: "queued", raisedAt: 9, retried: true});
+    expect(ledger.noticeOn()).toBe(true);
   });
 });

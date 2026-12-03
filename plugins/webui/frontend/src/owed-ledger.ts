@@ -5,7 +5,10 @@
  */
 export type OwedKind = "arrival" | "change";
 export type OwedState = "queued" | "held" | "reading" | "failed";
-export interface OwedEntry {id: string; kind: OwedKind; generation: number; state: OwedState; raisedAt: number}
+/** `retried`: the entry was `failed` and has been queued again without an answer yet; the notice stays on for it (OL-11). */
+export interface OwedEntry {id: string; kind: OwedKind; generation: number; state: OwedState; raisedAt: number; retried: boolean}
+/** OL-17: event order is the time of the event that raised the entry, then its ID. */
+const byEvent = (a: OwedEntry, b: OwedEntry): number => a.raisedAt - b.raisedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 /** How an answered read settled one ID: its message was found or is missing (`settled`), the read failed, or the answer was discarded (`released`, no notice). */
 export type OwedOutcome = "settled" | "failed" | "released";
 
@@ -23,12 +26,12 @@ export class OwedLedger {
   raise(id: string, kind: OwedKind, now = 0): void {
     const entry = this.entries.get(id);
     const generation = ++this.clock;
-    if (!entry) { this.entries.set(id, {id, kind, generation, raisedAt: now, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
+    if (!entry) { this.entries.set(id, {id, kind, generation, raisedAt: now, state: kind === "change" && this.hidden ? "held" : "queued", retried: false}); return; }
     entry.generation = generation;
-    // R-34a: a new event for a message whose read failed asks for it again.
-    if (entry.state === "failed") { entry.state = kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; }
-    // An arrival is read while hidden too, so it outranks a change to the same ID.
+    // OL-16: an arrival is read while hidden too, so it outranks a change to the same ID; a change for an owed arrival leaves it an arrival.
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
+    // R-34a: a new event for a message whose read failed asks for it again (OL-15: a change while hidden is held).
+    if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; entry.retried = true; }
   }
 
   /** OL-7: hiding holds the queued changes; showing queues every held entry. */
@@ -44,10 +47,10 @@ export class OwedLedger {
   startRead(): string[] | undefined {
     if (this.sent.size) return undefined;
     // OL-9 step 3: the queued entries first, in event order, up to the limit; failed entries take the room left. The request goes in event order.
-    const readable = [...this.entries.values()].filter((entry) => (entry.kind === "arrival" || !this.hidden)).sort((a, b) => a.generation - b.generation);
+    const readable = [...this.entries.values()].filter((entry) => (entry.kind === "arrival" || !this.hidden)).sort(byEvent);
     const queued = readable.filter((entry) => entry.state === "queued").slice(0, owedReadLimit);
     const failed = readable.filter((entry) => entry.state === "failed").slice(0, owedReadLimit - queued.length);
-    const eligible = [...queued, ...failed].sort((a, b) => a.generation - b.generation);
+    const eligible = [...queued, ...failed].sort(byEvent);
     if (!eligible.length) return undefined;
     for (const entry of eligible) { this.sent.set(entry.id, entry.generation); entry.state = "reading"; }
     return eligible.map((entry) => entry.id);
@@ -62,16 +65,16 @@ export class OwedLedger {
       if (!entry || entry.state !== "reading") continue; // a refresh settled it meanwhile (OL-5)
       const result = outcome(id);
       if (entry.generation !== generation || result === "released") entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
-      else if (result === "failed") entry.state = "failed";
+      else if (result === "failed") { entry.state = "failed"; entry.retried = false; }
       else this.entries.delete(id);
     }
   }
 
   /** The Retry on the notice: failed entries are asked for again with the next read. */
-  requeueFailed(now?: number): void {
+  requeueFailed(now: number): void {
     for (const entry of this.entries.values()) if (entry.state === "failed") {
       entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
-      if (now !== undefined) entry.raisedAt = now;
+      entry.raisedAt = now; entry.retried = true;
     }
   }
 
@@ -113,6 +116,8 @@ export class OwedLedger {
   }
   hasQueued(): boolean { return [...this.entries.values()].some((entry) => entry.state === "queued"); }
   hasFailed(): boolean { return [...this.entries.values()].some((entry) => entry.state === "failed"); }
+  /** OL-11: the notice follows an entry that is `failed`, or was and has been queued again without an answer. */
+  noticeOn(): boolean { return [...this.entries.values()].some((entry) => entry.state === "failed" || entry.retried); }
   isHidden(): boolean { return this.hidden; }
   readOut(): boolean { return this.sent.size > 0; }
   size(): number { return this.entries.size; }

@@ -1379,6 +1379,9 @@ export function useReplyPreviews(messages: Message[], memberByID: Map<string, Me
   const wanted=useMemo(()=>new Set([...messages.flatMap(m=>m.reply_to_message_id?[m.reply_to_message_id]:[]),...(draftReplyTo?[draftReplyTo]:[])]),[messages,draftReplyTo]);
   const currentWanted=useRef(wanted);currentWanted.current=wanted;
   const previewOwner=useRef(Symbol("reply previews"));
+  // OL-19: a ledger read or a reconnect's answer asks again for the originals that failed to load.
+  const [originalsRetry,setOriginalsRetry]=useState(0);
+  useEffect(()=>controller.onOriginalsRetry?.(()=>setOriginalsRetry(n=>n+1)),[controller]);
   useEffect(()=>{controller.retainMessageWindow(previewOwner.current,[...fetched.values()].filter((m):m is Message=>Boolean(m&&wanted.has(m.id))));},[fetched,wanted,controller]);
   useEffect(()=>()=>controller.releaseMessageWindow(previewOwner.current),[controller]);
   useEffect(()=>{
@@ -1393,7 +1396,7 @@ export function useReplyPreviews(messages: Message[], memberByID: Map<string, Me
       const answers:Array<readonly [string,Message|null]>=[...found,...gone.map(id=>[id,null] as const)].filter(([id])=>currentWanted.current.has(id));
       if(answers.length)setFetched(current=>{const next=new Map(current);for(const [id,message] of answers)next.set(id,message);return next;});
     },()=>{for(const id of needed)requested.current.delete(id);});
-  },[wanted,loaded,controller]);
+  },[wanted,loaded,controller,originalsRetry]);
   useEffect(()=>()=>{currentWanted.current=new Set();},[]);
   return useMemo(()=>{
     const next=new Map<string,ReplyPreview>();

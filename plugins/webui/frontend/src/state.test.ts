@@ -2091,25 +2091,25 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.fetchJSON=(async(path:string,init?:RequestInit)=>path==="/api/v1/hosts"?hosts():fetch(path,init)) as typeof transport.fetchJSON;
       await controller.workers.refreshHosts();
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))];
+      transport.responses=[questionPage(0),{revision:1,channels:[],members:[]}]; // OL-10: no refresh, so no snapshot or history read
       await controller.refreshOutOfDate();
       expect(hosts).toHaveBeenCalledTimes(2);
       expect(controller.current().outOfDate).toBe(stillFails);
       controller.stop();spy.mockRestore();
     });
 
-    it("Refresh forgets what failed and reads the room once; what fails again is reported again",async()=>{
+    it("Refresh forgets what failed and reads again without a refresh (OL-10); what fails again is reported again",async()=>{
       const spy=warn();
       const {transport,controller}=await started();
       transport.inboxResponses=[new HTTPError(503)];
       await controller.refreshInbox();
       expect(controller.current().outOfDate).toBe(true);
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))]; // the order the three reads start in
+      transport.responses=[questionPage(0),{revision:1,channels:[],members:[]}]; // the two reads a Retry starts
       await controller.refreshOutOfDate();await settle();
-      expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(2);
+      expect(transport.requests.filter(r=>r==="/api/v1/snapshot")).toHaveLength(1);
       expect(controller.current().outOfDate).toBe(false);
       transport.inboxResponses=[new HTTPError(503)];
-      transport.responses=[snapshot(2),questionPage(0),{revision:1,channels:[],members:[]},history(tracked("msg_1",1,[["mem_human","unseen"]]))]; // the order the three reads start in
+      transport.responses=[questionPage(0),{revision:1,channels:[],members:[]}]; // the two reads a Retry starts
       await controller.refreshOutOfDate();await settle();
       expect(controller.current().outOfDate).toBe(true);
       spy.mockRestore();

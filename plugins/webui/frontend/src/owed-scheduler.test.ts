@@ -2,7 +2,7 @@
 // AT-469 A-11 through the page's real controller: its scheduler (timers on an advancing fake clock), its reads and refreshes, and its state
 // publication. Random sequences of announce, change (in either channel), time passing, read answer and failure, refresh start and answer,
 // Retry, reconnect, channel switch (as separate steps, so the new channel receives events), hide and show are applied to the controller and
-// to a reference model written here from OL-1 to OL-8. The bounds (50 ms and 100 ms collection times, a limit of 40, 100 IDs a read, a
+// to a reference model written here from OL-1 to OL-8. The bounds (100 ms collection times, the 50 ms authoritative refetch, a limit of 40, 100 IDs a read, a
 // window of 100) are written in this file, not taken from production code. After every step the reference predicts:
 //   - the requests the page sent, in order (snapshots, history reads and batch reads with their IDs);
 //   - the owed entries (ID, kind, state), and whether a read or refresh may be out;
@@ -17,7 +17,7 @@ Object.defineProperty(document, "visibilityState", {configurable: true, get: () 
 const setVisibility = (state: "visible" | "hidden") => { visibility = state; document.dispatchEvent(new Event("visibilitychange")); };
 afterEach(() => { visibility = "visible"; });
 
-const ARRIVAL_DELAY = 50, CHANGE_DELAY = 100, BURST_LIMIT = 40, READ_LIMIT = 100, WINDOW = 100;
+const REFETCH_DELAY = 50, ARRIVAL_DELAY = 100, CHANGE_DELAY = 100, BURST_LIMIT = 40, READ_LIMIT = 100, WINDOW = 100;
 const rows = [3, 31, 129, 130];
 const firstArrival = 131, arrivalCount = 6, initialRows = 130;
 const rowID = (row: number) => message(row).id;
@@ -31,9 +31,12 @@ function random(seed: number): () => number {
 }
 
 type EntryState = "queued" | "held" | "reading" | "failed";
-interface Entry {kind: "arrival" | "change"; gen: number; state: EntryState; raisedAt: number}
+interface Entry {kind: "arrival" | "change"; gen: number; state: EntryState; raisedAt: number; retried: boolean}
 type Timer = {kind: "wake" | "refetch"; at: number; seq: number};
 type Refresh = {token: number; started: Map<string, number>; onB: boolean};
+
+/** OL-17: the time of the event that raised the entry, then the ID. */
+const order = (x: [string, Entry], y: [string, Entry]): number => x[1].raisedAt - y[1].raisedAt || (x[0] < y[0] ? -1 : 1);
 
 /** The reference: what the page must do, written from OL-1 to OL-8, not from the controller's code. */
 class Reference {
@@ -56,10 +59,20 @@ class Reference {
   }
   /** One published state, when it differs from the one before. */
   emit(): void { const value = this.projection(); if (value !== this.lastPub) { this.pubs.push(value); this.lastPub = value; } }
-  notice(): boolean { return [...this.entries.values()].some(entry => entry.state === "failed"); }
+  /** OL-11: shown while an entry is failed or queued again without an answer; never while the stream is lost. */
+  lost = false;
+  notice(): boolean { return !this.lost && [...this.entries.values()].some(entry => entry.state === "failed" || entry.retried); }
+  /** OL-10: Retry queues every failed entry, due at once, and starts one read of them. */
+  retry(): void {
+    for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; }
+    this.emit();
+    this.decide(false, true);
+  }
+  /** OL-18: a published window that shows no row for an owed change drops it. */
+  dropUnretained(): void { for (const [id, entry] of [...this.entries]) if (entry.kind === "change" && !this.shown.has(id)) this.entries.delete(id); }
 
   hasTimer(kind: Timer["kind"]): boolean { return this.timers.some(timer => timer.kind === kind); }
-  arm(kind: "refetch"): void { if (!this.hasTimer(kind)) this.timers.push({kind, at: this.now + ARRIVAL_DELAY, seq: this.seq++}); }
+  arm(kind: "refetch"): void { if (!this.hasTimer(kind)) this.timers.push({kind, at: this.now + REFETCH_DELAY, seq: this.seq++}); }
   disarm(kind: Timer["kind"]): void { this.timers = this.timers.filter(timer => timer.kind !== kind); }
   /** The one wake-up of the start decision: kept when it is already due no later, replaced when an earlier time is needed. */
   armWake(at: number): void {
@@ -71,11 +84,11 @@ class Reference {
 
   raise(id: string, kind: "arrival" | "change"): void {
     const entry = this.entries.get(id), gen = ++this.clock;
-    if (!entry) { this.entries.set(id, {kind, gen, raisedAt: this.now, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
+    if (!entry) { this.entries.set(id, {kind, gen, raisedAt: this.now, retried: false, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
     entry.gen = gen;
-    // R-34a: a new event for a message whose read failed asks for it again, and the notice clears while it waits.
-    if (entry.state === "failed") { entry.state = kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; }
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
+    // R-34a, OL-11, OL-15: a new event for a message whose read failed asks for it again, and the notice stays on until that read answers.
+    if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; }
     this.emit();
   }
   setHidden(hidden: boolean): void {
@@ -97,17 +110,17 @@ class Reference {
   }
 
   /** OL-9 `decide(now)`: the one start decision. An event only arms the wake-up; every other trigger applies the steps in order. */
-  decide(event = false): void {
+  decide(event = false, immediate = false): void {
     if (this.refreshesOut > 0 || this.readOut) return;
     if (event) { const wake = this.wakeAt(); if (wake !== undefined) this.armWake(wake); return; }
     if (this.queuedCount("arrival", this.refreshGen) > BURST_LIMIT || this.queuedCount("change", this.refreshGen) > BURST_LIMIT) { this.pendingFinish.push(this.refreshBegin()); return; }
     const wake = this.wakeAt();
     if (wake === undefined) return;
-    if (wake > this.now) { this.armWake(wake); return; }
-    const readable = [...this.entries.entries()].filter(([, entry]) => entry.kind === "arrival" || !this.hidden).sort((x, y) => x[1].gen - y[1].gen);
+    if (wake > this.now && !immediate) { this.armWake(wake); return; }
+    const readable = [...this.entries.entries()].filter(([, entry]) => entry.kind === "arrival" || !this.hidden).sort(order);
     const queued = readable.filter(([, entry]) => entry.state === "queued").slice(0, READ_LIMIT);
     const failed = readable.filter(([, entry]) => entry.state === "failed").slice(0, READ_LIMIT - queued.length);
-    const eligible = [...queued, ...failed].sort((x, y) => x[1].gen - y[1].gen);
+    const eligible = [...queued, ...failed].sort(order);
     for (const [, entry] of eligible) entry.state = "reading";
     this.readOut = eligible.map(([id]) => id);
     this.readGens = new Map(eligible.map(([id, entry]) => [id, entry.gen]));
@@ -135,7 +148,7 @@ class Reference {
       const entry = this.entries.get(id);
       if (!entry || entry.state !== "reading") continue;
       if (entry.gen !== this.readGens.get(id)) entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
-      else if (!ok) entry.state = "failed";
+      else if (!ok) { entry.state = "failed"; entry.retried = false; }
       else this.entries.delete(id);
     }
     this.decide();
@@ -157,7 +170,8 @@ class Reference {
       else for (const id of fetched) this.shown.set(id, this.serverCount(id));
       for (const id of fetched) { const entry = this.entries.get(id); if (entry && refresh.started.get(id) === entry.gen) this.entries.delete(id); }
       // R-34a: the answer of the refresh a reconnect starts asks again for every failed read.
-      if (reconnect) for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; }
+      if (reconnect) for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; }
+      this.dropUnretained();
       this.emit();
     }
     this.refreshesOut--;
@@ -169,8 +183,7 @@ class Reference {
   select(toB: boolean): void {
     this.onB = toB;
     this.shown = new Map();
-    this.emit();
-    for (const [id, entry] of [...this.entries]) if (entry.kind === "change") this.entries.delete(id);
+    this.dropUnretained(); // OL-18: the emptied window drops the owed changes in the same publication
     this.emit();
     this.trace.push(toB ? "HB" : "H");
     this.shown = toB ? new Map([[bID, this.serverCount(bID)]]) : new Map(this.fetchedByRefresh(false).map(id => [id, this.serverCount(id)]));
@@ -311,18 +324,12 @@ async function run(seed: number): Promise<void> {
       case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); model.decide(); } return;
       case "refreshStart": if (model.refreshesOut === 0) { snapshotHold = true; void controller.refreshAfterActivation(); heldRefreshes.push(model.refreshBegin()); } return;
       case "refreshAnswer": if (heldSnapshots.length) { heldSnapshots.shift()!(); model.refreshFinish(heldRefreshes.shift()!); } return;
-      case "retry": if (model.notice()) {
-        for (const entry of model.entries.values()) if (entry.state === "failed") entry.state = entry.kind === "change" && model.hidden ? "held" : "queued";
-        model.emit();
-        if (model.refreshesOut > 0) { await controller.refreshOutOfDate(); model.decide(); return; } // R-36a: the refresh already out serves the Retry
-        const refresh = model.refreshBegin();
-        await controller.refreshOutOfDate(); model.refreshFinish(refresh);
-      } return;
+      case "retry": if (model.notice()) { await controller.refreshOutOfDate(); model.retry(); } return; // OL-10: Retry is a read, never a refresh
       case "reconnect": if (model.refreshesOut === 0) {
         const count = room.timers.length;
-        room.sources.at(-1)!.onerror?.(); await settle();
+        room.sources.at(-1)!.onerror?.(); model.lost = true; model.emit(); await settle();
         const retry = room.timers[count]; retry.cancelled = true; retry.callback(); await settle();
-        room.sources.at(-1)!.onopen?.();
+        room.sources.at(-1)!.onopen?.(); model.lost = false; model.emit();
         const refresh = model.refreshBegin(); await settle(40); model.refreshFinish(refresh, true);
       } return;
       case "toB": if (model.refreshesOut === 0 && !model.onB) { await controller.selectChannel(channelB); model.select(true); } return;
