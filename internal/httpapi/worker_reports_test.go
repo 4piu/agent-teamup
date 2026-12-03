@@ -158,3 +158,26 @@ func TestHTTPCapabilityReportValidatesShapeWithoutAppCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPWorkerReportBackgroundTasksMustBeZeroUnlessRunning(t *testing.T) {
+	fixture := newAPIFixture(t, nil)
+	handle, _ := installHTTPWorkerHost(t, fixture)
+	for _, tc := range []struct {
+		state, sub string
+		count      int
+		want       int
+	}{
+		{"stopped", "null", 3, 400}, {"needs_you", "null", 1, 400}, {"limited", "null", 1, 400},
+		{"running", `"idle"`, 3, 404}, // past the schema: the member doesn't exist
+	} {
+		resumes := "null"
+		if tc.state == "limited" {
+			resumes = `"2030-01-01T00:00:00Z"`
+		}
+		body := fmt.Sprintf(`{"adapter":"claude-stream-json","background_tasks":%d,"state":%q,"sub_state":%s,"reason":null,"model":null,"effort":null,"context":null,"autocompact":null,"limits":[],"resumes_at":%s,"recovering_since":null}`, tc.count, tc.state, tc.sub, resumes)
+		response := fixture.request(http.MethodPut, "/v1/hosts/self/workers/mem_00000000000000000000000000", body, handle, nil)
+		if response.Code != tc.want {
+			t.Fatalf("%s with %d tasks: %d %s, want %d", tc.state, tc.count, response.Code, response.Body, tc.want)
+		}
+	}
+}
