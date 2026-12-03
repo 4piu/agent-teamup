@@ -140,7 +140,7 @@ test.each(["native Tab", "focus without scrolling", "focus without scrolling bet
   }
 });
 
-test.each(["near tail", "short window"] as const)("unread placement in a %s", async mode => {
+test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pending before unread"] as const)("unread placement in a %s", async mode => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {escape: (value: string) => value});
   vi.stubGlobal("requestAnimationFrame", vi.fn());
@@ -154,7 +154,7 @@ test.each(["near tail", "short window"] as const)("unread placement in a %s", as
   let pane!: HTMLElement;
   let target!: HTMLElement;
   let height = 300;
-  let contentEnd = mode === "near tail" ? 516 : 270;
+  let contentEnd = mode === "near tail" ? 516 : mode === "short window" ? 270 : 850;
   let offset = 0;
   const extra = () => parseFloat(pane.style.getPropertyValue("--unread-scroll-space")) || 0;
   const style = window.getComputedStyle;
@@ -176,13 +176,16 @@ test.each(["near tail", "short window"] as const)("unread placement in a %s", as
     node.getBoundingClientRect = () => new DOMRect(0, 0, 800, height);
     node.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, -node.scrollTop, 800, contentEnd);
     target.getBoundingClientRect = () => new DOMRect(0, 200 - node.scrollTop, 800, 40);
+    const later = node.querySelector("li + li article")!;
+    later.getBoundingClientRect = () => new DOMRect(0, 500 - node.scrollTop, 800, 40);
+    later.querySelector("button")!.getBoundingClientRect = () => later.getBoundingClientRect();
     target.scrollIntoView = () => { node.scrollTop = 192; };
   }
   function Conversation({arrived = false}: {arrived?: boolean}) {
     scroll = useConversationScroll(arrived ? messages : messages.slice(0, 1), arrived ? {reason: "live", serial: 1} : undefined,
       "channel", "Channel", "self");
     return <section ref={node => { scroll.scrollerRef.current = node; if (node) attach(node); }} onScroll={scroll.onScroll}>
-      <ol><li data-message-id="first"><article>Unread</article></li></ol>
+      <ol><li data-message-id="first"><article>Unread</article></li><li data-message-id="last"><article><button>Later</button></article></li></ol>
     </section>;
   }
 
@@ -190,6 +193,8 @@ test.each(["near tail", "short window"] as const)("unread placement in a %s", as
   const root = createRoot(host);
   try {
     await act(async () => root.render(<Conversation/>));
+    const laterButton = pane.querySelector("button")!;
+    if (mode === "Tab pending before unread") await act(async () => laterButton.focus());
     await act(async () => { scroll.revealUnread(target); });
     expect(pane.scrollTop).toBe(192);
     if (mode === "near tail") {
@@ -199,7 +204,7 @@ test.each(["near tail", "short window"] as const)("unread placement in a %s", as
       height += 100;
       await act(async () => resize([], {} as ResizeObserver));
       expect(target.getBoundingClientRect().top).toBe(8);
-    } else {
+    } else if (mode === "short window") {
       pane.dispatchEvent(new WheelEvent("wheel", {deltaY: -10}));
       expect(pane.scrollTop).toBe(192);
       pane.scrollTop -= 10;
@@ -209,6 +214,14 @@ test.each(["near tail", "short window"] as const)("unread placement in a %s", as
       pane.scrollTop = 0;
       await act(async () => pane.dispatchEvent(new Event("scroll")));
       expect(extra()).toBe(0);
+    } else {
+      if (mode === "Chromium Tab") pane.scrollTop = 300;
+      if (mode !== "Tab pending before unread") await act(async () => laterButton.focus());
+      if (mode !== "Chromium Tab") pane.scrollTop = 300;
+      height += 10;
+      await act(async () => resize([], {} as ResizeObserver));
+      expect(pane.scrollTop).toBe(mode === "Tab pending before unread" ? 192 : 300);
+      expect(document.activeElement).toBe(laterButton);
     }
   } finally {
     await act(async () => root.unmount());

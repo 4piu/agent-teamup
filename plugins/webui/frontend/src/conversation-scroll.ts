@@ -239,13 +239,21 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     // as the delivered event would. Otherwise, if the control is out of view, the reveal is still to come (see revealTarget).
     const moved = () => Math.abs(element.scrollTop - previous.current.scrollTop) > 1 &&
       (ownTop.current === undefined || Math.abs(element.scrollTop - ownTop.current) > 1);
-    const record = () => { if (moved()) recordPlacement(); };
     const focused = (event: Event) => {
-      record();
-      queueMicrotask(record);
+      const nativeReveal = !quietFocus;
+      const target = event.target;
       // The pending reveal belongs to the control focused now: a new focus that needs no reveal ends it.
-      revealTarget.current = !quietFocus && event.target instanceof Element && !inView(element, event.target) ? event.target : null;
+      revealTarget.current = nativeReveal && target instanceof Element && !inView(element, target) ? target : null;
       revealThen.current = null;
+      const record = () => {
+        if (!moved()) return;
+        // A page navigation can claim the pending reveal before this microtask runs.
+        if (revealThen.current) { settleReveal(); return; }
+        if (nativeReveal) unreadPlacement.current = false;
+        recordPlacement();
+      };
+      record();
+      queueMicrotask(() => { if (element.ownerDocument.activeElement === target) record(); });
     };
     // Focus leaving the scroller ends any reveal still pending for it. One already applied is recorded first, so its late event finds nothing to pin.
     const left = (event: FocusEvent) => {
@@ -293,6 +301,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     revealThen.current = null;
     if (then === "bottom") scrollToBottom();
     else if (then === "anchor") restoreAnchor();
+    else if (Math.abs(scroller.scrollTop - previous.current.scrollTop) > 1) unreadPlacement.current = false;
     recordPlacement();
   }, [recordPlacement, scrollToBottom, restoreAnchor]);
 
@@ -462,6 +471,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const before = scroller.scrollTop;
     const offset = before + article.getBoundingClientRect().top - scroller.getBoundingClientRect().top - padding;
     unreadPlacement.current = true;
+    ownTop.current = undefined;
     makeRoomForUnread(scroller, offset);
     article.scrollIntoView({block: "start"});
     virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
