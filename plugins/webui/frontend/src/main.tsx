@@ -20,7 +20,7 @@ import {LanguageNotice, applyLanguage, useLanguageSetting} from "./language-runt
 import {preferenceKey, BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
 import {acquireBrowserTabSlot} from "./browser-tab-slot";
-import {TabLimitScreen} from "./tab-limit-screen";
+import {FatalScreen, PreMountFrame, TabLimitScreen} from "./pre-mount";
 import {t, useT} from "./i18n";
 import {say, words, type Text} from "./words";
 
@@ -56,6 +56,7 @@ function storedLanguage(entry: ProjectEntry): LanguageSetting {
   try { const value: unknown = JSON.parse(window.localStorage.getItem(preferenceKey(entry, "language")) ?? "null"); return typeof value === "string" && (languageSettings as readonly string[]).includes(value) ? value as LanguageSetting : "auto"; }
   catch { return "auto"; }
 }
+let page: Root | undefined;
 async function main() {
   // The system's reduced-motion setting applies from the first frame; the stored Animations choice takes over once the app loads it.
   applyMotion(document.documentElement, "system", window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -63,7 +64,7 @@ async function main() {
   installInputMode(document);
   const root = document.getElementById("root");
   if (!root) throw new Error(t("main.incomplete"));
-  const react = createPageRoot(root);
+  const react = page = createPageRoot(root);
   // KEEPPLACE P-9 to P-11: focus never falls to the page.
   new FocusKeeper(document).start();
   if (new URLSearchParams(location.search).has("ui-primitives")) {
@@ -96,14 +97,14 @@ async function main() {
       console.warn("Teamup remembered address failed", reason);
       if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice();
       else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? words("browserEntry.pairAgain") : authMessage(reason, words("main.returnFailed"));
-      if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><LanguageNotice/><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
+      if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PreMountFrame><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></PreMountFrame></StrictMode>);return;}
     }
-    react.render(<StrictMode><LanguageNotice/><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></StrictMode>);return;
+    react.render(<StrictMode><PreMountFrame><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></PreMountFrame></StrictMode>);return;
   }
   // Metadata already identifies P; repair must show it even if A is denied.
   window.history.replaceState(null, "", route.entry.publicPrefix);
   try {await proveLocator(route.authenticatedPath, route.entry, fetch);}
-  catch (reason) {react.render(<StrictMode><LanguageNotice/><PairingView entry={route.entry} initialError={authMessage(reason, words("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} /></StrictMode>);return;}
+  catch (reason) {react.render(<StrictMode><PreMountFrame><PairingView entry={route.entry} initialError={authMessage(reason, words("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} /></PreMountFrame></StrictMode>);return;}
   let notice: Text = "";
   try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);}
   catch {notice = storageNotice();}
@@ -159,5 +160,5 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: Text) {
 }
 void main().catch((error: unknown) => {
   const root = document.getElementById("root");
-  if (root) {const main = document.createElement("main");main.className = "fatal";const heading = document.createElement("h1");heading.textContent = t("main.fatal");const detail = document.createElement("p");detail.textContent = say(authMessage(error, words("browserEntry.connect")));main.append(heading, detail);root.replaceChildren(main);}
+  if (root) (page ?? createPageRoot(root)).render(<StrictMode><FatalScreen error={error} /></StrictMode>);
 });
