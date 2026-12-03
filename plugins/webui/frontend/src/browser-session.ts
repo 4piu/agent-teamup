@@ -5,6 +5,13 @@ export function authDenied(error: unknown): boolean {
   if (!(error instanceof HTTPError) || error.status !== 401) return false;
   return ["unauthenticated", "expired", "activation_required"].includes((error.document as {error?: {code?: string}})?.error?.code ?? "");
 }
+/** The room answered this tab's request 401 `replaced`: a newer load of the same tab took over (R-38). */
+export function tabReplaced(error: unknown): boolean {
+  return error instanceof HTTPError && error.status === 401 && (error.document as {error?: {code?: string}} | null | undefined)?.error?.code === "replaced";
+}
+function replacedRefusal(): HTTPError {
+  return new HTTPError(401, {error: {code: "replaced", message: "This tab was replaced by a newer one."}});
+}
 /** One activation attempt is abandoned after this long and counts as a network failure. */
 export const activationTimeoutMs = 10_000;
 /** After one failed attempt a single silent retry follows this long later; only a second failure shows the overlay. */
@@ -35,6 +42,8 @@ export class BrowserAccess implements BrowserSession {
   private attemptTimer?: ReturnType<typeof setTimeout>;
   private abort?: AbortController;
   private stopped = false;
+  /** R-38: a newer load of this tab took over. Terminal: no renewal, no activation and no room request follows. */
+  private replaced = false;
   /** The generation a refused room request last started; a refusal inside it denies (AT-122 A2), so recovery cannot loop. */
   private recovered = 0;
   private readonly listeners = new Set<() => void>();
@@ -44,7 +53,7 @@ export class BrowserAccess implements BrowserSession {
   private leaseCadence = 30_000;
   private leaseEstablished = false;
   private leaseRetry = 0;
-  private readonly pageShow = () => {if (!this.stopped && this.state === "ready") this.scheduleLease(0);};
+  private readonly pageShow = () => {if (!this.stopped && !this.replaced && this.state === "ready") this.scheduleLease(0);};
   constructor(readonly entry: ProjectEntry, readonly path: string, private readonly fetcher: Fetcher, visible = true) {
     const key=tabStorageKey(entry.projectID);
     let stored: string | null = null;
@@ -114,6 +123,7 @@ export class BrowserAccess implements BrowserSession {
   }
   async wait(): Promise<(error: unknown) => void> {
     for (;;) {
+      if (this.replaced) throw replacedRefusal();
       if (this.stopped) throw new Error("Open the project address to pair this browser again.");
       const gate = this.gate, generation = this.generation;
       await gate;
@@ -133,10 +143,24 @@ export class BrowserAccess implements BrowserSession {
    * refused again, that one denies, so there is no loop.
    */
   refused(error: unknown): void {
+    if (tabReplaced(error)) {this.replace(); return;}
     if (this.stopped || !authDenied(error)) return;
     if (this.generation === this.recovered) {this.deny(error); return;}
     this.episode();
     this.recovered = this.generation;
+  }
+  /**
+   * R-38: a 401 `replaced` on a guarded request or on the lease ends this tab's use of the room. It is not a denial (the browser
+   * is still trusted), so the state stays; every timer and stream stops and every later request is refused here with the same
+   * answer, which the room's guarded transport turns into the "replaced" notice. Reload starts a new tab ID.
+   */
+  private replace(): void {
+    if (this.replaced || this.stopped) return;
+    this.replaced = true; this.generation++; this.cancelAttempt(); this.settle();
+    if (this.leaseTimer !== undefined) {clearTimeout(this.leaseTimer); this.leaseTimer = undefined;}
+    if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
+    for (const stream of this.streams) stream.close();
+    this.streams.clear();
   }
   dispose(): void {
     if (this.stopped) return;
@@ -163,14 +187,14 @@ export class BrowserAccess implements BrowserSession {
       : "Pair this browser again from the project address.";
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }
-  track(stream: EventSourceLike): () => void {if (this.stopped) {stream.close();return () => {};}this.streams.add(stream);return () => {this.streams.delete(stream);};}
+  track(stream: EventSourceLike): () => void {if (this.stopped || this.replaced) {stream.close();return () => {};}this.streams.add(stream);return () => {this.streams.delete(stream);};}
   private scheduleLease(milliseconds: number): void {
-    if (this.stopped) return;
+    if (this.stopped || this.replaced) return;
     if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);
     this.leaseTimer = setTimeout(() => {this.leaseTimer = undefined;void this.renewLease();}, milliseconds);
   }
   private async renewLease(): Promise<void> {
-    if (this.stopped || this.state === "denied") return;
+    if (this.stopped || this.replaced || this.state === "denied") return;
     let next = this.leaseCadence;
     const generation = this.generation;
     try {
@@ -180,6 +204,7 @@ export class BrowserAccess implements BrowserSession {
       if (!Number.isFinite(response?.renew_after_ms) || response.renew_after_ms <= 0) throw new Error("The browser tab renewal response is invalid.");
       this.leaseCadence = response.renew_after_ms;this.leaseEstablished = true;this.leaseRetry = 0;next = this.leaseCadence;
     } catch (error) {
+      if (tabReplaced(error)) {this.replace();return;}
       if (authDenied(error)) {if (generation === this.generation) this.refused(error);return;}
       next = this.leaseEstablished ? this.leaseCadence : reconnectDelay(this.leaseRetry++);
     }

@@ -295,3 +295,31 @@ it.each([
 it("PLAINWORDS P-2 revocation has its own sentence",()=>{
  const access=createAccess(entry,path,vi.fn<typeof fetch>());access.deny();expect(access.error).toBe("This browser is no longer trusted. Pair it again.");
 });
+
+describe("a replaced tab makes no further request (AT-474, R-38)",()=>{
+ const replaced=()=>new Response(JSON.stringify({error:{code:"replaced",message:"This tab was replaced by a newer one."}}),{status:401});
+ const aliveCalls=(fetcher:ReturnType<typeof vi.fn<typeof fetch>>)=>fetcher.mock.calls.filter(([url])=>String(url).endsWith("browser-session:alive")).length;
+ it("a lease answered 401 replaced is never renewed again, later requests are refused locally, and its streams close",()=>withClock(async()=>{
+  const fetcher=vi.fn<typeof fetch>((input)=>String(input).endsWith("browser-session:alive")?Promise.resolve(replaced()):Promise.resolve(success()));
+  const access=createAccess(entry,path,fetcher,true);await access.start();await vi.advanceTimersByTimeAsync(0);
+  let closed=false;access.track({close:()=>{closed=true;}} as never);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(aliveCalls(fetcher)).toBe(1);
+  await vi.advanceTimersByTimeAsync(10*60_000);
+  expect(aliveCalls(fetcher)).toBe(1);
+  expect(fetcher.mock.calls.filter(([url])=>String(url).endsWith("browser-session:activate"))).toHaveLength(1);
+  const refusal=await access.wait().then(()=>undefined,(error:unknown)=>error);
+  expect(refusal).toBeInstanceOf(HTTPError);expect((refusal as HTTPError).status).toBe(401);
+  expect(((refusal as HTTPError).document as {error:{code:string}}).error.code).toBe("replaced");
+  expect(closed).toBe(true);expect(access.state).not.toBe("denied");
+ }));
+ it("any guarded request answered 401 replaced also ends the renewals",()=>withClock(async()=>{
+  const fetcher=vi.fn<typeof fetch>((input)=>String(input).endsWith("browser-session:alive")?Promise.resolve(alive()):Promise.resolve(success()));
+  const access=createAccess(entry,path,fetcher,true);await access.start();await vi.advanceTimersByTimeAsync(0);
+  const before=aliveCalls(fetcher);expect(before).toBeGreaterThan(0);
+  (await access.wait())(new HTTPError(401,{error:{code:"replaced"}}));
+  await vi.advanceTimersByTimeAsync(10*60_000);
+  expect(aliveCalls(fetcher)).toBe(before);
+  await expect(access.wait()).rejects.toBeInstanceOf(HTTPError);
+ }));
+});
