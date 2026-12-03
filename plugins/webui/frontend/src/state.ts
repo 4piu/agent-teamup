@@ -182,8 +182,8 @@ export class RoomController {
   private recoveryRefresh: unknown;
   /** OL-14: the stream whose reconnect refresh has answered, and the sequence it reached: a first-frame reset not beyond it needs no second refresh. */
   private recoveryGeneration = 0;
-  /** OL-14, R-34a: the stream's reconnect work (re-queue the failed reads, ask for the originals, record the reset coverage) is owed to the first refresh that answers, whichever one that is. */
-  private reconnectOwed = false;
+  /** OL-14, R-34a: the stream's reconnect work (re-queue the failed reads, ask for the originals, record the reset coverage) is owed to the first refresh that answers, whichever one that is; it belongs to that stream and ends with it. */
+  private reconnectOwed: unknown;
   private reconnectCover?: {stream: unknown; through: number};
   /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it (P-1). */
   private listsStale = false;
@@ -1089,7 +1089,8 @@ export class RoomController {
       // OL-5: an entry whose message the refresh read is settled. Every other entry stays and is read next.
       this.owed.refreshEnd(owedAtStart, fresh);
       // R-34a: the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
-      if (reconnect || this.reconnectOwed) { this.reconnectOwed = false; this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
+      // The work belongs to the stream that is still the current one (OL-14).
+      if (this.reconnectOwed !== undefined && this.reconnectOwed === this.source) { this.reconnectOwed = undefined; this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
       this.syncNotice();
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
@@ -1439,7 +1440,7 @@ export class RoomController {
     if (reconnect) this.listsStale = true;
     if (this.heldTimer !== undefined) { this.transport.cancelLater(this.heldTimer); this.heldTimer = undefined; }
     this.recoveryGeneration = generation;
-    this.reconnectOwed = this.reconnectOwed || reconnect;
+    this.reconnectOwed = reconnect || this.reconnectOwed === stream ? stream : undefined;
     void this.resynchronize("refresh", "live", reconnect);
   }
 
@@ -1459,6 +1460,7 @@ export class RoomController {
 
     this.source = undefined;
     this.pendingReset = undefined;
+    this.reconnectOwed = undefined;
     if (error) console.warn("Teamup room stream:", error);
     this.reportLost();
     // Invalid frames are losses too: retain the last valid cursor and view.
