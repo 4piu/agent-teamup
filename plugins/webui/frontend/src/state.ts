@@ -181,6 +181,7 @@ export class RoomController {
   /** OL-14: the stream whose reconnect refresh is out; a newer stream abandons an older one's. */
   private recoveryRefresh: unknown;
   /** OL-14: the stream whose reconnect refresh has answered, and the sequence it reached: a first-frame reset not beyond it needs no second refresh. */
+  private recoveryGeneration = 0;
   private reconnectCover?: {stream: unknown; through: number};
   /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it (P-1). */
   private listsStale = false;
@@ -942,6 +943,8 @@ export class RoomController {
       this.refreshOut = 0;
       // OL-3: the refresh's answer asks the same start decision as every other trigger, after the collection time (not while the room can't be reached: the next refresh does).
       if (this.state.connection !== "lost" && this.owed.size() > 0) this.decideOwed();
+      // OL-14: the current refresh owns the held events of a recovery, whichever refresh began it: its answer releases them.
+      this.finishRecovery();
     });
     return reading;
   }
@@ -1433,13 +1436,18 @@ export class RoomController {
     this.recoveryRefresh = stream;
     if (reconnect) this.listsStale = true;
     if (this.heldTimer !== undefined) { this.transport.cancelLater(this.heldTimer); this.heldTimer = undefined; }
-    void this.resynchronize("refresh", "live", reconnect).finally(() => {
-      if (this.recoveryRefresh !== stream) return; // a newer stream's refresh owns the held events now (OL-14)
-      const through = this.state.snapshot?.through_sequence ?? 0, held = this.heldEvents;
-      this.heldEvents = []; this.holding = false; this.recoveryRefresh = undefined; this.replayFloor = Math.max(this.replayFloor, through);
-      if (generation !== this.generation || this.stopped) return;
-      for (const event of held) if (event.sequence > through) this.dispatchMessageEvent(generation, event.document);
-    });
+    this.recoveryGeneration = generation;
+    void this.resynchronize("refresh", "live", reconnect);
+  }
+
+  /** The current refresh answered: the events held while a recovery was out apply when newer than what it read (OL-14). */
+  private finishRecovery(): void {
+    if (this.recoveryRefresh === undefined) return;
+    const generation = this.recoveryGeneration;
+    const through = this.state.snapshot?.through_sequence ?? 0, held = this.heldEvents;
+    this.heldEvents = []; this.holding = false; this.recoveryRefresh = undefined; this.replayFloor = Math.max(this.replayFloor, through);
+    if (generation !== this.generation || this.stopped) return;
+    for (const event of held) if (event.sequence > through) this.dispatchMessageEvent(generation, event.document);
   }
 
   private recoverStream(generation: number, error?: string, probeFirst = false): void {
