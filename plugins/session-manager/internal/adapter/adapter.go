@@ -60,11 +60,13 @@ const (
 	// Dropped reports that the turn ended without taking in the landing with
 	// RequestID, so the mail stays unread and goes in a later turn.
 	Dropped
+	BackgroundTasks // replaces the count of native background tasks
 )
 
 type Event struct {
-	Activity *string // Activity event: the current one-line native activity.
-	Context  *ContextUsage
+	BackgroundTasks int
+	Activity        *string // Activity event: the current one-line native activity.
+	Context         *ContextUsage
 	// TraceNote on Idle, Limited or Error describes how the turn was judged; the host
 	// traces it with worker/request identity without changing lifecycle behavior.
 	TraceNote string

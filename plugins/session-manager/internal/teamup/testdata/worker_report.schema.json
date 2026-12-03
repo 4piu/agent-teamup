@@ -727,7 +727,8 @@
         "limits",
         "recovering_since",
         "autocompact",
-        "resumes_at"
+        "resumes_at",
+        "background_tasks"
       ],
       "allOf": [
         {
@@ -873,6 +874,12 @@
               "type": "null"
             }
           ]
+        },
+        "background_tasks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Background tasks the app tracks and will wake the agent for; 0 in every state but running. Part of the report's change key; not in the Worker projection."
         },
         "rebind": {
           "description": "Present only to move the member to a new subject (D-R17).",

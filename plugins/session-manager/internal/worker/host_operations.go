@@ -273,6 +273,14 @@ func (a *Actor) remoteStep(ctx context.Context, index int) (bool, error) {
 		}
 		return false, a.beginUndo(ctx, text)
 	case roomCommitFinish:
+		if step.Step == "report_running" {
+			// The exact commit body may have been queued while the app kept
+			// working. Once committed, publish any newer background count.
+			var submitted teamup.WorkerReport
+			if json.Unmarshal(saved.Request, &submitted) == nil && submitted.BackgroundTasks != a.workerReport().BackgroundTasks {
+				a.report(ctx)
+			}
+		}
 		return false, nil
 	default:
 		return true, errors.New("invalid room commit decision")

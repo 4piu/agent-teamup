@@ -77,6 +77,7 @@ type WorkerReport struct {
 	Model           *string              `json:"model"`
 	Effort          *string              `json:"effort"`
 	Context         *WorkerContext       `json:"context"`
+	BackgroundTasks int                  `json:"background_tasks"`
 	Limits          []RuntimeLimitWindow `json:"limits"`
 	ResumesAt       *string              `json:"resumes_at"`
 	RecoveringSince *string              `json:"recovering_since"`

@@ -346,6 +346,7 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 	}()
 	defer func() { cancel(); <-readerDone }()
 	var trace turnTrace
+	var background backgroundTasks
 	for {
 		select {
 		case <-ctx.Done():
@@ -384,6 +385,11 @@ func (a *Adapter) observe(ctx context.Context, n Native, thread string, cursor u
 				TurnID   string `json:"turnId"`
 			}
 			_ = json.Unmarshal(event.Params, &header)
+			previous := background.count()
+			background.observe(event, thread, header.ThreadID)
+			if count := background.count(); count != previous {
+				publish(adapter.Event{Kind: adapter.BackgroundTasks, BackgroundTasks: count})
+			}
 			if header.ThreadID != "" && header.ThreadID != thread {
 				continue
 			}

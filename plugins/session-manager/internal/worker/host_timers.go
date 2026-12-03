@@ -49,6 +49,7 @@ func (a *Actor) cancelTimers() {
 func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
 	a.observeActivity(ctx, nil)
 	a.resetContext()
+	a.backgroundTasks = 0
 	bound := a.options.JoinTimeout()
 	if bound <= 0 {
 		return "", errors.New("invalid worker start timeout")

@@ -1,0 +1,15 @@
+{"type":"system","subtype":"init"}
+{"type":"assistant"}
+{"type":"rate_limit_event"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bqn13up1n","run_id":"0mx42rvyx-df2b9de8","task_type":"local_bash","description":"Run sleep 20 in background"}]}
+{"type":"system","subtype":"task_started"}
+{"type":"user"}
+{"type":"assistant"}
+{"subtype":"success","type":"result"}
+{"type":"command_lifecycle"}
+{"type":"system","subtype":"task_updated"}
+{"type":"system","subtype":"task_notification"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[]}
+{"type":"system","subtype":"init"}
+{"type":"assistant"}
+{"subtype":"success","type":"result"}

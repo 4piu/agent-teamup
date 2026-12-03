@@ -20,6 +20,9 @@ type HostRoom interface {
 func (a *Actor) workerReport() teamup.WorkerReport {
 	w := a.worker
 	r := teamup.WorkerReport{Adapter: w.Adapter, State: w.State, SubState: w.SubState, Reason: w.Reason, Model: w.Model, Effort: w.Effort, Context: a.observedContext, Limits: append([]teamup.RuntimeLimitWindow{}, a.limits...)}
+	if w.State == "running" {
+		r.BackgroundTasks = a.backgroundTasks
+	}
 	if w.LaunchNonce != nil {
 		r.Autocompact = "auto"
 		if w.LaunchAutocompact != nil {

@@ -30,7 +30,7 @@ func workerClient(t *testing.T, transport roundTripFunc) *Client {
 // R-26: replay uses the persisted bytes, including whitespace and field order.
 // The transport does not re-encode a report or generate an idempotency key.
 func TestPutWorkerReportExactReplay(t *testing.T) {
-	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "autocompact":null, "limits":[],"resumes_at":null, "recovering_since":null, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
+	body := json.RawMessage(`{ "adapter":"claude-stream-json", "state":"starting", "sub_state":null, "reason":null, "model":null, "effort":null, "context":null, "autocompact":null, "limits":[],"resumes_at":null, "recovering_since":null, "background_tasks":0, "rebind":{"command_id":"` + workerTestCommand + `","subject":{"namespace":"claude","value":"new"}} }`)
 	validateWorkerWire(t, "WorkerReport", body)
 	count := 0
 	client := workerClient(t, func(req *http.Request) (*http.Response, error) {
@@ -158,6 +158,7 @@ func TestWorkerReportWireSchema(t *testing.T) {
 		if state == "running" {
 			value := "idle"
 			report.SubState = &value
+			report.BackgroundTasks = 2
 		}
 		if state == "needs_you" {
 			text := "Sign in to Claude Code on this machine, then press Start."
@@ -180,7 +181,7 @@ func TestWorkerReportWireSchema(t *testing.T) {
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
 		}
-		keys := []string{"adapter", "state", "sub_state", "reason", "model", "effort", "context", "autocompact", "limits", "resumes_at", "recovering_since"}
+		keys := []string{"adapter", "state", "sub_state", "reason", "model", "effort", "context", "autocompact", "limits", "resumes_at", "recovering_since", "background_tasks"}
 		if len(fields) != len(keys) {
 			t.Fatalf("fields=%v", fields)
 		}

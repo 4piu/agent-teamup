@@ -331,8 +331,20 @@ func (a *Adapter) Start(ctx context.Context, l adapter.Launch) (<-chan adapter.E
 	usage := &usageWindows{}
 	activity := &conversation.ActivityObserver{App: "claude"}
 	contextFrame, startupContext := contextObservations(publish)
+	backgroundCount := 0
 	frame := func(raw json.RawMessage) {
 		contextFrame(raw)
+		var frame struct {
+			Type    string            `json:"type"`
+			Subtype string            `json:"subtype"`
+			Tasks   []json.RawMessage `json:"tasks"`
+		}
+		if json.Unmarshal(raw, &frame) == nil && frame.Type == "system" && frame.Subtype == "background_tasks_changed" && frame.Tasks != nil {
+			if count := len(frame.Tasks); count != backgroundCount {
+				backgroundCount = count
+				publish(adapter.Event{Kind: adapter.BackgroundTasks, BackgroundTasks: count})
+			}
+		}
 		if text, ok := activity.Observe(raw); ok {
 			publish(adapter.Event{Kind: adapter.Activity, Activity: &text})
 		}

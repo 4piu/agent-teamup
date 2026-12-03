@@ -167,6 +167,7 @@ type Actor struct {
 	// event that names no request ends a traced turn only while it is set (TF-5).
 	turnOpen          bool
 	reportPending     bool
+	backgroundTasks   int
 	observedContext   *teamup.WorkerContext
 	contextDirty      bool
 	contextReportedAt time.Time
@@ -805,6 +806,9 @@ func (a *Actor) signalInput() {
 // lost to the trace, so a later start-up Idle can't end it (TF-5).
 func (a *Actor) stopApp(ctx context.Context, s adapter.Subject) error {
 	err := a.app.Stop(ctx, s)
+	if err == nil {
+		a.backgroundTasks = 0
+	}
 	a.endOpenTurn("lost")
 	return err
 }
@@ -839,6 +843,7 @@ func (a *Actor) write(ctx context.Context, w WorkerRecord, op *operationRecord) 
 	}
 	if value(w.SubjectValue) != value(a.worker.SubjectValue) || (a.worker.LaunchNonce != nil && w.LaunchNonce == nil) {
 		a.resetContext()
+		a.backgroundTasks = 0
 	}
 	if w.State != "running" && a.turnOpen {
 		// The host stopped the worker, or its link was lost, with a turn open (TF-5).
@@ -982,6 +987,16 @@ func (a *Actor) appEvent(ctx context.Context, e adapter.Event) error {
 // stopLiveProcess distinguishes connector loss from a process that already
 // exited, while preserving the existing pre-join/operation/recovery rows.
 func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLiveProcess bool) error {
+	if e.Kind == adapter.BackgroundTasks {
+		count := min(e.BackgroundTasks, 10000)
+		if a.backgroundTasks != count {
+			a.backgroundTasks = count
+			if a.worker.State == "running" {
+				a.report(ctx)
+			}
+		}
+		return nil
+	}
 	if e.Kind == adapter.Activity {
 		a.observeActivity(ctx, e.Activity)
 		return nil
@@ -1000,6 +1015,7 @@ func (a *Actor) handleAppEvent(ctx context.Context, e adapter.Event, stopLivePro
 	if e.Kind == adapter.Exited {
 		hadContext := a.observedContext != nil
 		a.resetContext()
+		a.backgroundTasks = 0
 		defer func() {
 			if hadContext && a.contextDirty {
 				a.report(ctx)
