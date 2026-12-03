@@ -242,3 +242,33 @@ it("marks an entry form that has a unit choice, for its grid layout (AT-472: no 
   expect(field("pause").querySelector("form")!.getAttribute("data-with-unit")).toBe("true");
   expect(field("other").querySelector("form")!.hasAttribute("data-with-unit")).toBe(false);
 });
+
+it("saves the room limit resume policy as the selected wire value", async () => {
+  const document = doc();
+  const entry: ConfigEntry = {
+    key: "limit_resume", label: "Resume agent after limit resets", meaning: "Resume after a usage limit.",
+    group: "delivery", unit: "choice", saved: "always", running: "always", default: "always",
+    minimum: null, maximum: null, never_value: null, start_only: false, applies_at_next_start: false,
+  };
+  document.entries.push(entry);
+  const fetchJSON = vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      entry.saved = entry.running = "mail";
+      return {revision: "r2", lines: []};
+    }
+    return document;
+  });
+  const store = new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async () => root.render(<ConfigSettings store={store}/>));
+  const select = field("limit_resume").querySelector("select")!;
+  expect([...select.options].map(option => [option.value, option.text])).toEqual([
+    ["always", "Always"], ["mail", "When mail is waiting"], ["never", "Never"],
+  ]);
+  await act(async () => {
+    select.value = "mail";
+    select.dispatchEvent(new Event("change", {bubbles: true}));
+  });
+  await save("limit_resume");
+  const write = fetchJSON.mock.calls.find(([, init]) => init?.method === "PUT");
+  expect(JSON.parse(String(write?.[1]?.body)).values).toEqual({limit_resume: "mail"});
+});

@@ -22,7 +22,6 @@ func TestLimitedWorkerReportWireAdmission(t *testing.T) {
 		{"limited empty", func(m map[string]any) {}, 204},
 		{"limited window", func(m map[string]any) { m["limits"] = []any{window} }, 204},
 		{"missing deadline", func(m map[string]any) { delete(m, "resumes_at") }, 400},
-		{"null deadline", func(m map[string]any) { m["resumes_at"] = nil }, 400},
 		{"bad deadline", func(m map[string]any) { m["resumes_at"] = "tomorrow" }, 400},
 		{"substate", func(m map[string]any) { m["sub_state"] = "idle" }, 400},
 		{"deadline in stopped", func(m map[string]any) { m["state"] = "stopped" }, 400},
@@ -50,6 +49,16 @@ func TestLimitedWorkerReportWireAdmission(t *testing.T) {
 	}
 	response := f.request(http.MethodGet, "/v1/members/"+created.MemberID, "", operator, nil)
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"state":"limited"`) || !strings.Contains(response.Body.String(), `"used_percent":6`) {
+		t.Fatal(response.Code, response.Body)
+	}
+	cleared := strings.Replace(base, `"resumes_at":"2026-11-06T01:00:00Z"`, `"resumes_at":null`, 1)
+	response = f.request(http.MethodPut, "/v1/hosts/self/workers/"+created.MemberID, cleared, host, nil)
+	if response.Code != http.StatusNoContent {
+		t.Fatal(response.Code, response.Body)
+	}
+	response = f.request(http.MethodGet, "/v1/members/"+created.MemberID, "", operator, nil)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"state":"limited"`) ||
+		!strings.Contains(response.Body.String(), `"resumes_at":null`) {
 		t.Fatal(response.Code, response.Body)
 	}
 }
