@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -36,6 +37,13 @@ func TestLocaleCatalogRoute(t *testing.T) {
 				}
 				if got, want := response.Header().Get("Cache-Control"), script.Header().Get("Cache-Control"); got != want {
 					t.Errorf("Cache-Control = %q, app.js = %q", got, want)
+				}
+				catalog, err := assets.ReadFile("frontend/src/locales/" + name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(response.Body.Bytes(), catalog) {
+					t.Errorf("response body differs from embedded %s", name)
 				}
 				var body map[string]string
 				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil || body == nil {
