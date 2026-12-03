@@ -7,10 +7,12 @@ const here = new URL("./", import.meta.url);
 const cssIn = (directory: URL): string[] => readdirSync(directory).flatMap((name: string) =>
   statSync(new URL(name, directory)).isDirectory() ? cssIn(new URL(`${name}/`, directory)).map(inner => `${name}/${inner}`) : name.endsWith(".css") ? [name] : []);
 
+// These four are the subjects the page's state used to be read through; the guard is a list of known offenders, not a ban on `:has()`
+// (a rule on a small widget, such as a list row or a form field, restyles only that widget).
 describe("LW-2 no page-wide :has() rule", () => {
   // The subjects whose subtree is the page, the top bar, a message row or a settings form: a `:has()` on one of them is re-evaluated for every
   // DOM change below it. State that these rules read is an attribute the owning component sets on the subject instead.
-  const subjects = /(^|[\s,>+~])(\.app-shell|header\.topbar|\.message-row|\.config-entry-form)(\[[^\]]*\])*:(not\()?has\(/;
+  const subjects = /(^|[\s,>+~])(\.app-shell|header\.topbar|\.message-row|\.config-entry-form)(\[[^\]]*\])*:(not\(:?)?has\(/;
   const sheets = cssIn(here);
   it("finds the style sheets", () => expect(sheets.length).toBeGreaterThan(5));
   for (const sheet of sheets) {
