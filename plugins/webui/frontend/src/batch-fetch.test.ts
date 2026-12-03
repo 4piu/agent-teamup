@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // AT-469 (page rows): messages named by ID are read together (BF-1 to BF-4), and a hidden tab reads only what it needs to notify (BF-5, BF-6).
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {RoomController} from "./state";
+import {HTTPError, RoomController} from "./state";
 import {channelA, channelB, message, PathsRoom, range, settle} from "./paths-fixture";
 
 const batchPath = /^\/api\/v1\/messages:batch-get\?message_ids=/;
@@ -817,6 +817,32 @@ describe("OL-10 to OL-19: the closing rules", () => {
       const reconnectTimer = room.timers[timers]; reconnectTimer.cancelled = true; reconnectTimer.callback(); await settle(60);
       room.sources.at(-1)!.onopen!(); await settle(60);
       expect(told).toBe(2);
+    } finally { controller.stop(); }
+  });
+
+  it("A-10(b'): an arrival the latest page leaves out stays failed with the notice; one Retry reads it once and the row shows", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 4)});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const mark = room.requests.length;
+      let fail!: () => void;
+      room.extra.set("/api/v1/messages:batch-get", () => new Promise((_, reject) => { fail = () => reject(new HTTPError(503, {error: {message: "refused"}})); }));
+      const original = message(5); room.channels.get(channelA)!.push(original); room.durable(2005, "message.accepted", "message", original.id);
+      room.runTimers(); await settle(60);
+      // Exactly 100 newer messages: the resync's latest page holds all of them and not the original.
+      for (const item of range(6, 105)) { room.channels.get(channelA)!.push(item); room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id); }
+      room.extra.delete("/api/v1/messages:batch-get");
+      fail(); await settle(60);
+      for (let round = 0; round < 8; round++) { room.runTimers(); await settle(60); }
+      const reads = () => room.since(mark).filter(path => batchPath.test(path)).map(idsOf).filter(ids => ids.includes(original.id));
+      expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+      expect(reads()).toEqual([[original.id]]); // only the failed one
+      expect(controller.current().messages.some(item => item.id === original.id)).toBe(false);
+      expect(controller.current().outOfDate).toBe(true);
+      await controller.refreshOutOfDate(); room.runTimers(); await settle(60);
+      expect(reads()).toEqual([[original.id], [original.id]]); // one Retry, one read
+      expect(controller.current().messages.some(item => item.id === original.id)).toBe(true);
+      expect(controller.current().outOfDate).toBe(false);
     } finally { controller.stop(); }
   });
 });
