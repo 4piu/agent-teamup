@@ -5,6 +5,8 @@ import {afterEach, beforeEach, describe, expect, it} from "vitest";
 import {FormRow} from "./form-layout";
 import {InfoTip} from "./info-tip";
 import {WebUISettings} from "../settings-webui";
+import {i18n} from "../i18n";
+import fr from "../locales/fr.json";
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement, root: Root;
@@ -22,6 +24,24 @@ describe("AT-426 InfoTip", () => {
     expect(description(info)).toBe("Stops an unused room.");
     expect(warn.getAttribute("aria-label")).toBe("Why Sound is unavailable");
     expect(description(warn)).toBe("Blocked.");
+  });
+  it("AT-482 localizes both accessible names around the translated setting label", async () => {
+    i18n.addResourceBundle("fr", "translation", fr);
+    const previousLanguage = i18n.language;
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("fr");
+        const label = i18n.t("prefs.label.language");
+        root.render(<><InfoTip kind="info" label={label}>Aide</InfoTip><InfoTip kind="warning" label={label}>Bloqué</InfoTip></>);
+      });
+      expect([...host.querySelectorAll(".ui-info-tip")].map(button => button.getAttribute("aria-label"))).toEqual([
+        "À propos de « Langue »",
+        "Pourquoi « Langue » est indisponible",
+      ]);
+    } finally {
+      await act(async () => { await i18n.changeLanguage(previousLanguage); });
+      i18n.removeResourceBundle("fr", "translation");
+    }
   });
   it("A-2 opens on click and closes on a second click, Escape and an outside click", async () => {
     await act(async () => root.render(<><InfoTip kind="info" label="Idle timeout">Stops an unused room.</InfoTip><button id="outside">x</button></>));

@@ -1423,6 +1423,8 @@
   "ui.close": "Закрыть",
   "ui.copied": "Скопировано",
   "ui.copyFailed": "Не удалось скопировать",
+  "ui.infoTip.about": "Сведения: «{{label}}»",
+  "ui.infoTip.unavailable": "Почему «{{label}}» недоступно",
   "ui.itemUnavailable": "{{label}}: сейчас недоступно",
   "ui.notices": "Уведомления",
   "ui.unread": "Непрочитанные",

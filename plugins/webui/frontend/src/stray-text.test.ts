@@ -10,6 +10,10 @@ const root = fileURLToPath(new URL("./", import.meta.url)).replace(/\/$/, "");
 const allowlist = JSON.parse(readFileSync(new URL("./stray-text-allowlist.json", import.meta.url), "utf8")) as Allowed[];
 
 describe("stray texts", () => {
+  it("finds wrappers built in local constants and passed to text props", () => {
+    const source = '() => { const name = warning ? `Why ${label} is unavailable` : "About " + label; return <button aria-label={name} />; }';
+    expect(scanSource("probe.tsx", source).map(item => item.text)).toEqual(["Why {} is unavailable", "About"]);
+  });
   it("every allowlist entry says why", () => { for (const entry of allowlist) expect(entry.reason.length, JSON.stringify(entry)).toBeGreaterThan(8); });
   it("no user-visible literal outside the catalog", () => {
     const used = new Set<Allowed>();

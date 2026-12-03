@@ -20,6 +20,11 @@
     "reason": "product name"
   },
   {
+    "file": "app.tsx",
+    "text": "# global",
+    "reason": "fixed channel name"
+  },
+  {
     "file": "sidebar-order-ui.tsx",
     "text": "Alt+ArrowUp Alt+ArrowDown",
     "reason": "aria-keyshortcuts key names"

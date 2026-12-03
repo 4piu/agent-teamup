@@ -1330,6 +1330,8 @@
   "ui.close": "关闭",
   "ui.copied": "已复制",
   "ui.copyFailed": "复制失败",
+  "ui.infoTip.about": "关于“{{label}}”",
+  "ui.infoTip.unavailable": "为什么“{{label}}”不可用",
   "ui.itemUnavailable": "{{label}}：当前不可用",
   "ui.notices": "通知",
   "ui.unread": "未读",

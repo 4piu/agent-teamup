@@ -1,5 +1,6 @@
 import {Info, TriangleAlert} from "lucide-react";
 import {useId, useRef, useState, type ReactNode} from "react";
+import {useT} from "../i18n";
 import {Button} from "./button";
 import {Popover} from "./popover";
 
@@ -10,6 +11,7 @@ import {Popover} from "./popover";
  * into the bubble.
  */
 export function InfoTip({kind, label, children}: {kind: "info" | "warning"; label: string; children: ReactNode}) {
+  const t = useT();
   const id = useId();
   const [open, setOpen] = useState(false);
   // A press focuses the button before its click: that focus must not open the bubble, or the click would toggle it shut.
@@ -19,7 +21,7 @@ export function InfoTip({kind, label, children}: {kind: "info" | "warning"; labe
   // A blur closes it without taking focus back from where the person went.
   const [keepFocus, setKeepFocus] = useState(false);
   const change = (next: boolean, reason?: string) => { if (!next && reason === "escape-key") closedAt.current = performance.now(); if (next) setKeepFocus(false); setOpen(next); };
-  const name = kind === "info" ? `About ${label}` : `Why ${label} is unavailable`;
+  const name = t(kind === "info" ? "ui.infoTip.about" : "ui.infoTip.unavailable", {label});
   const Glyph = kind === "info" ? Info : TriangleAlert;
   return <Popover openOnHover arrow collisionPadding={16} side="bottom" align="start" label={name} className="ui-info-bubble" open={open} onOpenChange={(next, details) => change(next, details?.reason)} initialFocus={false} finalFocus={keepFocus ? false : undefined}
     trigger={<Button variant="ghost" size="icon-sm" className={`ui-info-tip ui-info-tip-${kind}`} aria-label={name} aria-describedby={id}

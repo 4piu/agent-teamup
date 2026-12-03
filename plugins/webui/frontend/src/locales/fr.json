@@ -1392,6 +1392,8 @@
   "ui.close": "Fermer",
   "ui.copied": "Copié",
   "ui.copyFailed": "Échec de la copie",
+  "ui.infoTip.about": "À propos de « {{label}} »",
+  "ui.infoTip.unavailable": "Pourquoi « {{label}} » est indisponible",
   "ui.itemUnavailable": "{{label}} : indisponible actuellement",
   "ui.notices": "Avis",
   "ui.unread": "Non lu",

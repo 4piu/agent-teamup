@@ -44,6 +44,33 @@ function literalsUnder(node, out = []) {
   return out;
 }
 
+// Follow the values that can supply a text prop, including local const aliases.
+function* textValues(node, resolve, visited) {
+  if (visited.has(node)) return;
+  visited.add(node);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    yield {node, text: node.text};
+  } else if (ts.isTemplateExpression(node)) {
+    yield {node, text: [node.head.text, ...node.templateSpans.map(span => span.literal.text)].join("{}")};
+  } else if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) {
+    yield* textValues(node.expression, resolve, visited);
+  } else if (ts.isConditionalExpression(node)) {
+    yield* textValues(node.whenTrue, resolve, visited);
+    yield* textValues(node.whenFalse, resolve, visited);
+  } else if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if ([ts.SyntaxKind.PlusToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(operator)) {
+      yield* textValues(node.left, resolve, visited);
+      yield* textValues(node.right, resolve, visited);
+    } else if (operator === ts.SyntaxKind.AmpersandAmpersandToken) {
+      yield* textValues(node.right, resolve, visited);
+    }
+  } else if (ts.isIdentifier(node)) {
+    const initializer = resolve(node);
+    if (initializer) yield* textValues(initializer, resolve, visited);
+  }
+}
+
 /** Whether the literal is itself the child's text: `{"retry"}`, or a branch of `{ok ? "a" : "b"}`, `{x && "a"}`; one word is then text too, as in JSX text. */
 function renderedDirectly(literal, expression) {
   for (let n = literal; n && n !== expression; n = n.parent) {
@@ -56,6 +83,19 @@ function renderedDirectly(literal, expression) {
 
 export function scanSource(path, source, {textModule = false} = {}) {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  let checker;
+  const resolveConst = (identifier) => {
+    if (!checker) {
+      const options = {noLib: true, noResolve: true};
+      const host = ts.createCompilerHost(options);
+      host.getSourceFile = (name) => name === path ? file : undefined;
+      checker = ts.createProgram([path], options, host).getTypeChecker();
+    }
+    const declaration = checker.getSymbolAtLocation(identifier)?.valueDeclaration;
+    if (declaration && ts.isVariableDeclaration(declaration) && (declaration.parent.flags & ts.NodeFlags.Const)) {
+      return declaration.initializer;
+    }
+  };
   const found = [];
   const seen = new Set();
   const add = (node, text, kind) => {
@@ -85,6 +125,11 @@ export function scanSource(path, source, {textModule = false} = {}) {
       if (!quietProps.has(name) && !name.startsWith("data-") || name === "data-tooltip") {
         for (const literal of literalsUnder(n.initializer)) {
           if (textProps.has(name) ? hasLetter(literal.text) : looksLikeText(literal.text) && /\s/.test(literal.text.trim())) add(literal.node, literal.text, `prop ${name}`);
+        }
+      }
+      if (textProps.has(name) && ts.isJsxExpression(n.initializer) && n.initializer.expression) {
+        for (const literal of textValues(n.initializer.expression, resolveConst, new Set())) {
+          if (hasLetter(literal.text)) add(literal.node, literal.text, `prop ${name}`);
         }
       }
       return;

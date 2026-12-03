@@ -16,6 +16,10 @@ describe("the stray-text scanner", () => {
     expect(found('<Alert title={t("probe.title", "Visible fallback")} />')).toEqual(["Visible fallback"]);
     expect(found('<Alert title="Visible title" />')).toEqual(["Visible title"]);
   });
+  it("respects local shadowing and leaves catalog keys and non-text props alone", () => {
+    const source = '() => { const name = "Outer label"; return (() => { const name = t("probe.label"); const skin = "technical class"; return <button aria-label={name} className={skin} />; })(); }';
+    expect(found(source)).toEqual([]);
+  });
   it("finds a text kept in an object or a table (the accent names)", () => {
     expect(scanSource("probe.ts", 'export const presets = [{id: "teal", label: "Teal"}];', {}).map(item => item.text)).toEqual(["Teal"]);
     expect(scanSource("probe.ts", 'export const note = {text: "Saved", other: "x"};', {}).map(item => item.text)).toEqual(["Saved"]);
