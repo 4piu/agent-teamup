@@ -35,12 +35,9 @@ test("AT-460 A-4 a chosen Russian language applies immediately and survives relo
 test("AT-460 A-5 a failed Russian catalog is silent before mount, then shows one dismissible room notice and retries", async ({page}) => {
   let attempts = 0;
   let fail = true;
-  let failed!: () => void;
-  const catalogFailed = new Promise<void>(resolve => { failed = resolve; });
   await page.route(url => /(?:^|[./_-])ru(?:[./_-]|$)/i.test(url.pathname), route => {
     attempts++;
     if (fail) {
-      failed();
       return route.abort("failed");
     }
     return route.continue();
@@ -48,6 +45,8 @@ test("AT-460 A-5 a failed Russian catalog is silent before mount, then shows one
 
   await setStoredLanguage(page, "ru");
   const fixture = await (await page.request.get(`${mock}/test/auth`)).json() as {public_prefix: string; code: string};
+  const catalogFailed = page.waitForEvent("console", message =>
+    message.type() === "warning" && message.text() === "Teamup language catalog failed ru");
   await page.goto(`${mock}${fixture.public_prefix}`);
   await catalogFailed;
   await expect(page.getByRole("textbox", {name: "Enter code", exact: true})).toBeVisible();
