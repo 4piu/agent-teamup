@@ -1,12 +1,12 @@
 diff --git a/internal/storage/storage.go b/internal/storage/storage.go
-index 78466c3dd..1afade1a5 100644
+index 9b8534acd..1afade1a5 100644
 --- a/internal/storage/storage.go
 +++ b/internal/storage/storage.go
 @@ -77,7 +77,7 @@ func OpenWithOptions(projectID, path string, opts Options) (*Store, error) {
  		return nil, err
  	}
  
--	db, err := sql.Open("sqlite", sqliteDSN(absPath))
+-	db, err := sql.Open(cachedDriverName, sqliteDSN(absPath))
 +	db, err := sql.Open(driverName(), sqliteDSN(absPath))
  	if err != nil {
  		return nil, fmt.Errorf("open sqlite: %w", err)
@@ -53,7 +53,7 @@ func driverName() string {
 	if traceFile != nil {
 		return "sqlite-trace"
 	}
-	return "sqlite"
+	return cachedDriverName
 }
 
 func norm(q string) string {
