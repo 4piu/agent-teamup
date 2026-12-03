@@ -46,7 +46,7 @@
   text-align: start;
   cursor: pointer;
 }
-.settings-advanced-toggle:hover { background: var(--muted); }
+.settings-advanced-toggle:hover { background: var(--accent); }
 .settings-advanced-toggle svg { display: block; }
 /* The chevron button covers the whole row (AT-426: the ⓘ beside the label is its own button above it). */
 .settings-advanced-toggle { position: relative; cursor: pointer; }

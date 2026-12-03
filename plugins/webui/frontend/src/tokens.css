@@ -1,6 +1,6 @@
 /* Where today's tokens went (AT-62 C1; the accent is --primary, generated in accent-presets.css):
    --bg → --background; --panel → --card (and --popover); --ink → --foreground; --muted → --muted-foreground;
-   --line → --border; --row-hover → --accent (shadcn's accent is the hover surface); --code-bg → --muted;
+   --line → --border; --code-bg → --muted;
    --accent → --primary; --accent-soft → --primary-soft; --accent-ink → --primary-ink; --warn → --warning;
    --error → --destructive. The top bar is --primary-deep with --primary-deep-foreground and --primary-deep-muted,
    its unread badge --primary-bright; the fixed focus blue is --ring. Semantic colours stay as they were. */
@@ -67,15 +67,18 @@
   --popover-foreground: oklch(0.145 0 0);
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
+  --muted: oklch(0.94 0 0);
   --muted-foreground: oklch(0.5 0 0);
+  --row-hover: oklch(0.965 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
   --reaction-error-ink: oklch(0.45 0.2 27);
   --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
+  --input: oklch(0.62 0 0);
+  --topbar-input: oklch(0.595 0 0);
+  --dark-control-fill: oklch(1 0 0 / 18%);
   /* Semantic colours stay ours: they carry meaning, not brand. */
   --success: #1d6b45;
   --success-soft: color-mix(in srgb, var(--success) 10%, var(--background));
@@ -87,7 +90,12 @@
   --badge-idle-bg: #e8ece6; --badge-idle-ink: #2f3a35;
   --badge-busy-bg: #dceeff; --badge-busy-ink: #0d3f73;
   --badge-wait-bg: #fff1cc; --badge-wait-ink: #6b4500;
-  --badge-error-bg: #ffe0e0; --badge-error-ink: #7a1f1f;
+  --badge-neutral-bg: oklch(0.90 0 0);
+  --badge-accent-bg: color-mix(in oklch, var(--primary) 22%, oklch(from var(--background) l c none));
+  --badge-accent-on-tint-bg: color-mix(in oklch, var(--primary) 34%, oklch(from var(--background) l c none));
+  --badge-success-bg: #bfe5cc;
+  --badge-warning-bg: #f9d38a;
+  --badge-danger-bg: #f8c9c9;
   --presence-on: #16845d; --presence-off: #6f7773;
   --status-connected: #69d7a3; --status-connecting: #d3a139; --status-disconnected: #ff8686;
   --status-available: #218554; --status-busy: #cf3b3b; --status-away: #bd7900; --status-offline: #858d89;
@@ -109,13 +117,15 @@
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
     --muted-foreground: oklch(0.708 0 0);
+    --row-hover: oklch(0.225 0 0);
     --accent: oklch(0.269 0 0);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
     --destructive-foreground: oklch(0.145 0 0);
     --reaction-error-ink: oklch(0.8 0.13 22);
     --border: oklch(1 0 0 / 14%);
-    --input: oklch(1 0 0 / 18%);
+    --input: oklch(1 0 0 / 34%);
+    --topbar-input: oklch(1 0 0 / 40%);
     --success: #8fe0b0;
     --warning: #ffbf82; --warning-soft: #4b3321;
     --warning-icon: #f5c542;
@@ -125,7 +135,12 @@
     --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df;
     --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff;
     --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3;
-    --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca;
+    --badge-neutral-bg: oklch(0.30 0 0);
+    --badge-accent-bg: color-mix(in oklch, var(--primary-soft) 95%, oklch(from var(--foreground) l c none));
+    --badge-accent-on-tint-bg: color-mix(in oklch, var(--primary-soft) 88%, oklch(from var(--foreground) l c none));
+    --badge-success-bg: color-mix(in srgb, var(--success) 22%, var(--background));
+    --badge-warning-bg: #3a2c14;
+    --badge-danger-bg: #502424;
     --presence-on: #46c993; --presence-off: #9aa39e;
     --limit-l: 58%;
   }
@@ -145,13 +160,15 @@
   --secondary-foreground: oklch(0.985 0 0);
   --muted: oklch(0.269 0 0);
   --muted-foreground: oklch(0.708 0 0);
+  --row-hover: oklch(0.225 0 0);
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.145 0 0);
   --reaction-error-ink: oklch(0.8 0.13 22);
   --border: oklch(1 0 0 / 14%);
-  --input: oklch(1 0 0 / 18%);
+  --input: oklch(1 0 0 / 34%);
+  --topbar-input: oklch(1 0 0 / 40%);
   --success: #8fe0b0;
   --warning: #ffbf82; --warning-soft: #4b3321;
   --warning-icon: #f5c542;
@@ -161,7 +178,12 @@
   --badge-idle-bg: #2b3430; --badge-idle-ink: #dce4df;
   --badge-busy-bg: #17324f; --badge-busy-ink: #bfe0ff;
   --badge-wait-bg: #3d3014; --badge-wait-ink: #ffe2a3;
-  --badge-error-bg: #4a1f1f; --badge-error-ink: #ffcaca;
+  --badge-neutral-bg: oklch(0.30 0 0);
+  --badge-accent-bg: color-mix(in oklch, var(--primary-soft) 95%, oklch(from var(--foreground) l c none));
+  --badge-accent-on-tint-bg: color-mix(in oklch, var(--primary-soft) 88%, oklch(from var(--foreground) l c none));
+  --badge-success-bg: color-mix(in srgb, var(--success) 22%, var(--background));
+  --badge-warning-bg: #3a2c14;
+  --badge-danger-bg: #502424;
   --presence-on: #46c993; --presence-off: #9aa39e;
   --limit-l: 58%;
 }

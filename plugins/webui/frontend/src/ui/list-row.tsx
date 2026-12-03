@@ -46,9 +46,9 @@ export function ListRow({media, title, filenameTitle, href, onActivate, meta, bo
   const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : title;
   const primary = href !== undefined
     ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>
-    : onActivate ? <Button variant="ghost" className="ui-list-primary" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>
+    : onActivate ? <Button variant="ghost" className="ui-list-primary hover:bg-transparent" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>
     : <span className="ui-list-primary" aria-label={label}>{titleNode}</span>;
-  return <Item render={<li />} size="sm" className={`ui-list-row relative min-w-0 flex-nowrap items-start gap-3 rounded-lg px-3 py-3 hover:bg-accent data-current:bg-accent has-[.ui-list-primary:focus-visible]:bg-accent${className ? ` ${className}` : ""}`} data-unread={unread || undefined} data-current={current || undefined} {...dataAttributes}>
+  return <Item render={<li />} size="sm" className={`ui-list-row relative min-w-0 flex-nowrap items-start gap-3 rounded-lg px-3 py-3 hover:bg-(--row-hover) data-current:bg-(--row-hover) focus-within:bg-(--row-hover)${className ? ` ${className}` : ""}`} data-unread={unread || undefined} data-current={current || undefined} {...dataAttributes}>
     {media && <ItemMedia className="ui-list-media">{media}</ItemMedia>}
     <ItemContent className="ui-list-main min-w-0 gap-0.5">
       <ItemTitle className="ui-list-title-line min-w-0 w-full items-baseline gap-1 line-clamp-none flex"><span className={`ui-list-title min-w-0 ${unread ? "font-bold" : "font-semibold"}`}>{primary}</span>{meta}</ItemTitle>

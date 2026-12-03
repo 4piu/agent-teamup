@@ -99,7 +99,7 @@ describe("neutral and semantic contrast, both themes", () => {
         ["--muted-foreground", "--background"], ["--muted-foreground", "--card"], ["--muted-foreground", "--muted"], ["--muted-foreground", "--accent"], ["--destructive", "--card"], ["--destructive", "--background"], ["--destructive-foreground", "--destructive"],
         ["--success", "--card"], ["--success", "--background"], ["--warning", "--card"], ["--warning", "--warning-soft"],
         ["--error-ink", "--error-soft"], ["--notice-warning-ink", "--notice-warning-bg"], ["--connection-ink", "--connection-bg"],
-        ["--badge-idle-ink", "--badge-idle-bg"], ["--badge-busy-ink", "--badge-busy-bg"], ["--badge-wait-ink", "--badge-wait-bg"], ["--badge-error-ink", "--badge-error-bg"]] as const) {
+        ["--badge-idle-ink", "--badge-idle-bg"], ["--badge-busy-ink", "--badge-busy-bg"], ["--badge-wait-ink", "--badge-wait-bg"], ["--error-ink", "--badge-danger-bg"]] as const) {
         expect(ratio(theme, foreground, background), `${themeName} ${foreground} on ${background}`).toBeGreaterThanOrEqual(4.5);
       }
     });

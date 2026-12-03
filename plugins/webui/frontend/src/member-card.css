@@ -71,7 +71,7 @@
 .member-facts .fact[data-historical] .member-usage{color:var(--foreground)}
 .member-menu-separator{height:1px;background:var(--border);margin:var(--space-1) 0}
 .member-value-button.ui-button { max-width: calc(100% + 2 * var(--text-action-padding)); min-width: 0; gap: var(--space-1_5); background: transparent; border-color: var(--border); color: inherit; font-weight: inherit; }
-.member-value-button.ui-button:hover,.member-value-button.ui-button:focus-visible{background:var(--muted)}
+.member-value-button.ui-button:hover,.member-value-button.ui-button:focus-visible{background:var(--accent)}
 .member-value-button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .member-value-button .icon{width:16px;height:16px;flex:none}
 @media(hover:none){.member-value-button.ui-button{min-width:44px;min-height:44px}}

@@ -840,11 +840,11 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label={t("app.close")} onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
 	  <div className="channel-scroller">
       {snapshot?.caller.member_id && <ul className="personal-views">
-        <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
+        <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action hover:bg-(--row-hover) for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>{t("app.forYou")}</Button>
-        </li><li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
+        </li><li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action hover:bg-(--row-hover) for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>{t("app.mentions")}</Button></li>
-        <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
+        <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action hover:bg-(--row-hover) for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
           onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => { if (!phone) messagesHeadingRef.current?.focus(); }); }}>{t("app.questions")}
           {(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={t("app.questionsWaiting", {count: room.questionCount})}>?{room.questionCount}</Badge>}</Button></li>
       </ul>}
@@ -1313,7 +1313,7 @@ const SidebarChannelRow = memo(function SidebarChannelRow({id, channelName, kind
       aria-label={t("app.jumpUnreadIn", {name, count: unread})} onClick={() => actions.current?.jump(id)}>
       <Badge tone="accent" count>{unread}</Badge>
     </Button>}>
-    <Button variant="ghost" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action" aria-current={current ? "page" : undefined}
+    <Button variant="ghost" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action hover:bg-transparent" aria-current={current ? "page" : undefined}
       data-tooltip={description || channelName} aria-describedby={description ? `channel-description-${id}` : undefined} onClick={() => actions.current?.open(id)}>
       <span><TruncatedText className="channel-label" text={kind === "private_mail" ? name : dragLabel} /></span>
     </Button>

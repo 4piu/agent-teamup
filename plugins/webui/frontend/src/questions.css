@@ -7,7 +7,7 @@
 .question-card[data-compact="true"] { padding: var(--space-2); }
 .question-heading, .question-summary { display: flex; align-items: center; gap: var(--space-1); margin: 0; min-width: 0; font-size: var(--text-sm); font-weight: 650; }
 .question-summary { width: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: var(--text-sm); font-weight: 650; text-align: left; padding: var(--space-1) var(--space-1); cursor: pointer; border-radius: var(--radius-md); }
-.question-summary:hover, .question-summary:focus-visible { background: var(--accent); }
+.question-summary:focus-visible { background: var(--row-hover); }
 .question-summary-chevron { margin-left: auto; display: inline-flex; color: var(--muted-foreground); }
 .question-summary-chevron .icon { width: 1em; height: 1em; }
 
@@ -39,7 +39,7 @@
 .questions-view > .segmented { justify-self: start; margin: 0; }
 .question-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); width: 100%; max-width: none; }
 .question-row { border-radius: var(--radius-md); }
-.question-row:hover, .question-row:focus-within { background: var(--accent); }
+.question-row:hover, .question-row:focus-within { background: var(--row-hover); }
 .question-row-main { flex: 1; min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-2_5); text-align: left; background: none; border: 0; border-radius: var(--radius-md); padding: var(--space-2); color: inherit; font: inherit; cursor: pointer; }
 .question-row-body { display: grid; gap: var(--space-1); min-width: 0; }
 .question-row-head { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2_5); font-size: var(--text-sm); color: var(--muted-foreground); min-width: 0; }

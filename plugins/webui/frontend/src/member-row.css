@@ -22,15 +22,15 @@
 .person-head .member-actions { position: relative; flex: none; min-width: 1.75rem; display: flex; justify-content: flex-end; }
 .person-head .member-actions .ui-button { flex: none; }
 @media (hover: hover) {
-  .person:hover {
-    --presence-surface: var(--accent);
+  .person:hover, :root[data-input="keyboard"] .person:focus-within, .person:has(.member-actions [aria-expanded="true"]) {
+    --presence-surface: var(--row-hover);
     --shadow-halo: 0 0 0 2px var(--presence-surface);
     background: var(--presence-surface);
   }
   .person[draggable="true"] { cursor: grab; }
   /* Pointer: the ⋯ is laid over the end of line 1 and takes no room, so nothing on either line moves between hover and no hover.
      Hidden, it is still reachable by keyboard (keyboard focus shows it). */
-  .person-head .member-actions { position: absolute; right: 0; top: 0; height: 1.25rem; min-width: 0; width: 1.75rem; pointer-events: none; background: var(--accent); border-radius: var(--radius-md); opacity: 0; }
+  .person-head .member-actions { position: absolute; right: 0; top: 0; height: 1.25rem; min-width: 0; width: 1.75rem; pointer-events: none; background: var(--presence-surface, var(--surface-panel)); border-radius: var(--radius-md); opacity: 0; }
   .person-head .member-actions .ui-button { min-width: 1.75rem; min-height: 1.75rem; position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
   .person:hover .member-actions, :root[data-input="keyboard"] .person:focus-within .member-actions, .member-actions:has(.ui-button[aria-expanded="true"]) { opacity: 1; pointer-events: auto; }
 }
@@ -64,7 +64,7 @@
 .member-presence { overflow-wrap: anywhere; font-size: var(--text-sm); color: var(--muted-foreground); }
 
 .person-status {display:flex;align-items:center;gap:var(--space-1);flex-wrap:wrap;justify-content:flex-end;}
-.ui-badge[data-historical] {color:var(--muted-foreground);background:var(--muted);}
+.ui-badge[data-historical] {color:var(--muted-foreground);background:var(--badge-neutral-bg);}
 .worker-history { margin-top: var(--space-3); }
 .worker-history ol { list-style: none; margin: 0; padding: 0; }
 .worker-history li { padding-block: var(--space-2); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }

@@ -56,7 +56,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .channels .personal-views { display: grid; gap: var(--space-0_5); margin: 0; padding: 0 var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
 .channels-section { padding-top: var(--space-3); }
 .channel-button { width: 100%; text-align: left; border: 0; border-radius: var(--radius-md); background: transparent; color: inherit; cursor: pointer; font-size: var(--text-sm); line-height: var(--leading-sm); }
-.personal-views .channel-button:hover { background: var(--accent); }
+.personal-views .channel-button:focus-visible { background: var(--row-hover); }
 .personal-views .channel-button[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .channel-button > span { display: flex; align-items: center; gap: var(--space-1_5); min-width: 0; }
 .channel-button.ui-button {
@@ -110,7 +110,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .message-row { padding: var(--space-1_5) var(--space-2_5); border-radius: var(--radius-md); }
 /* The highlight is inset 2px top and bottom so two highlighted neighbours never touch (PAGEPOLISH M-1). */
 .message-row { margin-block: var(--space-0_5); padding-block: calc(var(--space-1_5) - var(--space-0_5)); }
-.message-row:hover, .message-row:focus-within { background: var(--accent); }
+.message-row:hover, .message-row:focus-within { background: var(--row-hover); }
 .message-row time { color: var(--muted-foreground); font-size: var(--text-xs); }
 .message-row[data-continued="true"] { padding-top: 0; }
 .message-row[data-continued="true"] .message-ident .sender, .message-row[data-continued="true"] .message-ident time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -586,7 +586,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
    hover or keyboard focus, inside the row on the right (like Slack). */
 .channels li { position: relative; }
 .channel-scroller .channels-section > ul > li { display: flex; align-items: center; border-radius: var(--radius-md); }
-.channel-row:hover { background: var(--accent); }
+.channel-row:is(:hover, :focus-within) { background: var(--row-hover); }
 .channel-row[data-current="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
 .channel-scroller .channels-section > ul > li .channel-button { flex: 1; min-width: 0; padding-right: var(--space-2); background: transparent; }
 .channel-unread-action { flex: none; border: 0; min-width: max(1.5rem, var(--hit-height)); padding: 0; cursor: pointer; }
@@ -846,6 +846,15 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 
 .banner-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .banner-search .search-form { margin: 0; }
+.topbar .search-input-wrap {
+  --input: var(--topbar-input);
+  --shadow-inset-input: inset 0 0 0 1px var(--input);
+}
+.topbar .question-badge,
+.personal-views .channel-button[data-current="true"] .question-badge,
+.channel-row[data-current="true"] .channel-unread-action .ui-badge {
+  --badge-accent-bg: var(--badge-accent-on-tint-bg);
+}
 .topbar .connection { margin-left: 0; }
 .search-dropdown { position: absolute; top: calc(100% + .6rem); left: 50%; transform: translateX(-50%); width: min(34rem, calc(100vw - 2rem)); max-height: min(70dvh, 38rem); overflow: auto; overscroll-behavior: contain; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-raised); color: var(--foreground); box-shadow: var(--shadow-md); }
 .search-result-head strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
@@ -1006,7 +1015,7 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 .pairing-code {
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);
-  background: var(--muted);
+  background: var(--accent);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: var(--text-base);
   white-space: nowrap;
@@ -1073,7 +1082,7 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .list-page-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .list-page-header p { margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); }
 .ui-list-row.search-result { border: 0; border-radius: var(--radius-lg); cursor: default; }
-.ui-list-row.search-result:hover { background: var(--accent); }
+.ui-list-row.search-result:hover { background: var(--row-hover); }
 .attachment-list-row .attachment-size { color: var(--muted-foreground); font-size: var(--text-sm); text-align: end; white-space: nowrap; }
 .attachment-list-row .attachment-facts { display: grid; justify-items: end; color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-sm); white-space: nowrap; }
 .attachment-list .ui-list { max-width: none; }
@@ -1192,7 +1201,7 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
   .message-row header .actions-anchor { position: absolute; inset-block-start: 0; inset-inline-end: 0; grid-column: auto; z-index: calc(var(--z-sticky) - 1); }
 }
 @media (min-width: 40.0625rem) and (max-width: 70rem) and (hover: none) {
-  .message-row:hover header .actions-anchor, .message-row:focus-within header .actions-anchor, .message-row header .actions-anchor:has([aria-expanded="true"]) { background: var(--accent); }
+  .message-row:hover header .actions-anchor, .message-row:focus-within header .actions-anchor, .message-row header .actions-anchor:has([aria-expanded="true"]) { background: var(--row-hover); }
 }
 @media (min-width: 40.0625rem) and (max-width: 70rem) and (hover: hover) {
   .message-list {
@@ -1279,9 +1288,9 @@ label.ui-choice, .compact-form label.ui-choice { display: flex; flex-direction: 
 .attachment-list .attachment-item { position: relative; isolation: isolate; padding: var(--space-3); border: 0; border-radius: 0; background: transparent; }
 /* The divider is a line under each row but the last, behind the inset hover fill (a pseudo-element, so the kit's own border rules cannot remove it). */
 .attachment-list .attachment-item:not(:last-child)::after { content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 1px; background: var(--border); z-index: calc(var(--z-base) - 2); pointer-events: none; }
-.attachment-list .attachment-item:is(:hover, :has(.ui-list-primary:focus-visible)) { background: transparent; }
+.attachment-list .attachment-item:is(:hover, :focus-within) { background: transparent; }
 .attachment-list .attachment-item::before { content: ""; position: absolute; inset-block: 0; inset-inline: var(--space-1); z-index: calc(var(--z-base) - 1); border-radius: var(--radius-md); pointer-events: none; }
-.attachment-list .attachment-item:is(:hover, :has(.ui-list-primary:focus-visible))::before { background: var(--accent); }
+.attachment-list .attachment-item:is(:hover, :focus-within)::before { background: var(--row-hover); }
 /* ST-7: the sort menu's checked choice. */
 .ui-menu-check { display: inline-grid; place-items: center; width: 1rem; flex: none; }
 .ui-menu-check .icon { width: 1rem; height: 1rem; }

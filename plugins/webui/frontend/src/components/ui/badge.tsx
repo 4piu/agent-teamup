@@ -9,11 +9,11 @@ const badgeVariants = cva(
   {
     variants: {
       tone: {
-        neutral: "bg-muted text-foreground",
-        accent: "bg-primary-soft text-primary-ink",
-        success: "bg-success-soft text-success",
-        warning: "bg-notice-warning-bg text-notice-warning-ink",
-        danger: "bg-error-soft text-error-ink",
+        neutral: "bg-(--badge-neutral-bg) text-foreground",
+        accent: "bg-(--badge-accent-bg) text-primary-ink",
+        success: "bg-(--badge-success-bg) text-success",
+        warning: "bg-(--badge-warning-bg) text-notice-warning-ink",
+        danger: "bg-(--badge-danger-bg) text-error-ink",
       },
     },
     defaultVariants: {

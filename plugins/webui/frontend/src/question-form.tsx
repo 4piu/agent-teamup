@@ -135,7 +135,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   if (variant === "inline" && !answering) {
     const bodyID = `${formID}-body`;
     return <section className="question-card" data-compact="true" aria-label={t("question.for", {who: names(batch.answerer_member_id)})}>
-      <Button variant="ghost" type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
+      <Button variant="ghost" type="button" className="question-summary hover:bg-(--row-hover) aria-expanded:bg-(--row-hover)" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
         <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(t, batch)}</Badge><span className="question-summary-chevron" aria-hidden="true"><Icon name={expanded ? "caret-down" : "chevronRight"} /></span></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />

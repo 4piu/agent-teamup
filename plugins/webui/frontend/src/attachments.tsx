@@ -260,7 +260,7 @@ function AttachmentListRow({item,room,controller,showMessage,removed}:{item:Atta
   const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??t("attach.deletedChannel");
   const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
   return <>
-    <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={kind === "download" ? undefined : activate}
+    <ListRow className="attachment-list-row attachment-item hover:bg-transparent focus-within:bg-transparent" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={kind === "download" ? undefined : activate}
       meta={<span className="attachment-details"><span>{t("attach.senderChannel", {sender, channel})}</span></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{say(error)}</span> : undefined}
       trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span>{phone
         ? <Menu className="attachment-row-menu" trigger={<IconButton buttonRef={actionsRef} className="attachment-row-actions" icon="more" label={t("attach.actionsFor", {name: item.file_name})}/>} items={attachmentRowMenuItems(busy)}

@@ -13,6 +13,7 @@
 .worker-conversation-prompt{white-space:pre-wrap;margin:0}
 .worker-conversation-note{font-size:var(--text-sm);color:var(--muted-foreground);margin:var(--space-2) 0;text-align:center}
 .worker-conversation-tool{display:flex;align-items:center;gap:var(--space-2);font-size:var(--text-sm)}
+.worker-conversation-tool:is(:hover, :focus-within) { background: var(--row-hover); }
 .worker-conversation-summary{flex:1;min-width:0;overflow-wrap:anywhere}
 .worker-conversation-icon{flex:none;display:inline-flex;align-items:center}.worker-conversation-icon .icon{width:1em;height:1em}.worker-conversation-icon.running{animation:worker-conversation-spin var(--duration-spin) linear infinite}
 .worker-conversation-details {

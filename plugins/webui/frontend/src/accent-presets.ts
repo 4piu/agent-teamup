@@ -24,7 +24,7 @@ export type ThemeName = "light" | "dark";
 /** Lightness and the share of the preset's chroma, per role and theme. */
 const roles: Record<ThemeName, Record<string, [number, number]>> = {
   light: {
-    "--primary": [0.5, 1], "--primary-foreground": [0.985, 0.04], "--primary-ink": [0.4, 0.9], "--primary-soft": [0.965, 0.16],
+    "--primary": [0.5, 1], "--primary-foreground": [0.985, 0.04], "--primary-ink": [0.4, 0.9], "--primary-soft": [0.93, 0.256],
     "--primary-deep": [0.28, 0.5], "--primary-deep-foreground": [0.97, 0.04], "--primary-deep-muted": [0.82, 0.2],
     "--primary-bright": [0.86, 0.55], "--primary-bright-foreground": [0.25, 0.4], "--ring": [0.6, 0.9]
   },
@@ -35,7 +35,10 @@ const roles: Record<ThemeName, Record<string, [number, number]>> = {
   }
 };
 /** Per-preset corrections where a family's own colour needs another lightness to meet the thresholds. */
-const adjust: Partial<Record<AccentID, Partial<Record<ThemeName, Record<string, [number, number]>>>>> = {};
+const adjust: Partial<Record<AccentID, Partial<Record<ThemeName, Record<string, [number, number]>>>>> = {
+  teal: {light: {"--primary-soft": [0.92, 0.256]}},
+  slate: {light: {"--primary-soft": [0.925, 0.256]}}
+};
 
 export function accentTokens(preset: AccentPreset, theme: ThemeName): Record<string, string> {
   const result: Record<string, string> = {};
