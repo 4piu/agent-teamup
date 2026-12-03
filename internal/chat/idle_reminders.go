@@ -59,12 +59,8 @@ const (
 
 // evalIdle decides what one candidate needs now and, when nothing, when it
 // next needs something (zero: never).
-func evalIdle(c idleCandidate, quietSince time.Time, marks idleMarks, now time.Time, reminder, notice time.Duration) (idleAction, time.Time) {
+func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, reminder, notice time.Duration) (idleAction, time.Time) {
 	base := fromUnixMicro(c.admitted)
-	start := c.reportedAt
-	if !quietSince.IsZero() && c.state == "running" {
-		start = quietSince
-	}
 	if start.After(base) {
 		base = start
 	}
@@ -92,19 +88,56 @@ func evalIdle(c idleCandidate, quietSince time.Time, marks idleMarks, now time.T
 	return idleNotice, time.Time{}
 }
 
-// trackQuietLocked keeps when a member became quiet (idle, no background work)
-// across further reports that leave it quiet (room.md section 11, I-1).
+// idleCategory is the condition the idle pass waits on: "quiet" (idle with no
+// background work), "stopped" or "needs_you"; "" for every other state.
+func idleCategory(state string, subState *string, background int) string {
+	switch {
+	case isQuiet(state, subState, background):
+		return "quiet"
+	case state == "stopped" || state == "needs_you":
+		return state
+	}
+	return ""
+}
+
+// idleSince is when a member entered its idle category, kept in memory.
+type idleSince struct {
+	category string
+	at       time.Time
+}
+
+// trackQuietLocked keeps when a member entered its idle category across
+// further reports that leave it there (room.md section 11, I-1, I-5).
 func (r *Repository) trackQuietLocked(memberID string, stored *Worker, report WorkerReport) {
 	if r.idleQuietSince == nil {
-		r.idleQuietSince = make(map[string]time.Time)
+		r.idleQuietSince = make(map[string]idleSince)
 	}
-	if !isQuiet(report.State, report.SubState, report.BackgroundTasks) {
+	category := idleCategory(report.State, report.SubState, report.BackgroundTasks)
+	if category == "" {
 		delete(r.idleQuietSince, memberID)
 		return
 	}
-	if stored == nil || !isQuiet(stored.State, stored.SubState, stored.backgroundTasks) {
-		r.idleQuietSince[memberID] = r.now()
+	if stored == nil || idleCategory(stored.State, stored.SubState, stored.backgroundTasks) != category {
+		r.idleQuietSince[memberID] = idleSince{category, r.now()}
 	}
+}
+
+// idleStartLocked is when the candidate's member entered its category. With no
+// entry (the room just started) it is seeded once from the stored report time
+// and then kept (I-8).
+func (r *Repository) idleStartLocked(c idleCandidate) time.Time {
+	category := "quiet"
+	if c.state != "running" {
+		category = c.state
+	}
+	if r.idleQuietSince == nil {
+		r.idleQuietSince = make(map[string]idleSince)
+	}
+	if entry, ok := r.idleQuietSince[c.recipientID]; ok && entry.category == category {
+		return entry.at
+	}
+	r.idleQuietSince[c.recipientID] = idleSince{category, c.reportedAt}
+	return c.reportedAt
 }
 
 // ReconcileIdleReminders runs one idle pass.
@@ -155,7 +188,7 @@ func (r *Repository) idlePassLocked(ctx context.Context) error {
 	for _, c := range items {
 		key := idleKey(c.messageID, c.recipientID)
 		marks := r.idleMarks[key]
-		action, at := evalIdle(c, r.idleQuietSince[c.recipientID], marks, now, reminder, notice)
+		action, at := evalIdle(c, r.idleStartLocked(c), marks, now, reminder, notice)
 		switch action {
 		case idleNone:
 			if !at.IsZero() && (next.IsZero() || at.Before(next)) {
@@ -281,7 +314,7 @@ func (r *Repository) scheduleIdlePass() {
 	now := r.clock.Now().UTC()
 	var next time.Time
 	for _, c := range items {
-		action, at := evalIdle(c, r.idleQuietSince[c.recipientID], r.idleMarks[idleKey(c.messageID, c.recipientID)], now, reminder, notice)
+		action, at := evalIdle(c, r.idleStartLocked(c), r.idleMarks[idleKey(c.messageID, c.recipientID)], now, reminder, notice)
 		if action != idleNone {
 			at = now
 		}

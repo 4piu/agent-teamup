@@ -322,7 +322,7 @@ func TestIdleStateIsNotDurable(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	ir.clock.Advance(15 * time.Minute)
 	ir.pass(t)
-	ir.repo.idleMarks, ir.repo.idleQuietSince = nil, nil
+	ir.repo.idleMarks, ir.repo.idleQuietSince = nil, nil // a restart
 	ir.pass(t)
 	ir.wantCounts(t, "after restart", 2, 0)
 	ir.pass(t)
@@ -370,4 +370,98 @@ func TestIdleWorkerReportBackgroundTasksIsPartOfTheChangeKey(t *testing.T) {
 	if count() != before+1 {
 		t.Fatal("a change of the count alone produced no hint")
 	}
+}
+
+func (ir *idleRoom) reportWithModel(t *testing.T, state string, sub *string, model string) {
+	t.Helper()
+	if _, err := ir.store.DB().Exec(`UPDATE plugin_service_sessions SET expires_at_us=?`, ir.clock.Now().Add(time.Hour).UnixMicro()); err != nil {
+		t.Fatal(err)
+	}
+	err := ir.repo.PutWorkerReport(ir.ctx, ir.hostActor, ir.host, ir.worker.Member.ID, WorkerReport{
+		Adapter: "claude-stream-json", State: state, SubState: sub, Model: &model, Limits: []RuntimeLimitWindow{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// F-1: a further report in the same state doesn't restart the wait, for a
+// stopped worker and for a quiet one, also after a restart.
+func TestIdleWaitSurvivesRepeatedSameStateReports(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		state   string
+		sub     *string
+		restart bool
+	}{
+		{"stopped", "stopped", nil, false},
+		{"stopped after restart", "stopped", nil, true},
+		{"quiet after restart", "running", sp("idle"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ir := newIdleRoom(t, tc.state, tc.sub, 0, day)
+			if tc.restart {
+				ir.repo.idleMarks, ir.repo.idleQuietSince = nil, nil
+				ir.repo.mu.Lock()
+				ir.repo.scheduleIdlePass()
+				ir.repo.mu.Unlock()
+			}
+			for i := 0; i < 2; i++ {
+				ir.clock.Advance(5 * time.Minute)
+				ir.reportWithModel(t, tc.state, tc.sub, fmt.Sprintf("model-%d", i))
+			}
+			ir.clock.Advance(5 * time.Minute)
+			ir.pass(t)
+			if tc.state == "stopped" {
+				if got := len(ir.stoppedNotices(t)); got != 1 {
+					t.Fatalf("%d stopped texts at 15 min, want 1", got)
+				}
+			} else {
+				ir.wantCounts(t, "15 min", 1, 0)
+			}
+		})
+	}
+}
+
+// The wait counts from the later of the quiet start and the receipt's admission.
+func TestIdleWaitCountsFromAdmissionWhenLater(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(10 * time.Minute)
+	ir.sender = mustAttachAgent(t, ir.roomFixture, "idle-sender") // a fresh session; the first has expired
+	withinMS := day.Milliseconds()
+	second := basicMessageRequest(ir.roomFixture, "idle-request-2", []string{ir.worker.Member.ID})
+	second.ReplyFromMemberIDs, second.ReplyWithinMS = second.RecipientIDs, &withinMS
+	secondID := mustSendAs(t, ir.roomFixture, ir.sender, second)
+	count := func(id string) int {
+		var n int
+		if err := ir.store.DB().QueryRow(`SELECT count(*) FROM messages WHERE regarding_message_id=? AND content_text LIKE 'Idle with a reply owed%'`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	ir.clock.Advance(5 * time.Minute)
+	ir.pass(t)
+	if count(ir.requestID) != 1 || count(secondID) != 0 {
+		t.Fatalf("at 15 min: first %d second %d", count(ir.requestID), count(secondID))
+	}
+	ir.clock.Advance(9*time.Minute + 59*time.Second)
+	ir.pass(t)
+	if count(secondID) != 0 {
+		t.Fatal("the later request was reminded before 15 min after its admission")
+	}
+	ir.clock.Advance(time.Second)
+	ir.pass(t)
+	if count(secondID) != 1 {
+		t.Fatal("the later request was not reminded 15 min after its admission")
+	}
+}
+
+// A report that makes the member quiet arms the timer by itself: the reminder
+// arrives when the timer fires, with no explicit pass.
+func TestIdleTimerAloneDeliversReminder(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("busy"), 0, day)
+	ir.report(t, "running", sp("idle"), 0)
+	ir.clock.Advance(15 * time.Minute)
+	ir.scheduler.Fire(ir.scheduler.Count() - 1)
+	ir.wantCounts(t, "timer", 1, 0)
 }

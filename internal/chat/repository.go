@@ -61,7 +61,7 @@ type Repository struct {
 	replyDeadlineTimer       LiveTimer
 	idleTimer                LiveTimer
 	idleMarks                map[string]idleMarks
-	idleQuietSince           map[string]time.Time
+	idleQuietSince           map[string]idleSince
 	pruneTimer               LiveTimer
 	pruneAfter               LiveAfterFunc
 	replyDeadlineAfter       LiveAfterFunc
@@ -152,7 +152,7 @@ func New(ctx context.Context, store *storage.Store, sessions *session.Manager, c
 	if err := repository.resumeChannelDeletions(ctx); err != nil {
 		return nil, err
 	}
-	repository.idleQuietSince = make(map[string]time.Time)
+	repository.idleQuietSince = make(map[string]idleSince)
 	repository.mu.Lock()
 	repository.scheduleIdlePass()
 	repository.mu.Unlock()
