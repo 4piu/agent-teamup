@@ -54,7 +54,6 @@ const (
 	idleRemind
 	idleNotice
 	idleStoppedNotice
-	idleCancel
 )
 
 // evalIdle decides what one candidate needs now and, when nothing, when it
@@ -68,7 +67,13 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 		return idleNone, time.Time{}
 	}
 	if c.state != "running" {
-		if at := base.Add(reminder); now.Before(at) {
+		at := base.Add(reminder)
+		if !marks.remindedAt.IsZero() {
+			if later := marks.remindedAt.Add(notice); later.Before(at) {
+				at = later
+			}
+		}
+		if now.Before(at) {
 			return idleNone, at
 		}
 		return idleStoppedNotice, time.Time{}
@@ -79,9 +84,8 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 		}
 		return idleRemind, time.Time{}
 	}
-	if start.After(marks.remindedAt) {
-		return idleCancel, time.Time{}
-	}
+	// I-4: the notice goes the first time the member is quiet at or after
+	// the notice wait; a busy turn in between doesn't cancel it.
 	if at := marks.remindedAt.Add(notice); now.Before(at) {
 		return idleNone, at
 	}
@@ -194,10 +198,6 @@ func (r *Repository) idlePassLocked(ctx context.Context) error {
 			if !at.IsZero() && (next.IsZero() || at.Before(next)) {
 				next = at
 			}
-			continue
-		case idleCancel:
-			marks.done = true
-			r.idleMarks[key] = marks
 			continue
 		}
 		err := r.withWrite(ctx, func(tx *sql.Tx) error { return r.sendIdleMailTx(ctx, tx, c, action) })

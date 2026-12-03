@@ -169,20 +169,57 @@ func TestIdleQuietStartSurvivesRepeatedQuietReports(t *testing.T) {
 	ir.wantCounts(t, "16 min", 1, 0)
 }
 
-// A-3 (I-4): busy, then idle again, after the reminder: no notice, no second
-// reminder.
-func TestIdleBusyAfterReminderCancelsNotice(t *testing.T) {
+// A-3 (I-4): the reminder's own wake (a busy turn) doesn't cancel the notice:
+// idle again without a reply, the sender is told once; no second reminder.
+func TestIdleNoticeSurvivesBusyTurnAfterReminder(t *testing.T) {
 	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
 	ir.clock.Advance(15 * time.Minute)
 	ir.pass(t)
 	ir.wantCounts(t, "reminded", 1, 0)
 	ir.clock.Advance(time.Minute)
 	ir.report(t, "running", sp("busy"), 0)
-	ir.clock.Advance(time.Minute)
+	ir.clock.Advance(2 * time.Minute)
 	ir.report(t, "running", sp("idle"), 0)
-	ir.clock.Advance(day / 2)
 	ir.pass(t)
-	ir.wantCounts(t, "after busy and idle again", 1, 0)
+	ir.wantCounts(t, "idle again before the notice time", 1, 0)
+	ir.clock.Advance(2 * time.Minute) // 5 min past the reminder
+	ir.pass(t)
+	ir.wantCounts(t, "5 min past the reminder", 1, 1)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "an hour later", 1, 1)
+}
+
+// A busy member at the notice time gets its notice once it is quiet.
+func TestIdleNoticeWaitsForQuietAfterNoticeTime(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(15 * time.Minute)
+	ir.pass(t)
+	ir.report(t, "running", sp("busy"), 0)
+	ir.clock.Advance(10 * time.Minute)
+	ir.pass(t)
+	ir.wantCounts(t, "busy past the notice time", 1, 0)
+	ir.report(t, "running", sp("idle"), 0)
+	ir.clock.Advance(time.Millisecond)
+	ir.scheduler.Fire(ir.scheduler.Count() - 1)
+	ir.wantCounts(t, "quiet again", 1, 1)
+}
+
+// I-4: busy, then a reply closes the receipt: no notice.
+func TestIdleReplyDuringBusyTurnSuppressesNotice(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(15 * time.Minute)
+	ir.pass(t)
+	ir.report(t, "running", sp("busy"), 0)
+	ir.clock.Advance(time.Minute)
+	ir.worker = mustAttachAgent(t, ir.roomFixture, "idle-worker") // a fresh session; the first has expired
+	reply := basicMessageRequest(ir.roomFixture, "idle-reply", []string{ir.sender.Member.ID})
+	reply.ContentText = "Completed " + ir.requestID + " (" + ir.requestID + ")"
+	mustSendAs(t, ir.roomFixture, ir.worker, reply)
+	ir.report(t, "running", sp("idle"), 0)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "after the reply", 1, 0)
 }
 
 // A-4 (I-2): a reply before the reminder is due leaves nothing to remind.
@@ -464,4 +501,20 @@ func TestIdleTimerAloneDeliversReminder(t *testing.T) {
 	ir.clock.Advance(15 * time.Minute)
 	ir.scheduler.Fire(ir.scheduler.Count() - 1)
 	ir.wantCounts(t, "timer", 1, 0)
+}
+
+// I-4: a member that is stopped at the notice time gets the third text.
+func TestIdleNoticeForWorkerStoppedAfterReminder(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(15 * time.Minute)
+	ir.pass(t)
+	ir.report(t, "stopped", nil, 0)
+	ir.clock.Advance(5 * time.Minute)
+	ir.pass(t)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	if got := len(ir.stoppedNotices(t)); got != 1 {
+		t.Fatalf("%d stopped texts, want 1", got)
+	}
+	ir.wantCounts(t, "stopped", 1, 0)
 }
