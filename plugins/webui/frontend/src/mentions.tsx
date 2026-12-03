@@ -18,6 +18,13 @@ export function mentionTrigger(text:string, caretUTF16:number): {start:number;ki
   return {start:utf16ToPoint(text,trigger),kind:match[2]==="@"?"member":"channel",query:match[3]};
 }
 /**
+ * The chosen row after a select event. A select event also follows a key press that leaves the caret where it was, so the
+ * chosen row is kept while the token being typed is the same one, and starts at the first row for a different token.
+ */
+export function mentionIndexAfterSelect(view:{open:boolean;token:{start:number;kind:string;query:string}|undefined;index:number}, token:{start:number;kind:string;query:string}|undefined):number{
+  return view.open&&view.token&&token&&view.token.start===token.start&&view.token.kind===token.kind&&view.token.query===token.query?view.index:0;
+}
+/**
  * Escape closes the mention list and it stays closed until typing, or a caret move: the select event that follows Escape
  * keeps the same caret, so it must not reopen the list. Returns whether the list may open, and the caret it stays closed at.
  */

@@ -41,7 +41,7 @@ import {MentionsView} from "./mentions-view";
 import {MentionPopup, mentionBox} from "./mention-popup";
 import {MentionState, type MentionToken} from "./mention-state";
 import {trackComposerText, type ComposerSizing} from "./composer-sizing";
-import {filterMentions, insertMention, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
+import {filterMentions, insertMention, mentionIndexAfterSelect, mentionSelect, mentionTrigger, reconcileMentions, sortedMentions} from "./mentions";
 import {QuestionForm} from "./question-form";
 import {QuestionStore} from "./question-batch";
 import {QuestionsView, useQuestionCount} from "./questions-view";
@@ -991,7 +991,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         <MentionPicker state={mention} listID={mentionListID} composer={composerForm} locked={composeLocked} candidatesFor={mentionCandidatesFor} choose={chooseMention} />
         <div className="composer-box">
         <ComposerTextarea sizing={composerSizing} mention={mention} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor} drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
-          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);mention.set({token,open:Boolean(token),index:0});}}
+          onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);mention.set({token,open:Boolean(token),index:mentionIndexAfterSelect(mention.get(),token)});}}
           onBlur={()=>{mentionClosedAt.current=null;mention.set({open:false});drafts.flush();}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);mention.set({token,open:Boolean(token),index:0}); }}
           onPaste={(event) => {
             if (composeLocked) { event.preventDefault(); return; }
