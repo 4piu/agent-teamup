@@ -216,3 +216,19 @@ it("W-2 puts a unit suffix inside the field's own line, after its input, never a
   }
   expect(field("plain").querySelector(".config-field-unit")).toBeNull();
 });
+
+it("AT-459 the idle reminder and idle notice settings render from the catalog with their labels, tips and minute units", async () => {
+  const entry = (key: string, label: string, meaning: string, saved: number): ConfigEntry => ({label, group: "delivery", unit: "duration_ms", minimum: 60000, maximum: 86400000, never_value: null, key, saved, running: saved, default: saved, start_only: false, applies_at_next_start: false, meaning});
+  const entries = [
+    entry("idle_reminder_after_ms", "Idle reminder", "Wakes an idle agent that still owes a reply.", 900000),
+    entry("idle_notice_after_ms", "Idle notice", "Tells the sender if the agent stays idle.", 300000),
+  ];
+  const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
+  await act(async () => root.render(<ConfigSettings store={store} />));
+  const section = [...host.querySelectorAll(".ui-form-section")].find(item => item.querySelector("legend")?.textContent === "Messages and delivery")!;
+  const rows = [...section.querySelectorAll(".ui-form-group > .ui-form-row")];
+  expect(rows.map(row => row.getAttribute("data-config-key"))).toEqual(["idle_reminder_after_ms", "idle_notice_after_ms"]);
+  expect(rows.map(row => row.querySelector(".ui-form-label-text")?.textContent)).toEqual(["Idle reminder", "Idle notice"]);
+  expect(rows.map(tipText)).toEqual(["Wakes an idle agent that still owes a reply.Default: 15 minutes", "Tells the sender if the agent stays idle.Default: 5 minutes"]);
+  expect(rows.map(row => [row.querySelector<HTMLInputElement>("input")!.value, row.querySelector<HTMLSelectElement>("select")!.selectedOptions[0].textContent])).toEqual([["15", "minutes"], ["5", "minutes"]]);
+});
