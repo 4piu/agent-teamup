@@ -599,6 +599,10 @@ func (a *deliveryActor) load(ctx context.Context) bool {
 		candidate := a.workingRecord()
 		candidate.LimitAccepted = nil
 		candidate.LimitObservedAt = nil
+		if candidate.Batch != nil && candidate.Batch.Resume {
+			candidate.Batch = nil
+			candidate.LimitPartialReads = nil
+		}
 		clearDeliveryHold(&candidate)
 		a.save(ctx, candidate, "seen")
 	} else {
@@ -725,15 +729,7 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 			a.failHold(err)
 			return
 		}
-		read := map[string]bool{}
-		for _, v := range a.record.ReadAhead {
-			read[v.ID] = true
-		}
-		all := int64(len(newest)) == a.summary.Count
-		for _, m := range newest {
-			all = all && read[m.ID]
-		}
-		if all {
+		if a.allDeliveryRead(newest) {
 			r := a.record.Clone()
 			r.DeliveredThrough = a.summary.ThroughSequence
 			r.ReadAhead = []connectorchat.ReadAheadItem{}
@@ -1214,6 +1210,22 @@ func (a *deliveryActor) reportSeen(ctx context.Context) {
 	r.SeenPending = []string{}
 	r.SeenDropped = 0
 	a.save(ctx, r, "")
+}
+
+// allDeliveryRead checks the fixed window without settling it. A limit
+// gate can use the same check while the cursor is frozen.
+func (a *deliveryActor) allDeliveryRead(window []connectorchat.Message) bool {
+	if int64(len(window)) != a.summary.Count {
+		return false
+	}
+	for _, message := range window {
+		if !slices.ContainsFunc(a.record.ReadAhead, func(item connectorchat.ReadAheadItem) bool {
+			return item.ID == message.ID
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // landingBlock names the first gate that stops a landing: no link, no session,

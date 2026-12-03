@@ -89,8 +89,11 @@ func (p *ownLandPort) Submit(parent context.Context, prompt connectorchat.Prompt
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain, Err: err}
 	}
 	p.owner.mu.Lock()
-	busy := p.owner.nativeBusy
+	busy, known := p.owner.nativeBusy, p.owner.nativeKnown
 	p.owner.mu.Unlock()
+	if prompt.Resume && (busy || !known) {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryNotTaken}
+	}
 	delivery := "queue"
 	if prompt.Resume || urgent && busy {
 		delivery = "steer"

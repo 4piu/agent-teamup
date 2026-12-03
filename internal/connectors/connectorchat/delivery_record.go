@@ -235,8 +235,15 @@ func (r DeliveryRecord) Validate() error {
 	if h == nil && r.LimitTryNow || (h != nil || r.LimitAccepted != nil || r.LimitObservedAt != nil) && r.LimitSubject == "" {
 		return bad()
 	}
-	if h != nil && (h.Since.IsZero() || h.RetryAt.Before(h.Since) || h.Source == "") {
-		return bad()
+	if h != nil {
+		switch h.Source {
+		case "claude", "codex", "opencode", "copilot":
+		default:
+			return bad()
+		}
+		if h.Since.IsZero() || h.RetryAt.Before(h.Since) {
+			return bad()
+		}
 	}
 	ids = map[string]bool{}
 	for _, id := range r.LimitReplay {

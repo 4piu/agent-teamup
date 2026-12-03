@@ -209,6 +209,12 @@ func (observer *rolloutObserver) startup(size int64) nativeActivity {
 		return unknownActivity()
 	}
 	activity := observer.project(last)
+	if observer.publishLimit != nil && last != nil && recordTime(last) != nil &&
+		activity.Status == "idle" && last.Payload.Type == "task_complete" {
+		recovery := codexLimitObservation(last)
+		recovery.RecoveryOnly = true
+		observer.publishLimit(recovery)
+	}
 	observer.live = true
 	return activity
 }

@@ -55,6 +55,9 @@ func (*ownDeliveryPort) Lookup(context.Context, connectorchat.LandingBatch) loca
 	return localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 }
 func (p *ownDeliveryPort) Submit(parent context.Context, prompt connectorchat.Prompt, _ bool) localroom.DeliveryResult {
+	if prompt.Resume && p.ResumeBusy() {
+		return localroom.DeliveryResult{Outcome: localroom.DeliveryNotTaken}
+	}
 	uncertain := localroom.DeliveryResult{Outcome: localroom.DeliveryUncertain}
 	if parent.Err() != nil || p.send == nil {
 		return uncertain

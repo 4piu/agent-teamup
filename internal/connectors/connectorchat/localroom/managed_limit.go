@@ -28,6 +28,16 @@ func (a *deliveryActor) managedLimitGate(ctx context.Context, now time.Time, pau
 		a.nextDue = due
 		return true
 	}
+	if a.record.Batch == nil && a.summary.Count <= int64(len(a.record.ReadAhead)) && a.summary.Count <= int64(a.settings().MessageCount) {
+		window, generation, err := a.room.newestDeliveryMessages(ctx, a.record.DeliveredThrough, a.summary.ThroughSequence, a.settings().MessageCount)
+		if err != nil {
+			a.failHold(err)
+			return true
+		}
+		if generation != a.generation || !a.room.IsCurrentSession(generation) || a.allDeliveryRead(window) {
+			return true
+		}
+	}
 	if err := reporter.ReportMailWaiting(ctx); err != nil {
 		a.fail(err)
 		return true

@@ -284,3 +284,25 @@ func TestOwnerLimitResumeLeavesOverflowForNormalDelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestOwnerLimitReplacementDropsSavedNoteAndKeepsOwedMail(t *testing.T) {
+	f := newActorFixture(t)
+	f.room.attachment.NativeSubject = "first"
+	f.add("urgent", 20)
+	f.pump()
+	f.advance(time.Second)
+	f.observeLimit(LimitObservation{Source: "opencode"})
+	f.port.state.Busy = true
+	f.actor.planLimitLanding(f.room.ctx, true)
+	if f.actor.record.Batch == nil || !f.actor.record.Batch.Resume || f.port.submissions != 1 {
+		t.Fatalf("resume note should be saved while native admission is blocked: %+v", f.actor.record)
+	}
+	f.room.attachment.NativeSubject = "replacement"
+	f.room.session.generation++
+	f.port.state.Busy = false
+	f.newActor()
+	f.pump()
+	if f.port.submissions != 2 || f.port.prompts[1].Resume || !strings.Contains(f.port.prompts[1].Text, actorTestID(1)) {
+		t.Fatalf("replacement should receive the owed mail without a note: %+v", f.port.prompts)
+	}
+}
