@@ -1994,7 +1994,10 @@ export class RoomController {
     this.staleReads.clear();
     this.owed.requeueFailed();
     this.patch({outOfDate: false});
-    await Promise.all([this.refreshInbox(), this.resynchronize("refresh"), this.refreshQuestionCount(), this.sidebarOrder.load(), ...(retryHosts ? [this.workers.refreshHosts()] : []), ...(retryOpen ? [this.workers.refreshOpen()] : [])]);
+    // R-36a: a refresh already out serves the Retry; its answer asks the start decision.
+    const refresh = this.refreshesOut === 0 ? this.resynchronize("refresh") : Promise.resolve();
+    this.decideOwed();
+    await Promise.all([this.refreshInbox(), refresh, this.refreshQuestionCount(), this.sidebarOrder.load(), ...(retryHosts ? [this.workers.refreshHosts()] : []), ...(retryOpen ? [this.workers.refreshOpen()] : [])]);
   }
 
   private async markSeen(memberID: string, ids: string[]): Promise<SeenResponse> {

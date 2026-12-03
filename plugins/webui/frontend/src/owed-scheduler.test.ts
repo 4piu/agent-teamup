@@ -104,8 +104,10 @@ class Reference {
     const wake = this.wakeAt();
     if (wake === undefined) return;
     if (wake > this.now) { this.armWake(wake); return; }
-    const eligible = [...this.entries.entries()].filter(([, entry]) => (entry.state === "queued" || entry.state === "failed") && (entry.kind === "arrival" || !this.hidden))
-      .sort((a, b) => a[1].gen - b[1].gen).slice(0, READ_LIMIT);
+    const readable = [...this.entries.entries()].filter(([, entry]) => entry.kind === "arrival" || !this.hidden).sort((x, y) => x[1].gen - y[1].gen);
+    const queued = readable.filter(([, entry]) => entry.state === "queued").slice(0, READ_LIMIT);
+    const failed = readable.filter(([, entry]) => entry.state === "failed").slice(0, READ_LIMIT - queued.length);
+    const eligible = [...queued, ...failed].sort((x, y) => x[1].gen - y[1].gen);
     for (const [, entry] of eligible) entry.state = "reading";
     this.readOut = eligible.map(([id]) => id);
     this.readGens = new Map(eligible.map(([id, entry]) => [id, entry.gen]));
@@ -308,9 +310,10 @@ async function run(seed: number): Promise<void> {
       case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); model.decide(); } return;
       case "refreshStart": if (model.refreshesOut === 0) { snapshotHold = true; void controller.refreshAfterActivation(); heldRefreshes.push(model.refreshBegin()); } return;
       case "refreshAnswer": if (heldSnapshots.length) { heldSnapshots.shift()!(); model.refreshFinish(heldRefreshes.shift()!); } return;
-      case "retry": if (model.refreshesOut === 0 && model.notice()) {
+      case "retry": if (model.notice()) {
         for (const entry of model.entries.values()) if (entry.state === "failed") entry.state = entry.kind === "change" && model.hidden ? "held" : "queued";
         model.emit();
+        if (model.refreshesOut > 0) { await controller.refreshOutOfDate(); model.decide(); return; } // R-36a: the refresh already out serves the Retry
         const refresh = model.refreshBegin();
         await controller.refreshOutOfDate(); model.refreshFinish(refresh);
       } return;

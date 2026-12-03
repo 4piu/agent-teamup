@@ -43,8 +43,11 @@ export class OwedLedger {
   /** OL-3: the entries the next read carries, up to the limit, in event order; undefined while a read is out or when nothing can be read. */
   startRead(): string[] | undefined {
     if (this.sent.size) return undefined;
-    const eligible = [...this.entries.values()].filter((entry) => (entry.state === "queued" || entry.state === "failed") && (entry.kind === "arrival" || !this.hidden))
-      .sort((a, b) => a.generation - b.generation).slice(0, owedReadLimit);
+    // OL-9 step 3: the queued entries first, in event order, up to the limit; failed entries take the room left. The request goes in event order.
+    const readable = [...this.entries.values()].filter((entry) => (entry.kind === "arrival" || !this.hidden)).sort((a, b) => a.generation - b.generation);
+    const queued = readable.filter((entry) => entry.state === "queued").slice(0, owedReadLimit);
+    const failed = readable.filter((entry) => entry.state === "failed").slice(0, owedReadLimit - queued.length);
+    const eligible = [...queued, ...failed].sort((a, b) => a.generation - b.generation);
     if (!eligible.length) return undefined;
     for (const entry of eligible) { this.sent.set(entry.id, entry.generation); entry.state = "reading"; }
     return eligible.map((entry) => entry.id);

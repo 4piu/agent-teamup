@@ -21,10 +21,11 @@ class Model {
   show() { this.hidden = false; for (const entry of Object.values(this.entries)) if (entry.state === "held") entry.state = "queued"; }
   send(): string[] | undefined {
     if (this.out) return undefined;
-    const ids = Object.keys(this.entries).filter((id) => {
-      const entry = this.entries[id];
-      return (entry.state === "queued" || entry.state === "failed") && (entry.kind === "arrival" || !this.hidden);
-    }).sort((a, b) => this.entries[a].generation - this.entries[b].generation).slice(0, owedReadLimit);
+    const readable = Object.keys(this.entries).filter((id) => this.entries[id].kind === "arrival" || !this.hidden)
+      .sort((x, y) => this.entries[x].generation - this.entries[y].generation);
+    const queued = readable.filter((id) => this.entries[id].state === "queued").slice(0, owedReadLimit);
+    const failed = readable.filter((id) => this.entries[id].state === "failed").slice(0, owedReadLimit - queued.length);
+    const ids = [...queued, ...failed].sort((x, y) => this.entries[x].generation - this.entries[y].generation);
     if (!ids.length) return undefined;
     this.out = {};
     for (const id of ids) { this.out[id] = this.entries[id].generation; this.entries[id].state = "reading"; }

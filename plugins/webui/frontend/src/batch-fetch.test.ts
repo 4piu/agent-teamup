@@ -686,3 +686,27 @@ describe("OL-9 step 2 counts each kind on its own", () => {
     } finally { controller.stop(); }
   });
 });
+
+it("OL-9 drains queued arrivals after a full batch fails", async () => {
+  const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [message(1, channelB)]});
+  const arrivals = range(41, 190, channelB);
+  let attempts = 0;
+  room.extra.set("/api/v1/messages:batch-get", path => {
+    const ids = idsOf(path);
+    if (++attempts <= 2) throw new Error("503");
+    return {messages: ids.map(id => arrivals.find(item => item.id === id)), missing_message_ids: []};
+  });
+  try {
+    const mark = room.requests.length;
+    for (const item of arrivals) {
+      room.channels.get(channelB)!.push(item);
+      room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id);
+    }
+    for (let step = 0; step < 4; step++) {
+      room.runTimers(); await settle(60);
+    }
+    const reads = room.since(mark).filter(path => batchPath.test(path)).map(idsOf);
+    expect(reads[0]).toEqual(arrivals.slice(0, 100).map(item => item.id));
+    expect(reads[1]).toContain(arrivals[100].id);
+  } finally { controller.stop(); }
+});
