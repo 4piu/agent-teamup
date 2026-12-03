@@ -237,7 +237,7 @@ func p6StructuralViolations(path, source string) ([]string, error) {
 				}
 				if !p6DeadlineEngineFile(path) && strings.Contains(words, " worker_reports ") && strings.Contains(words, " select ") {
 					readsState := strings.Contains(words, " state ") || strings.Contains(value, "*")
-					displayProjection := fn != nil && fn.Name.Name == "projectWorker" && sql == "select adapter host_id state sub_state reason detail_json reported_at_us from worker_reports where member_id"
+					displayProjection := fn != nil && fn.Name.Name == "projectWorkers" && sql == "select member_id adapter host_id state sub_state reason detail_json reported_at_us from worker_reports where member_id in select value from json_each"
 					// IDLEHOLD H-1 and AUTORESUME L-13 authorize this count seam; worker state
 					// remains unavailable to other room-side decisions.
 					idleHoldCount := filepath.ToSlash(filepath.Clean(path)) == "../chat/worker_holds.go" && fn != nil && fn.Name.Name == "WorkerHoldCount" && sql == idleholdCountSQL

@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -155,27 +154,8 @@ func listMessages(ctx context.Context, database queryer, filter MessageFilter, a
 			hook()
 		}
 	}
-	for index := range messages {
-		recipients, err := loadMessageRecipients(ctx, database, messages[index].ID)
-		if err != nil {
-			return MessagePage{}, err
-		}
-		messages[index].RecipientIDs = recipients
-		if messages[index].Attachments, err = loadMessageAttachments(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].ReadState, err = loadReadState(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].Reactions, err = loadMessageReactions(ctx, database, messages[index].ID, filter.Viewer.MemberID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
-		if messages[index].Mentions, err = loadMessageMentions(ctx, database, messages[index].ID); err != nil {
-			return MessagePage{}, err
-		}
+	if err := enrichMessagePage(ctx, database, filter.Viewer.MemberID, messages); err != nil {
+		return MessagePage{}, err
 	}
 	page := MessagePage{Messages: messages, NextAfterSequence: filter.AfterSequence, HasMore: hasMore}
 	if filter.AtOrBeforeSequence != nil {
@@ -434,56 +414,11 @@ func scanMessage(row rowScanner) (Message, error) {
 }
 
 func loadMessage(ctx context.Context, database queryer, viewer, messageID string, afterEnvelope ...func()) (Message, error) {
-	message, err := scanMessage(database.QueryRowContext(ctx, messageSelect+" WHERE m.message_id = ?", messageID))
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(errors.Unwrap(err), sql.ErrNoRows) {
-		return Message{}, ErrNotFound
-	}
+	messages, err := loadMessagesByID(ctx, database, viewer, []string{messageID}, afterEnvelope...)
 	if err != nil {
 		return Message{}, err
 	}
-	for _, hook := range afterEnvelope {
-		if hook != nil {
-			hook()
-		}
-	}
-	if message.RecipientIDs, err = loadMessageRecipients(ctx, database, messageID); err != nil {
-		return Message{}, err
-	}
-	if message.Attachments, err = loadMessageAttachments(ctx, database, messageID); err != nil {
-		return Message{}, err
-	}
-	if message.ReadState, err = loadReadState(ctx, database, messageID); err != nil {
-		return Message{}, err
-	}
-	if message.Reactions, err = loadMessageReactions(ctx, database, messageID, viewer); err != nil {
-		return Message{}, err
-	}
-	if message.QuestionBatch, err = loadMessageQuestionBatch(ctx, database, messageID); err != nil {
-		return Message{}, err
-	}
-	message.Mentions, err = loadMessageMentions(ctx, database, messageID)
-	return message, err
-}
-
-func loadMessageRecipients(ctx context.Context, database queryer, messageID string) ([]string, error) {
-	rows, err := database.QueryContext(ctx, `SELECT recipient_member_id
-FROM message_recipients WHERE message_id = ? ORDER BY recipient_member_id`, messageID)
-	if err != nil {
-		return nil, fmt.Errorf("load message recipients: %w", err)
-	}
-	defer rows.Close()
-	var recipients []string
-	for rows.Next() {
-		var recipient string
-		if err := rows.Scan(&recipient); err != nil {
-			return nil, fmt.Errorf("scan message recipient: %w", err)
-		}
-		recipients = append(recipients, recipient)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load message recipients: %w", err)
-	}
-	return recipients, nil
+	return messages[0], nil
 }
 
 func loadSendMessageResultTx(ctx context.Context, tx *sql.Tx, viewer, messageID string) (SendMessageResult, error) {

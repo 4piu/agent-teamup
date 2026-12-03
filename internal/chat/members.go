@@ -87,11 +87,6 @@ func (r *Repository) GetMember(ctx context.Context, memberID string) (Member, er
 	if member.Kind == MemberSystem {
 		return Member{}, ErrNotFound
 	}
-	online, err := r.onlineMemberIDsLocked(ctx, r.store.DB())
-	if err != nil {
-		return Member{}, err
-	}
-	member.Online = online[member.ID]
 	if err := r.projectMemberLocked(ctx, r.store.DB(), &member); err != nil {
 		return Member{}, err
 	}
@@ -121,15 +116,8 @@ func (r *Repository) listMembersLocked(ctx context.Context, database queryer) ([
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
 	}
-	online, err := r.onlineMemberIDsLocked(ctx, database)
-	if err != nil {
+	if err := r.projectMembersLocked(ctx, database, members); err != nil {
 		return nil, err
-	}
-	for index := range members {
-		members[index].Online = online[members[index].ID]
-		if err := r.projectMemberLocked(ctx, database, &members[index]); err != nil {
-			return nil, err
-		}
 	}
 	return members, nil
 }

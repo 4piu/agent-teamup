@@ -626,14 +626,6 @@ FROM question_batches WHERE message_id = ?`, messageID).Scan(&batch.AnswererMemb
 	return batch, true, nil
 }
 
-func loadMessageQuestionBatch(ctx context.Context, database queryer, messageID string) (*QuestionBatchState, error) {
-	batch, found, err := loadOptionalQuestionBatch(ctx, database, messageID)
-	if err != nil || !found {
-		return nil, err
-	}
-	return &batch, nil
-}
-
 // ListQuestionBatches pages one answerer's batches in one state, oldest
 // first by the source message's accepted sequence.
 func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBatchFilter) (QuestionBatchPage, error) {
@@ -668,6 +660,15 @@ func (r *Repository) ListQuestionBatches(ctx context.Context, filter QuestionBat
 		return QuestionBatchPage{}, err
 	}
 	defer tx.Rollback()
+	page, err := r.listQuestionBatches(ctx, tx, filter)
+	if err != nil {
+		return QuestionBatchPage{}, err
+	}
+	return page, tx.Commit()
+}
+
+// listQuestionBatches reads one page of batches through one read transaction.
+func (r *Repository) listQuestionBatches(ctx context.Context, tx queryer, filter QuestionBatchFilter) (QuestionBatchPage, error) {
 	predicate, args := readableChannelSQL("c", filter.Viewer)
 	where := " AND EXISTS(SELECT 1 FROM messages m JOIN channels c ON c.channel_id=m.channel_id WHERE m.message_id=question_batches.message_id AND " + predicate + ")"
 	args = append([]any{filter.AnswererMemberID, filter.State}, args...)
@@ -709,19 +710,23 @@ WHERE answerer_member_id = ? AND state = ?`+where+` AND `+bound+` ORDER BY `+ord
 	if len(read) > filter.Limit {
 		read, page.HasMore = read[:filter.Limit], true
 	}
-	for _, item := range read {
-		message, err := loadMessage(ctx, tx, filter.AnswererMemberID, item.id, r.messageReadAfterEnvelope)
-		if err != nil {
-			return QuestionBatchPage{}, err
-		}
+	ids := make([]string, len(read))
+	for i, item := range read {
+		ids[i] = item.id
+	}
+	messages, err := loadMessagesByID(ctx, tx, filter.AnswererMemberID, ids, r.messageReadAfterEnvelope)
+	if err != nil {
+		return QuestionBatchPage{}, err
+	}
+	for i, message := range messages {
 		page.Items = append(page.Items, message)
 		if filter.BeforeSequence != 0 {
-			page.NextBeforeSequence = item.sequence
+			page.NextBeforeSequence = read[i].sequence
 		} else {
-			page.NextAfterSequence = item.sequence
+			page.NextAfterSequence = read[i].sequence
 		}
 	}
-	return page, tx.Commit()
+	return page, nil
 }
 
 // Document is the wire form of a batch.

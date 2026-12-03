@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/4piu/agent-teamup/internal/buildinfo"
@@ -10,23 +11,64 @@ import (
 	"github.com/4piu/agent-teamup/internal/storage"
 )
 
+// onlineMemberIDsLocked is who has a live session on this server (room.md
+// §6.6: a person or operator with a live session; an agent only with its
+// current session and epoch). It reads the acting members of all live
+// sessions in one statement, whatever their number.
 func (r *Repository) onlineMemberIDsLocked(ctx context.Context, database queryer) (map[string]bool, error) {
 	now := r.clock.Now().UTC()
 	online := make(map[string]bool)
+	var live []session.Session
+	var acting []string
+	seen := map[string]bool{}
 	for _, snapshot := range r.sessions.Snapshots() {
 		if snapshot.Status != session.StatusActive || !now.Before(snapshot.ExpiresAt) || snapshot.ServerInstanceID != r.sessions.ServerInstanceID() || snapshot.ActingMemberID == "" {
 			continue
 		}
-		var status string
-		var epoch int64
-		if err := database.QueryRowContext(ctx, "SELECT status, authority_epoch FROM members WHERE member_id = ?", snapshot.ActingMemberID).Scan(&status, &epoch); err != nil {
+		live = append(live, snapshot)
+		if !seen[snapshot.ActingMemberID] {
+			seen[snapshot.ActingMemberID] = true
+			acting = append(acting, snapshot.ActingMemberID)
+		}
+	}
+	if len(live) == 0 {
+		return online, nil
+	}
+	raw, err := json.Marshal(acting)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := database.QueryContext(ctx, "SELECT member_id, status, authority_epoch FROM members WHERE member_id IN (SELECT value FROM json_each(?))", string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("read online member: %w", err)
+	}
+	type memberState struct {
+		status string
+		epoch  int64
+	}
+	states := make(map[string]memberState, len(acting))
+	for rows.Next() {
+		var id string
+		var state memberState
+		if err := rows.Scan(&id, &state.status, &state.epoch); err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("read online member: %w", err)
 		}
-		if status != string(MemberActive) {
+		states[id] = state
+	}
+	if err := closeRows(rows, "online members"); err != nil {
+		return nil, err
+	}
+	for _, snapshot := range live {
+		state, found := states[snapshot.ActingMemberID]
+		if !found {
+			return nil, fmt.Errorf("read online member: %w", sql.ErrNoRows)
+		}
+		if state.status != string(MemberActive) {
 			continue
 		}
 		if snapshot.Role == session.RoleAgent {
-			if epoch != snapshot.MemberEpoch || r.sessions.CurrentAgent(snapshot.ActingMemberID) != snapshot.ID {
+			if state.epoch != snapshot.MemberEpoch || r.sessions.CurrentAgent(snapshot.ActingMemberID) != snapshot.ID {
 				continue
 			}
 		} else if snapshot.Role != session.RoleOperator {

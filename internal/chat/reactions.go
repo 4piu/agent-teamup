@@ -453,27 +453,3 @@ WHERE r.message_id = ? AND r.emoji = ?`
 	}
 	return page, nil
 }
-
-// loadMessageReactions is the summary every message read carries: the first
-// page of emoji summaries, how many emoji remain, and the cursor to them.
-func loadMessageReactions(ctx context.Context, database queryer, messageID, viewer string) (MessageReactions, error) {
-	sequence, err := reactionSequenceTx(ctx, database, messageID)
-	if err != nil || sequence == 0 {
-		return MessageReactions{Items: []ReactionSummary{}}, err
-	}
-	filter := ReactionFilter{MessageID: messageID, Limit: defaultHistoryLimit, Viewer: EventViewer{MemberID: viewer}}
-	page, err := reactionSummaryPageTx(ctx, database, filter, sequence, nil)
-	if err != nil {
-		return MessageReactions{}, err
-	}
-	reactions := MessageReactions{Sequence: sequence, Items: page.Items, NextCursor: page.NextCursor}
-	if page.NextCursor != "" {
-		var total int64
-		if err := database.QueryRowContext(ctx, `SELECT count(DISTINCT emoji) FROM message_reactions WHERE message_id = ?`,
-			messageID).Scan(&total); err != nil {
-			return MessageReactions{}, fmt.Errorf("count reaction emoji: %w", err)
-		}
-		reactions.MoreEmoji = total - int64(len(page.Items))
-	}
-	return reactions, nil
-}

@@ -44,27 +44,6 @@ SELECT ?,?,?,CASE WHEN ? AND ?<>? AND kind='agent' THEN ? END,(SELECT channel_id
 	}
 	return nil
 }
-func loadReadState(ctx context.Context, db queryer, messageID string) ([]ReadState, error) {
-	rows, err := db.QueryContext(ctx, `SELECT member_id,seen_at_us,reply_state,replied_at_us,owes_reply FROM message_receipts WHERE message_id=? ORDER BY member_id`, messageID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var states []ReadState
-	for rows.Next() {
-		var state ReadState
-		var seen, replied sql.NullInt64
-		var reply sql.NullString
-		if err := rows.Scan(&state.MemberID, &seen, &reply, &replied, &state.OwesReply); err != nil {
-			return nil, err
-		}
-		state.SeenAt = optionalMicro(seen)
-		state.RepliedAt = optionalMicro(replied)
-		state.ReplyState = reply.String
-		states = append(states, state)
-	}
-	return states, rows.Err()
-}
 func optionalMicro(v sql.NullInt64) *time.Time {
 	if !v.Valid {
 		return nil
@@ -95,6 +74,12 @@ func (r *Repository) ListInbox(ctx context.Context, memberID string, filter Inbo
 		return InboxPage{}, err
 	}
 	defer tx.Rollback()
+	return r.listInbox(ctx, tx, memberID, filter)
+}
+
+// listInbox reads one inbox page through one read transaction.
+func (r *Repository) listInbox(ctx context.Context, tx queryer, memberID string, filter InboxFilter) (InboxPage, error) {
+	var err error
 	visible, args := readableChannelSQL("c", EventViewer{MemberID: memberID})
 	query := `SELECT e.message_id,e.accepted_sequence FROM message_receipts e JOIN messages m ON m.message_id=e.message_id JOIN channels c ON c.channel_id=m.channel_id WHERE e.member_id=? AND e.seen_at_us IS NULL AND e.accepted_sequence>? AND ` + visible
 	args = append([]any{memberID, filter.AfterSequence}, args...)
@@ -132,15 +117,19 @@ func (r *Repository) ListInbox(ctx context.Context, memberID string, filter Inbo
 	if page.HasMore {
 		items = items[:filter.Limit]
 	}
-	for _, v := range items {
-		m, err := loadMessage(ctx, tx, memberID, v.id, r.messageReadAfterEnvelope)
-		if err != nil {
-			return InboxPage{}, err
-		}
+	ids := make([]string, len(items))
+	for i, v := range items {
+		ids[i] = v.id
+	}
+	messages, err := loadMessagesByID(ctx, tx, memberID, ids, r.messageReadAfterEnvelope)
+	if err != nil {
+		return InboxPage{}, err
+	}
+	for i, m := range messages {
 		complete := len(m.ContentText) <= int(r.settings.Get().ExcerptBytes)
 		m.Complete = &complete
 		page.Messages = append(page.Messages, m)
-		page.NextAfterSequence = v.seq
+		page.NextAfterSequence = items[i].seq
 	}
 	page.Counts, err = inboxCounts(ctx, tx, memberID)
 	return page, err

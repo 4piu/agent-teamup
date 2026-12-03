@@ -153,48 +153,6 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT accepted_sequence FROM messages WHERE 
 	return nil
 }
 
-// loadMessageMentions reads a message's annotations with each target's
-// current name and state. A channel deleted since is kept and read as
-// deleted, with no name.
-func loadMessageMentions(ctx context.Context, database queryer, messageID string) ([]Mention, error) {
-	rows, err := database.QueryContext(ctx, `SELECT mm.start, mm.length, mm.kind, mm.target_id, mm.source,
-m.display_name, m.status, c.name, c.status
-FROM message_mentions mm
-LEFT JOIN members m ON mm.kind = 'member' AND m.member_id = mm.target_id
-LEFT JOIN channels c ON mm.kind = 'channel' AND c.channel_id = mm.target_id AND NOT EXISTS(SELECT 1 FROM channel_deletions cd WHERE cd.channel_id=c.channel_id)
-WHERE mm.message_id = ? ORDER BY mm.position`, messageID)
-	if err != nil {
-		return nil, fmt.Errorf("load message mentions: %w", err)
-	}
-	defer rows.Close()
-	mentions := []Mention{}
-	for rows.Next() {
-		var mention Mention
-		var memberName, memberStatus, channelName, channelStatus sql.NullString
-		if err := rows.Scan(&mention.Start, &mention.Length, &mention.Kind, &mention.TargetID, &mention.Source,
-			&memberName, &memberStatus, &channelName, &channelStatus); err != nil {
-			return nil, fmt.Errorf("scan message mention: %w", err)
-		}
-		switch {
-		case mention.Kind == "member" && memberName.Valid:
-			name := memberName.String
-			mention.Name, mention.State = &name, memberStatus.String
-		case mention.Kind == "member":
-			return nil, fmt.Errorf("%w: mention of unknown member %s", ErrInvariant, mention.TargetID)
-		case channelName.Valid:
-			name := channelName.String
-			mention.Name, mention.State = &name, channelStatus.String
-		default:
-			mention.State = "deleted"
-		}
-		mentions = append(mentions, mention)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("load message mentions: %w", err)
-	}
-	return mentions, nil
-}
-
 // mentionDocuments is the wire form of a message's annotations, an empty
 // array when there are none.
 func mentionDocuments(mentions []Mention) []messagewire.Mention {

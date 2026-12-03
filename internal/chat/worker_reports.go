@@ -420,31 +420,57 @@ func rebindWorkerSubjectTx(ctx context.Context, tx *sql.Tx, memberID string, reb
 }
 
 func projectWorker(ctx context.Context, database queryer, memberID string, now time.Time) (*Worker, error) {
-	var worker Worker
-	var data []byte
-	var reported int64
-	err := database.QueryRowContext(ctx, `SELECT adapter,host_id,state,sub_state,reason,detail_json,reported_at_us FROM worker_reports WHERE member_id=?`, memberID).
-		Scan(&worker.Adapter, &worker.HostID, &worker.State, &worker.SubState, &worker.Reason, &data, &reported)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+	workers, err := projectWorkers(ctx, database, []string{memberID}, now)
+	if err != nil {
+		return nil, err
 	}
+	return workers[memberID], nil
+}
+
+// projectWorkers reads the latest report of every given member in one
+// statement; a member with no report has no entry.
+func projectWorkers(ctx context.Context, database queryer, memberIDs []string, now time.Time) (map[string]*Worker, error) {
+	result := make(map[string]*Worker, len(memberIDs))
+	if len(memberIDs) == 0 {
+		return result, nil
+	}
+	raw, err := json.Marshal(memberIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := database.QueryContext(ctx, `SELECT member_id,adapter,host_id,state,sub_state,reason,detail_json,reported_at_us FROM worker_reports WHERE member_id IN (SELECT value FROM json_each(?))`, string(raw))
 	if err != nil {
 		return nil, fmt.Errorf("project worker report: %w", err)
 	}
-	var detail workerReportDetail
-	if err := json.Unmarshal(data, &detail); err != nil {
-		return nil, fmt.Errorf("decode worker report: %w", err)
+	for rows.Next() {
+		var id string
+		var worker Worker
+		var data []byte
+		var reported int64
+		if err := rows.Scan(&id, &worker.Adapter, &worker.HostID, &worker.State, &worker.SubState, &worker.Reason, &data, &reported); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("project worker report: %w", err)
+		}
+		var detail workerReportDetail
+		if err := json.Unmarshal(data, &detail); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode worker report: %w", err)
+		}
+		worker.Model, worker.Effort, worker.Limits, worker.ResumesAt = detail.Model, detail.Effort, detail.Limits, detail.ResumesAt
+		if worker.Limits == nil {
+			worker.Limits = []RuntimeLimitWindow{}
+		}
+		for i := range worker.Limits {
+			worker.Limits[i].Historical = now.Sub(worker.Limits[i].ObservedAt) > 15*time.Minute
+		}
+		worker.Context = detail.Context
+		worker.backgroundTasks = detail.BackgroundTasks
+		worker.Autocompact = detail.Autocompact
+		worker.ReportedAt = time.UnixMicro(reported).UTC()
+		result[id] = &worker
 	}
-	worker.Model, worker.Effort, worker.Limits, worker.ResumesAt = detail.Model, detail.Effort, detail.Limits, detail.ResumesAt
-	if worker.Limits == nil {
-		worker.Limits = []RuntimeLimitWindow{}
+	if err := closeRows(rows, "worker reports"); err != nil {
+		return nil, err
 	}
-	for i := range worker.Limits {
-		worker.Limits[i].Historical = now.Sub(worker.Limits[i].ObservedAt) > 15*time.Minute
-	}
-	worker.Context = detail.Context
-	worker.backgroundTasks = detail.BackgroundTasks
-	worker.Autocompact = detail.Autocompact
-	worker.ReportedAt = time.UnixMicro(reported).UTC()
-	return &worker, nil
+	return result, nil
 }

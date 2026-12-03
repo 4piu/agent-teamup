@@ -50,15 +50,8 @@ func (r *Repository) ReadDurableSnapshot(ctx context.Context, viewer EventViewer
 	if err := closeRows(memberRows, "snapshot members"); err != nil {
 		return DurableSnapshot{}, err
 	}
-	online, err := r.onlineMemberIDsLocked(ctx, tx)
-	if err != nil {
+	if err := r.projectMembersLocked(ctx, tx, snapshot.Members); err != nil {
 		return DurableSnapshot{}, err
-	}
-	for index := range snapshot.Members {
-		snapshot.Members[index].Online = online[snapshot.Members[index].ID]
-		if err := r.projectMemberLocked(ctx, tx, &snapshot.Members[index]); err != nil {
-			return DurableSnapshot{}, err
-		}
 	}
 
 	predicate, args := readableChannelSQL("channels", viewer)
