@@ -1234,7 +1234,8 @@ export class RoomController {
         const recoveringLoss = this.state.connection === "lost";
         // The reconnect refresh below reads the unread summary once.
         if (resumed && recoveringLoss) { this.holding = true; this.heldEvents = []; }
-        const failed = recoveringLoss ? [...this.staleReads.values()] : [];
+        // One retry per failed batch: the IDs of a batch share one closure.
+        const failed = recoveringLoss ? [...new Set(this.staleReads.values())] : [];
         const retryOpen = recoveringLoss && this.staleReads.has("worker:open");
         for (const retry of failed) void retry().catch(() => undefined);
         if (!openReadStarted) { openReadStarted = true; if (!retryOpen) void this.workers.refreshOpen(); }
@@ -1570,9 +1571,10 @@ export class RoomController {
       const wasBehind=this.state.hasNewer;
       // A failed request is a failed read of each of its messages, retried together as one batch (BF-4).
       const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
+      const retryFailed = () => this.applyAccepted(generation, failedIDs);
       const oldEnd=messages.at(-1)?.accepted_sequence??0;
       for (const outcome of outcomes) {
-        if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, () => this.applyAccepted(generation, failedIDs)); continue; }
+        if (outcome.failed !== undefined) { this.readFailed(`accepted:${outcome.id}`, outcome.failed, retryFailed); continue; }
         this.readSucceeded(`accepted:${outcome.id}`);
         read = true;
         if (outcome.gone) {
@@ -1644,7 +1646,8 @@ export class RoomController {
     // A missing message was purged with its channel: it is gone and is never read again. Any other failure leaves the old ticks on
     // screen with the out-of-date notice, and its messages are retried together (BF-4).
     const failedIDs = outcomes.filter((outcome) => outcome.failed !== undefined).map((outcome) => outcome.id);
-    for (const outcome of outcomes) if (outcome.failed !== undefined) this.readFailed(`message:${outcome.id}`, outcome.failed, () => this.refetchReadStates(generation, failedIDs));
+    const retryFailed = () => this.refetchReadStates(generation, failedIDs);
+    for (const outcome of outcomes) if (outcome.failed !== undefined) this.readFailed(`message:${outcome.id}`, outcome.failed, retryFailed);
     const results = outcomes.map((outcome) => ({id: outcome.id, message: outcome.message, failed: outcome.failed !== undefined}));
     const answered = results.filter((result) => !result.failed);
     if (!answered.length) return;

@@ -1385,7 +1385,7 @@ export function useReplyPreviews(messages: Message[], memberByID: Map<string, Me
     for(const id of requested.current)if(!wanted.has(id))requested.current.delete(id);
     setFetched(current=>{const kept=new Map([...current].filter(([id])=>wanted.has(id)));return kept.size===current.size?current:kept;});
     // BF-3: the originals this window needs, neither shown nor already read, are read together; a failed request is asked again with the next change.
-    const needed=[...wanted].filter(id=>!loaded.has(id)&&!requested.current.has(id));
+    const needed=[...wanted].filter(id=>!loaded.has(id)&&!requested.current.has(id)&&controller.knownMessage(id)===undefined);
     if(!needed.length)return;
     for(const id of needed)requested.current.add(id);
     void controller.readOriginals(needed).then(({found,gone,failed})=>{

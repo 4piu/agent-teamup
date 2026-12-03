@@ -15,8 +15,8 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 const message = (id: string, patch: Partial<Message> = {}): Message => ({id, accepted_sequence: Number(id.split("_")[1]), channel_id: "chn_a", sender_member_id: "mem_a", recipient_member_ids: [], content: {format: "text/plain", text: id}, ...patch} as Message);
 const reply = (n: number, original: string) => message(`msg_${n}`, {reply_to_message_id: original});
 
-function mount(readOriginals: ReturnType<typeof vi.fn>) {
-  const controller = {readOriginals, knownMessage: () => undefined, retainMessageWindow: () => undefined, releaseMessageWindow: () => undefined, message: () => { throw new Error("single read"); }} as unknown as RoomController;
+function mount(readOriginals: ReturnType<typeof vi.fn>, known: (id: string) => Message | null | undefined = () => undefined) {
+  const controller = {readOriginals, knownMessage: known, retainMessageWindow: () => undefined, releaseMessageWindow: () => undefined, message: () => { throw new Error("single read"); }} as unknown as RoomController;
   let previews = new Map<string, ReplyPreview>();
   function View({messages}: {messages: Message[]}) { previews = useReplyPreviews(messages, new Map<string, Member>(), controller); return null; }
   return {render: (messages: Message[]) => act(async () => root.render(<View messages={messages} />)), previews: () => previews};
@@ -46,4 +46,14 @@ it("a failed request leaves its quotes loading and their IDs are asked again wit
   await view.render([reply(1, "msg_90"), reply(2, "msg_91"), reply(3, "msg_92")]);
   expect(readOriginals.mock.calls[1][0].sort()).toEqual(["msg_90", "msg_91", "msg_92"]);
   expect(view.previews().get("msg_90")?.state).toBe("known");
+});
+
+it("an original the controller already holds, or knows is missing, is not read again once its row leaves the window", async () => {
+  const readOriginals = vi.fn(async (ids: string[]) => ({found: new Map(ids.map(id => [id, message(id)])), gone: [], failed: []}));
+  const view = mount(readOriginals, id => id === "msg_90" ? message("msg_90") : id === "msg_gone" ? null : undefined);
+  await view.render([reply(1, "msg_90"), reply(2, "msg_gone"), reply(3, "msg_91")]);
+  expect(readOriginals).toHaveBeenCalledTimes(1);
+  expect(readOriginals.mock.calls[0][0]).toEqual(["msg_91"]);
+  expect(view.previews().get("msg_90")?.state).toBe("known");
+  expect(view.previews().get("msg_gone")?.state).toBe("missing");
 });

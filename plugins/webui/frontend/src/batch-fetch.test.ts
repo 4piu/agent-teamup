@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // AT-469 (page rows): messages named by ID are read together (BF-1 to BF-4), and a hidden tab reads only what it needs to notify (BF-5, BF-6).
-import {afterEach, describe, expect, it} from "vitest";
+import {afterEach, describe, expect, it, vi} from "vitest";
 import {RoomController} from "./state";
 import {channelA, channelB, message, PathsRoom, range, settle} from "./paths-fixture";
 
@@ -99,6 +99,29 @@ describe("BF-5, BF-6 a hidden tab reads what notifies and catches up when shown"
     show("visible"); room.runTimers(); await settle(60);
     expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
     expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
+    controller.stop();
+  });
+});
+
+/** Runs only the newest waiting timer of one delay: the arrival collection (50 ms) or the change collection (100 ms), not the refetches a failure schedules. */
+const runOnly = (room: PathsRoom, delay: number) => { const timer = room.timers.filter(item => item.delay === delay && !item.cancelled).at(-1)!; timer.cancelled = true; timer.callback(); };
+
+describe("BF-4 a failed batch has one retry, not one per message", () => {
+  it("the IDs of a failed arrival batch and of a failed change batch share one retry each", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const stale = () => (controller as unknown as {staleReads: Map<string, () => unknown>}).staleReads;
+    room.failing.set("/api/v1/messages:batch-get", 503);
+    for (const item of range(41, 43)) { room.channels.get(channelA)!.push(item); room.durable(item.accepted_sequence + 100, "message.accepted", "message", item.id); }
+    runOnly(room, 50); await settle(60);
+    expect([...stale().keys()].filter(key => key.startsWith("accepted:"))).toHaveLength(3);
+    expect(new Set(stale().values()).size).toBe(1);
+    stale().clear();
+    room.failing.set("/api/v1/messages:batch-get", 503);
+    for (let index = 1; index <= 3; index++) room.durable(2000 + index, "message.reactions.updated", "message", `msg_${channelA}_${index}`);
+    runOnly(room, 100); await settle(60);
+    expect([...stale().keys()].filter(key => key.startsWith("message:"))).toHaveLength(3);
+    expect(new Set(stale().values()).size).toBe(1);
     controller.stop();
   });
 });
