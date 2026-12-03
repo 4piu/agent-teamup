@@ -543,7 +543,7 @@ components:
     WorkerReport:
       type: object
       additionalProperties: false
-      required: [adapter, state, sub_state, reason, model, effort, context, limits, resumes_at, recovering_since]
+      required: [adapter, state, sub_state, reason, model, effort, context, limits, resumes_at, recovering_since, background_tasks]
       allOf: [{"if":{"properties":{"state":{"const":"running"}}},"then":{"properties":{"sub_state":{"enum":["idle","busy"]}}},"else":{"properties":{"sub_state":{"type":"null"}}}},{"if":{"properties":{"state":{"const":"limited"}},"required":["state"]},"then":{"properties":{"resumes_at":{"type":"string","format":"date-time"},"sub_state":{"type":"null"}}},"else":{"properties":{"resumes_at":{"type":"null"}}}}]
       properties:
         adapter: {$ref: '#/components/schemas/AdapterID'}
@@ -570,6 +570,7 @@ components:
           items: {$ref: '#/components/schemas/RuntimeLimitWindow'}
         resumes_at: {type: [string, "null"], format: date-time}
         recovering_since: {oneOf: [{$ref: '#/components/schemas/Time'}, {type: "null"}]}
+        background_tasks: {type: integer, minimum: 0, maximum: 10000, description: "Background tasks the app tracks and will wake the agent for; 0 in every state but running. Part of the report's change key; not in the Worker projection."}
         rebind:
           description: Present only to move the member to a new subject (D-R17).
           type: object

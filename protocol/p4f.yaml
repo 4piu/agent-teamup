@@ -36,3 +36,8 @@ texts:   # user-visible text P4f changes, exactly
     first_sentence: "A message can reach each agent you address and cost that agent a model turn. So:"
     rule_7: "7. Wait for new mail to arrive; don't keep checking the inbox."
   staged_to_p7_w5: ["webui composition.ts priorityExplanations", "webui message-row.tsx `Shown on your next read or wake.`"]
+
+# AT-459 (2026-12-02): two live room settings, group delivery (room.md section 13).
+added_settings:
+  idle_reminder_after_ms: {default: 900000, minimum: 60000, maximum: 86400000, unit: duration_ms, label: "Idle reminder", info: "Wakes an idle agent that still owes a reply."}
+  idle_notice_after_ms: {default: 300000, minimum: 60000, maximum: 86400000, unit: duration_ms, label: "Idle notice", info: "Tells the sender if the agent stays idle."}
