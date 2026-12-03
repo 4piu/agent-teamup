@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 func TestBackgroundTasksReportsImmediately(t *testing.T) {
@@ -111,4 +112,47 @@ func TestBackgroundTasksReportAfterCreateCommitRetry(t *testing.T) {
 	if raw[0] != raw[1] {
 		t.Fatal("commit retry changed the journaled report")
 	}
+}
+
+// H-1: the adapter has not sent a task list for the new process when the
+// connector joins. Its first running report must have an empty count.
+func TestBackgroundTasksResetAfterProcessExit(t *testing.T) {
+	w := sampleWorker()
+	w.RunSwitch = "run"
+	w.State = "running"
+	w.SubState = stringPtr("idle")
+	w.SubjectNamespace = stringPtr("claude")
+	w.SubjectValue = stringPtr("session")
+	w.LaunchNonce = stringPtr("old-nonce")
+	a, _, _, room := actorFixture(t, w)
+
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.BackgroundTasks, BackgroundTasks: 2}})
+	room.mu.Lock()
+	beforeExit := append([]teamup.WorkerReport(nil), room.reports...)
+	room.mu.Unlock()
+	if len(beforeExit) != 1 || beforeExit[0].State != "running" || beforeExit[0].BackgroundTasks != 2 {
+		t.Fatalf("reports before exit = %+v, want one running report with count 2", beforeExit)
+	}
+
+	view := mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.Exited}})
+	if view.Worker.State != "recovering" {
+		t.Fatalf("state after exit = %s, want recovering", view.Worker.State)
+	}
+	mustEvent(t, a, ActorEvent{RecoveryTick: true})
+	view = mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+	if view.Worker.State != "running" {
+		t.Fatalf("state after rejoin = %s, want running", view.Worker.State)
+	}
+
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	for _, report := range room.reports[len(beforeExit):] {
+		if report.BackgroundTasks != 0 {
+			t.Fatalf("%s report after exit has count %d, want 0", report.State, report.BackgroundTasks)
+		}
+		if report.State == "running" {
+			return
+		}
+	}
+	t.Fatal("no running report after rejoin")
 }
