@@ -163,7 +163,7 @@ test("AT-387 CO-19: backdrop double tap zooms without closing, then a still back
       await touch.send("touchStart", [tap]);
       await touch.send("touchEnd", [tap]);
     }
-    await expectView(page, {scale: 2, x: -local.x, y: -local.y});
+    await expectView(page, {scale: 2, x: -2 * local.x, y: -2 * local.y});
     await page.waitForTimeout(350);
     await expect(viewer).toBeVisible();
 
