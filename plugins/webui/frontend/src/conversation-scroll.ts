@@ -34,9 +34,11 @@ interface VirtualConversationScroll {
 
 export interface ConversationScroll {
   scrollerRef: React.RefObject<HTMLElement | null>;
-  onScroll: () => void;
+  onScroll: () => boolean | undefined;
   /** Record an explicit navigation's placement, which supersedes following the bottom. */
   recordPlacement: () => void;
+  revealUnread: (article: HTMLElement) => boolean | undefined;
+  clearUnreadSpace: () => void;
   /** Live arrivals from others received while the reader was scrolled up. */
   unseen: number;
   jumpToLatest: () => void;
@@ -49,6 +51,8 @@ export interface ConversationScroll {
   /** The first message at least partly visible, for a refresh that must keep the reader's place. */
   topMessageID: () => string | undefined;
 }
+
+const unreadSpaceProperty = "--unread-scroll-space";
 
 /**
  * Keeps one conversation's scroll position the way an IM does: it opens at
@@ -71,6 +75,12 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   const scrollerRef = virtual?.scroller ?? ownScroller;
   const virtualState = useRef(virtual);
   virtualState.current = virtual;
+  // A short unread window may need extra scroll range. Its padded end is still a reading position.
+  const unreadSpace = useRef<{scroller: HTMLElement; pixels: number}>(undefined);
+  const clearUnreadSpace = useCallback(() => {
+    unreadSpace.current?.scroller.style.removeProperty(unreadSpaceProperty);
+    unreadSpace.current = undefined;
+  }, []);
   const atBottom = useRef(true);
   // A focus reveal puts the reader in browsing at once, before its scroll event; any return to the bottom ends it.
   const revealed = useRef(false);
@@ -110,11 +120,31 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const scroller = scrollerRef.current;
     revealed.current = false;
     if (!scroller) return;
+    clearUnreadSpace();
     scroller.scrollTop = scroller.scrollHeight;
     ownTop.current = scroller.scrollTop;
-  }, []);
+  }, [clearUnreadSpace]);
 
   const visibleSelector = "[data-message-id] article";
+  const makeRoomForUnread = useCallback((scroller: HTMLElement, offset: number) => {
+    const previousSpace = unreadSpace.current?.pixels ?? 0;
+    if (!previousSpace && offset <= scroller.scrollHeight - scroller.clientHeight) return;
+    const tail = scroller.lastElementChild;
+    if (!tail) return;
+    // scrollHeight is floored at clientHeight, even when the content ends
+    // sooner. Use the real content end to calculate the missing range.
+    const naturalEnd = tail.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top + scroller.scrollTop
+      + (parseFloat(getComputedStyle(tail).marginBottom) || 0)
+      + (parseFloat(getComputedStyle(scroller).paddingBottom) || 0) - previousSpace;
+    const pixels = Math.max(0, Math.ceil(offset + scroller.clientHeight - naturalEnd));
+    if (pixels === previousSpace) return;
+    if (!pixels) clearUnreadSpace();
+    else {
+      unreadSpace.current = {scroller, pixels};
+      scroller.style.setProperty(unreadSpaceProperty, `${pixels}px`);
+    }
+  }, [clearUnreadSpace]);
+
   const restoreAnchor = useCallback(() => {
     const scroller = scrollerRef.current;
     const kept = anchor.current;
@@ -122,8 +152,11 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const selector = `[data-message-id="${CSS.escape(kept.id)}"] article`;
     const item = scroller.querySelector<HTMLElement>(selector);
     if (item) {
-      const delta = item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
-      if (Math.abs(delta) > 0.5) { const before = scroller.scrollTop; scroller.scrollTop += delta; virtualState.current?.followPageScroll?.(scroller.scrollTop - before); }
+      const before = scroller.scrollTop;
+      const offset = before + item.getBoundingClientRect().top - scroller.getBoundingClientRect().top - kept.offset;
+      if (unreadSpace.current) makeRoomForUnread(scroller, offset);
+      if (Math.abs(offset - scroller.scrollTop) > 0.5) scroller.scrollTop = offset;
+      if (scroller.scrollTop !== before) virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
       return true;
     }
     const offset = virtualState.current?.offsetForMessage(kept.id);
@@ -132,16 +165,16 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     scroller.scrollTop = offset + kept.articleInset - kept.offset;
     virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
     return true;
-  }, [scrollerRef]);
+  }, [scrollerRef, makeRoomForUnread]);
 
-  const recordPosition = useCallback((chooseAnchor = true) => {
+  const recordPosition = useCallback((chooseAnchor = true, article?: HTMLElement) => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    atBottom.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
+    atBottom.current = !unreadSpace.current && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
     setAtBottomView(atBottom.current);
     if (!chooseAnchor && anchor.current) return;
     const viewport = scroller.getBoundingClientRect();
-    const visible = [...scroller.querySelectorAll<HTMLElement>(visibleSelector)].find(item => {
+    const visible = article ?? [...scroller.querySelectorAll<HTMLElement>(visibleSelector)].find(item => {
       const box = item.getBoundingClientRect();
       return box.bottom > viewport.top && (!virtualState.current || box.top < viewport.bottom);
     });
@@ -166,6 +199,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const arm = () => {
       scrollIntent.current = true;
       settleReveal();
+      clearUnreadSpace();
       // The reader took over from the page's navigation; the browser's own reveal is still to come.
       revealThen.current = null;
     };
@@ -259,18 +293,19 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const scroller = scrollerRef.current;
     if (!scroller) { change(); return; }
     settleReveal();
-    const wasAtBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
+    const wasAtBottom = !unreadSpace.current && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= bottomSlack;
     const beforeTop = scroller.scrollTop;
     const kept = anchor.current;
     const item = kept && scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(kept.id)}"] article`);
     const beforeOffset = item?.getBoundingClientRect().top;
     change();
     if (wasAtBottom) scrollToBottom();
+    else if (unreadSpace.current) restoreAnchor();
     else if (item && beforeOffset !== undefined) scroller.scrollTop += item.getBoundingClientRect().top - beforeOffset;
     else scroller.scrollTop = beforeTop;
     recordPosition(false);
     previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
-  }, [recordPosition, scrollToBottom, settleReveal]);
+  }, [recordPosition, scrollToBottom, settleReveal, restoreAnchor]);
 
   const topMessageID = useCallback(() => anchor.current?.id, []);
 
@@ -288,7 +323,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     const before = previous.current;
     // Judged from the layout before this update, not only from scroll events,
     // which may not have run yet after a programmatic or very recent scroll.
-    const wasAtBottom = !revealed.current && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
+    const wasAtBottom = !unreadSpace.current && !revealed.current && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack;
     if (before.channelID !== channelID) {
       anchor.current = undefined;
       // A new channel opens at its latest message; a focus reveal still to come belongs to the old channel's control.
@@ -376,8 +411,9 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     // ResizeObserver repairs it. Keep a following reader following in that
     // event too; an actual gesture, or a stable-size programmatic scroll,
     // still enters browsing immediately.
-    if (!scrollIntent.current && resized && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack) scrollToBottom();
+    if (!unreadSpace.current && !scrollIntent.current && resized && before.scrollHeight - before.scrollTop - before.clientHeight <= bottomSlack) scrollToBottom();
     recordPlacement();
+    return atBottom.current;
   }, [recordPlacement, scrollToBottom, settleReveal]);
 
   const jumpToLatest = useCallback(() => {
@@ -401,7 +437,23 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (revealTarget.current) revealThen.current = "anchor";
   }, [settleReveal, recordPlacement]);
 
-  return {scrollerRef, onScroll, recordPlacement: placed, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout, topMessageID};
+  const revealUnread = (article: HTMLElement) => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    settleReveal();
+    const padding = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+    const before = scroller.scrollTop;
+    const offset = before + article.getBoundingClientRect().top - scroller.getBoundingClientRect().top - padding;
+    makeRoomForUnread(scroller, offset);
+    article.scrollIntoView({block: "start"});
+    virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
+    revealThen.current = revealTarget.current ? "anchor" : null;
+    recordPosition(true, article);
+    previous.current = {...previous.current, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight};
+    return atBottom.current;
+  };
+
+  return {scrollerRef, onScroll, recordPlacement: placed, revealUnread, clearUnreadSpace, unseen, jumpToLatest, announcement, atBottom: atBottomView, preserveLayout, topMessageID};
 }
 
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);

@@ -463,17 +463,14 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
               requestAnimationFrame(reveal); return;
             }
             conversation.endJump();
-            article.scrollIntoView({block: "start"});
+            const following = scroll.revealUnread(article);
+            if (following !== undefined) controller.setFollowingLatest(following);
             const active = document.activeElement;
             const scroller = scroll.scrollerRef.current;
             const messageHasFocus = active?.matches("li[data-message-id], li[data-message-id] article") && scroller?.contains(active);
             if (!automatic || active === document.body || active === scroller || messageHasFocus) {
               article.focus({preventScroll: true});
             }
-            // This navigation owns the position even if the late unread bar
-            // changed the viewport before ResizeObserver ran. Record it without
-            // the native-scroll repair that keeps a following reader at latest.
-            scroll.recordPlacement();
             controller.reachUnreadEntry(entry.id);
             resolve();
           };
@@ -602,6 +599,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         return;
       }
       conversation.endJump();
+      scroll.clearUnreadSpace();
       article.scrollIntoView({block: "center"});
       scroll.recordPlacement();
       article.focus({preventScroll: true});
@@ -901,9 +899,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           title={t("app.unreadAtEntry")} text={t("app.unreadCount", {count: room.unreadEntry.count})}
           onClick={() => void jumpUnread(room.unreadEntry!.channelID)} />))}
       <section id="message-scroller" aria-label={selected ? t("app.messagesIn", {name: `# ${selected.name}`}) : t("app.messagesInThis")} className="messages-region"
-        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll();
-          const el=scroll.scrollerRef.current;
-          if(el)controller.setFollowingLatest(el.scrollHeight-el.scrollTop-el.clientHeight<=48);
+        ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => {
+          const following = scroll.onScroll();
+          if (following !== undefined) controller.setFollowingLatest(following);
           historyAutoload.onScroll(); checkUnreadBoundary(); }} tabIndex={0}>
         {room.hasMore && <div className="history-paging"><Button variant="outline" className="load-older" type="button" disabled={room.loadingOlder||room.loadingNewer} onClick={async event => {
           const button = event.currentTarget;
