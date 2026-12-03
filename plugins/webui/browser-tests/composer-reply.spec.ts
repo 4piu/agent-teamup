@@ -4,6 +4,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
 import {reachMessage} from "./conversation-window";
+import {batchReadsMessage} from "./message-batch-route";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const target = "msg_077";
@@ -128,7 +129,7 @@ test("a stored reply whose original is gone shows an honest non-link placeholder
   await seedDraft(page, "chn_global", {v: 1, text: "Keep this even if the original is gone", mentions: [], recipients: ["mem_codex"], everyone: false,
     priority: "normal", reply_to: gone, files: [], sending: false});
   let intercepted = 0;
-  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${gone}`), route => {intercepted++;return route.fulfill({status: 404, contentType: "application/json", body: JSON.stringify({error: {code: "not_found", message: "no such message"}})});});
+  await page.route(url => batchReadsMessage(url, gone), route => {intercepted++;return route.fulfill({status: 200, json: {messages: [], missing_message_ids: [gone]}});});
   await load(page);
   await expect.poll(() => intercepted).toBe(1);
   await expect(quote(page)).toContainText("The original message isn't available.");

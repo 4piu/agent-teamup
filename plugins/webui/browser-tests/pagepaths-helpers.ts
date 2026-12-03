@@ -9,7 +9,13 @@ export async function control(request:APIRequestContext, data:Record<string,unkn
 export async function trace(request:APIRequestContext):Promise<ReadTrace[]>{return (await(await request.get(`${mock}/test/read-trace`)).json()).trace;}
 export const since=(all:ReadTrace[],mark:number)=>all.filter(r=>r.id>mark);
 export const historyReads=(all:ReadTrace[])=>all.filter(r=>r.path==='/api/v1/messages'&&new URLSearchParams(r.query).has('channel_id'));
-export const messageReads=(all:ReadTrace[])=>all.filter(r=>/^\/api\/v1\/messages\/[^/]+$/.test(r.path)&&r.method==='GET');
+export const messageReads=(all:ReadTrace[])=>all.flatMap(r=>{
+  if(r.method!=='GET')return [];
+  if(/^\/api\/v1\/messages\/[^/]+$/.test(r.path))return [r];
+  if(r.path!=='/api/v1/messages:batch-get')return [];
+  return (new URLSearchParams(r.query).get('message_ids')??'').split(',').filter(Boolean)
+    .map(id=>({...r,path:`/api/v1/messages/${id}`}));
+});
 export async function marker(request:APIRequestContext){return Math.max(0,...(await trace(request)).map(r=>r.id));}
 export async function seed(request:APIRequestContext,jumpOnly=false){
   expect((await request.post(`${mock}/test/reset`)).ok()).toBe(true);

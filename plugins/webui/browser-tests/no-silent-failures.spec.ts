@@ -7,6 +7,7 @@ import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {reachMessage} from "./conversation-window";
+import {batchReadsMessage} from "./message-batch-route";
 
 const origin = () => new URL(test.info().project.use.baseURL as string).origin;
 
@@ -101,7 +102,7 @@ test("T-2 a reaction re-read failure shows one stale warning and Retry clears it
   await request.post(`${origin()}/test/reactions-seed`, {data: {history: [message("msg_stale_reaction")], lose: {POST: 0, DELETE: 0}}});
   await connected(page);
   let reads = 0;
-  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_stale_reaction"), route => ++reads === 1
+  await page.route(url => batchReadsMessage(url, "msg_stale_reaction"), route => ++reads === 1
     ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw reaction cause"}}}) : route.continue());
   await request.post(`${origin()}/test/reactions-event`, {data: {message_id: "msg_stale_reaction",
     reactions: {sequence: 2, items: [{emoji: "👍", count: 1, reacted_by_caller: false, member_ids: ["human_peer"], more_members: 0}], more_emoji: 0, next_cursor: null}}});
@@ -134,7 +135,7 @@ test("T-2 a question re-read after an already-answered result shows one warning 
   const form = page.getByRole("region", {name: "Questions for you"});
   await expect(form).toBeVisible();
   let reads = 0, failing = true;
-  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_stale_question"), route => {
+  await page.route(url => batchReadsMessage(url, "msg_stale_question"), route => {
     reads++;
     return failing ? route.fulfill({status: 503, json: {error: {code: "fixture_secret", message: "raw question cause"}}}) : route.continue();
   });

@@ -13,6 +13,7 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import type {SeenResponse, Member, MessageAdmissionResponse, RoomSnapshot} from "../frontend/src/types";
 import {attachmentRowAction} from "./attachment-row-actions";
+import {batchMessageIDs} from "./message-batch-route";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(pluginRoot, "../..");
@@ -582,7 +583,7 @@ test("AT-134 exploratory: one failed message read warns while one room fallback 
     await expect(other.locator(".connection")).toHaveAttribute("data-state", "connected");
     const reads = readsAfterMessagePost(page, other);
     let failedMessageReads = 0;
-    await other.route("**/api/v1/messages/*", async (route) => {
+    await other.route(url => batchMessageIDs(url).length > 0, async (route) => {
       if (route.request().method() === "GET" && failedMessageReads++ === 0) {
         await route.fulfill({status: 503, json: {error: {code: "store_unavailable", message: "internal exploratory detail"}}});
         return;

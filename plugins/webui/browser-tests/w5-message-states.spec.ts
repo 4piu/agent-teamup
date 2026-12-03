@@ -2,6 +2,7 @@ import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {topAligned} from "./readscroll-fixture";
 import {receiptList, receiptsTrigger, touchDevice} from "./message-actions";
+import {batchReadsMessage} from "./message-batch-route";
 
 // W-5 3c099b1: independent wire-shaped fixtures; mock fail-first, not real-room acceptance.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -209,8 +210,8 @@ test("W5-T3g READSCROLL R-3: reconnect and refetch while not attending never wri
 test("W5-T4 W5-4: unavailable reply original uses the single reference text", async ({page, request}) => {
   await seed(request, [message("msg_w5_reply", {reply_to_message_id: "msg_w5_missing"})]);
   let reads = 0;
-  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_w5_missing"), route => {
-    reads++; return route.fulfill({status: 404, json: {error: {code: "not_found", message: "Not found."}}});
+  await page.route(url => batchReadsMessage(url, "msg_w5_missing"), route => {
+    reads++; return route.fulfill({status: 200, json: {messages: [], missing_message_ids: ["msg_w5_missing"]}});
   });
   await load(page); await expect.poll(() => reads).toBeGreaterThan(0);
   await expect(row(page, "msg_w5_reply").locator(".reply-quote")).toContainText("The original message isn't available.");

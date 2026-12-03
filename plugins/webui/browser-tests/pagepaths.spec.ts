@@ -64,7 +64,7 @@ test('PAGEPATHS A-6 thirty agents reconnect/status/Away within one minute cause 
  test.setTimeout(100000);await seed(request);await start(page);await wait(2000);const mark=await marker(request),began=Date.now();
  for(let i=0;i<30;i++){await control(request,{member_events:3,member_start:i,human_away:i===15});await wait(Math.max(0,began+(i+1)*2000-Date.now()));}
  await wait(1500);const reads=since(await trace(request),mark);
- expect.soft(reads.filter(r=>isSnapshot(r)||isInbox(r)||isUnread(r)||r.path==='/api/v1/messages'||/^\/api\/v1\/messages\//.test(r.path))).toHaveLength(0);
+ expect.soft(reads.filter(r=>isSnapshot(r)||isInbox(r)||isUnread(r)||r.path==='/api/v1/messages'||messageReads([r]).length>0)).toHaveLength(0);
  const members=reads.filter(r=>/^\/api\/v1\/members\/(mem_path_\d+|human_self)$/.test(r.path));expect.soft(members.length).toBeGreaterThanOrEqual(30);expect.soft(members.length).toBeLessThanOrEqual(91);
 });
 

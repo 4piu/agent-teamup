@@ -10,6 +10,7 @@ import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {actionControl, messageAction} from "./message-actions";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {expectWindowCount, firstVisibleArticle, reachMessage} from "./conversation-window";
+import {batchReadsMessage} from "./message-batch-route";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "unread_3";
@@ -195,7 +196,7 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   await expect(article(page)).toBeInViewport();
   // The arrival is outside the view at the captured older boundary. Another
   // reader supplies the Seen fact so this still tests a passive update without scrolling.
-  const arrivalURL = (url: URL) => url.pathname.endsWith("/api/v1/messages/arrival_during_jump");
+  const arrivalURL = (url: URL) => batchReadsMessage(url, "arrival_during_jump");
   let refetches = 0;
   await page.route(arrivalURL, route => { refetches++; return route.continue(); });
   const summary = page.waitForResponse(response => unreadURL(new URL(response.url())));
@@ -239,7 +240,7 @@ test("an arrival during held paging cannot erase the captured boundary even when
   let release!: () => void; const held = new Promise<void>(done => { release = done; });
   const cursors: number[] = [];
   let pages = 0, arrivalReads = 0;
-  await page.route(url => url.pathname.endsWith("/api/v1/messages/refresh_during_page"), route => {
+  await page.route(url => batchReadsMessage(url, "refresh_during_page"), route => {
     if (route.request().method() !== "GET") return route.continue();
     arrivalReads++; return route.continue();
   });

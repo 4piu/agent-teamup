@@ -7,6 +7,7 @@ import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
 import {reachMessage} from "./conversation-window";
+import {batchReadsMessage} from "./message-batch-route";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const key = 'teamup.webui.v1:["prj_browser_test","/test-launch/","show-read-receipts"]';
@@ -73,7 +74,7 @@ test("hidden receipts still refetch live read state and show the current readers
   await expect(receiptsTrigger(row(page))).toHaveAttribute("aria-label", "Seen by Codex 01a0b89d; show who");
   await setDisplay(page, false);
   // Match the exact API path, preserving legitimate tab/load query metadata.
-  const refreshed = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/api/v1/messages/${id}`));
+  const refreshed = page.waitForResponse(response => response.request().method() === "GET" && batchReadsMessage(new URL(response.url()), id));
   await request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [
     p5Receipt("mem_codex", at), p5Receipt("mem_claude", "2026-10-13T20:01:00Z"), p5Receipt("human_peer")]}});
   await refreshed;

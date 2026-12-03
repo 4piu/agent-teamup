@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {receiptList, touchDevice} from "./message-actions";
+import {batchReadsMessage} from "./message-batch-route";
 
 // P5-2, dev-notes 85af829: R-28/R-29/R-40 and interfaces/p5.yaml.
 // These are fail-first presentation tests, not real-server acceptance.
@@ -225,7 +226,7 @@ test("P5 C-3 R-40: read-state events drive Overdue and a late reply clears it", 
   await expect(list).not.toContainText("Overdue");
   const refreshed: Array<{ok: boolean; state: Promise<ReplyState>}> = [];
   page.on("response", response => {
-    if (new URL(response.url()).pathname.endsWith(`/api/v1/messages/${item.id}`)) {
+    if (batchReadsMessage(new URL(response.url()), item.id)) {
       refreshed.push({ok: response.ok(), state: response.json().then(body => body.read_state[0].reply_state)});
     }
   });
