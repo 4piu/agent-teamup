@@ -92,6 +92,7 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 			_, _ = fmt.Fprintf(serverLogOutput, "teamup: warning: applying configuration %s: %v\n", change.Revision, err)
 		}
 	}
+	previous := c.holder.Get()
 	report(c.holder.Set(running.Room.Settings))
 	if c.setConnectionTimeout != nil {
 		report(c.setConnectionTimeout(time.Duration(running.Room.Settings.ConnectionTimeoutMS) * time.Millisecond))
@@ -122,7 +123,11 @@ func (c *roomConfig) onChange(change configprovider.Change, saved, running confi
 		}
 		members = append(members, chat.MemberRevision{ID: id, Revision: effective.Revision, Sections: []string{"settings"}})
 	}
-	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, sections, c.targets(sections), members))
+	targetSections := sections
+	if previous.LimitResume != running.Room.Settings.LimitResume || previous.LimitRetryIntervalMS != running.Room.Settings.LimitRetryIntervalMS {
+		targetSections = append(append([]string(nil), sections...), "limit_resume")
+	}
+	report(c.repository.AppendConfigChanged(context.Background(), change.Revision, sections, c.targets(targetSections), members))
 	if c.retryBlocked != nil && !change.PluginLoad {
 		for _, err := range c.retryBlocked(context.Background()) {
 			report(err)
@@ -186,7 +191,14 @@ func (c *roomConfig) attachMembers(store *storage.Store) {
 // sections it uses. Every file applies live, so it reads the current state.
 func (c *roomConfig) pluginConfig(pluginID string) plugins.PluginConfig {
 	state := c.provider.Current()
-	return plugins.PluginConfig{Revision: state.Revision, Sections: plugins.Sections(pluginID, state.Templates, state.Plugins[pluginID])}
+	sections := plugins.Sections(pluginID, state.Templates, state.Plugins[pluginID])
+	if pluginID == plugins.SessionManagerPluginID {
+		policy := state.Room.Settings
+		sections["limit_resume"], _ = json.Marshal(map[string]any{
+			"limit_resume": policy.LimitResume, "limit_retry_interval_ms": policy.LimitRetryIntervalMS,
+		})
+	}
+	return plugins.PluginConfig{Revision: state.Revision, Sections: sections}
 }
 
 func (c *roomConfig) snapshot() settings.Snapshot {

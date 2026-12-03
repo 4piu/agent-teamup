@@ -771,7 +771,7 @@
           "then": {
             "properties": {
               "resumes_at": {
-                "type": "string",
+                "type": ["string", "null"],
                 "format": "date-time"
               },
               "sub_state": {
@@ -1066,7 +1066,7 @@
           "then": {
             "properties": {
               "resumes_at": {
-                "type": "string",
+                "type": ["string", "null"],
                 "format": "date-time"
               },
               "sub_state": {

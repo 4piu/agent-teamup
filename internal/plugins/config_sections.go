@@ -27,7 +27,7 @@ func ConfigPlugins(sections []string) []string {
 	seen := map[string]bool{}
 	for _, section := range sections {
 		switch {
-		case section == "templates":
+		case section == "templates" || section == "limit_resume":
 			seen[SessionManagerPluginID] = true
 		case strings.HasPrefix(section, "plugins/"):
 			seen[strings.TrimPrefix(section, "plugins/")] = true

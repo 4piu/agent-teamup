@@ -194,6 +194,9 @@ func scanWorker(row rowScanner) (WorkerRecord, error) {
 	var template string
 	err := row.Scan(&w.MemberID, &w.Adapter, &w.SubjectNamespace, &w.SubjectValue, &w.Folder, &w.TemplateID, &template, &w.Model, &w.Effort, &w.Autocompact, &w.LaunchAutocompact, &w.RunSwitch, &w.State, &w.SubState, &w.Reason, &w.RecoveringSinceUS, &w.ResumesAtUS, &w.LaunchNonce, &w.CreatedAtUS, &w.UpdatedAtUS, &w.AppVersion)
 	w.TemplateJSON = json.RawMessage(template)
+	if w.ResumesAtUS != nil && *w.ResumesAtUS == noAutomaticLimitRetry {
+		w.ResumesAtUS = nil
+	}
 	return w, err
 }
 func (s *HostStore) loadWorker(ctx context.Context, id string) (WorkerRecord, error) {
@@ -215,7 +218,16 @@ func (s *HostStore) loadWorkers(ctx context.Context) ([]WorkerRecord, error) {
 	}
 	return result, rows.Err()
 }
+
+// A zero timestamp encodes a limited worker waiting for a person in the
+// existing host store, whose constraint requires a value for limited rows.
+const noAutomaticLimitRetry int64 = 0
+
 func putWorker(ctx context.Context, tx *sql.Tx, w WorkerRecord) error {
+	if w.State == "limited" && w.ResumesAtUS == nil {
+		at := noAutomaticLimitRetry
+		w.ResumesAtUS = &at
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO workers (`+workerColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(member_id) DO UPDATE SET adapter=excluded.adapter,subject_namespace=excluded.subject_namespace,subject_value=excluded.subject_value,
  folder=excluded.folder,template_id=excluded.template_id,template_json=excluded.template_json,model=excluded.model,effort=excluded.effort,autocompact=excluded.autocompact,launch_autocompact=excluded.launch_autocompact,run_switch=excluded.run_switch,state=excluded.state,

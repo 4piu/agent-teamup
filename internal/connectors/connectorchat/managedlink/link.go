@@ -422,6 +422,11 @@ func (*managedDeliveryPort) EncodedSize(prompt connectorchat.Prompt) int {
 	encoded, _ := json.Marshal(managedLandFrame(prompt, false, "00000000-0000-4000-8000-000000000000"))
 	return len(encoded)
 }
+func (port *managedDeliveryPort) ReportMailWaiting(ctx context.Context) error {
+	_, err := port.link.write(ctx, managedLinkFrame{Type: "mail_waiting"})
+	return err
+}
+
 func (port *managedDeliveryPort) State() localroom.DeliveryAppState {
 	worker := port.room.OwnMember().Worker
 	return localroom.DeliveryAppState{Busy: worker == nil || worker.State != "running" || worker.SubState == nil || *worker.SubState != "idle", CanSteer: false}

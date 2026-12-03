@@ -205,10 +205,7 @@ func (a *Actor) refreshTimers(ctx context.Context) error {
 			}
 		}
 		a.cycleSinceUS = nil
-		if w.ResumesAtUS == nil {
-			return errors.New("limited worker has no resume time")
-		}
-		if !a.limitJoining && a.operation == nil {
+		if w.ResumesAtUS != nil && !a.limitJoining && a.operation == nil {
 			a.alarm(&a.limitAlarm, time.UnixMicro(*w.ResumesAtUS))
 		} else {
 			a.limitAlarm.clear()

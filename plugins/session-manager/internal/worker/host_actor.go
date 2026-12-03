@@ -26,6 +26,7 @@ type ActorOptions struct {
 	JoinTimeout        func() time.Duration
 	RecoveryWarning    func() time.Duration
 	LimitRetryInterval func() time.Duration
+	LimitResumePolicy  func() string
 	TraceLimited       func(string, []json.RawMessage)
 	TraceNote          func(requestID, note string)
 	UsageFailure       func(error)
@@ -47,7 +48,8 @@ type ActorOptions struct {
 // pending-list fetch/dispatch is serialized before another list is fetched.
 type ActorEvent struct {
 	Command                            *teamup.HostCommand
-	LimitResume                        bool
+	LimitResume, LimitResumeManual     bool
+	LimitMailNonce                     string
 	accountFree                        func()
 	App                                *adapter.Event
 	Connected, Heartbeat, RecoveryTick bool
@@ -180,6 +182,7 @@ type Actor struct {
 	limitJoining      bool
 	limitFailureSince time.Time
 	limitAlarm        actorAlarm
+	limitMailWaiting  bool
 	// resuming is consumed before any new command at load; an I/O failure
 	// leaves it set so reconnect can finish resolution without a second writer.
 	resuming        bool
@@ -256,6 +259,9 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 	}
 	if options.JoinTimeout == nil {
 		options.JoinTimeout = func() time.Duration { return 120 * time.Second }
+	}
+	if options.LimitResumePolicy == nil {
+		options.LimitResumePolicy = func() string { return "always" }
 	}
 	if options.LimitRetryInterval == nil {
 		options.LimitRetryInterval = func() time.Duration { return 30 * time.Minute }
@@ -618,14 +624,19 @@ func (a *Actor) handleEvent(ctx context.Context, e ActorEvent) error {
 	if e.Context != nil {
 		a.observeContext(ctx, e.Context)
 	}
-	if e.LimitResume && a.worker.State == "limited" {
-		if a.operation == nil {
-			if err := a.resumeLimited(ctx); err != nil {
-				if errors.Is(err, errLimitRetry) {
-					return nil
-				}
-				return err
+	if e.LimitMailNonce != "" && a.worker.State == "limited" && value(a.worker.LaunchNonce) == e.LimitMailNonce {
+		a.limitMailWaiting = true
+	}
+	if (e.LimitResume || e.LimitResumeManual) && a.worker.State == "limited" && a.operation == nil {
+		resume := a.automaticLimitResume
+		if e.LimitResumeManual {
+			resume = a.resumeLimited
+		}
+		if err := resume(ctx); err != nil {
+			if errors.Is(err, errLimitRetry) {
+				return nil
 			}
+			return err
 		}
 	}
 

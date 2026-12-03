@@ -116,6 +116,7 @@ type deliveryActor struct {
 	heldAt                      time.Time
 	saveLine, problemLine       string
 	lastInterval                int64
+	managedMailReported         bool
 	// Hand-over state of the batch in flight, in memory only (connector.md §3.7).
 	handed     int
 	batchRoute string
@@ -657,6 +658,9 @@ func (a *deliveryActor) step(ctx context.Context, now time.Time) {
 		}
 		a.summary = summary
 		a.dirty = false
+	}
+	if a.managedLimitGate(ctx, now, paused) {
+		return
 	}
 	if a.record.Batch != nil {
 		if a.port != nil && !a.nativeActive && a.pending == nil && a.batchRoute != "" && a.port.RouteID() != a.batchRoute {

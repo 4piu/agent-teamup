@@ -279,6 +279,10 @@ func (s *Server) serve(c *net.UnixConn) {
 		}
 		switch f.Type {
 		case "joined":
+		case "mail_waiting":
+			if f != (Frame{Type: "mail_waiting"}) {
+				return
+			}
 		case "status":
 			if f.Room != "connected" && f.Room != "lost" {
 				return

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/google/uuid"
 )
@@ -30,6 +31,10 @@ func (a *Actor) enterLimited(ctx context.Context, reset time.Time) error {
 	w.Reason = stringPtr(a.options.AppName + " reached its usage limit.")
 	at := limitResumeAt(a.options.Now(), reset, interval).UTC().UnixMicro()
 	w.ResumesAtUS = &at
+	if a.options.LimitResumePolicy() == settings.LimitResumeNever {
+		w.ResumesAtUS = nil
+	}
+	a.limitMailWaiting = false
 	a.limitJoining = false
 	a.limitFailureSince = time.Time{}
 	a.startObservations = startObservations{}
@@ -51,6 +56,19 @@ func (a *Actor) limitedProcessGone(ctx context.Context, stop bool) error {
 	w.LaunchNonce = nil
 	return a.write(ctx, w, a.operation)
 }
+func (a *Actor) automaticLimitResume(ctx context.Context) error {
+	if a.worker.ResumesAtUS == nil {
+		return nil
+	}
+	policy := a.options.LimitResumePolicy()
+	if policy == settings.LimitResumeAlways || policy == settings.LimitResumeWithMail && a.limitMailWaiting {
+		return a.resumeLimited(ctx)
+	}
+	w := cloneWorker(a.worker)
+	w.ResumesAtUS = nil
+	return a.write(ctx, w, a.operation)
+}
+
 func (a *Actor) resumeLimited(ctx context.Context) error {
 	if a.worker.State != "limited" || a.limitJoining {
 		return nil

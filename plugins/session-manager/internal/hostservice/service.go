@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/antigravityadapter"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claudeadapter"
@@ -65,17 +66,34 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		return err
 	}
 	var current atomic.Pointer[config.Document]
+	type limitPolicy struct {
+		Mode            string `json:"limit_resume"`
+		RetryIntervalMS int64  `json:"limit_retry_interval_ms"`
+	}
+	var currentLimitPolicy atomic.Pointer[limitPolicy]
 	apply := func(c *teamup.PluginConfig) error {
 		var templates, plugin json.RawMessage
+		policy := limitPolicy{Mode: settings.LimitResumeAlways, RetryIntervalMS: settings.DefaultLimitRetryIntervalMS}
 		if c != nil {
 			templates = c.Sections["templates"]
 			plugin = c.Sections["plugin"]
+			if raw := c.Sections["limit_resume"]; raw != nil {
+				if err := json.Unmarshal(raw, &policy); err != nil {
+					return err
+				}
+				resolved := settings.Defaults()
+				resolved.LimitResume, resolved.LimitRetryIntervalMS = policy.Mode, policy.RetryIntervalMS
+				if err := resolved.Validate(); err != nil {
+					return err
+				}
+			}
 		}
 		d, e := base.WithSections(templates, plugin)
 		if e != nil {
 			return e
 		}
 		current.Store(&d)
+		currentLimitPolicy.Store(&policy)
 		return nil
 	}
 	service, err := room.ServiceContext(ctx)
@@ -131,7 +149,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		if app.ID() != w.Adapter {
 			return nil, fmt.Errorf("Unknown app: %s.", w.Adapter)
 		}
-		opts := worker.ActorOptions{AppName: appName(w.Adapter), Log: func(s string) { log.Print(s) }, JoinTimeout: func() time.Duration { v, _ := current.Load().WorkerStartTimeout(); return v }, LimitRetryInterval: func() time.Duration { v, _ := current.Load().LimitRetryInterval(); return v }, RecoveryWarning: func() time.Duration { v, _ := current.Load().RecoveryWarning(); return v }, Environment: func(member, nonce string) []string {
+		opts := worker.ActorOptions{AppName: appName(w.Adapter), Log: func(s string) { log.Print(s) }, JoinTimeout: func() time.Duration { v, _ := current.Load().WorkerStartTimeout(); return v }, LimitRetryInterval: func() time.Duration {
+			return time.Duration(currentLimitPolicy.Load().RetryIntervalMS) * time.Millisecond
+		}, LimitResumePolicy: func() string { return currentLimitPolicy.Load().Mode }, RecoveryWarning: func() time.Duration { v, _ := current.Load().RecoveryWarning(); return v }, Environment: func(member, nonce string) []string {
 			if a, ok := app.(*claudeadapter.Adapter); ok {
 				a.Executable = current.Load().ClaudeBinary
 				if a.Executable == "" {
@@ -189,6 +209,10 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		}
 		if f.Type == "joined" {
 			_, _ = host.Link(ctx, f.MemberID, worker.ActorEvent{Connector: &worker.ConnectorState{Nonce: f.LaunchNonce, RoomJoined: true, Reachable: true}})
+			return managedlink.Frame{}
+		}
+		if f.Type == "mail_waiting" {
+			_, _ = host.Link(ctx, f.MemberID, worker.ActorEvent{LimitMailNonce: f.LaunchNonce})
 			return managedlink.Frame{}
 		}
 		if f.Type == "status" {

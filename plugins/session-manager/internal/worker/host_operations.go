@@ -51,7 +51,7 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if limitedStart {
-				_, err := a.post(ctx, ActorEvent{LimitResume: true})
+				_, err := a.post(ctx, ActorEvent{LimitResumeManual: true})
 				return false, err
 			}
 			return false, nil
