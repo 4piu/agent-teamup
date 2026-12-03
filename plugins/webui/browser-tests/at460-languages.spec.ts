@@ -158,7 +158,7 @@ async function openSpanishRoom(page: import("@playwright/test").Page) {
   const tip = row.locator(".ui-info-tip");
   const described = await tip.getAttribute("aria-describedby");
   expect(described).toBeTruthy();
-  await expect(page.locator(`#${described}`)).toHaveText(catalog("es")["room.setting.display_name.help"]);
+  await expect(page.locator(`#${described}`)).toHaveText(catalog("es")["config.tip.display_name"]);
   return {settings, row};
 }
 
