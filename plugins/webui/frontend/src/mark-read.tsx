@@ -4,6 +4,7 @@ import {openModalSelector} from "./ui/modal";
 import {failureText} from "./failure";
 import type {MarkRequest} from "./state";
 import type {InboxView} from "./types";
+import {t, useT} from "./i18n";
 
 /** The channel to open next: the first with unread messages after `fromID` in sidebar order, wrapping to the top; never `fromID` itself (R-11, R-12). */
 export function nextUnreadChannel(order: string[], unread: Record<string, number>, fromID: string | undefined): string | undefined {
@@ -24,11 +25,9 @@ export function overlayOpen(root: ParentNode = document): boolean {
   return [...root.querySelectorAll<HTMLElement>("[role='menu']")].some(element => element.hasAttribute("data-open") && !element.closest?.("[hidden]") && (element.checkVisibility?.() ?? true));
 }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
 /** The confirmation heading of R-10. */
 export function markEverythingText(total: number, channels: number): string {
-  return `Mark ${plural(total, "message", "messages")} in ${plural(channels, "channel", "channels")} as read?`;
+  return t("markRead.everything", {messages: t("markRead.messages", {count: total}), channels: t("markRead.channels", {count: channels})});
 }
 
 export interface ChannelMarkRead { channelID: string; sending: boolean; reason?: string }
@@ -69,8 +68,9 @@ export function useChannelMarkRead(capture: (channelID: string) => MarkRequest, 
 }
 
 export function ChannelMarkReadNotice({state, label, retry, dismiss}: {state: ChannelMarkRead | undefined; label: string; retry: () => void; dismiss: () => void}) {
+  const t = useT();
   if (!state || state.sending || state.reason === undefined) return null;
-  return <Alert tone="error" title={`Couldn't mark ${label} as read.`} detail={state.reason} action={{label: "Try again", onClick: retry}} onDismiss={dismiss} dismissLabel="Dismiss mark-as-read error" />;
+  return <Alert tone="error" title={t("markRead.channelFailed", {label})} detail={state.reason} action={{label: t("markRead.tryAgain"), onClick: retry}} onDismiss={dismiss} dismissLabel={t("markRead.dismiss")} />;
 }
 
 /**
@@ -78,6 +78,7 @@ export function ChannelMarkReadNotice({state, label, retry, dismiss}: {state: Ch
  * it. A failure keeps the dialog open. A closed dialog's late answer changes nothing here, even if another dialog is open.
  */
 export function MarkEverythingDialog({inbox, capture, send, onClose}: {inbox: InboxView | undefined; capture: () => MarkRequest; send: (request: MarkRequest) => Promise<void>; onClose: () => void}) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState<string>();
   const request = useRef<MarkRequest>(undefined);
@@ -94,10 +95,10 @@ export function MarkEverythingDialog({inbox, capture, send, onClose}: {inbox: In
   };
   const channels = Object.values(inbox?.byChannel ?? {}).filter(count => count > 0).length;
   return <Dialog title={markEverythingText(inbox?.unreadTotal ?? 0, channels)} onClose={onClose}>
-    {reason !== undefined && <Alert tone="error" title="Couldn't mark messages as read." detail={reason} />}
+    {reason !== undefined && <Alert tone="error" title={t("markRead.failed")} detail={reason} />}
     <div className="dialog-actions">
-      <Button variant="outline" onClick={onClose}>Cancel</Button>
-      <Button disabled={busy} onClick={() => void confirm()}>{busy ? "Marking…" : reason !== undefined ? "Try again" : "Mark all as read"}</Button>
+      <Button variant="outline" onClick={onClose}>{t("markRead.cancel")}</Button>
+      <Button disabled={busy} onClick={() => void confirm()}>{busy ? t("markRead.marking") : reason !== undefined ? t("markRead.tryAgain") : t("markRead.markAll")}</Button>
     </div>
   </Dialog>;
 }

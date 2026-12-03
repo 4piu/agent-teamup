@@ -12,6 +12,7 @@ import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, Qu
 import {newerBatch, type AnswersPayload} from "./question-batch";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomRequestInit, type RoomTransport} from "./transport";
 import {failureText, OwnWording} from "./failure";
+import {t} from "./i18n";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
 
@@ -687,7 +688,7 @@ export class RoomController {
   }
 
   async submitMessage(request: MessageCreateRequest, files: File[] = []): Promise<MessageAdmissionResponse> {
-    if (this.pendingMessages.has(request.channel_id)) throw new OwnWording("Resolve the previous exact message submission before sending another message.");
+    if (this.pendingMessages.has(request.channel_id)) throw new OwnWording(t("state.resolveMessage"));
     // Files are immutable browser blobs. Retain this exact ordered snapshot,
     // not the editable draft, for every uncertain response's exact-key retry.
     const pending = {request: structuredClone(request), files: [...files], idempotencyKey: newRequestKey(), state: "sending" as const};
@@ -698,7 +699,7 @@ export class RoomController {
   async retryUncertainMessage(channelID = this.state.selectedChannelID): Promise<MessageAdmissionResponse> {
     const pending = this.pendingMessages.get(channelID ?? "");
     if (!pending || pending.state !== "uncertain") {
-      throw new OwnWording("There is no uncertain message submission to retry.");
+      throw new OwnWording(t("state.noMessageRetry"));
     }
     return await this.performMessageSubmission(pending);
   }
@@ -758,7 +759,7 @@ export class RoomController {
    * one leaves the channel without an instruction and says so.
    */
   async createChannel(body: {name: string; description?: string}, instruction = "", opened?: (channelID: string) => void): Promise<void> {
-    if (this.pendingChannelCreation) throw new OwnWording("Resolve the previous exact channel creation before creating another channel.");
+    if (this.pendingChannelCreation) throw new OwnWording(t("state.resolveChannel"));
     const pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void} = {body: JSON.stringify(body), key: newRequestKey(), request: structuredClone(body), instruction};
     this.pendingChannelCreation = pending;
     pending.opened = opened;
@@ -766,19 +767,19 @@ export class RoomController {
   }
   async retryChannelCreation(opened?: (channelID: string) => void): Promise<void> {
     const pending = this.pendingChannelCreation;
-    if (!pending || this.state.channelCreation?.state !== "uncertain") throw new OwnWording("There is no uncertain channel creation to retry.");
+    if (!pending || this.state.channelCreation?.state !== "uncertain") throw new OwnWording(t("state.noChannelRetry"));
     pending.opened = opened ?? pending.opened;
     await this.performChannelCreation(pending);
   }
   private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void}): Promise<void> {
-    this.patch({channelCreation: {...pending.request, state: "sending", message: "Creating the original channel…"}});
+    this.patch({channelCreation: {...pending.request, state: "sending", message: t("state.creatingChannel")}});
     let channel: Channel;
     try {
       channel = await this.transport.fetchJSON<Channel>("/api/v1/channels", {method: "POST",
         headers: {"Content-Type": "application/json", "Idempotency-Key": pending.key}, body: pending.body});
     } catch (error) {
       if (error instanceof TransportResponseLostError) {
-        this.patch({channelCreation: {...pending.request, state: "uncertain", message: "This channel may have been created. Retry only the original request."}});
+        this.patch({channelCreation: {...pending.request, state: "uncertain", message: t("state.channelMayExist")}});
       } else {
         this.pendingChannelCreation = undefined;
         this.patch({channelCreation: undefined});
@@ -794,7 +795,7 @@ export class RoomController {
     if (pending.instruction.trim()) {
       try { await this.updateInstruction(channel.id, {expected_revision: 0, text: pending.instruction}); }
       catch (error) {
-        throw new OwnWording(`# ${channel.name} was created, but its instruction was not saved (${failureText(error)}). Set it in the channel's details.`);
+        throw new OwnWording(t("state.channelNoInstruction", {name: channel.name, reason: failureText(error)}));
       }
     }
   }
@@ -1199,8 +1200,8 @@ export class RoomController {
 
   private messageSubmission(channelID?: string): RoomView["submission"] {
     const pending = this.pendingMessages.get(channelID ?? "");
-    return pending ? {state:pending.state,progress:pending.progress,message:pending.state === "sending" ? "Sending the message…" :
-      "It may have been sent. Retry won't send it twice."} : undefined;
+    return pending ? {state:pending.state,progress:pending.progress,message:pending.state === "sending" ? t("state.sending") :
+      t("state.mayHaveSent")} : undefined;
   }
 
   private openEvents(generation: number, cursor: number, resumed = false): void {
@@ -1622,7 +1623,7 @@ export class RoomController {
    */
   async questionBatches(input: {state: "open" | "answered"; after?: number; before?: number; limit?: number}): Promise<QuestionBatchPage> {
     const memberID = this.state.snapshot?.caller.member_id;
-    if (!memberID) throw new OwnWording("Only a room member has questions to answer.");
+    if (!memberID) throw new OwnWording(t("state.membersOnlyQuestions"));
     // A `before` page is newest first and continues with next_before_sequence; otherwise the queue is oldest first.
     const query = new URLSearchParams({state: input.state, ...(input.before !== undefined ? {before_sequence: String(input.before)} : {after_sequence: String(input.after ?? 0)}), limit: String(input.limit ?? 50)});
     const page = await this.transport.fetchJSON<QuestionBatchPage>(`/api/v1/members/${encodeURIComponent(memberID)}/question-batches?${query}`);

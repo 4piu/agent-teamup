@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type ReactNode, type RefObject} from "react";
 import {Dialog as DialogPart, DialogContent, DialogFooter, DialogTitle} from "@/components/ui/dialog";
+import {useT} from "../i18n";
 import {Button} from "./button";
 import {IconButton} from "./icon-button";
 import {focusLost} from "./focus-return";
@@ -28,6 +29,7 @@ let mainBefore = false;
  */
 export function Dialog({open: wanted = true, title, context, children, onClose, confirmLabel, confirmVariant = "default", confirmBusy = false, onConfirm, actions = "close-button", returnTo, dialogRef, className, headerActions, headerFooter}: {open?: boolean; title: string; context?: ReactNode; children?: ReactNode;
   onClose: () => void; confirmLabel?: string; confirmVariant?: "default" | "destructive"; confirmBusy?: boolean; onConfirm?: () => void; actions?: "close-button" | "footer" | "none"; returnTo?: RefObject<HTMLElement | null>; dialogRef?: RefObject<HTMLElement | null>; className?: string; headerActions?: ReactNode; headerFooter?: ReactNode}) {
+  const t = useT();
   const closing = useClosing();
   const open = wanted && !closing;
   const release = useReleaseClosed();
@@ -85,10 +87,10 @@ export function Dialog({open: wanted = true, title, context, children, onClose, 
       initialFocus={() => closeRef.current ?? popup.current?.querySelector<HTMLElement>("[data-autofocus]") ?? true} finalFocus={false}
       onClick={(event) => event.stopPropagation()}>
       <div className="ui-dialog-header"><div className="ui-dialog-heading"><DialogTitle title={title}>{title}</DialogTitle>{context !== undefined && <p className="ui-dialog-context text-sm text-muted-foreground">{context}</p>}</div>{headerActions}
-        {actions === "close-button" && <IconButton ref={closeRef} icon="close" label="Close" variant="ghost" onClick={onClose} />}{headerFooter !== undefined && <div className="ui-dialog-header-footer">{headerFooter}</div>}</div>
+        {actions === "close-button" && <IconButton ref={closeRef} icon="close" label={t("ui.close")} variant="ghost" onClick={onClose} />}{headerFooter !== undefined && <div className="ui-dialog-header-footer">{headerFooter}</div>}</div>
       {children}
       {actions === "footer" && <DialogFooter className="dialog-actions">
-        <Button variant="outline" autoFocus data-autofocus onClick={onClose}>{confirmLabel ? "Cancel" : "Close"}</Button>
+        <Button variant="outline" autoFocus data-autofocus onClick={onClose}>{confirmLabel ? t("ui.cancel") : t("ui.close")}</Button>
         {confirmLabel && onConfirm && <Button variant={confirmVariant} disabled={confirmBusy} onClick={onConfirm}>{confirmLabel}</Button>}
       </DialogFooter>}
     </DialogContent>

@@ -3,9 +3,11 @@ import {createPortal} from "react-dom";
 import {Icon, IconButton} from "./icons";
 import {Button, Dialog} from "./ui";
 import {FIT, clampScale, doubleTap, drag as dragView, BackdropCloser, isBackdropTap, isDoubleTap, pinch, DOUBLE_TAP_MS, DOUBLE_TAP_PX, distance, type Point, type View} from "./viewer-gesture";
+import {useT} from "./i18n";
 
 export function FileDownload({url, name}: {url: string; name: string}) {
-  return <a className="icon-button" href={url} download={name} aria-label={`Download ${name}`} data-tooltip={`Download ${name}`}><Icon name="download" /></a>;
+  const t = useT();
+  return <a className="icon-button" href={url} download={name} aria-label={t("viewer.download", {name})} data-tooltip={t("viewer.download", {name})}><Icon name="download" /></a>;
 }
 
 // Decision: native modal overlay with pointer/keyboard pan and fit-relative
@@ -13,6 +15,7 @@ export function FileDownload({url, name}: {url: string; name: string}) {
 // previous popup could not inspect screenshot detail. Alternative: browser
 // zoom changes all controls. Cost: a small transform state; no image library.
 export function ImageViewer({url, name, close}: {url: string; name: string; close: () => void}) {
+  const t = useT();
   const viewport = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   // Pointers down on the image area, in viewport-centre coordinates, and the
@@ -61,14 +64,14 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
   // viewer out of those selectors and of the drawer's inherited styles.
   return createPortal(<Dialog open title={name} className="image-viewer" actions="none" onClose={close}>
     <div className="image-viewer-toolbar">
-      <IconButton icon="minus" label="Zoom out" disabled={unavailable || view.scale <= .25} onClick={() => zoom(1 / 1.25)} />
-      <output aria-label="Image zoom">{Math.round(view.scale * 100)}%</output>
-      <IconButton icon="plus" label="Zoom in" disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
-      <IconButton icon="fit" label="Fit to screen" disabled={unavailable} onClick={fit} />
+      <IconButton icon="minus" label={t("viewer.zoomOut")} disabled={unavailable || view.scale <= .25} onClick={() => zoom(1 / 1.25)} />
+      <output aria-label={t("viewer.zoom")}>{Math.round(view.scale * 100)}%</output>
+      <IconButton icon="plus" label={t("viewer.zoomIn")} disabled={unavailable || view.scale >= 8} onClick={() => zoom(1.25)} />
+      <IconButton icon="fit" label={t("viewer.fit")} disabled={unavailable} onClick={fit} />
       <FileDownload url={url} name={name} />
-      <IconButton buttonRef={closeButton} data-autofocus icon="close" label="Close image" onClick={close} />
+      <IconButton buttonRef={closeButton} data-autofocus icon="close" label={t("viewer.close")} onClick={close} />
     </div>
-    <div ref={viewport} className="image-viewport" tabIndex={0} role="group" aria-label="Image view: drag or use arrow keys to pan; plus and minus to zoom; zero to fit"
+    <div ref={viewport} className="image-viewport" tabIndex={0} role="group" aria-label={t("viewer.view")}
       onKeyDown={(event) => {
         if (unavailable) return;
         const moves: Record<string, [number, number]> = {ArrowLeft: [-40, 0], ArrowRight: [40, 0], ArrowUp: [0, -40], ArrowDown: [0, 40]};
@@ -101,7 +104,7 @@ export function ImageViewer({url, name, close}: {url: string; name: string; clos
         if (closing) closer.current!.schedule(); }}
       onPointerCancel={(event) => { tap.current = undefined; pointers.current.delete(event.pointerId); rebase(); }}
       onLostPointerCapture={(event) => { if (pointers.current.delete(event.pointerId)) { if (tap.current?.id === event.pointerId) tap.current = undefined; rebase(); } }}>
-      {unavailable ? <p role="alert">File unavailable.</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}
+      {unavailable ? <p role="alert">{t("viewer.unavailable")}</p> : <img src={url} alt={name} draggable={false} onError={() => setUnavailable(true)}
         style={{transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`}} />}
     </div>
   </Dialog>, document.body);

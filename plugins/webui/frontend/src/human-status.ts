@@ -3,6 +3,7 @@ import type {HumanStatus, HumanStatusState} from "./types";
 import type {RoomController} from "./state";
 import {HTTPError} from "./transport";
 import {preferenceKey, useBrowserStorage, usePreference} from "./browser-storage";
+import {t} from "./i18n";
 
 export const awayChoices = [5, 10, 15, 30, 60, 0] as const;
 export interface AwayClock {report(): Promise<void>; now(): number; later(callback: () => void, ms: number): number; cancel(handle: number): void; readActivity(): number; writeActivity(time: number): void}
@@ -160,7 +161,7 @@ export function useHumanStatus(controller: RoomController, memberID: string | un
   const choose = async (state: HumanStatusState) => {
     manual.current?.abort(); const request = new AbortController(); manual.current = request; setChanging(true); setError(undefined);
     try { await controller.setHumanStatus(state, false, request.signal); }
-    catch { if (!request.signal.aborted) setError("Couldn’t update status."); }
+    catch { if (!request.signal.aborted) setError(t("status.updateFailed")); }
     finally { if (!request.signal.aborted) setChanging(false); }
   };
   return {minutes, set, choose, changing, error, dismissError: () => setError(undefined)};

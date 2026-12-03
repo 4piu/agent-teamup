@@ -2,6 +2,7 @@ import {newRequestKey} from "./request-key";
 import type { PluginStatus } from "./types";
 import { HTTPError, TransportResponseLostError, type RoomTransport } from "./transport";
 import { failureText, OwnWording } from "./failure";
+import { t } from "./i18n";
 export interface StorageDiagnostics {
     attachments_bytes: number;
     attachments_warn_bytes: number;
@@ -15,7 +16,11 @@ export interface StagedPackage {
     served_by: string | null; archive_sha256: string; installed_version: string | null;
 }
 interface ReleaseChange { package?: StagedPackage; path: string; body: string; pluginID: string; label: "Installing" | "Updating" | "Removing" }
-export const lostPluginAnswer = "This change may have finished. Check the version shown before trying again.";
+/** What a person reads for a pending change; `label` itself stays a stable code. */
+export const releaseLabelText = (label: ReleaseChange["label"]): string => t(`runtime.release.${label}`);
+export const lostPluginAnswerText = (): string => t("runtime.lostAnswer");
+/** The sentence as it reads when this module loads (English); screens call `lostPluginAnswerText()`. */
+export const lostPluginAnswer = lostPluginAnswerText();
 export interface RuntimeView {
     packageAddress?: string;
     packageChecking?: boolean;
@@ -75,15 +80,15 @@ export class RuntimeController {
         // URL.search/hash omit an empty ?/#; URL also normalizes missing hosts.
         let valid = false;
         try { const parsed = new URL(url); valid = /^https:\/\/[^/]/i.test(url) && parsed.protocol === "https:" && Boolean(parsed.host) && !parsed.username && !parsed.password && !url.includes("?") && !url.includes("#") && !/^https:\/\/[^/]*@/i.test(url) && new TextEncoder().encode(url).length <= 2048; } catch { /* invalid URL */ }
-        if (!valid) { this.patch({packageError: "Use an https:// address with no user name, ? or #."}); return; }
+        if (!valid) { this.patch({packageError: t("runtime.badAddress")}); return; }
         await this.stagePackage({method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url})});
     }
     async checkPackageFile(file: File) {
         if (this.packageControlsBusy()) return;
-        if (file.size > 128 * 1024 * 1024) { this.patch({packageError: "Plugin packages can be at most 128 MiB."}); return; }
+        if (file.size > 128 * 1024 * 1024) { this.patch({packageError: t("runtime.tooLarge")}); return; }
         const nameBytes = new TextEncoder().encode(file.name).length;
         if (nameBytes < 1 || nameBytes > 255 || /[\u0000-\u001f\u007f/\\]/u.test(file.name)) {
-            this.patch({packageError: "This file's name can't be used. Rename the file and try again."}); return;
+            this.patch({packageError: t("runtime.badFileName")}); return;
         }
         const body = new FormData(); body.append("package", file);
         await this.stagePackage({method: "POST", body});
@@ -97,7 +102,7 @@ export class RuntimeController {
             const arrived = cause instanceof TransportResponseLostError ? cause.cause : cause;
             const body = arrived instanceof HTTPError ? (arrived.document as {error?: {code?: string; message?: unknown}})?.error : undefined;
             const declared = arrived instanceof HTTPError && ((arrived.status >= 400 && arrived.status < 500) || (arrived.status === 502 && body?.code === "package_download_failed"));
-            this.patch({packageError: declared && typeof body?.message === "string" ? body.message : "Couldn't check the package. Try again."});
+            this.patch({packageError: declared && typeof body?.message === "string" ? body.message : t("runtime.checkFailed")});
         } finally { this.patch({packageChecking: false}); }
     }
     async discardPackage() {
@@ -138,9 +143,9 @@ export class RuntimeController {
         try {
             const result = await this.transport.fetchJSON<{outcome?: string; start_failure?: string}>(change.path, {method: "POST", headers: {"Content-Type": "application/json"}, body: change.body});
             if (change.package) this.patch({packageAddress: ""});
-            if (result.outcome === "start_failed") error = `Installed, but it didn't start: ${result.start_failure}`;
-            const note = result.outcome === "updated_restart_in_terminal" ? "Update installed. Restart the page server, then reload."
-                : result.outcome === "installed_run_in_terminal" ? "Installed. Start it with teamup open in a terminal." : undefined;
+            if (result.outcome === "start_failed") error = t("runtime.startFailed", {reason: result.start_failure});
+            const note = result.outcome === "updated_restart_in_terminal" ? t("runtime.updatedRestart")
+                : result.outcome === "installed_run_in_terminal" ? t("runtime.installedRun") : undefined;
             if (note) this.patch({clientNotes: {...this.state.clientNotes, [change.pluginID]: note}});
         } catch (cause) {
             const lost = cause instanceof TransportResponseLostError;
@@ -154,10 +159,10 @@ export class RuntimeController {
             if (change.package) {
                 const refused = arrived instanceof HTTPError && arrived.status >= 400 && arrived.status < 500;
                 if (refused && typeof body?.message === "string") error = body.message;
-                else { error = lostPluginAnswer; retry = change; }
+                else { error = lostPluginAnswerText(); retry = change; }
             }
             else if (typeof body?.message === "string" && (!lost || declared)) error = body.message;
-            else if (lost) { error = lostPluginAnswer; retry = change; }
+            else if (lost) { error = lostPluginAnswerText(); retry = change; }
             else error = failureText(cause);
         } finally {
             await this.refresh();
@@ -196,9 +201,9 @@ export class RuntimeController {
     }
     async pluginEnable(plugin: PluginStatus): Promise<void> {
         if (plugin.component_kind === "client")
-            throw new OwnWording("Client plugins are registered and launched manually; project enablement does not apply.");
+            throw new OwnWording(t("runtime.clientManual"));
         if (this.state.releasePending || this.state.pluginPending[plugin.plugin_id])
-            throw new OwnWording("Another plugin action is in progress.");
+            throw new OwnWording(t("runtime.actionInProgress"));
         this.patch({ pluginPending: { ...this.state.pluginPending, [plugin.plugin_id]: "enable" } });
         try {
             await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(plugin.plugin_id)}/enablement`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expected_revision: plugin.enablement_revision ?? 0 }) });
@@ -210,9 +215,9 @@ export class RuntimeController {
     }
     async pluginAction(pluginID: string, action: "disable" | "stop" | "restart"): Promise<void> {
         if (this.state.plugins.find((plugin) => plugin.plugin_id === pluginID)?.component_kind === "client")
-            throw new OwnWording("Client plugins have no managed runtime actions.");
+            throw new OwnWording(t("runtime.clientNoActions"));
         if (this.state.releasePending || this.state.pluginPending[pluginID])
-            throw new OwnWording("Another plugin action is in progress.");
+            throw new OwnWording(t("runtime.actionInProgress"));
         this.patch({ pluginPending: { ...this.state.pluginPending, [pluginID]: action } });
         try {
             await this.transport.fetchJSON(`/api/v1/plugins/${encodeURIComponent(pluginID)}:${action}`, { method: "POST" });

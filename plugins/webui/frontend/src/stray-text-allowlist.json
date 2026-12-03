@@ -1,1 +1,717 @@
-[]
+[
+  {
+    "file": "admin-ui.tsx",
+    "text": "{}-error",
+    "reason": "element id suffix"
+  },
+  {
+    "file": "member-card.tsx",
+    "text": "button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']",
+    "reason": "CSS selector"
+  },
+  {
+    "file": "member-menu.tsx",
+    "text": ".member-actions button",
+    "reason": "CSS selector"
+  },
+  {
+    "file": "member-row.tsx",
+    "text": ".member-actions button",
+    "reason": "CSS selector"
+  },
+  {
+    "file": "member-runtime.tsx",
+    "text": "limit-reset",
+    "reason": "class name"
+  },
+  {
+    "file": "worker-conversation-panel.tsx",
+    "text": "worker-conversation-icon {}",
+    "reason": "class name"
+  },
+  {
+    "file": "attachments.tsx",
+    "text": "destructive-action text-error-ink hover:text-error-ink",
+    "reason": "class names"
+  },
+  {
+    "file": "runtime-ui.tsx",
+    "text": "{}-{}-tab",
+    "reason": "element id"
+  },
+  {
+    "file": "runtime-ui.tsx",
+    "text": "{}-panel",
+    "reason": "element id"
+  },
+  {
+    "file": "trusted-clients-settings.tsx",
+    "text": "rename-{}",
+    "reason": "element id (form id)"
+  },
+  {
+    "file": "attachments.tsx",
+    "text": "attach.pageOf",
+    "reason": "Trans i18nKey, a catalog key, not text"
+  },
+  {
+    "file": "runtime-ui.tsx",
+    "text": "runtime.discordConfigure",
+    "reason": "Trans i18nKey, a catalog key, not text"
+  },
+  {
+    "file": "app.tsx",
+    "text": "channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav",
+    "reason": "class name or element id token"
+  },
+  {
+    "file": "app.tsx",
+    "text": "channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav questions-nav",
+    "reason": "class name or element id token"
+  },
+  {
+    "file": "app.tsx",
+    "text": "Teamup",
+    "reason": "product name"
+  },
+  {
+    "file": "app.tsx",
+    "text": "Files",
+    "reason": "DataTransfer type name"
+  },
+  {
+    "file": "app.tsx",
+    "text": "screenshot-{}{}.png",
+    "reason": "generated file name"
+  },
+  {
+    "file": "app.tsx",
+    "text": "unread-badge channel-unread-action",
+    "reason": "class name or element id token"
+  },
+  {
+    "file": "app.tsx",
+    "text": "channel-description-{}",
+    "reason": "class name or element id token"
+  },
+  {
+    "file": "channel-row.tsx",
+    "text": "ui-menu-item {}",
+    "reason": "class name or element id token"
+  },
+  {
+    "file": "sidebar-order-ui.tsx",
+    "text": "Alt+ArrowUp Alt+ArrowDown",
+    "reason": "aria-keyshortcuts key names"
+  },
+  {
+    "file": "image-viewer.tsx",
+    "text": "translate({}px, {}px) scale({})",
+    "reason": "SVG path or CSS transform value"
+  },
+  {
+    "file": "avatar-picker.tsx",
+    "text": "{}-choices",
+    "reason": "class name or element id token"
+  },
+  {
+    "file": "icons.tsx",
+    "text": "M4 19a10 10 0 1 1 16 0",
+    "reason": "SVG path or CSS transform value"
+  },
+  {
+    "file": "browser-entry.ts",
+    "text": "Teamup entry failed",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "browser-entry.ts",
+    "text": "Teamup entry check failed",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "browser-entry.ts",
+    "text": "The project entry response is invalid.",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "browser-entry.ts",
+    "text": "Not a project address",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "browser-entry.ts",
+    "text": "The remembered address does not match this project.",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "browser-session.ts",
+    "text": "Teamup browser access denied",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "browser-storage.ts",
+    "text": "teamup.webui.v1:",
+    "reason": "storage key prefix"
+  },
+  {
+    "file": "browser-storage.ts",
+    "text": "authenticated-notice storage-notice preference-notice",
+    "reason": "class name or element id token"
+  },
+  {
+    "file": "history-autoload.ts",
+    "text": "ArrowUp",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "history-autoload.ts",
+    "text": "PageUp",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "history-autoload.ts",
+    "text": "Home",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "history-autoload.ts",
+    "text": "ArrowDown",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "history-autoload.ts",
+    "text": "PageDown",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "history-autoload.ts",
+    "text": "End",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "human-status.ts",
+    "text": "Automatic status change was refused.",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "Shift",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "Control",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "Alt",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "Meta",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "AltGraph",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "CapsLock",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "NumLock",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "ScrollLock",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "input-mode.ts",
+    "text": "Fn",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "noopener noreferrer",
+    "reason": "link rel token"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "<span class=\"visually-hidden\"> ({})</span></a>",
+    "reason": "HTML markup built by the renderer; its texts are keyed"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "<div class=\"table-scroll\" tabindex=\"0\"><table>",
+    "reason": "HTML markup built by the renderer; its texts are keyed"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "<div class=\"code-snippet\"><button type=\"button\" class=\"ui-button icon-button code-copy\" data-variant=\"ghost\" data-size=\"icon\" aria-label=\"",
+    "reason": "HTML markup built by the renderer; its texts are keyed"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "\" data-tooltip=\"",
+    "reason": "HTML markup built by the renderer; its texts are keyed"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "\"><svg class=\"icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2\"/><path d=\"M5 15V6a2 2 0 012-2h8\"/></svg></button><span class=\"code-copy-status\" role=\"status\"></span>",
+    "reason": "HTML markup built by the renderer; its texts are keyed"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "<pre tabindex=\"0\" role=\"group\" aria-label=\"",
+    "reason": "HTML markup built by the renderer; its texts are keyed"
+  },
+  {
+    "file": "motion.ts",
+    "text": "(prefers-reduced-motion: reduce)",
+    "reason": "media query or CSS selector"
+  },
+  {
+    "file": "project.ts",
+    "text": "The room did not provide a valid running display_name.",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "project.ts",
+    "text": "The room name could not be read.",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "read-on-scroll.ts",
+    "text": "ArrowUp",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "read-on-scroll.ts",
+    "text": "ArrowDown",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "read-on-scroll.ts",
+    "text": "PageUp",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "read-on-scroll.ts",
+    "text": "PageDown",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "read-on-scroll.ts",
+    "text": "Home",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "read-on-scroll.ts",
+    "text": "End",
+    "reason": "keyboard key name compared with KeyboardEvent.key"
+  },
+  {
+    "file": "read-on-scroll.ts",
+    "text": "{}, [aria-modal='true']",
+    "reason": "media query or CSS selector"
+  },
+  {
+    "file": "sidebar-order.ts",
+    "text": "Teamup sidebar order read failed",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "theme-repaint.ts",
+    "text": "The theme document has no window.",
+    "reason": "console diagnostic or internal identifier, never shown in the page"
+  },
+  {
+    "file": "theme-repaint.ts",
+    "text": "(prefers-color-scheme: dark)",
+    "reason": "media query or CSS selector"
+  },
+  {
+    "file": "ui/forms.tsx",
+    "text": "ui-input {}",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "ui/forms.tsx",
+    "text": "ui-input ui-textarea {}",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "ui/menu.tsx",
+    "text": "ui-menu-item {}",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "message-row.tsx",
+    "text": "message-content {}",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "question-form.tsx",
+    "text": "{}-q{}",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "question-form.tsx",
+    "text": "{}-q{}-choice",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "search.tsx",
+    "text": "{}-popup",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "composer-keys.ts",
+    "text": "Ctrl+Enter",
+    "reason": "keyboard key name"
+  },
+  {
+    "file": "composer-keys.ts",
+    "text": "(not (any-pointer: fine)) and (any-hover: none)",
+    "reason": "CSS selector, media query or markup, not text"
+  },
+  {
+    "file": "composition.ts",
+    "text": "teamup.webui.v1:",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "composition.ts",
+    "text": "unsupported JSON Schema dialect",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "composition.ts",
+    "text": "external schema references are disabled",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "config-settings.ts",
+    "text": "Configuration read failed",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "copy-text.ts",
+    "text": "dialog, [role='dialog'], [role='alertdialog']",
+    "reason": "CSS selector, media query or markup, not text"
+  },
+  {
+    "file": "copy-text.ts",
+    "text": "Copy failed",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "failure.ts",
+    "text": "Teamup request failed",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "member-row-state.ts",
+    "text": "button, a, [role=button], [role=menu], .member-actions",
+    "reason": "CSS selector, media query or markup, not text"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Windows",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Android",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Linux",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Edge",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Opera",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Firefox",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Chrome",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "pairing-input.ts",
+    "text": "Safari",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "question-batch.ts",
+    "text": "qa-pending:{}:{}:{}:",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "reply-deadline.ts",
+    "text": "Removed",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "reply-deadline.ts",
+    "text": "Replied",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "reply-deadline.ts",
+    "text": "Seen",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "reply-deadline.ts",
+    "text": "Sent",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "reply-deadline.ts",
+    "text": "Withdrawn",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "reply-deadline.ts",
+    "text": "Overdue",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "retained-members.ts",
+    "text": "Could not read retained member",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "runtime.ts",
+    "text": "Updating",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "runtime.ts",
+    "text": "Installing",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "runtime.ts",
+    "text": "Removing",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "runtime.ts",
+    "text": "The room returned invalid storage diagnostics.",
+    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room did not provide valid attachment limits.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "Status choice retired",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "AbortError",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "This page is waiting for a reload.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room returned the wrong message.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room returned an invalid newer page.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an invalid member update.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room snapshot uses an unsupported member contract.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "accepted:",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "state.ts",
+    "text": "Teamup room synchronization failed:",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room did not provide valid delays.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room returned an invalid admission receipt.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an unsupported close event.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an invalid close event.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an invalid live snapshot.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an invalid runtime update.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "message.",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "state.ts",
+    "text": "member.",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "state.ts",
+    "text": "channel.",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an invalid durable event.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an invalid durable cursor.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room sent an unsupported stream event.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "Teamup room stream:",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room returned an invalid question list.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room returned an invalid unread summary.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The unread messages haven't loaded yet.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "Teamup background read failed",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "state.ts",
+    "text": "The room returned an invalid question result.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "trusted-clients.ts",
+    "text": "Invalid trusted browser response.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "trusted-clients.ts",
+    "text": "The trusted browser list is invalid.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "usage-summary.ts",
+    "text": "Claude",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "usage-summary.ts",
+    "text": "Codex",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "usage-summary.ts",
+    "text": "OpenCode",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "usage-summary.ts",
+    "text": "Copilot",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "usage-summary.ts",
+    "text": "Antigravity",
+    "reason": "brand or product name"
+  },
+  {
+    "file": "usage-window-label.ts",
+    "text": "antigravity.",
+    "reason": "storage key, id or class name"
+  },
+  {
+    "file": "worker-commands.ts",
+    "text": "The room returned an invalid open-command cursor.",
+    "reason": "diagnostic text for the console or an internal error that no screen shows (screens show the mapped failure sentence)"
+  },
+  {
+    "file": "ui/gallery.tsx",
+    "all": true,
+    "reason": "developer-only component gallery (reached from main.tsx in development), not a product screen"
+  }
+]

@@ -1,10 +1,16 @@
 import type {ConfigEntry} from "./config-settings";
+import {t} from "./i18n";
 
 export type ConfigUnit = "duration_ms" | "bytes" | "count" | "percent" | "per_second" | "boolean" | "text" | "format";
 export interface NumberDraft {number: string; factor: number}
-const durations = [{label:"milliseconds",factor:1},{label:"seconds",factor:1000},{label:"minutes",factor:60000},{label:"hours",factor:3600000},{label:"days",factor:86400000}];
-const bytes = [{label:"bytes",factor:1},{label:"KB",factor:1024},{label:"MB",factor:1048576},{label:"GB",factor:1073741824}];
-export function unitChoices(unit: ConfigUnit) {return unit === "duration_ms" ? durations : unit === "bytes" ? bytes : [];}
+export interface UnitChoice {name: string; label: string; factor: number}
+// The words are keyed (singular and plural) and looked up when asked, so a language change applies.
+const unitWord = (name: string, count: number) => t(`configUnits.${name}`, {count});
+const choice = (name: string, factor: number): UnitChoice => ({name, label: unitWord(name, 2), factor});
+export function unitChoices(unit: ConfigUnit): UnitChoice[] {
+  return unit === "duration_ms" ? [choice("milliseconds", 1), choice("seconds", 1000), choice("minutes", 60000), choice("hours", 3600000), choice("days", 86400000)]
+    : unit === "bytes" ? [choice("bytes", 1), {name: "kb", label: "KB", factor: 1024}, {name: "mb", label: "MB", factor: 1048576}, {name: "gb", label: "GB", factor: 1073741824}] : [];
+}
 export function openingNumber(value: number, unit: ConfigUnit): NumberDraft {
   const factor = value === 0 ? 1 : [...unitChoices(unit)].reverse().find(choice=>Number.isInteger(value/choice.factor))?.factor ?? 1;
   return {number:String(value/factor),factor};
@@ -19,18 +25,18 @@ export function configNumber(draft: NumberDraft, never: boolean, neverValue: num
   return draft.number.trim() && Number.isSafeInteger(number) && Number.isSafeInteger(value) ? value : undefined;
 }
 export function formatSettingValue(value: unknown, unit: ConfigUnit, neverValue: number | null = null): string {
-  if (neverValue !== null && value === neverValue) return "Never";
-  if (typeof value !== "number") return value === null || value === "" ? "none" : String(value);
+  if (neverValue !== null && value === neverValue) return t("configUnits.never");
+  if (typeof value !== "number") return value === null || value === "" ? t("configUnits.none") : String(value);
   const draft = openingNumber(value,unit), choice = unitChoices(unit).find(choice=>choice.factor === draft.factor);
   if (choice) {
-    const label = Number(draft.number) === 1 && (unit === "duration_ms" || choice.label === "bytes") ? choice.label.slice(0,-1) : choice.label;
+    const label = Number(draft.number) === 1 && (unit === "duration_ms" || choice.name === "bytes") ? unitWord(choice.name, 1) : choice.label;
     return `${draft.number} ${label}`;
   }
-  return `${value}${unit === "percent" ? "%" : unit === "per_second" ? " per second" : ""}`;
+  return `${value}${unit === "percent" ? "%" : unit === "per_second" ? ` ${t("configUnits.perSecond")}` : ""}`;
 }
 export function boundsMessage(entry: Pick<ConfigEntry,"unit"|"minimum"|"maximum">): string {
   // Bounds for counts, percent and rates use plain numbers, as TD-12 specifies.
   const unit = entry.unit === "duration_ms" || entry.unit === "bytes" ? entry.unit : "count";
   const min = formatSettingValue(entry.minimum,unit), max = formatSettingValue(entry.maximum,unit);
-  return entry.minimum !== null && entry.maximum !== null ? `Use ${min} to ${max}.` : entry.minimum !== null ? `Use at least ${min}.` : `Use at most ${max}.`;
+  return entry.minimum !== null && entry.maximum !== null ? t("configUnits.useRange", {min, max}) : entry.minimum !== null ? t("configUnits.useAtLeast", {min}) : t("configUnits.useAtMost", {max});
 }

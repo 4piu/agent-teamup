@@ -1,11 +1,12 @@
 import {useEffect, useState} from "react";
 import type {SendKey} from "./preferences";
+import {t} from "./i18n";
 
 export function composerKeyText(choice: SendKey, apple: boolean, touchOnly: boolean): {hint?: string; tooltip: string} {
-  if (touchOnly) return {tooltip: "Send message"};
-  if (choice === "enter") return {hint: "Enter sends · Shift+Enter adds a line", tooltip: "Send message (Enter)"};
+  if (touchOnly) return {tooltip: t("composerKeys.send")};
+  if (choice === "enter") return {hint: t("composerKeys.hintEnter"), tooltip: t("composerKeys.sendEnter")};
   const shortcut = apple ? "⌘+Enter" : "Ctrl+Enter";
-  return {hint: `Enter adds a line · ${shortcut} sends`, tooltip: `Send message (${shortcut})`};
+  return {hint: t("composerKeys.hintShortcut", {shortcut}), tooltip: t("composerKeys.sendShortcut", {shortcut})};
 }
 
 const touchOnlyQuery = "(not (any-pointer: fine)) and (any-hover: none)";

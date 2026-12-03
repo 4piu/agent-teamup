@@ -3,6 +3,7 @@ import type {ProjectEntry} from "./browser-entry";
 import type {DraftMention} from "./mentions";
 import type {Addressing, ReplyRestore} from "./reply-cancel";
 import {LocalValue} from "./local-value";
+import {t} from "./i18n";
 import type {Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
 export interface ServiceSchema { label: string; schema: Record<string, unknown>; maximum_bytes: number }
@@ -17,21 +18,20 @@ export type ComposerPriority = "low" | "normal" | "urgent";
 export const composerPriorities: ComposerPriority[] = ["low", "normal", "urgent"];
 /** What the room's running delays are (milliseconds); -1 for low means it never goes on its own. Absent until the configuration has loaded. */
 export interface PriorityDelays { normal_delay_ms: number; low_delay_ms: number }
-const delayText = (ms: number): string => {
-  const unit = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
-  return ms % 60_000 === 0 ? unit(ms / 60_000, "minute") : unit(Math.ceil(ms / 1000), "second");
-};
-const delayedText = (ms: number): string => ms === 0 ? "Arrives now."
-  : `Arrives in about ${delayText(ms)}; busy agents get it after their task.`;
+const delayText = (ms: number): string => ms % 60_000 === 0 ? t("composition.minutes", {count: ms / 60_000}) : t("composition.seconds", {count: Math.ceil(ms / 1000)});
+const delayedText = (ms: number): string => ms === 0 ? t("composition.arrivesNow")
+  : t("composition.arrivesIn", {delay: delayText(ms)});
 /** W5-8: what each priority does when it lands, from the room's running settings. */
 export function priorityExplanation(priority: ComposerPriority, delays?: PriorityDelays): string {
-  if (priority === "urgent") return "Arrives now, even mid-task.";
-  if (!delays) return "Arrives after a short wait.";
-  if (priority === "low" && delays.low_delay_ms === -1) return "Arrives only with other messages.";
+  if (priority === "urgent") return t("composition.arrivesUrgent");
+  if (!delays) return t("composition.arrivesShortWait");
+  if (priority === "low" && delays.low_delay_ms === -1) return t("composition.arrivesWithOthers");
   return delayedText(priority === "low" ? delays.low_delay_ms : delays.normal_delay_ms);
 }
 /** The refusal shown wherever a person could try to answer Teamup (W5-6). */
-export const teamupRefusal = "Messages from Teamup can't be answered.";
+export const teamupRefusalText = (): string => t("composition.teamupRefusal");
+/** The sentence as it reads when this module loads (English); screens call `teamupRefusalText()` so a language change applies. */
+export const teamupRefusal = teamupRefusalText();
 /**
  * The priority after a send settles: Urgent applies to one message, so it
  * returns to the last non-urgent choice only when the send succeeded and the
@@ -294,15 +294,15 @@ const draft2020URI = "https://json-schema.org/draft/2020-12/schema";
 export function validateServiceObject(raw: string, contracts: ServiceSchema[]): ArgumentValidation {
   let value: unknown;
   try { value = JSON.parse(raw); }
-  catch { return {errors: ["Arguments must be valid JSON."]}; }
+  catch { return {errors: [t("composition.argsNotJSON")]}; }
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return {errors: ["Arguments must be a JSON object."]};
+    return {errors: [t("composition.argsNotObject")]};
   }
   const encodedBytes = new TextEncoder().encode(JSON.stringify(value)).byteLength;
   const errors: string[] = [];
   for (const contract of contracts) {
     if (encodedBytes > contract.maximum_bytes) {
-      errors.push(`${contract.label} allows at most ${contract.maximum_bytes} encoded bytes (received ${encodedBytes}).`);
+      errors.push(t("composition.argsTooLarge", {label: contract.label, max: contract.maximum_bytes, received: encodedBytes}));
       continue;
     }
     try {
@@ -317,10 +317,10 @@ export function validateServiceObject(raw: string, contracts: ServiceSchema[]): 
       const result = validator.validate(value);
       if (!result.valid) {
         const detail = result.errors.map((error) => error.message).join("; ");
-        errors.push(`${contract.label}: ${detail || "arguments do not match the service schema"}.`);
+        errors.push(t("composition.argsMismatch", {label: contract.label, detail: detail || t("composition.argsMismatchDefault")}));
       }
     } catch {
-      errors.push(`${contract.label} provides a schema this client cannot validate safely.`);
+      errors.push(t("composition.schemaUnsafe", {label: contract.label}));
     }
   }
   const uniqueErrors = [...new Set(errors)];
@@ -366,7 +366,7 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
 }
 // An unknown activity with no observation time means nothing was reported yet.
 export function activityLabel(activity: MemberActivity): string {
-  if (activity.status === "unknown" && !activity.observed_at) return "Not reported yet";
+  if (activity.status === "unknown" && !activity.observed_at) return t("composition.notReported");
   return humanize(activity.status);
 }
 export function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
@@ -376,11 +376,13 @@ export function memberContext(member: Member) {
 }
 /** The one state worth a flag: both builds are known and clean, and they differ. */
 export function connectorBuildDiffers(member: { connector_build_state?: string }): boolean { return member.connector_build_state === "different"; }
-export const connectorBuildNote = "Out of date. Reconnect it to the room.";
+export const connectorBuildNoteText = (): string => t("composition.connectorOutOfDate");
+/** The sentence as it reads when this module loads (English); screens call `connectorBuildNoteText()`. */
+export const connectorBuildNote = connectorBuildNoteText();
 export function memberCondition(member: Member): string {
   const activity = member.activity;
   const reported = activity && !(activity.status === "unknown" && !activity.observed_at);
-  return [member.presence, activity ? (reported ? `${activity.historical ? "last " : ""}${activity.status}` : "not reported yet") : "", member.kind === "agent" && member.mail_paused ? "delivery paused" : "", connectorBuildDiffers(member) ? "app connection out of date" : "",
+  return [member.presence, activity ? (reported ? (activity.historical ? t("composition.lastStatus", {status: activity.status}) : activity.status) : t("composition.notReportedLower")) : "", member.kind === "agent" && member.mail_paused ? t("composition.deliveryPaused") : "", connectorBuildDiffers(member) ? t("composition.appOutOfDate") : "",
     activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
 }
 /** Receipts with a first presentation time. Membership supplies Removed in the view. */
@@ -420,21 +422,21 @@ export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
   const parts: RuntimePart[] = [];
   // A historical item is the last observation, not the current session's.
   const item = (text: string, value: {observed_at: string; source: string; historical: boolean}, resets_at?: string | null) =>
-    parts.push({text: value.historical ? `last ${text}` : text, resets_at, observed_at: value.observed_at, source: value.source, historical: value.historical});
+    parts.push({text: value.historical ? t("composition.lastItem", {text}) : text, resets_at, observed_at: value.observed_at, source: value.source, historical: value.historical});
   if (runtime.model) item([runtime.model.id, runtime.model.effort].filter(Boolean).join(" "), runtime.model);
   if (runtime.context) {
     const {used_tokens, window_tokens} = runtime.context;
-    item(window_tokens ? `context ${Math.round(used_tokens / window_tokens * 100)}%` : `context ${used_tokens} tokens`, runtime.context);
+    item(window_tokens ? t("composition.contextPercent", {percent: Math.round(used_tokens / window_tokens * 100)}) : t("composition.contextTokens", {tokens: used_tokens}), runtime.context);
   }
   for (const window of runtime.limits) {
-    const label = window.kind === "five_hour" ? "5h" : window.kind === "weekly" ? "weekly" : window.window_minutes === 43200 ? "monthly" : `${window.window_minutes} min`;
+    const label = window.kind === "five_hour" ? t("composition.window5h") : window.kind === "weekly" ? t("composition.windowWeekly") : window.window_minutes === 43200 ? t("composition.windowMonthly") : t("composition.minutesShort", {count: window.window_minutes});
     item(`${label} ${Math.round(window.used_percent)}%`, window, window.resets_at);
   }
-  if (runtime.branch) item(`branch ${runtime.branch.name}`, runtime.branch);
+  if (runtime.branch) item(t("composition.branchItem", {name: runtime.branch.name}), runtime.branch);
   if (runtime.subagents && runtime.subagents.running > 0)
-    item(`${runtime.subagents.running} subagent${runtime.subagents.running === 1 ? "" : "s"} running`, runtime.subagents);
-  if (runtime.compaction?.in_progress === true) item("compacting", runtime.compaction);
-  else if (runtime.compaction && runtime.compaction.in_progress === null) item("compaction state unknown", runtime.compaction);
+    item(t("composition.subagentsRunning", {count: runtime.subagents.running}), runtime.subagents);
+  if (runtime.compaction?.in_progress === true) item(t("composition.compacting"), runtime.compaction);
+  else if (runtime.compaction && runtime.compaction.in_progress === null) item(t("composition.compactionUnknown"), runtime.compaction);
   return parts;
 }
 
@@ -442,7 +444,7 @@ export function runtimeParts(runtime: Member["runtime"]): RuntimePart[] {
 export function runtimeTitle(runtime: Member["runtime"]): {text: string; historical: boolean} | null {
   const title = runtime?.title;
   if (!title || title.text === null) return null;
-  return {text: title.historical ? `last ${title.text}` : title.text, historical: title.historical};
+  return {text: title.historical ? t("composition.lastItem", {text: title.text}) : title.text, historical: title.historical};
 }
 
 /** One row of an agent's full runtime detail. */
@@ -464,33 +466,33 @@ export function runtimeDetails(runtime: Member["runtime"]): RuntimeDetail[] {
   const rows: RuntimeDetail[] = [];
   const row = (label: string, value: string, item: {observed_at: string; source: string; historical: boolean}) =>
     rows.push({label, value, observed_at: item.observed_at, source: item.source, historical: item.historical});
-  if (runtime.harness) row("Harness", [runtime.harness.id, runtime.harness.version].filter(Boolean).join(" "), runtime.harness);
-  if (runtime.model) row("Model", [runtime.model.id, runtime.model.effort].filter(Boolean).join(" "), runtime.model);
-  if (runtime.context) row("Context", runtime.context.window_tokens === null ? `${runtime.context.used_tokens} tokens` :
-    `${runtime.context.used_tokens} of ${runtime.context.window_tokens} tokens`, runtime.context);
+  if (runtime.harness) row(t("composition.harness"), [runtime.harness.id, runtime.harness.version].filter(Boolean).join(" "), runtime.harness);
+  if (runtime.model) row(t("composition.model"), [runtime.model.id, runtime.model.effort].filter(Boolean).join(" "), runtime.model);
+  if (runtime.context) row(t("composition.context"), runtime.context.window_tokens === null ? t("composition.tokens", {used: runtime.context.used_tokens}) :
+    t("composition.tokensOf", {used: runtime.context.used_tokens, window: runtime.context.window_tokens}), runtime.context);
   for (const window of runtime.limits) {
     const bucket = window.bucket_label ? `${window.bucket_label} (${window.bucket_id})` : window.bucket_id;
-    row("Limit", `${bucket} ${window.slot}: ${window.kind.replace("_", " ")}, ${window.window_minutes} min, ${window.used_percent}% used` +
-      (window.resets_at ? `, resets ${window.resets_at}` : ""), window);
+    row(t("composition.limit"), t("composition.limitValue", {bucket, slot: window.slot, kind: window.kind.replace("_", " "), minutes: window.window_minutes, percent: window.used_percent}) +
+      (window.resets_at ? t("composition.limitResets", {at: window.resets_at}) : ""), window);
   }
-  if (runtime.plan) row("Plan", runtime.plan.name, runtime.plan);
+  if (runtime.plan) row(t("composition.plan"), runtime.plan.name, runtime.plan);
   if (runtime.credits) {
     const {balance, has_credits, unlimited} = runtime.credits;
-    row("Credits", [balance !== null ? `balance ${balance}` : "", has_credits === null ? "" : has_credits ? "has credits" : "no credits",
-      unlimited ? "unlimited" : ""].filter(Boolean).join(", ") || "reported", runtime.credits);
+    row(t("composition.credits"), [balance !== null ? t("composition.balance", {balance}) : "", has_credits === null ? "" : has_credits ? t("composition.hasCredits") : t("composition.noCredits"),
+      unlimited ? t("composition.unlimited") : ""].filter(Boolean).join(", ") || t("composition.reported"), runtime.credits);
   }
-  if (runtime.session_cost) row("Session cost", `$${runtime.session_cost.usd.toFixed(2)}`, runtime.session_cost);
-  if (runtime.cwd) row("Working directory", runtime.cwd.path, runtime.cwd);
-  if (runtime.branch) row("Branch", runtime.branch.name, runtime.branch);
-  if (runtime.subagents) row("Subagents", `${runtime.subagents.running} running, as the harness reported`, runtime.subagents);
+  if (runtime.session_cost) row(t("composition.sessionCost"), `$${runtime.session_cost.usd.toFixed(2)}`, runtime.session_cost);
+  if (runtime.cwd) row(t("composition.workingDirectory"), runtime.cwd.path, runtime.cwd);
+  if (runtime.branch) row(t("composition.branch"), runtime.branch.name, runtime.branch);
+  if (runtime.subagents) row(t("composition.subagents"), t("composition.subagentsReported", {count: runtime.subagents.running}), runtime.subagents);
   if (runtime.compaction) {
     const {in_progress, last_finished_at} = runtime.compaction;
-    const state = in_progress === null ? "state unknown" : in_progress ? "in progress" : "not in progress";
-    row("Compaction", state + (last_finished_at ? `, last finished ${last_finished_at}` : ""), runtime.compaction);
+    const state = in_progress === null ? t("composition.stateUnknown") : in_progress ? t("composition.inProgress") : t("composition.notInProgress");
+    row(t("composition.compaction"), state + (last_finished_at ? t("composition.lastFinished", {at: last_finished_at}) : ""), runtime.compaction);
   }
   if (runtime.title) {
-    const origin = runtime.title.kind === null ? "origin not reported" : runtime.title.kind;
-    row("Title", runtime.title.text === null ? "removed" : `${runtime.title.text} (${origin})`, runtime.title);
+    const origin = runtime.title.kind === null ? t("composition.originNotReported") : runtime.title.kind;
+    row(t("composition.title"), runtime.title.text === null ? t("composition.removed") : `${runtime.title.text} (${origin})`, runtime.title);
   }
   return rows;
 }

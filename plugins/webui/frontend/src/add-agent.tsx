@@ -4,6 +4,7 @@ import type { RoomController } from "./state";
 import type { AddExistingWorkerArgs, CreateWorkerArgs, HostAdapter, WorkerCommand, WorkerHost } from "./types";
 import { TransportResponseLostError } from "./transport";
 import { Alert, Button, Dialog, Input, Select } from "./ui";
+import { t, useT } from "./i18n";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, useWorkerCommand, useWorkers, workerFailure, WorkerCommandStatus } from "./worker-ui";
 export const memberNameProblem = (name: string) => name.trim() && (Array.from(name.trim()).length > 64 || /\p{Cc}/u.test(name.trim())) ? "Names must be 1–64 characters with no control characters." : undefined;
 export const memberDescriptionProblem = (description: string) => Array.from(description).length > 4096 ? "Descriptions can be at most 4096 characters." : undefined;
@@ -33,7 +34,7 @@ export function unavailableApps(templates: unknown, host: WorkerHost): string {
         if (!template || typeof template !== "object" || !("adapter" in template) || typeof template.adapter !== "string" || seen.has(template.adapter)) continue;
         seen.add(template.adapter);
         const offer = host.report?.adapters.find(item => item.adapter === template.adapter);
-        if (offer?.available === false) messages.push(`${offer.unavailable_reason} Trying again…`);
+        if (offer?.available === false) messages.push(`${offer.unavailable_reason} ${t("addAgent.tryingAgain")}`);
     }
     return messages.join(" ");
 }
@@ -42,13 +43,15 @@ export function AddAgentDialog({ controller, onClose, mode }: {
     mode: "create" | "add_existing";
     onClose: () => void;
 }) {
-    return <Dialog open className="add-agent" title={mode === "create" ? "Create agent" : "Add existing conversation"} onClose={onClose} actions="close-button"><AddAgentForm controller={controller} mode={mode} onClose={onClose}/></Dialog>;
+    const t = useT();
+    return <Dialog open className="add-agent" title={mode === "create" ? t("addAgent.createTitle") : t("addAgent.addExistingTitle")} onClose={onClose} actions="close-button"><AddAgentForm controller={controller} mode={mode} onClose={onClose}/></Dialog>;
 }
 export function AddAgentForm({ controller, onClose, mode }: {
     controller: RoomController;
     mode: "create" | "add_existing";
     onClose: () => void;
 }) {
+    const t = useT();
     const workers = useWorkers(controller), config = useSyncExternalStore(controller.configSettings.subscribe, controller.configSettings.current, controller.configSettings.current);
     const [answered, setAnswered] = useState(false), [readRound, setReadRound] = useState(0), alive = useRef(true);
     const load = useCallback(async () => {
@@ -109,9 +112,9 @@ export function AddAgentForm({ controller, onClose, mode }: {
     }, [state, readRound, locked, load]);
     const chosen = adapter?.models.find(item => item.model === model), efforts = chosen?.efforts ?? [], nameProblem = memberNameProblem(name), descriptionProblem = memberDescriptionProblem(description), problem = nameProblem || descriptionProblem;
     const valid = Boolean(ready && name.trim() && !problem && "value" in compactChoice && (mode === "create" ? folder.trim() && chosen && (!efforts.length || efforts.includes(effort)) : adapter?.candidates.some(item => item.conversation === conversation)));
-    const placeholder = state === "loading" ? "Loading…" : "Unavailable";
+    const placeholder = state === "loading" ? t("addAgent.loading") : t("addAgent.unavailable");
     const unavailable = host ? unavailableApps(config.document?.templates, host) : "";
-    const status = state === "failed" ? "Couldn't load the agent choices. Trying again…" : state === "no_host" ? "Managed agents are starting or not running. Check them in Settings." : state === "many_hosts" ? "More than one agent manager found. Can't choose yet." : state === "no_template" ? unavailable || "No template uses an app on this machine." : ready ? [unavailable, mode === "add_existing" && listStale ? "The conversation list may be out of date." : ""].filter(Boolean).join(" ") : "";
+    const status = state === "failed" ? t("addAgent.statusFailed") : state === "no_host" ? t("addAgent.statusNoHost") : state === "many_hosts" ? t("addAgent.statusManyHosts") : state === "no_template" ? unavailable || t("addAgent.statusNoTemplate") : ready ? [unavailable, mode === "add_existing" && listStale ? t("addAgent.listStale") : ""].filter(Boolean).join(" ") : "";
     async function submit() {
         if (busy || command && !terminal)
             return;
@@ -143,19 +146,19 @@ export function AddAgentForm({ controller, onClose, mode }: {
         }
     }
     return <form className="compact-form" onSubmit={event => { event.preventDefault(); if (valid || uncertain)
-        void submit(); }}><div className="add-agent-content" role="region" aria-label="Agent choices" tabIndex={0}><fieldset className="add-agent-entry" disabled={locked}>
-  <label>Template<Select disabled={locked || !ready} value={selected?.key ?? ""} onChange={event => setTemplate(event.target.value)}>{ready ? templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>) : <option value="">{placeholder}</option>}</Select></label>
-  <p className="agent-app">App: {selected ? adapterName(selected.value.adapter) : placeholder}</p>
+        void submit(); }}><div className="add-agent-content" role="region" aria-label={t("addAgent.choices")} tabIndex={0}><fieldset className="add-agent-entry" disabled={locked}>
+  <label>{t("addAgent.template")}<Select disabled={locked || !ready} value={selected?.key ?? ""} onChange={event => setTemplate(event.target.value)}>{ready ? templates.map(item => <option key={item.key} value={item.key}>{item.key}</option>) : <option value="">{placeholder}</option>}</Select></label>
+  <p className="agent-app">{t("addAgent.app", {app: selected ? adapterName(selected.value.adapter) : placeholder})}</p>
   {mode === "create" ? <>
-   <label>Model<Select disabled={!ready} value={ready ? model : ""} onChange={event => {setModel(event.target.value);setEffort("");}}>{ready ? <><option value="" disabled>Choose a model</option>{adapter?.models.map(item => <option key={item.model} value={item.model}>{item.model}</option>)}</> : <option value="">{placeholder}</option>}</Select></label>
-   <label>Effort<Select disabled={!ready || !efforts.length} value={ready && efforts.length ? effort : ""} onChange={event => setEffort(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : efforts.length ? <><option value="" disabled>Choose effort</option>{efforts.map(value => <option key={value} value={value}>{value}</option>)}</> : <option value="">Not offered by this model</option>}</Select></label>
-   <AutocompactFields app={adapter ? adapterName(adapter.adapter) : "this app"} range={adapter?.autocompact} placeholder={!ready ? placeholder : undefined} value={autocompact} onChange={setAutocompact}/>
-   <label>Folder<Input className="ui-input" required disabled={!ready} value={ready ? folder : ""} onChange={event => setFolder(event.target.value)}/></label>
-  </> : <label>Conversation<Select disabled={!ready || !adapter?.candidates.length} value={ready ? conversation : ""} onChange={event => setConversation(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : adapter?.candidates.length ? <><option value="" disabled>Choose a conversation</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</> : <option value="">No conversations to add</option>}</Select></label>}
-  {mode === "add_existing" && <AutocompactFields app={adapter ? adapterName(adapter.adapter) : "this app"} range={adapter?.autocompact} placeholder={!ready ? placeholder : undefined} value={autocompact} onChange={setAutocompact}/>}
-  <div className="add-agent-input"><label>Name<Input className="ui-input" required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={nameProblem || undefined}>{nameProblem}</p></div>
-  <div className="add-agent-input"><label>Description<Input className="ui-input" value={description} aria-invalid={descriptionProblem ? true : undefined} title={descriptionProblem || undefined} onChange={event => setDescription(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={descriptionProblem || undefined}>{descriptionProblem}</p></div>
+   <label>{t("addAgent.model")}<Select disabled={!ready} value={ready ? model : ""} onChange={event => {setModel(event.target.value);setEffort("");}}>{ready ? <><option value="" disabled>{t("addAgent.chooseModel")}</option>{adapter?.models.map(item => <option key={item.model} value={item.model}>{item.model}</option>)}</> : <option value="">{placeholder}</option>}</Select></label>
+   <label>{t("addAgent.effort")}<Select disabled={!ready || !efforts.length} value={ready && efforts.length ? effort : ""} onChange={event => setEffort(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : efforts.length ? <><option value="" disabled>{t("addAgent.chooseEffort")}</option>{efforts.map(value => <option key={value} value={value}>{value}</option>)}</> : <option value="">{t("addAgent.noEffort")}</option>}</Select></label>
+   <AutocompactFields app={adapter ? adapterName(adapter.adapter) : t("addAgent.thisApp")} range={adapter?.autocompact} placeholder={!ready ? placeholder : undefined} value={autocompact} onChange={setAutocompact}/>
+   <label>{t("addAgent.folder")}<Input className="ui-input" required disabled={!ready} value={ready ? folder : ""} onChange={event => setFolder(event.target.value)}/></label>
+  </> : <label>{t("addAgent.conversation")}<Select disabled={!ready || !adapter?.candidates.length} value={ready ? conversation : ""} onChange={event => setConversation(event.target.value)}>{!ready ? <option value="">{placeholder}</option> : adapter?.candidates.length ? <><option value="" disabled>{t("addAgent.chooseConversation")}</option>{adapter.candidates.map(item => <option key={item.conversation} value={item.conversation}>{item.title} · {item.folder}</option>)}</> : <option value="">{t("addAgent.noConversations")}</option>}</Select></label>}
+  {mode === "add_existing" && <AutocompactFields app={adapter ? adapterName(adapter.adapter) : t("addAgent.thisApp")} range={adapter?.autocompact} placeholder={!ready ? placeholder : undefined} value={autocompact} onChange={setAutocompact}/>}
+  <div className="add-agent-input"><label>{t("addAgent.name")}<Input className="ui-input" required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={nameProblem || undefined}>{nameProblem}</p></div>
+  <div className="add-agent-input"><label>{t("addAgent.description")}<Input className="ui-input" value={description} aria-invalid={descriptionProblem ? true : undefined} title={descriptionProblem || undefined} onChange={event => setDescription(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={descriptionProblem || undefined}>{descriptionProblem}</p></div>
  </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p></div>
  {(error || command) && <div className="add-agent-result">{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}</div>}
- <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? "Retry the same change" : mode === "create" ? "Create" : "Add"}</Button></span></div></form>;
+ <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>{t("addAgent.cancel")}</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? t("addAgent.retrySame") : mode === "create" ? t("addAgent.create") : t("addAgent.add")}</Button></span></div></form>;
 }

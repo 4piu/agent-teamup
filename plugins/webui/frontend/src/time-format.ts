@@ -1,3 +1,4 @@
+import {t} from "./i18n";
 // The one time format (contract UI-1 §4). With d = now − t: a time more than 45 s in the future (clock skew) is shown absolute,
 // never "in N min"; within 45 s it is "now"; up to an hour "N min"; then the local time on the same local day, "Mon 14:02" within
 // the previous 6 local days, "Oct 12" in the same local year, and "Oct 12, 2025" before that. Local days are midnights in the
@@ -48,8 +49,8 @@ export function formatTime(value: string | number | Date, options: TimeOptions =
   const now = toMillis(options.now ?? Date.now());
   const {timeZone, locale} = options;
   const age = now - at;
-  if (age >= -45 * SECOND && age < 45 * SECOND) return "now";
-  if (age >= 45 * SECOND && age < 60 * MINUTE) return `${Math.max(1, Math.floor(age / MINUTE))} min`;
+  if (age >= -45 * SECOND && age < 45 * SECOND) return t("timeFormat.now");
+  if (age >= 45 * SECOND && age < 60 * MINUTE) return t("timeFormat.minutes", {count: Math.max(1, Math.floor(age / MINUTE))});
   const then = localDay(at, timeZone), today = localDay(now, timeZone);
   const clock = () => format(locale, {timeZone, timeStyle: "short"}).format(at);
   const back = today.day - then.day;
@@ -69,6 +70,6 @@ export function fullTime(value: string | number | Date, options: TimeOptions = {
 /** The heading of a day in a conversation ("Tuesday, 20 October 2026"). It names a day, not a moment, so it is not a time. */
 export function formatDay(value: string | number | Date, options: Pick<TimeOptions, "timeZone" | "locale"> = {}): string {
   const at = toMillis(value);
-  if (!Number.isFinite(at)) return "Unknown day";
+  if (!Number.isFinite(at)) return t("timeFormat.unknownDay");
   return format(options.locale, {timeZone: options.timeZone, dateStyle: "full"}).format(at);
 }

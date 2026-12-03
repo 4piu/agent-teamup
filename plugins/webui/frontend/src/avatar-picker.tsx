@@ -1,6 +1,7 @@
 import {useEffect, useId, useRef, useState} from "react";
 import {avatarFamilies, avatarFamilyIDs, avatarURI, defaultAvatarFamily, knownAvatarFamily, memberPicture, randomPictureSeeds, type AvatarFamily, type AvatarMember} from "./avatar";
 import {Button, Input, Tab, Tabs} from "./ui";
+import {useT} from "./i18n";
 
 export type PictureChoice = {family: string | null; seed: string | null};
 export function samePicture(a: PictureChoice, b: PictureChoice): boolean {
@@ -10,6 +11,7 @@ export function samePicture(a: PictureChoice, b: PictureChoice): boolean {
 export function AvatarPicker({member, choice, onChoose, disabled}: {
   member: AvatarMember; choice: PictureChoice; onChoose: (choice: PictureChoice) => void; disabled: boolean;
 }) {
+  const t = useT();
   const id = useId();
   const current = {family: member.avatar_family ?? null, seed: member.avatar_seed};
   const initialTab = current.family ?? defaultAvatarFamily(member);
@@ -58,10 +60,10 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
     for (const seed of seeds) add({family: tab, seed});
   }
   const selectedURL = choice.family && !knownAvatarFamily(choice.family) ? undefined : urlFor(choice);
-  return <fieldset className="picture-field" disabled={disabled}><legend>Picture</legend>
-    {current.family && !knownAvatarFamily(current.family) && <p className="field-note">This picture style is no longer offered. Choose another.</p>}
+  return <fieldset className="picture-field" disabled={disabled}><legend>{t("avatar.picture")}</legend>
+    {current.family && !knownAvatarFamily(current.family) && <p className="field-note">{t("avatar.styleGone")}</p>}
     <div className="settings-tabs-wrap picture-tabs-wrap">
-      <Tabs ref={strip} onScroll={measureTabs} className="settings-tabs picture-tabs" data-scroll="" aria-label="Picture families">
+      <Tabs ref={strip} onScroll={measureTabs} className="settings-tabs picture-tabs" data-scroll="" aria-label={t("avatar.families")}>
         {avatarFamilyIDs.map(family => <Tab key={family} id={`${id}-${family}`}
           className="rounded-none border-0 border-b-2 border-transparent text-base font-medium after:hidden aria-selected:border-primary"
           aria-selected={family === tab} aria-controls={`${id}-choices`}
@@ -77,10 +79,10 @@ export function AvatarPicker({member, choice, onChoose, disabled}: {
         {[...options].map(([url, option], index) => <label key={url} className="picture-option">
           <Input type="radio" name={id} checked={selectedURL === url} readOnly onClick={() => onChoose(option)} />
           <img className="member-avatar" src={url} width={40} height={40} alt="" aria-hidden="true" />
-          <span className="visually-hidden">{index === 0 ? "Default picture" : samePicture(option, current) ? "Current picture" : `Picture ${index + 1}`}</span>
+          <span className="visually-hidden">{index === 0 ? t("avatar.default") : samePicture(option, current) ? t("avatar.current") : t("avatar.numbered", {number: index + 1})}</span>
         </label>)}
       </div>
-      {tab && <Button variant="outline" type="button" onClick={() => setSeeds(randomPictureSeeds())}>More pictures</Button>}
+      {tab && <Button variant="outline" type="button" onClick={() => setSeeds(randomPictureSeeds())}>{t("avatar.more")}</Button>}
     </div>
   </fieldset>;
 }

@@ -1,5 +1,7 @@
 import {localAnswer, type RoomTransport} from "./transport";
 import {failureText} from "./failure";
+import {t} from "./i18n";
+import en from "./locales/en.json";
 
 /** The owner's saved order for the channel and member lists (AT-29). */
 export interface SidebarOrder { revision: number; channels: string[]; members: string[] }
@@ -45,9 +47,9 @@ export function dropIndex(from: number, target: number, after: boolean): number 
 /** "Moved #core above #webui": the neighbour the item now sits before, else the one it now follows. */
 export function moveAnnouncement(ids: string[], id: string, label: (id: string) => string): string {
   const at = ids.indexOf(id);
-  if (at >= 0 && at < ids.length - 1) return `Moved ${label(id)} above ${label(ids[at + 1])}`;
-  if (at > 0) return `Moved ${label(id)} below ${label(ids[at - 1])}`;
-  return `Moved ${label(id)}`;
+  if (at >= 0 && at < ids.length - 1) return t("sidebar.movedAbove", {name: label(id), other: label(ids[at + 1])});
+  if (at > 0) return t("sidebar.movedBelow", {name: label(id), other: label(ids[at - 1])});
+  return t("sidebar.moved", {name: label(id)});
 }
 
 /** Reloads the order whenever the window gains focus; returns the way to stop. */
@@ -57,7 +59,8 @@ export function refreshOnFocus(store: Pick<SidebarOrderStore, "load">, target: P
   return () => target.removeEventListener("focus", refresh);
 }
 
-export const conflictNotice = "The order was changed elsewhere. The current order is shown; repeat your move.";
+/** The English text, as the oracle for tests; the page shows `t("sidebar.conflict")`. */
+export const conflictNotice: string = en["sidebar.conflict"];
 
 export interface SidebarNotice { kind: OrderKind; text: string }
 
@@ -120,12 +123,12 @@ export class SidebarOrderStore {
       const current = (answer?.document as {current?: SidebarOrder} | undefined)?.current;
       if (answer?.status === 409 && current) {
         this.adopt(current);
-        this.problem = {kind, text: conflictNotice};
+        this.problem = {kind, text: t("sidebar.conflict")};
       } else if (answer) {
         this.problem = {kind, text: failureText(error)};
       } else {
         // The result of the save is unknown: show what is saved, and say so.
-        this.problem = {kind, text: "The order could not be confirmed. The saved order is shown."};
+        this.problem = {kind, text: t("sidebar.unconfirmed")};
         this.pending = undefined; this.saving = false;
         await this.load();
       }

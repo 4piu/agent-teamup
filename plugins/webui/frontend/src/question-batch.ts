@@ -2,6 +2,7 @@ import {newRequestKey} from "./request-key";
 import {HTTPError, TransportResponseLostError} from "./transport";
 import type {Message, Question, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import {failureText} from "./failure";
+import {t} from "./i18n";
 
 /** One question's unsent answer: chosen choice IDs and the custom text. */
 export interface DraftAnswer { choice_ids: string[]; text: string }
@@ -335,4 +336,4 @@ export function cleanupClosed(store: QuestionStore, messageID: string, batch: Qu
 }
 
 /** "N questions" for counts and summaries. */
-export const questionCount = (count: number) => `${count} question${count === 1 ? "" : "s"}`;
+export const questionCount = (count: number) => t("question.count", {count});

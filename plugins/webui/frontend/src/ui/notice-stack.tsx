@@ -1,3 +1,4 @@
+import {useT} from "../i18n";
 import {Alert, type AlertProps} from "./alert";
 
 export type Notice = Omit<AlertProps, "tone"> & {key: string; tone: "warning" | "info"};
@@ -14,7 +15,8 @@ export function dedupeNotices(notices: Notice[]): Notice[] {
  * overlays the composer or the profile. Renders nothing when there is nothing to say.
  */
 export function NoticeStack({notices}: {notices: Notice[]}) {
+  const t = useT();
   const shown = dedupeNotices(notices);
   if (shown.length === 0) return null;
-  return <section className="ui-notice-stack" aria-label="Notices">{shown.map(({key, ...alert}) => <Alert key={key} {...alert} />)}</section>;
+  return <section className="ui-notice-stack" aria-label={t("ui.notices")}>{shown.map(({key, ...alert}) => <Alert key={key} {...alert} />)}</section>;
 }

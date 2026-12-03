@@ -1,4 +1,5 @@
 import {messageSenderName} from "./composition";
+import {t} from "./i18n";
 import {useCallback, useEffect, useRef, useState} from "react";
 import type {Member, RoomView} from "./types";
 import {useBrowserStorage, usePreference} from "./browser-storage";
@@ -40,21 +41,21 @@ function supportOf(env: Pick<PermissionEnv, "secure" | "api">): NotificationSupp
 /** What Settings says under the Notifications switch: why it is off or unavailable, in plain words. */
 export function notificationHint(state: NotificationState): string | undefined {
   if (state.enabled) return undefined;
-  if (state.support === "denied") return "Your browser blocked notifications for this page.";
-  if (state.support === "insecure") return "Notifications require HTTPS or localhost.";
-  if (state.support === "unsupported") return "This browser cannot show notifications.";
-  if (state.requestFailed) return "Couldn't turn notifications on. Try again.";
+  if (state.support === "denied") return t("notifications.hintDenied");
+  if (state.support === "insecure") return t("notifications.insecure");
+  if (state.support === "unsupported") return t("notifications.hintUnsupported");
+  if (state.requestFailed) return t("notifications.hintFailed");
   return undefined;
 }
 
 /** What the bell shows and says for a state, in one place so markup and tests agree. */
 export function bellView(state: NotificationState): {tooltip: string; status: string} {
-  if (state.enabled) return {tooltip: "Notifications on", status: "On."};
-  if (state.support === "insecure") return {tooltip: "Notifications require HTTPS or localhost.", status: "Notifications require HTTPS or localhost."};
-  if (state.support === "unsupported") return {tooltip: "This browser cannot show notifications", status: "Unavailable here: this browser cannot show notifications."};
-  if (state.support === "denied") return {tooltip: "Notifications are blocked in browser site settings", status: "Blocked in browser site settings."};
-  if (state.requestFailed) return {tooltip: "Couldn't turn notifications on. Click to try again.", status: "Off. The last request failed; try again."};
-  return {tooltip: "Notifications off", status: "Off."};
+  if (state.enabled) return {tooltip: t("notifications.tipOn"), status: t("notifications.statusOn")};
+  if (state.support === "insecure") return {tooltip: t("notifications.insecure"), status: t("notifications.insecure")};
+  if (state.support === "unsupported") return {tooltip: t("notifications.tipUnsupported"), status: t("notifications.statusUnsupported")};
+  if (state.support === "denied") return {tooltip: t("notifications.tipDenied"), status: t("notifications.statusDenied")};
+  if (state.requestFailed) return {tooltip: t("notifications.tipFailed"), status: t("notifications.statusFailed")};
+  return {tooltip: t("notifications.tipOff"), status: t("notifications.statusOff")};
 }
 
 /**
@@ -180,7 +181,7 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     secure: () => typeof window !== "undefined" && window.isSecureContext,
     readPreference: () => store.read("notifications"), writePreference: on => store.write("notifications", on),
     prepare: prepareChime,
-    announce: () => show("Teamup notifications are on", "You'll be notified while this tab is hidden.", scopedTag(store.entry.projectID, store.entry.publicPrefix, self.current, "teamup-test")),
+    announce: () => show(t("notifications.onTitle"), t("notifications.onBody"), scopedTag(store.entry.projectID, store.entry.publicPrefix, self.current, "teamup-test")),
   });
   const [{enabled, support, requestFailed}, setPermission] = useState(() => controller.current!.current());
   useEffect(() => {
@@ -238,8 +239,8 @@ export function useNotifications(room: RoomView, memberByID: Map<string, Member>
     if (grown.length > 0) chime();
     if (!enabled || document.visibilityState === "visible") return;
     for (const [channelID, count] of grown) {
-      const name = room.snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? "a channel";
-      show(`New message in # ${name}`, count === 1 ? "1 unread message" : `${count} unread messages`, scopedTag(store.entry.projectID, store.entry.publicPrefix, selfID, `channel-${channelID}`));
+      const name = room.snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? t("notifications.aChannel");
+      show(t("notifications.newMessage", {name}), t("notifications.unread", {count}), scopedTag(store.entry.projectID, store.entry.publicPrefix, selfID, `channel-${channelID}`));
     }
   }, [room.inbox, room.selectedChannelID, room.snapshot, enabled]);
 

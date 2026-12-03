@@ -8,10 +8,11 @@ import {Icon, IconButton} from "./icons";
 import {chooseMove, reorderItems, type Reorder} from "./sidebar-order-ui";
 import type {MenuItem} from "./ui/menu";
 import {useHoverNone} from "./ui/overflow-actions";
+import {t, useT} from "./i18n";
 
 export function channelMenuItems(administrator: boolean, unread: boolean, marking: boolean, order: MenuOrder): MenuItem[] {
-  return [{id:"edit",label:administrator?"Edit channel":"Channel details",icon:administrator?"edit":"info"},
-    ...(unread ? [{id:"read",label:"Mark all as read",icon:"check" as const,disabled:marking}] : []), ...reorderItems(order)];
+  return [{id:"edit",label:administrator?t("channel.edit"):t("channel.details"),icon:administrator?"edit":"info"},
+    ...(unread ? [{id:"read",label:t("channel.markRead"),icon:"check" as const,disabled:marking}] : []), ...reorderItems(order)];
 }
 
 /** One shared menu for the row button, right-click and a stationary 500 ms touch. */
@@ -19,6 +20,7 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
   id: string; name: string; current: boolean; administrator: boolean; unread: boolean; marking: boolean; reorder: Reorder;
   onEdit: (opener: HTMLElement | undefined)=>void; onMarkRead: ()=>void; badge?: ReactNode; dragHandle?: ReactNode; children: ReactNode;
 }) {
+  const t = useT();
   const touch = useHoverNone();
   const row = useRef<HTMLLIElement>(null);
   const [open,setOpen] = useState(false);
@@ -74,9 +76,9 @@ export function ChannelRow({id, name, current, administrator, unread, marking, r
       {children}
       <span className="channel-row-controls" data-has-badge={Boolean(badge) || undefined}>
         {badge}
-        <BaseMenu.Trigger ref={setTrigger} render={<IconButton className="channel-actions" icon="more" label={`Actions for ${name}`} onPointerDown={()=>setPoint(undefined)}/>} />
+        <BaseMenu.Trigger ref={setTrigger} render={<IconButton className="channel-actions" icon="more" label={t("channel.actions", {name})} onPointerDown={()=>setPoint(undefined)}/>} />
       </span>
-      {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={()=>setExplain(undefined)}/></p>}
+      {explain && <p role="alert" className="position-explain channel-move-explain"><span>{explain}</span><IconButton icon="close" label={t("channel.dismiss")} onClick={()=>setExplain(undefined)}/></p>}
     </li>
     <BaseMenu.Portal><BaseMenu.Positioner className="ui-positioner channel-menu-positioner z-toast" align="start" sideOffset={point?0:4} collisionPadding={8}
       anchor={point ? {getBoundingClientRect:()=>new DOMRect(point.x,point.y,0,0)} : undefined}>

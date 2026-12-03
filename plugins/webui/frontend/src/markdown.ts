@@ -1,4 +1,5 @@
 import MarkdownIt from "markdown-it";
+import {t} from "./i18n";
 
 /**
  * Message formatting (plan D5). The supported syntax is an allowlist:
@@ -31,7 +32,7 @@ renderer.renderer.rules.link_open = (tokens, index, options, env, self) => {
   tokens[index].attrSet("rel", "noopener noreferrer");
   return defaultLinkOpen(tokens, index, options, env, self);
 };
-renderer.renderer.rules.link_close = () => '<span class="visually-hidden"> (opens in a new tab)</span></a>';
+renderer.renderer.rules.link_close = () => `<span class="visually-hidden"> (${t("markdown.newTab")})</span></a>`;
 
 // A wide table scrolls inside the message instead of widening the page. The
 // scroll box takes keyboard focus so it can be scrolled without a pointer.
@@ -49,7 +50,7 @@ renderer.renderer.rules.table_close = () => '</table></div>\n';
 // changes formatting. Cost: one Tab stop/block; no numbering/context machinery.
 for (const kind of ["fence", "code_block"] as const) {
   const renderCode = renderer.renderer.rules[kind]!;
-  renderer.renderer.rules[kind] = (...args) => '<div class="code-snippet"><button type="button" class="ui-button icon-button code-copy" data-variant="ghost" data-size="icon" aria-label="Copy code" data-tooltip="Copy code"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h8"/></svg></button><span class="code-copy-status" role="status"></span>' + renderCode(...args).replace('<pre>', '<pre tabindex="0" role="group" aria-label="Code block">') + '</div>\n';
+  renderer.renderer.rules[kind] = (...args) => '<div class="code-snippet"><button type="button" class="ui-button icon-button code-copy" data-variant="ghost" data-size="icon" aria-label="' + t("markdown.copyCode") + '" data-tooltip="' + t("markdown.copyCode") + '"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h8"/></svg></button><span class="code-copy-status" role="status"></span>' + renderCode(...args).replace('<pre>', '<pre tabindex="0" role="group" aria-label="' + t("markdown.codeBlock") + '">') + '</div>\n';
 }
 
 /** Renders markdown message text to safe HTML. Throws only on renderer failure. */

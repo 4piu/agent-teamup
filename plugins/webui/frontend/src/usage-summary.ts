@@ -1,3 +1,4 @@
+import {t} from "./i18n";
 import type {Member, RuntimeLimitWindow} from "./types";
 import {isManaged} from "./member-row-state";
 import {formatTime} from "./time-format";
@@ -67,11 +68,11 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
     const app = modelGroup ? "Antigravity" : appName(shown);
     const name = usageWindowName(shown, modelGroup), percent = Math.round(shown.used_percent);
     const head = `${app} · ${name} ${percent}%`;
-    const text = isFresh ? `${head}${shown.resets_at ? `, resets ${formatTime(shown.resets_at, {now})}` : ""}` : `${head} as of ${formatTime(shown.observed_at, {now})}`;
+    const text = isFresh ? `${head}${shown.resets_at ? t("usageSummary.resets", {time: formatTime(shown.resets_at, {now})}) : ""}` : t("usageSummary.asOf", {head, time: formatTime(shown.observed_at, {now})});
     const warn = isFresh && percent >= warnPercent;
     lines.push({window: shown, modelGroup, line: {key, text, app, window: name, observedAt: shown.observed_at, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
-      noticeTitle: `${app}'s ${name} limit is ${percent}% used.`,
-      noticeDetail: shown.resets_at ? `It resets at ${formatTime(shown.resets_at, {now})}.` : undefined}});
+      noticeTitle: t("usageSummary.noticeTitle", {app, name, percent}),
+      noticeDetail: shown.resets_at ? t("usageSummary.noticeDetail", {time: formatTime(shown.resets_at, {now})}) : undefined}});
   }
   lines.sort((a, b) => a.line.app.localeCompare(b.line.app) || kindOrder[a.window.kind] - kindOrder[b.window.kind]
     || (a.modelGroup ?? "").localeCompare(b.modelGroup ?? "")

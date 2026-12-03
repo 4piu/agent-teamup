@@ -1,11 +1,12 @@
 import type {Channel, DismissBody, Member, RoomSnapshot} from "./types";
 import {OwnWording} from "./failure";
+import {t} from "./i18n";
 
 /** What is wrong with a channel name before it is sent: the room accepts any text except a blank name and the reserved "global". */
 export function channelNameProblem(name: string): string | undefined {
   const trimmed = name.trim();
-  if (!trimmed) return "Give the channel a name.";
-  if (trimmed === "global") return "The name “global” is reserved. Choose another name.";
+  if (!trimmed) return t("admin.channelNameBlank");
+  if (trimmed === "global") return t("admin.channelNameReserved");
   return undefined;
 }
 
@@ -36,11 +37,11 @@ export const adminBodies = {
     return {expected_revision: channel.revision, name, description};
   },
   archiveChannel(channel: Channel) {
-    if (channel.global) throw new OwnWording("The global channel cannot be archived.");
+    if (channel.global) throw new OwnWording(t("admin.globalNoArchive"));
     return {expected_revision: channel.revision};
   },
   deleteChannel(channel: Channel) {
-    if (channel.global) throw new OwnWording("The global channel cannot be deleted.");
+    if (channel.global) throw new OwnWording(t("admin.globalNoDelete"));
     return {expected_revision: channel.revision};
   },
   cohort(channel: Channel, memberIDs: string[]) {
@@ -80,4 +81,4 @@ export function channelDraftChanges(global: boolean, base: ChannelDraft, draft: 
   return {metadata, instruction, cohort, any: metadata || instruction || cohort};
 }
 
-export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? "It can no longer manage channels, members or agents." : "It can then manage channels, members and agents.";
+export const profileChangeExplanation = (currentlyCoordinator: boolean) => currentlyCoordinator ? t("admin.coordinatorLoses") : t("admin.coordinatorGains");

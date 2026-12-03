@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {failureText} from "./failure";
 import {messageWindowLimit, readBound, type RoomController} from "./state";
 import type {Message, MessagePage, RoomSnapshot} from "./types";
+import {t} from "./i18n";
 
 export interface PersonalWindow {messages:Message[];next?:number;hasMore:boolean}
 
@@ -17,7 +18,7 @@ export async function readPersonalChanges(read:(before:number)=>Promise<MessageP
     messages.push(...page.messages);
     const reachedLoaded=page.messages.some(m=>known.has(m.id));
     const next=page.next_at_or_before_sequence;
-    if (page.has_more && (next == null || next>=cursor || page.messages.some(m=>m.accepted_sequence<=next))) throw new Error("Teamup returned an invalid message cursor.");
+    if (page.has_more && (next == null || next>=cursor || page.messages.some(m=>m.accepted_sequence<=next))) throw new Error(t("personalWindow.cursor"));
     if (!page.has_more || reachedLoaded || pages===2) return {...page,messages,reachedLoaded};
     cursor=next!;
   }
@@ -63,7 +64,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
     const request=++serial.current;reading.current=mode;setBusy(true);setError(undefined);
     try {
       const read=(before:number)=>{
-        if(request!==serial.current)throw new Error("Message refresh was superseded.");
+        if(request!==serial.current)throw new Error(t("personalWindow.superseded"));
         return kind==="involving"?controller.involvingMessages(member,before):controller.mentionedMessages(member,before);
       };
       const bound=readBound(latest.current.snapshot,latest.current.head);

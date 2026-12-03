@@ -17,8 +17,10 @@ import {PrimitiveGallery} from "./ui/gallery";
 import {BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
 import {acquireBrowserTabSlot, tabLimitHeading, tabLimitMessage} from "./browser-tab-slot";
+import {t, useT} from "./i18n";
 
 function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
+  const t = useT();
   const [, update] = useState(0);
   const overlay = useRef<HTMLDivElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
@@ -39,9 +41,9 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
     else {if (priorFocus.current?.isConnected) priorFocus.current.focus({preventScroll:true});priorFocus.current = null;}
   }, [blocked, access.state]);
   return <div className="authenticated-frame"><BrowserStorageNotice/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} locatorNotice={notice} /></div>
-    {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label="Browser connection"><div>
+    {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label={t("main.connection")}><div>
       <p role="alert">{access.error}</p>
-      {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>Try again</Button> : <a href={access.entry.publicPrefix}>Open project address</a>}
+      {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>{t("main.tryAgain")}</Button> : <a href={access.entry.publicPrefix}>{t("main.openAddress")}</a>}
     </div></div>}</div>;
 }
 async function main() {
@@ -50,7 +52,7 @@ async function main() {
   installThemeRepaint(document);
   installInputMode(document);
   const root = document.getElementById("root");
-  if (!root) throw new Error("The Teamup page is incomplete.");
+  if (!root) throw new Error(t("main.incomplete"));
   const react = createPageRoot(root);
   // KEEPPLACE P-9 to P-11: focus never falls to the page.
   new FocusKeeper(document).start();
@@ -66,11 +68,11 @@ async function main() {
   window.addEventListener("pagehide", event => {if (!event.persisted) {lifetime.abort();releaseSlot();}});
   try {
     releaseSlot = await acquireBrowserTabSlot(route.entry, () => {
-      react.render(<div className="authenticated-frame"><div className="auth-overlay" role="status" aria-live="polite"><div><h1>{tabLimitHeading}</h1><p>{tabLimitMessage}</p></div></div></div>);
+      react.render(<div className="authenticated-frame"><div className="auth-overlay" role="status" aria-live="polite"><div><h1>{tabLimitHeading()}</h1><p>{tabLimitMessage()}</p></div></div></div>);
     }, lifetime.signal);
   } catch (error) {if (lifetime.signal.aborted) return;throw error;}
   if (lifetime.signal.aborted) {releaseSlot();return;}
-  const boot = (access: BrowserAccess, notice = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice || (access.storageUnavailable ? storageNotice : ""));};
+  const boot = (access: BrowserAccess, notice = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice || (access.storageUnavailable ? storageNotice() : ""));};
   if (!route.authenticatedPath) {
     let error = "";
     let notice = "";
@@ -80,8 +82,8 @@ async function main() {
       if (path) {await proveLocator(path, route.entry, fetch);boot(new BrowserAccess(route.entry, path, fetch, document.visibilityState === "visible"));return;}
     } catch (reason) {
       console.warn("Teamup remembered address failed", reason);
-      if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice;
-      else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? "Pair this browser again with the current code." : authMessage(reason, "Could not return to the project. Try again.");
+      if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice();
+      else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? t("browserEntry.pairAgain") : authMessage(reason, t("main.returnFailed"));
       if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
     }
     react.render(<StrictMode><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></StrictMode>);return;
@@ -89,10 +91,10 @@ async function main() {
   // Metadata already identifies P; repair must show it even if A is denied.
   window.history.replaceState(null, "", route.entry.publicPrefix);
   try {await proveLocator(route.authenticatedPath, route.entry, fetch);}
-  catch (reason) {react.render(<PairingView entry={route.entry} initialError={authMessage(reason, "Could not connect. Try the project address again.")} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} />);return;}
+  catch (reason) {react.render(<PairingView entry={route.entry} initialError={authMessage(reason, t("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} />);return;}
   let notice = "";
   try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);}
-  catch {notice = storageNotice;}
+  catch {notice = storageNotice();}
   boot(new BrowserAccess(route.entry, route.authenticatedPath, fetch, document.visibilityState === "visible"), notice);
 }
 function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
@@ -145,5 +147,5 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
 }
 void main().catch((error: unknown) => {
   const root = document.getElementById("root");
-  if (root) {const main = document.createElement("main");main.className = "fatal";const heading = document.createElement("h1");heading.textContent = "Teamup could not connect";const detail = document.createElement("p");detail.textContent = authMessage(error, "Could not connect. Try the project address again.");main.append(heading, detail);root.replaceChildren(main);}
+  if (root) {const main = document.createElement("main");main.className = "fatal";const heading = document.createElement("h1");heading.textContent = t("main.fatal");const detail = document.createElement("p");detail.textContent = authMessage(error, t("browserEntry.connect"));main.append(heading, detail);root.replaceChildren(main);}
 });

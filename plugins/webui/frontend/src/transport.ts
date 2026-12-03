@@ -1,3 +1,4 @@
+import {t} from "./i18n";
 export interface BrowserSession {
   csrfToken: string;
   tabID: string;
@@ -36,11 +37,11 @@ export class HTTPError extends Error {
 }
 function httpErrorMessage(status: number, document: unknown): string {
   const reason = (document as {error?: {message?: unknown}} | null | undefined)?.error?.message;
-  return typeof reason === "string" && reason.trim() ? `${reason.trim()} (${status})` : `Teamup request failed (${status})`;
+  return typeof reason === "string" && reason.trim() ? `${reason.trim()} (${status})` : t("transport.failed", {status});
 }
 export class TransportResponseLostError extends Error {
   /** `read`: the request only read, so a lost answer left nothing uncertain behind it. */
-  constructor(cause?: unknown, readonly read = false) { super("The request may have reached Teamup, but its response was lost.", {cause}); }
+  constructor(cause?: unknown, readonly read = false) { super(t("transport.lost"), {cause}); }
 }
 export const reconnectDelay = (attempt: number): number => Math.min(250 * 2 ** attempt, 10_000);
 // Decision: bind resources to an explicit authenticated prefix, not the page URL.
@@ -49,7 +50,7 @@ export const reconnectDelay = (attempt: number): number => Math.min(250 * 2 ** a
 export function browserURL(path: string, authenticatedBase: string, tabID?: string, loadID?: string): string {
   const suffix=path.replace(/^\//, "");
   if (!suffix.startsWith("api/")) return `${authenticatedBase}${suffix}`;
-  if (!tabID || !loadID) throw new Error("The browser tab identity is unavailable.");
+  if (!tabID || !loadID) throw new Error(t("transport.tabIdentity"));
   const separator=suffix.indexOf("?"), route=separator<0?suffix:suffix.slice(0,separator);
   const values=new URLSearchParams(separator<0?undefined:suffix.slice(separator+1));
   values.set("tab",tabID);values.set("load",loadID);

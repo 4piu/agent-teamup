@@ -10,6 +10,7 @@ import {Alert, Badge, Button, ListRow, Time, TruncatedText} from "./ui";
 import {openFailureText} from "./open-failure";
 
 import {usePersonalWindow} from "./personal-window";
+import {t, useT} from "./i18n";
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
 export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel, unread, onMarkAll, headingControls}: {
@@ -26,6 +27,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
   open: (message: Message) => Promise<boolean | undefined>;
   onChannel:(id:string)=>void;
 }) {
+  const t = useT();
   const {results,busy,error,run,remove} = usePersonalWindow(snapshot,feed,head,controller,"involving",refresh);
   // The outcome of the last open sits in its own row: gone (404), or failed with Retry (F-7).
   const [rowNote,setRowNote] = useState<{id: string; gone: boolean}>();
@@ -40,30 +42,30 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
     catch { if (mine === attempt.current) setRowNote({id: message.id, gone: false}); }
   };
   const memberID = snapshot.caller.member_id;
-  const controls = (unread ?? 0) > 0 && <Button variant="outline" size="sm" type="button" onClick={onMarkAll}>Mark all as read</Button>;
+  const controls = (unread ?? 0) > 0 && <Button variant="outline" size="sm" type="button" onClick={onMarkAll}>{t("forYou.markAll")}</Button>;
 
-  return <section className="for-you messages-region" aria-label="Messages for you" tabIndex={0} aria-busy={busy}>
+  return <section className="for-you messages-region" aria-label={t("forYou.label")} tabIndex={0} aria-busy={busy}>
     {headingControls === undefined ? controls : headingControls && controls ? createPortal(controls, headingControls) : null}
-    <p role="status" aria-live="polite" className="field-note">{busy ? "Loading…" : results?.messages.length === 0 ? "No messages for you yet." : ""}</p>
-    {goneNotice && <p role="alert" className="field-note">This message isn't available.</p>}
-    {error && <Alert tone="error" title="Couldn’t load messages for you" detail={error} action={{label:"Retry",onClick:()=>void run(false)}} />}
+    <p role="status" aria-live="polite" className="field-note">{busy ? t("forYou.loading") : results?.messages.length === 0 ? t("forYou.none") : ""}</p>
+    {goneNotice && <p role="alert" className="field-note">{t("forYou.gone")}</p>}
+    {error && <Alert tone="error" title={t("forYou.loadFailed")} detail={error} action={{label:t("forYou.retry"),onClick:()=>void run(false)}} />}
     <ol className="search-results ui-list">
       {results?.messages.map((message) => {const sender=messageSenderName(message, memberByID);
-        const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? "deleted channel";
+        const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? t("forYou.deletedChannel");
         return <ListRow key={message.id} className="search-result" dataAttributes={{"data-for-you-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
-          meta={<><RowChannel name={channel}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}<RowFacts message={message}/></>}
+          meta={<><RowChannel name={channel}/>{message.priority==="urgent"&&<Badge tone="danger">{t("forYou.urgent")}</Badge>}{message.priority==="low"&&<Badge tone="neutral">{t("forYou.low")}</Badge>}<RowFacts message={message}/></>}
           time={<Time value={message.created_at}/>} unread={unreadFor(message,memberID)} summary={message.content.text} onActivate={()=>void activate(message)}
           body={message.mentions?.length?<MentionPreview interactive={false} message={message} members={memberByID} channels={snapshot.channels} selfID={memberID} controller={controller} onChannel={onChannel}/>:preview(message.content.text)}
           footer={rowFooter(message,rowNote,activate)}/>;})}
     </ol>
-    {results?.hasMore && <Button variant="outline" type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>Load older messages for you</Button>}
+    {results?.hasMore && <Button variant="outline" type="button" className="load-older" disabled={busy} onClick={() => void run(true)}>{t("forYou.older")}</Button>}
   </section>;
 }
 
 /** The row's facts, after the channel name in the head line, joined by " · ": "Reply to a message", "1 attachment" / "<n> attachments". */
 export function rowFactsText(message: Message): string {
   const count = message.attachments?.length ?? 0;
-  return [message.reply_to_message_id?"Reply to a message":"", count > 0 ? `${count} ${count === 1 ? "attachment" : "attachments"}` : ""].filter(Boolean).join(" · ");
+  return [message.reply_to_message_id?t("forYou.reply"):"", count > 0 ? t("forYou.attachments", {count}) : ""].filter(Boolean).join(" · ");
 }
 /** `# channel`, regular weight in the muted colour: the sender is the only bold name in the head line. */
 export function RowChannel({name}: {name: string}) {
@@ -90,7 +92,7 @@ export function RowFacts({message}: {message: Message}) {
 /** Only the open failure and its Retry stay under the excerpt. */
 function rowFooter(message: Message, note: {id: string; gone: boolean} | undefined, retry: (message: Message) => unknown): React.ReactNode {
   if (note?.id !== message.id) return undefined;
-  return <><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={() => void retry(message)}>Retry</Button></>;
+  return <><span role="alert">{openFailureText}</span> <Button variant="outline" size="sm" type="button" className="open-failure-retry" onClick={() => void retry(message)}>{t("forYou.retry")}</Button></>;
 }
 
 // Display summary only (not truncating a full read): 200 code points keeps

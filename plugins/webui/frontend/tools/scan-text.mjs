@@ -15,10 +15,12 @@ const looksLikeText = (text) => hasLetter(text) && (/\s/.test(text.trim()) || /[
 function comparisonOperand(node) {
   const parent = node.parent;
   if (!parent) return false;
+  if (ts.isConditionalExpression(parent) && parent.condition !== node) return comparisonOperand(parent);
   if (ts.isBinaryExpression(parent)) return [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.InKeyword].includes(parent.operatorToken.kind);
   if (ts.isCaseClause(parent) || ts.isElementAccessExpression(parent) && parent.argumentExpression === node) return true;
   if (ts.isPropertyAssignment(parent) && parent.name === node || ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isLiteralTypeNode(parent) || ts.isImportTypeNode?.(parent)) return true;
-  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["require", "String", "Symbol"].includes(parent.expression.text)) return true;
+  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["require", "String", "Symbol", "t", "withSlot"].includes(parent.expression.text)) return true;
+  if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "t") return true;
   return false;
 }
 

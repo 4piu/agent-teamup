@@ -1,14 +1,16 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {authMessage, browserStorage, locatorKey, pairBrowser, proveLocator, readLocator, storageNotice, uncertainPairing, type ProjectEntry, type Fetcher} from "./browser-entry";
+import {authMessage, browserStorage, locatorKey, pairBrowser, proveLocator, readLocator, storageNotice, type ProjectEntry, type Fetcher} from "./browser-entry";
 import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport, HTTPError, TransportResponseLostError} from "./transport";
 import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
 import {Button, Input} from "./ui";
+import {useT} from "./i18n";
 
 
 type Props = {entry: ProjectEntry; initialError?: string; initialNotice?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
 export function PairingView({entry, initialError = "", initialNotice = "", retryLocator, fetcher = fetch, onComplete}: Props) {
+  const t = useT();
   const [defaultName] = useState(() => normalizedBrowserName(defaultBrowserName(navigator)));
   const [code, setCode] = useState("");
   const [codeError, setCodeError] = useState("");
@@ -40,14 +42,14 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
     await proveLocator(path, entry, fetcher);
     active.current?.dispose();
     const next = new BrowserAccess(entry, path, fetcher, document.visibilityState === "visible");
-    if (next.storageUnavailable) setNotice(storageNotice);
+    if (next.storageUnavailable) setNotice(storageNotice());
     active.current = next;
     await next.start();
     return next;
   };
   const remember = (path: string): string => {
     try {browserStorage().setItem(locatorKey(entry), path);return "";}
-    catch {setNotice(storageNotice);return storageNotice;}
+    catch {setNotice(storageNotice());return storageNotice();}
   };
   const run = async (operation: () => Promise<void>) => {
     if (busy.current) return;
@@ -58,8 +60,8 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
       const locked = reason instanceof HTTPError && (reason.document as {error?: {code?: string}})?.error?.code === "pairing_locked" && reset;
       if (locked) setLockedUntil(Date.parse(reset));
       setError(locked
-        ? `Too many wrong pairing codes. Pairing reopens at ${new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(new Date(reset))}.`
-        : authMessage(reason, "Could not connect. Try again."));
+        ? t("pairing.locked", {time: new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(new Date(reset))})
+        : authMessage(reason, t("pairing.connectFailed")));
       codeInput.current?.focus();codeInput.current?.select();
     } finally {busy.current = false;setPending(false);}
   };
@@ -79,45 +81,46 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
   };
   const returnToProject = () => void run(async () => {
     const path = receipt ?? readLocator(browserStorage(), entry);
-    if (!path) throw new Error("The earlier pairing response is unavailable. Enter the current code to pair again.");
+    if (!path) throw new Error(t("pairing.earlierUnavailable"));
     setReceipt(path);onComplete(await connect(path));
   });
   const retryProof = () => {
     if (!proofLocator || busy.current) return;
     busy.current = true;setPending(true);setError("");
     void connect(proofLocator).then(next => onComplete(next, remember(proofLocator))).catch(reason => {
-      setError(reason instanceof HTTPError && [401,404].includes(reason.status) ? "Pair this browser again with the current code." : authMessage(reason, "Could not return to the project. Try again."));
+      setError(reason instanceof HTTPError && [401,404].includes(reason.status) ? t("pairing.pairAgain") : authMessage(reason, t("pairing.returnFailed")));
       if (!(reason instanceof TransportResponseLostError)) setProofLocator(undefined);
     }).finally(() => {busy.current = false;setPending(false);});
   };
-  if (proofLocator) return <main className="pairing-page"><section className="pairing-form" aria-label="Return to project">
-    <h1>Teamup</h1>
+  if (proofLocator) return <main className="pairing-page"><section className="pairing-form" aria-label={t("pairing.returnToProject")}>
+    <h1>{t("pairing.brand")}</h1>
     {error && <p role="alert" className="pairing-error">{error}</p>}
-    <Button variant="outline" type="button" disabled={pending} onClick={retryProof}>{pending ? "Connecting…" : "Try again"}</Button>
+    <Button variant="outline" type="button" disabled={pending} onClick={retryProof}>{pending ? t("pairing.connecting") : t("pairing.tryAgain")}</Button>
   </section></main>;
   if (access) return <DeviceNaming access={access} defaultName={defaultName} notice={notice} onComplete={onComplete} />;
   return <main className="pairing-page"><form className="pairing-form" onSubmit={event => {event.preventDefault();submit();}}>
-    <h1>Teamup</h1>
+    <h1>{t("pairing.brand")}</h1>
     {!receipt && <>
-      <label htmlFor="pairing-code">Enter code</label>
-      <Input ref={codeInput} id="pairing-code" className="ui-input pairing-code-input" aria-label="Enter code" placeholder="XXXX-XXXX" autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
+      <label htmlFor="pairing-code">{t("pairing.enterCode")}</label>
+      <Input ref={codeInput} id="pairing-code" className="ui-input pairing-code-input" aria-label={t("pairing.enterCode")} placeholder={t("pairing.placeholder")} autoComplete="one-time-code" inputMode="text" autoCapitalize="characters" spellCheck={false}
         aria-invalid={!!codeError || undefined} aria-describedby={codeError ? "pairing-code-help pairing-code-error" : "pairing-code-help"} value={code}
         onChange={event => {setCode(event.target.value);setCodeError("");}} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={() => {composing.current = false;}}
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />
-      <p id="pairing-code-help" className="pairing-help">Enter the eight-character code shown by Teamup, for example XXXX-XXXX.</p>
+      <p id="pairing-code-help" className="pairing-help">{t("pairing.codeHelp")}</p>
       {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{codeError}</p>}
-      <Button type="submit" disabled={pending || (lockedUntil !== undefined && lockedUntil > Date.now())}>{pending ? "Pairing…" : "Pair browser"}</Button>
+      <Button type="submit" disabled={pending || (lockedUntil !== undefined && lockedUntil > Date.now())}>{pending ? t("pairing.pairing") : t("pairing.pairBrowser")}</Button>
     </>}
-    {receipt && <Button variant="outline" type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? "Connecting…" : "Try again"}</Button>}
-    {error === uncertainPairing && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>Return to project</Button>}
-    {initialError && !receipt && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>Try returning to project</Button>}
-    {receipt && error && <Button variant="outline" type="button" disabled={pending} onClick={() => {active.current?.dispose();active.current = undefined;setReceipt(undefined);setError("");}}>Use current code</Button>}
+    {receipt && <Button variant="outline" type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? t("pairing.connecting") : t("pairing.tryAgain")}</Button>}
+    {error === t("browserEntry.uncertain") && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>{t("pairing.returnToProject")}</Button>}
+    {initialError && !receipt && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>{t("pairing.tryReturning")}</Button>}
+    {receipt && error && <Button variant="outline" type="button" disabled={pending} onClick={() => {active.current?.dispose();active.current = undefined;setReceipt(undefined);setError("");}}>{t("pairing.useCurrent")}</Button>}
     {notice && <p role="status" className="pairing-help">{notice}</p>}
     {error && <p role="alert" className="pairing-error">{error}</p>}
   </form></main>;
 }
 
 function DeviceNaming({access, defaultName, notice, onComplete}: {access: BrowserAccess; defaultName: string; notice: string; onComplete: Props["onComplete"]}) {
+  const t = useT();
   const store = useMemo(() => new TrustedClientsStore(createBrowserTransport(access, access.path), () => access.deny()), [access]);
   const [, update] = useState(0);
   const [name, setName] = useState(defaultName);
@@ -144,8 +147,8 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
     busy.current = true;setPending(true);setError("");
     try {await store.rename(id, normalized);finish();}
     catch (reason) {
-      if (reason instanceof TransportResponseLostError) {setUncertain(normalized);setError("The name may have been saved. Check the saved name before trying again.");}
-      else setError(authMessage(reason, "Could not save the name."));
+      if (reason instanceof TransportResponseLostError) {setUncertain(normalized);setError(t("pairing.nameMaybeSaved"));}
+      else setError(authMessage(reason, t("pairing.nameSaveFailed")));
     } finally {busy.current = false;setPending(false);}
   };
   const checkSaved = async () => {
@@ -155,25 +158,25 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
       await store.load();
       if (store.errors.list) return;
       const current = store.value?.clients.find(client => client.id === store.value?.current_client_id);
-      if (!current) {setError("This browser is no longer trusted. Open the project address to pair again.");return;}
+      if (!current) {setError(t("pairing.noLongerTrusted"));return;}
       if (current.name === uncertain) {setConfirmed(true);setError("");}
-      else setError(`Name already saved as ${current.name}. Check it and try again.`);
+      else setError(t("pairing.nameAlready", {name: current.name}));
       setUncertain(undefined);
     } finally {busy.current = false;setPending(false);}
   };
-  return <main className="pairing-page"><section className="pairing-form" aria-label="Name this device">
-    <h1>Name this device</h1>
+  return <main className="pairing-page"><section className="pairing-form" aria-label={t("pairing.nameDevice")}>
+    <h1>{t("pairing.nameDevice")}</h1>
     <form className="device-name-form" onSubmit={event => {event.preventDefault();void save();}}>
-      <label htmlFor="device-name">Browser name</label>
-      <Input className="ui-input" ref={nameInput} id="device-name" aria-label="Browser name" autoFocus autoComplete="off" value={name} onChange={event => {setName(event.target.value);setConfirmed(false);}}
+      <label htmlFor="device-name">{t("pairing.browserName")}</label>
+      <Input className="ui-input" ref={nameInput} id="device-name" aria-label={t("pairing.browserName")} autoFocus autoComplete="off" value={name} onChange={event => {setName(event.target.value);setConfirmed(false);}}
         aria-describedby={error ? "device-name-error" : undefined} disabled={pending || blocked} />
-      <Button type="submit" disabled={pending || blocked || !!uncertain || !!store.errors.list || !store.value}>{pending ? "Saving…" : "Save and continue"}</Button>
+      <Button type="submit" disabled={pending || blocked || !!uncertain || !!store.errors.list || !store.value}>{pending ? t("pairing.saving") : t("pairing.saveContinue")}</Button>
     </form>
-    <Button variant="outline" type="button" disabled={pending || blocked} onClick={finish}>{confirmed || uncertain ? "Continue" : "Continue with default"}</Button>
-    {uncertain && <Button variant="outline" disabled={pending || blocked} onClick={() => void checkSaved()}>Check saved name</Button>}
-    {store.errors.list && <p role="alert" className="pairing-error">{store.errors.list.message} <Button variant="outline" disabled={pending || blocked} onClick={() => void store.load()}>Read names again</Button></p>}
+    <Button variant="outline" type="button" disabled={pending || blocked} onClick={finish}>{confirmed || uncertain ? t("pairing.continue") : t("pairing.continueDefault")}</Button>
+    {uncertain && <Button variant="outline" disabled={pending || blocked} onClick={() => void checkSaved()}>{t("pairing.checkSaved")}</Button>}
+    {store.errors.list && <p role="alert" className="pairing-error">{store.errors.list.message} <Button variant="outline" disabled={pending || blocked} onClick={() => void store.load()}>{t("pairing.readNames")}</Button></p>}
     {error && <p id="device-name-error" role="alert" className="pairing-error">{error}</p>}
-    {blocked && <p ref={repair} role="alert" className="pairing-error">{access.error || "Connecting…"} {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>Try again</Button> : <a href={access.entry.publicPrefix}>Open project address</a>}</p>}
+    {blocked && <p ref={repair} role="alert" className="pairing-error">{access.error || t("pairing.connecting")} {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>{t("pairing.tryAgain")}</Button> : <a href={access.entry.publicPrefix}>{t("pairing.openAddress")}</a>}</p>}
     {notice && <p role="status" className="pairing-help">{notice}</p>}
   </section></main>;
 }

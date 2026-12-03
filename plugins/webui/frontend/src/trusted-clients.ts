@@ -1,5 +1,6 @@
 import {localAnswer, type RoomTransport} from "./transport";
 import {failureText, OwnWording} from "./failure";
+import {t} from "./i18n";
 /** expire_after_days: null is Never; expires_at is the last activation plus those days, null for Never or an unrepresentable duration. */
 export interface TrustedClient {id: string; name: string; created_at: string; last_used_at: string; last_activated_at: string; state: string; expire_after_days: string | null; expires_at: string | null}
 /** default_expire_after_days is only what a newly paired browser copies. */
@@ -8,7 +9,7 @@ export interface TrustedClients {revision: string; default_expire_after_days: st
 export interface PairingCode {code: string | null; expires_at: string; reset_at: string; window_ms: number; remaining_ms: number; failed_attempts: number; attempts_remaining: number; locked: boolean}
 const largestDayCount = 9223372036854775807n;
 export function wholeDays(value: string): string {
-  if (!/^\d+$/.test(value) || BigInt(value) < 1n || BigInt(value) > largestDayCount) throw new OwnWording("Enter whole days from 1 to 9223372036854775807.");
+  if (!/^\d+$/.test(value) || BigInt(value) < 1n || BigInt(value) > largestDayCount) throw new OwnWording(t("trustedClients.wholeDays"));
   return BigInt(value).toString();
 }
 // Decision: retain launcher int64 values as exact decimal strings in JS.
@@ -47,7 +48,7 @@ export function normalizedBrowserName(name: string): string {
   // Match Go strings.TrimSpace / project-alias semantics; ECMAScript trim
   // additionally removes FEFF, which is an allowed non-control name character.
   name = name.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
-  if (!name || [...name].length > 128 || /\p{Cc}/u.test(name)) throw new OwnWording("Browser name must be 1–128 characters without control characters.");
+  if (!name || [...name].length > 128 || /\p{Cc}/u.test(name)) throw new OwnWording(t("trustedClients.browserName"));
   return name;
 }
 export type TrustRead = "list" | "code";
@@ -84,7 +85,7 @@ export class TrustedClientsStore {
     this.publish();
   }
   private async write<T>(path: string, method: string, fields: string): Promise<T> {
-    if (!this.value) throw new OwnWording("Read the trusted browser list first.");
+    if (!this.value) throw new OwnWording(t("trustedClients.readFirst"));
     try {
       return await this.transport.fetchJSON<T>(path, {method, headers: {"Content-Type": "application/json"}, body: `{"expected_revision":${this.value.revision}${fields}}`, decodeJSON: exactTrustJSON});
     } catch (error) {
@@ -92,7 +93,7 @@ export class TrustedClientsStore {
       if (answer?.status === 409) {
         const current = (answer.document as {current?: unknown})?.current;
         if (current) this.apply(projection(current));
-        this.publish();throw new OwnWording("Trusted browsers changed elsewhere. Review the list and try again.");
+        this.publish();throw new OwnWording(t("trustedClients.changedElsewhere"));
       }
       throw error;
     }

@@ -2,6 +2,7 @@ import {createContext, createElement, useContext, useSyncExternalStore, type Rea
 import type {ProjectEntry} from "./browser-entry";
 import {defaultAccent, isAccent, type AccentID} from "./accent-presets";
 import type {MotionChoice} from "./motion";
+import {t, useT} from "./i18n";
 
 export type PreferenceName = keyof PreferenceValues;
 export interface PreferenceValues {
@@ -28,13 +29,7 @@ export interface PreferenceValues {
 export const panelBounds = {channels: [160, 480, 256], roster: [288, 560, 380]} as const;
 type Problem = {id: string; name?: PreferenceName; kind: "invalid" | "unsaved"};
 const clampWidth = (panel: keyof typeof panelBounds, width: number) => Math.min(panelBounds[panel][1], Math.max(panelBounds[panel][0], width));
-const labels: Record<PreferenceName, string> = {
-  theme: "Theme", accent: "Accent colour", animations: "Animations", "width.channels": "Channel panel width", "width.roster": "Roster panel width",
-  "recipient-default": "Default recipients", "last-recipients": "Recent recipients",
-  "show-read-receipts": "Read receipts", "hide-own-receipts": "Own read receipts", "send-key": "Send shortcut",
-  "history-on-scroll": "Scroll history", "mark-read-on-scroll": "Mark as read on scroll", "error-reports": "Error reports", notifications: "Notifications", "notification-sound": "Notification sound",
-  "auto-away-minutes": "Automatic away", "last-human-activity": "Recent activity", "last-channel": "Last channel",
-};
+const label = (name: PreferenceName) => t(`prefs.label.${name}`);
 const defaults: PreferenceValues = {
   theme: "system", accent: defaultAccent, animations: "system", "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
   "show-read-receipts": true, "hide-own-receipts": true, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true, "error-reports": false,
@@ -85,7 +80,7 @@ export class BrowserPreferenceStore {
   constructor(readonly entry: ProjectEntry, private readonly storage: () => Storage = () => window.localStorage) {}
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => this.listeners.delete(fn); };
   snapshot = () => this.revision;
-  notices(): string[] { return [...this.problems.values()].map(p => !p.name?"A browser preference storage event was malformed and was ignored.":p.kind === "invalid" ? `${labels[p.name]} has an invalid saved value and is using its default.` : `${labels[p.name]} is not saved in this browser; the change lasts for this tab.`); }
+  notices(): string[] { return [...this.problems.values()].map(p => !p.name?t("prefs.malformed"):p.kind === "invalid" ? t("prefs.invalid", {name: label(p.name)}) : t("prefs.unsaved", {name: label(p.name)})); }
   read<K extends PreferenceName>(name: K, memberID?: string): PreferenceValues[K] {
     const key = preferenceKey(this.entry, name, memberID);
     let raw: string | null = this.memory.get(key) ?? null;
@@ -133,7 +128,7 @@ export function BrowserStorageProvider({store, children}: {store: BrowserPrefere
   return createElement(Context.Provider, {value: store}, children);
 }
 export function useBrowserStorage(): BrowserPreferenceStore {
-  const store = useContext(Context); if (!store) throw new Error("Browser preference scope is unavailable."); return store;
+  const store = useContext(Context); if (!store) throw new Error(t("prefs.scope")); return store;
 }
 export function usePreference<K extends PreferenceName>(name: K, memberID?: string): [PreferenceValues[K], (value: PreferenceValues[K]) => void] {
   const store = useBrowserStorage();
@@ -141,7 +136,7 @@ export function usePreference<K extends PreferenceName>(name: K, memberID?: stri
   return [store.read(name, memberID), value => store.write(name, value, memberID)];
 }
 export function BrowserStorageNotice() {
-  const store = useBrowserStorage(); useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  useT(); const store = useBrowserStorage(); useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const notices = [...new Set(store.notices())];
   return notices.length ? createElement("div", {className:"authenticated-notice storage-notice preference-notice", role:"status"}, notices.map((n,i) => createElement("p", {key:i}, n))) : null;
 }

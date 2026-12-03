@@ -1,3 +1,4 @@
+import {useT} from "./i18n";
 import {memo, useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {MemberAvatar} from "./member-card";
 import {MemberMenu} from "./member-menu";
@@ -22,13 +23,14 @@ type MemberRowProps = {member: Member; controller: RoomController; room: RoomVie
  * (AT-399 rule 1).
  */
 export const MemberRow = memo(function MemberRow({member, controller, room, channelName, preload, reorder, busy, onMessage, onRemove}: MemberRowProps) {
+  const t = useT();
   const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
   const touch = useHoverNone();
   const rowRef = useRef<HTMLLIElement>(null);
   const pending = newestPendingCommand(workers.openCommands, member.id);
   const {badge, fact} = rowStatus(member, pending?.command);
   const offline = workers.hostsLoaded && hostOffline(member, workers.hosts);
-  const presenceOnly = badge.label === "Online" || badge.label === "Offline";
+  const presenceOnly = badge.kind === "online" || badge.kind === "offline";
   /** A click on the row itself, not on one of its controls, does what a click on the avatar does: it shows the member card. */
   const openCard = (event: React.MouseEvent<HTMLLIElement>) => {
     // A click inside a card or sheet the row opened (drawn in a portal) bubbles here through React; it is not a click on the row.
@@ -39,20 +41,20 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
   const lineTime = !pending && fact && !offline ? fact.at : undefined;
   const online = member.presence === "online";
   const lastSeen = !online ? member.last_online_at ?? undefined : undefined;
-  const badges = offline ? <span className="person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="neutral">{member.kind === "agent" && member.mail_paused ? "Agent manager offline · messages paused" : "Agent manager offline"}</Badge></span>
+  const badges = offline ? <span className="person-status"><Badge tone={badge.tone} data-historical>{badge.label}</Badge><Badge tone="neutral">{member.kind === "agent" && member.mail_paused ? t("member.managerOfflinePaused") : t("member.managerOffline")}</Badge></span>
     : presenceOnly ? null
-    : <Badge tone={badge.tone} className="person-badge" data-fixed={badge.label === "Busy" || badge.label === "Idle" || undefined}><span>{badge.label}</span></Badge>;
+    : <Badge tone={badge.tone} className="person-badge" data-fixed={badge.kind === "busy" || badge.kind === "idle" || undefined}><span>{badge.label}</span></Badge>;
   const hasLine = Boolean(badges || line || lastSeen || lineTime);
   const parts: React.ReactNode[] = [];
   if (line) parts.push(<span key="fact" className="person-fact-text" title={typeof line === "string" ? line : undefined}>{line}</span>);
-  if (lastSeen) parts.push(<span key="seen" className="person-fact-time">Last seen <Time value={lastSeen} /></span>);
+  if (lastSeen) parts.push(<span key="seen" className="person-fact-time">{t("member.lastSeen")} <Time value={lastSeen} /></span>);
   if (lineTime) parts.push(<Time key="time" className="person-fact-time" value={lineTime} />);
   return <li ref={rowRef} className="person orderable" onClick={openCard} {...reorder.rowProps(member.id)} {...reorder.rowDragProps?.(member.id, !touch && !busy)}>
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">
         <strong className="person-name" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
-        <span className="person-dot" data-presence={online ? "online" : "offline"} role="img" aria-label={online ? "Online" : "Offline"} />
+        <span className="person-dot" data-presence={online ? "online" : "offline"} role="img" aria-label={online ? t("member.online") : t("member.offline")} />
         <MemberMenu rowRef={rowRef} member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id, () => rowRef.current?.querySelector<HTMLElement>(".member-actions button"))} onMessage={onMessage} onRemove={onRemove} />
       </div>
       {hasLine && <small className="person-line" data-kind={line && !pending ? fact?.kind : undefined} data-warn={!pending && fact?.warn || undefined} data-stale={!pending && fact?.stale || undefined}>

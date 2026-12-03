@@ -3,6 +3,7 @@ import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
 import {motionChoices, motionLabels, type MotionChoice} from "./motion";
 import {notificationHint, type NotificationSupport} from "./notifications";
+import {useT} from "./i18n";
 import {Checkbox, FormRow, FormSection, Input, Radio, Switch} from "./ui";
 
 interface Props {
@@ -20,45 +21,46 @@ interface Props {
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
 export function WebUISettings({theme, accent, motion, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications, errorReports}: Props) {
+  const t = useT();
   return <div className="webui-settings">
-    <FormSection title="Appearance" className="appearance">
-      <FormRow radios label="Theme"><div className="appearance-group">
+    <FormSection title={t("settings.appearance")} className="appearance">
+      <FormRow radios label={t("settings.theme")}><div className="appearance-group">
         {(["system", "light", "dark"] as const).map((value) => <Radio key={value} name="theme" checked={theme.theme === value} onChange={() => theme.set(value)}
-          label={value === "system" ? "System" : value === "light" ? "Light" : "Dark"} />)}
+          label={t(`settings.theme.${value}`)} />)}
       </div></FormRow>
-      <FormRow radios label="Accent colour"><div className="appearance-group">
+      <FormRow radios label={t("settings.accent")}><div className="appearance-group">
         <div className="accent-swatches">{accentPresets.map((preset) => <label key={preset.id} className="accent-swatch" data-accent={preset.id}>
           <Input type="radio" name="accent" checked={accent.accent === preset.id} onChange={() => accent.set(preset.id)} />
           <span className="swatch" aria-hidden="true" />{preset.label}</label>)}</div>
       </div></FormRow>
-      <FormRow radios label="Animations"><div className="appearance-group">
+      <FormRow radios label={t("settings.animations")}><div className="appearance-group">
         {motionChoices.map((value) => <Radio key={value} name="animations" checked={motion.motion === value} onChange={() => motion.set(value)} label={motionLabels[value]} />)}
       </div></FormRow>
     </FormSection>
-    {notifications && <FormSection title="Notifications">
-      <FormRow label="Desktop notifications" htmlFor="settings-desktop-notifications" warning={notificationHint(notifications)}>
+    {notifications && <FormSection title={t("settings.notifications")}>
+      <FormRow label={t("settings.desktopNotifications")} htmlFor="settings-desktop-notifications" warning={notificationHint(notifications)}>
         <Switch id="settings-desktop-notifications" checked={notifications.enabled} disabled={notifications.support !== "available"} onChange={notifications.toggle} label={null} />
       </FormRow>
-      <FormRow label="Message sound" htmlFor="settings-message-sound" warning={notifications.sound && notifications.soundBlocked ? "This browser didn't allow sound." : undefined}>
+      <FormRow label={t("settings.messageSound")} htmlFor="settings-message-sound" warning={notifications.sound && notifications.soundBlocked ? t("settings.soundBlocked") : undefined}>
         <Switch id="settings-message-sound" checked={notifications.sound} onChange={notifications.toggleSound} label={null} />
       </FormRow>
     </FormSection>}
-    <FormSection title="Messages"><FormRow radios label="Default recipients">
-      <Radio name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} label="Everyone" />
-      <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label="Last recipients" />
+    <FormSection title={t("settings.messages")}><FormRow radios label={t("settings.defaultRecipients")}>
+      <Radio name="recipient-default" checked={recipients.choice === "everyone"} onChange={() => recipients.set("everyone")} label={t("settings.recipientsEveryone")} />
+      <Radio name="recipient-default" checked={recipients.choice === "last"} onChange={() => recipients.set("last")} label={t("settings.recipientsLast")} />
     </FormRow>
-    <FormRow label="Message display">
-      <Checkbox checked={markReadOnScroll.enabled} onChange={(event) => markReadOnScroll.set(event.target.checked)} label="Mark read on scroll" />
-      <Checkbox checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} label="Load on scroll" />
-      <Checkbox checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} label="Show receipts" />
-      <Checkbox checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} label="Hide my receipts" />
+    <FormRow label={t("settings.messageDisplay")}>
+      <Checkbox checked={markReadOnScroll.enabled} onChange={(event) => markReadOnScroll.set(event.target.checked)} label={t("settings.markReadOnScroll")} />
+      <Checkbox checked={historyScroll.enabled} onChange={(event) => historyScroll.set(event.target.checked)} label={t("settings.loadOnScroll")} />
+      <Checkbox checked={receipts.show} onChange={(event) => receipts.set(event.target.checked)} label={t("settings.showReceipts")} />
+      <Checkbox checked={receipts.hideOwn} disabled={!receipts.show} onChange={(event) => receipts.setHideOwn(event.target.checked)} label={t("settings.hideMyReceipts")} />
     </FormRow>
-    <FormRow radios label="Send messages with">
-      <Radio name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} label="Ctrl+Enter / ⌘+Enter" />
-      <Radio name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} label="Enter" />
+    <FormRow radios label={t("settings.sendWith")}>
+      <Radio name="send-key" checked={sendKey.choice === "modifier-enter"} onChange={() => sendKey.set("modifier-enter")} label={t("settings.sendModifierEnter")} />
+      <Radio name="send-key" checked={sendKey.choice === "enter"} onChange={() => sendKey.set("enter")} label={t("settings.sendEnter")} />
     </FormRow></FormSection>
-    {errorReports && <FormSection title="Error reports">
-      <FormRow label="Error reports" htmlFor="settings-error-reports" help="Sends errors and slow moments to the developers.">
+    {errorReports && <FormSection title={t("settings.errorReports")}>
+      <FormRow label={t("settings.errorReports")} htmlFor="settings-error-reports" help={t("settings.errorReportsHelp")}>
         <Switch id="settings-error-reports" checked={errorReports.enabled} onChange={() => errorReports.set(!errorReports.enabled)} label={null} />
       </FormRow>
     </FormSection>}

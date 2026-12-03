@@ -1,3 +1,4 @@
+import {t} from "./i18n";
 import {HTTPError} from "./transport";
 import type {Member, RoomSnapshot} from "./types";
 
@@ -61,7 +62,7 @@ export class RetainedMembers {
     } catch (error) {
       if (error instanceof HTTPError && error.status === 404) {
         // The contract explicitly defines a partial member stand-in for 404.
-        this.answers.set(id, {id, display_name: "a removed member", membership: "dismissed"} as Member);
+        this.answers.set(id, {id, display_name: t("retainedMembers.removed"), membership: "dismissed"} as Member);
       } else {
         console.error("Could not read retained member", error);
         // Local member/instruction projections spread the snapshot but keep its

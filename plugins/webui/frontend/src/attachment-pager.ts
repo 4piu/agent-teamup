@@ -1,4 +1,5 @@
 import type {AttachmentPage} from "./types";
+import {t} from "./i18n";
 
 export type AttachmentOrder = "size" | "newest";
 type PageLocation = {cursor?: string; offset?: number};
@@ -128,5 +129,5 @@ export function pageRange(state: PagerState): string {
   const rows = state.page?.attachments.length ?? 0;
   if (rows === 0) return "";
   const first = state.index * state.size + 1;
-  return `${first}–${first + rows - 1} of ${state.page!.total_count}`;
+  return t("attach.range", {first, last: first + rows - 1, total: state.page!.total_count});
 }

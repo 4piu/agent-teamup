@@ -7,6 +7,7 @@ import type {RoomController} from "./state";
 import type {Member} from "./types";
 import {Button, Popover, Sheet, useNarrow} from "./ui";
 import {Presence} from "./presence";
+import {useT} from "./i18n";
 
 /** The control Tab would reach after `from` if the card, which sits at the end of the page, were not in the way. */
 function nextStop(from: HTMLElement): HTMLElement | undefined {
@@ -24,6 +25,7 @@ const realTimers = {set: (run: () => void, ms: number) => window.setTimeout(run,
  * a swipe down.
  */
 export function MemberAvatar({member, controller}: {member: Member; controller: RoomController}) {
+  const t = useT();
   const narrow = useNarrow();
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
@@ -77,7 +79,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
           header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={() => setOpen(false)} /></div>}>
           <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={() => setOpen(false)} />
         </Sheet>
-      : showCard && <Popover anchor={anchor} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" holdSide initialFocus={false} finalFocus={false}
+      : showCard && <Popover anchor={anchor} open label={t("member.profileLabel", {name: member.display_name})} side="bottom" align="start" className="member-card" holdSide initialFocus={false} finalFocus={false}
           onPointerEnter={() => machine.cardEnter()} onPointerLeave={() => machine.cardLeave()}
           onOpenChange={(next) => { if (!next) machine.outside(); }}>
           <div id={id} className="member-card-content"
@@ -95,6 +97,7 @@ export function MemberAvatar({member, controller}: {member: Member; controller: 
 
 /** The same card anchored to a non-avatar control, such as a mention chip. */
 export function MemberCardPopover({member: suppliedMember, controller, anchor, open, onClose}: {member: Member; controller: RoomController; anchor: React.RefObject<HTMLElement | null>; open: boolean; onClose: () => void}) {
+  const t = useT();
   const narrow = useNarrow();
   const room = useSyncExternalStore(listener => controller.subscribe(listener), () => controller.current(), () => controller.current());
   const member = (room.live?.members ?? room.snapshot?.members)?.find(item => item.id === suppliedMember.id) ?? suppliedMember;
@@ -108,7 +111,7 @@ export function MemberCardPopover({member: suppliedMember, controller, anchor, o
   return <>{action.dialog}<Presence reuse>{open && (narrow ? <Sheet title={member.display_name} className="member-sheet" onClose={onClose} returnTo={anchor}
     header={(titleID) => <div className="member-sheet-header"><BoundMemberCard onAction={action.choose} member={member} controller={controller} titleID={titleID} part="header" onClose={onClose} /></div>}>
     <BoundMemberCard onAction={action.choose} member={member} controller={controller} part="rest" onClose={onClose} />
-  </Sheet> : <Popover anchor={anchor.current} open label={`${member.display_name}, profile`} side="bottom" align="start" className="member-card" finalFocus={anchor}
+  </Sheet> : <Popover anchor={anchor.current} open label={t("member.profileLabel", {name: member.display_name})} side="bottom" align="start" className="member-card" finalFocus={anchor}
     onOpenChange={(next) => { if (!next) onClose(); }}>
     <div className="member-card-content"><BoundMemberCard onAction={action.choose} member={member} controller={controller} /></div>
   </Popover>)}</Presence></>;

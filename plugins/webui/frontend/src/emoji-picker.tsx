@@ -3,6 +3,7 @@ import {pageDrawable} from "./emoji-drawable";
 import {buildSections, RecentEmoji, recentName, searchEmoji, sectionInView, type EmojiItem, type PickerSection} from "./emoji-sections";
 import {Icon, type IconName} from "./icons";
 import {Button, Input} from "./ui";
+import {useT} from "./i18n";
 
 export interface EmojiChoice { choose: (emoji: string, own: boolean) => void; own: (emoji: string) => boolean; disabled: boolean }
 
@@ -22,16 +23,18 @@ function EmojiButton({item: [emoji, name], ...pick}: {item: EmojiItem} & EmojiCh
 /** Every section in full: a labelled group with a visible heading and all of its emoji (no paging). */
 export function EmojiSections({sections, ids, refs, onClearRecent, ...pick}: {sections: readonly PickerSection[]; ids: string; refs?: (index: number, element: HTMLElement | null) => void;
   onClearRecent?: () => void} & EmojiChoice) {
+  const t = useT();
   return <>{sections.map((section, index) => <section key={section.name} ref={refs && ((element) => refs(index, element))} className="emoji-section" role="group" aria-labelledby={`${ids}-${index}`}>
-    <h3 id={`${ids}-${index}`}><span>{section.name}</span>{section.name === recentName && onClearRecent && <Button variant="outline" size="sm" type="button" className="emoji-clear" onClick={onClearRecent}>Clear all</Button>}</h3>
+    <h3 id={`${ids}-${index}`}><span>{section.name}</span>{section.name === recentName && onClearRecent && <Button variant="outline" size="sm" type="button" className="emoji-clear" onClick={onClearRecent}>{t("emoji.clearAll")}</Button>}</h3>
     <ul className="emoji-grid">{section.items.map((item) => <EmojiButton key={item[0]} item={item} {...pick} />)}</ul>
   </section>)}</>;
 }
 
 /** The matches as one untitled grid in data order, or the empty state. */
 export function EmojiResults({matches, ...pick}: {matches: readonly EmojiItem[]} & EmojiChoice) {
-  if (matches.length === 0) return <p className="emoji-empty" role="status">No emoji found</p>;
-  return <ul className="emoji-grid" aria-label="Search results">{matches.map((item) => <EmojiButton key={item[0]} item={item} {...pick} />)}</ul>;
+  const t = useT();
+  if (matches.length === 0) return <p className="emoji-empty" role="status">{t("emoji.none")}</p>;
+  return <ul className="emoji-grid" aria-label={t("emoji.results")}>{matches.map((item) => <EmojiButton key={item[0]} item={item} {...pick} />)}</ul>;
 }
 
 /**
@@ -40,6 +43,7 @@ export function EmojiResults({matches, ...pick}: {matches: readonly EmojiItem[]}
  * with one grid of matches and clearing restores the scroll position. It is mounted only while the picker is open.
  */
 export function EmojiPickerBody({searchRef, ...pick}: {searchRef: RefObject<HTMLInputElement | null>} & EmojiChoice) {
+  const t = useT();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [recentVersion, setRecentVersion] = useState(0);
@@ -86,13 +90,13 @@ export function EmojiPickerBody({searchRef, ...pick}: {searchRef: RefObject<HTML
   const leave = () => setPreview(undefined);
   return <>
     <label className="emoji-search" data-region="search"><Icon name="search" />
-      <Input className="ui-input" ref={searchRef} type="search" value={query} autoFocus placeholder="Search emoji" aria-label="Search emoji" onChange={(event) => {
+      <Input className="ui-input" ref={searchRef} type="search" value={query} autoFocus placeholder={t("emoji.search")} aria-label={t("emoji.search")} onChange={(event) => {
         if (!searching && event.target.value.trim() !== "") savedScroll.current = scroller.current?.scrollTop ?? 0;
         setQuery(event.target.value);
       }} onKeyDown={(event) => {
         if (event.key === "Enter" && searching && matches.length > 0) { event.preventDefault(); inner.choose(matches[0][0], pick.own(matches[0][0])); }
       }} /></label>
-    <div className="emoji-categories" data-region="categories" role="group" aria-label="Emoji categories">
+    <div className="emoji-categories" data-region="categories" role="group" aria-label={t("emoji.categories")}>
       {all.map((section, index) => <Button variant="ghost" key={section.name} type="button" aria-label={section.name} data-tooltip={section.name}
         aria-current={!searching && index === active ? "true" : undefined} onClick={() => jump(index)}><Icon name={categoryIcons[section.name] ?? "smile"} /></Button>)}
     </div>

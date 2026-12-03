@@ -1,3 +1,4 @@
+import {t} from "./i18n";
 import type {PairingCode} from "./trusted-clients";
 
 /**
@@ -15,7 +16,7 @@ export class PairingCountdown {
   fraction(): number {return this.code.window_ms > 0 ? Math.min(1, this.remaining() / this.code.window_ms) : 0;}
   /** "Expires in 4:12", or "Reopens in 3:05" while locked; whole seconds, rounded up so 0:00 means zero. */
   text(): string {
-    return `${this.code.locked ? "Reopens" : "Expires"} in ${this.left()}`;
+    return t(this.code.locked ? "pairingCountdown.reopens" : "pairingCountdown.expires", {left: this.left()});
   }
   /** Time remaining as m:ss. */
   left(): string {

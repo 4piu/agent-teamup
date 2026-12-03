@@ -4,24 +4,28 @@ import {HTTPError} from "./transport";
 import {instructionError, instructionSaveFailure, type RoomInstructionsStore} from "./room-instructions";
 import type {RoomInstructions, RoomSnapshot} from "./types";
 import {Alert, Button, FormRow, FormSection, Textarea, Time} from "./ui";
-import {changedElsewhere} from "./config-settings";
+import {changedElsewhereText} from "./config-settings";
+import {useT} from "./i18n";
 
 function PolicyText({value}: {value: RoomInstructions}) {
-  return <div className="room-policy-text" tabIndex={0} role="group" aria-label="Current room instructions">{value.text || (value.revision === 0 ? "Not yet set" : "Cleared")}</div>;
+  const t = useT();
+  return <div className="room-policy-text" tabIndex={0} role="group" aria-label={t("roomInstr.current")}>{value.text || (value.revision === 0 ? t("roomInstr.notYetSet") : t("roomInstr.cleared"))}</div>;
 }
 function Attribution({value, snapshot}: {value: RoomInstructions; snapshot?: RoomSnapshot}) {
-  const author = (value.author_member_id ? snapshot?.members.find(m => m.id === value.author_member_id)?.display_name : undefined) ?? (value.author_role === "operator" ? "Room operator" : "System");
+  const t = useT();
+  const author = (value.author_member_id ? snapshot?.members.find(m => m.id === value.author_member_id)?.display_name : undefined) ?? (value.author_role === "operator" ? t("roomInstr.operator") : t("roomInstr.system"));
   return value.updated_at ? <small className="room-policy-attribution"><span className="room-policy-author" title={author}>{author}</span> · <Time value={value.updated_at} /></small> : null;
 }
 export function RoomInstructionsSettings({store, snapshot, grouped = true}: {store: RoomInstructionsStore; snapshot?: RoomSnapshot; grouped?: boolean}) {
+  const t = useT();
   const view = useSyncExternalStore(store.subscribe, store.current, store.current);
   const {value, error} = view;
   const [hiddenError, setHiddenError] = useState<typeof view>();
   useEffect(() => { void store.load(); }, [store]);
-  const content = <FormRow label="Room instructions" help="Every member reads these when it joins." wide><div className="room-policy">
+  const content = <FormRow label={t("roomInstr.label")} help={t("roomInstr.help")} wide><div className="room-policy">
     {value && <div className="room-policy-heading"><Attribution value={value} snapshot={snapshot} /></div>}
     {value && (snapshot?.caller.role === "operator" ? <InstructionsEditor store={store} current={value} snapshot={snapshot} /> : <PolicyText value={value} />)}
-    {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><Button variant="outline" type="button" onClick={() => void store.load()}>Try again</Button><IconButton icon="close" label="Dismiss instruction refresh error" onClick={() => setHiddenError(view)} /></div>}
+    {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><Button variant="outline" type="button" onClick={() => void store.load()}>{t("roomInstr.tryAgain")}</Button><IconButton icon="close" label={t("roomInstr.dismissRefresh")} onClick={() => setHiddenError(view)} /></div>}
   </div></FormRow>;
   return grouped ? <FormSection>{content}</FormSection> : content;
 }
@@ -33,6 +37,7 @@ export function RoomInstructionsSettings({store, snapshot, grouped = true}: {sto
  * kept or replaced. A failed save retries its frozen text and revision (R-5).
  */
 function InstructionsEditor({store, current, snapshot}: {store: RoomInstructionsStore; current: RoomInstructions; snapshot?: RoomSnapshot}) {
+  const t = useT();
   const [base, setBase] = useState(current);
   const [text, setText] = useState(current.text);
   const [busy, setBusy] = useState(false);
@@ -69,18 +74,18 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
     } finally { setBusy(false); }
   };
   return <form className="room-policy-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
-    <p className="field-note">Revision {current.revision}</p>
-    <Textarea className="ui-input ui-textarea" aria-label="Room instructions" placeholder={current.revision === 0 ? "Not yet set" : "Cleared"} value={text} readOnly={busy} onChange={event => {setText(event.target.value);setSaved(false);}} />
-    {stale && !busy && <section className="room-policy-review" aria-label="Review current room instructions">
+    <p className="field-note">{t("roomInstr.revision", {revision: current.revision})}</p>
+    <Textarea className="ui-input ui-textarea" aria-label={t("roomInstr.label")} placeholder={current.revision === 0 ? t("roomInstr.notYetSet") : t("roomInstr.cleared")} value={text} readOnly={busy} onChange={event => {setText(event.target.value);setSaved(false);}} />
+    {stale && !busy && <section className="room-policy-review" aria-label={t("roomInstr.review")}>
       <Attribution value={current} snapshot={snapshot} /><PolicyText value={current} />
-      <Alert tone="warning" title={changedElsewhere} detail={<Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>Reload</Button>}/>
+      <Alert tone="warning" title={changedElsewhereText()} detail={<Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>{t("roomInstr.reload")}</Button>}/>
     </section>}
-    {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label="Dismiss instruction save error" onClick={() => setError(undefined)} /></div>}
-    {retryable && !stale && <Button variant="outline" type="button" disabled={busy} onClick={() => void save(true)}>Retry</Button>}
-    {saved && !dirty && <p role="status">Saved</p>}
+    {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label={t("roomInstr.dismissSave")} onClick={() => setError(undefined)} /></div>}
+    {retryable && !stale && <Button variant="outline" type="button" disabled={busy} onClick={() => void save(true)}>{t("roomInstr.retry")}</Button>}
+    {saved && !dirty && <p role="status">{t("roomInstr.saved")}</p>}
     {dirty && <div className="dialog-actions">
-      <Button variant="outline" type="button" disabled={busy} onClick={cancel}>Cancel</Button>
-      <Button variant="default" className="primary" type="submit" disabled={busy || stale || retryable}>{busy ? "Saving…" : "Save"}</Button>
+      <Button variant="outline" type="button" disabled={busy} onClick={cancel}>{t("roomInstr.cancel")}</Button>
+      <Button variant="default" className="primary" type="submit" disabled={busy || stale || retryable}>{busy ? t("roomInstr.saving") : t("roomInstr.save")}</Button>
     </div>}
   </form>;
 }

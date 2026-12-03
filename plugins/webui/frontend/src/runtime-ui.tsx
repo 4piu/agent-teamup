@@ -10,10 +10,12 @@ import {formatTime} from "./time-format";
 import {failureText} from "./failure";
 import {attachmentBytes} from "./bytes";
 import {Presence} from "./presence";
+import {i18n, t, useT} from "./i18n";
+import {Trans} from "react-i18next";
 
 /** Settings retains plugin administration and diagnostics; worker commands belong to the member controls. */
 type SettingsTab = "webui" | "room" | "access" | "attachments" | "plugins" | "diagnostics";
-const tabNames: Record<SettingsTab, string> = {webui: "General", room: "Room", access: "Access", attachments: "Attachments", plugins: "Plugins", diagnostics: "Diagnostics"};
+const tabName = (tab: SettingsTab): string => t(`runtime.tab.${tab}`);
 
 /** The tabs shown, in the frozen order General → Room → Access → Attachments → Plugins → Diagnostics; Access follows its own surface, not plugin administration. */
 export function settingsTabs(pluginAdministration: boolean, accessAvailable: boolean): SettingsTab[] {
@@ -26,6 +28,7 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  * Diagnostics appear for a plugin administrator.
  */
 export function SettingsPanel({controller, close, panelRef, returnTo, webui, access, attachments, headerActions, roomSettings, generalInstructions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; returnTo?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode}) {
+  const t = useT();
   const [room, setRoom] = useState(() => controller.current());
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
@@ -61,8 +64,8 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
       target?.focus(); target?.scrollIntoView({block: "nearest", inline: "nearest"});
     });
   };
-  return <Dialog open dialogRef={panelRef} returnTo={returnTo} className="details-panel settings-panel" title="Settings" onClose={close} headerActions={headerActions}>
-    {tabs.length > 1 && <div className="settings-tabs-wrap"><Tabs ref={(node) => { tabStrip.current = node; setStripNode(node); }} onScroll={measureTabs} className="settings-tabs" data-scroll="" aria-label="Settings sections"
+  return <Dialog open dialogRef={panelRef} returnTo={returnTo} className="details-panel settings-panel" title={t("runtime.settings")} onClose={close} headerActions={headerActions}>
+    {tabs.length > 1 && <div className="settings-tabs-wrap"><Tabs ref={(node) => { tabStrip.current = node; setStripNode(node); }} onScroll={measureTabs} className="settings-tabs" data-scroll="" aria-label={t("runtime.settingsSections")}
       onKeyDown={(event) => {
         // The strip activates a tab as focus moves (the kit's Tabs only move focus when this leaves the key alone).
         if (event.key === "ArrowRight") { event.preventDefault(); move(1); }
@@ -71,7 +74,7 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
         else if (event.key === "End") { event.preventDefault(); move(tabs.length - 1 - tabs.indexOf(shown)); }
       }}>
       {tabs.map((value) => <Tab key={value} id={`${id}-${value}-tab`} className="rounded-none border-0 border-b-2 border-transparent min-[640px]:text-base font-medium after:hidden aria-selected:border-primary" aria-selected={shown === value}
-        aria-controls={`${id}-panel`} onClick={() => setTab(value)}>{tabNames[value]}</Tab>)}
+        aria-controls={`${id}-panel`} onClick={() => setTab(value)}>{tabName(value)}</Tab>)}
     </Tabs>{edges.left && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><span className="text-2xl leading-none">‹</span></Button>}{edges.right && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><span className="text-2xl leading-none">›</span></Button>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? <>{webui}{!allowed && generalInstructions}</> : shown === "room" ? roomSettings : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
@@ -80,6 +83,7 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
 }
 
 export function RuntimeSections({controller, part}: {controller: RoomController; part: "plugins" | "diagnostics"}) {
+  const t = useT();
   const [runtime, setRuntime] = useState<RuntimeView>(() => controller.runtime.current());
   // The room too, so a card's presence and activity follow live updates.
   const [room, setRoom] = useState(() => controller.current());
@@ -91,40 +95,45 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   useEffect(() => { if (allowed && part === "plugins") void controller.runtime.refreshReleases(); }, [controller, allowed, part]);
   if (!snapshot || !allowed) return null;
   if (part === "plugins") return <>
-    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel="Dismiss error" />}
+    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
     <PluginList runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />
   </>;
   return <div className="diagnostics">
     {runtime.storageError ? <Alert tone="error" title={runtime.storageError} className="storage-notice" />
       : runtime.storage && runtime.storage.attachments_bytes > runtime.storage.attachments_warn_bytes
-        && <Alert tone="warning" title={`Attachments use ${attachmentBytes(runtime.storage.attachments_bytes)}. Nothing is removed automatically.`} className="storage-notice" />}
-    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel="Dismiss error" />}
-    <section className="diagnostics-plugins" aria-labelledby="plugins-heading"><div className="runtime-group-heading"><h3 id="plugins-heading">Plugins</h3><Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>Refresh runtime</Button></div><div className="runtime-plugin-list">{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</div></section>
+        && <Alert tone="warning" title={t("runtime.attachmentsUse", {size: attachmentBytes(runtime.storage.attachments_bytes)})} className="storage-notice" />}
+    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
+    <section className="diagnostics-plugins" aria-labelledby="plugins-heading"><div className="runtime-group-heading"><h3 id="plugins-heading">{t("runtime.plugins")}</h3><Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>{t("runtime.refresh")}</Button></div><div className="runtime-plugin-list">{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</div></section>
   </div>;
 }
 
-const pluginNames: Record<string, [string, string]> = {
-  "teamup.session-manager": ["Agent manager", "Runs managed agents."],
-  "teamup.discord-bridge": ["Discord bridge", "Mirrors channels to Discord."],
-  "teamup.webui": ["Web UI", "This page."]
+const pluginNameKeys: Record<string, [string, string]> = {
+  "teamup.session-manager": ["runtime.plugin.sessionManager", "runtime.plugin.sessionManagerPurpose"],
+  "teamup.discord-bridge": ["runtime.plugin.discordBridge", "runtime.plugin.discordBridgePurpose"],
+  "teamup.webui": ["runtime.plugin.webui", "runtime.plugin.webuiPurpose"]
 };
+/** Teamup's own plugin's plain name and purpose, in the page's language. */
+function pluginNames(id: string): [string, string] | undefined {
+  const keys = pluginNameKeys[id];
+  return keys && [t(keys[0]), t(keys[1])];
+}
 
 /** PN-1: Teamup's own plugins by their plain names, any other by its package's display name, else its ID. */
 /** The reasons behind a plugin row's ⚠ (AT-426): what to do about an installed update or a process that may be left over. */
 function rowWarning(plugin: PluginStatus, client: boolean): ReactNode {
-  const lines = [plugin.enabled && !client && plugin.restart_needed ? "Update installed — Restart to apply" : "", plugin.runtime_reason === "stop_unconfirmed" ? "Check for a leftover process, then Restart again." : ""].filter(Boolean);
+  const lines = [plugin.enabled && !client && plugin.restart_needed ? t("runtime.warn.updateInstalledRestart") : "", plugin.runtime_reason === "stop_unconfirmed" ? t("runtime.warn.leftover") : ""].filter(Boolean);
   return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;
 }
 
 /** The reasons behind the details title's ⚠ (AT-426). */
 function detailWarning(plugin: PluginStatus): ReactNode {
-  const lines = [plugin.restart_needed ? "An update is installed. Restarting this plugin applies it." : "", plugin.runtime_reason === "stop_unconfirmed" ? "Check for a leftover process, then Restart again." : "",
-    plugin.registration_changed && !plugin.restart_needed ? "The selected bundle changed since this plugin was enabled." : ""].filter(Boolean);
+  const lines = [plugin.restart_needed ? t("runtime.warn.updateInstalled") : "", plugin.runtime_reason === "stop_unconfirmed" ? t("runtime.warn.leftover") : "",
+    plugin.registration_changed && !plugin.restart_needed ? t("runtime.warn.bundleChanged") : ""].filter(Boolean);
   return lines.length ? lines.map(line => <p key={line}>{line}</p>) : null;
 }
 
 function pluginDisplayName(plugin: Pick<PluginStatus, "plugin_id" | "display_name">): string | undefined {
-  return pluginNames[plugin.plugin_id]?.[0] ?? (plugin.display_name?.trim() || undefined);
+  return pluginNames(plugin.plugin_id)?.[0] ?? (plugin.display_name?.trim() || undefined);
 }
 
 export function pluginName(plugin: Pick<PluginStatus, "plugin_id" | "display_name">): string {
@@ -149,6 +158,7 @@ export function newerRelease(release: string, pinned?: string): boolean {
 }
 
 export function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
+  const t = useT();
   const [error, setError] = useState<string>();
   const [confirmOff, setConfirmOff] = useState<PluginStatus>();
   const [confirm, setConfirm] = useState<{plugin: PluginStatus; version?: string}>();
@@ -159,13 +169,13 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
   const allBusy = busy || Object.keys(runtime.pluginPending).length > 0;
   const confirmName = confirm && pluginName(confirm.plugin);
   return <div className="plugin-settings">
-    {runtime.releasesLoading ? <p role="status">Checking for Teamup releases…</p>
-      : releaseRead?.releases_state === "none" ? <p role="status">No Teamup releases are available yet.</p>
-      : releaseRead?.releases_state === "unreachable" ? <p role="status">Couldn't check for Teamup releases. <Button variant="outline" disabled={busy} onClick={() => void controller.runtime.refreshReleases()}>Retry</Button></p> : null}
-    {(error || runtime.changeError) && <Alert tone="error" title={runtime.changeError ?? error!} onDismiss={() => {setError(undefined); controller.runtime.dismissChangeError();}} dismissLabel="Dismiss error" detail={runtime.releaseRetry && <Button variant="outline" disabled={allBusy} onClick={() => act(() => controller.runtime.retryReleaseChange())}>Retry</Button>} />}
-    {runtime.plugins.length === 0 ? <p>{runtime.loading ? "Loading…" : "No plugins are installed."}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
+    {runtime.releasesLoading ? <p role="status">{t("runtime.checkingReleases")}</p>
+      : releaseRead?.releases_state === "none" ? <p role="status">{t("runtime.noReleases")}</p>
+      : releaseRead?.releases_state === "unreachable" ? <p role="status">{t("runtime.releasesUnreachable")} <Button variant="outline" disabled={busy} onClick={() => void controller.runtime.refreshReleases()}>{t("runtime.retry")}</Button></p> : null}
+    {(error || runtime.changeError) && <Alert tone="error" title={runtime.changeError ?? error!} onDismiss={() => {setError(undefined); controller.runtime.dismissChangeError();}} dismissLabel={t("runtime.dismissError")} detail={runtime.releaseRetry && <Button variant="outline" disabled={allBusy} onClick={() => act(() => controller.runtime.retryReleaseChange())}>{t("runtime.retry")}</Button>} />}
+    {runtime.plugins.length === 0 ? <p>{runtime.loading ? t("runtime.loading") : t("runtime.noPlugins")}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
       const name = pluginName(plugin);
-      const purpose = pluginNames[plugin.plugin_id]?.[1] ?? (name === plugin.plugin_id ? "" : plugin.plugin_id);
+      const purpose = pluginNames(plugin.plugin_id)?.[1] ?? (name === plugin.plugin_id ? "" : plugin.plugin_id);
       const pending = runtime.pluginPending[plugin.plugin_id];
       const changing = runtime.releasePending?.pluginID === plugin.plugin_id ? runtime.releasePending.label : undefined;
       const disabled = busy || Boolean(pending);
@@ -175,40 +185,41 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const newer = release && newerRelease(release.newest_version, plugin.observed_version);
       return <li key={plugin.plugin_id} className="plugin-row">
         <div className="plugin-copy"><strong>{name}</strong>{/* A warning outranks a client note on the row: row warnings need a room-run plugin (`!client`) or a stopped-unconfirmed one, which a client's answer note never accompanies. */}{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{runtime.clientNotes[plugin.plugin_id]}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
-        <Badge className="plugin-state">{changing ? `${changing}…` : pending ? `${pending}…` : pluginStateText(plugin)}</Badge>
-        {plugin.observed_version && <p className="hint plugin-version">Version {plugin.observed_version}{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? ` (running ${plugin.running_version})` : ""}</p>}
+        <Badge className="plugin-state">{changing ? t("runtime.pendingLabel", {label: changing}) : pending ? t("runtime.pendingLabel", {label: pending}) : pluginStateText(plugin)}</Badge>
+        {plugin.observed_version && <p className="hint plugin-version">{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? t("runtime.versionRunning", {version: plugin.observed_version, running: plugin.running_version}) : t("runtime.version", {version: plugin.observed_version})}</p>}
         {(!client || newer || !webui) && <div className="plugin-actions">
           {!client && <>
-            {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>Enable</Button>}
-            {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>Disable</Button>}
-            {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>Restart</Button>)}
+            {!plugin.enabled && <Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginEnable(plugin))}>{t("runtime.enable")}</Button>}
+            {plugin.enabled && !webui && <Button variant="outline" type="button" disabled={disabled} onClick={() => setConfirmOff(plugin)}>{t("runtime.disable")}</Button>}
+            {plugin.enabled && (plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={disabled} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={disabled} onClick={() => act(() => controller.runtime.pluginAction(plugin.plugin_id, "restart"))}>{t("runtime.restart")}</Button>)}
           </>}
-          {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>Update to {release.newest_version}</Button>}
-          {!webui && <Button variant="outline" className="plugin-remove" disabled={allBusy} onClick={() => setConfirm({plugin})}>Remove</Button>}
+          {newer && <Button variant="outline" disabled={allBusy} onClick={() => setConfirm({plugin, version: release.newest_version})}>{t("runtime.updateTo", {version: release.newest_version})}</Button>}
+          {!webui && <Button variant="outline" className="plugin-remove" disabled={allBusy} onClick={() => setConfirm({plugin})}>{t("runtime.remove")}</Button>}
         </div>}
       </li>;
     })}</ul>}
     {available && releaseRead.plugins.some(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)) && <>
-      <h3 className="runtime-subheading">Available</h3><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
+      <h3 className="runtime-subheading">{t("runtime.available")}</h3><ul className="plugin-list">{releaseRead.plugins.filter(p => !runtime.plugins.some(installed => installed.plugin_id === p.plugin_id)).map(release => <AvailablePlugin key={release.plugin_id} release={release} pending={runtime.releasePending?.pluginID === release.plugin_id} disabled={allBusy} onInstall={version => act(() => controller.runtime.installRelease(release.plugin_id, version))}/>)}</ul>
     </>}
     <PackageSource runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>
-    <Presence>{confirmOff && <Dialog open actions="footer" title={`Disable ${pluginName(confirmOff)}?`} context={pluginDisplayName(confirmOff) ? undefined : confirmOff.plugin_id} confirmLabel="Disable" confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
+    <Presence>{confirmOff && <Dialog open actions="footer" title={t("runtime.disableTitle", {name: pluginName(confirmOff)})} context={pluginDisplayName(confirmOff) ? undefined : confirmOff.plugin_id} confirmLabel={t("runtime.disable")} confirmVariant="destructive" onClose={() => setConfirmOff(undefined)}
       onConfirm={() => { const plugin = confirmOff; setConfirmOff(undefined); act(() => controller.runtime.pluginAction(plugin.plugin_id, "disable")); }}>
       {confirmOff.plugin_id === "teamup.session-manager"
-        ? <p>Managed agents stop. Conversations and history are kept.</p>
-        : <p>It stops until you enable it again. Room history is kept.</p>}
+        ? <p>{t("runtime.disableManager")}</p>
+        : <p>{t("runtime.disableOther")}</p>}
     </Dialog>}</Presence>
-    <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? `Update ${confirm.plugin.plugin_id === "teamup.webui" ? "the Web UI" : confirmName} to ${confirm.version}?` : confirm.plugin.plugin_id === "teamup.session-manager" ? "Remove the agent manager?" : `Remove ${confirmName}?`} confirmLabel={confirm.version ? "Update" : "Remove"} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
+    <Presence>{confirm && <Dialog open actions="footer" title={confirm.version ? t("runtime.updateTitle", {name: confirm.plugin.plugin_id === "teamup.webui" ? t("runtime.theWebUi") : confirmName, version: confirm.version}) : confirm.plugin.plugin_id === "teamup.session-manager" ? t("runtime.removeManagerTitle") : t("runtime.removeTitle", {name: confirmName})} confirmLabel={confirm.version ? t("runtime.update") : t("runtime.remove")} confirmVariant={confirm.version ? "default" : "destructive"} onClose={() => setConfirm(undefined)}
       onConfirm={() => { const change = confirm; setConfirm(undefined); act(() => change.version ? controller.runtime.installRelease(change.plugin.plugin_id, change.version) : controller.runtime.removePlugin(change.plugin)); }}>
       {confirm.version ? <PluginUpdateEffect pluginID={confirm.plugin.plugin_id} enabled={Boolean(confirm.plugin.enabled)} controller={controller} membersAvailable={membersAvailable}/>
-        : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? "Managed agents stop. Conversations and settings are kept." : "Its settings are kept."}</p>}
+        : <p>{confirm.plugin.plugin_id === "teamup.session-manager" ? t("runtime.removeManagerEffect") : t("runtime.removeOtherEffect")}</p>}
     </Dialog>}</Presence>
   </div>;
 }
 
-function packageName(pack: StagedPackage) { return pluginNames[pack.plugin_id]?.[0] ?? pack.display_name; }
+function packageName(pack: StagedPackage) { return pluginNames(pack.plugin_id)?.[0] ?? pack.display_name; }
 
 function PackageSource({runtime, controller, membersAvailable}: {runtime: RuntimeView; controller: RoomController; membersAvailable: boolean}) {
+  const t = useT();
   const file = useRef<HTMLInputElement>(null);
   const addressID = useId();
   const pack = runtime.stagedPackage;
@@ -216,19 +227,19 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
   const installing = pending?.package && pending.label === "Installing" ? pending.package : undefined;
   const disabled = Boolean(runtime.packageChecking || pending || Object.keys(runtime.pluginPending).length);
   return <section className="plugin-source" aria-labelledby={`${addressID}-heading`}>
-    <h3 id={`${addressID}-heading`}>Install a plugin</h3>
+    <h3 id={`${addressID}-heading`}>{t("runtime.installPlugin")}</h3>
     <div className="plugin-source-box">
-      <label htmlFor={addressID}>Package address</label>
+      <label htmlFor={addressID}>{t("runtime.packageAddress")}</label>
       <div className="plugin-source-controls">
-        <Input className="ui-input" id={addressID} type="text" placeholder="https://…" value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
-        <Button variant="outline" disabled={disabled || !runtime.packageAddress} onClick={() => void controller.runtime.checkPackageAddress()}>Check</Button>
-        <Button variant="outline" disabled={disabled} onClick={() => file.current?.click()}>Choose a file…</Button>
+        <Input className="ui-input" id={addressID} type="text" placeholder={t("runtime.packagePlaceholder")} value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
+        <Button variant="outline" disabled={disabled || !runtime.packageAddress} onClick={() => void controller.runtime.checkPackageAddress()}>{t("runtime.check")}</Button>
+        <Button variant="outline" disabled={disabled} onClick={() => file.current?.click()}>{t("runtime.chooseFile")}</Button>
         <Input ref={file} type="file" hidden disabled={disabled} accept=".tar.gz,.tgz,application/gzip" onChange={event => {
           const selected = event.target.files?.[0]; event.target.value = "";
           if (selected) void controller.runtime.checkPackageFile(selected);
         }}/>
       </div>
-      <p role="status">{runtime.packageChecking ? "Checking the package…" : installing ? `Installing ${packageName(installing)} ${installing.plugin_version}…` : ""}</p>
+      <p role="status">{runtime.packageChecking ? t("runtime.checkingPackage") : installing ? t("runtime.installingPackage", {name: packageName(installing), version: installing.plugin_version}) : ""}</p>
       {runtime.packageError && <p role="alert">{runtime.packageError}</p>}
       <Presence>{pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}</Presence>
     </div>
@@ -236,6 +247,7 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
 }
 
 function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pack: StagedPackage; runtime: RuntimeView; controller: RoomController; membersAvailable: boolean}) {
+  const t = useT();
   const installed = pack.installed_version !== null;
   const plugin = runtime.plugins.find(p => p.plugin_id === pack.plugin_id);
   const name = packageName(pack);
@@ -244,30 +256,32 @@ function PackageConfirmation({pack, runtime, controller, membersAvailable}: {pac
   // Normalize both authorities alike: host case and explicit HTTPS port 443
   // do not imply a different serving host. Keep the original text for display.
   const servedHost = pack.served_by ? new URL(`https://${pack.served_by}`).host : null;
-  return <Dialog open actions="footer" title={installed ? `Replace ${name} ${pack.installed_version} with ${pack.plugin_version}?` : `Install ${name} ${pack.plugin_version}?`}
-    confirmLabel={installed ? "Replace" : "Install"} onClose={() => void controller.runtime.discardPackage()} onConfirm={() => void controller.runtime.installPackage()}>
-    <p className="plugin-source-reference">Plugin: {pack.plugin_id}</p>
-    <p className="plugin-source-reference">From: {pack.source.reference}</p>
-    {pack.served_by && servedHost !== host && <p className="plugin-source-reference">Served by: {pack.served_by}</p>}
-    <p>Fingerprint (SHA-256): <code className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
+  return <Dialog open actions="footer" title={installed ? t("runtime.replaceTitle", {name, installed: pack.installed_version, version: pack.plugin_version}) : t("runtime.installTitle", {name, version: pack.plugin_version})}
+    confirmLabel={installed ? t("runtime.replace") : t("runtime.install")} onClose={() => void controller.runtime.discardPackage()} onConfirm={() => void controller.runtime.installPackage()}>
+    <p className="plugin-source-reference">{t("runtime.pluginLine", {id: pack.plugin_id})}</p>
+    <p className="plugin-source-reference">{t("runtime.fromLine", {source: pack.source.reference})}</p>
+    {pack.served_by && servedHost !== host && <p className="plugin-source-reference">{t("runtime.servedByLine", {host: pack.served_by})}</p>}
+    <p>{t("runtime.fingerprint")} <code className="plugin-source-fingerprint">{pack.archive_sha256}</code></p>
     {installed ? <PluginUpdateEffect pluginID={pack.plugin_id} enabled={Boolean(plugin?.enabled)} controller={controller} membersAvailable={membersAvailable}/>
-      : <p>{webui ? "Start it with teamup open in a terminal." : "It is enabled after it installs."}</p>}
-    <p>Plugins run with your permissions. Install only plugins you trust.</p>
+      : <p>{webui ? t("runtime.startWebui") : t("runtime.enabledAfterInstall")}</p>}
+    <p>{t("runtime.trustWarning")}</p>
   </Dialog>;
 }
 
 function PluginUpdateEffect({pluginID, enabled, controller, membersAvailable}: {pluginID: string; enabled: boolean; controller: RoomController; membersAvailable: boolean}) {
-  return pluginID === "teamup.webui" ? <p>The update is installed now. This page keeps the current version until you stop teamup open in its terminal, start it again and reload this page.</p>
+  const t = useT();
+  return pluginID === "teamup.webui" ? <p>{t("runtime.webuiUpdateEffect")}</p>
     : pluginID === "teamup.session-manager" ? <ManagerUpdateImpact controller={controller} membersAvailable={membersAvailable}/>
-    : <p>{enabled ? "It restarts to apply the update." : "It stays disabled until you enable it."}</p>;
+    : <p>{enabled ? t("runtime.restartsToApply") : t("runtime.staysDisabled")}</p>;
 }
 
 function AvailablePlugin({release,pending,disabled,onInstall}: {release:PluginRelease;pending:boolean;disabled:boolean;onInstall:(version:string)=>void}) {
+  const t = useT();
   const [selected,setSelected] = useState(release.newest_version);
   const version = release.versions.includes(selected) ? selected : release.newest_version;
-  const [name,purpose] = pluginNames[release.plugin_id] ?? [release.plugin_id, ""];
-  return <li className="plugin-row"><div><strong>{name}</strong><span className="hint"> {purpose}</span></div>{pending && <Badge className="plugin-state">Installing…</Badge>}
-    <div className="plugin-actions"><Select aria-label="Version" value={version} disabled={disabled} onChange={event => setSelected(event.target.value)}>{release.versions.map(v => <option key={v} value={v}>{v}</option>)}</Select><Button variant="outline" disabled={disabled} onClick={() => onInstall(version)}>Install</Button></div>
+  const [name,purpose] = pluginNames(release.plugin_id) ?? [release.plugin_id, ""];
+  return <li className="plugin-row"><div><strong>{name}</strong><span className="hint"> {purpose}</span></div>{pending && <Badge className="plugin-state">{t("runtime.installing")}</Badge>}
+    <div className="plugin-actions"><Select aria-label={t("runtime.versionLabel")} value={version} disabled={disabled} onChange={event => setSelected(event.target.value)}>{release.versions.map(v => <option key={v} value={v}>{v}</option>)}</Select><Button variant="outline" disabled={disabled} onClick={() => onInstall(version)}>{t("runtime.install")}</Button></div>
   </li>;
 }
 
@@ -279,26 +293,29 @@ function ManagerUpdateImpact({controller,membersAvailable}:{controller:RoomContr
 }
 
 export function pluginStateText(plugin:PluginStatus):string {
-  if(plugin.runtime_reason==="stop_unconfirmed")return "Stopping — the old process isn't confirmed gone, so nothing was started";
-  if(plugin.component_kind==="client")return "Started from the terminal";
-  if(!plugin.enabled)return "Off";
-  if(plugin.runtime_state==="running")return plugin.service_availability&&plugin.service_availability!=="ready"?`On, ${plugin.service_availability}`:"On";
-  return `On, not running${plugin.last_failure?` (${plugin.last_failure})`:""}${plugin.runtime_reason?` — ${plugin.runtime_reason}`:""}`;
+  if(plugin.runtime_reason==="stop_unconfirmed")return t("runtime.state.stopUnconfirmed");
+  if(plugin.component_kind==="client")return t("runtime.state.fromTerminal");
+  if(!plugin.enabled)return t("runtime.state.off");
+  if(plugin.runtime_state==="running")return plugin.service_availability&&plugin.service_availability!=="ready"?t("runtime.state.onAvail",{availability:plugin.service_availability}):t("runtime.state.on");
+  const failure=plugin.last_failure,reason=plugin.runtime_reason;
+  return failure&&reason?t("runtime.state.notRunningBoth",{failure,reason}):failure?t("runtime.state.notRunningFailure",{failure}):reason?t("runtime.state.notRunningReason",{reason}):t("runtime.state.notRunning");
 }
 
 /** The card's `Running version` row (page.md §18.4). */
 export function runningVersionText(plugin: PluginStatus): string {
-  if (plugin.component_kind === "client") return "not applicable";
-  return plugin.runtime_state === "running" ? plugin.running_version ?? "unknown" : plugin.pinned_version ?? "not running";
+  if (plugin.component_kind === "client") return t("runtime.notApplicable");
+  return plugin.runtime_state === "running" ? plugin.running_version ?? t("runtime.unknown") : plugin.pinned_version ?? t("runtime.notRunningShort");
 }
 /** The card's `Runtime` row (page.md §18.4). */
 export function runtimeRowText(plugin: PluginStatus): string {
-  if (plugin.component_kind === "client") return "Started from the terminal";
-  if (plugin.runtime_reason === "stop_unconfirmed") return "Stopping — the old process isn't confirmed gone, so nothing was started";
-  return `${plugin.runtime_state ?? "not started"}${plugin.runtime_reason ? ` — ${plugin.runtime_reason}` : ""}`;
+  if (plugin.component_kind === "client") return t("runtime.state.fromTerminal");
+  if (plugin.runtime_reason === "stop_unconfirmed") return t("runtime.state.stopUnconfirmed");
+  const state = plugin.runtime_state ?? t("runtime.notStarted");
+  return plugin.runtime_reason ? t("runtime.stateReason", {state, reason: plugin.runtime_reason}) : state;
 }
 
 export function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
+  const t = useT();
   const [error, setError] = useState<string>();
   const card = useRef<HTMLDivElement>(null), name = useRef<HTMLSpanElement>(null);
   const [tipAt, setTipAt] = useState<{left: number; top: number}>();
@@ -317,20 +334,20 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
   }, [plugin.display_name, plugin.plugin_id]);
   const pending = runtime.pluginPending[plugin.plugin_id];
   const act = async (action: "disable" | "stop" | "restart") => {
-    if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm("Disable the agent manager? Its managed agents stop. Conversations and history are kept.")) return;
+    if (action === "disable" && plugin.plugin_id === "teamup.session-manager" && !window.confirm(t("runtime.confirmDisableManager"))) return;
     setError(undefined); try { await controller.runtime.pluginAction(plugin.plugin_id, action); } catch (cause) { setError(describe(cause)); }
   };
   const warning = detailWarning(plugin);
   // The ⚠ is a button, so it can't sit inside the summary (axe nested-interactive); it is placed right after the name instead. It comes first in the DOM, so in the tab order it sits next to the summary.
-  return <div className={warning ? "runtime-card runtime-card-warned" : "runtime-card"} ref={card}>{warning && <span className="runtime-card-tip" style={tipAt ? {insetInlineStart: tipAt.left, insetBlockStart: tipAt.top} : undefined}><InfoTip kind="warning" label={pluginName(plugin)}>{warning}</InfoTip></span>}<details><summary className="ui-details-summary"><Icon name="caret-down" /><strong><span ref={name}>{pluginName(plugin)}</span></strong><Badge>{plugin.state}{plugin.enabled ? " · enabled" : ""}</Badge></summary>
-    <dl className="detail-grid"><dt>Kind</dt><dd>{plugin.component_kind ?? "unknown"}</dd><dt>Selected version</dt><dd>{plugin.observed_version ?? "none"}</dd><dt>Selected manifest</dt><dd>{plugin.manifest_path ?? "none"}</dd><dt>Running version</dt><dd>{runningVersionText(plugin)}</dd><dt>Pinned manifest</dt><dd>{plugin.pinned_manifest_path ?? "none"}</dd><dt>Enabled</dt><dd>{plugin.enabled ? "yes" : "no"}</dd><dt>Runtime</dt><dd>{runtimeRowText(plugin)}</dd><dt>Service availability</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? "unknown" : "not applicable"}</dd></dl>
-    {plugin.last_failure && <p className="validation-error">Last service failure: {plugin.last_failure}</p>}
-    <p>Managed adapters: {plugin.managed_adapters.map(adapterLabel).join(", ") || "none"}</p>
-    {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />Informational resource disclosure</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
+  return <div className={warning ? "runtime-card runtime-card-warned" : "runtime-card"} ref={card}>{warning && <span className="runtime-card-tip" style={tipAt ? {insetInlineStart: tipAt.left, insetBlockStart: tipAt.top} : undefined}><InfoTip kind="warning" label={pluginName(plugin)}>{warning}</InfoTip></span>}<details><summary className="ui-details-summary"><Icon name="caret-down" /><strong><span ref={name}>{pluginName(plugin)}</span></strong><Badge>{plugin.enabled ? t("runtime.stateEnabled", {state: plugin.state}) : plugin.state}</Badge></summary>
+    <dl className="detail-grid"><dt>{t("runtime.kind")}</dt><dd>{plugin.component_kind ?? t("runtime.unknown")}</dd><dt>{t("runtime.selectedVersion")}</dt><dd>{plugin.observed_version ?? t("runtime.none")}</dd><dt>{t("runtime.selectedManifest")}</dt><dd>{plugin.manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.runningVersion")}</dt><dd>{runningVersionText(plugin)}</dd><dt>{t("runtime.pinnedManifest")}</dt><dd>{plugin.pinned_manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.enabledRow")}</dt><dd>{plugin.enabled ? t("runtime.yes") : t("runtime.no")}</dd><dt>{t("runtime.runtime")}</dt><dd>{runtimeRowText(plugin)}</dd><dt>{t("runtime.serviceAvailability")}</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? t("runtime.unknown") : t("runtime.notApplicable")}</dd></dl>
+    {plugin.last_failure && <p className="validation-error">{t("runtime.lastFailure", {failure: plugin.last_failure})}</p>}
+    <p>{t("runtime.managedAdapters", {adapters: plugin.managed_adapters.map(adapterLabel).join(", ") || t("runtime.none")})}</p>
+    {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />{t("runtime.resourceDisclosure")}</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
-    {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}{pending && <p role="status">Pending: {pending}</p>}
-    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>Enable</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label="Enable">Configure Discord settings in a terminal with <code>teamup plugin configure teamup.discord-bridge</code> before enabling. Settings are project-local.</InfoTip>}
-      {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>Disable</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>Stop owned process</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label="Restart explicitly" membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>Restart explicitly</Button>}</>}</div></> : <p>This client is registration-only and manually launched. Project enablement and managed runtime actions do not apply.</p>}
+    {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel={t("runtime.dismissError")} />}{pending && <p role="status">{t("runtime.pendingStatus", {pending})}</p>}
+    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>{t("runtime.enable")}</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label={t("runtime.enable")}><Trans i18n={i18n} i18nKey="runtime.discordConfigure" components={{code: <code>teamup plugin configure teamup.discord-bridge</code>}} /></InfoTip>}
+      {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>{t("runtime.disable")}</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>{t("runtime.stopOwned")}</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label={t("runtime.restartExplicitly")} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>{t("runtime.restartExplicitly")}</Button>}</>}</div></> : <p>{t("runtime.clientNote")}</p>}
   </details></div>;
 }
 
@@ -345,24 +362,25 @@ export function restartImpact(members:Member[]|undefined):RestartImpact {
   }return impact;
 }
 
-export function ManagerRestartButton({plugin,controller,disabled,label="Restart",membersAvailable}:{plugin:PluginStatus;controller:RoomController;disabled?:boolean;label?:string;membersAvailable?:boolean}){
+export function ManagerRestartButton({plugin,controller,disabled,label,membersAvailable}:{plugin:PluginStatus;controller:RoomController;disabled?:boolean;label?:string;membersAvailable?:boolean}){
+  const t=useT();
   const [open,setOpen]=useState(false),[room,setRoom]=useState(()=>controller.current()),[error,setError]=useState<string>();
   useEffect(()=>open?controller.subscribe(setRoom):undefined,[controller,open]);
   const available=membersAvailable??(room.connection==="connected"&&!room.error);
   const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
   const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
-  return <>{error&&<Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel="Dismiss error" />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?"Restart to apply the update?":"Restart the agent manager?"} confirmLabel="Restart" onClose={()=>setOpen(false)} onConfirm={restart}>
+  return <>{error&&<Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel={t("runtime.dismissError")} />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label ?? t("runtime.restart")}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?t("runtime.restartApplyTitle"):t("runtime.restartManagerTitle")} confirmLabel={t("runtime.restart")} onClose={()=>setOpen(false)} onConfirm={restart}>
     <ManagerImpactText impact={impact}/>
   </Dialog>}</>;
 }
 
-function ManagerImpactText({impact}:{impact:RestartImpact}) { return <>
-    <p>Restarting stops every managed agent. Work in progress is interrupted and isn't re-run. Agents set to run come back with their conversation; you may need to ask them to continue.</p>
-    {!impact.loaded?<p>Couldn't check which agents are working</p>:impact.managed===0?<p>No managed agents.</p>:<>
-      {impact.working.length>0&&<p><strong>Working now:</strong> {impact.working.join(", ")}</p>}
-      {impact.unknown.length>0&&<p><strong>Activity unknown:</strong> {impact.unknown.join(", ")}</p>}
-      {impact.idle>0&&<p><strong>Idle:</strong> {impact.idle}</p>}
-      {impact.offline>0&&<p><strong>Not connected now:</strong> {impact.offline}. They are not running now; agents set to run may start after the restart.</p>}
+function ManagerImpactText({impact}:{impact:RestartImpact}) { const t=useT(); return <>
+    <p>{t("runtime.restartImpact")}</p>
+    {!impact.loaded?<p>{t("runtime.impactUnknown")}</p>:impact.managed===0?<p>{t("runtime.noManaged")}</p>:<>
+      {impact.working.length>0&&<p><strong>{t("runtime.workingNow")}</strong> {impact.working.join(", ")}</p>}
+      {impact.unknown.length>0&&<p><strong>{t("runtime.activityUnknown")}</strong> {impact.unknown.join(", ")}</p>}
+      {impact.idle>0&&<p><strong>{t("runtime.idle")}</strong> {impact.idle}</p>}
+      {impact.offline>0&&<p><strong>{t("runtime.notConnected")}</strong> {t("runtime.notConnectedAfter", {count: impact.offline})}</p>}
     </>}
   </>; }
 

@@ -11,6 +11,7 @@ import type {RoomController} from "./state";
 import {Alert, Badge, Button, ListRow, Time, TruncatedText, usePhone} from "./ui";
 import {failureText} from "./failure";
 import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
+import {t, useT} from "./i18n";
 
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number | null}
@@ -66,7 +67,7 @@ export function focusSelectedHalf(controls: {querySelector(selector: string): {f
   half?.focus();
   return half != null;
 }
-export function questionsSwitchName(phone: boolean): string { return phone ? "Questions" : "Show"; }
+export function questionsSwitchName(phone: boolean): string { return phone ? t("questionsView.title") : t("questionsView.show"); }
 export function QuestionsView({snapshot, revision, controller, store, memberByID, open, openMessage, onChannel, headingControls}: {
   snapshot: RoomSnapshot; revision: number | undefined; controller: QuestionsController; store: QuestionStore; memberByID: Map<string, Member>;
   /** Opens a source message in its channel; false when it is gone. */
@@ -76,6 +77,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   /** The conversation heading owns page controls; omitted only by isolated unit renders. */
   headingControls?: Element | null;
 }) {
+  const t = useT();
   const [tab, setTab] = useState<Tab>("open");
   const phone = usePhone();
   const [results, setResults] = useState<Results>();
@@ -159,7 +161,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
   const gone = (message: Message) => {
     goneIDs.current.add(message.id);
     if (current.current) { current.current = {...current.current, items: current.current.items.filter(item => item.id !== message.id)}; setResults(current.current); }
-    setSelected(undefined); setNotice("This message isn't available.");
+    setSelected(undefined); setNotice(t("questionsView.gone"));
   };
   const switchTab = (next: Tab) => {
     if (next === tab) return;
@@ -173,15 +175,15 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     return <section className="questions-view question-detail messages-region" aria-labelledby="question-detail-heading">
       {headingControls ? createPortal(<span className="question-detail-heading-spacer" aria-hidden="true" />, headingControls) : null}
       <div className="question-detail-bar">
-        <Button variant="link" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>All questions</Button>
+        <Button variant="link" type="button" className="question-link" onClick={() => { back.current = selected.id; setSelected(undefined); }}>{t("questionsView.all")}</Button>
       </div>
       <h3 id="question-detail-heading" ref={detailHeading} tabIndex={-1} className="question-detail-heading">
-        {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · no longer active</span>}</h3>
-      <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? "deleted channel"}</span>
+        {name(message.sender_member_id)}{asker?.membership === "dismissed" && <span className="question-inactive"> · {t("questionsView.inactive")}</span>}</h3>
+      <p className="question-detail-meta"><span># {channelName(message.channel_id) ?? t("questionsView.deletedChannel")}</span>
         <Time value={message.created_at} />
-        <Button variant="link" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>Open the message</Button>
+        <Button variant="link" type="button" className="question-link" onClick={() => { setNotice(undefined); detailOpen.run(async () => { if (await open(message) === false) gone(message); }); }}>{t("questionsView.openMessage")}</Button>
         {detailOpen.failed && <span className="question-open-failure">{detailOpen.retry}</span>}</p>
-      {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">These questions were deleted with their channel.</p> : <>
+      {controller.questionGone(message.id) ? <p className="question-notice result-failure" role="status">{t("questionsView.deleted")}</p> : <>
         <div className="question-source" tabIndex={0}>{message.mentions?.length?<MentionMarkdown message={message} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:message.content.text}</div>
         <QuestionForm message={message} viewerID={viewerID} channelArchived={archived(message.channel_id)} names={name} controller={controller}
           store={store} variant="detail" openMessage={openMessage} />
@@ -193,25 +195,25 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     // The open list follows terminal truth at once, before its next read.
     .filter((item) => tab !== "open" || item.question_batch?.state === "open");
   const controls = <div className="segmented" role="group" aria-label={questionsSwitchName(phone)}>
-      <Button variant={tab === "open" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>Needs your answer
-        {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={`, ${results!.total} waiting`}>{results!.total}</Badge>}</Button>
-      <Button variant={tab === "answered" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>Answered</Button>
+      <Button variant={tab === "open" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "open"} onClick={() => switchTab("open")}>{t("questionsView.needsAnswer")}
+        {tab === "open" && (results?.total ?? 0) > 0 && <Badge className="question-count-badge" count tone="accent" aria-label={t("questionsView.waiting", {count: results!.total})}>{results!.total}</Badge>}</Button>
+      <Button variant={tab === "answered" ? "default" : "outline"} size="sm" type="button" aria-pressed={tab === "answered"} onClick={() => switchTab("answered")}>{t("questionsView.answered")}</Button>
     </div>;
-  return <section className="questions-view messages-region" aria-label="Questions" aria-busy={busy}>
+  return <section className="questions-view messages-region" aria-label={t("questionsView.title")} aria-busy={busy}>
     {headingControls === undefined ? controls : headingControls ? createPortal(controls, headingControls) : null}
     {notice && <p className="question-notice result-failure" role="alert"><span>{notice}</span></p>}
-    {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? "No questions waiting for you." : "No answered questions yet."}</p>}
+    {items?.length === 0 && !error && <p className="empty" role="status">{tab === "open" ? t("questionsView.noneOpen") : t("questionsView.noneAnswered")}</p>}
     {items && items.length > 0 && <ol className="question-rows ui-list" ref={listRef}>
       {items.map((message) => {
         const asker = memberByID.get(message.sender_member_id);
         const body=message.mentions?.length?<MentionPreview interactive={false} message={message} limit={120} members={memberByID} channels={snapshot.channels} selfID={viewerID} controller={controller as RoomController} onChannel={onChannel}/>:excerpt(message);
         return <ListRow key={message.id} className="question-row" dataAttributes={{"data-question-id":message.id}} media={<Avatar memberID={message.sender_member_id} size={24}/>} title={name(message.sender_member_id)}
-          meta={<>{asker?.membership === "dismissed"&&<span>no longer active</span>}<TruncatedText text={`# ${channelName(message.channel_id)??"deleted channel"}`}/></>}
+          meta={<>{asker?.membership === "dismissed"&&<span>{t("questionsView.inactive")}</span>}<TruncatedText text={`# ${channelName(message.channel_id)??t("questionsView.deletedChannel")}`}/></>}
           time={<Time value={message.created_at}/>} summary={excerpt(message)} body={body} footer={questionCount(message.question_batch?.questions.length??0)} onActivate={()=>setSelected(message)}/>;
       })}
     </ol>}
-    {error ? <Alert tone="error" title="Couldn't load questions." detail={error} action={{label:"Retry",onClick:()=>void run(results ? "refresh" : "first")}} />
-      : results?.hasMore && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run("more")} label={busy ? "Loading…" : "More questions"} />}
-    {!results && !error && <p className="empty" role="status">Loading…</p>}
+    {error ? <Alert tone="error" title={t("questionsView.loadFailed")} detail={error} action={{label:t("questionsView.retry"),onClick:()=>void run(results ? "refresh" : "first")}} />
+      : results?.hasMore && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run("more")} label={busy ? t("questionsView.loading") : t("questionsView.more")} />}
+    {!results && !error && <p className="empty" role="status">{t("questionsView.loading")}</p>}
   </section>;
 }

@@ -1,11 +1,14 @@
 import type { BadgeTone } from "./ui";
+import { t } from "./i18n";
 import type { Member, WorkerHost, WorkerCommand } from "./types";
 export interface RowBadge {
     label: string;
     tone: BadgeTone;
     busy?: boolean;
+    /** Which plain state the label shows (for code that must not compare translated text); absent for any other label. */
+    kind?: "online" | "offline" | "busy" | "idle";
 }
-const humanBadges = { available: { label: "Available", tone: "success" }, busy: { label: "Busy", tone: "danger" }, away: { label: "Away", tone: "warning" } } as const;
+const humanBadges = () => ({ available: { label: t("memberRow.available"), tone: "success" }, busy: { label: t("memberRow.busy"), tone: "danger", kind: "busy" }, away: { label: t("memberRow.away"), tone: "warning" } } as const);
 export const isManaged = (member: Pick<Member, "control_mode">) => member.control_mode === "managed";
 export const hostOffline = (member: Member, hosts: WorkerHost[]) => isManaged(member) && Boolean(member.worker) && !hosts.some(host => host.host_id === member.worker!.host_id);
 export interface AdapterOffer {compact: boolean; stop_task: boolean; change_model: boolean; autocompact: boolean}
@@ -34,22 +37,22 @@ export function workerActions(member: Member, hostOffline: boolean, offer: Adapt
 /** Managed state comes only from the host's member report; mail pause does not stop the app. */
 export function memberBadge(member: Member, pending?: Pick<WorkerCommand, "kind" | "state">): RowBadge {
     if (member.kind === "human") {
-        const declared = member.human_status && humanBadges[member.human_status.state];
-        if (member.presence !== "online") return { label: declared?.label ?? "Offline", tone: "outline" };
-        return declared ?? { label: "Online", tone: "success" };
+        const declared = member.human_status && humanBadges()[member.human_status.state];
+        if (member.presence !== "online") return declared ? { label: declared.label, tone: "outline", kind: "kind" in declared ? declared.kind : undefined } : { label: t("memberRow.offline"), tone: "outline", kind: "offline" };
+        return declared ?? { label: t("memberRow.online"), tone: "success", kind: "online" };
     }
     if (isManaged(member)) {
         const worker = member.worker;
-        const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: "Creating…", tone: "neutral", busy: true } : { label: "Not reported yet", tone: "outline" }) : worker.state === "starting" ? { label: "Starting", tone: "neutral", busy: true } : worker.state === "recovering" ? { label: "Recovering", tone: "warning", busy: true } : worker.state === "limited" ? { label: "Limit reached", tone: "warning" } : worker.state === "stopped" ? { label: "Stopped", tone: "outline" } : worker.state === "needs_you" ? { label: "Needs you", tone: "warning" } : worker.state !== "running" ? { label: worker.state, tone: "outline" } : worker.sub_state === "busy" ? { label: "Busy", tone: "accent" } : { label: "Idle", tone: "neutral" };
-        return { ...badge, label: badge.label + (member.mail_paused ? " · messages paused" : "") };
+        const badge: RowBadge = !worker ? (pending?.state === "pending" && (pending.kind === "create" || pending.kind === "add_existing") ? { label: t("memberRow.creating"), tone: "neutral", busy: true } : { label: t("memberRow.notReported"), tone: "outline" }) : worker.state === "starting" ? { label: t("memberRow.starting"), tone: "neutral", busy: true } : worker.state === "recovering" ? { label: t("memberRow.recovering"), tone: "warning", busy: true } : worker.state === "limited" ? { label: t("memberRow.limitReached"), tone: "warning" } : worker.state === "stopped" ? { label: t("memberRow.stopped"), tone: "outline" } : worker.state === "needs_you" ? { label: t("memberRow.needsYou"), tone: "warning" } : worker.state !== "running" ? { label: worker.state, tone: "outline" } : worker.sub_state === "busy" ? { label: t("memberRow.busy"), tone: "accent", kind: "busy" } : { label: t("memberRow.idle"), tone: "neutral", kind: "idle" };
+        return { ...badge, label: badge.label + (member.mail_paused ? t("memberRow.pausedSuffix") : ""), kind: member.mail_paused ? undefined : badge.kind };
     }
     if (member.presence !== "online")
-        return { label: member.mail_paused ? "Messages paused" : "Offline", tone: "outline" };
+        return { label: member.mail_paused ? t("memberRow.messagesPaused") : t("memberRow.offline"), tone: "outline", kind: member.mail_paused ? undefined : "offline" };
     const activity = member.activity;
     if (!activity || activity.historical)
-        return { label: member.mail_paused ? "Unknown · messages paused" : "Unknown", tone: "outline" };
-    const badge = ({ busy: { label: "Busy", tone: "accent" }, waiting: { label: "Waiting", tone: "warning" }, idle: { label: "Idle", tone: "neutral" }, unavailable: { label: "Unavailable", tone: "warning" }, unknown: { label: "Unknown", tone: "outline" } } as const)[activity.status] ?? { label: "Unknown", tone: "outline" };
-    return {...badge, label: badge.label + (member.mail_paused ? " · messages paused" : "")};
+        return { label: member.mail_paused ? t("memberRow.unknownPaused") : t("memberRow.unknown"), tone: "outline" };
+    const badge = ({ busy: { label: t("memberRow.busy"), tone: "accent", kind: "busy" }, waiting: { label: t("memberRow.waiting"), tone: "warning" }, idle: { label: t("memberRow.idle"), tone: "neutral", kind: "idle" }, unavailable: { label: t("memberRow.unavailable"), tone: "warning" }, unknown: { label: t("memberRow.unknown"), tone: "outline" } } as const)[activity.status] ?? { label: t("memberRow.unknown"), tone: "outline" };
+    return {...badge, label: badge.label + (member.mail_paused ? t("memberRow.pausedSuffix") : ""), kind: member.mail_paused || !("kind" in badge) ? undefined : badge.kind};
 }
 export interface RowFact {
     kind: "task";
@@ -63,12 +66,12 @@ export function rowStatus(member: Member, pending?: Pick<WorkerCommand, "kind" |
     fact: RowFact | undefined;
 } {
     const badge = memberBadge(member, pending);
-    const text = workerActivity(member) ?? (badge.label.startsWith("Busy") ? member.runtime?.title?.text : undefined);
+    const text = workerActivity(member) ?? (badge.label.startsWith(t("memberRow.busy")) ? member.runtime?.title?.text : undefined);
     return {badge, fact: text ? {kind: "task", text, warn: false} : undefined};
 }
 export const workerBusy = (member: Member): boolean => isManaged(member) && member.worker?.state === "running" && member.worker.sub_state === "busy";
 export const workerActivity = (member: Member): string | undefined => workerBusy(member) ? member.worker?.activity?.text : undefined;
-export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => isManaged(member) ? app : ["Unmanaged", app].filter(Boolean).join(" · ");
+export const cardChipText = (member: Pick<Member, "control_mode">, app: string | undefined) => isManaged(member) ? app : [t("memberRow.unmanaged"), app].filter(Boolean).join(" · ");
 
 /** Whether a click is on the row itself: inside it in the page, and not on one of its controls. A click inside a card the row opened (drawn in a portal) bubbles to the row through React and is neither. */
 export function isRowBodyClick(row: Element, target: EventTarget | null): boolean {

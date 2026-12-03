@@ -1,15 +1,16 @@
+import {t} from "./i18n";
 /** One model the picker can offer: its full ID ("provider/name") and, when the manager gives one, a display name. */
 export interface PickableModel { model: string; display_name?: string }
 
 export interface ModelRow { model: string; name: string }
 export interface ModelGroup { provider: string; rows: ModelRow[] }
 
-const otherGroup = "Other";
+const otherGroup = (): string => t("modelPicker.other");
 
 /** The provider is the text before the first "/"; an ID without one belongs to "Other". */
 export function providerOf(model: string): string {
   const slash = model.indexOf("/");
-  return slash > 0 ? model.slice(0, slash) : otherGroup;
+  return slash > 0 ? model.slice(0, slash) : otherGroup();
 }
 
 /** What a row shows: the model's own name without its provider prefix, or the manager's display name. */
@@ -38,6 +39,6 @@ export function groupModels(models: PickableModel[], query: string): ModelGroup[
     groups.set(provider, rows);
   }
   return [...groups.entries()]
-    .sort(([left], [right]) => left === otherGroup ? 1 : right === otherGroup ? -1 : collator.compare(left, right))
+    .sort(([left], [right]) => left === otherGroup() ? 1 : right === otherGroup() ? -1 : collator.compare(left, right))
     .map(([provider, rows]) => ({provider, rows: rows.sort((left, right) => collator.compare(left.name, right.name) || collator.compare(left.model, right.model))}));
 }

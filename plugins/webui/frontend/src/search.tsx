@@ -12,6 +12,7 @@ import {EXCERPT_LEAD_PHONE, excerptLead, shownExcerpt} from "./search-excerpt";
 import {unreadFor} from "./composition";
 import {Alert, Badge, Button, Input, ListRow, Time, usePhone} from "./ui";
 import {failureText} from "./failure";
+import {useT} from "./i18n";
 import {openModalSelector} from "./ui/modal";
 import {openFailureText} from "./open-failure";
 
@@ -46,6 +47,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   open: (message: Message) => Promise<boolean | undefined>;
   onChannel:(id:string)=>void;
 }) {
+  const t = useT();
   const [query, setQuery] = useState("");
   // At phone width search is a button until asked for (AT-361 PL-1); Back and Escape return focus to it.
   const phone = usePhone();
@@ -136,13 +138,13 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   const openResult = async (message: Message) => {
     const mine = ++openAttempt.current;
     setNotice(undefined); setOpenFailed(undefined);
-    try { if (await open(message) === false && mine === openAttempt.current) setNotice("This message isn't available."); }
+    try { if (await open(message) === false && mine === openAttempt.current) setNotice(t("search.messageGone")); }
     catch { if (mine === openAttempt.current) setOpenFailed(message); }
   };
   return <div ref={panelRef as RefObject<HTMLDivElement | null>} className="banner-search" onKeyDown={(event) => {
     if (event.key === "Escape" && expanded) { event.preventDefault(); event.stopPropagation(); close(); if (phone) focusSearchButton.current = true; else inputRef.current?.focus(); }
   }} data-phone-search={phone ? (expanded ? "open" : "closed") : undefined} onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) close(); }}>
-    {phone && !expanded && <IconButton buttonRef={searchButton} className="search-open-button" icon="search" label="Search" onClick={expand} />}
+    {phone && !expanded && <IconButton buttonRef={searchButton} className="search-open-button" icon="search" label={t("search.open")} onClick={expand} />}
     <form role="search" className="search-form" onSubmit={(event) => {
       event.preventDefault();
       // Enter searches now; the pending pause would otherwise search again
@@ -152,8 +154,8 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       if (!stale && answered(results)) return;
       void run(false);
     }}>
-      {phone && expanded && <IconButton className="search-back-button" type="button" icon="back" label="Close search" onClick={() => { focusSearchButton.current = true; close(); }} />}
-      <span className="search-input-wrap"><Icon name="search" /><Input className="ui-input" ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label="Search messages" aria-describedby={expanded ? statusID : undefined} placeholder="Search"
+      {phone && expanded && <IconButton className="search-back-button" type="button" icon="back" label={t("search.close")} onClick={() => { focusSearchButton.current = true; close(); }} />}
+      <span className="search-input-wrap"><Icon name="search" /><Input className="ui-input" ref={inputRef} type="search" role="combobox" aria-autocomplete="none" aria-label={t("search.messages")} aria-describedby={expanded ? statusID : undefined} placeholder={t("search.placeholder")}
         aria-haspopup="dialog" aria-expanded={expanded} aria-controls={expanded ? `${statusID}-popup` : undefined}
         onFocus={() => { if (!expanded) expand(); }} onClick={expand}
         onKeyDown={(event) => { if (event.key === "ArrowDown" && expanded) {
@@ -161,29 +163,29 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           if (first) { event.preventDefault(); first.focus(); }
         } }}
         aria-invalid={tooLong || undefined} value={query} onChange={(event) => { if (event.target.value) expand(); else if (!phone) close(); setQuery(event.target.value); }} />
-        {phone && expanded && query !== "" && <IconButton className="search-clear-button" type="button" icon="circleX" label="Clear search" onClick={() => { setQuery(""); inputRef.current?.focus(); }} />}</span>
+        {phone && expanded && query !== "" && <IconButton className="search-clear-button" type="button" icon="circleX" label={t("search.clear")} onClick={() => { setQuery(""); inputRef.current?.focus(); }} />}</span>
     </form>
-    {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label="Search messages">
-      <div className="search-scope" role="group" aria-label="Where to search">
-        <label className="ui-choice"><Input className="ui-choice-mark" type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />All channels</label>
+    {expanded && <section id={`${statusID}-popup`} className="search-dropdown" role="dialog" aria-modal="false" aria-label={t("search.messages")}>
+      <div className="search-scope" role="group" aria-label={t("search.where")}>
+        <label className="ui-choice"><Input className="ui-choice-mark" type="radio" name="search-scope" checked={scope === "all"} onChange={() => setScope("all")} />{t("search.allChannels")}</label>
         <label className="ui-choice"><Input className="ui-choice-mark" type="radio" name="search-scope" checked={scope === "channel"} disabled={!channelID} onChange={() => setScope("channel")} />
-          This channel{channelID ? ` (# ${channelName(channelID)})` : ""}</label>
+          {channelID ? t("search.thisChannelNamed", {name: channelName(channelID)}) : t("search.thisChannel")}</label>
       </div>
     <p id={statusID} className="field-note" role="status" aria-live="polite">
-      {openFailed ? <><span>{openFailureText}</span> <Button variant="outline" size="sm" type="button" onClick={() => void openResult(openFailed)}>Retry</Button></> : tooLong ? "The search text is longer than 8 KB." : error ? "" : busy && !results ? "Searching…"
-        : results && results.query.trim() ? (count === 0 ? "No messages match." : `${count}${results.hasMore ? "+" : ""} ${count === 1 ? "result" : "results"}`) : ""}
+      {openFailed ? <><span>{openFailureText}</span> <Button variant="outline" size="sm" type="button" onClick={() => void openResult(openFailed)}>{t("search.retry")}</Button></> : tooLong ? t("search.tooLong") : error ? "" : busy && !results ? t("search.searching")
+        : results && results.query.trim() ? (count === 0 ? t("search.noMatch") : t("search.results", {count, plus: results.hasMore ? "+" : ""})) : ""}
     </p>
     {notice && <p className="notice warning" role="alert">{notice}</p>}
     {results && count > 0 && <ol className="search-results ui-list" data-stale={stale} aria-busy={stale}>
       {results.messages.map((message) => {const activate=()=>openResult(message);const sender=messageSenderName(message, memberByID);
         const excerpt=message.search_excerpt?.text??message.content.text;
         return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
-          meta={<><RowChannel name={channelName(message.channel_id)}/>{message.priority==="urgent"&&<Badge tone="danger">Urgent</Badge>}{message.priority==="low"&&<Badge tone="neutral">Low</Badge>}<RowFacts message={message}/></>}
+          meta={<><RowChannel name={channelName(message.channel_id)}/>{message.priority==="urgent"&&<Badge tone="danger">{t("search.urgent")}</Badge>}{message.priority==="low"&&<Badge tone="neutral">{t("search.low")}</Badge>}<RowFacts message={message}/></>}
           time={<Time value={message.created_at}/>} unread={unreadFor(message,room.snapshot?.caller.member_id)} summary={message.content.text ? excerpt : message.attachments?.find(file => file.id === message.search_files?.[0]?.attachment_id)?.file_name ?? ""} onActivate={()=>void activate()}
           body={<SearchResultBody message={message} excerpt={message.mentions?.length?<MentionSearchExcerpt interactive={false} message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt lead={excerptLead(phone)} excerpt={message.search_excerpt} format={message.content.format}/>}/>}/>;})}
     </ol>}
-    {error && <Alert tone="error" title={results&&!stale?"Couldn’t load more results.":"Couldn’t search messages."} detail={error} action={{label:"Retry",onClick:()=>void run(Boolean(results?.hasMore&&!stale))}} />}
-    {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? "Loading more results…" : "More results"} />}
+    {error && <Alert tone="error" title={results&&!stale?t("search.loadMoreFailed"):t("search.searchFailed")} detail={error} action={{label:t("search.retry"),onClick:()=>void run(Boolean(results?.hasMore&&!stale))}} />}
+    {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? t("search.loadingMore") : t("search.more")} />}
     </section>}
   </div>;
 }
@@ -191,9 +193,10 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
 /** The excerpt with its matched spans marked; code points, never markup. */
 /** `lead` windows the text (MB-5a for the row's excerpt, MB-5b for a file name): it starts at most that many characters before the first match. Without it the text is shown whole from its start. */
 export function Excerpt({excerpt, format, className = "search-excerpt", lead}: {excerpt?: SearchExcerpt; format?: string; className?: string; lead?: number}) {
+  const t = useT();
   // The core sends an excerpt with every result; a response without one is
   // said to be so rather than shown as if it were one.
-  if (!excerpt) return <span className={`${className} field-note`}>No excerpt for this result; open it to read the message.</span>;
+  if (!excerpt) return <span className={`${className} field-note`}>{t("search.noExcerpt")}</span>;
   if (format && isMarkdown(format)) excerpt = {...excerpt, ...plainMarkdownExcerpt(excerpt.text, excerpt.ranges)};
   if (lead !== undefined) {
     const shown = shownExcerpt(excerpt, [], lead);
@@ -214,11 +217,12 @@ export function Excerpt({excerpt, format, className = "search-excerpt", lead}: {
 
 /** Search names remain literal text; ranges use the same code-point marking as excerpts. Only the first matched name is trimmed to start near its match (MB-5b); the others are shown whole with their ranges marked. */
 export function SearchResultBody({message, excerpt}: {message: Message; excerpt?: React.ReactNode}) {
+  const t = useT();
   const files = (message.search_files ?? []).flatMap(match => {
     const file = message.attachments?.find(file => file.id === match.attachment_id);
     return file ? [{name: file.file_name, ranges: match.ranges, id: file.id}] : [];
   });
   return <>{message.content.text && excerpt}{files.length > 0 && <span className="search-files" title={files.map(file => file.name).join(", ")}>
-    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt className="search-file-name" lead={index === 0 ? EXCERPT_LEAD_PHONE : undefined} excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` and ${files.length - 3} more`}
+    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt className="search-file-name" lead={index === 0 ? EXCERPT_LEAD_PHONE : undefined} excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` ${t("search.andMore", {count: files.length - 3})}`}
   </span>}</>;
 }

@@ -9,6 +9,7 @@ import type {ConfigSettingsStore} from "./config-settings";
 import {UsageDismissals, usageLines, usageRefreshMilliseconds, usageWarnPercent, type UsageLine} from "./usage-summary";
 import {capitalizeWindowName} from "./usage-window-label";
 import {Presence} from "./presence";
+import {t, useT} from "./i18n";
 
 export interface UsageSummary {
   lines: UsageLine[];
@@ -34,13 +35,14 @@ export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSe
   const at = now();
   dismissals.current.settle(new Set(lines.filter((line) => line.warn).map((line) => line.key)));
   const notices: Notice[] = lines.filter((line) => line.warn && !dismissals.current.isDismissed(line, at)).map((line) => ({
-    key: `usage:${line.key}`, tone: "warning", title: line.noticeTitle, detail: line.noticeDetail, dismissLabel: "Dismiss usage warning",
+    key: `usage:${line.key}`, tone: "warning", title: line.noticeTitle, detail: line.noticeDetail, dismissLabel: t("usage.dismissWarning"),
     onDismiss: () => { dismissals.current.dismiss(line); setTick((value) => value + 1); }}));
   return {lines, notices};
 }
 
 /** The Members heading's usage gauge; the summary and warning notices share the same lines. */
 export function UsageMeter({lines}: {lines: UsageLine[]}) {
+  const t = useT();
   const touch = useHoverNone();
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false), [pinned, setPinned] = useState(false);
@@ -68,11 +70,11 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
   const highest = Math.max(...(fresh.length ? fresh : lines).map(line => line.percent));
   const warn = lines.some(line => line.warn);
   return <>
-    <Button ref={setAnchor} variant="ghost" size="icon" className="usage-gauge" aria-label={`Usage: ${highest}% highest`} aria-haspopup="dialog" aria-expanded={open} data-warn={warn || undefined} data-historical={!fresh.length || undefined}
+    <Button ref={setAnchor} variant="ghost" size="icon" className="usage-gauge" aria-label={t("usage.highest", {percent: highest})} aria-haspopup="dialog" aria-expanded={open} data-warn={warn || undefined} data-historical={!fresh.length || undefined}
       onPointerEnter={enter} onPointerLeave={leave} onClick={() => {clear(); if (pinned) close(); else {setPinned(true); setOpen(true);}}}>
       <Icon name="gauge" percent={highest}/>
     </Button>
-    <Presence reuse>{open && <Popover anchor={anchor} open label="Usage" side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={(next, details) => {
+    <Presence reuse>{open && <Popover anchor={anchor} open label={t("usage.title")} side="bottom" align="end" className="usage-popover" onPointerEnter={enter} onPointerLeave={leave} initialFocus={pinned ? title : false} finalFocus={false} onOpenChange={(next, details) => {
       // The external gauge owns its toggle. A touch compatibility mousedown
       // must not dismiss it before the gauge's click can read the pinned state.
       if (details.reason === "outside-press" && details.event.target instanceof Node && anchor?.contains(details.event.target)) {
@@ -80,7 +82,7 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
       }
       if (!next) close();
     }}>
-        <h3 ref={title} id={titleID} tabIndex={-1}>Usage</h3>
+        <h3 ref={title} id={titleID} tabIndex={-1}>{t("usage.title")}</h3>
         <div className="ui-meter-list usage-apps">{[...groupUsage(lines)].map(([app, windows]) => {
           const historical = windows.filter(line => !line.fresh);
           const shared = historical.length > 1 && historical.every(line => line.observedAt === historical[0].observedAt) ? historical[0].observedAt : undefined;
@@ -88,12 +90,12 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
             <h4>{app}</h4>
             <ul aria-label={app}>{windows.map(line => <li className="ui-meter-row" key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
               <span>{capitalizeWindowName(line.window)}</span>
-              <span role="meter" className="limit-track" aria-label={`${line.app} ${line.window} limit`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
+              <span role="meter" className="limit-track" aria-label={t("usage.limit", {app: line.app, window: line.window})} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
                 <span className="limit-fill" data-gradient style={{width: `${Math.min(100, Math.max(0, line.percent))}%`, "--limit-hue": limitHue(line.percent)} as React.CSSProperties}/>
               </span>
-              <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : <span className={shared ? "visually-hidden" : undefined}> as of {formatTime(line.observedAt)}</span>}</span>
+              <span title={fullTime(line.fresh ? line.resetsAt ?? line.observedAt : line.observedAt)}>{line.percent}%{line.fresh ? line.resetsAt ? ` · ${formatTime(line.resetsAt)}` : "" : <span className={shared ? "visually-hidden" : undefined}>{" "}{t("usage.asOf", {time: formatTime(line.observedAt)})}</span>}</span>
             </li>)}</ul>
-            {shared && <p className="usage-freshness" title={fullTime(shared)} aria-hidden="true">as of {formatTime(shared)}</p>}
+            {shared && <p className="usage-freshness" title={fullTime(shared)} aria-hidden="true">{t("usage.asOf", {time: formatTime(shared)})}</p>}
           </section>;
         })}</div>
     </Popover>}</Presence>

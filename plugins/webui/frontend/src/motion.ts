@@ -1,5 +1,6 @@
 import {useEffect, useSyncExternalStore} from "react";
 import {usePreference} from "./browser-storage";
+import {t} from "./i18n";
 
 /**
  * The Animations choice (AT-364, MO-6): remembered in this browser like the theme. `system` follows the system's
@@ -8,7 +9,10 @@ import {usePreference} from "./browser-storage";
 export type MotionChoice = "system" | "normal" | "fast" | "off";
 export type Motion = "normal" | "fast" | "off";
 export const motionChoices: readonly MotionChoice[] = ["system", "normal", "fast", "off"];
-export const motionLabels: Record<MotionChoice, string> = {system: "System", normal: "Normal", fast: "Fast", off: "Off"};
+/** Read at render, so the labels follow the page language. */
+export const motionLabels: Record<MotionChoice, string> = {
+  get system() { return t("motion.system"); }, get normal() { return t("motion.normal"); }, get fast() { return t("motion.fast"); }, get off() { return t("motion.off"); }
+};
 /** The motion a choice gives: `System` is `Off` when the system asks for reduced motion, otherwise `Normal`. */
 export function resolveMotion(choice: MotionChoice, reduce: boolean): Motion {
   return choice === "system" ? (reduce ? "off" : "normal") : choice;

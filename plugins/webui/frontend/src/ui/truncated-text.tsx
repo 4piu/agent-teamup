@@ -1,5 +1,6 @@
 import {memo, useLayoutEffect, useRef, useState} from "react";
 import {copyText} from "../copy-text";
+import {useT} from "../i18n";
 import {IconButton} from "./icon-button";
 
 /** Splits a value for a middle ellipsis: the tail keeps the end of a path or ID, the head takes the rest. */
@@ -14,6 +15,7 @@ export function splitMiddle(text: string, tail = 14): {head: string; tail: strin
  * path, an ID). For a filename, the extension stays visible even when a short name needs clipping.
  */
 export const TruncatedText = memo(function TruncatedText({text, middle, filename, mono, copyLabel, className}: {text: string; middle?: boolean; filename?: boolean; mono?: boolean; copyLabel?: string; className?: string}) {
+  const t = useT();
   const [copied, setCopied] = useState<"copied" | "failed">();
   const box = useRef<HTMLSpanElement>(null);
   const [fitted, setFitted] = useState<{text: string; label: string}>();
@@ -62,6 +64,6 @@ export const TruncatedText = memo(function TruncatedText({text, middle, filename
       {filename && fitted?.text === text && <span className="ui-truncated-fitted" aria-hidden="true">{fitted.label}</span>}
     </span>
     {copyLabel && <IconButton icon="copy" label={copyLabel} variant="ghost" onClick={() => void copy()} />}
-    {copyLabel && <span className="visually-hidden" role="status">{copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : ""}</span>}
+    {copyLabel && <span className="visually-hidden" role="status">{copied === "copied" ? t("ui.copied") : copied === "failed" ? t("ui.copyFailed") : ""}</span>}
   </span>;
 });

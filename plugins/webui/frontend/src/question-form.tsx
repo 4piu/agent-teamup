@@ -1,4 +1,5 @@
 import {useOpenFailure} from "./open-failure";
+import {useT} from "./i18n";
 import {useEffect, useId, useReducer, useRef, useState} from "react";
 import {Icon, IconButton} from "./icons";
 import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed, clearSelection, firstMissing, isBlank, questionCount, retryPending,
@@ -34,7 +35,7 @@ function useStore(store: QuestionStore): void {
   useEffect(() => store.subscribe(bump), [store]);
 }
 
-const stateLabel = (batch: QuestionBatch) => batch.state === "open" ? "waiting" : batch.state;
+const stateLabel = (t: (key: string) => string, batch: QuestionBatch) => batch.state === "open" ? t("question.stateWaiting") : batch.state === "withdrawn" ? t("question.stateWithdrawn") : batch.state === "answered" ? t("question.stateAnswered") : batch.state;
 
 /**
  * One batch of questions, inline on its message or in the Questions detail,
@@ -44,6 +45,7 @@ const stateLabel = (batch: QuestionBatch) => batch.state === "open" ? "waiting" 
  * itself.
  */
 export function QuestionForm({message, viewerID, channelArchived, names, controller, store, variant, openMessage}: QuestionFormProps) {
+  const t = useT();
   const [replyGone, setReplyGone] = useState(false);
   const replyOpen = useOpenFailure(`${message.id}:${message.question_batch?.reply_message_id ?? ""}`);
   useStore(store);
@@ -73,8 +75,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const report = (outcome: SubmitOutcome | undefined) => {
     if (!outcome || outcome.kind === "answered" || outcome.kind === "uncertain") { setNotice(undefined); return; }
     if (outcome.kind === "refused") setNotice({tone: "error", text: outcome.message});
-    else if (outcome.kind === "gone") setNotice({tone: "error", text: "These questions were deleted with their channel."});
-    else setNotice({tone: "warning", text: `Your answers were not saved: these questions were already ${outcome.state === "withdrawn" ? "withdrawn" : "answered"}.`});
+    else if (outcome.kind === "gone") setNotice({tone: "error", text: t("question.deletedWithChannel")});
+    else setNotice({tone: "warning", text: t(outcome.state === "withdrawn" ? "question.notSavedWithdrawn" : "question.notSavedAnswered")});
   };
   const run = async (send: () => Promise<SubmitOutcome | undefined>) => {
     if (busy.current) return;
@@ -84,7 +86,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const submit = () => {
     const missing = firstMissing(batch, draft);
     if (missing !== undefined) {
-      setNotice({tone: "error", text: `Question ${missing + 1} needs an answer.`});
+      setNotice({tone: "error", text: t("question.needsAnswer", {number: missing + 1})});
       document.getElementById(`${formID}-q${missing}`)?.focus();
       return;
     }
@@ -102,38 +104,38 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       if (failure.kind !== "uncertain") store.clearWithdraw(message.id);
       if (failure.kind === "closed" || failure.kind === "gone") void controller.refreshQuestionMessage(message.id).catch(() => undefined);
       setNotice(failure.kind === "uncertain" ? undefined : failure.kind === "refused" ? {tone: "error", text: failure.message}
-        : failure.kind === "gone" ? {tone: "error", text: "These questions were deleted with their channel."}
-        : {tone: "warning", text: `These questions were already ${failure.state === "withdrawn" ? "withdrawn" : "answered"}.`});
+        : failure.kind === "gone" ? {tone: "error", text: t("question.deletedWithChannel")}
+        : {tone: "warning", text: t(failure.state === "withdrawn" ? "question.alreadyWithdrawn" : "question.alreadyAnswered")});
     } finally { setWithdrawing(false); }
   };
   const update = (next: QuestionDraft) => store.setDraft(message.id, next);
 
-  const summary = `${questionCount(batch.questions.length)} for ${answerer ? "you" : names(batch.answerer_member_id)}`;
+  const summary = t("question.summary", {questions: questionCount(batch.questions.length), who: answerer ? t("question.you") : names(batch.answerer_member_id)});
   const outcome = batch.state === "answered" ? <p className="question-outcome">
-      {`Answered by ${batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? batch.answerer_member_id)}.`}
+      {t("question.answeredBy", {who: batch.closed_by_member_id === viewerID ? t("question.you") : names(batch.closed_by_member_id ?? batch.answerer_member_id)})}
       {batch.reply_status === "sent" && batch.reply_message_id &&
-        (replyGone ? <span className="question-open-failure" role="alert">This message isn't available.</span>
-          : <Button variant="link" type="button" className="question-link" onClick={() => replyOpen.run(async () => { if (await openMessage(batch.reply_message_id!, message.channel_id) === false) setReplyGone(true); })}>Open the reply</Button>)}
+        (replyGone ? <span className="question-open-failure" role="alert">{t("question.messageGone")}</span>
+          : <Button variant="link" type="button" className="question-link" onClick={() => replyOpen.run(async () => { if (await openMessage(batch.reply_message_id!, message.channel_id) === false) setReplyGone(true); })}>{t("question.openReply")}</Button>)}
       {replyOpen.failed && <span className="question-open-failure">{replyOpen.retry}</span>}</p>
-    : batch.state === "withdrawn" ? <p className="question-outcome">Withdrawn by {batch.closed_by_member_id === viewerID ? "you" : names(batch.closed_by_member_id ?? message.sender_member_id)}.</p>
-    : !answerer ? <p className="question-outcome">Waiting for {names(batch.answerer_member_id)}.</p> : undefined;
+    : batch.state === "withdrawn" ? <p className="question-outcome">{t("question.withdrawnBy", {who: batch.closed_by_member_id === viewerID ? t("question.you") : names(batch.closed_by_member_id ?? message.sender_member_id)})}</p>
+    : !answerer ? <p className="question-outcome">{t("question.waitingFor", {who: names(batch.answerer_member_id)})}</p> : undefined;
   const noticeLine = notice && <p className={`question-notice ${notice.tone === "error" ? "result-failure" : "result-unknown"}`} role="alert">
-    <span>{notice.text}</span><IconButton icon="close" label="Dismiss" onClick={() => setNotice(undefined)} /></p>;
+    <span>{notice.text}</span><IconButton icon="close" label={t("question.dismiss")} onClick={() => setNotice(undefined)} /></p>;
   const withdrawControls = asker && open && <div className="question-actions">
     {withdrawKey ? <>
-      <span className="result-unknown" role="status">{withdrawing ? "Withdrawing…" : "Withdraw outcome unknown."}</span>
-      <Button variant="outline" size="sm" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>Retry withdraw</Button></>
-      : <Button variant="destructive" type="button" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>Withdraw questions</Button>}
+      <span className="result-unknown" role="status">{withdrawing ? t("question.withdrawing") : t("question.withdrawUnknown")}</span>
+      <Button variant="outline" size="sm" type="button" disabled={withdrawing} onClick={() => void withdraw(withdrawKey)}>{t("question.retryWithdraw")}</Button></>
+      : <Button variant="destructive" type="button" disabled={withdrawing} onClick={() => setConfirmWithdraw(true)}>{t("question.withdrawQuestions")}</Button>}
   </div>;
-  const confirm = <Presence>{confirmWithdraw && <Dialog open actions="footer" title="Withdraw these questions?" confirmLabel="Withdraw" onClose={() => setConfirmWithdraw(false)}
-    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>The answerer can no longer answer them.</p></Dialog>}</Presence>;
+  const confirm = <Presence>{confirmWithdraw && <Dialog open actions="footer" title={t("question.withdrawTitle")} confirmLabel={t("question.withdraw")} onClose={() => setConfirmWithdraw(false)}
+    onConfirm={() => { setConfirmWithdraw(false); void withdraw(store.addPendingWithdraw(message.id).key); }}><p>{t("question.withdrawBody")}</p></Dialog>}</Presence>;
 
   // Compact for everyone but the answerer of an open batch, inline (E4).
   if (variant === "inline" && !answering) {
     const bodyID = `${formID}-body`;
-    return <section className="question-card" data-compact="true" aria-label={`Questions for ${names(batch.answerer_member_id)}`}>
+    return <section className="question-card" data-compact="true" aria-label={t("question.for", {who: names(batch.answerer_member_id)})}>
       <Button variant="ghost" type="button" className="question-summary" aria-expanded={expanded} aria-controls={bodyID} onClick={() => setExpanded(!expanded)}>
-        <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(batch)}</Badge><span className="question-summary-chevron" aria-hidden="true"><Icon name={expanded ? "caret-down" : "chevronRight"} /></span></Button>
+        <span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(t, batch)}</Badge><span className="question-summary-chevron" aria-hidden="true"><Icon name={expanded ? "caret-down" : "chevronRight"} /></span></Button>
       <div id={bodyID} hidden={!expanded}>
         <ReadOnlyQuestions batch={batch} answers={batch.answers} />
         {outcome}{withdrawControls}{noticeLine}
@@ -143,25 +145,25 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   }
 
   const frozen = pending[0];
-  return <section className="question-card" aria-label={answerer ? "Questions for you" : `Questions for ${names(batch.answerer_member_id)}`}>
-    <p className="question-heading"><span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(batch)}</Badge></p>
+  return <section className="question-card" aria-label={answerer ? t("question.forYou") : t("question.for", {who: names(batch.answerer_member_id)})}>
+    <p className="question-heading"><span>{summary}</span><Badge className="question-state" data-state={batch.state}>{stateLabel(t, batch)}</Badge></p>
     {!answering ? <><ReadOnlyQuestions batch={batch} answers={batch.answers} />{outcome}{withdrawControls}</>
       : frozen ? <>
         {/* Frozen: the oldest submission's answers, in the order Retry exact follows (E7). */}
         <ReadOnlyQuestions batch={batch} answers={frozen.payload.answers} />
         <p className="question-pending result-unknown" role="status">
-          {sending ? "Submitting…" : pending.length === 1 ? "Submission outcome unknown." : `${pending.length} submissions with unknown outcome.`}
-          {!keepsAfterReload && " This browser can't keep it after a reload."}</p>
+          {sending ? t("question.submitting") : pending.length === 1 ? t("question.submissionUnknown") : t("question.submissionsUnknown", {count: pending.length})}
+          {!keepsAfterReload && ` ${t("question.keepsItNote")}`}</p>
         <div className="question-actions"><Button variant="default" type="button" className="primary" disabled={sending}
-          onClick={() => void run(() => retryPending(store, controller, message.id))}>Retry exact submission</Button></div>
+          onClick={() => void run(() => retryPending(store, controller, message.id))}>{t("question.retrySubmission")}</Button></div>
         {withdrawControls}
       </>
       : <AnswerForm formID={formID} batch={batch} draft={draft} update={update} />}
     {answering && !frozen && <>
-      {!keepsAfterReload && Object.keys(draft).length > 0 && <p className="question-storage field-note">This browser can't keep these answers after a reload.</p>}
+      {!keepsAfterReload && Object.keys(draft).length > 0 && <p className="question-storage field-note">{t("question.keepsAnswersNote")}</p>}
       <div className="question-actions">
-        <span className="disabled-reason" title={channelArchived ? "This channel is archived." : undefined}>
-          <Button variant="default" type="button" className="primary" disabled={sending || channelArchived} onClick={submit}>Submit answers</Button></span>
+        <span className="disabled-reason" title={channelArchived ? t("question.channelArchived") : undefined}>
+          <Button variant="default" type="button" className="primary" disabled={sending || channelArchived} onClick={submit}>{t("question.submit")}</Button></span>
       </div>
       {withdrawControls}
     </>}
@@ -172,6 +174,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
 
 /** The answer controls. Enter never submits: there is no submit button, and text areas take new lines. */
 function AnswerForm({formID, batch, draft, update}: {formID: string; batch: QuestionBatch; draft: QuestionDraft; update: (draft: QuestionDraft) => void}) {
+  const t = useT();
   return <form className="question-form" onSubmit={(event) => event.preventDefault()}>
     {batch.questions.map((question, index) => {
       const answer = answerOf(draft, question.id);
@@ -182,13 +185,13 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
           <Input className="ui-choice-mark" type={question.multi_select ? "checkbox" : "radio"} name={`${formID}-q${index}-choice`} id={choiceIndex === 0 ? first : undefined}
             checked={answer.choice_ids.includes(choice.id)} onChange={(event) => update(choose(draft, question, choice.id, event.target.checked))} />
           <span className="question-label">{choice.label}</span>
-          {choice.recommended && <Badge className="question-recommended" tone="accent">Recommended</Badge>}
+          {choice.recommended && <Badge className="question-recommended" tone="accent">{t("question.recommended")}</Badge>}
         </label>)}
         {!question.multi_select && answer.choice_ids.length > 0 &&
-          <Button variant="outline" size="sm" type="button" className="question-clear" onClick={() => update(clearSelection(draft, question))}>Clear selection</Button>}
+          <Button variant="outline" size="sm" type="button" className="question-clear" onClick={() => update(clearSelection(draft, question))}>{t("question.clearSelection")}</Button>}
         <Textarea className="ui-input ui-textarea question-text" id={question.choices.length === 0 ? first : undefined} rows={2} value={answer.text}
-          aria-label={question.choices.length === 0 ? `Answer to question ${index + 1}` : `Your own answer to question ${index + 1}`}
-          placeholder={question.choices.length === 0 ? "Answer" : "Your own answer"} onChange={(event) => update(setText(draft, question, event.target.value))} />
+          aria-label={question.choices.length === 0 ? t("question.answerTo", {number: index + 1}) : t("question.ownAnswerTo", {number: index + 1})}
+          placeholder={question.choices.length === 0 ? t("question.answer") : t("question.ownAnswer")} onChange={(event) => update(setText(draft, question, event.target.value))} />
       </fieldset>;
     })}
   </form>;
@@ -196,6 +199,7 @@ function AnswerForm({formID, batch, draft, update}: {formID: string; batch: Ques
 
 /** The questions with given answers (submitted, or a frozen submission), read-only. */
 function ReadOnlyQuestions({batch, answers}: {batch: QuestionBatch; answers: QuestionAnswer[] | null}) {
+  const t = useT();
   return <ol className="question-list">
     {batch.questions.map((question) => {
       const answer = answers?.find((item) => item.question_id === question.id);
@@ -207,12 +211,12 @@ function ReadOnlyQuestions({batch, answers}: {batch: QuestionBatch; answers: Que
             return <li key={choice.id} data-chosen={chosen}>
               <span className="question-mark" aria-hidden="true">{chosen && <Icon name="check" />}</span>
               <span className="question-label">{choice.label}</span>
-              {choice.recommended && <Badge className="question-recommended" tone="accent">Recommended</Badge>}
-              {chosen && <span className="visually-hidden"> (chosen)</span>}
+              {choice.recommended && <Badge className="question-recommended" tone="accent">{t("question.recommended")}</Badge>}
+              {chosen && <span className="visually-hidden">{t("question.chosen")}</span>}
             </li>;
           })}
         </ul>}
-        {answer && !isBlank(answer.text) && <p className="question-answer-text"><span className="visually-hidden">Answer: </span>{answer.text}</p>}
+        {answer && !isBlank(answer.text) && <p className="question-answer-text"><span className="visually-hidden">{t("question.answerLabel")}</span>{answer.text}</p>}
       </li>;
     })}
   </ol>;

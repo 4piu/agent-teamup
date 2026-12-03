@@ -1,4 +1,5 @@
 import type {RuntimeLimitWindow} from "./types";
+import {t} from "./i18n";
 
 const modelGroupPrefix = "antigravity.";
 
@@ -11,10 +12,10 @@ export function usageModelGroup(window: RuntimeLimitWindow): string | undefined 
 }
 
 export function usageWindowName(window: RuntimeLimitWindow, suffix?: string): string {
-  const name = window.kind === "five_hour" ? "5-hour"
-    : window.kind === "weekly" ? "weekly"
-    : window.window_minutes === 43200 ? "monthly"
-    : `${window.window_minutes}-minute`;
+  const name = window.kind === "five_hour" ? t("usageWindow.fiveHour")
+    : window.kind === "weekly" ? t("usageWindow.weekly")
+    : window.window_minutes === 43200 ? t("usageWindow.monthly")
+    : t("usageWindow.minutes", {count: window.window_minutes});
   return suffix ? `${name} (${suffix})` : name;
 }
 

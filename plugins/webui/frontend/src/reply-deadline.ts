@@ -1,3 +1,4 @@
+import {t} from "./i18n";
 import type {Member, ReadState} from "./types";
 
 export interface DeadlineFormatOptions {now?: string | number | Date; timeZone?: string}
@@ -17,6 +18,9 @@ export function formatReplyDeadline(value: string, options: DeadlineFormatOption
 }
 
 /** One recipient's read-state row: a main label and at most one second badge (P7 R-27, W5-1). */
+/** The words a person reads for a receipt state; the state itself stays a stable code. */
+export const recipientLabelText = (main: RecipientLabel["main"]): string => t(`replyDeadline.main.${main}`);
+export const recipientBadgeText = (badge: NonNullable<RecipientLabel["badge"]>): string => t(`replyDeadline.badge.${badge}`);
 export interface RecipientLabel {main: "Removed" | "Replied" | "Seen" | "Sent"; badge?: "Overdue" | "Withdrawn"}
 
 /**
@@ -37,6 +41,6 @@ export function recipientLabel(entry: ReadState | undefined, who: {dismissed: bo
 export function receiptSummary(labels: RecipientLabel[], names: string[]): string {
   const seen = labels.flatMap((label, index) => label.main === "Seen" || label.main === "Replied" ? [names[index]] : []);
   const overdue = labels.filter((label) => label.badge === "Overdue").length;
-  const head = seen.length === 0 ? "Sent" : seen.length === 1 ? `Seen by ${seen[0]}` : `Seen by ${seen.length}`;
-  return overdue > 0 ? `${head} · ${overdue} overdue` : head;
+  const head = seen.length === 0 ? t("replyDeadline.main.Sent") : seen.length === 1 ? t("replyDeadline.seenBy", {who: seen[0]}) : t("replyDeadline.seenBy", {who: seen.length});
+  return overdue > 0 ? t("replyDeadline.headOverdue", {head, count: overdue}) : head;
 }

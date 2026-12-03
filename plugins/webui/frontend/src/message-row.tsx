@@ -1,5 +1,6 @@
 import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {copyText} from "./copy-text";
+import {useT} from "./i18n";
 import {Avatar} from "./avatar";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
@@ -8,7 +9,7 @@ import type {RoomController} from "./state";
 import {MentionMarkdown, MentionPreview} from "./mentions";
 import {useMessageReactions} from "./reactions";
 import {Badge, Button, OverflowActions, Time, TruncatedText, type MenuItem} from "./ui";
-import {isTeamupMail, teamupRefusal} from "./composition";
+import {isTeamupMail, teamupRefusalText} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
 import {failureText} from "./failure";
 import {revealEvent} from "./conversation-scroll";
@@ -66,6 +67,7 @@ export interface MessageRowProps {
  * message actions directly so they remain discoverable to pointer and keyboard.
  */
 export function MessageRow({message, senderName, recipientNames, continued, reply, onShowOriginal, receipts, attachments, reactions, reactionController, reactionsArchived = false, questions, onOpenRegarding, composeLocked, onReply, mentionContext, now, timeZone}: MessageRowProps) {
+  const t = useT();
   const [copied, setCopied] = useState<string>();
   const [foldable, setFoldable] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -85,13 +87,13 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
   const regardingOpen = useOpenFailure(message.regarding_message_id ?? "");
   // On a touch device the actions are one overflow button; its sheet lists them with icons leading (contract UI-2 §1).
   const replyLocked = composeLocked || isTeamupMail(message);
-  const refusal = isTeamupMail(message) ? teamupRefusal : undefined;
+  const refusal = isTeamupMail(message) ? teamupRefusalText() : undefined;
   const refusalID = useId();
   const actionItems: MenuItem[] = [
-    {id: "reply", label: "Reply", icon: "reply", disabled: replyLocked, description: refusal},
-    {id: "reply-all", label: "Reply all", icon: "replyAll", disabled: replyLocked, description: refusal},
-    ...(reactionUI.openPicker ? [{id: "react", label: "Add reaction", icon: "smileyPlus" as const, disabled: reactionUI.pending}] : []),
-    {id: "copy", label: "Copy text", icon: "copy"}];
+    {id: "reply", label: t("message.reply"), icon: "reply", disabled: replyLocked, description: refusal},
+    {id: "reply-all", label: t("message.replyAll"), icon: "replyAll", disabled: replyLocked, description: refusal},
+    ...(reactionUI.openPicker ? [{id: "react", label: t("message.addReaction"), icon: "smileyPlus" as const, disabled: reactionUI.pending}] : []),
+    {id: "copy", label: t("message.copyText"), icon: "copy"}];
   const selectAction = (id: string) => {
     if (replyLocked && (id === "reply" || id === "reply-all")) return;
     if (id === "reply") onReply(message, false);
@@ -102,12 +104,12 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
   const copy = async () => {
     try {
       await copyText(message.content.text);
-      setCopied("Message copied.");
+      setCopied(t("message.copied"));
     } catch {
-      setCopied("Copying failed; select the text instead.");
+      setCopied(t("message.copyFailed"));
     }
   };
-  return <article className="message-row" data-continued={continued} aria-label={`Message from ${senderName}`} tabIndex={-1}>
+  return <article className="message-row" data-continued={continued} aria-label={t("message.from", {name: senderName})} tabIndex={-1}>
     {/* The sender's avatar on the left; a continued message from the same
         sender keeps the column empty, as chat apps do. */}
     <div className="message-avatar">{!continued && <Avatar memberID={message.sender_member_id} />}</div>
@@ -116,21 +118,21 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
       <div className="message-ident">
         <strong className="sender"><TruncatedText text={senderName} /></strong>
         <Time value={message.created_at} />
-        {message.priority === "urgent" && <Badge tone="danger">Urgent</Badge>}
-        {message.priority === "low" && <Badge tone="neutral">Low</Badge>}
+        {message.priority === "urgent" && <Badge tone="danger">{t("message.urgent")}</Badge>}
+        {message.priority === "low" && <Badge tone="neutral">{t("message.low")}</Badge>}
       </div>
       <div className="actions-anchor" ref={actionsAnchor}>
-        <OverflowActions label="Message actions" items={actionItems} onSelect={selectAction}>
+        <OverflowActions label={t("message.actions")} items={actionItems} onSelect={selectAction}>
           {reactionUI.addButton}
-          <IconButton className="actions-toggle" icon="reply" label="Reply" disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, false)} />
-          <IconButton className="actions-toggle" icon="replyAll" label="Reply all" disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, true)} />
-          <IconButton className="actions-toggle" icon="copy" label="Copy message" onClick={() => void copy()} />
+          <IconButton className="actions-toggle" icon="reply" label={t("message.reply")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, false)} />
+          <IconButton className="actions-toggle" icon="replyAll" label={t("message.replyAll")} disabled={replyLocked} data-tooltip={refusal} aria-describedby={refusal ? refusalID : undefined} onClick={() => onReply(message, true)} />
+          <IconButton className="actions-toggle" icon="copy" label={t("message.copyMessage")} onClick={() => void copy()} />
         </OverflowActions>
         {refusal && <span id={refusalID} className="visually-hidden" aria-hidden="true">{refusal}</span>}
         {copied && <span role="status">{copied}</span>}
       </div>
-      <span className="recipients"><span className="recipient-address" title={recipientNames}><span className="recipient-arrow" aria-hidden="true"><Icon name="arrowRight" /></span><span className="visually-hidden">to </span><TruncatedText text={recipientNames || "no recipients"} /></span>
-        {message.reply_by && <span className="reply-deadline">Reply by {formatReplyDeadline(message.reply_by, {now, timeZone})}</span>}</span>
+      <span className="recipients"><span className="recipient-address" title={recipientNames}><span className="recipient-arrow" aria-hidden="true"><Icon name="arrowRight" /></span><span className="visually-hidden">{t("message.to")}</span><TruncatedText text={recipientNames || t("message.noRecipients")} /></span>
+        {message.reply_by && <span className="reply-deadline">{t("message.replyBy", {deadline: formatReplyDeadline(message.reply_by, {now, timeZone})})}</span>}</span>
     </header>
     {reply && <ReplyQuote reply={reply} onShowOriginal={onShowOriginal} mentionContext={mentionContext} />}
     <MessageBody message={message} id={bodyID} expanded={expanded} onFoldable={setFoldable} onExpand={() => setExpanded(true)} mentionContext={mentionContext}/>
@@ -147,10 +149,10 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
         // the control itself in view.
         if (!expanded) article?.focus({preventScroll: true});
       }}>
-      {expanded ? "Show less" : "Show more"}</Button>}
+      {expanded ? t("message.showLess") : t("message.showMore")}</Button>}
     {message.regarding_message_id && onOpenRegarding && (regardingGone
-      ? <p className="regarding-gone">The original message isn't available.</p>
-      : <><Button variant="link" type="button" className="regarding-link" onClick={() => regardingOpen.run(async () => { if (await onOpenRegarding(message.regarding_message_id!) === false) setRegardingGone(true); })}>Open the message</Button>
+      ? <p className="regarding-gone">{t("message.originalGone")}</p>
+      : <><Button variant="link" type="button" className="regarding-link" onClick={() => regardingOpen.run(async () => { if (await onOpenRegarding(message.regarding_message_id!) === false) setRegardingGone(true); })}>{t("message.openMessage")}</Button>
         {regardingOpen.failed && <p className="regarding-gone">{regardingOpen.retry}</p>}</>)}
     {questions}
     {attachments}
@@ -162,17 +164,20 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
 }
 
 /** The quoted start of the message a reply answers, linked to it. */
-export function ReplyQuote({reply, onShowOriginal, label = "Reply to", mentionContext}: {reply: ReplyPreview; onShowOriginal?: () => unknown; label?: string;mentionContext?:MessageRowProps["mentionContext"]}) {
+export function ReplyQuote({reply, onShowOriginal, label, mentionContext}: {reply: ReplyPreview; onShowOriginal?: () => unknown; label?: string;mentionContext?:MessageRowProps["mentionContext"]}) {
+  const t = useT();
   const showOriginal = useOpenFailure(reply.message?.id ?? "");
-  const text = reply.state === "loading" ? "Loading the original message…"
-    : reply.state === "missing" ? "The original message isn't available."
-    : `${reply.senderName ?? "Unknown"}: ${reply.snippet ?? ""}${reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount === 1 ? "" : "s"}` : ""}`;
+  const quoteLabel = label ?? t("message.replyTo");
+  const attachmentsText = reply.attachmentCount ? t("message.attachments", {count: reply.attachmentCount}) : "";
+  const text = reply.state === "loading" ? t("message.loadingOriginal")
+    : reply.state === "missing" ? t("message.originalGone")
+    : `${t("message.quote", {sender: reply.senderName ?? t("message.unknown"), snippet: reply.snippet ?? ""})}${attachmentsText}`;
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
-      ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{reply.attachmentCount ? ` · ${reply.attachmentCount} attachment${reply.attachmentCount===1?"":"s"}` : ""}</>
+      ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{attachmentsText}</>
       : reply.state === "known" && onShowOriginal
-      ? <Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{label} </span><Icon name="reply" />{text}</Button>
-      : <p><span className="visually-hidden">{label}: </span><Icon name="reply" />{text}</p>}
+      ? <Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" />{text}</Button>
+      : <p><span className="visually-hidden">{t("message.labelColon", {label: quoteLabel})}</span><Icon name="reply" />{text}</p>}
     {showOriginal.failed && <p className="reply-open-failure">{showOriginal.retry}</p>}
   </blockquote>;
 }
@@ -254,6 +259,7 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
  * HTML: rewriting it would replace the nodes and drop focus from a link in it.
  */
 export const RenderedHTML = memo(function RenderedHTML({html}: {html: string}) {
+  const t = useT();
   // Decision: only the latest attempt for each connected snippet publishes.
   // Serves: truthful copy status without replacing focused HTML nodes.
   // Evidence: an older denial overwrote a newer success in overlapping writes.
@@ -276,8 +282,8 @@ export const RenderedHTML = memo(function RenderedHTML({html}: {html: string}) {
       if (status.isConnected && copyAttempts.current.get(status) === attempt) status.textContent = text;
     };
     status.textContent = "";
-    try { await copyText(payload); publish("Code copied."); }
-    catch { publish("Copy failed."); }
+    try { await copyText(payload); publish(t("message.codeCopied")); }
+    catch { publish(t("message.codeCopyFailed")); }
   };
   return <div className="markdown-body" onClick={(event) => void copyCode(event)} dangerouslySetInnerHTML={{__html: html}} />;
 });

@@ -1,36 +1,37 @@
 import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
 import type {ConfigDocument, ConfigEntry} from "./config-settings";
-import {changedElsewhere, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
+import {changedElsewhereText, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
 import {IconButton} from "./icons";
+import {useT} from "./i18n";
 import {Alert, Button, FormDisclosure, FormRow, FormSection, Input, Select, Switch} from "./ui";
 
 import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
 
 // Page tips supplement the room catalog. A null tip omits help for that key.
 const settingTips: Partial<Record<string, string | null>> = {
-  display_name: "Shown at the top. Leave empty for none.",
-  on_demand: "Stops when idle; starts when needed.",
+  display_name: "config.tip.display_name",
+  on_demand: "config.tip.on_demand",
   idle_timeout_ms: null,
-  allow_dismissed_rejoin: "Removed agents may join again.",
+  allow_dismissed_rejoin: "config.tip.allow_dismissed_rejoin",
   max_message_bytes: null,
-  land_message_count: "0 shows only a count.",
-  excerpt_bytes: "Used in history and notices.",
+  land_message_count: "config.tip.land_message_count",
+  excerpt_bytes: "config.tip.excerpt_bytes",
   max_tool_result_bytes: null,
-  normal_delay_ms: "Wait before a normal message wakes an agent.",
-  low_delay_ms: "Never: it waits for other messages.",
+  normal_delay_ms: "config.tip.normal_delay_ms",
+  low_delay_ms: "config.tip.low_delay_ms",
   fetch_interval_ms: null,
   max_attachment_bytes: null,
   max_message_attachments: null,
-  attachments_warn_bytes: "Shown in diagnostics. Nothing is deleted.",
-  usage_warn_percent: "Warns when an app's limit is nearly used.",
+  attachments_warn_bytes: "config.tip.attachments_warn_bytes",
+  usage_warn_percent: "config.tip.usage_warn_percent",
   log_max_bytes: null,
   log_keep: null,
-  backup_keep: "Older ones are removed.",
+  backup_keep: "config.tip.backup_keep",
   connection_timeout_ms: null,
   dormant_probe_interval_ms: null,
   event_batch_window_ms: null,
-  event_retention_ms: "Pages away longer reload fully.",
-  max_replay_events: "Beyond this, pages reload fully.",
+  event_retention_ms: "config.tip.event_retention_ms",
+  max_replay_events: "config.tip.max_replay_events",
   idempotency_ttl_ms: null,
   service_change_rate_per_s: null,
   service_change_burst: null,
@@ -40,6 +41,7 @@ const settingTips: Partial<Record<string, string | null>> = {
 const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : typeof entry.saved === "string" ? entry.saved : String(entry.saved);
 
 export function ConfigReload({store}: {store: ConfigSettingsStore}) {
+  const t = useT();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   useEffect(()=>{
     void store.load();
@@ -49,15 +51,16 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
     return ()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};
   },[store]);
   return <div className="config-toolbar">
-    {view.error && <Alert className="config-read-error" tone="error" title={view.error} action={{label:"Retry",onClick:()=>void store.load()}}/>}
+    {view.error && <Alert className="config-read-error" tone="error" title={view.error} action={{label:t("config.retry"),onClick:()=>void store.load()}}/>}
     {view.reloadText && <div className="config-reload-result" role="status" tabIndex={0}><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
-    <IconButton icon={view.reloading ? "spinner" : "refresh"} label="Reload settings" disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()} />
+    <IconButton icon={view.reloading ? "spinner" : "refresh"} label={t("config.reloadSettings")} disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()} />
   </div>;
 }
 
 export function ConfigSettings({store, roomInstructions, restartControl}: {
   store: ConfigSettingsStore; roomInstructions?: ReactNode; restartControl?: ReactNode;
 }) {
+  const t = useT();
   const view = useSyncExternalStore(store.subscribe, store.current, store.current);
   useEffect(() => { void store.load(); }, [store]);
   const document = view.document;
@@ -68,17 +71,17 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
     .map(entry => <ConfigEntryField key={entry.key} entry={entry} document={document} store={store} />);
   const advanced = rows("advanced");
   return <div className="config-settings" ref={root}>
-    {view.error && <Alert tone="error" title={view.error} action={{label: "Retry", onClick: () => void store.load()}} />}
+    {view.error && <Alert tone="error" title={view.error} action={{label: t("config.retry"), onClick: () => void store.load()}} />}
     {[...(document?.problems ?? []), ...view.problems].map((line, index) => <p className="validation-error" role="alert" key={index}>{line}</p>)}
-    {!document && !view.error && <p role="status">Loading…</p>}
+    {!document && !view.error && <p role="status">{t("config.loading")}</p>}
     {(document || restartControl) && <FormSection>{rows("room")}{restartControl}{document && roomInstructions}</FormSection>}
     {document && <>
-      <FormSection title="Messages and delivery">{rows("messages")}{rows("delivery")}</FormSection>
-      <FormSection title="Attachments and usage">{rows("attachments")}{rows("usage")}</FormSection>
-      <FormSection title="Logs and backups">{rows("logs_and_backups")}</FormSection>
+      <FormSection title={t("config.messagesDelivery")}>{rows("messages")}{rows("delivery")}</FormSection>
+      <FormSection title={t("config.attachmentsUsage")}>{rows("attachments")}{rows("usage")}</FormSection>
+      <FormSection title={t("config.logsBackups")}>{rows("logs_and_backups")}</FormSection>
       <FormSection>
-        <FormDisclosure label="Advanced" expanded={advancedOpen} controls={advancedID} onToggle={() => setAdvancedOpen(open => !open)}
-          help="Change only if asked." />
+        <FormDisclosure label={t("config.advanced")} expanded={advancedOpen} controls={advancedID} onToggle={() => setAdvancedOpen(open => !open)}
+          help={t("config.advancedHelp")} />
         <div id={advancedID} className="ui-form-subrows" hidden={!advancedOpen}>{advanced}</div>
       </FormSection>
     </>}
@@ -86,6 +89,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
 }
 
 export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; document: ConfigDocument; store: ConfigSettingsStore}) {
+  const t = useT();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   const [base,setBase] = useState({entry,revision:document.revision});
   const initial = (entry: ConfigEntry) => typeof entry.saved === "number" ? openingNumber(entry.saved === entry.never_value ? 0 : entry.saved,entry.unit) : {number:draftValue(entry),factor:1};
@@ -116,10 +120,10 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const submit = async (retry = false) => {
     if (!dirty || view.saving || view.reloading) return;
     if (entry.key === "display_name" && draft !== "" && ([...draft].length > 128 || /[\p{Cc}]/u.test(draft))) {
-      setFailure({messages:["Use 1–128 characters with no control characters, or leave it empty."],problems:[]});return;
+      setFailure({messages:[t("config.displayNameInvalid")],problems:[]});return;
     }
     const value = draftWire;
-    if (numeric && value === undefined) {setFailure({messages:["Enter a whole number."],problems:[]});return;}
+    if (numeric && value === undefined) {setFailure({messages:[t("config.wholeNumber")],problems:[]});return;}
     if (typeof value === "number" && value !== entry.never_value && ((entry.minimum !== null && value < entry.minimum) || (entry.maximum !== null && value > entry.maximum))) {
       setFailure({messages:[boundsMessage(entry)],problems:[]});return;
     }
@@ -145,9 +149,9 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const choices = unitChoices(entry.unit);
   const {label} = entry;
   const tip = settingTips[entry.key];
-  const help = tip !== undefined ? tip : <><p>{entry.meaning}</p><p>Default: {formatSettingValue(entry.default,entry.unit,entry.never_value)}</p></>;
+  const help = tip !== undefined ? (tip === null ? null : t(tip)) : <><p>{entry.meaning}</p><p>{t("config.default", {value: formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
   // W-2: a unit suffix sits inside the field's own line, never wrapped under it.
-  const unitSuffix = entry.unit === "percent" ? "%" : entry.unit === "per_second" ? "per second" : undefined;
+  const unitSuffix = entry.unit === "percent" ? "%" : entry.unit === "per_second" ? t("config.perSecond") : undefined;
   const field = <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>;
   return <FormRow className="config-entry" data-config-key={entry.key} label={label} htmlFor={entry.unit === "format" ? undefined : id} help={help}>
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
@@ -156,15 +160,15 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
         : unitSuffix
           ? <span className="config-field-unit">{field}<span>{unitSuffix}</span></span>
           : field}
-      {choices.length > 0 && <Select aria-label={`Unit for ${label}`} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
-      {entry.never_value !== null && <Switch aria-label="Never" label="Never" checked={never} disabled={saving} onChange={event=>{if (!dirty) setBase({entry,revision:document.revision});setNever(event.target.checked);setFailure(undefined);setSaved(false);}}/>}
-      {dirty && <Button variant="outline" type="submit" disabled={!!view.saving || view.reloading}>{saving?"Saving…":"Save"}</Button>}
-      <span className="config-save-status" role="status">{saved ? "Saved" : ""}</span>
+      {choices.length > 0 && <Select aria-label={t("config.unitFor", {label})} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
+      {entry.never_value !== null && <Switch aria-label={t("config.never")} label={t("config.never")} checked={never} disabled={saving} onChange={event=>{if (!dirty) setBase({entry,revision:document.revision});setNever(event.target.checked);setFailure(undefined);setSaved(false);}}/>}
+      {dirty && <Button variant="outline" type="submit" disabled={!!view.saving || view.reloading}>{saving?t("config.saving"):t("config.save")}</Button>}
+      <span className="config-save-status" role="status">{saved ? t("config.saved") : ""}</span>
     </form>}
-    {entry.applies_at_next_start && <p className="field-note">Applies at next start · running: {formatSettingValue(entry.running,entry.unit,entry.never_value)}</p>}
-    {changed && !saving && <Alert tone="warning" title={changedElsewhere} detail={<Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>Reload</Button>}/>}
+    {entry.applies_at_next_start && <p className="field-note">{t("config.appliesNextStart", {running: formatSettingValue(entry.running,entry.unit,entry.never_value)})}</p>}
+    {changed && !saving && <Alert tone="warning" title={changedElsewhereText()} detail={<Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>{t("config.reload")}</Button>}/>}
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}
-      {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?"Reload":"Retry"}</Button>}
+      {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?t("config.reload"):t("config.retry")}</Button>}
     </div>}
   </FormRow>;
 }

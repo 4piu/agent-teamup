@@ -4,6 +4,7 @@ import type {Member} from "./types";
 import {Button, Input, TruncatedText} from "./ui";
 import {motionOn} from "./motion";
 import {closeHold} from "./presence";
+import {useT} from "./i18n";
 export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete";
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
  members: Member[]; recipients: string[]; audience: string[];
@@ -29,6 +30,7 @@ export function recipientAddition(id: string, members: Member[], recipients: str
 // presentation. Alternative: Apply duplicates draft state. Cost: local placement
 // and reason-aware focus; no routing, dependency or recipient-policy changes.
 export function RecipientPicker(props: Props) {
+ const t = useT();
  const [query, setQuery] = useState("");
  const popup = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
  const committed = useRef(props), returnFocus = useRef(false), focusedChoice = useRef<string | null>(null);
@@ -134,17 +136,17 @@ export function RecipientPicker(props: Props) {
   returnFocus.current = true;current.onSelect(ids, id === "*");close("selection");
  };
  const group = (label: string, members: Member[]) => members.length > 0 && <div role="group" aria-label={label}><p>{label}</p>{members.map(member => <Button variant="ghost" type="button" key={member.id} data-recipient-id={member.id} title={member.display_name} onClick={() => select(member.id)}><Avatar memberID={member.id} size={20} /><TruncatedText className="recipient-name" text={member.display_name} /></Button>)}</div>;
- return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label="Add recipient" className="recipient-picker" hidden={!shown} data-closing={closing ? "" : undefined} inert={closing || undefined}
+ return <div id={props.id} ref={popup} popover="manual" role="dialog" aria-label={t("recipient.add")} className="recipient-picker" hidden={!shown} data-closing={closing ? "" : undefined} inert={closing || undefined}
   onFocusCapture={event => {
    const target = event.target as HTMLElement;focusedChoice.current = target.dataset.recipientId ?? null;
    const list = target.closest(".recipient-choices");
    if (list) {const at=target.getBoundingClientRect(), box=list.getBoundingClientRect();if(at.top<box.top)list.scrollTop-=box.top-at.top;else if(at.bottom>box.bottom)list.scrollTop+=at.bottom-box.bottom;}
   }}>
-  <Input className="ui-input" ref={search} aria-label="Find recipient" placeholder="Find recipient" value={query} onChange={event => setQuery(event.target.value)}
+  <Input className="ui-input" ref={search} aria-label={t("recipient.find")} placeholder={t("recipient.find")} value={query} onChange={event => setQuery(event.target.value)}
    onKeyDown={event => {if(event.key === "Enter") {event.stopPropagation();if(!event.nativeEvent.isComposing)event.preventDefault();}}} />
   <div className="recipient-choices">{choices.everyone && <Button variant="ghost" type="button" data-recipient-id="*" title={choices.everyone} onClick={() => select("*")}>{choices.everyone}</Button>}
-   {group("In channel",choices.inChannel)}{group("Not in channel",choices.notInChannel)}
-   {!choices.everyone && !choices.inChannel.length && !choices.notInChannel.length && <p role="status">No matches</p>}
+   {group(t("recipient.inChannel"),choices.inChannel)}{group(t("recipient.notInChannel"),choices.notInChannel)}
+   {!choices.everyone && !choices.inChannel.length && !choices.notInChannel.length && <p role="status">{t("recipient.none")}</p>}
   </div>
  </div>;
 }

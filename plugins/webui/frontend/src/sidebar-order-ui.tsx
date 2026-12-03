@@ -3,6 +3,7 @@ import {Icon, IconButton} from "./icons";
 import type {MenuOrder} from "./member-menu";
 import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind, type SidebarNotice, type SidebarOrder, type SidebarOrderStore} from "./sidebar-order";
 import {Button, OverflowActions} from "./ui";
+import {t, useT} from "./i18n";
 
 /** The owner's saved order and its notices, read on load, after this browser's own save and when the window gains focus. */
 export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: boolean): {order: SidebarOrder; busy: boolean; notice?: SidebarNotice; announcement?: string} {
@@ -157,16 +158,17 @@ export function useReorder(kind: OrderKind, store: SidebarOrderStore | undefined
       // A move chosen in a row's menu returns focus to that row's ⋯ once the row has been moved.
       const move = (delta: number) => { step(id, delta); const button = opener?.(); if (button) focus.current = {element: button, from: shown.join("\n"), at: performance.now()}; };
       return {up: () => move(-1), down: () => move(1),
-        upUnavailable: busy ? "A move is being saved." : at <= 0 ? "It is already first." : undefined,
-        downUnavailable: busy ? "A move is being saved." : at < 0 || at >= shown.length - 1 ? "It is already last." : undefined};
+        upUnavailable: busy ? t("order.saving") : at <= 0 ? t("order.first") : undefined,
+        downUnavailable: busy ? t("order.saving") : at < 0 || at >= shown.length - 1 ? t("order.last") : undefined};
     }
   };
 }
 
 /** The handle that appears on hover or focus; the whole row also answers to Alt+↑ / Alt+↓. */
 export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean} & React.HTMLAttributes<HTMLButtonElement> & {draggable: boolean}) {
-  return <IconButton className="drag-handle" icon="grip" label={`Drag ${label} to reorder`} tabIndex={-1} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-disabled={busy || undefined}
-    data-tooltip="Drag to reorder, or press Alt+↑ / Alt+↓" {...rest} />;
+  const t = useT();
+  return <IconButton className="drag-handle" icon="grip" label={t("order.drag", {name: label})} tabIndex={-1} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" aria-disabled={busy || undefined}
+    data-tooltip={t("order.dragHint")} {...rest} />;
 }
 
 /**
@@ -176,7 +178,7 @@ export function DragHandle({label, busy, ...rest}: {label: string; busy: boolean
  */
 /** The two touch menu entries for one row; a move that cannot be made stays listed and flagged. */
 export function reorderItems(order: MenuOrder) {
-  return [{id: "up", label: "Move up", icon: "up" as const, unavailable: Boolean(order.upUnavailable)}, {id: "down", label: "Move down", icon: "down" as const, unavailable: Boolean(order.downUnavailable)}];
+  return [{id: "up", label: t("order.up"), icon: "up" as const, unavailable: Boolean(order.upUnavailable)}, {id: "down", label: t("order.down"), icon: "down" as const, unavailable: Boolean(order.downUnavailable)}];
 }
 
 /** Runs the chosen move, or returns the reason it cannot be made. */
@@ -188,17 +190,19 @@ export function chooseMove(order: MenuOrder, id: string): string | undefined {
 }
 
 export function ReorderActions({label, order, children}: {label: string; order: MenuOrder; children: React.ReactNode}) {
+  const t = useT();
   const [explain, setExplain] = useState<string>();
   const items = reorderItems(order);
   const choose = (id: string) => setExplain(chooseMove(order, id));
   return <>
-    <OverflowActions label={`Reorder ${label}`} items={items} onSelect={choose} className="reorder-overflow">{children}</OverflowActions>
-    {explain && <p role="alert" className="position-explain"><span>{explain}</span><IconButton icon="close" label="Dismiss" onClick={() => setExplain(undefined)} /></p>}
+    <OverflowActions label={t("order.reorder", {name: label})} items={items} onSelect={choose} className="reorder-overflow">{children}</OverflowActions>
+    {explain && <p role="alert" className="position-explain"><span>{explain}</span><IconButton icon="close" label={t("order.dismiss")} onClick={() => setExplain(undefined)} /></p>}
   </>;
 }
 
 /** A dismissible notice for a failed or conflicting move. */
 export function OrderNotice({notice, kind, dismiss}: {notice?: SidebarNotice; kind: OrderKind; dismiss: () => void}) {
+  const t = useT();
   if (!notice || notice.kind !== kind) return null;
-  return <p role="alert" className="order-notice"><span>{notice.text}</span><IconButton icon="close" label="Dismiss" onClick={dismiss} /></p>;
+  return <p role="alert" className="order-notice"><span>{notice.text}</span><IconButton icon="close" label={t("order.dismiss")} onClick={dismiss} /></p>;
 }

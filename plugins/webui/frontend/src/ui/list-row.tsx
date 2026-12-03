@@ -1,5 +1,6 @@
 import type {ReactNode} from "react";
 import {Item, ItemContent, ItemDescription, ItemMedia, ItemTitle} from "@/components/ui/item";
+import {useT} from "../i18n";
 import {Button} from "./button";
 import {TruncatedText} from "./truncated-text";
 
@@ -40,6 +41,7 @@ export interface ListRowProps {
  * never nested inside it. Tab reaches the primary target, then each trailing action; the row shows the focus ring.
  */
 export function ListRow({media, title, filenameTitle, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
+  const t = useT();
   const label = summary ? `${title}: ${firstLine(summary)}` : filenameTitle ? title : undefined;
   const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : title;
   const primary = href !== undefined
@@ -53,7 +55,7 @@ export function ListRow({media, title, filenameTitle, href, onActivate, meta, bo
       {body !== undefined && <ItemDescription className="ui-list-body text-foreground wrap-anywhere">{body}</ItemDescription>}
       {footer !== undefined && <p className="ui-list-footer text-xs text-muted-foreground">{footer}</p>}
     </ItemContent>
-    {(time !== undefined || unread) && <div className="ui-list-side flex flex-none items-baseline gap-1.5 text-xs text-muted-foreground">{time !== undefined && <span className="ui-list-time">{time}</span>}{unread && <span className="ui-list-dot size-2 rounded-full bg-primary" role="img" aria-label="Unread" />}</div>}
+    {(time !== undefined || unread) && <div className="ui-list-side flex flex-none items-baseline gap-1.5 text-xs text-muted-foreground">{time !== undefined && <span className="ui-list-time">{time}</span>}{unread && <span className="ui-list-dot size-2 rounded-full bg-primary" role="img" aria-label={t("ui.unread")} />}</div>}
     {trailing && <div className="ui-list-trailing relative z-base flex flex-none items-center gap-1">{trailing}</div>}
   </Item>;
 }

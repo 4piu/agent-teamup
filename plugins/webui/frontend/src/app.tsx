@@ -17,7 +17,7 @@ import {ChannelRow} from "./channel-row";
 import {AgentsAfterRestartControl} from "./agents-after-restart";
 import {effectiveOrder} from "./sidebar-order";
 import {PaneNotes} from "./pane-notes";
-import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNote, createMessageRequest, humanize, ChannelDraftStore, emptyChannelDraft, readLastPriority, rememberPriority, teamupRefusal, type ChannelDraft, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNoteText, createMessageRequest, humanize, ChannelDraftStore, emptyChannelDraft, readLastPriority, rememberPriority, teamupRefusalText, type ChannelDraft, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
 import type {Channel, Member, Message, ReadState, RoomView, UnreadEntry} from "./types";
@@ -64,13 +64,14 @@ import {openModalSelector} from "./ui/modal";
 import {Alert, Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, usePhone, type Notice as StackNotice} from "./ui";
 import {formatDay} from "./time-format";
 import {UsageMeter, useUsageSummary} from "./usage-ui";
-import {failureText, lostStreamText, roomTooOldText} from "./failure";
+import {failureText, lostStreamTextFn, roomTooOldTextFn} from "./failure";
 import {RetainedMembers} from "./retained-members";
 import {stableMembers, type StableMembers} from "./stable-members";
 import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
 import {ChannelMarkReadNotice, MarkEverythingDialog, nextUnreadChannel, overlayOpen, useChannelMarkRead} from "./mark-read";
 import {receiptSummary, recipientLabel, type RecipientLabel} from "./reply-deadline";
 import {roomViewportBox} from "./room-viewport";
+import {i18n, t, useT} from "./i18n";
 
 const noDraft = emptyChannelDraft({ids: [], aggregate: false}, "normal");
 
@@ -87,6 +88,7 @@ export function recipientPillIDs(recipients: string[], activeRecipientIDs: Reado
 }
 
 export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
+  const t = useT();
   const browserStorage = useBrowserStorage();
   const [room, setRoom] = useState<RoomView>(() => controller.current());
   const [channelsOpen, setChannelsOpen] = useState(false);
@@ -375,7 +377,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       if (overlayOpen()) return;
       event.preventDefault();
       if (nextKey.current.target) { nextKey.current.open(nextKey.current.target); return; }
-      setReadStatus("No unread channels.");
+      setReadStatus(i18n.t("app.noUnreadChannels"));
       window.clearTimeout(clear);
       clear = window.setTimeout(() => setReadStatus(""), 5000);
     };
@@ -384,10 +386,10 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   }, []);
   // The notices at the top of the main content: in the page flow, never over the composer or the messages (contract UI-2 §5).
   const connectionNotice: StackNotice[] = room.connection === "lost" && !room.blocked
-    ? [{key: "connection-lost", tone: "warning", title: lostStreamText}] : [];
+    ? [{key: "connection-lost", tone: "warning", title: lostStreamTextFn()}] : [];
   // A terminal refusal (W-6) is the only notice: nothing else is asked of the room until the page is reloaded.
-  const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText[room.blocked],
-    action: {label: "Reload", onClick: () => {if(room.blocked === "replaced") browserAccess?.forgetTabID();window.location.reload();}}}] : [];
+  const blockedNotice: StackNotice[] = room.blocked ? [{key: "blocked", tone: "warning", title: blockedText(room.blocked),
+    action: {label: t("app.reload"), onClick: () => {if(room.blocked === "replaced") browserAccess?.forgetTabID();window.location.reload();}}}] : [];
   const usage = useUsageSummary(members, controller.configSettings);
   const notices: StackNotice[] = room.blocked ? blockedNotice : [...connectionNotice, ...backgroundNotices(room, controller), ...usage.notices];
   const checkUnreadBoundary = () => {
@@ -436,7 +438,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         if (!loaded) {
           const remains = await controller.message(entry.id);
           if (!current()) return;
-          setUnreadError({entry, message: remains ? "Couldn't load unread message." : "Unread message is gone.", retry: Boolean(remains), hidden: false});
+          setUnreadError({entry, message: remains ? t("app.unreadLoadFailed") : t("app.unreadGone"), retry: Boolean(remains), hidden: false});
           return;
         }
         await new Promise<void>(resolve => {
@@ -446,7 +448,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
             const article = scroll.scrollerRef.current?.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(entry.id)}"] article`);
             if (!article) {
               if (!controller.current().messages.some(message => message.id === entry.id)) {
-                setUnreadError({entry, message: "Unread message is gone.", retry: false, hidden: false}); resolve(); return;
+                setUnreadError({entry, message: t("app.unreadGone"), retry: false, hidden: false}); resolve(); return;
               }
               const index = conversation.scrollToMessage(entry.id, "start", requestedIndex);
               if (index !== undefined) {
@@ -473,7 +475,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           requestAnimationFrame(reveal);
         });
       } catch {
-        if (current()) setUnreadError({entry, message: "Couldn't load unread message.", retry: true, hidden: false});
+        if (current()) setUnreadError({entry, message: t("app.unreadLoadFailed"), retry: true, hidden: false});
       }
     };
     const promise = run().finally(() => { if (unreadJump.current?.promise === promise) unreadJump.current = undefined; readCheck.check(); });
@@ -485,8 +487,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const failureAway = Boolean(unreadFailure) && (view !== "channel" || unreadFailure!.entry.channelID !== selected?.id);
   const unreadErrorBar = unreadFailure && !(failureAway && unreadFailure.hidden) ? <div className="unread-bar unread-navigation-error">
     {!unreadFailure.hidden && <span role="alert">{unreadFailure.message}</span>}
-    {unreadFailure.retry && <Button variant="outline" size="sm" type="button" aria-label="Retry unread navigation" onClick={() => void jumpUnread(unreadFailure.entry.channelID)}>Retry</Button>}
-    {!unreadFailure.hidden && <IconButton icon="close" label="Dismiss unread navigation error" onClick={event => {
+    {unreadFailure.retry && <Button variant="outline" size="sm" type="button" aria-label={t("app.unreadRetryLabel")} onClick={() => void jumpUnread(unreadFailure.entry.channelID)}>{t("app.retry")}</Button>}
+    {!unreadFailure.hidden && <IconButton icon="close" label={t("app.unreadDismiss")} onClick={event => {
       const focused = document.activeElement === event.currentTarget;
       if (failureAway) setUnreadError(undefined);
       else if (unreadFailure.retry) {
@@ -682,7 +684,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot || !draftChannelID || composeLocked) return;
-    if (isTeamupMail(message)) { setComposeError(teamupRefusal); return; }
+    if (isTeamupMail(message)) { setComposeError(teamupRefusalText()); return; }
     const reply = replyRecipients(message, snapshot, all, channelAudience, activeRecipientIDs);
     const everyone = reply.length === 1 && reply[0] === "*";
     editDraft({
@@ -787,9 +789,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 
   return <AvatarContext.Provider value={rowMembers.map}><div className="app-shell" style={panels.style}>
     <TooltipLayer />
-    <nav className="skip-links" aria-label="Skip links">
-      <a href="#message-scroller">Skip to messages</a>
-      <a href="#composer-text">Skip to composer</a>
+    <nav className="skip-links" aria-label={t("app.skipLinks")}>
+      <a href="#message-scroller">{t("app.skipMessages")}</a>
+      <a href="#composer-text">{t("app.skipComposer")}</a>
     </nav>
     <header className="topbar">
       <ProjectName store={controller.project} projectID={snapshot?.project.project_id} />
@@ -804,7 +806,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       </div>
       <span className="bell-anchor" ref={bellAnchor}>
         <IconButton className="quick-preference" icon={notifications.enabled ? "bell" : "bellOff"} aria-pressed={notifications.enabled}
-          label="Notifications" aria-describedby="notifications-state"
+          label={t("app.notifications")} aria-describedby="notifications-state"
           data-tooltip={bellNote ? undefined : bell.tooltip}
           onClick={() => {
             const text = notifications.toggle();
@@ -813,40 +815,40 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         <span id="notifications-state" className="visually-hidden">{bell.status}</span>
         {bellNote && <span className="bell-note" role="status">{bellNote.text}</span>}
       </span>
-      {<IconButton className="quick-preference" icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label="Message sound"
-        data-tooltip={notifications.sound ? "Sound for messages to me: on" : "Sound for messages to me: off"} onClick={notifications.toggleSound} />}
+      {<IconButton className="quick-preference" icon={notifications.sound ? "sound" : "soundOff"} aria-pressed={notifications.sound} label={t("app.sound")}
+        data-tooltip={notifications.sound ? t("app.soundOn") : t("app.soundOff")} onClick={notifications.toggleSound} />}
       <div className="mobile-actions">
 		<span className="question-badge-anchor">
-		<IconButton buttonRef={channelsButtonRef} className="channels-button" icon="hash" label="Channels" aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
-		{(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</span>
-		<IconButton buttonRef={rosterButtonRef} className="members-button" icon="people" label="Members" aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
+		<IconButton buttonRef={channelsButtonRef} className="channels-button" icon="hash" label={t("app.channels")} aria-expanded={channelsOpen} aria-controls="channel-panel" onClick={() => { setChannelsOpen(!channelsOpen); setRosterOpen(false); }} />
+		{(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={t("app.questionsWaiting", {count: room.questionCount})}>?{room.questionCount}</Badge>}</span>
+		<IconButton buttonRef={rosterButtonRef} className="members-button" icon="people" label={t("app.members")} aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
-      <IconButton buttonRef={phone ? undefined : runtimeButtonRef} className="topbar-settings" icon="settings" label="Settings" aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
-      {phone && <Menu className="more-menu" align="end" edge={4} trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label="More" />} items={moreMenuItems(notifications, notifications.sound)}
+      <IconButton buttonRef={phone ? undefined : runtimeButtonRef} className="topbar-settings" icon="settings" label={t("app.settings")} aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
+      {phone && <Menu className="more-menu" align="end" edge={4} trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label={t("app.more")} />} items={moreMenuItems(notifications, notifications.sound)}
         onSelect={id => { if (id === "notifications") notifications.toggle(); else if (id === "sound") notifications.toggleSound(); else setRuntimeOpen(true); }} />}
       </div>
     </header>
 
-    <Button variant="ghost" className="drawer-scrim" data-open={channelsOpen || rosterOpen} type="button" tabIndex={-1} aria-label="Close side panel" onClick={closeDrawers} />
+    <Button variant="ghost" className="drawer-scrim" data-open={channelsOpen || rosterOpen} type="button" tabIndex={-1} aria-label={t("app.closeSide")} onClick={closeDrawers} />
 
-	<nav className="shell-landmark" aria-label="Room navigation">
-	<div ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label={channelsOpen ? "Room navigation" : undefined} role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
-	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
+	<nav className="shell-landmark" aria-label={t("app.roomNav")}>
+	<div ref={channelsPanelRef} id="channel-panel" className="channels" data-open={channelsOpen} aria-label={channelsOpen ? t("app.roomNav") : undefined} role={channelsOpen ? "dialog" : undefined} aria-modal={channelsOpen || undefined}>
+	  <IconButton buttonRef={channelsCloseRef} className="drawer-close" icon="close" label={t("app.close")} onClick={() => { setChannelsOpen(false); restoreFocus(channelsButtonRef); }} />
 	  <div className="channel-scroller">
       {snapshot?.caller.member_id && <ul className="personal-views">
         <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav" data-current={view === "for-you"} aria-current={view === "for-you" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>For you</Button>
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("for-you"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>{t("app.forYou")}</Button>
         </li><li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav" data-current={view === "mentions"} aria-current={view === "mentions" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>Mentions</Button></li>
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("mentions"); setChannelsOpen(false); requestAnimationFrame(() => messagesHeadingRef.current?.focus()); }}>{t("app.mentions")}</Button></li>
         <li><Button variant="ghost" type="button" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav questions-nav" data-current={view === "questions"} aria-current={view === "questions" ? "page" : undefined}
-          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => { if (!phone) messagesHeadingRef.current?.focus(); }); }}>Questions
-          {(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={`${room.questionCount} ${room.questionCount === 1 ? "question" : "questions"} waiting for your answer`}>?{room.questionCount}</Badge>}</Button></li>
+          onClick={() => { messageNavigation.current++; entryIntent.current = null; controller.clearUnreadEntry(true); setView("questions"); setChannelsOpen(false); requestAnimationFrame(() => { if (!phone) messagesHeadingRef.current?.focus(); }); }}>{t("app.questions")}
+          {(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={t("app.questionsWaiting", {count: room.questionCount})}>?{room.questionCount}</Badge>}</Button></li>
       </ul>}
       <section className="channels-section" aria-labelledby="channels-heading">
-	  <div className="region-heading"><h2 id="channels-heading">Channels</h2>
-	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label="New channel" aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}</div>
+	  <div className="region-heading"><h2 id="channels-heading">{t("app.channels")}</h2>
+	    {permissions?.roomAdministration && <IconButton buttonRef={newChannelButtonRef} className="heading-add" icon="plus" label={t("app.newChannel")} aria-haspopup="dialog" onClick={() => { setChannelsOpen(false); setChannelDialog({kind: "new", fromDrawer: channelsOpen}); }} />}</div>
       <OrderNotice notice={sidebar.notice} kind="channels" dismiss={() => controller.sidebarOrder.dismissNotice()} />
-      {channels.length === 0 ? <p className="empty">No active channels.</p> : <ul aria-labelledby="channels-heading">
+      {channels.length === 0 ? <p className="empty">{t("app.noChannels")}</p> : <ul aria-labelledby="channels-heading">
         {channelOrder.sorted(channels).map(channel => <SidebarChannelRow key={channel.id} id={channel.id}
           channelName={channel.name} kind={channel.kind} global={channel.global} description={channel.description}
           current={view === "channel" && channel.id === selected?.id} administrator={Boolean(permissions?.roomAdministration)}
@@ -856,27 +858,27 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       </ul>}
       </section>
       </div>
-      {self && <div className="self-profile" aria-label="Your profile">
+      {self && <div className="self-profile" aria-label={t("app.profile")}>
         {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
-        {humanStatus.error && <p className="status-error" role="alert"><span>{humanStatus.error}</span><IconButton icon="close" label="Dismiss status error" onClick={humanStatus.dismissError} /></p>}
+        {humanStatus.error && <p className="status-error" role="alert"><span>{humanStatus.error}</span><IconButton icon="close" label={t("app.statusDismiss")} onClick={humanStatus.dismissError} /></p>}
         <MemberMenu profileMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} onRemove={removal.open} />
       </div>}
     </div>
-    <PanelResizer panel="channels" label="Resize channels" width={panels.widths.channels} onResize={(width) => panels.set("channels", width)} />
+    <PanelResizer panel="channels" label={t("app.resizeChannels")} width={panels.widths.channels} onResize={(width) => panels.set("channels", width)} />
     </nav>
 
     <main className="conversation" id="main-content" aria-labelledby="messages-heading">
       {(Object.keys(room.messageSubmissions ?? {}).some((channelID) => channelID !== selected?.id)) &&
-      <div className="conversation-top" role="region" aria-label="Channel notices" tabIndex={0}>
+      <div className="conversation-top" role="region" aria-label={t("app.channelNotices")} tabIndex={0}>
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
-        <div key={channelID} className="notice warning" role="status"><p>In # {snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID}: {pending.message}</p>
-          {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={() => void retryMessage(channelID)}>Retry</Button>}
+        <div key={channelID} className="notice warning" role="status"><p>{t("app.inChannel", {name: snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID, message: pending.message})}</p>
+          {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={() => void retryMessage(channelID)}>{t("app.retry")}</Button>}
         </div>)}
       </div>}
       <div className="conversation-heading">
-        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1} className={phone && view === "questions" ? "visually-hidden" : undefined}><TruncatedText text={view === "for-you" ? "For you" : view === "mentions" ? "Mentions" : view === "questions" ? "Questions" : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : "Messages"} /></h2>
+        <h2 id="messages-heading" ref={messagesHeadingRef} tabIndex={-1} className={phone && view === "questions" ? "visually-hidden" : undefined}><TruncatedText text={view === "for-you" ? t("app.forYou") : view === "mentions" ? t("app.mentions") : view === "questions" ? t("app.questions") : selected ? selected.kind === "private_mail" ? "Teamup" : `# ${selected.name}` : t("app.messages")} /></h2>
         {view !== "channel" && <div className="conversation-heading-controls" ref={setHeadingControls} />}
-        {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? "Edit channel" : "Channel details"} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
+        {view === "channel" && selected && <IconButton buttonRef={channelDetailsButtonRef} icon="edit" label={permissions?.roomAdministration ? t("app.editChannel") : t("app.channelDetails")} aria-haspopup="dialog" onClick={() => { setRuntimeOpen(false); setChannelDialog({kind: "details", channelID: selected.id}); }} />}
       </div>
 
       <NoticeStack notices={notices} />
@@ -889,10 +891,10 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           open={openSearchResult} openMessage={(messageID, channelID) => openSearchResult({id: messageID, channel_id: channelID})} onChannel={id=>{setView("channel");void openChannel(id);}} headingControls={headingControls} /> : <>
       <div className="message-pane">
       {room.unreadEntry && (unreadErrorBar ?? (room.unreadEntry.channelID === selected?.id && !room.unreadEntry.reached && <IconButton className="unread-bar unread-navigation-banner" icon="down"
-          label={`Jump to first unread: ${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
-          title="Unread at channel entry" text={`${room.unreadEntry.count} ${room.unreadEntry.count === 1 ? "unread message" : "unread messages"}`}
+          label={t("app.jumpUnread", {count: room.unreadEntry.count})}
+          title={t("app.unreadAtEntry")} text={t("app.unreadCount", {count: room.unreadEntry.count})}
           onClick={() => void jumpUnread(room.unreadEntry!.channelID)} />))}
-      <section id="message-scroller" aria-label={`Messages in ${selected ? `# ${selected.name}` : "this channel"}`} className="messages-region"
+      <section id="message-scroller" aria-label={selected ? t("app.messagesIn", {name: `# ${selected.name}`}) : t("app.messagesInThis")} className="messages-region"
         ref={(element) => { scroll.scrollerRef.current = element; }} onScroll={() => { scroll.onScroll();
           const el=scroll.scrollerRef.current;
           if(el)controller.setFollowingLatest(el.scrollHeight-el.scrollTop-el.clientHeight<=48);
@@ -903,9 +905,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           if (focused) historyFocus.current = {button, channelID: room.selectedChannelID, navigation: messageNavigation.current};
           await controller.loadOlder();
         }}>
-          {room.loadingOlder ? "Loading…" : controller.olderError && room.connection === "connected" ? "Retry" : "Load older messages"}
+          {room.loadingOlder ? t("app.loading") : controller.olderError && room.connection === "connected" ? t("app.retry") : t("app.loadOlder")}
         </Button>{controller.olderError && room.connection === "connected" && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
-          Couldn't load older messages.<IconButton icon="close" label="Dismiss history error" onClick={event => {
+          {t("app.olderFailed")}<IconButton icon="close" label={t("app.historyDismiss")} onClick={event => {
             const focused = document.activeElement === event.currentTarget;
             controller.dismissOlderError();
             requestAnimationFrame(() => {
@@ -913,7 +915,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
             });
           }} /></span>}</div>}
         {room.messages.length === 0 && !room.loadingOlder
-          ? <div className="empty conversation-empty"><p>No messages in this channel yet.</p></div>
+          ? <div className="empty conversation-empty"><p>{t("app.noMessages")}</p></div>
           : <ol ref={conversation.setList} className="message-list virtual-message-list" data-window-count={room.messages.length}>
             {virtualItems.map(({index}) => {
               const message=room.messages[index];
@@ -927,16 +929,16 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
                 settings={rowSettings} actions={rowActions} />;
             })}</ol>}
         {room.hasNewer && <div className="history-paging"><Button variant="outline" className="load-newer" type="button" disabled={room.loadingOlder||room.loadingNewer} onClick={()=>void controller.loadNewer()}>
-          {room.loadingNewer?"Loading…":controller.newerError&&room.connection==="connected"?"Retry":"Load newer messages"}
+          {room.loadingNewer?t("app.loading"):controller.newerError&&room.connection==="connected"?t("app.retry"):t("app.loadNewer")}
         </Button>{controller.newerError&&room.connection==="connected"&&!controller.newerErrorHidden&&<span className="error" role="alert" title={controller.newerError}>
-          Couldn't load newer messages.<IconButton icon="close" label="Dismiss newer history error" onClick={()=>controller.dismissNewerError()}/>
-        </span>}{controller.newerError&&room.connection==="connected"&&controller.newerErrorHidden&&<span className="error error-reserved" aria-hidden="true">Couldn't load newer messages.<IconButton icon="close" label="" tabIndex={-1}/></span>}</div>}
+          {t("app.newerFailed")}<IconButton icon="close" label={t("app.newerDismiss")} onClick={()=>controller.dismissNewerError()}/>
+        </span>}{controller.newerError&&room.connection==="connected"&&controller.newerErrorHidden&&<span className="error error-reserved" aria-hidden="true">{t("app.newerFailed")}<IconButton icon="close" label="" tabIndex={-1}/></span>}</div>}
 
       </section>
       {/* CO-23 and R-17a: these lines are laid over the foot of the list, directly above the composer, so their coming and going never moves the composer or its controls. The project-address line comes first. */}
       {(locatorNotice || (draftChannelID && drafts.storageRefused(draftChannelID))) && <PaneNotes>
         {locatorNotice && <p className="locator-note" role="status">{locatorNotice}</p>}
-        {draftChannelID && drafts.storageRefused(draftChannelID) && <p className="draft-kept-note" role="status">This browser can't keep this draft after a reload.</p>}
+        {draftChannelID && drafts.storageRefused(draftChannelID) && <p className="draft-kept-note" role="status">{t("app.draftNotKept")}</p>}
       </PaneNotes>}
       {/* Shown whenever the reader is above the latest message, with the
           count of new ones that arrived meanwhile. */}
@@ -945,17 +947,17 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">{scroll.announcement}</p>
 
-      {snapshot && selected?.kind === "private_mail" && <p className="composer-closed" role="note">{teamupRefusal}</p>}
+      {snapshot && selected?.kind === "private_mail" && <p className="composer-closed" role="note">{teamupRefusalText()}</p>}
       {snapshot && selected && selected.kind !== "private_mail" && <form className="composer" ref={setComposerForm} aria-labelledby="composer-heading" onSubmit={submit}
         onDragOver={(event) => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
         onDrop={(event) => { if (event.dataTransfer.files.length) { event.preventDefault(); changeFiles([...files, ...Array.from(event.dataTransfer.files)]); } }}>
-        <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">Compose in # {selected.name}</h2>
+        <div className="composer-heading"><h2 id="composer-heading" className="visually-hidden">{t("app.compose", {name: selected.name})}</h2>
         </div>
         {/* The draft's reply target as the same quote a posted reply shows:
             sender and start of the text, linking to the original (owner,
             2026-10-13). */}
-        {replyTo && <div className="composer-reply"><ReplyQuote label="Replying to" reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
-          <IconButton icon="close" label="Cancel reply" disabled={composeLocked} onClick={() => {
+        {replyTo && <div className="composer-reply"><ReplyQuote label={t("app.replyingTo")} reply={replyPreviews.get(replyTo) ?? {state: "loading"}} onShowOriginal={terminalComposer ? undefined : () => showReplyOriginal(replyTo)} mentionContext={{members:memberByID,channels:snapshot?.channels??[],selfID:snapshot?.caller.member_id,controller,onChannel:(id)=>{setView("channel");void openChannel(id);}}} />
+          <IconButton icon="close" label={t("app.cancelReply")} disabled={composeLocked} onClick={() => {
             const outcome = cancelReply(draft.replyRestore, selected.id, hasDraftContent, defaultRecipients);
             editDraft({reply_to: undefined, replyRestore: undefined, ...(outcome.kind === "set" ?
               {recipients: outcome.addressing.ids, everyone: outcome.addressing.aggregate} : {})});
@@ -963,21 +965,21 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           }} /></div>}
         <div className="composer-meta">
         <fieldset key={recipientError} className="recipients-field" data-invalid={recipientError > 0 && recipients.length === 0}
-          aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">To</legend>
+          aria-describedby={recipientError > 0 && recipients.length === 0 ? "recipient-error" : undefined} disabled={composeLocked}><legend className="visually-hidden">{t("app.to")}</legend>
           {/* A legend cannot share a line in every browser (Safari), so the
               visible "To" is a span on the chips' row (owner, 2026-10-13). */}
-          <span className="to-label" aria-hidden="true">To</span>
-          {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label="Add recipient" disabled={composeLocked}
+          <span className="to-label" aria-hidden="true">{t("app.to")}</span>
+          {activeRecipientMembers.some(member => !recipients.includes(member.id)) && <IconButton buttonRef={recipientPickerRef} className="add-recipient" icon="plus" label={t("app.addRecipient")} disabled={composeLocked}
             aria-haspopup="dialog" aria-expanded={recipientPickerOpen} aria-controls={recipientPickerID}
             aria-invalid={recipientError > 0 && recipients.length === 0 || undefined}
             onClick={() => setRecipientPickerOpen(value => !value)} />}
           {visibleRecipients.length > 0 && <ul ref={recipientStripRef} className="recipient-chips" data-scroll="">{visibleRecipients.map((id) => {
-            const label = id === "*" ? `Everyone in # ${selected.name}` : memberName(memberByID, id);
+            const label = id === "*" ? t("app.everyoneIn", {name: selected.name}) : memberName(memberByID, id);
             return <li key={id}><TruncatedText text={label} />
-              <IconButton icon="close" label={`Remove ${label}`} disabled={composeLocked} onClick={() => { editDraft({everyone: false, recipients: id === "*" ? recipients.filter(value => !channelAudience.includes(value)) : recipients.filter(value => value !== id)}); }} /></li>;
+              <IconButton icon="close" label={t("app.remove", {name: label})} disabled={composeLocked} onClick={() => { editDraft({everyone: false, recipients: id === "*" ? recipients.filter(value => !channelAudience.includes(value)) : recipients.filter(value => value !== id)}); }} /></li>;
           })}</ul>}
           {/* A balloon pointing at the picker: it floats, so nothing moves. */}
-          {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="error-balloon" role="alert">Choose who this message is for.</p>}
+          {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="error-balloon" role="alert">{t("app.chooseRecipient")}</p>}
         </fieldset>
         <RecipientPicker open={recipientPickerOpen} onClose={() => setRecipientPickerOpen(false)} id={recipientPickerID}
           channelID={selected.id} channelName={selected.name} locked={composeLocked} members={activeRecipientMembers}
@@ -985,12 +987,12 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           onSelect={(ids, everyone) => {setRecipientError(0); editDraft({everyone, recipients: [...recipients, ...ids.filter(id => !recipients.includes(id))]});}} />
         <PriorityField value={priority} disabled={composeLocked} delays={priorityDelays} onChange={(next) => { rememberPriority(next); editDraft({priority: next}); }} />
         </div>
-        {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>Some draft recipients are no longer active. They remain selected until you remove them.</p>
-          {unavailableRecipients.map((memberID) => <label className="ui-choice" key={memberID}><Input className="ui-choice-mark" type="checkbox" disabled={composeLocked} checked onChange={() => { editDraft({everyone: false, recipients: recipients.filter(id => id !== memberID)}); }} /> {memberName(memberByID, memberID)} (unavailable)</label>)}
+        {unavailableRecipients.length > 0 && <div className="notice warning" role="alert"><p>{t("app.inactiveRecipients")}</p>
+          {unavailableRecipients.map((memberID) => <label className="ui-choice" key={memberID}><Input className="ui-choice-mark" type="checkbox" disabled={composeLocked} checked onChange={() => { editDraft({everyone: false, recipients: recipients.filter(id => id !== memberID)}); }} /> {memberName(memberByID, memberID)} ({t("app.unavailable")})</label>)}
         </div>}
         <MentionPicker state={mention} listID={mentionListID} composer={composerForm} locked={composeLocked} candidatesFor={mentionCandidatesFor} choose={chooseMention} />
         <div className="composer-box">
-        <ComposerTextarea sizing={composerSizing} mention={mention} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor} drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label="Message" placeholder={`Message # ${selected.name}`} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
+        <ComposerTextarea sizing={composerSizing} mention={mention} mentionListID={mentionListID} candidatesFor={mentionCandidatesFor} drafts={drafts} channelID={draftChannelID} inputRef={composerRef} selection={composerSelection} preserveLayout={resizeComposer} className="ui-input ui-textarea" id="composer-text" rows={1} aria-label={t("app.message")} placeholder={t("app.messageIn", {name: selected.name})} disabled={room.submission?.state === "sending"} readOnly={composeLocked}
           onSelect={event=>{if (composeLocked) return; const caret=event.currentTarget.selectionStart;const next=mentionSelect(mentionClosedAt.current,caret);mentionClosedAt.current=next.closedAt;if(!next.reopen)return;const token=mentionTrigger(event.currentTarget.value,caret);mention.set({token,open:Boolean(token),index:mentionIndexAfterSelect(mention.get(),token)});}}
           onBlur={()=>{mentionClosedAt.current=null;mention.set({open:false});drafts.flush();}} onChange={(event) => { if (composeLocked) return; mentionClosedAt.current=null; const next=event.target.value;editText(next);const token=mentionTrigger(next,event.target.selectionStart);mention.set({token,open:Boolean(token),index:0}); }}
           onPaste={(event) => {
@@ -1020,47 +1022,47 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           }}
           aria-describedby={composerKeys.hint ? "composer-keys" : undefined} required={files.length === 0} />
         {draft.lostFiles.length > 0 && <Alert tone="info"
-          title={`Attach again: ${draft.lostFiles.join(", ")}`}
+          title={t("app.attachAgain", {files: draft.lostFiles.join(", ")})}
           onDismiss={() => editDraft({lostFiles: []})} />}
         {draft.restoredSending && <Alert tone="info"
-          title="This draft may already have been sent. Check the conversation before sending."
+          title={t("app.maybeSent")}
           onDismiss={() => editDraft({sending: false, restoredSending: false})} />}
-        {room.submission?.state === "sending" && files.length > 0 && <progress aria-label="Upload progress" max={room.submission.progress?.total}
+        {room.submission?.state === "sending" && files.length > 0 && <progress aria-label={t("app.uploadProgress")} max={room.submission.progress?.total}
           value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
         {composeError && <p className="validation-error" role="alert">{composeError}</p>}
         {/* While a send is in flight the Send button shows a spinner; the
             notice is only for an uncertain send that needs a decision. */}
         {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
           {room.submission.state === "uncertain" && !terminalComposer && <div className="message-actions">
-            <Button variant="outline" type="button" disabled={!composerConnected} onClick={() => void retryMessage(selected.id)}>Retry</Button>
+            <Button variant="outline" type="button" disabled={!composerConnected} onClick={() => void retryMessage(selected.id)}>{t("app.retry")}</Button>
           </div>}
         </div>}
-        {!composerConnected && !terminalComposer && <p className="field-note" role="status">Not connected. Your message will be ready to send when the connection is back.</p>}
+        {!composerConnected && !terminalComposer && <p className="field-note" role="status">{t("app.notConnected")}</p>}
         <DraftAttachments files={files} setFiles={changeFiles} disabled={composeLocked} {...attachmentPolicy} />
         <div className="composer-actions"><AttachmentPicker files={files} setFiles={changeFiles} disabled={composeLocked} limits={attachmentPolicy.limits} />
           {composerKeys.hint && <p id="composer-keys" className="hint">{composerKeys.hint}</p>}
           {room.submission?.state === "sending"
-            ? <IconButton className="send-button" type="submit" icon="spinner" label="Sending…" aria-busy="true" disabled />
-            : <IconButton className="send-button" type="submit" icon="send" label="Send message" data-tooltip={composerKeys.tooltip} disabled={!canSubmit} />}</div>
+            ? <IconButton className="send-button" type="submit" icon="spinner" label={t("app.sending")} aria-busy="true" disabled />
+            : <IconButton className="send-button" type="submit" icon="send" label={t("app.send")} data-tooltip={composerKeys.tooltip} disabled={!canSubmit} />}</div>
         </div>
       </form>}
       </>}
     </main>
 
 	<aside className="shell-landmark" aria-labelledby="roster-heading">
-	<PanelResizer panel="roster" label="Resize members" width={panels.widths.roster} onResize={(width) => panels.set("roster", width)} />
+	<PanelResizer panel="roster" label={t("app.resizeMembers")} width={panels.widths.roster} onResize={(width) => panels.set("roster", width)} />
 	<div ref={rosterPanelRef} id="roster-panel" className="roster" data-open={rosterOpen} aria-labelledby={rosterOpen ? "roster-heading" : undefined} role={rosterOpen ? "dialog" : undefined} aria-modal={rosterOpen || undefined}>
-	  <div className="region-heading"><h2 id="roster-heading">Members</h2><UsageMeter lines={usage.lines}/>
-	    {permissions?.managerOperations && <Menu trigger={<IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label="Add agent" />} items={[{id:"create",label:"Create agent"},{id:"add_existing",label:"Add existing conversation"}]} onSelect={id => setAddAgentOpen(id as "create" | "add_existing")} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label="Close" onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
+	  <div className="region-heading"><h2 id="roster-heading">{t("app.members")}</h2><UsageMeter lines={usage.lines}/>
+	    {permissions?.managerOperations && <Menu trigger={<IconButton buttonRef={addAgentButtonRef} className="heading-add" icon="plus" label={t("app.addAgent")} />} items={[{id:"create",label:t("app.createAgent")},{id:"add_existing",label:t("app.addExisting")}]} onSelect={id => setAddAgentOpen(id as "create" | "add_existing")} />}<IconButton buttonRef={rosterCloseRef} className="drawer-close" icon="close" label={t("app.close")} onClick={() => { setRosterOpen(false); restoreFocus(rosterButtonRef); }} /></div>
       <OrderNotice notice={sidebar.notice} kind="members" dismiss={() => controller.sidebarOrder.dismissNotice()} />
       <ul>{memberOrder.sorted(rosterMembers.filter((member) => member.id !== self?.id)).map((member) =>
         <MemberRow key={member.id} member={liveByMember.get(member.id) ?? member} controller={controller} room={room} channelName={selected?.name} preload={membersVisible}
           reorder={memberOrder} busy={sidebar.busy} onMessage={messageMemberStable} onRemove={removal.open} />)}</ul>
-      {members.length === 0 && <p className="empty">No active members.</p>}
+      {members.length === 0 && <p className="empty">{t("app.noMembers")}</p>}
       <WorkerRemovalArea controller={controller} members={members}/>
     </div>
     </aside>
-    {(runtimeOpen || channelDialog) && <Button variant="ghost" type="button" className="panel-scrim" tabIndex={-1} aria-label="Close drawer" onClick={() => {
+    {(runtimeOpen || channelDialog) && <Button variant="ghost" type="button" className="panel-scrim" tabIndex={-1} aria-label={t("app.closeDrawer")} onClick={() => {
       if (channelDialog) closeChannelDialog();
       if (runtimeOpen) { setRuntimeOpen(false); restoreFocus(runtimeButtonRef); }
     }} />}
@@ -1220,6 +1222,7 @@ function useDocumentVisible(): boolean {
 // ReadReceipts (W-5, W5-1 and W5-2): the footer is one button, "Seen by N" or "Sent", with a stack of up to three pictures. It opens one row
 // per recipient, in order, each with its main label and at most one second badge. Entries that closed unread keep their warning on the same line.
 export function ReadReceipts({message, memberByID, showReceipts = true, hideMemberID, lookupPending}: {message: Message; memberByID: Map<string, Member>; showReceipts?: boolean; hideMemberID?: string; lookupPending?: (id: string) => boolean}) {
+  const t = useT();
   const narrow = useNarrow();
   const [sheet, setSheet] = useState(false);
   const states = message.read_state ?? [];
@@ -1240,32 +1243,33 @@ export function ReadReceipts({message, memberByID, showReceipts = true, hideMemb
   const label = receiptSummary(people.map(row => row.label), people.map(row => memberName(memberByID, row.id)));
   const list = <ReceiptList rows={people} memberByID={memberByID} />;
   const seenPeople = people.filter(row => row.label.main === "Seen" || row.label.main === "Replied");
-  const trigger = <Button variant="ghost" size="sm" className="receipt-trigger ui-text-action" aria-label={`${label}; show who`} onClick={narrow ? () => setSheet(true) : undefined}>
+  const trigger = <Button variant="ghost" size="sm" className="receipt-trigger ui-text-action" aria-label={t("app.showWho", {label})} onClick={narrow ? () => setSheet(true) : undefined}>
     <span className="avatar-stack" aria-hidden="true">{seenPeople.slice(0, 3).map(row => <Avatar key={row.id} memberID={row.id} size={20} />)}</span><span>{label}</span></Button>;
-  return <div className="read-state" aria-label="Read state">
+  return <div className="read-state" aria-label={t("app.readState")}>
     {people.length > 0 && (narrow
-      ? <>{trigger}<Presence>{sheet && <Sheet title="Seen by" onClose={() => setSheet(false)}>{list}</Sheet>}</Presence></>
-      : <Popover label="Who has seen this message" trigger={trigger}>{list}</Popover>)}
-    {closed.map(row => <span key={row.id} className="read-closed"><Icon name="alertTriangle" /> {memberName(memberByID, row.id)}: Removed</span>)}
+      ? <>{trigger}<Presence>{sheet && <Sheet title={t("app.seenBy")} onClose={() => setSheet(false)}>{list}</Sheet>}</Presence></>
+      : <Popover label={t("app.whoSeen")} trigger={trigger}>{list}</Popover>)}
+    {closed.map(row => <span key={row.id} className="read-closed"><Icon name="alertTriangle" /> {t("app.removedRow", {name: memberName(memberByID, row.id)})}</span>)}
   </div>;
 }
 
 /** The read-state list: one row per recipient, in order, each with its main label and at most one second badge (W5-1). */
 export function ReceiptList({rows, memberByID}: {rows: {id: string; label: RecipientLabel; at?: string | null}[]; memberByID: Map<string, Member>}) {
+  const t = useT();
   return <ul className="receipt-list">{rows.map(row => <li key={row.id}><Avatar memberID={row.id} size={20} /><span className="receipt-name">{memberName(memberByID, row.id)}</span>
-    <span className="receipt-when">{row.label.main}{row.at ? <> · <Time value={row.at} /></> : null}</span>
-    {row.label.badge && <Badge tone={row.label.badge === "Overdue" ? "warning" : "neutral"}>{row.label.badge}</Badge>}</li>)}</ul>;
+    <span className="receipt-when">{t(`app.receipt.${row.label.main}`)}{row.at ? <> · <Time value={row.at} /></> : null}</span>
+    {row.label.badge && <Badge tone={row.label.badge === "Overdue" ? "warning" : "neutral"}>{t(`app.receipt.${row.label.badge}`)}</Badge>}</li>)}</ul>;
 }
 
 /** Ordinary read/write notices wait until the live connection is restored. */
 export function backgroundNotices(room: RoomView, controller: Pick<RoomController, "refreshOutOfDate" | "retryReadMarks">): StackNotice[] {
   if (room.connection !== "connected") return [];
   const notices: StackNotice[] = [];
-  if (room.outOfDate) notices.push({key: "out-of-date", tone: "warning", title: "Some information may be out of date.",
-    action: {label: "Retry", onClick: () => void controller.refreshOutOfDate()}});
-  if (room.readMarks) notices.push({key: "read-marks", tone: "warning", title: "Couldn't save your read marks.",
-    detail: room.readMarks.retrying ? "Trying again…" : room.readMarks.reason || undefined,
-    action: room.readMarks.retrying ? undefined : {label: "Try again", onClick: () => void controller.retryReadMarks()}});
+  if (room.outOfDate) notices.push({key: "out-of-date", tone: "warning", title: t("app.outOfDate"),
+    action: {label: t("app.retry"), onClick: () => void controller.refreshOutOfDate()}});
+  if (room.readMarks) notices.push({key: "read-marks", tone: "warning", title: t("app.readMarksFailed"),
+    detail: room.readMarks.retrying ? t("app.tryingAgain") : room.readMarks.reason || undefined,
+    action: room.readMarks.retrying ? undefined : {label: t("app.tryAgain"), onClick: () => void controller.retryReadMarks()}});
   return notices;
 }
 
@@ -1295,13 +1299,14 @@ const SidebarChannelRow = memo(function SidebarChannelRow({id, channelName, kind
   current: boolean; administrator: boolean; unread: number; marking: boolean;
   reorder: Reorder; busy: boolean; actions: RefObject<SidebarChannelActions | null>;
 }) {
+  const t = useT();
   const name = kind === "private_mail" ? "Teamup" : `# ${channelName}`;
   const dragLabel = global ? "# global" : `# ${channelName}`;
   return <ChannelRow id={id} name={name} current={current} administrator={administrator} unread={unread > 0} marking={marking} reorder={reorder}
     onMarkRead={() => actions.current?.markRead(id)} onEdit={opener => actions.current?.edit(id, opener)}
     dragHandle={<DragHandle label={dragLabel} busy={busy} {...reorder.handleProps(id)} />}
     badge={unread > 0 && <Button variant="ghost" type="button" className="unread-badge channel-unread-action"
-      aria-label={`Jump to first unread in ${name}: ${unread} unread messages`} onClick={() => actions.current?.jump(id)}>
+      aria-label={t("app.jumpUnreadIn", {name, count: unread})} onClick={() => actions.current?.jump(id)}>
       <Badge tone="accent" count>{unread}</Badge>
     </Button>}>
     <Button variant="ghost" className="channel-button font-normal aria-[current=page]:font-semibold ui-text-action" aria-current={current ? "page" : undefined}
@@ -1318,12 +1323,13 @@ const SidebarChannelRow = memo(function SidebarChannelRow({id, channelName, kind
 const ConversationItem=memo(function ConversationItem({message,previousTime,previousSender,previousRecipients,unread,reply,settings:s,actions:a}:{
   message:Message;previousTime?:string;previousSender?:string;previousRecipients?:string[];unread:boolean;reply?:ReplyPreview;settings:RowSettings;actions:RowActions;
 }) {
+  const t=useT();
   const day=formatDay(message.created_at),newDay=!previousTime||formatDay(previousTime)!==day;
   const continued=!newDay&&previousSender===message.sender_member_id&&previousRecipients!==undefined&&sameRecipients({recipient_member_ids:previousRecipients},message)&&Date.parse(message.created_at)-Date.parse(previousTime!)<5*60_000;
   const archived=Boolean(s.channels.find(c=>c.id===message.channel_id)?.status==="archived"||s.channels.find(c=>c.id===message.channel_id)?.archived_at);
   const context=useMemo(()=>({members:s.members,channels:s.channels,selfID:s.selfID,controller:s.controller,onChannel:a.channel}),[s.members,s.channels,s.selfID,s.controller,a]);
   return <>
-    {newDay&&<h3 className="day-separator">{day}</h3>}{unread&&<div className="unread-divider">New messages</div>}
+    {newDay&&<h3 className="day-separator">{day}</h3>}{unread&&<div className="unread-divider">{t("app.newMessages")}</div>}
     <MessageRow message={message} senderName={messageSenderName(message,s.members)} recipientNames={message.recipient_member_ids.map(id=>memberName(s.members,id)).join(", ")}
       continued={continued} reply={reply}
       onShowOriginal={message.reply_to_message_id?()=>a.original(message.reply_to_message_id!):undefined}
@@ -1350,11 +1356,11 @@ const VirtualConversationRow = memo(function VirtualConversationRow({index, coun
   </li>;
 });
 
-const blockedText = {teamup_updated: "Teamup was updated. Reload this page.", replaced: "This tab was replaced by a newer one.", room_too_old: roomTooOldText} as const;
+const blockedText = (blocked: "teamup_updated" | "replaced" | "room_too_old"): string => blocked === "teamup_updated" ? t("app.teamupUpdated") : blocked === "replaced" ? t("app.replaced") : roomTooOldTextFn();
 
 // The hidden label belongs only to the initial connection attempt.
 function connectionLabel(room: RoomView): string {
-  return !room.blocked && room.connection === "connecting" ? "Connecting…" : "";
+  return !room.blocked && room.connection === "connecting" ? t("app.connecting") : "";
 }
 
 
@@ -1438,11 +1444,12 @@ function MentionPicker({state, listID, composer, locked, candidatesFor, choose}:
   state: MentionState; listID: string; composer: HTMLFormElement | null; locked: boolean;
   candidatesFor: (token: MentionToken) => {id: string; name: string; kind: string}[]; choose: (item: {id: string; name: string}) => void;
 }) {
+  const t = useT();
   useSyncExternalStore(state.subscribe, state.snapshot, state.snapshot);
   const {open, token, index} = state.get();
   const candidates = candidatesFor(token);
   useEffect(()=>{if(!open||candidates.length===0)return;requestAnimationFrame(()=>document.getElementById(`${listID}-${index}`)?.scrollIntoView({block:"nearest"}));},[open,index,candidates.length,listID]);
-  return <Presence reuse closing={{"data-closing": "", inert: true}}>{!locked&&open&&token&&<MentionPopup composer={composer} box={mentionBox(composer)} id={listID} className="mention-picker mention-popover" role="listbox" aria-label={`${token.kind==="member"?"Members":"Channels"} to mention`}>{candidates.length===0?<p>No matches</p>:candidates.map((item,i)=><Button variant="ghost" key={item.id} id={`${listID}-${i}`} type="button" role="option" aria-selected={i===index} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}>{token.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{token.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>;
+  return <Presence reuse closing={{"data-closing": "", inert: true}}>{!locked&&open&&token&&<MentionPopup composer={composer} box={mentionBox(composer)} id={listID} className="mention-picker mention-popover" role="listbox" aria-label={t("app.toMention", {kind: token.kind==="member"?t("app.members"):t("app.channels")})}>{candidates.length===0?<p>{t("app.noMatches")}</p>:candidates.map((item,i)=><Button variant="ghost" key={item.id} id={`${listID}-${i}`} type="button" role="option" aria-selected={i===index} onPointerDown={event=>event.preventDefault()} onClick={()=>choose(item)}>{token.kind==="member"&&<Avatar memberID={item.id} size={20}/>}<span>{token.kind==="member"?"@":"#"}{item.name}</span><small>{item.kind}</small></Button>)}</MentionPopup>}</Presence>;
 }
 
 function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: string, preserveLayout: (change: () => void) => void, sizing: ComposerSizing): void {
@@ -1597,4 +1604,4 @@ function useAutoGrow(ref: React.RefObject<HTMLTextAreaElement | null>, text: str
 }
 
 function memberName(members: Map<string, Member>, id: string): string { return members.get(id)?.display_name ?? id; }
-function unreadLabel(count: number): string { return count === 1 ? "1 unread" : `${count} unread`; }
+function unreadLabel(count: number): string { return t("app.unreadShort", {count}); }

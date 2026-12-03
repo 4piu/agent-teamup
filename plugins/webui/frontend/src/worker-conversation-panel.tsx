@@ -11,13 +11,14 @@ import {conversationTurns, type ConversationPart} from "./worker-conversation-tu
 import {WorkerConversation} from "./worker-conversation";
 import {Alert, Button, Dialog, Tab, Tabs, Time} from "./ui";
 import {Icon} from "./icons";
+import {t, useT} from "./i18n";
 
 export function conversationStatus(member: Member, offline: boolean): string {
   const name = member.display_name;
-  if (offline) return `${name}'s machine isn't connected.`;
-  if (workerBusy(member)) return `${name} is working${workerActivity(member) ? ` · ${workerActivity(member)}` : ""}`;
-  if (member.worker?.state === "running") return `${name} is idle`;
-  return `${name} isn't running. This is its saved conversation.`;
+  if (offline) return t("conversation.machineOffline", {name});
+  if (workerBusy(member)) return workerActivity(member) ? t("conversation.workingOn", {name, activity: workerActivity(member)}) : t("conversation.working", {name});
+  if (member.worker?.state === "running") return t("conversation.idle", {name});
+  return t("conversation.notRunning", {name});
 }
 
 interface ScrollAnchor {id?: string; group: boolean; top: number; offset: number; bottom: boolean; pressed?: HTMLElement}
@@ -25,6 +26,7 @@ type PanelProps = {member: Member; controller: RoomController; returnTo: RefObje
 /** WV-L1: the floating jump button is opaque in both themes (the outline look's dark fill is 30% see-through); `--surface-raised` is `--popover`. */
 export const jumpButtonClass = "worker-conversation-jump bg-popover dark:bg-popover dark:hover:bg-accent";
 export function WorkerConversationPanel({member, controller, returnTo, onClose, initialTab="conversation"}: PanelProps) {
+  const t=useT();
   const workers=useWorkers(controller);
   const [tabs] = useState(() => [
     ...(controller.current().snapshot?.caller.role === "operator" && member.control_mode === "managed" && member.worker && workers.hostsLoaded && !hostOffline(member,workers.hosts) ? ["conversation" as const] : []),
@@ -47,17 +49,18 @@ export function WorkerConversationPanel({member, controller, returnTo, onClose, 
     return () => {unsubscribe(); if (removed()) queueMicrotask(focusRoster);};
   }, [controller, member.id, onClose]);
   return <Dialog title={member.display_name} className="worker-conversation-panel" returnTo={returnTo} onClose={onClose} headerFooter={
-    <div className="worker-panel-tabs" ref={strip}><Tabs aria-label={`${member.display_name} views`} onKeyDown={event=>{
+    <div className="worker-panel-tabs" ref={strip}><Tabs aria-label={t("conversation.views", {name: member.display_name})} onKeyDown={event=>{
       const current=tabs.indexOf(selected);
       const next=event.key==="ArrowRight" ? (current+1)%tabs.length : event.key==="ArrowLeft" ? (current+tabs.length-1)%tabs.length : event.key==="Home" ? 0 : event.key==="End" ? tabs.length-1 : -1;
       if(next<0)return;event.preventDefault();setSelected(tabs[next]);strip.current?.querySelector<HTMLElement>(`[data-view="${tabs[next]}"]`)?.focus();
-    }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?"Conversation":"Actions"}</Tab>)}</Tabs></div>}>
+    }}>{tabs.map(tab=><Tab key={tab} data-view={tab} id={`${base}-${tab}`} aria-selected={tab===selected} aria-controls={`${base}-${tab}-panel`} tabIndex={tab===selected?0:-1} onClick={()=>setSelected(tab)}>{tab==="conversation"?t("conversation.tabConversation"):t("conversation.tabActions")}</Tab>)}</Tabs></div>}>
     <div className="worker-panel-tab" role="tabpanel" id={`${base}-${selected}-panel`} aria-labelledby={`${base}-${selected}`}>
       {selected==="conversation" ? <WorkerConversationContent member={member} controller={controller} returnTo={returnTo} onClose={onClose}/> : <WorkerCardCommands member={member} controller={controller}/>}
     </div>
   </Dialog>;
 }
 function WorkerConversationContent({member, controller, onClose}: PanelProps) {
+  const t=useT();
   const workers = useWorkers(controller);
   const online = workers.hostsLoaded && !hostOffline(member, workers.hosts);
   const busy = workerBusy(member);
@@ -162,12 +165,12 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
   const turns=conversationTurns(view.items,busy,view.jumped);
   const lastPrompt = view.items.reduce((last,item,index)=>item.kind==="prompt"?index:last,-1);
   return <>
-    {view.error && <Alert tone="error" title={view.error} action={{label: "Try again", onClick: () => void store.retry()}} />}
+    {view.error && <Alert tone="error" title={view.error} action={{label: t("conversation.tryAgain"), onClick: () => void store.retry()}} />}
     <div className="worker-conversation-content">
-      <div ref={scroller} className="worker-conversation-scroller" tabIndex={0} role="region" aria-label="Conversation" onScroll={scroll}>
-        {view.replaced && <p className="worker-conversation-note">{member.display_name} started a new conversation.</p>}
-        {(view.loading === "older" || view.loading === "latest") ? <p className="worker-conversation-note">Loading…</p> : view.loaded && view.older === null && <p className="worker-conversation-note">Start of the conversation</p>}
-        {view.loadEarlier && <Button variant="outline" size="sm" disabled={Boolean(view.loading)} onClick={() => void store.older()}>Load earlier</Button>}
+      <div ref={scroller} className="worker-conversation-scroller" tabIndex={0} role="region" aria-label={t("conversation.region")} onScroll={scroll}>
+        {view.replaced && <p className="worker-conversation-note">{t("conversation.started", {name: member.display_name})}</p>}
+        {(view.loading === "older" || view.loading === "latest") ? <p className="worker-conversation-note">{t("conversation.loading")}</p> : view.loaded && view.older === null && <p className="worker-conversation-note">{t("conversation.start")}</p>}
+        {view.loadEarlier && <Button variant="outline" size="sm" disabled={Boolean(view.loading)} onClick={() => void store.older()}>{t("conversation.loadEarlier")}</Button>}
         <ol>{turns.map(turn=><li key={turn.id} className="worker-conversation-turn">
           {turn.prompt && <><div className="worker-conversation-divider">{turn.prompt.at && <span><Time value={turn.prompt.at}/></span>}</div><ol><ConversationEntry item={turn.prompt} running={false} expanded={false}/></ol></>}
           <ol>{turn.parts.map(part=>{
@@ -181,19 +184,21 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
       {(view.jumped || newActivity) && <Button className={jumpButtonClass} variant="outline" onClick={() => {
         if (view.jumped) {void store.latest();}
         else if (scroller.current) {scroller.current.scrollTop = scroller.current.scrollHeight; following.current = true; store.setAtBottom(true); setNewActivity(false);}
-      }}>{view.jumped ? "Jump to latest" : "New activity"}</Button>}
+      }}>{view.jumped ? t("conversation.jumpLatest") : t("conversation.newActivity")}</Button>}
     </div>
     <footer className="worker-conversation-status"><span className="worker-conversation-status-dot" aria-hidden="true" data-state={!online?"warning":busy?"busy":member.worker?.state==="running"?"idle":"warning"}/>{conversationStatus(member, !online)}</footer>
   </>;
 }
 const bytes = new TextEncoder();
-export const conversationBytes = (size: number): string => size < 1024 ? `${size} bytes` : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
+export const conversationBytes = (size: number): string => size < 1024 ? t("conversation.bytes", {count: size}) : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
 function CutNote({text, full}: {text: string; full?: number}) {
+  const t=useT();
   const shown = bytes.encode(text).length;
-  return full !== undefined && full > shown ? <p className="worker-conversation-note">Shown {conversationBytes(shown)} of {conversationBytes(full)}.</p> : null;
+  return full !== undefined && full > shown ? <p className="worker-conversation-note">{t("conversation.shown", {shown: conversationBytes(shown), full: conversationBytes(full)})}</p> : null;
 }
 function Chevron({expanded}: {expanded:boolean}) {return <span className="worker-conversation-chevron" data-expanded={expanded || undefined} aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.5"/></svg></span>;}
 function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;expanded:boolean;onToggle:(button:HTMLElement)=>void;children:React.ReactNode}) {
+  const t=useT();
   const id=useId(), list=useRef<HTMLOListElement>(null), group=useRef<HTMLLIElement>(null);
   const manual=useRef<{height:number;top:number;button:HTMLElement} | undefined>(undefined);
   useLayoutEffect(() => {
@@ -232,14 +237,14 @@ function ToolGroup({part,expanded,onToggle,children}: {part:ConversationPart;exp
     <Button className="worker-conversation-group-button" variant="ghost" data-conversation-item={part.items[0].id} data-conversation-group={part.items.map(item=>item.id).join(" ")} aria-expanded={expanded} aria-controls={id} onClick={event=>{
       manual.current={height:list.current?.getBoundingClientRect().height ?? 0,top:event.currentTarget.getBoundingClientRect().top,button:event.currentTarget};
       onToggle(event.currentTarget);
-    }}>Used {part.items.length} tools{part.failed?` (${part.failed} failed)`:""}<Chevron expanded={expanded}/></Button>
+    }}>{part.failed ? t("conversation.usedToolsFailed", {count: part.items.length, failed: part.failed}) : t("conversation.usedTools", {count: part.items.length})}<Chevron expanded={expanded}/></Button>
     <ol ref={list} id={id} hidden={!expanded} aria-hidden={!expanded} inert={!expanded}>{children}</ol>
   </li>;
 }
-function ToolDetail({label, text}: {label: "Input" | "Output"; text: string}) {
+function ToolDetail({kind, text}: {kind: "input" | "output"; text: string}) {
+  const t=useT();
   const attempt = useRef(0);
   const [copyStatus, setCopyStatus] = useState("");
-  const lowerLabel = label.toLowerCase();
 
   async function copy() {
     const current = ++attempt.current;
@@ -247,19 +252,19 @@ function ToolDetail({label, text}: {label: "Input" | "Output"; text: string}) {
     let status: string;
     try {
       await copyText(text);
-      status = "Copied.";
+      status = t("conversation.copied");
     } catch {
-      status = "Copy failed.";
+      status = t("conversation.copyFailed");
     }
     if (attempt.current === current) setCopyStatus(status);
   }
 
   return <div className="worker-tool-detail">
-    <div className="worker-tool-caption">{label}</div>
+    <div className="worker-tool-caption">{kind === "input" ? t("conversation.input") : t("conversation.output")}</div>
     <div className="worker-tool-box">
-      <pre tabIndex={0} role="group" aria-label={label} data-empty={!text || undefined}>{text || `No ${lowerLabel}`}</pre>
+      <pre tabIndex={0} role="group" aria-label={kind === "input" ? t("conversation.input") : t("conversation.output")} data-empty={!text || undefined}>{text || (kind === "input" ? t("conversation.noInput") : t("conversation.noOutput"))}</pre>
       {text !== "" && <>
-        <Button className="worker-tool-copy" variant="ghost" size="icon-sm" aria-label={`Copy ${lowerLabel}`} data-tooltip="Copy" onClick={copy}>
+        <Button className="worker-tool-copy" variant="ghost" size="icon-sm" aria-label={kind === "input" ? t("conversation.copyInput") : t("conversation.copyOutput")} data-tooltip={t("conversation.copy")} onClick={copy}>
           <Icon name="copy"/>
         </Button>
         <span className="worker-tool-copy-status" role="status">{copyStatus}</span>
@@ -269,6 +274,7 @@ function ToolDetail({label, text}: {label: "Input" | "Output"; text: string}) {
 }
 
 const ConversationEntry = memo(function ConversationEntry({item, running, expanded, onToggle}: {item: ConversationItem; running: boolean; expanded:boolean; onToggle?:(button:HTMLElement)=>void}) {
+  const t=useT();
   const id=useId(),button=useRef<HTMLButtonElement>(null);
   const html = useMemo(() => item.kind === "reply" ? renderMarkdown(item.text ?? "") : "", [item.kind, item.text]);
   const tool = item.tool;
@@ -276,15 +282,15 @@ const ConversationEntry = memo(function ConversationEntry({item, running, expand
   return <li data-conversation-item={item.id} data-kind={item.kind}>
     {item.kind === "gap" ? <p className="worker-conversation-note">{item.text}</p> : item.kind === "tool" && tool ? <>
       <div className="worker-conversation-tool">
-        {status ? <span role="img" aria-label={{running: "Running", done: "Done", failed: "Failed"}[status]} className={`worker-conversation-icon ${status}`}><Icon name={{running: "circleDashed", done: "check", failed: "close"}[status] as "circleDashed" | "check" | "close"} /></span> : <span className="worker-conversation-note">No result shown</span>}
+        {status ? <span role="img" aria-label={{running: t("conversation.running"), done: t("conversation.done"), failed: t("conversation.failed")}[status]} className={`worker-conversation-icon ${status}`}><Icon name={{running: "circleDashed", done: "check", failed: "close"}[status] as "circleDashed" | "check" | "close"} /></span> : <span className="worker-conversation-note">{t("conversation.noResult")}</span>}
         <span className="worker-conversation-summary" onClick={()=>button.current && onToggle?.(button.current)}>{tool.summary}</span>
-        <Button ref={button} className="worker-tool-details" variant="ghost" size="icon" aria-label="Details" data-tooltip={expanded?"Hide details":"Show details"} aria-expanded={expanded} aria-controls={id} onClick={event=>onToggle?.(event.currentTarget)}><Chevron expanded={expanded}/></Button>
+        <Button ref={button} className="worker-tool-details" variant="ghost" size="icon" aria-label={t("conversation.details")} data-tooltip={expanded?t("conversation.hideDetails"):t("conversation.showDetails")} aria-expanded={expanded} aria-controls={id} onClick={event=>onToggle?.(event.currentTarget)}><Chevron expanded={expanded}/></Button>
       </div>
       <div id={id} hidden={!expanded} className="worker-conversation-details">
         <div className="worker-conversation-details-rail">
-          <ToolDetail label="Input" text={tool.input}/>
+          <ToolDetail kind="input" text={tool.input}/>
           <CutNote text={tool.input} full={tool.input_bytes}/>
-          <ToolDetail label="Output" text={tool.output}/>
+          <ToolDetail kind="output" text={tool.output}/>
         </div>
         <CutNote text={tool.output} full={tool.output_bytes}/>
       </div>

@@ -1,5 +1,6 @@
 import type {MenuItem} from "./ui/menu";
 import {bellView, type NotificationState} from "./notifications";
+import {t} from "./i18n";
 
 export type MoreMenuID = "notifications" | "sound" | "settings";
 
@@ -9,11 +10,11 @@ export type MoreMenuID = "notifications" | "sound" | "settings";
  */
 export function moreMenuItems(notifications: NotificationState, sound: boolean): MenuItem[] {
   const blocked = !notifications.enabled && ["insecure", "unsupported", "denied"].includes(notifications.support);
-  const reason = notifications.support === "unsupported" ? "Not available in this browser." : bellView(notifications).status;
+  const reason = notifications.support === "unsupported" ? t("moreMenu.unavailable") : bellView(notifications).status;
   return [
-    {id: "notifications", label: "Notifications", icon: notifications.enabled ? "bell" : "bellOff", value: notifications.enabled ? "On" : "Off", keepOpen: true,
+    {id: "notifications", label: t("moreMenu.notifications"), icon: notifications.enabled ? "bell" : "bellOff", value: notifications.enabled ? t("moreMenu.on") : t("moreMenu.off"), keepOpen: true,
       detail: blocked ? reason : undefined},
-    {id: "sound", label: "Sound", icon: sound ? "sound" : "soundOff", value: sound ? "On" : "Off", keepOpen: true},
-    {id: "settings", label: "Settings", icon: "settings", separatorBefore: true},
+    {id: "sound", label: t("moreMenu.sound"), icon: sound ? "sound" : "soundOff", value: sound ? t("moreMenu.on") : t("moreMenu.off"), keepOpen: true},
+    {id: "settings", label: t("moreMenu.settings"), icon: "settings", separatorBefore: true},
   ];
 }

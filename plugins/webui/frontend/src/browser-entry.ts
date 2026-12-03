@@ -1,12 +1,15 @@
 import {HTTPError, TransportResponseLostError} from "./transport";
 import {locatorStorageKey} from "./browser-storage";
+import {t} from "./i18n";
+import en from "./locales/en.json";
 
 export interface ProjectEntry {projectID: string; publicPrefix: string}
 export interface EntryRoute {entry: ProjectEntry; authenticatedPath?: string}
-export const uncertainPairing = "Pairing may have worked. Go back to the project, or enter the new code.";
-export const storageNotice = "This browser can't save the address. Reloading may need pairing again.";
+/** The English text, kept as the stable value the page and tests compare with; the error itself carries the text in the page language. */
+export const uncertainPairing: string = en["browserEntry.uncertain"];
+export const storageNotice = () => t("browserEntry.storageNotice");
 export class BrowserStorageUnavailableError extends Error {
-  constructor() {super("Browser storage is unavailable. Enter the current code to pair.");}
+  constructor() {super(t("browserEntry.storageUnavailable"));}
 }
 export type Fetcher = typeof fetch;
 export function locatorKey(entry: ProjectEntry): string {
@@ -46,27 +49,27 @@ function entryFailure(reason: unknown, message: string): Error {
   console.warn("Teamup entry check failed", reason);
   return new Error(message);
 }
-const notProjectAddress = "This isn't a Teamup project address. Open the address Teamup printed when it started.";
+const notProjectAddress = () => t("browserEntry.notProject");
 async function metadata(fetcher: Fetcher, prefix: string): Promise<ProjectEntry> {
   const data = await launcherJSON<{project_id?: unknown; public_prefix?: unknown}>(fetcher, `${prefix}entry`);
-  if (!data || typeof data.project_id !== "string" || !data.project_id || !validPrefix(data.public_prefix) || data.public_prefix !== prefix) throw entryFailure({reason: "The project entry response is invalid.", data}, "Could not connect. Try the project address again.");
+  if (!data || typeof data.project_id !== "string" || !data.project_id || !validPrefix(data.public_prefix) || data.public_prefix !== prefix) throw entryFailure({reason: "The project entry response is invalid.", data}, t("browserEntry.connect"));
   return {projectID: data.project_id, publicPrefix: data.public_prefix};
 }
 // Decision: metadata before pathname syntax; serves legal public prefixes that
 // themselves end in c/<namespace>/. Evidence: P/entry exists, A/entry is 404.
 // Alternative: suffix-only classification mistakes P for A. Cost: one 404 at A.
 export async function resolveEntry(path: string, fetcher: Fetcher): Promise<EntryRoute> {
-  if (!validPrefix(path)) throw entryFailure({reason: "Not a project address", path}, notProjectAddress);
+  if (!validPrefix(path)) throw entryFailure({reason: "Not a project address", path}, notProjectAddress());
   try {return {entry: await metadata(fetcher, path)};}
   catch (error) {if (!(error instanceof HTTPError && error.status === 404)) throw error;}
   const match = /^(.*\/)c\/[A-Za-z0-9_-]{43}\/$/.exec(path);
-  if (!match) throw entryFailure({reason: "Not a project address", path}, notProjectAddress);
+  if (!match) throw entryFailure({reason: "Not a project address", path}, notProjectAddress());
   return {entry: await metadata(fetcher, match[1]), authenticatedPath: path};
 }
 export async function proveLocator(path: string, entry: ProjectEntry, fetcher: Fetcher): Promise<void> {
-  if (!validLocator(path, entry)) throw new Error("The remembered project address is invalid. Enter the current code again.");
+  if (!validLocator(path, entry)) throw new Error(t("browserEntry.remembered"));
   const proof = await launcherJSON<{project_id?: unknown; client_id?: unknown; activation_required?: unknown}>(fetcher, `${path}browser-session`);
-  if (!proof || proof.project_id !== entry.projectID || typeof proof.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(proof.client_id) || proof.activation_required !== true) throw entryFailure({reason: "The remembered address does not match this project.", proof}, "Pair this browser again with the current code.");
+  if (!proof || proof.project_id !== entry.projectID || typeof proof.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(proof.client_id) || proof.activation_required !== true) throw entryFailure({reason: "The remembered address does not match this project.", proof}, t("browserEntry.pairAgain"));
 }
 export function browserStorage(): Storage {
   try {return window.localStorage;} catch {throw new BrowserStorageUnavailableError();}
@@ -74,7 +77,7 @@ export function browserStorage(): Storage {
 export function readLocator(storage: Storage, entry: ProjectEntry): string | null {
   let value: string | null;
   try {value = storage.getItem(locatorKey(entry));} catch {throw new BrowserStorageUnavailableError();}
-  if (value !== null && !validLocator(value, entry)) throw new Error("The remembered project address is invalid. Enter the current code again.");
+  if (value !== null && !validLocator(value, entry)) throw new Error(t("browserEntry.remembered"));
   return value;
 }
 export async function pairBrowser(entry: ProjectEntry, name: string, code: string, fetcher: Fetcher): Promise<string> {
@@ -82,9 +85,9 @@ export async function pairBrowser(entry: ProjectEntry, name: string, code: strin
   try {result = await launcherJSON(fetcher, `${entry.publicPrefix}pair`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({name, code})});}
   catch (error) {
     const definitive = error instanceof HTTPError && ["trust_unwritable", "pairing_unavailable", "stopping"].includes((error.document as {error?: {code?: string}})?.error?.code ?? "");
-    if (error instanceof TransportResponseLostError || (error instanceof HTTPError && error.status >= 500 && !definitive)) throw new Error(uncertainPairing);
+    if (error instanceof TransportResponseLostError || (error instanceof HTTPError && error.status >= 500 && !definitive)) throw new Error(t("browserEntry.uncertain"));
     throw error;
   }
-  if (!result || !validLocator(result.authenticated_path, entry) || typeof result.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(result.client_id)) throw new Error(uncertainPairing);
+  if (!result || !validLocator(result.authenticated_path, entry) || typeof result.client_id !== "string" || !/^wcl_[0-9a-f]{32}$/.test(result.client_id)) throw new Error(t("browserEntry.uncertain"));
   return result.authenticated_path;
 }

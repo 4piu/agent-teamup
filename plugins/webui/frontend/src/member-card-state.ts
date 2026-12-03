@@ -1,4 +1,5 @@
 import type {Member, MemberActivity} from "./types";
+import {t} from "./i18n";
 
 /** How long the pointer rests on an avatar before its card opens, and how long it may take to reach the card. */
 export const hoverDelayMs = 300;
@@ -73,11 +74,11 @@ export function limitHue(usedPercent: number): number {
 /** The short activity word: Busy, the same word as the row's badge. */
 export function activityText(activity: MemberActivity | null | undefined): string {
   switch (activity?.status) {
-    case "idle": return "Idle";
-    case "busy": return "Busy";
-    case "waiting": return "Waiting";
-    case "unavailable": return "Unavailable";
-    default: return "Unknown";
+    case "idle": return t("memberCardState.idle");
+    case "busy": return t("memberCardState.busy");
+    case "waiting": return t("memberCardState.waiting");
+    case "unavailable": return t("memberCardState.unavailable");
+    default: return t("memberCardState.unknown");
   }
 }
 

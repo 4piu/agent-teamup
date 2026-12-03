@@ -8,23 +8,24 @@ import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Popover, Sele
 import {formatTime} from "./time-format";
 import {failureText} from "./failure";
 import {Presence} from "./presence";
+import {t, useT} from "./i18n";
 
 type Notice = {message: string};
 function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (error: Notice) => void; retry?: () => void}) {
-  return error && <Alert tone="error" title="Couldn't update browser access" detail={error.message}
-    action={retry ? {label: "Try again", onClick: retry} : undefined} onDismiss={() => dismiss(error)} dismissLabel="Dismiss error" />;
+  return error && <Alert tone="error" title={t("trusted.updateFailed")} detail={error.message}
+    action={retry ? {label: t("trusted.tryAgain"), onClick: retry} : undefined} onDismiss={() => dismiss(error)} dismissLabel={t("trusted.dismissError")} />;
 }
 
 /** The After choices of the automatic-revocation setting (W-3). */
-export const afterPresets: Array<{value: string; label: string}> = [
-  {value: "1", label: "1 day"}, {value: "7", label: "7 days"}, {value: "30", label: "30 days"}, {value: "90", label: "90 days"}
-];
+const daysText = (days: string) => t("trusted.days", {count: Number(days), days});
+/** Labels are read when shown (a getter), so they follow the page's language. */
+export const afterPresets: Array<{value: string; label: string}> = ["1", "7", "30", "90"].map(value => ({value, get label() { return daysText(value); }}));
 /** What After shows when none is stored (the switch turns on to this). */
 export const defaultAfterDays = "30";
 /** The After options for a value: the presets, plus "14 days (current)" when it is none of them. */
 export function afterOptions(days: string): {options: Array<{value: string; label: string}>; selected: string} {
   if (afterPresets.some((preset) => preset.value === days)) return {options: afterPresets, selected: days};
-  return {options: [...afterPresets, {value: "current", label: `${days} ${days === "1" ? "day" : "days"} (current)`}], selected: "current"};
+  return {options: [...afterPresets, {value: "current", label: t("trusted.daysCurrent", {count: Number(days), days})}], selected: "current"};
 }
 
 /** Saves a chosen number of days, or null for no automatic revocation; resolves to the failure's message, or nothing when it saved. */
@@ -36,8 +37,8 @@ export async function saveExpiry(save: (days: string | null) => Promise<void>, d
 /** "Revoked after 30 days inactive" or "Not revoked automatically" (the row's line 2 after the date). */
 export function expiryText(client: Pick<TrustedClient, "expire_after_days">): string {
   const days = client.expire_after_days;
-  if (days === null || days === undefined) return "Not revoked automatically";
-  return `Revoked after ${days} ${days === "1" ? "day" : "days"} inactive`;
+  if (days === null || days === undefined) return t("trusted.notRevoked");
+  return t("trusted.revokedAfter", {count: Number(days), days});
 }
 
 /**
@@ -53,7 +54,7 @@ export function ExpiryControl({id, days, disabled, onSave, switchLabel = null, s
   return <div className="expiry-control">
     <Switch id={id} aria-label={switchName} label={switchLabel} checked={on} disabled={disabled || days === undefined}
       onChange={event => onSave(event.target.checked ? last.current : null)} />
-    <label className="expiry-after"><span>After</span>
+    <label className="expiry-after"><span>{t("trusted.after")}</span>
       <Select id={`${id}-after`} disabled={disabled || !on} value={selected} onChange={event => { if (event.target.value !== "current") onSave(event.target.value); }}>
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </Select>
@@ -61,19 +62,21 @@ export function ExpiryControl({id, days, disabled, onSave, switchLabel = null, s
   </div>;
 }
 
-export const codeCopied = "Code copied.";
-export const codeCopyFailed = "Copying failed; select the code instead.";
+/** The two outcomes' texts as read in the page's language at import; `copyPairingCode` itself reads them at call time. */
+export const codeCopied = t("trusted.codeCopied");
+export const codeCopyFailed = t("trusted.codeCopyFailed");
 /** Copies the pairing code and says how it went; a failure is never silent. */
 export async function copyPairingCode(code: string): Promise<string> {
   try {
     await copyText(code);
-    return codeCopied;
-  } catch { return codeCopyFailed; }
+    return t("trusted.codeCopied");
+  } catch { return t("trusted.codeCopyFailed"); }
 }
 
 export type PairingCodeView = {code: string | null; expires_at: string; reset_at: string; window_ms: number; remaining_ms: number; locked: boolean};
 const monotonicNow = () => performance.now();
 export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onExpired}: {code: PairingCodeView | undefined; receivedAt?: number; now?: () => number; onExpired?: () => void}) {
+  const t = useT();
   const [status, setStatus] = useState<string>();
   const [, tick] = useState(0);
   const countdown = useMemo(() => code ? new PairingCountdown(code, receivedAt, now) : undefined, [code, receivedAt, now]);
@@ -86,16 +89,16 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
     return () => window.clearInterval(timer);
   }, [countdown, onExpired]);
   const liveCode = code && !code.locked && countdown && countdown.remaining() > 0 ? code.code : null;
-  const stateText = code?.locked ? "Locked" : code ? "Unavailable" : "…";
-  return <FormRow label="Pair a browser">
-    {!liveCode && <span className="pairing-code-state">{stateText}{countdown && ` · ${countdown.text()}`}</span>}
+  const stateText = code?.locked ? t("trusted.locked") : code ? t("trusted.unavailable") : "…";
+  return <FormRow label={t("trusted.pairBrowser")}>
+    {!liveCode && <span className="pairing-code-state">{countdown ? t("trusted.stateWithTimer", {state: stateText, timer: countdown.text()}) : stateText}</span>}
     {code && countdown && liveCode && <div className="pairing-code-row">
-      <output className="pairing-code" aria-label="Current pairing code">{liveCode}</output>
+      <output className="pairing-code" aria-label={t("trusted.currentCode")}>{liveCode}</output>
       <Button variant="outline" onClick={() => {
         setStatus(undefined);
         void copyPairingCode(liveCode).then(setStatus);
-      }}>Copy</Button>
-      <span className="pairing-code-expiry" title={`Expires ${formatTime(code.expires_at)}`}>{countdown.left()} left</span>
+      }}>{t("trusted.copy")}</Button>
+      <span className="pairing-code-expiry" title={t("trusted.expires", {time: formatTime(code.expires_at)})}>{t("trusted.left", {time: countdown.left()})}</span>
     </div>}
     <span className="pairing-copy-status" role="status">{status}</span>
   </FormRow>;
@@ -103,6 +106,7 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
 
 /** Settings → Access: who can open the room (AT-40). */
 export function TrustedClientSettings({access}: {access: BrowserAccess}) {
+  const t = useT();
   const store = useMemo(() => new TrustedClientsStore(createBrowserTransport(access, access.path), () => access.deny()), [access]);
   const [, update] = useState(0);
   const [error, setError] = useState<Notice | null>(null);
@@ -126,10 +130,10 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
   };
   const browsers = store.value;
   const codeExpired = useCallback(() => void store.loadCode(), [store]);
-  return <div className="trusted-settings" role="region" aria-label="Trusted browsers">
+  return <div className="trusted-settings" role="region" aria-label={t("trusted.region")}>
     <FormSection>
       <PairingCodeBlock code={store.code} receivedAt={store.codeReceivedAt} onExpired={codeExpired} />
-      <FormRow label="Automatically revoke if inactive" htmlFor="browser-default-expiry" help="Applies to browsers paired later.">
+      <FormRow label={t("trusted.autoRevoke")} htmlFor="browser-default-expiry" help={t("trusted.autoRevokeHelp")}>
         <ExpiryControl id="browser-default-expiry" days={browsers?.default_expire_after_days} disabled={!browsers || pending} onSave={days => void choose(days)} />
       </FormRow>
     </FormSection>
@@ -138,8 +142,8 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
       else void store.loadCode();
     }} />)}
     <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
-    {browsers && <FormSection title="Trusted browsers">
-      {browsers.clients.length === 0 ? <p className="ui-form-row">No trusted browsers.</p> : <ul className="trusted-browser-list">
+    {browsers && <FormSection title={t("trusted.listTitle")}>
+      {browsers.clients.length === 0 ? <p className="ui-form-row">{t("trusted.none")}</p> : <ul className="trusted-browser-list">
         {[...browsers.clients].sort((a, b) => Number(b.id === browsers.current_client_id) - Number(a.id === browsers.current_client_id)).map(client => <ClientRow key={client.id} client={client} current={client.id === browsers.current_client_id} store={store} />)}
       </ul>}
     </FormSection>}
@@ -147,6 +151,7 @@ export function TrustedClientSettings({access}: {access: BrowserAccess}) {
 }
 
 export function ClientRow({client, current, store}: {client: TrustedClient; current: boolean; store: TrustedClientsStore}) {
+  // The row is a plain call in its unit test (no hook runtime) and re-renders with its list, so it reads `t` directly.
   const nameID = useId();
   const [mode, setMode] = useState<"view" | "revoke">("view");
   const [editing, setEditing] = useState(false);
@@ -215,31 +220,31 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
         <div className="trusted-browser-name-line">
           {editing ? <form id={`rename-${client.id}`} className="trusted-browser-name-form"
             onSubmit={event => { event.preventDefault(); void saveName(); }}>
-            <Input ref={nameInput} className="ui-input" aria-label={`Name for ${client.name}`} value={name} readOnly={pending}
+            <Input ref={nameInput} className="ui-input" aria-label={t("trusted.nameFor", {name: client.name})} value={name} readOnly={pending}
               onChange={event => setName(event.target.value)} />
           </form> : <span id={nameID} className="trusted-browser-name" title={client.name}>{client.name}</span>}
-          {current && <Badge className="trusted-browser-current">This browser</Badge>}
+          {current && <Badge className="trusted-browser-current">{t("trusted.thisBrowser")}</Badge>}
         </div>
-        <span className="trusted-browser-times">Added <Time value={client.created_at} /> · {expiryText(client)}</span>
+        <span className="trusted-browser-times">{t("trusted.addedLabel")} <Time value={client.created_at} /> · {expiryText(client)}</span>
       </div>
       <div className="trusted-browser-actions">
         {editing ? <>
-          <Button variant="outline" type="submit" form={`rename-${client.id}`} disabled={!dirty || actionPending}>Save</Button>
-          <Button variant="outline" disabled={actionPending} onClick={cancelName}>Cancel</Button>
+          <Button variant="outline" type="submit" form={`rename-${client.id}`} disabled={!dirty || actionPending}>{t("trusted.save")}</Button>
+          <Button variant="outline" disabled={actionPending} onClick={cancelName}>{t("trusted.cancel")}</Button>
         </> : <Button ref={renameButton} variant="outline" aria-describedby={nameID} disabled={actionPending} onClick={() => {
           setName(client.name); setError(null); setEditing(true);
-        }}>Rename</Button>}
-        <Popover label={`Automatic revocation for ${client.name}`} className="expiry-popover" align="end"
-          trigger={<Button variant="outline" aria-describedby={editing ? undefined : nameID} disabled={pending}>Change</Button>}>
-          <ExpiryControl id={`expiry-${client.id}`} days={client.expire_after_days} disabled={savingExpiry} switchLabel="Automatically revoke if inactive" onSave={days => void chooseExpiry(days)} />
+        }}>{t("trusted.rename")}</Button>}
+        <Popover label={t("trusted.autoRevokeFor", {name: client.name})} className="expiry-popover" align="end"
+          trigger={<Button variant="outline" aria-describedby={editing ? undefined : nameID} disabled={pending}>{t("trusted.change")}</Button>}>
+          <ExpiryControl id={`expiry-${client.id}`} days={client.expire_after_days} disabled={savingExpiry} switchLabel={t("trusted.autoRevoke")} onSave={days => void chooseExpiry(days)} />
         </Popover>
         <Button ref={revokeButton} variant="outline" className="text-error-ink hover:text-error-ink" aria-describedby={editing ? undefined : nameID} disabled={actionPending}
-          onClick={() => {setMode("revoke");setError(null);}}>Revoke</Button>
+          onClick={() => {setMode("revoke");setError(null);}}>{t("trusted.revoke")}</Button>
       </div>
     </div>
-    <Presence>{mode === "revoke" && <Dialog open actions="footer" title={`Revoke ${client.name}?`} context={current ? "This browser" : client.name}
-      confirmLabel="Revoke" confirmVariant="destructive" onClose={cancelRevoke} onConfirm={() => void revoke()} returnTo={revokeButton}>
-      <p>{current ? "This browser will lose access and must be paired again." : `${client.name} will immediately lose access to this room.`}</p>
+    <Presence>{mode === "revoke" && <Dialog open actions="footer" title={t("trusted.revokeTitle", {name: client.name})} context={current ? t("trusted.thisBrowser") : client.name}
+      confirmLabel={t("trusted.revoke")} confirmVariant="destructive" onClose={cancelRevoke} onConfirm={() => void revoke()} returnTo={revokeButton}>
+      <p>{current ? t("trusted.revokeThis") : t("trusted.revokeOther", {name: client.name})}</p>
     </Dialog>}</Presence>
     <ErrorNotice error={error} dismiss={expected => setError(current => current === expected ? null : current)} />
   </li>;

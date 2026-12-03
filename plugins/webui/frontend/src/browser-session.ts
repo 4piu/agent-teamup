@@ -1,5 +1,6 @@
 import {launcherJSON, type Fetcher, type ProjectEntry} from "./browser-entry";
 import {HTTPError, reconnectDelay, type EventSourceLike, type BrowserSession} from "./transport";
+import {t} from "./i18n";
 export type AccessState = "activating" | "ready" | "network" | "denied";
 export function authDenied(error: unknown): boolean {
   if (!(error instanceof HTTPError) || error.status !== 401) return false;
@@ -16,9 +17,9 @@ function replacedRefusal(): HTTPError {
 export const activationTimeoutMs = 10_000;
 /** After one failed attempt a single silent retry follows this long later; only a second failure shows the overlay. */
 export const activationRetryDelayMs = 1_000;
-export const unreachableMessage = "Can't reach the room.";
-const selfRevokedMessage = "This browser is no longer trusted. Pair it again.";
-const invalidActivation = "The browser activation response was invalid.";
+export const unreachableMessage = () => t("browserSession.unreachable");
+const selfRevokedMessage = () => t("browserSession.revoked");
+const invalidActivation = () => t("browserSession.invalidActivation");
 // Decision: a gate outside React owns activation, not component effects, and it is never left "activating" for ever.
 // Serves: visible-return activation finishes before Seen writes/uploads, and a trusted browser goes straight to the app.
 // Evidence: the old gate dropped an answer or failure that arrived while the tab was hidden (case A to C) and had no bound on
@@ -121,16 +122,16 @@ export class BrowserAccess implements BrowserSession {
       this.retryTimer = setTimeout(() => {this.retryTimer = undefined; this.attempt();}, activationRetryDelayMs);
       return;
     }
-    this.state = "network"; this.error = unreachableMessage; this.settle(); this.publish();
+    this.state = "network"; this.error = unreachableMessage(); this.settle(); this.publish();
   }
   async wait(): Promise<(error: unknown) => void> {
     for (;;) {
       if (this.replaced) throw replacedRefusal();
-      if (this.stopped) throw new Error("Open the project address to pair this browser again.");
+      if (this.stopped) throw new Error(t("browserSession.openAddress"));
       const gate = this.gate, generation = this.generation;
       await gate;
       if (generation !== this.generation || gate !== this.gate) continue;
-      if (this.state !== "ready") throw new Error(this.error || "Browser activation is pending.");
+      if (this.state !== "ready") throw new Error(this.error || t("browserSession.pending"));
       // Bind refusal to this exact ready gate, before resolving its waiter.
       // Serves: old fetch/XHR denials cannot retire a newer activation.
       // Evidence: held401 ordering repro. Alternative: capture after await races.
@@ -176,19 +177,19 @@ export class BrowserAccess implements BrowserSession {
       // A confirmed self-revoke receipt can arrive after its cancelled stream
       // has already denied access. Keep that receipt's wording without reopening
       // the gate or running shutdown again. Failed/uncertain writes never call it.
-      if (this.state === "denied" && error === undefined && this.error !== selfRevokedMessage) {
-        this.error = selfRevokedMessage; this.publish();
+      if (this.state === "denied" && error === undefined && this.error !== selfRevokedMessage()) {
+        this.error = selfRevokedMessage(); this.publish();
       }
       return;
     }
     this.stopped = true; this.generation++; this.state = "denied"; this.cancelAttempt(); this.settle();if (this.leaseTimer !== undefined) clearTimeout(this.leaseTimer);if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
     if (error !== undefined) console.warn("Teamup browser access denied", error);
     const code = error instanceof HTTPError ? (error.document as {error?: {code?: string}})?.error?.code : undefined;
-    this.error = error === undefined ? selfRevokedMessage
-      : code === "unauthenticated" ? "This browser is not trusted for this project. Pair it again from the project address."
-      : code === "expired" ? "This browser was unused too long and must be paired again."
-      : code === "activation_required" ? "This browser couldn't connect to the project. Open the project address to try again."
-      : "Pair this browser again from the project address.";
+    this.error = error === undefined ? selfRevokedMessage()
+      : code === "unauthenticated" ? t("browserSession.notTrusted")
+      : code === "expired" ? t("browserSession.expired")
+      : code === "activation_required" ? t("browserSession.activationRequired")
+      : t("browserSession.pairAgain");
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }
   track(stream: EventSourceLike): () => void {if (this.stopped || this.replaced) {stream.close();return () => {};}this.streams.add(stream);return () => {this.streams.delete(stream);};}
@@ -205,7 +206,7 @@ export class BrowserAccess implements BrowserSession {
       const response = await launcherJSON<{renew_after_ms: number}>(this.fetcher, `${this.path}browser-session:alive`, {
         method: "POST", headers: {"Content-Type": "application/json", "X-Teamup-CSRF": this.csrfToken}, body: JSON.stringify({tab: this.tabID, load: this.loadID})
       });
-      if (!Number.isFinite(response?.renew_after_ms) || response.renew_after_ms <= 0) throw new Error("The browser tab renewal response is invalid.");
+      if (!Number.isFinite(response?.renew_after_ms) || response.renew_after_ms <= 0) throw new Error(t("browserSession.renewalInvalid"));
       this.leaseCadence = response.renew_after_ms;this.leaseEstablished = true;this.leaseRetry = 0;next = this.leaseCadence;
     } catch (error) {
       if (tabReplaced(error)) {this.replace();return;}

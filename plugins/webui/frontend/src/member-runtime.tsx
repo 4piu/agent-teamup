@@ -5,7 +5,7 @@ import {MemberPresence} from "./member-presence";
 import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
 import {failureText} from "./failure";
 import {Avatar} from "./avatar";
-import {connectorBuildDiffers, connectorBuildNote} from "./composition";
+import {connectorBuildDiffers, connectorBuildNoteText} from "./composition";
 import {limitHue} from "./member-card-state";
 import {adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, workerActivity} from "./member-row-state";
 import type {RoomController} from "./state";
@@ -13,6 +13,13 @@ import {capitalizeWindowName, usageModelGroup, usageWindowName} from "./usage-wi
 import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText, useNarrow} from "./ui";
+import {t, useT} from "./i18n";
+
+/** A translated sentence with a React node inside it: the template is rendered with a marker where the node goes. */
+function withSlot(key: string, node: ReactNode): ReactNode {
+  const [before, after = ""] = t(key, {time: "\u0001"}).split("\u0001");
+  return <>{before}{node}{after}</>;
+}
 
 const harnessNames: Record<string, string> = {"claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", copilot: "Copilot"};
 
@@ -37,6 +44,7 @@ export function cardOffers(member: Member, operator: boolean, hostsLoaded: boole
 export function BoundMemberCard({member, controller, titleID, onClose, onAction, part = "all"}: {member: Member; controller: RoomController; titleID?: string; onClose?: () => void;
   /** A sheet shows the header as its own heading, then the rest as its body. */
   part?: "all" | "header" | "rest"; onAction?: (action: CardAction) => void}) {
+  const t = useT();
   const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
   const [, tick] = useState(0);
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
@@ -46,15 +54,41 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   const pending = newestPendingCommand(workers.openCommands, member.id);
   return <>{part !== "rest" && <MemberCardHeader member={member} pending={pending?.command} hosts={workers.hostsLoaded ? workers.hosts : undefined} titleID={titleID} onClose={onClose} />}
     {part !== "header" && <>{pending && <PendingWorkerStatus item={pending} busy={member.worker?.state === "running" && member.worker.sub_state === "busy"}/>}{isManaged(member) && <WorkerCardResult member={member} controller={controller}/>}
-      <MemberCardBody member={member} changes={{Model: offers.model ? change("model") : undefined, "Auto-compact": offers.autocompact ? change("autocompact") : undefined}}/>
-      {(offers.conversation || offers.commands) && <div className="member-card-footer"><Button size="sm" onClick={() => onAction?.(offers.conversation ? "conversation" : "commands")}>{offers.conversation ? "Conversation" : "Actions"}</Button></div>}</>}</>;
+      <MemberCardBody member={member} changes={{[t("memberCard.fact.model")]: offers.model ? change("model") : undefined, [t("memberCard.fact.autocompact")]: offers.autocompact ? change("autocompact") : undefined}}/>
+      {(offers.conversation || offers.commands) && <div className="member-card-footer"><Button size="sm" onClick={() => onAction?.(offers.conversation ? "conversation" : "commands")}>{offers.conversation ? t("memberCard.conversation") : t("memberCard.actions")}</Button></div>}</>}</>;
 }
 
-const commandKinds: Record<string, string> = {create: "Create", add_existing: "Add existing conversation", pause: "Pause room delivery", resume: "Resume room delivery", start: "Start", stop: "Stop", clear: "Clear conversation", compact: "Compact", change_model: "Change model", change_autocompact: "Change auto-compact limit", stop_task: "Stop current task", remove: "Remove from room"};
-const commandStates = {pending: "Waiting for the agent manager", done: "Done", refused: "Refused", failed: "Failed", unknown: "Result unknown"};
+function commandKind(kind: string): string | undefined {
+  switch (kind) {
+    case "create": return t("memberCard.cmd.create");
+    case "add_existing": return t("memberCard.cmd.add_existing");
+    case "pause": return t("memberCard.cmd.pause");
+    case "resume": return t("memberCard.cmd.resume");
+    case "start": return t("memberCard.cmd.start");
+    case "stop": return t("memberCard.cmd.stop");
+    case "clear": return t("memberCard.cmd.clear");
+    case "compact": return t("memberCard.cmd.compact");
+    case "change_model": return t("memberCard.cmd.change_model");
+    case "change_autocompact": return t("memberCard.cmd.change_autocompact");
+    case "stop_task": return t("memberCard.cmd.stop_task");
+    case "remove": return t("memberCard.cmd.remove");
+    default: return undefined;
+  }
+}
+function commandState(state: string): string | undefined {
+  switch (state) {
+    case "pending": return t("memberCard.state.pending");
+    case "done": return t("memberCard.state.done");
+    case "refused": return t("memberCard.state.refused");
+    case "failed": return t("memberCard.state.failed");
+    case "unknown": return t("memberCard.state.unknown");
+    default: return undefined;
+  }
+}
 
 /** The result lifetime starts at its hint's read, even if the card opens later. */
 export function WorkerCardResult({member, controller}: {member: Member; controller: RoomController}) {
+  const t = useT();
   const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
   const result = workers.results[member.id];
   const [, tick] = useState(0);
@@ -66,10 +100,11 @@ export function WorkerCardResult({member, controller}: {member: Member; controll
     return () => window.clearTimeout(timer);
   }, [result, controller]);
   const shown = result && result.expiresAt > controller.workers.now() ? result.command : undefined;
-  return shown ? <Alert tone={shown.state === "unknown" ? "warning" : "error"} title={`${commandKinds[shown.kind]} · ${commandStates[shown.state]}${shown.result_text ? `: ${shown.result_text}` : ""}`}/> : null;
+  return shown ? <Alert tone={shown.state === "unknown" ? "warning" : "error"} title={shown.result_text ? t("memberCard.resultTitleText", {kind: commandKind(shown.kind), state: commandState(shown.state), text: shown.result_text}) : t("memberCard.resultTitle", {kind: commandKind(shown.kind), state: commandState(shown.state)})}/> : null;
 }
 
 export function WorkerCardCommands({member, controller}: {member: Member; controller: RoomController}) {
+  const t = useT();
   const workers = useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
   const room = useSyncExternalStore(useCallback(listener => controller.subscribe(listener), [controller]), useCallback(() => controller.current(), [controller]), useCallback(() => controller.current(), [controller]));
   const [retry, setRetry] = useState(0);
@@ -107,24 +142,25 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
     } catch (cause) {if (alive.current && version === firstRead.current) setError(failureText(cause));}
     finally {if (alive.current && version === firstRead.current) setLoading(false);}
   }
-  const sender = (command: WorkerCommand) => command.sender.kind === "operator" ? "by the command line" : room.snapshot?.members.find(item => item.id === command.sender.member_id && item.membership !== "dismissed" && !item.dismissed_at)?.display_name;
+  const sender = (command: WorkerCommand) => command.sender.kind === "operator" ? t("memberCard.byCommandLine") : room.snapshot?.members.find(item => item.id === command.sender.member_id && item.membership !== "dismissed" && !item.dismissed_at)?.display_name;
   return <section className="worker-history">
-        {error && <><p role="alert">Couldn't load the actions. {error}</p><Button variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>Try again</Button></>}
-        {!error && !loading && history.items.length === 0 && <p>No actions yet.</p>}
+        {error && <><p role="alert">{t("memberCard.loadActionsFailed", {error})}</p><Button variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>{t("memberCard.tryAgain")}</Button></>}
+        {!error && !loading && history.items.length === 0 && <p>{t("memberCard.noActions")}</p>}
         <ol>{history.items.map(command => <li key={command.command_id}>
-          <p>{commandKinds[command.kind]} · {commandStates[command.state]}</p>
-          <p><Time value={command.created_at}/> · {command.sender.kind === "operator" ? sender(command) : sender(command) ? `by ${sender(command)}` : "by a removed member"}</p>
+          <p>{t("memberCard.resultTitle", {kind: commandKind(command.kind), state: commandState(command.state)})}</p>
+          <p><Time value={command.created_at}/> · {command.sender.kind === "operator" ? sender(command) : sender(command) ? t("memberCard.byMember", {name: sender(command)}) : t("memberCard.byRemoved")}</p>
           {command.result_text?.trim() && <p>{command.result_text}</p>}
         </li>)}</ol>
-        {history.hasMore && <Button variant="outline" size="sm" disabled={loading} onClick={() => void more()}>Show more</Button>}
+        {history.hasMore && <Button variant="outline" size="sm" disabled={loading} onClick={() => void more()}>{t("memberCard.showMore")}</Button>}
     </section>;
 }
 
 /** The avatar, the name and what they are (their status chip, and for an agent whether managed and in which app). */
 export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {member: Member; pending?: Pick<WorkerCommand, "kind" | "state">; hosts?: WorkerHost[]; titleID?: string; onClose?: () => void}) {
+  const t = useT();
   const narrow = useNarrow();
   const badge = memberBadge(member, pending);
-  const presenceOnly = badge.label === "Online" || badge.label === "Offline";
+  const presenceOnly = badge.kind === "online" || badge.kind === "offline";
   // A limited worker says when it resumes (AUTORESUME L-15); its reason repeats the badge, so it is not added.
   const resumes = isManaged(member) && member.worker?.state === "limited" && member.worker.resumes_at ? member.worker.resumes_at : undefined;
   const app = appName(member);
@@ -134,14 +170,14 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
     <div className="member-card-identity">
       <div className="member-card-name-line"><strong id={titleID} className="member-card-name" data-detect-ignore title={isManaged(member) ? member.display_name : undefined}>{member.display_name}</strong></div>
       <div className="member-card-chips">
-        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.label === "Busy" || badge.label === "Idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{badge.label}{resumes ? ` · resumes ${formatResumeTime(resumes)}` : ""}</span>}</Badge>}
-        {hosts && hostOffline(member, hosts) && <Badge tone="neutral">Agent manager offline · last reported <Time value={member.worker!.reported_at}/></Badge>}
+        {(member.kind !== "human" || !presenceOnly) && <Badge tone={badge.tone} dot={presenceOnly} data-fixed={!presenceOnly && !resumes && (badge.kind === "busy" || badge.kind === "idle") || undefined} className={presenceOnly ? "person-presence-dot" : undefined} aria-hidden={presenceOnly || undefined} data-historical={hosts && hostOffline(member, hosts) || undefined}>{presenceOnly ? null : <span>{resumes ? t("memberCard.badgeResumes", {label: badge.label, time: formatResumeTime(resumes)}) : badge.label}</span>}</Badge>}
+        {hosts && hostOffline(member, hosts) && <Badge tone="neutral">{t("memberCard.managerOfflineReported")} <Time value={member.worker!.reported_at}/></Badge>}
         {!isManaged(member) && <MemberPresence member={member}/>}
         {member.kind !== "human" && chipText && <Badge tone="neutral">{chipText}</Badge>}
       </div>
       {isManaged(member) && !resumes && member.worker?.reason && <p className="member-card-reason">{member.worker.reason}</p>}
     </div>
-    {onClose && <IconButton icon="close" label="Close" variant="ghost" className="member-card-close" onClick={onClose} />}
+    {onClose && <IconButton icon="close" label={t("memberCard.close")} variant="ghost" className="member-card-close" onClick={onClose} />}
   </div>
   {isManaged(member) && member.presence === "offline" && <MemberPresence member={member}/>}
   {member.description && <p className="member-card-description" data-managed={isManaged(member) || undefined} title={isManaged(member) && !narrow ? member.description : undefined}>{member.description}</p>}
@@ -150,24 +186,26 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
 }
 
 export function autocompactFact(value: "auto" | number | null): string | undefined {
-  return value === null ? undefined : value === "auto" ? "default" : `${Number((value / 1000).toFixed(3))}k tokens`;
+  return value === null ? undefined : value === "auto" ? t("memberCard.autocompactDefault") : t("memberCard.autocompactTokens", {value: Number((value / 1000).toFixed(3))});
 }
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
 /** What shows under the header: the one note about earlier sessions, then the facts it describes. */
 export function MemberCardBody({member, formatTime: render, changes = {}}: {member: Member; formatTime?: (value: string) => ReactNode; changes?: Record<string, (() => void) | undefined>}) {
+  const t = useT();
+  const modelLabel = t("memberCard.fact.model");
   const facts = memberFacts(member, render ?? ((value) => <Time value={value} />));
-  for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === "Model" ? 0 : facts[0]?.label === "Model" ? 1 : 0, 0, {label, value: "Not reported"});
+  for (const [label,edit] of Object.entries(changes)) if (edit && !facts.some(fact => fact.label === label)) facts.splice(label === modelLabel ? 0 : facts[0]?.label === modelLabel ? 1 : 0, 0, {label, value: t("memberCard.notReported")});
   const note = sessionNote(member, facts);
-  return <>{note && <p className="member-card-note">{note}</p>}<dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd data-short={typeof fact.value === "string" && fact.value.length <= 20 ? "" : undefined}>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={`${fact.label}: ${fact.value}`} aria-haspopup="dialog" data-tooltip={fact.label === "Model" ? "Change model" : "Change auto-compact limit"} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl></>;
+  return <>{note && <p className="member-card-note">{note}</p>}<dl className="member-facts ui-fact-list">{facts.map(fact => <div key={fact.label} className="fact" data-historical={fact.historical || undefined} role={fact.role}><dt>{fact.label}</dt><dd data-short={typeof fact.value === "string" && fact.value.length <= 20 ? "" : undefined}>{changes[fact.label] ? <Button variant="ghost" className="member-value-button ui-text-action" aria-label={t("memberCard.factAria", {label: fact.label, value: fact.value})} aria-haspopup="dialog" data-tooltip={fact.label === modelLabel ? t("memberCard.changeModel") : t("memberCard.changeAutocompact")} title={String(fact.value)} onClick={changes[fact.label]}><span>{fact.value}</span><Icon name="caret-down"/></Button> : fact.value}</dd></div>)}</dl></>;
 }
 
 /** The single note about a card's values: an offline member's values, or some earlier session's, are stated once, not per field. */
 function sessionNote(member: Member, facts: Fact[]): string | undefined {
   if (member.presence === "offline" && member.kind !== "human") {
-    return "Values below are from the last session.";
+    return t("memberCard.noteOffline");
   }
-  return member.kind !== "human" && facts.some((fact) => fact.historical) ? "Some values below are from an earlier session." : undefined;
+  return member.kind !== "human" && facts.some((fact) => fact.historical) ? t("memberCard.noteEarlier") : undefined;
 }
 
 /** Profile facts use the confirmed worker report for managed models and quota. */
@@ -176,56 +214,56 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
   const facts: Fact[] = [];
   const human = member.kind === "human";
   const observed = isManaged(member) ? [member.worker?.model, member.worker?.effort].filter(Boolean).join(" · ") : runtime?.model ? [runtime.model.id, runtime.model.effort].filter(Boolean).join(" · ") : undefined;
-  if (observed) facts.push({label:"Model", historical:!isManaged(member) && runtime?.model?.historical, value:observed});
+  if (observed) facts.push({label:t("memberCard.fact.model"), historical:!isManaged(member) && runtime?.model?.historical, value:observed});
   if (isManaged(member) && member.worker) {
     const compact = autocompactFact(member.worker.autocompact);
-    if (compact) facts.push({label: "Auto-compact", value: compact});
+    if (compact) facts.push({label: t("memberCard.fact.autocompact"), value: compact});
     // A managed worker's usage windows come in its own report, shown like an owner-run agent's limits.
 
   }
   const context = memberContext(member);
   if (context) {
     const {used_tokens, window_tokens} = context;
-    facts.push({label: "Context", historical: context.historical, value: window_tokens
-      ? <Bar label="Context used" percent={used_tokens / window_tokens * 100} text={`${tokens(used_tokens)} of ${tokens(window_tokens)} tokens (${Math.round(used_tokens / window_tokens * 100)}%)`} />
-      : `${tokens(used_tokens)} tokens`});
+    facts.push({label: t("memberCard.fact.context"), historical: context.historical, value: window_tokens
+      ? <Bar label={t("memberCard.contextUsed")} percent={used_tokens / window_tokens * 100} text={t("memberCard.contextOf", {used: tokens(used_tokens), total: tokens(window_tokens), percent: Math.round(used_tokens / window_tokens * 100)})} />
+      : t("memberCard.contextTokens", {used: tokens(used_tokens)})});
   }
-  if (isManaged(member) && member.worker && !member.worker.limits.length) facts.push({label:"Limits",value:`not reported by ${adapterName(member.worker.adapter)}`});
+  if (isManaged(member) && member.worker && !member.worker.limits.length) facts.push({label:t("memberCard.fact.limits"),value:t("memberCard.limitsNotReported", {adapter: adapterName(member.worker.adapter)})});
   const windows = isManaged(member) ? member.worker?.limits ?? [] : runtime?.limits ?? [];
-  if (windows.length) facts.push({label: "Usage", historical: windows.some(window => window.historical), value: <span className="member-usage">{[...windows].sort((a,b) => usageOrder(a) - usageOrder(b) || a.window_minutes - b.window_minutes || a.bucket_id.localeCompare(b.bucket_id) || a.slot.localeCompare(b.slot)).map(window => {
+  if (windows.length) facts.push({label: t("memberCard.fact.usage"), historical: windows.some(window => window.historical), value: <span className="member-usage">{[...windows].sort((a,b) => usageOrder(a) - usageOrder(b) || a.window_minutes - b.window_minutes || a.bucket_id.localeCompare(b.bucket_id) || a.slot.localeCompare(b.slot)).map(window => {
     const label = limitLabel(window, windows);
-    const caption = `${label} · ${Math.round(window.used_percent)}%`;
+    const caption = t("memberCard.usageCaption", {label, percent: Math.round(window.used_percent)});
     return <span className="member-usage-block" key={`${window.bucket_id}:${window.slot}`} data-historical={window.historical || undefined}>
-      <Bar label={`${label} limit`} percent={window.used_percent} hue={limitHue(window.used_percent)} valueText={limitText(window.used_percent, window.resets_at)}
-        text={window.resets_at ? <>{caption} · <span className="limit-reset" title={fullTime(window.resets_at)}>resets {formatTime(window.resets_at)}</span></> : caption}/>
+      <Bar label={t("memberCard.limitLabel", {label})} percent={window.used_percent} hue={limitHue(window.used_percent)} valueText={limitText(window.used_percent, window.resets_at)}
+        text={window.resets_at ? <>{caption} · <span className="limit-reset" title={fullTime(window.resets_at)}>{t("memberCard.resets", {time: formatTime(window.resets_at)})}</span></> : caption}/>
     </span>;
   })}</span>});
-  if (runtime?.plan) facts.push({label: "Plan", value: runtime.plan.name, historical: runtime.plan.historical});
+  if (runtime?.plan) facts.push({label: t("memberCard.fact.plan"), value: runtime.plan.name, historical: runtime.plan.historical});
   if (runtime?.credits) {
-    const credits = runtime.credits.unlimited ? "Unlimited" : runtime.credits.balance ?? (runtime.credits.has_credits === false ? "None left" : runtime.credits.has_credits ? "Available" : "Unknown");
-    facts.push({label: "Credits", value: credits, historical: runtime.credits.historical});
+    const credits = runtime.credits.unlimited ? t("memberCard.unlimited") : runtime.credits.balance ?? (runtime.credits.has_credits === false ? t("memberCard.noneLeft") : runtime.credits.has_credits ? t("memberCard.available") : t("memberCard.unknown"));
+    facts.push({label: t("memberCard.fact.credits"), value: credits, historical: runtime.credits.historical});
   }
-  if (runtime?.session_cost) facts.push({label: "Session cost", value: `$${runtime.session_cost.usd.toFixed(2)}`, historical: runtime.session_cost.historical});
-  if (runtime?.subagents) facts.push({label: "Subagents", value: `${runtime.subagents.running} running`, historical: runtime.subagents.historical});
+  if (runtime?.session_cost) facts.push({label: t("memberCard.fact.sessionCost"), value: `$${runtime.session_cost.usd.toFixed(2)}`, historical: runtime.session_cost.historical});
+  if (runtime?.subagents) facts.push({label: t("memberCard.fact.subagents"), value: t("memberCard.subagentsRunning", {count: runtime.subagents.running}), historical: runtime.subagents.historical});
   if (runtime?.compaction && runtime.compaction.in_progress !== null) {
-    facts.push({label: "Compaction", historical: runtime.compaction.historical, value: runtime.compaction.in_progress ? "In progress"
-      : runtime.compaction.last_finished_at ? <>Last finished {time(runtime.compaction.last_finished_at)}</> : "Not running"});
+    facts.push({label: t("memberCard.fact.compaction"), historical: runtime.compaction.historical, value: runtime.compaction.in_progress ? t("memberCard.inProgress")
+      : runtime.compaction.last_finished_at ? withSlot("memberCard.lastFinished", time(runtime.compaction.last_finished_at)) : t("memberCard.notRunning")});
   }
-  if (runtime?.branch) facts.push({label: "Branch", value: runtime.branch.name, historical: runtime.branch.historical});
-  if (runtime?.cwd) facts.push({label: "Folder", historical: runtime.cwd.historical, value: <TruncatedText text={runtime.cwd.path} middle copyLabel="Copy folder path" />});
-  if (runtime?.title && runtime.title.text !== null) facts.push({label: "Conversation", value: runtime.title.text, historical: runtime.title.historical});
+  if (runtime?.branch) facts.push({label: t("memberCard.fact.branch"), value: runtime.branch.name, historical: runtime.branch.historical});
+  if (runtime?.cwd) facts.push({label: t("memberCard.fact.folder"), historical: runtime.cwd.historical, value: <TruncatedText text={runtime.cwd.path} middle copyLabel={t("memberCard.copyFolder")} />});
+  if (runtime?.title && runtime.title.text !== null) facts.push({label: t("memberCard.fact.conversation"), value: runtime.title.text, historical: runtime.title.historical});
   if (human) {
-    if (member.human_status?.automatic) facts.push({label: "Status", value: "Set automatically"});
+    if (member.human_status?.automatic) facts.push({label: t("memberCard.fact.status"), value: t("memberCard.setAutomatically")});
   } else {
     const activity = member.activity;
     // The status word is the card's badge; only what the badge cannot say is a row.
     if (activity?.reason || activity?.observed_at) {
-      facts.push({label: "Activity", historical: activity.historical, value: <>
-        {activity.observed_at ? <>Observed {time(activity.observed_at)}</> : null}
-        {activity.reason && <span className="activity-reason">{activity.reason.summary}{activity.reason.retry_at ? <> · until {time(activity.reason.retry_at)}</> : ""}</span>}</>});
+      facts.push({label: t("memberCard.fact.activity"), historical: activity.historical, value: <>
+        {activity.observed_at ? withSlot("memberCard.observed", time(activity.observed_at)) : null}
+        {activity.reason && <span className="activity-reason">{activity.reason.summary}{activity.reason.retry_at ? <> {withSlot("memberCard.until", time(activity.reason.retry_at))}</> : ""}</span>}</>});
     }
-    if (member.mail_paused) facts.push({label: "Delivery", value: "Paused"});
-    if (connectorBuildDiffers(member)) facts.push({label: "App connection", role: "note", value: connectorBuildNote});
+    if (member.mail_paused) facts.push({label: t("memberCard.fact.delivery"), value: t("memberCard.paused")});
+    if (connectorBuildDiffers(member)) facts.push({label: t("memberCard.fact.appConnection"), role: "note", value: connectorBuildNoteText()});
 
   }
   return facts;
@@ -248,7 +286,7 @@ export function LimitBar({label, used, resetsAt, formatTime: render}: {label: st
 
 /** "72% used, resets 3:00 PM": the bar's visible text. Its accessible value is the same text. */
 export function limitText(used: number, resetsAt: string | null, render: (value: string) => string = (value) => formatTime(value)): string {
-  return `${Math.round(used)}% used${resetsAt ? `, resets ${render(resetsAt)}` : ""}`;
+  return resetsAt ? t("memberCard.usedPercentResets", {percent: Math.round(used), time: render(resetsAt)}) : t("memberCard.usedPercent", {percent: Math.round(used)});
 }
 
 /** "Weekly limit"; several windows of one kind are told apart by bucket and slot. */
