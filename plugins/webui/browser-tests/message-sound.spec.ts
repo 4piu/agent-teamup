@@ -4,7 +4,6 @@ const unreadURL = (url: URL) => url.pathname.endsWith("/api/v1/members/human_sel
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {togglePreference} from "./preference-controls";
-import {reachMessage} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 type AudioProbe = {starts: number[]; shown: string[]; setHidden: (value: boolean) => void};
@@ -50,9 +49,12 @@ async function append(request: APIRequestContext, id: string, sender = "mem_code
 }
 const starts = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.starts.length);
 const shown = (page: Page) => page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.shown);
-async function loaded(page: Page, id: string) {
-  await reachMessage(page, id);
-  // Let message/inbox effects finish before negative audio assertions.
+async function appendAndSettle(page: Page, request: APIRequestContext, id: string, sender = "mem_codex", recipients = ["human_self"]) {
+  const read = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/api/v1/messages/${id}`));
+  await append(request, id, sender, recipients);
+  await read;
+  // Let message/inbox effects finish before negative audio assertions. A
+  // hidden tab need not mount the row, so DOM reachability is not a receipt.
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 test.beforeEach(async ({request}) => {
@@ -69,14 +71,14 @@ test("foreground arrivals chime with notifications off; sound off, own and unadd
   // A real user gesture arms audio; initial history itself must remain quiet.
   await text.click();
   expect(await starts(page)).toBe(0);
-  await loaded(page, await append(request, "msg_sound_foreground"));
+  await appendAndSettle(page, request, "msg_sound_foreground");
   await expect.poll(() => starts(page)).toBe(2);
   expect(await shown(page)).toEqual([]);
-  await loaded(page, await append(request, "msg_sound_own", "human_self", ["mem_codex"]));
-  await loaded(page, await append(request, "msg_sound_other", "mem_codex", ["mem_claude"]));
+  await appendAndSettle(page, request, "msg_sound_own", "human_self", ["mem_codex"]);
+  await appendAndSettle(page, request, "msg_sound_other", "mem_codex", ["mem_claude"]);
   expect(await starts(page)).toBe(2);
   await togglePreference(page, "sound");
-  await loaded(page, await append(request, "msg_sound_disabled"));
+  await appendAndSettle(page, request, "msg_sound_disabled");
   expect(await starts(page)).toBe(2);
 });
 
@@ -88,19 +90,19 @@ test("notifications remain background-only and sound is independently enabled", 
   await togglePreference(page, "notifications");
   await expect(bell).toHaveAttribute("aria-pressed", "true");
   expect(await shown(page)).toEqual(["Teamup notifications are on"]);
-  await loaded(page, await append(request, "msg_sound_visible_enabled"));
+  await appendAndSettle(page, request, "msg_sound_visible_enabled");
   await expect.poll(() => starts(page)).toBe(2);
   expect(await shown(page)).toEqual(["Teamup notifications are on"]);
   await page.evaluate(() => (window as unknown as {audioProbe: AudioProbe}).audioProbe.setHidden(true));
-  await loaded(page, await append(request, "msg_sound_background"));
+  await appendAndSettle(page, request, "msg_sound_background");
   await expect.poll(() => starts(page)).toBe(4);
   await expect.poll(() => shown(page)).toEqual(["Teamup notifications are on", "Codex 01a0b89d"]);
   await togglePreference(page, "sound");
-  await loaded(page, await append(request, "msg_sound_background_muted"));
+  await appendAndSettle(page, request, "msg_sound_background_muted");
   expect(await starts(page)).toBe(4);
   await expect.poll(() => shown(page)).toHaveLength(3);
   await togglePreference(page, "notifications");
-  await loaded(page, await append(request, "msg_sound_both_disabled"));
+  await appendAndSettle(page, request, "msg_sound_both_disabled");
   expect(await starts(page)).toBe(4);
   expect(await shown(page)).toHaveLength(3);
 });

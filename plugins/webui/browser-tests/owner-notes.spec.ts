@@ -151,7 +151,7 @@ test("an agent's actions: Message prefills the composer; Pause explains and conf
   await more.click();
   await page.getByRole("menuitem", {name: "Pause room delivery"}).click();
   const dialog = page.getByRole("dialog", {name: "Pause room delivery for Claude 98d7fe32?"});
-  await expect(dialog).toContainText("stay unread in its mailbox");
+  await expect(dialog).toContainText("It is not woken for new messages, which stay unread until you resume.");
   await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

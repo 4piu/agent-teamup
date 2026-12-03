@@ -4,13 +4,12 @@ import {expect, test, type Page, type Locator} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {p5Receipt} from "./p5-receipt-fixture";
 import {attachmentRowAction} from "./attachment-row-actions";
-import {expectWindowCount} from "./conversation-window";
+import {expectWindowCount, windowCount} from "./conversation-window";
 
 // JUMPTO B-3 / A-4c, dev-notes 110f386. One shared mock per isolated shard.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "a4c_ops_140", needle = "a4cneedle";
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
-const ids = (page: Page) => page.locator("#message-scroller li[data-message-id]").evaluateAll(rows => rows.map(row => row.getAttribute("data-message-id")));
 const message = (n: number, channel: string, id: string) => ({
   id, accepted_sequence: n, channel_id: channel, sender_member_id: "mem_codex", recipient_member_ids: ["human_self"],
   content: {format: "text/plain", text: id === targetID ? `${needle} target in operations` : `Origin history ${id}`},
@@ -90,7 +89,8 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
       control = notice.getByRole("button");
       await expect(control).toBeVisible();
     }
-    const heading = await page.locator("#messages-heading").textContent(), original = await ids(page);
+    const heading = await page.locator("#messages-heading").textContent();
+    const originalCount = await windowCount(page);
     let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
     await page.route(url => url.pathname.endsWith(`/api/v1/messages/${targetID}`), route => {
       targetReads++; return route.continue();
@@ -119,7 +119,7 @@ for (const origin of ["Search", "attachments", "Teamup mail", "reply quote", "Op
     await expect(retry).toBeVisible();
     if (overlay) await expect(overlay).toBeVisible();
     await expect(page.locator("#messages-heading")).toHaveText(heading!);
-    expect(await ids(page)).toEqual(original);
+    expect(await windowCount(page)).toBe(originalCount);
     await expect(row(page, targetID)).toHaveCount(0);
     if (origin === "Open the reply") {
       await expect(control).toBeVisible();

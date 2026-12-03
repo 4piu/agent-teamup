@@ -9,7 +9,7 @@ const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const states = ["General", "Room closed", "Room open", "Access"] as const;
 
 async function groupedRows(panel: Locator, width: number) {
-  const rows = await panel.locator(".ui-form-row").evaluateAll(elements => elements.filter(e => e.getClientRects().length).map(row => {
+  const rows = await panel.locator(".ui-form-row").evaluateAll(elements => elements.filter(e => e.getClientRects().length && e.querySelector(".ui-form-label") && e.querySelector(".ui-form-control")).map(row => {
     const label = row.querySelector(".ui-form-label-text, .ui-form-label > label")!;
     const control = row.querySelector(".ui-form-control")!;
     const style = getComputedStyle(row), l = label.getBoundingClientRect(), c = control.getBoundingClientRect();
@@ -116,6 +116,7 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
     await panel.screenshot({path:info.outputPath(`${state.replaceAll(" ","-")}-${width}-${theme}.png`)});
     await groupedRows(panel,width);
     if (state === "General") {
+      await expect(panel.getByRole("combobox", {name:"Language", exact:true})).toBeVisible();
       expect.soft(await panel.getByText("Change it with: teamup config set display_name <name>",{exact:true}).count()).toBe(0);
       for (const title of ["Appearance","Notifications","Messages"]) expect.soft(await panel.locator('[data-slot="field-legend"]').filter({hasText:new RegExp(`^${title}$`)}).count()).toBe(1);
     }

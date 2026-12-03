@@ -52,6 +52,9 @@ async function badge(page: Page, name = "global") {
   return page.getByRole("button", {name: new RegExp(`^Jump to first unread in # ${name}:`)});
 }
 test.beforeEach(async ({page, request}, info) => {
+  // These two journeys assert the owner's acknowledgment itself; AT-452 made
+  // fresh profiles hide that receipt, so opt into the visible state explicitly.
+  await page.addInitScript(() => localStorage.setItem('teamup.webui.v1:["prj_browser_test","/test-launch/","hide-own-receipts"]', "false"));
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
   await seed(request, [3, 60], "chn_global", {tallFinalMessage: info.title === "unread summary arriving after the latest page offers its captured older boundary"});
