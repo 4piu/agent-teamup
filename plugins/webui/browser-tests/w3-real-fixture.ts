@@ -65,7 +65,7 @@ export class W3Room extends W6RealRoom {
     return result.body as {member_id:string;command:any};
   }
   async report(member: string, patch: Record<string,unknown>={}) {
-    expect((await this.host("PUT",`/v1/hosts/self/workers/${member}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model:this.model,effort:"medium",autocompact:"auto",context:null,resumes_at:null, limits:[],recovering_since:null,...patch})).status).toBe(204);
+    expect((await this.host("PUT",`/v1/hosts/self/workers/${member}`,{adapter:"claude-stream-json",state:"running",sub_state:"idle",reason:null,model:this.model,effort:"medium",autocompact:"auto",context:null,resumes_at:null, limits:[],recovering_since:null,background_tasks:0,...patch})).status).toBe(204);
     return (await this.coreCall<any>("GET",`/v1/members/${member}`,undefined,this.operator)).body;
   }
   async command(member: string,kind="start",args: Record<string,unknown>={},handle=this.operator) {
