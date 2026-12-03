@@ -226,4 +226,6 @@
   input[data-slot="input"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding); }
   textarea[data-slot="textarea"] { display: flex; width: 100%; padding-block: var(--space-1); padding-inline: var(--control-padding); resize: vertical; max-height: 40dvh; }
   select[data-slot="native-select"] { width: 100%; min-width: 0; height: max(var(--control-height), var(--hit-height)); padding-inline: var(--control-padding) var(--space-8); }
+  /* AT-457: the composer's priority choice keeps a clear gap between its longest choice and the chevron, at every width and font size. */
+  .composer .priority-field select[data-slot="native-select"] { padding-inline-end: var(--space-10); }
 }

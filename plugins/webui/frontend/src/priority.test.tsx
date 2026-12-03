@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
 import {composerPriorities, createMessageRequest, priorityAfterSend, priorityExplanation, readLastPriority, rememberPriority, type PriorityDelays} from "./composition";
@@ -103,5 +104,15 @@ describe("the remembered priority (M-2)", () => {
     const store = new LocalValue("p", () => undefined);
     rememberPriority("low", store);
     expect(readLastPriority(store)).toBe("low");
+  });
+});
+
+describe("AT-457 the chevron's gap", () => {
+  const css = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
+  it("the composer's priority select reserves a clear end gap, and the phone select sizes to its choices", () => {
+    expect(css("shadcn.css")).toMatch(/\.composer \.priority-field select\[data-slot="native-select"\] \{ padding-inline-end: var\(--space-10\); \}/);
+    const phone = css("phone.css").split("\n").find((line) => line.includes(".composer .priority-field select {"))!;
+    expect(phone).toContain("width: auto !important");
+    expect(phone).toContain("padding: 0 var(--space-10) 0 var(--space-2_5) !important");
   });
 });
