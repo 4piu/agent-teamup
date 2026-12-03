@@ -142,6 +142,14 @@ function asset(response, name, type) {
   response.writeHead(200, {...securityHeaders, "Content-Type": type});
   createReadStream(join(root, "assets", name)).pipe(response);
 }
+const localeAssets = new Set(["zh.json", "fr.json", "ru.json", "es.json"]);
+function localeAsset(response, route) {
+  const match = /^\/?locales\/([^/]+)$/.exec(route);
+  if (!match || !localeAssets.has(match[1])) return false;
+  response.writeHead(200, {...securityHeaders, "Content-Type": "application/json"});
+  createReadStream(join(root, "frontend", "src", "locales", match[1])).pipe(response);
+  return true;
+}
 function events(request, response, event, value, quiet = false) {
   response.writeHead(200, {...securityHeaders, "Content-Type": "text/event-stream", "X-Accel-Buffering": "no"});
   response.flushHeaders();
@@ -227,6 +235,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     authCalls.push({method: request.method, path: url.pathname, time: clockStamp()});
     if (request.method === "GET" && publicRoute === "entry") return json(response, {project_id: project.project_id, public_prefix: project.public_prefix});
     if (request.method === "GET" && ["", "app.js", "app.css"].includes(publicRoute)) return asset(response, publicRoute || "index.html", publicRoute === "app.js" ? "text/javascript; charset=utf-8" : publicRoute === "app.css" ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
+    if (request.method === "GET" && localeAsset(response, publicRoute)) return;
     if (request.method === "POST" && publicRoute === "pair") {
       if (!originAllowed(request) || !request.headers["content-type"]?.startsWith("application/json")) return authError(response, "forbidden", 403);
       const input = await body(request);
@@ -241,6 +250,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     if (!url.pathname.startsWith(project.path)) {response.writeHead(404,securityHeaders);return response.end();}
     const local = url.pathname.slice(project.path.length);
     if (request.method === "GET" && ["", "app.js", "app.css"].includes(local)) return asset(response, local || "index.html", local === "app.js" ? "text/javascript; charset=utf-8" : local === "app.css" ? "text/css; charset=utf-8" : "text/html; charset=utf-8");
+    if (request.method === "GET" && localeAsset(response, local)) return;
     if (local === "entry") {response.writeHead(404,securityHeaders);return response.end();}
     const cookie = (request.headers.cookie ?? "").split(/;\s*/).find(value => value.startsWith("teamup_fixture="))?.slice("teamup_fixture=".length);
     const client = project.clients.find(item => `${item.id}.${item.credential}` === cookie);
@@ -624,6 +634,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
   if (request.method === "GET" && path === "/") return asset(response, "index.html", "text/html; charset=utf-8");
   if (request.method === "GET" && path === "/app.js") return asset(response, "app.js", "text/javascript; charset=utf-8");
   if (request.method === "GET" && path === "/app.css") return asset(response, "app.css", "text/css; charset=utf-8");
+  if (request.method === "GET" && localeAsset(response, path)) return;
   if (request.method === "GET" && path === "/browser-presence") return events(request, response, "browser.presence", {});
   if (request.method === "POST" && path === "/browser-session:alive") return json(response, {renew_after_ms:30000});
   if (coreDown && path.startsWith("/api/")) {
