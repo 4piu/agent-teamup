@@ -599,7 +599,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
         return;
       }
       conversation.endJump();
-      scroll.clearUnreadSpace();
+      scroll.endUnreadPlacement();
       article.scrollIntoView({block: "center"});
       scroll.recordPlacement();
       article.focus({preventScroll: true});

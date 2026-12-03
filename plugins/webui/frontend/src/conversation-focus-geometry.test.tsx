@@ -139,3 +139,80 @@ test.each(["native Tab", "focus without scrolling", "focus without scrolling bet
     vi.unstubAllGlobals();
   }
 });
+
+test.each(["near tail", "short window"] as const)("unread placement in a %s", async mode => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("CSS", {escape: (value: string) => value});
+  vi.stubGlobal("requestAnimationFrame", vi.fn());
+  let resize!: ResizeObserverCallback;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  let scroll!: ConversationScroll;
+  let pane!: HTMLElement;
+  let target!: HTMLElement;
+  let height = 300;
+  let contentEnd = mode === "near tail" ? 516 : 270;
+  let offset = 0;
+  const extra = () => parseFloat(pane.style.getPropertyValue("--unread-scroll-space")) || 0;
+  const style = window.getComputedStyle;
+  vi.stubGlobal("getComputedStyle", (node: HTMLElement) => node === pane
+    ? {paddingBottom: `${extra()}px`, scrollPaddingTop: "8px"} : style(node));
+
+  function attach(node: HTMLElement) {
+    if (pane === node) return;
+    pane = node;
+    target = node.querySelector("article")!;
+    Object.defineProperties(node, {
+      clientHeight: {get: () => height},
+      scrollHeight: {get: () => Math.max(height, contentEnd + extra())},
+      scrollTop: {
+        get: () => offset = Math.min(offset, pane.scrollHeight - height),
+        set: (top: number) => { offset = Math.max(0, Math.min(top, pane.scrollHeight - height)); },
+      },
+    });
+    node.getBoundingClientRect = () => new DOMRect(0, 0, 800, height);
+    node.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, -node.scrollTop, 800, contentEnd);
+    target.getBoundingClientRect = () => new DOMRect(0, 200 - node.scrollTop, 800, 40);
+    target.scrollIntoView = () => { node.scrollTop = 192; };
+  }
+  function Conversation({arrived = false}: {arrived?: boolean}) {
+    scroll = useConversationScroll(arrived ? messages : messages.slice(0, 1), arrived ? {reason: "live", serial: 1} : undefined,
+      "channel", "Channel", "self");
+    return <section ref={node => { scroll.scrollerRef.current = node; if (node) attach(node); }} onScroll={scroll.onScroll}>
+      <ol><li data-message-id="first"><article>Unread</article></li></ol>
+    </section>;
+  }
+
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Conversation/>));
+    await act(async () => { scroll.revealUnread(target); });
+    expect(pane.scrollTop).toBe(192);
+    if (mode === "near tail") {
+      contentEnd += 50;
+      await act(async () => root.render(<Conversation arrived/>));
+      expect(pane.scrollTop).toBe(192);
+      height += 100;
+      await act(async () => resize([], {} as ResizeObserver));
+      expect(target.getBoundingClientRect().top).toBe(8);
+    } else {
+      pane.dispatchEvent(new WheelEvent("wheel", {deltaY: -10}));
+      expect(pane.scrollTop).toBe(192);
+      pane.scrollTop -= 10;
+      await act(async () => pane.dispatchEvent(new Event("scroll")));
+      expect(pane.scrollTop).toBe(182);
+      expect(extra()).toBeGreaterThan(0);
+      pane.scrollTop = 0;
+      await act(async () => pane.dispatchEvent(new Event("scroll")));
+      expect(extra()).toBe(0);
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
