@@ -1,9 +1,10 @@
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
-import {AgentsAfterRestartControl, AgentsAfterRestartStore, changedElsewhereText} from "./agents-after-restart";
+import {AgentsAfterRestartControl, AgentsAfterRestartStore} from "./agents-after-restart";
 import {HTTPError, type RoomTransport} from "./transport";
-import {serverText} from "./failure";
+import {serverTextFn} from "./failure";
+import {words} from "./words";
 
 const document = (plugin: unknown, revision = "r1") => ({revision, entries: [], plugins: {"teamup.session-manager": plugin}});
 const policy = (value: unknown, revision?: string) => document({restart_policy: {default: value}}, revision);
@@ -57,13 +58,13 @@ describe("save failures (S-3)", () => {
   it.each(["config_edited", "config_stale"])("a 409 %s reloads the configuration and says the setting changed elsewhere", async (code) => {
     const store = new AgentsAfterRestartStore(transport([policy("last_state", "r1"), new HTTPError(409, {error: {code}}), policy("on", "r5")]));
     await store.load(); await store.save("off");
-    expect(store.current()).toMatchObject({kind: "value", value: "on", revision: "r5", notice: {text: changedElsewhereText}});
+    expect(store.current()).toMatchObject({kind: "value", value: "on", revision: "r5", notice: {text: words("agentsAfterRestart.changedElsewhere")}});
     expect(text(store)).toContain("This setting changed elsewhere. It now shows the current value.");
   });
   it("a 422 keeps the previous value and shows the first problem line", async () => {
     const store = new AgentsAfterRestartStore(transport([policy("on"), new HTTPError(422, {error: {code: "config_invalid"}, problems: ["plugins/teamup.session-manager.json: restart_policy: bad", "second"]})]));
     await store.load(); await store.save("off");
-    expect(store.current()).toMatchObject({value: "on", saving: false, notice: {tone: "error", text: "Couldn't save: plugins/teamup.session-manager.json: restart_policy: bad"}});
+    expect(store.current()).toMatchObject({value: "on", saving: false, notice: {tone: "error", text: words("agentsAfterRestart.saveFailed", {reason: "plugins/teamup.session-manager.json: restart_policy: bad"})}});
     expect(markup(store)).toMatch(/<option value="on" selected="">/);
   });
   it("a save that worked is not reported as failed when the read-back fails", async () => {
@@ -78,11 +79,11 @@ describe("save failures (S-3)", () => {
   it("any other failure shows the error text", async () => {
     const store = new AgentsAfterRestartStore(transport([policy("on"), new HTTPError(500, {})]));
     await store.load(); await store.save("off");
-    expect(text(store)).toContain(`Couldn't save: ${serverText}`);
+    expect(text(store)).toContain(`Couldn't save: ${serverTextFn()}`);
   });
   it("keeps the read error and retry, then recovers to the latest value", async () => {
     const store = new AgentsAfterRestartStore(transport([new HTTPError(500, {}), policy("on")])); await store.load();
-    expect(text(store)).toContain(`Couldn't load restart behavior${serverText}Retry`);
+    expect(text(store)).toContain(`Couldn't load restart behavior${serverTextFn()}Retry`);
     await store.load();
     expect(markup(store)).toMatch(/<option value="on" selected="">/);
   });

@@ -1,14 +1,15 @@
 import type {ConversationItem, ConversationPage} from "./types";
-import {failureText} from "./failure";
+import {failureShown, roomErrorText} from "./failure";
+import type {Text} from "./words";
 import {localAnswer} from "./transport";
 
 const encoder = new TextEncoder();
 export const conversationItemBytes = (item: ConversationItem): number => encoder.encode(item.text ?? "").length + encoder.encode(item.tool?.input ?? "").length + encoder.encode(item.tool?.output ?? "").length + encoder.encode(item.tool?.summary ?? "").length + encoder.encode(item.tool?.name ?? "").length;
-export function conversationFailure(error: unknown): string {
+export function conversationFailure(error: unknown): Text {
   const answer = localAnswer(error);
   const body = answer?.document as {error?: {code?: string; message?: string}} | undefined;
-  if (body?.error?.code && ["host_not_connected", "host_no_answer", "too_many_reads", "conversation_unreadable", "not_found"].includes(body.error.code) && body.error.message) return body.error.message;
-  return failureText(error);
+  if (body?.error?.code && ["host_not_connected", "host_no_answer", "too_many_reads", "conversation_unreadable", "not_found"].includes(body.error.code) && body.error.message) return roomErrorText(body.error.code, body.error.message);
+  return failureShown(error);
 }
 
 type Direction = "latest" | "older" | "live" | "final";
@@ -28,7 +29,7 @@ interface Entry {item: ConversationItem}
 export interface ConversationView {
   windowVersion: number;
   items: ConversationItem[]; older: string | null; newer: string; conversation: string;
-  loading?: Direction; arrival?: Direction; loaded: boolean; error?: string; replaced: boolean; jumped: boolean;
+  loading?: Direction; arrival?: Direction; loaded: boolean; error?: Text; replaced: boolean; jumped: boolean;
   loadEarlier: boolean; retainedCount: number;
 }
 /** A bounded page window and a separate FIFO of unmatched result updates. */

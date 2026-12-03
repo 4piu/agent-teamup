@@ -10,6 +10,7 @@ import {Alert,Badge,Button,ListRow,Time} from "./ui";
 import {usePersonalWindow} from "./personal-window";
 import {openFailureText} from "./open-failure";
 import {useT} from "./i18n";
+import {say} from "./words";
 
 export function MentionsView({snapshot,feed,head,refresh,controller,memberByID,open,onChannel}:{snapshot:RoomSnapshot;feed?:number;head?:number;refresh?:number;controller:RoomController;memberByID:Map<string,Member>;open:(m:Message)=>Promise<boolean|undefined>;onChannel:(id:string)=>void}){
  const t=useT();
@@ -22,7 +23,7 @@ export function MentionsView({snapshot,feed,head,refresh,controller,memberByID,o
  return <section className="for-you mentions-view messages-region" aria-label={t("mentionsView.label")} tabIndex={0} aria-busy={busy}>
   <p role="status" className="field-note">{busy?t("mentionsView.loading"):messages?.length===0?t("mentionsView.none"):""}</p>
   {goneNotice&&<p role="alert" className="field-note">{t("mentionsView.gone")}</p>}
-  {error&&<Alert tone="error" title={t("mentionsView.loadFailed")} detail={error} action={{label:t("mentionsView.retry"),onClick:()=>void load(false)}}/>}
+  {error&&<Alert tone="error" title={t("mentionsView.loadFailed")} detail={say(error)} action={{label:t("mentionsView.retry"),onClick:()=>void load(false)}}/>}
   <ol className="search-results ui-list">{messages?.map(message=>{const sender=messageSenderName(message, memberByID);const channel=snapshot.channels.find(c=>c.id===message.channel_id)?.name??t("mentionsView.deletedChannel");return <ListRow key={message.id} className="search-result" media={<Avatar memberID={message.sender_member_id} size={24}/>} title={sender}
     meta={<><RowChannel name={channel}/>{message.priority==="urgent"&&<Badge tone="danger">{t("mentionsView.urgent")}</Badge>}{message.priority==="low"&&<Badge tone="neutral">{t("mentionsView.low")}</Badge>}<RowFacts message={message}/></>}
     time={<Time value={message.created_at}/>} unread={unreadFor(message,id)} summary={message.content.text} onActivate={()=>void activate(message)}

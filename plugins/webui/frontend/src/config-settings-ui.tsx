@@ -2,10 +2,11 @@ import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode
 import type {ConfigDocument, ConfigEntry} from "./config-settings";
 import {changedElsewhereText, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
 import {IconButton} from "./icons";
-import {useT} from "./i18n";
+import {hasKey, useT} from "./i18n";
+import {useSay, words} from "./words";
 import {Alert, Button, FormDisclosure, FormRow, FormSection, Input, Select, Switch} from "./ui";
 
-import {boundsMessage, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
+import {boundsWords, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
 
 // Page tips supplement the room catalog. A null tip omits help for that key.
 const settingTips: Partial<Record<string, string | null>> = {
@@ -42,6 +43,7 @@ const draftValue = (entry: ConfigEntry): string => entry.saved === null ? "" : t
 
 export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   const t = useT();
+  const say = useSay();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   useEffect(()=>{
     void store.load();
@@ -51,8 +53,8 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
     return ()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};
   },[store]);
   return <div className="config-toolbar">
-    {view.error && <Alert className="config-read-error" tone="error" title={view.error} action={{label:t("config.retry"),onClick:()=>void store.load()}}/>}
-    {view.reloadText && <div className="config-reload-result" role="status" tabIndex={0}><p>{view.reloadText}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
+    {view.error && <Alert className="config-read-error" tone="error" title={say(view.error)} action={{label:t("config.retry"),onClick:()=>void store.load()}}/>}
+    {view.reloadText && <div className="config-reload-result" role="status" tabIndex={0}><p>{say(view.reloadText)}</p>{view.reloadProblems?.map((line,index)=><p key={index}>{line}</p>)}</div>}
     <IconButton icon={view.reloading ? "spinner" : "refresh"} label={t("config.reloadSettings")} disabled={!!view.saving || view.reloading || view.document?.files_edited !== true} onClick={()=>void store.reload()} />
   </div>;
 }
@@ -61,6 +63,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
   store: ConfigSettingsStore; roomInstructions?: ReactNode; restartControl?: ReactNode;
 }) {
   const t = useT();
+  const say = useSay();
   const view = useSyncExternalStore(store.subscribe, store.current, store.current);
   useEffect(() => { void store.load(); }, [store]);
   const document = view.document;
@@ -71,7 +74,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
     .map(entry => <ConfigEntryField key={entry.key} entry={entry} document={document} store={store} />);
   const advanced = rows("advanced");
   return <div className="config-settings" ref={root}>
-    {view.error && <Alert tone="error" title={view.error} action={{label: t("config.retry"), onClick: () => void store.load()}} />}
+    {view.error && <Alert tone="error" title={say(view.error)} action={{label: t("config.retry"), onClick: () => void store.load()}} />}
     {[...(document?.problems ?? []), ...view.problems].map((line, index) => <p className="validation-error" role="alert" key={index}>{line}</p>)}
     {!document && !view.error && <p role="status">{t("config.loading")}</p>}
     {(document || restartControl) && <FormSection>{rows("room")}{restartControl}{document && roomInstructions}</FormSection>}
@@ -90,6 +93,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
 
 export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; document: ConfigDocument; store: ConfigSettingsStore}) {
   const t = useT();
+  const say = useSay();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   const [base,setBase] = useState({entry,revision:document.revision});
   const initial = (entry: ConfigEntry) => typeof entry.saved === "number" ? openingNumber(entry.saved === entry.never_value ? 0 : entry.saved,entry.unit) : {number:draftValue(entry),factor:1};
@@ -120,12 +124,12 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const submit = async (retry = false) => {
     if (!dirty || view.saving || view.reloading) return;
     if (entry.key === "display_name" && draft !== "" && ([...draft].length > 128 || /[\p{Cc}]/u.test(draft))) {
-      setFailure({messages:[t("config.displayNameInvalid")],problems:[]});return;
+      setFailure({messages:[words("config.displayNameInvalid")],problems:[]});return;
     }
     const value = draftWire;
-    if (numeric && value === undefined) {setFailure({messages:[t("config.wholeNumber")],problems:[]});return;}
+    if (numeric && value === undefined) {setFailure({messages:[words("config.wholeNumber")],problems:[]});return;}
     if (typeof value === "number" && value !== entry.never_value && ((entry.minimum !== null && value < entry.minimum) || (entry.maximum !== null && value > entry.maximum))) {
-      setFailure({messages:[boundsMessage(entry)],problems:[]});return;
+      setFailure({messages:[boundsWords(entry)],problems:[]});return;
     }
     const edit = retry && lastEdit.current ? lastEdit.current : {expected_revision:base.revision,values:{[entry.key]:value}};
     lastEdit.current = edit;setFailure(undefined);setSaved(false);
@@ -147,9 +151,10 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     if (confirmed) {setBase({entry:confirmed,revision:latest.document.revision});resetDraft(confirmed);setFailure(undefined);setSaved(false);}
   };
   const choices = unitChoices(entry.unit);
-  const {label} = entry;
+  const label = hasKey(`room.setting.${entry.key}.label`) ? t(`room.setting.${entry.key}.label`) : entry.label;
+  const meaning = hasKey(`room.setting.${entry.key}.help`) ? t(`room.setting.${entry.key}.help`) : entry.meaning;
   const tip = settingTips[entry.key];
-  const help = tip !== undefined ? (tip === null ? null : t(tip)) : <><p>{entry.meaning}</p><p>{t("config.default", {value: formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
+  const help = tip !== undefined ? (tip === null ? null : t(tip)) : <><p>{meaning}</p><p>{t("config.default", {value: formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
   // W-2: a unit suffix sits inside the field's own line, never wrapped under it.
   const unitSuffix = entry.unit === "percent" ? "%" : entry.unit === "per_second" ? t("config.perSecond") : undefined;
   const field = <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>;
@@ -167,7 +172,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     </form>}
     {entry.applies_at_next_start && <p className="field-note">{t("config.appliesNextStart", {running: formatSettingValue(entry.running,entry.unit,entry.never_value)})}</p>}
     {changed && !saving && <Alert tone="warning" title={changedElsewhereText()} detail={<Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>{t("config.reload")}</Button>}/>}
-    {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{line}</p>)}
+    {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{say(line)}</p>)}
       {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?t("config.reload"):t("config.retry")}</Button>}
     </div>}
   </FormRow>;

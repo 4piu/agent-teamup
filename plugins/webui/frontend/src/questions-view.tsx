@@ -9,9 +9,10 @@ import type {Member, Message, QuestionBatchPage, RoomSnapshot} from "./types";
 import {MentionMarkdown,MentionPreview} from "./mentions";
 import type {RoomController} from "./state";
 import {Alert, Badge, Button, ListRow, Time, TruncatedText, usePhone} from "./ui";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {joinFirstPage, slideShift, trimFarEnd} from "./first-page-merge";
 import {t, useT} from "./i18n";
+import {say, type Text} from "./words";
 
 type Tab = "open" | "answered";
 interface Results {items: Message[]; next: number; hasMore: boolean; total: number | null}
@@ -89,7 +90,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
     focusedOnOpen.current = true;
   }, [phone, headingControls, results]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const [notice, setNotice] = useState<string>();
   const [selected, setSelected] = useState<Message>();
   const current = useRef<Results>(undefined);
@@ -129,7 +130,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
       const kept: Results = goneIDs.current.size ? {...next, items: next.items.filter(item => !goneIDs.current.has(item.id))} : next;
       current.current = kept; setResults(kept);
     } catch (cause) {
-      if (request === latest.current) setError(failureText(cause));
+      if (request === latest.current) setError(failureShown(cause));
     } finally { if (request === latest.current) setBusy(false); }
   };
 
@@ -212,7 +213,7 @@ export function QuestionsView({snapshot, revision, controller, store, memberByID
           time={<Time value={message.created_at}/>} summary={excerpt(message)} body={body} footer={questionCount(message.question_batch?.questions.length??0)} onActivate={()=>setSelected(message)}/>;
       })}
     </ol>}
-    {error ? <Alert tone="error" title={t("questionsView.loadFailed")} detail={error} action={{label:t("questionsView.retry"),onClick:()=>void run(results ? "refresh" : "first")}} />
+    {error ? <Alert tone="error" title={t("questionsView.loadFailed")} detail={say(error)} action={{label:t("questionsView.retry"),onClick:()=>void run(results ? "refresh" : "first")}} />
       : results?.hasMore && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run("more")} label={busy ? t("questionsView.loading") : t("questionsView.more")} />}
     {!results && !error && <p className="empty" role="status">{t("questionsView.loading")}</p>}
   </section>;

@@ -11,7 +11,8 @@ import {AgentsAfterRestartStore} from "./agents-after-restart";
 import type {AttachmentLimits, AttachmentPage, HumanStatus, HumanStatusState, QuestionAnswer, QuestionBatch, QuestionBatchPage, QuestionBatchResult} from "./types";
 import {newerBatch, type AnswersPayload} from "./question-batch";
 import {browserURL, createBrowserTransport, HTTPError, TransportResponseLostError, type BrowserSession, type EventSourceLike, type RoomRequestInit, type RoomTransport} from "./transport";
-import {failureText, OwnWording} from "./failure";
+import {failureShown, OwnWording} from "./failure";
+import {words, type Text} from "./words";
 import {t} from "./i18n";
 export {createBrowserTransport, HTTPError, TransportResponseLostError};
 export type {BrowserSession, EventSourceLike, RoomTransport};
@@ -167,7 +168,7 @@ export class RoomController {
   private following = true;
   private readonly channelHeads = new Map<string, number>();
   private newerRead?: {request: number; promise: Promise<void>};
-  private newerPagingError?: string;
+  private newerPagingError?: Text;
   private newerErrorDismissed = false;
   private announcementFloor = 0;
   // The messages of the selected channel the controller knows of that the window lacks (MB-10, MB-11): sequence -> whether it counts as newer
@@ -182,7 +183,7 @@ export class RoomController {
   private olderOwner?: number;
   private newerOwner?: number;
   private ownRead(read: {request: number; promise: Promise<void>} | undefined): Promise<void> | undefined { return read?.request === this.channelRequest ? read.promise : undefined; }
-  get newerError(): string | undefined { return this.newerPagingError; }
+  get newerError(): Text | undefined { return this.newerPagingError; }
   get newerErrorHidden(): boolean { return this.newerErrorDismissed; }
   dismissNewerError(): void { this.newerErrorDismissed = true; this.patch({}); }
   setFollowingLatest(value: boolean): void { this.following = value; }
@@ -198,9 +199,9 @@ export class RoomController {
   private readonly unsavedReadMarks = new Set<string>();
   private resendingReadMarks = false;
   private channelRequest = 0;
-  private pagingError?: string;
+  private pagingError?: Text;
   private pagingErrorDismissed = false;
-  get olderError(): string | undefined { return this.pagingError; }
+  get olderError(): Text | undefined { return this.pagingError; }
   get olderErrorHidden(): boolean { return this.pagingErrorDismissed; }
   dismissOlderError(): void {
     if (!this.pagingError) return;
@@ -688,7 +689,7 @@ export class RoomController {
   }
 
   async submitMessage(request: MessageCreateRequest, files: File[] = []): Promise<MessageAdmissionResponse> {
-    if (this.pendingMessages.has(request.channel_id)) throw new OwnWording(t("state.resolveMessage"));
+    if (this.pendingMessages.has(request.channel_id)) throw new OwnWording(words("state.resolveMessage"));
     // Files are immutable browser blobs. Retain this exact ordered snapshot,
     // not the editable draft, for every uncertain response's exact-key retry.
     const pending = {request: structuredClone(request), files: [...files], idempotencyKey: newRequestKey(), state: "sending" as const};
@@ -699,7 +700,7 @@ export class RoomController {
   async retryUncertainMessage(channelID = this.state.selectedChannelID): Promise<MessageAdmissionResponse> {
     const pending = this.pendingMessages.get(channelID ?? "");
     if (!pending || pending.state !== "uncertain") {
-      throw new OwnWording(t("state.noMessageRetry"));
+      throw new OwnWording(words("state.noMessageRetry"));
     }
     return await this.performMessageSubmission(pending);
   }
@@ -759,7 +760,7 @@ export class RoomController {
    * one leaves the channel without an instruction and says so.
    */
   async createChannel(body: {name: string; description?: string}, instruction = "", opened?: (channelID: string) => void): Promise<void> {
-    if (this.pendingChannelCreation) throw new OwnWording(t("state.resolveChannel"));
+    if (this.pendingChannelCreation) throw new OwnWording(words("state.resolveChannel"));
     const pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void} = {body: JSON.stringify(body), key: newRequestKey(), request: structuredClone(body), instruction};
     this.pendingChannelCreation = pending;
     pending.opened = opened;
@@ -767,19 +768,19 @@ export class RoomController {
   }
   async retryChannelCreation(opened?: (channelID: string) => void): Promise<void> {
     const pending = this.pendingChannelCreation;
-    if (!pending || this.state.channelCreation?.state !== "uncertain") throw new OwnWording(t("state.noChannelRetry"));
+    if (!pending || this.state.channelCreation?.state !== "uncertain") throw new OwnWording(words("state.noChannelRetry"));
     pending.opened = opened ?? pending.opened;
     await this.performChannelCreation(pending);
   }
   private async performChannelCreation(pending: {body: string; key: string; request: {name: string; description?: string}; instruction: string; opened?: (channelID: string) => void}): Promise<void> {
-    this.patch({channelCreation: {...pending.request, state: "sending", message: t("state.creatingChannel")}});
+    this.patch({channelCreation: {...pending.request, state: "sending", message: words("state.creatingChannel")}});
     let channel: Channel;
     try {
       channel = await this.transport.fetchJSON<Channel>("/api/v1/channels", {method: "POST",
         headers: {"Content-Type": "application/json", "Idempotency-Key": pending.key}, body: pending.body});
     } catch (error) {
       if (error instanceof TransportResponseLostError) {
-        this.patch({channelCreation: {...pending.request, state: "uncertain", message: t("state.channelMayExist")}});
+        this.patch({channelCreation: {...pending.request, state: "uncertain", message: words("state.channelMayExist")}});
       } else {
         this.pendingChannelCreation = undefined;
         this.patch({channelCreation: undefined});
@@ -795,7 +796,7 @@ export class RoomController {
     if (pending.instruction.trim()) {
       try { await this.updateInstruction(channel.id, {expected_revision: 0, text: pending.instruction}); }
       catch (error) {
-        throw new OwnWording(t("state.channelNoInstruction", {name: channel.name, reason: failureText(error)}));
+        throw new OwnWording(words("state.channelNoInstruction", {name: channel.name, reason: failureShown(error)}));
       }
     }
   }
@@ -1200,8 +1201,8 @@ export class RoomController {
 
   private messageSubmission(channelID?: string): RoomView["submission"] {
     const pending = this.pendingMessages.get(channelID ?? "");
-    return pending ? {state:pending.state,progress:pending.progress,message:pending.state === "sending" ? t("state.sending") :
-      t("state.mayHaveSent")} : undefined;
+    return pending ? {state:pending.state,progress:pending.progress,message:pending.state === "sending" ? words("state.sending") :
+      words("state.mayHaveSent")} : undefined;
   }
 
   private openEvents(generation: number, cursor: number, resumed = false): void {
@@ -1623,7 +1624,7 @@ export class RoomController {
    */
   async questionBatches(input: {state: "open" | "answered"; after?: number; before?: number; limit?: number}): Promise<QuestionBatchPage> {
     const memberID = this.state.snapshot?.caller.member_id;
-    if (!memberID) throw new OwnWording(t("state.membersOnlyQuestions"));
+    if (!memberID) throw new OwnWording(words("state.membersOnlyQuestions"));
     // A `before` page is newest first and continues with next_before_sequence; otherwise the queue is oldest first.
     const query = new URLSearchParams({state: input.state, ...(input.before !== undefined ? {before_sequence: String(input.before)} : {after_sequence: String(input.after ?? 0)}), limit: String(input.limit ?? 50)});
     const page = await this.transport.fetchJSON<QuestionBatchPage>(`/api/v1/members/${encodeURIComponent(memberID)}/question-batches?${query}`);
@@ -1789,7 +1790,7 @@ export class RoomController {
         // The entries stay unread. The screen says so, and Try again sends these same ones.
         for (const id of batch) this.unsavedReadMarks.add(id);
         // W5-11: an unreachable room says nothing here; the marks go out again once it is connected. A refusal is said at once.
-        if (readMarkRefused(error)) this.showReadMarks(failureText(error));
+        if (readMarkRefused(error)) this.showReadMarks(failureShown(error));
       }
     }
   }
@@ -1830,13 +1831,13 @@ export class RoomController {
     const memberID = this.state.snapshot?.caller.member_id;
     if (!memberID || this.unsavedReadMarks.size === 0 || this.resendingReadMarks || this.state.readMarks?.retrying) return;
     this.resendingReadMarks = true;
-    let refused: string | undefined;
+    let refused: Text | undefined;
     try {
       const ids = [...this.unsavedReadMarks];
       for (let index = 0; index < ids.length; index += seenBatchSize) {
         const batch = ids.slice(index, index + seenBatchSize);
         try { await this.markSeen(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); }
-        catch (error) { if (readMarkRefused(error)) refused = failureText(error); }
+        catch (error) { if (readMarkRefused(error)) refused = failureShown(error); }
       }
       if (this.unsavedReadMarks.size === 0) this.showReadMarks();
       else if (refused !== undefined) this.showReadMarks(refused);
@@ -1850,16 +1851,16 @@ export class RoomController {
     const reason = this.state.readMarks?.reason ?? "";
     this.patch({readMarks: {reason, retrying: true}});
     const ids = [...this.unsavedReadMarks];
-    let failed: string | undefined;
+    let failed: Text | undefined;
     for (let index = 0; index < ids.length; index += seenBatchSize) {
       const batch = ids.slice(index, index + seenBatchSize);
       try { await this.markSeen(memberID, batch); for (const id of batch) this.unsavedReadMarks.delete(id); }
-      catch (error) { failed = failureText(error); }
+      catch (error) { failed = failureShown(error); }
     }
     this.showReadMarks(failed);
   }
 
-  private showReadMarks(reason?: string): void {
+  private showReadMarks(reason?: Text): void {
     if (this.unsavedReadMarks.size === 0) { if (this.state.readMarks) this.patch({readMarks: undefined}); return; }
     this.patch({readMarks: {reason: reason ?? this.state.readMarks?.reason ?? "", retrying: false}});
   }
@@ -1998,8 +1999,8 @@ function historyState(page: MessagePage): Pick<RoomView, "messages" | "hasMore" 
   };
 }
 
-function describeError(error: unknown): string {
-  return failureText(error);
+function describeError(error: unknown): Text {
+  return failureShown(error);
 }
 
 /**

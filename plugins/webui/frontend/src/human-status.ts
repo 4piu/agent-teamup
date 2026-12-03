@@ -132,7 +132,7 @@ function activeElsewhere(error: unknown): number | undefined {
 export function useHumanStatus(controller: RoomController, memberID: string | undefined, status?: HumanStatus | null) {
   const store = useBrowserStorage();
   const [minutes, setMinutes] = usePreference("auto-away-minutes");
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<boolean>();
   const [changing, setChanging] = useState(false);
   const machine = useRef<AutoAway>(undefined);
   const statusRef = useRef(status); statusRef.current = status;
@@ -161,7 +161,7 @@ export function useHumanStatus(controller: RoomController, memberID: string | un
   const choose = async (state: HumanStatusState) => {
     manual.current?.abort(); const request = new AbortController(); manual.current = request; setChanging(true); setError(undefined);
     try { await controller.setHumanStatus(state, false, request.signal); }
-    catch { if (!request.signal.aborted) setError(t("status.updateFailed")); }
+    catch { if (!request.signal.aborted) setError(true); }
     finally { if (!request.signal.aborted) setChanging(false); }
   };
   return {minutes, set, choose, changing, error, dismissError: () => setError(undefined)};

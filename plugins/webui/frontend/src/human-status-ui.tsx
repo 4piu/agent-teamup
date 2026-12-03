@@ -5,7 +5,7 @@ import {Badge, Button, Popover, Select, Time} from "./ui";
 import type {ConnectionState, HumanStatusState, Member} from "./types";
 import {t, useT} from "./i18n";
 
-export interface StatusChoices {minutes: number; set: (minutes: number) => void; choose: (state: HumanStatusState) => Promise<void>; changing: boolean; error?: string}
+export interface StatusChoices {minutes: number; set: (minutes: number) => void; choose: (state: HumanStatusState) => Promise<void>; changing: boolean; error?: boolean}
 const statusLabel = (state: HumanStatusState) => t(`status.state.${state}`);
 export const awayLabel = (value: number) => value === 0 ? t("status.awayNever") : value === 60 ? t("status.awayHour") : t("status.awayMinutes", {count: value});
 export function AwaySetting({minutes, set}: Pick<StatusChoices, "minutes" | "set">) {
@@ -41,7 +41,7 @@ export function HumanProfile({member, choices, connection}: {member: Member; cho
           <small>{lost ? t("status.offline") : <><span className="member-presence">
             <Badge>{seen ? presence : presence + declared}</Badge>
             {seen && <> · {t("status.lastSeen")} <Time value={seen}/>{declared}</>}
-          </span>{status?.automatic ? ` (${t("status.automatic")})` : ""}</>}</small>
+          </span>{status?.automatic ? t("status.automaticNote") : ""}</>}</small>
         </span>
       </Button>}>
       {(["available", "busy", "away"] as const).map((state) => <Button variant="ghost" type="button" key={state} className="status-choice" aria-pressed={status?.state === state && !status.automatic}

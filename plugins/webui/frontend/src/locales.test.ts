@@ -51,10 +51,17 @@ describe("the locale catalogs", () => {
           const wanted = baseKeys(english);
           const have = baseKeys(catalog);
           expect([...have.keys()].sort()).toEqual([...wanted.keys()].sort());
-          for (const base of wanted.keys()) {
-            const englishText = Object.entries(english).filter(([key]) => (pluralSuffix.test(key) ? key.slice(0, key.search(pluralSuffix)) : key) === base).map(([, text]) => text).join(" ");
-            const text = Object.entries(catalog).filter(([key]) => (pluralSuffix.test(key) ? key.slice(0, key.search(pluralSuffix)) : key) === base).map(([, value]) => value).join(" ");
-            expect([...new Set(variables(text))], base).toEqual([...new Set(variables(englishText))]);
+          for (const [base, englishForms] of wanted) {
+            // The same shape as English: a plain text stays plain, a plural family stays a family (its categories are checked above).
+            expect(have.get(base)!.has(""), `${base} must be ${englishForms.has("") ? "a plain key" : "a plural family"}`).toBe(englishForms.has(""));
+            const englishVars = [...englishForms].map(form => new Set(variables(english[form ? `${base}_${form}` : base])));
+            const allowed = new Set(englishVars.flatMap(set => [...set]));
+            const required = [...allowed].filter(name => englishVars.every(set => set.has(name)));
+            for (const form of have.get(base)!) {
+              const found = new Set(variables(String(catalog[form ? `${base}_${form}` : base])));
+              for (const name of required) expect(found.has(name), `${base}${form ? "_" + form : ""} lost {{${name}}}`).toBe(true);
+              for (const name of found) expect(allowed.has(name), `${base}${form ? "_" + form : ""} adds {{${name}}}`).toBe(true);
+            }
           }
         });
       }

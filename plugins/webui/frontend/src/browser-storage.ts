@@ -3,6 +3,7 @@ import type {ProjectEntry} from "./browser-entry";
 import {defaultAccent, isAccent, type AccentID} from "./accent-presets";
 import type {MotionChoice} from "./motion";
 import {t, useT} from "./i18n";
+import {languageSettings, type LanguageSetting} from "./language";
 
 export type PreferenceName = keyof PreferenceValues;
 export interface PreferenceValues {
@@ -24,6 +25,7 @@ export interface PreferenceValues {
   "auto-away-minutes": number;
   "last-human-activity": number;
   "last-channel": string;
+  language: LanguageSetting;
 }
 /** The side panels' widths in px: [narrowest, widest, default]. A stored width is read into [narrowest, widest], like a drag. The roster's narrowest is --roster-min in styles.css (18rem). */
 export const panelBounds = {channels: [160, 480, 256], roster: [288, 560, 380]} as const;
@@ -33,7 +35,7 @@ const label = (name: PreferenceName) => t(`prefs.label.${name}`);
 const defaults: PreferenceValues = {
   theme: "system", accent: defaultAccent, animations: "system", "width.channels": 256, "width.roster": 380, "recipient-default": "everyone", "last-recipients": {},
   "show-read-receipts": true, "hide-own-receipts": true, "send-key": "modifier-enter", "history-on-scroll": true, "mark-read-on-scroll": true, "error-reports": false,
-  notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, "last-channel": "",
+  notifications: false, "notification-sound": true, "auto-away-minutes": 10, "last-human-activity": 0, "last-channel": "", language: "auto",
 };
 function valid<K extends PreferenceName>(name: K, value: unknown): value is PreferenceValues[K] {
   if (name === "theme") return value === "system" || value === "light" || value === "dark";
@@ -45,6 +47,7 @@ function valid<K extends PreferenceName>(name: K, value: unknown): value is Pref
   if (name === "auto-away-minutes") return typeof value === "number" && [0,5,10,15,30,60].includes(value);
   if (name === "last-human-activity") return typeof value === "number" && Number.isFinite(value) && value >= 0;
   if (name === "last-channel") return typeof value === "string";
+  if (name === "language") return typeof value === "string" && (languageSettings as readonly string[]).includes(value);
   if (name === "last-recipients") return !!value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(v => Array.isArray(v) && v.every(x => typeof x === "string"));
   return typeof value === "boolean";
 }

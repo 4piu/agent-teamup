@@ -1,10 +1,5 @@
 [
   {
-    "file": "admin-ui.tsx",
-    "text": "{}-error",
-    "reason": "element id suffix"
-  },
-  {
     "file": "member-card.tsx",
     "text": "button:not(:disabled), a[href], input:not(:disabled), [tabindex='0']",
     "reason": "CSS selector"
@@ -20,104 +15,14 @@
     "reason": "CSS selector"
   },
   {
-    "file": "member-runtime.tsx",
-    "text": "limit-reset",
-    "reason": "class name"
-  },
-  {
-    "file": "worker-conversation-panel.tsx",
-    "text": "worker-conversation-icon {}",
-    "reason": "class name"
-  },
-  {
-    "file": "attachments.tsx",
-    "text": "destructive-action text-error-ink hover:text-error-ink",
-    "reason": "class names"
-  },
-  {
-    "file": "runtime-ui.tsx",
-    "text": "{}-{}-tab",
-    "reason": "element id"
-  },
-  {
-    "file": "runtime-ui.tsx",
-    "text": "{}-panel",
-    "reason": "element id"
-  },
-  {
-    "file": "trusted-clients-settings.tsx",
-    "text": "rename-{}",
-    "reason": "element id (form id)"
-  },
-  {
-    "file": "attachments.tsx",
-    "text": "attach.pageOf",
-    "reason": "Trans i18nKey, a catalog key, not text"
-  },
-  {
-    "file": "runtime-ui.tsx",
-    "text": "runtime.discordConfigure",
-    "reason": "Trans i18nKey, a catalog key, not text"
-  },
-  {
-    "file": "app.tsx",
-    "text": "channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav",
-    "reason": "class name or element id token"
-  },
-  {
-    "file": "app.tsx",
-    "text": "channel-button font-normal aria-[current=page]:font-semibold ui-text-action for-you-nav questions-nav",
-    "reason": "class name or element id token"
-  },
-  {
     "file": "app.tsx",
     "text": "Teamup",
     "reason": "product name"
   },
   {
-    "file": "app.tsx",
-    "text": "Files",
-    "reason": "DataTransfer type name"
-  },
-  {
-    "file": "app.tsx",
-    "text": "screenshot-{}{}.png",
-    "reason": "generated file name"
-  },
-  {
-    "file": "app.tsx",
-    "text": "unread-badge channel-unread-action",
-    "reason": "class name or element id token"
-  },
-  {
-    "file": "app.tsx",
-    "text": "channel-description-{}",
-    "reason": "class name or element id token"
-  },
-  {
-    "file": "channel-row.tsx",
-    "text": "ui-menu-item {}",
-    "reason": "class name or element id token"
-  },
-  {
     "file": "sidebar-order-ui.tsx",
     "text": "Alt+ArrowUp Alt+ArrowDown",
     "reason": "aria-keyshortcuts key names"
-  },
-  {
-    "file": "image-viewer.tsx",
-    "text": "translate({}px, {}px) scale({})",
-    "reason": "SVG path or CSS transform value"
-  },
-  {
-    "file": "avatar-picker.tsx",
-    "text": "{}-choices",
-    "reason": "class name or element id token"
-  },
-  {
-    "file": "icons.tsx",
-    "text": "M4 19a10 10 0 1 1 16 0",
-    "reason": "SVG path or CSS transform value"
   },
   {
     "file": "browser-entry.ts",
@@ -340,38 +245,8 @@
     "reason": "media query or CSS selector"
   },
   {
-    "file": "ui/forms.tsx",
-    "text": "ui-input {}",
-    "reason": "storage key, id or class name"
-  },
-  {
-    "file": "ui/forms.tsx",
-    "text": "ui-input ui-textarea {}",
-    "reason": "storage key, id or class name"
-  },
-  {
-    "file": "ui/menu.tsx",
-    "text": "ui-menu-item {}",
-    "reason": "storage key, id or class name"
-  },
-  {
-    "file": "message-row.tsx",
-    "text": "message-content {}",
-    "reason": "storage key, id or class name"
-  },
-  {
     "file": "question-form.tsx",
     "text": "{}-q{}",
-    "reason": "storage key, id or class name"
-  },
-  {
-    "file": "question-form.tsx",
-    "text": "{}-q{}-choice",
-    "reason": "storage key, id or class name"
-  },
-  {
-    "file": "search.tsx",
-    "text": "{}-popup",
     "reason": "storage key, id or class name"
   },
   {
@@ -507,22 +382,22 @@
   {
     "file": "runtime.ts",
     "text": "Updating",
-    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+    "reason": "stable change code compared as data; the words come from releaseLabelText (runtime.release.<code>)"
   },
   {
     "file": "runtime.ts",
     "text": "Installing",
-    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+    "reason": "stable change code compared as data; the words come from releaseLabelText (runtime.release.<code>)"
   },
   {
     "file": "runtime.ts",
     "text": "Removing",
-    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+    "reason": "stable change code compared as data; the words come from releaseLabelText (runtime.release.<code>)"
   },
   {
     "file": "runtime.ts",
     "text": "The room returned invalid storage diagnostics.",
-    "reason": "stable state code; the words come from recipientLabelText, recipientBadgeText and releaseLabelText"
+    "reason": "diagnostic text of an internal error; the page shows the mapped failure sentence"
   },
   {
     "file": "state.ts",
@@ -567,12 +442,12 @@
   {
     "file": "state.ts",
     "text": "accepted:",
-    "reason": "storage key, id or class name"
+    "reason": "prefix of a read kind compared as data (accepted:<id>); an identifier, never shown"
   },
   {
     "file": "state.ts",
     "text": "Teamup room synchronization failed:",
-    "reason": "storage key, id or class name"
+    "reason": "console log prefix; written to the console only, never shown on the page"
   },
   {
     "file": "state.ts",
@@ -607,17 +482,17 @@
   {
     "file": "state.ts",
     "text": "message.",
-    "reason": "storage key, id or class name"
+    "reason": "room event type prefix compared as data (message.created and similar); never shown"
   },
   {
     "file": "state.ts",
     "text": "member.",
-    "reason": "storage key, id or class name"
+    "reason": "room event type prefix compared as data; never shown"
   },
   {
     "file": "state.ts",
     "text": "channel.",
-    "reason": "storage key, id or class name"
+    "reason": "room event type prefix compared as data; never shown"
   },
   {
     "file": "state.ts",
@@ -637,7 +512,7 @@
   {
     "file": "state.ts",
     "text": "Teamup room stream:",
-    "reason": "storage key, id or class name"
+    "reason": "console log prefix; written to the console only, never shown on the page"
   },
   {
     "file": "state.ts",
@@ -713,5 +588,25 @@
     "file": "ui/gallery.tsx",
     "all": true,
     "reason": "developer-only component gallery (reached from main.tsx in development), not a product screen"
+  },
+  {
+    "file": "mentions.tsx",
+    "text": "mention.status",
+    "reason": "catalog key prefix: the shown word is the catalog's <prefix>.<room value>, resolved by valueText"
+  },
+  {
+    "file": "runtime-ui.tsx",
+    "text": "runtime.pending",
+    "reason": "catalog key prefix: the shown word is the catalog's <prefix>.<room value>, resolved by valueText"
+  },
+  {
+    "file": "runtime-ui.tsx",
+    "text": "runtime.kind",
+    "reason": "catalog key prefix: the shown word is the catalog's <prefix>.<room value>, resolved by valueText"
+  },
+  {
+    "file": "trusted-clients-settings.tsx",
+    "text": "trusted.addedLabel",
+    "reason": "catalog key passed to slotted(), which puts the catalog sentence around the <time> element"
   }
 ]

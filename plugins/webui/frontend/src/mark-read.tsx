@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState} from "react";
 import {Alert, Button, Dialog} from "./ui";
 import {openModalSelector} from "./ui/modal";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import type {MarkRequest} from "./state";
 import type {InboxView} from "./types";
 import {t, useT} from "./i18n";
+import {say, type Text} from "./words";
 
 /** The channel to open next: the first with unread messages after `fromID` in sidebar order, wrapping to the top; never `fromID` itself (R-11, R-12). */
 export function nextUnreadChannel(order: string[], unread: Record<string, number>, fromID: string | undefined): string | undefined {
@@ -30,7 +31,7 @@ export function markEverythingText(total: number, channels: number): string {
   return t("markRead.everything", {messages: t("markRead.messages", {count: total}), channels: t("markRead.channels", {count: channels})});
 }
 
-export interface ChannelMarkRead { channelID: string; sending: boolean; reason?: string }
+export interface ChannelMarkRead { channelID: string; sending: boolean; reason?: Text }
 
 /**
  * R-9: one channel's mark-as-read action. It captures its request once, when started; Try again resends that request. A new action
@@ -45,7 +46,7 @@ export function useChannelMarkRead(capture: (channelID: string) => MarkRequest, 
     const action: Action = {request, state: {channelID, sending: true}};
     settle(action);
     try { await send(request); if (current.current === action) settle(undefined); }
-    catch (error) { if (current.current === action) settle({request, state: {channelID, sending: false, reason: failureText(error)}}); }
+    catch (error) { if (current.current === action) settle({request, state: {channelID, sending: false, reason: failureShown(error)}}); }
   };
   return {
     state,
@@ -54,7 +55,7 @@ export function useChannelMarkRead(capture: (channelID: string) => MarkRequest, 
       if (current.current?.state.sending) return;
       let request: MarkRequest;
       try { request = capture(channelID); }
-      catch (error) { settle({request: {through: 0, channelID}, state: {channelID, sending: false, reason: failureText(error)}}); return; }
+      catch (error) { settle({request: {through: 0, channelID}, state: {channelID, sending: false, reason: failureShown(error)}}); return; }
       await send1(channelID, request);
     },
     /** Try again on the failed action's notice: resends exactly the request it captured. */
@@ -70,7 +71,7 @@ export function useChannelMarkRead(capture: (channelID: string) => MarkRequest, 
 export function ChannelMarkReadNotice({state, label, retry, dismiss}: {state: ChannelMarkRead | undefined; label: string; retry: () => void; dismiss: () => void}) {
   const t = useT();
   if (!state || state.sending || state.reason === undefined) return null;
-  return <Alert tone="error" title={t("markRead.channelFailed", {label})} detail={state.reason} action={{label: t("markRead.tryAgain"), onClick: retry}} onDismiss={dismiss} dismissLabel={t("markRead.dismiss")} />;
+  return <Alert tone="error" title={t("markRead.channelFailed", {label})} detail={say(state.reason)} action={{label: t("markRead.tryAgain"), onClick: retry}} onDismiss={dismiss} dismissLabel={t("markRead.dismiss")} />;
 }
 
 /**
@@ -80,7 +81,7 @@ export function ChannelMarkReadNotice({state, label, retry, dismiss}: {state: Ch
 export function MarkEverythingDialog({inbox, capture, send, onClose}: {inbox: InboxView | undefined; capture: () => MarkRequest; send: (request: MarkRequest) => Promise<void>; onClose: () => void}) {
   const t = useT();
   const [busy, setBusy] = useState(false);
-  const [reason, setReason] = useState<string>();
+  const [reason, setReason] = useState<Text>();
   const request = useRef<MarkRequest>(undefined);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -91,11 +92,11 @@ export function MarkEverythingDialog({inbox, capture, send, onClose}: {inbox: In
       request.current ??= capture();
       await send(request.current);
       if (mounted.current) onClose();
-    } catch (error) { if (mounted.current) { setReason(failureText(error)); setBusy(false); } }
+    } catch (error) { if (mounted.current) { setReason(failureShown(error)); setBusy(false); } }
   };
   const channels = Object.values(inbox?.byChannel ?? {}).filter(count => count > 0).length;
   return <Dialog title={markEverythingText(inbox?.unreadTotal ?? 0, channels)} onClose={onClose}>
-    {reason !== undefined && <Alert tone="error" title={t("markRead.failed")} detail={reason} />}
+    {reason !== undefined && <Alert tone="error" title={t("markRead.failed")} detail={say(reason)} />}
     <div className="dialog-actions">
       <Button variant="outline" onClick={onClose}>{t("markRead.cancel")}</Button>
       <Button disabled={busy} onClick={() => void confirm()}>{busy ? t("markRead.marking") : reason !== undefined ? t("markRead.tryAgain") : t("markRead.markAll")}</Button>

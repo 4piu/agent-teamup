@@ -4,7 +4,7 @@ import {HTTPError} from "./transport";
 import {instructionError, instructionSaveFailure, type RoomInstructionsStore} from "./room-instructions";
 import type {RoomInstructions, RoomSnapshot} from "./types";
 import {Alert, Button, FormRow, FormSection, Textarea, Time} from "./ui";
-import {changedElsewhereText} from "./config-settings";
+import {say, type Text} from "./words";
 import {useT} from "./i18n";
 
 function PolicyText({value}: {value: RoomInstructions}) {
@@ -25,7 +25,7 @@ export function RoomInstructionsSettings({store, snapshot, grouped = true}: {sto
   const content = <FormRow label={t("roomInstr.label")} help={t("roomInstr.help")} wide><div className="room-policy">
     {value && <div className="room-policy-heading"><Attribution value={value} snapshot={snapshot} /></div>}
     {value && (snapshot?.caller.role === "operator" ? <InstructionsEditor store={store} current={value} snapshot={snapshot} /> : <PolicyText value={value} />)}
-    {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{error}</span><Button variant="outline" type="button" onClick={() => void store.load()}>{t("roomInstr.tryAgain")}</Button><IconButton icon="close" label={t("roomInstr.dismissRefresh")} onClick={() => setHiddenError(view)} /></div>}
+    {error && hiddenError !== view && <div className="validation-error" role="alert"><span>{say(error)}</span><Button variant="outline" type="button" onClick={() => void store.load()}>{t("roomInstr.tryAgain")}</Button><IconButton icon="close" label={t("roomInstr.dismissRefresh")} onClick={() => setHiddenError(view)} /></div>}
   </div></FormRow>;
   return grouped ? <FormSection>{content}</FormSection> : content;
 }
@@ -41,7 +41,7 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
   const [base, setBase] = useState(current);
   const [text, setText] = useState(current.text);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const [conflict, setConflict] = useState(false);
   const [retryable, setRetryable] = useState(false);
   const request = useRef<{expected_revision: number; text: string} | undefined>(undefined);
@@ -78,9 +78,9 @@ function InstructionsEditor({store, current, snapshot}: {store: RoomInstructions
     <Textarea className="ui-input ui-textarea" aria-label={t("roomInstr.label")} placeholder={current.revision === 0 ? t("roomInstr.notYetSet") : t("roomInstr.cleared")} value={text} readOnly={busy} onChange={event => {setText(event.target.value);setSaved(false);}} />
     {stale && !busy && <section className="room-policy-review" aria-label={t("roomInstr.review")}>
       <Attribution value={current} snapshot={snapshot} /><PolicyText value={current} />
-      <Alert tone="warning" title={changedElsewhereText()} detail={<Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>{t("roomInstr.reload")}</Button>}/>
+      <Alert tone="warning" title={t("configSettings.changedElsewhere")} detail={<Button variant="outline" type="button" disabled={busy} onClick={() => void reload()}>{t("roomInstr.reload")}</Button>}/>
     </section>}
-    {error && <div className="validation-error" role="alert"><span>{error}</span><IconButton icon="close" label={t("roomInstr.dismissSave")} onClick={() => setError(undefined)} /></div>}
+    {error && <div className="validation-error" role="alert"><span>{say(error)}</span><IconButton icon="close" label={t("roomInstr.dismissSave")} onClick={() => setError(undefined)} /></div>}
     {retryable && !stale && <Button variant="outline" type="button" disabled={busy} onClick={() => void save(true)}>{t("roomInstr.retry")}</Button>}
     {saved && !dirty && <p role="status">{t("roomInstr.saved")}</p>}
     {dirty && <div className="dialog-actions">

@@ -1,6 +1,7 @@
 import {describe, expect, it} from "vitest";
 import {adminBodies, channelDraftChanges, channelNameProblem, dismissalRequest, roomPermissions} from "./admin";
 import type {Channel, Member, RoomSnapshot} from "./types";
+import {say} from "./words";
 
 const now = "2026-01-01T00:00:00Z";
 const owner: Member = {id: "mem_owner", kind: "human", display_name: "Owner", avatar_seed: null, membership:"active", authority_epoch:1, presence:"online", runtime: null, activity:null, mail_paused:false,worker:null, last_online_at:null, control_mode:null, revision:1, created_at: now, updated_at: now};
@@ -66,9 +67,9 @@ describe("Channel details draft", () => {
 });
 
 it("names what is wrong with a channel name before it is sent (AT-144 A4)", () => {
-  expect(channelNameProblem("")).toBe("Give the channel a name.");
-  expect(channelNameProblem("   ")).toBe("Give the channel a name.");
-  expect(channelNameProblem(" global ")).toBe("The name “global” is reserved. Choose another name.");
+  expect(say(channelNameProblem(""))).toBe("Give the channel a name.");
+  expect(say(channelNameProblem("   "))).toBe("Give the channel a name.");
+  expect(say(channelNameProblem(" global "))).toBe("The name “global” is reserved. Choose another name.");
   expect(channelNameProblem("webui")).toBeUndefined();
   expect(channelNameProblem("Global")).toBeUndefined();
 });

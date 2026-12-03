@@ -1,4 +1,5 @@
 import type {ConfigEntry} from "./config-settings";
+import {say, words, type Words} from "./words";
 import {t} from "./i18n";
 
 export type ConfigUnit = "duration_ms" | "bytes" | "count" | "percent" | "per_second" | "boolean" | "text" | "format";
@@ -34,9 +35,11 @@ export function formatSettingValue(value: unknown, unit: ConfigUnit, neverValue:
   }
   return `${value}${unit === "percent" ? "%" : unit === "per_second" ? ` ${t("configUnits.perSecond")}` : ""}`;
 }
-export function boundsMessage(entry: Pick<ConfigEntry,"unit"|"minimum"|"maximum">): string {
+/** The bounds sentence kept as words: the numbers and units are read when it is shown, so it follows a language switch (L-10). */
+export function boundsWords(entry: Pick<ConfigEntry,"unit"|"minimum"|"maximum">): Words {
   // Bounds for counts, percent and rates use plain numbers, as TD-12 specifies.
   const unit = entry.unit === "duration_ms" || entry.unit === "bytes" ? entry.unit : "count";
-  const min = formatSettingValue(entry.minimum,unit), max = formatSettingValue(entry.maximum,unit);
-  return entry.minimum !== null && entry.maximum !== null ? t("configUnits.useRange", {min, max}) : entry.minimum !== null ? t("configUnits.useAtLeast", {min}) : t("configUnits.useAtMost", {max});
+  const min = () => formatSettingValue(entry.minimum,unit), max = () => formatSettingValue(entry.maximum,unit);
+  return entry.minimum !== null && entry.maximum !== null ? words("configUnits.useRange", {min, max}) : entry.minimum !== null ? words("configUnits.useAtLeast", {min}) : words("configUnits.useAtMost", {max});
 }
+export const boundsMessage = (entry: Pick<ConfigEntry,"unit"|"minimum"|"maximum">): string => say(boundsWords(entry));

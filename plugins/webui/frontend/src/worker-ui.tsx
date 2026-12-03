@@ -3,16 +3,17 @@ import {newRequestKey} from "./request-key";
 import type { RoomController } from "./state";
 import type { HostAdapter, Member, OpenCommand, WorkerCommand, WorkerKind } from "./types";
 import { HTTPError, TransportResponseLostError } from "./transport";
-import { failureText } from "./failure";
+import { failureShown, roomErrorText } from "./failure";
+import { say, type Text } from "./words";
 import { Alert, Button, Input, Select } from "./ui";
-import { t, useT } from "./i18n";
+import { i18n, t, useT } from "./i18n";
 export type AutocompactValue = {selection: "" | "auto" | "limit"; text: string};
 type AutocompactRange = NonNullable<HostAdapter["autocompact"]>;
 export function autocompactChoice(selection: string, text: string, range: AutocompactRange): {value: "auto" | number} | {problem: string} {
     if (selection === "auto") return {value: "auto"};
     const value = Number(text);
     return selection === "limit" && /^[0-9]+$/.test(text) && value >= range.min && value <= range.max
-        ? {value} : {problem: t("worker.enterRange", {min: range.min.toLocaleString("en-US"), max: range.max.toLocaleString("en-US")})};
+        ? {value} : {problem: t("worker.enterRange", {min: range.min.toLocaleString(i18n.language), max: range.max.toLocaleString(i18n.language)})};
 }
 export function AutocompactFields({app, range, value, onChange, placeholder}: {app: string; range?: AutocompactRange; value: AutocompactValue; onChange: (value: AutocompactValue) => void; placeholder?: string}) {
     const t = useT();
@@ -29,10 +30,10 @@ export function AutocompactFields({app, range, value, onChange, placeholder}: {a
 }
 export const adapterName = (adapter: string) => ({ "claude-stream-json": "Claude Code", "codex-app-server": "Codex", "copilot-acp": "Copilot", "opencode-service": "OpenCode", "antigravity-acp": "Antigravity" }[adapter] ?? adapter);
 const workerRefusalCodes = new Set(["forbidden", "no_host", "host_not_connected", "host_offline", "name_taken", "unknown_value", "input_invalid", "adapter_unavailable", "conversation_in_room", "byoc_worker", "not_found", "member_removed"]);
-export function workerFailure(error: unknown): string {
+export function workerFailure(error: unknown): Text {
     const refusal = error instanceof HTTPError ? (error.document as {error?: {code?: string; message?: unknown}})?.error : undefined;
-    if (refusal?.code && workerRefusalCodes.has(refusal.code) && typeof refusal.message === "string") return refusal.message;
-    return failureText(error);
+    if (refusal?.code && workerRefusalCodes.has(refusal.code) && typeof refusal.message === "string") return roomErrorText(refusal.code, refusal.message);
+    return failureShown(error);
 }
 export const useWorkers = (controller: RoomController) => useSyncExternalStore(controller.workers.subscribe, controller.workers.current, controller.workers.current);
 /** Hold an exact command while a dialog is open, independently of a newer command for the same member. */
@@ -108,7 +109,7 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
     const t = useT();
     const [submitted, setSubmitted] = useState<WorkerCommand>();
     const command = useWorkerCommand(controller, submitted);
-    const [busy, setBusy] = useState(false), [error, setError] = useState<string>(), [uncertain, setUncertain] = useState(false);
+    const [busy, setBusy] = useState(false), [error, setError] = useState<Text>(), [uncertain, setUncertain] = useState(false);
     const request = useRef<{
         key: string;
         args: Record<string, unknown>;
@@ -150,7 +151,7 @@ export function WorkerCommandForm({ memberID, kind, args, controller, onDone, la
     // showModal needs the native attribute: React's autoFocus runs while the dialog is still closed.
     return <form className="compact-form" onSubmit={event => { event.preventDefault(); void submit(); }}><fieldset className="add-agent-entry" disabled={locked}>{children}</fieldset>
   {command && <WorkerCommandStatus command={command} removing={removing}/>}
-  {error && <Alert tone="error" title={error}/>}
+  {error && <Alert tone="error" title={say(error)}/>}
   <div className="dialog-actions"><Button variant="outline" type="button" autoFocus={kind === "remove"}
     ref={kind === "remove" ? (button) => { if (button) button.autofocus = true; } : undefined} onClick={onDone}>{t("worker.cancel")}</Button>
    <Button variant={kind === "remove" ? "destructive" : "default"} type="submit" disabled={busy || (!uncertain && (disabled || Boolean(command && !terminal)))}>{uncertain ? t("worker.retrySame") : label}</Button></div></form>;

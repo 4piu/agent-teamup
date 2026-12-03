@@ -11,20 +11,21 @@ import type {MenuOrder} from "./member-menu";
 import {Alert, Button, Dialog, Input, Select, Textarea, Time, TruncatedText} from "./ui";
 import {HTTPError} from "./transport";
 import {focusFallback, focusLost} from "./ui/focus-return";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
+import {say, words, type Text} from "./words";
 import {WorkerCommandForm, WorkerCommandStatus, useWorkers} from "./worker-ui";
 import {changedElsewhereText} from "./config-settings";
 import {instructionSaveFailure} from "./room-instructions";
 import {Presence} from "./presence";
 import {t, useT} from "./i18n";
 
-type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => string) => Promise<boolean>;
+type Perform = (action: () => Promise<void>, describe?: (cause: unknown) => Text) => Promise<boolean>;
 
 /** One administration surface's busy flag, last error, and action runner. */
-function useAdministration(): {busy: boolean; error?: string; perform: Perform; clearError: () => void; fail: (message: string) => void} {
-  const [error, setError] = useState<string>();
+function useAdministration(): {busy: boolean; error?: Text; perform: Perform; clearError: () => void; fail: (message: Text) => void} {
+  const [error, setError] = useState<Text>();
   const [busy, setBusy] = useState(false);
-  const perform = async (action: () => Promise<void>, describe: (cause: unknown) => string = (cause) => failureText(cause)): Promise<boolean> => {
+  const perform = async (action: () => Promise<void>, describe: (cause: unknown) => Text = (cause) => failureShown(cause)): Promise<boolean> => {
     setBusy(true); setError(undefined);
     try { await action(); return true; } catch (cause) { setError(describe(cause)); return false; }
     finally { setBusy(false); }
@@ -33,16 +34,16 @@ function useAdministration(): {busy: boolean; error?: string; perform: Perform; 
 }
 
 /** What a refused channel create or rename says to a person (contract A5): never the server's wording, which goes to the console. */
-export function channelSaveFailure(cause: unknown): string {
-  if (cause instanceof HTTPError) { console.error(cause.message); return t("admin.channelSaveFailed"); }
-  return failureText(cause);
+export function channelSaveFailure(cause: unknown): Text {
+  if (cause instanceof HTTPError) { console.error(cause.message); return words("admin.channelSaveFailed"); }
+  return failureShown(cause);
 }
 
-function ChannelCreation({room, controller, busy, perform, fail, onCreated, onOpened, onCancel}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform; fail: (message: string) => void; onCreated: () => void; onOpened?: (channelID: string) => void; onCancel: () => void}) {
+function ChannelCreation({room, controller, busy, perform, fail, onCreated, onOpened, onCancel}: {room: RoomView; controller: RoomController; busy: boolean; perform: Perform; fail: (message: Text) => void; onCreated: () => void; onOpened?: (channelID: string) => void; onCancel: () => void}) {
   const t = useT();
   return <>
     {room.channelCreation && <div className="notice warning" role="status">
-      <p>{room.channelCreation.message} {t("admin.originalChannel", {name: room.channelCreation.name})}</p>
+      <p>{say(room.channelCreation.message)} {t("admin.originalChannel", {name: room.channelCreation.name})}</p>
       {room.channelCreation.description && <p>{t("admin.originalDescription", {description: room.channelCreation.description})}</p>}
       {room.channelCreation.state === "uncertain" && <Button variant="outline" disabled={busy} type="button" onClick={() => void perform(() => controller.retryChannelCreation(onOpened))}>{t("admin.retryChannelCreation")}</Button>}
     </div>}
@@ -62,7 +63,7 @@ export function NewChannelPanel({room, controller, close, opened, panelRef}: {ro
   const t = useT();
   const {busy, error, perform, fail, clearError} = useAdministration();
   return <Dialog open dialogRef={panelRef} className="details-panel" title={t("admin.newChannel")} onClose={close}>
-    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
+    {error && <Alert tone="error" title={say(error)} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
     <ChannelCreation room={room} controller={controller} busy={busy} perform={perform} fail={fail} onCreated={close} onOpened={opened} onCancel={close} />
   </Dialog>;
 }
@@ -189,7 +190,7 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
       const base = sent.expected_revision;
       if (!await perform(() => controller.updateChannel(channel.id, sent), cause => {
         setMetadataRetry(!(cause instanceof HTTPError) || cause.status >= 500 ? sent : undefined);
-        return failureText(cause);
+        return failureShown(cause);
       })) return;
       setMetadataRetry(undefined);
       const after = controller.current().snapshot?.channels.find((value) => value.id === channel.id);
@@ -203,7 +204,7 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
     if (instructionChanged) {
       const sent = {expected_revision: instructionBase.current.revision, text: instructionText};
       const ok = await perform(() => controller.updateInstruction(channel.id, sent), cause => {
-        if (cause instanceof HTTPError && cause.status === 409) {setInstructionConflict(true);return changedElsewhereText();}
+        if (cause instanceof HTTPError && cause.status === 409) {setInstructionConflict(true);return words("configSettings.changedElsewhere");}
         if (!(cause instanceof HTTPError && cause.status === 403)) setInstructionRetry(sent);
         return instructionSaveFailure(cause);
       });
@@ -236,7 +237,7 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
   return <><DialogSection title={t("admin.details")}><form ref={formRef} className="compact-form channel-settings" onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <label>{t("admin.name")}<Input className="ui-input" disabled={busy || channel.global} value={name} maxLength={128} onChange={(event) => { setSaved(false); setName(event.target.value); }} /></label>
     <label>{t("admin.description")}<Input className="ui-input" disabled={busy} value={description} maxLength={4096} onChange={(event) => { setSaved(false); setDescription(event.target.value); }} /></label>
-    {metadataStale && <Alert tone="warning" title={t("admin.changedElsewhereText()")} detail={t("admin.currentNameDescription", {name: channel.name, description: channel.description || t("admin.noneLower")})}
+    {metadataStale && <Alert tone="warning" title={t("configSettings.changedElsewhere")} detail={t("admin.currentNameDescription", {name: channel.name, description: channel.description || t("admin.noneLower")})}
       secondaryAction={{label: t("admin.useTheirs"), onClick: () => { setName(channel.name); setDescription(channel.description ?? ""); metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; redrawReview(value => value + 1); }}}
       action={{label: t("admin.keepMine"), onClick: () => reviewLatest(() => { metadataBase.current = {revision: channel.revision, name: channel.name, description: channel.description ?? ""}; })}} />}
     <label>{t("admin.instruction")}<span className="field-note">{t("admin.revision", {revision: instruction?.revision ?? 0})}</span><Textarea className="ui-input ui-textarea" aria-label={t("admin.instruction")} readOnly={busy} value={instructionText} placeholder={t("admin.instructionPlaceholder")} onChange={(event) => { setSaved(false); setInstructionText(event.target.value); }} /></label>
@@ -249,11 +250,11 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
     {!channel.global && <fieldset disabled={busy}><legend>{t("admin.agentsInChannel")}</legend>
       <div className="agent-checklist">{snapshot.members.filter((member) => member.kind === "agent" && member.membership === "active").map((member) => <label key={member.id} className="check-label ui-choice">
         <Input className="ui-choice-mark" type="checkbox" checked={cohortIDs.includes(member.id)} onChange={(event) => { setSaved(false); setCohortIDs(event.target.checked ? [...cohortIDs, member.id] : cohortIDs.filter((id) => id !== member.id)); }} /> <TruncatedText text={member.display_name} /></label>)}</div>
-      {cohortStale && <Alert tone="warning" title={t("admin.changedElsewhereText()")} detail={t("admin.currentAgents", {agents: cohort.map(authorName).join(", ") || t("admin.noneLower")})}
+      {cohortStale && <Alert tone="warning" title={t("configSettings.changedElsewhere")} detail={t("admin.currentAgents", {agents: cohort.map(authorName).join(", ") || t("admin.noneLower")})}
         secondaryAction={{label: t("admin.useTheirs"), onClick: () => { setCohortIDs(cohort); cohortBase.current = {revision: channel.revision, ids: cohort}; redrawReview(value => value + 1); }}}
         action={{label: t("admin.keepMine"), onClick: () => reviewLatest(() => { cohortBase.current = {revision: channel.revision, ids: cohort}; })}} />}
     </fieldset>}
-    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
+    {error && <Alert tone="error" title={say(error)} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
     {error && metadataRetry && <Button variant="outline" type="button" disabled={busy} onClick={() => void save(metadataRetry)}>{t("admin.retry")}</Button>}
     {instructionRetry && !instructionStale && <Button variant="outline" type="button" disabled={busy} onClick={() => void perform(async () => {
       await controller.updateInstruction(channel.id, instructionRetry);
@@ -261,7 +262,7 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
       if (confirmed) {instructionBase.current = {revision:confirmed.revision,text:confirmed.text};setInstructionText(value => value === instructionRetry.text ? confirmed.text : value);}
       setInstructionRetry(undefined);setSaved(true);
     }, cause => {
-      if (cause instanceof HTTPError && cause.status === 409) {setInstructionConflict(true);setInstructionRetry(undefined);return changedElsewhereText();}
+      if (cause instanceof HTTPError && cause.status === 409) {setInstructionConflict(true);setInstructionRetry(undefined);return words("configSettings.changedElsewhere");}
       if (cause instanceof HTTPError && cause.status === 403) setInstructionRetry(undefined);
       return instructionSaveFailure(cause);
     })}>{t("admin.retry")}</Button>}
@@ -293,7 +294,7 @@ export function ChannelSettings({channel, room, owner, controller, files}: Chann
  */
 export function MemberDetailsForm({member, controller, onDone}: {member: Member; controller: RoomController; onDone: () => void}) {
   const t = useT();
-  const [nameError, setNameError] = useState<string>();
+  const [nameError, setNameError] = useState<Text>();
   const nameID = useId(), descriptionID = useId();
   const bytes = (value: string) => new TextEncoder().encode(value).length;
   const {busy, error, perform, clearError} = useAdministration();
@@ -323,16 +324,16 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
     event.preventDefault();
     if (busy || needsReview) return;
     const invalidName = !name.replace(/[\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cc}]/gu, "") || bytes(name) > 128;
-    setNameError(invalidName ? t("admin.nameTooLong") : undefined);
+    setNameError(invalidName ? words("admin.nameTooLong") : undefined);
     if (invalidName) return;
     if (changed) {
       ownSave.current = base.current.revision + 1;
       const body = adminBodies.member({...member, revision: base.current.revision}, metadataChanged ? name : undefined, metadataChanged ? description : undefined,
         pictureChanged ? choice.seed ?? "" : undefined, pictureChanged ? choice.family ?? "" : undefined);
       if (!await perform(() => controller.updateMember(member.id, body), cause => {
-        if (!(cause instanceof HTTPError) || cause.status !== 400) return failureText(cause);
+        if (!(cause instanceof HTTPError) || cause.status !== 400) return failureShown(cause);
         const message = (cause.document as {error?:{message?:string}})?.error?.message;
-        return message === "avatar_seed must be 1 to 64 letters, digits, - or _" ? t("admin.avatarSeedRefused") : t("admin.detailsRefused");
+        return message === "avatar_seed must be 1 to 64 letters, digits, - or _" ? words("admin.avatarSeedRefused") : words("admin.detailsRefused");
       })) { ownSave.current = undefined; return; }
       base.current = {revision: base.current.revision + 1, name, description};
     }
@@ -340,13 +341,13 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
   }}>
     <label htmlFor={nameID}>{t("admin.name")}</label><Input className="ui-input" id={nameID} autoFocus readOnly={busy} value={name} aria-describedby={`${nameID}-count${nameError ? ` ${nameID}-error` : ""}`} aria-invalid={!!nameError} onChange={event => {setName(event.target.value);setNameError(undefined);}} />
     <p id={`${nameID}-count`} className="field-note">{bytes(name)}/128</p>
-    {nameError && <p id={`${nameID}-error`} role="alert" className="validation-error">{nameError}</p>}
+    {nameError && <p id={`${nameID}-error`} role="alert" className="validation-error">{say(nameError)}</p>}
     <label htmlFor={descriptionID}>{t("admin.description")}</label><Input className="ui-input" id={descriptionID} readOnly={busy} value={description} aria-describedby={`${descriptionID}-count`} onChange={event => setDescription(event.target.value)} />
     <p id={`${descriptionID}-count`} className="field-note">{bytes(description)}/4096</p>
     <AvatarPicker member={{...member, display_name: name}} choice={choice} onChoose={setChoice} disabled={busy} />
     {needsReview && <div className="notice warning"><p>{t("admin.memberChanged", {name: member.display_name, description: member.description || t("admin.noneLower")})}</p>
       <Button variant="outline" type="button" onClick={() => { base.current = {revision: member.revision, name: member.display_name, description: member.description ?? ""}; redrawReview((value) => value + 1); }}>{t("admin.keepDraft")}</Button></div>}
-    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
+    {error && <Alert tone="error" title={say(error)} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
     <div className="dialog-actions"><Button variant="outline" type="button" onClick={onDone}>{t("admin.cancel")}</Button><Button variant="default" className="primary" disabled={busy || needsReview} type="submit">{t("admin.save")}</Button></div>
   </form>
   </>;
@@ -356,7 +357,7 @@ export function MemberDetailsForm({member, controller, onDone}: {member: Member;
 /** The member menu opens the role confirmation independently of the details draft. */
 export function MemberProfileDialog({member, controller, returnTo, onClose}: {member: Member; controller: RoomController; returnTo: RefObject<HTMLElement | null>; onClose: () => void}) {
   const t = useT();
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false), [error, setError] = useState<Text>();
   const coordinator = member.profile === "coordinator";
   return <Dialog title={coordinator ? t("admin.removeCoordinatorTitle", {name: member.display_name}) : t("admin.makeCoordinatorTitle", {name: member.display_name})} actions="footer" confirmLabel={coordinator ? t("admin.removeRole") : t("admin.makeCoordinator")} confirmBusy={busy} returnTo={returnTo} onClose={onClose} onConfirm={async () => {
     if (busy) return;
@@ -364,9 +365,9 @@ export function MemberProfileDialog({member, controller, returnTo, onClose}: {me
     try {
       await controller.updateMemberProfile(member.id, adminBodies.profile(member, coordinator ? "worker" : "coordinator"));
       onClose();
-    } catch (cause) { setError(failureText(cause)); }
+    } catch (cause) { setError(failureShown(cause)); }
     finally { setBusy(false); }
-  }}><p>{profileChangeExplanation(coordinator)}</p>{error && <Alert tone="error" title={error}/>}</Dialog>;
+  }}><p>{profileChangeExplanation(coordinator)}</p>{error && <Alert tone="error" title={say(error)}/>}</Dialog>;
 }
 
 /**
@@ -413,7 +414,7 @@ function RemoveBYOCForm({member, controller, onDone}: {member: Member; controlle
     <p>{t("admin.sessionsEnd")}</p>
     <p>{t("admin.historyKept")}</p>
     {submitted && <p>{t("admin.retryRepeats")}</p>}
-    {error && <Alert tone="error" title={error} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
+    {error && <Alert tone="error" title={say(error)} onDismiss={clearError} dismissLabel={t("admin.dismissError")} />}
     <div className="dialog-actions">
       <Button variant="outline" type="button" autoFocus disabled={busy} onClick={onDone}>{t("admin.cancel")}</Button>
       <Button variant="destructive" type="button" disabled={busy} onClick={() => {

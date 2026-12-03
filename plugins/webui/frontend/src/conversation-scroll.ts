@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {t} from "./i18n";
 import type {Message, MessageChange} from "./types";
 
 /** Distance from the bottom, in CSS pixels, that still counts as "at the latest message". */
@@ -316,7 +317,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       // The reader's own message is a navigation to the latest: it replaces an earlier one a late reveal would undo.
       if (own && revealTarget.current) revealThen.current = "bottom";
       if (change?.reason === "live" && change.serial !== before.serial && others > 0) {
-        announce(`${others} new ${others === 1 ? "message" : "messages"} in # ${channelName}`);
+        announce(t("conversation.newMessagesIn", {count: others, name: channelName}));
         if (!own && !wasAtBottom) setUnseen((count) => count + others);
       }
       if (own) setUnseen(0);

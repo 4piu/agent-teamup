@@ -1,13 +1,13 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
 import {memberFacts} from "./member-runtime";
-import {connectorBuildNote} from "./composition";
+import {connectorBuildNoteText} from "./composition";
 import {App, backgroundNotices, recipientPillIDs} from "./app";
 import {ChannelPanel, NewChannelPanel} from "./admin-ui";
 import type {RoomController} from "./state";
 import type {WorkerView} from "./worker-commands";
 import type {Message, RoomView} from "./types";
-import {lostStreamText} from "./failure";
+import {lostStreamTextFn} from "./failure";
 import {BrowserPreferenceStore, BrowserStorageProvider} from "./browser-storage";
 
 const testStore = () => new BrowserPreferenceStore({projectID:"prj_test",publicPrefix:"/test/"}, () => ({getItem:()=>null,setItem:()=>undefined} as unknown as Storage));
@@ -177,7 +177,7 @@ describe("room shell", () => {
         const controller = {current: () => view, subscribe: () => () => undefined, ...rowStubs} as unknown as RoomController;
     // The row no longer carries the note; the profile card does, for a differing build only.
     expect(renderToStaticMarkup(<TestApp controller={controller} />)).not.toContain("connector-skew");
-    const note = (member: typeof members[number]) => memberFacts(member as never, String).some((fact) => fact.label === "App connection" && fact.value === connectorBuildNote);
+    const note = (member: typeof members[number]) => memberFacts(member as never, String).some((fact) => fact.label === "App connection" && fact.value === connectorBuildNoteText());
     expect(members.filter(note).map((member) => member.display_name)).toEqual(["Aaa"]);
   });
 

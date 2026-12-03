@@ -8,7 +8,8 @@ import {attachmentLimitsOf, type RoomController} from "./state";
 import type {Attachment, AttachmentEntry, AttachmentLimits, RoomView} from "./types";
 import {Alert, Button, Dialog, FileInput, Input, ListRow, Menu, Select, Time, usePhone, type MenuItem} from "./ui";
 import {TruncatedText} from "./ui/truncated-text";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
+import {say, words, type Text, type Words} from "./words";
 import {LocalValue} from "./local-value";
 import {i18n, t, useT} from "./i18n";
 import {Trans} from "react-i18next";
@@ -87,34 +88,42 @@ export function attachmentKind(item: Pick<Attachment, "media_type" | "file_name"
   return "download";
 }
 
+const nameMark = "\u0001";
 export {attachmentBytes} from "./bytes";
 import {attachmentBytes} from "./bytes";
 import {Presence} from "./presence";
 
-export function attachmentErrors(files: File[], limits?: AttachmentLimits): string[] {
+/** One problem with the chosen files: its words as key and values, and the file it is about (data, never found by reading the sentence). */
+export interface AttachmentIssue {file?: File; text: Words}
+
+export function attachmentIssues(files: File[], limits?: AttachmentLimits): AttachmentIssue[] {
   if (files.length === 0) return [];
   if (!limits) return [];
-  const errors: string[] = [];
-  if (files.length > limits.max_message_attachments) errors.push(t("attach.chooseAtMost", {count: limits.max_message_attachments}));
+  const issues: AttachmentIssue[] = [];
+  if (files.length > limits.max_message_attachments) issues.push({text: words("attach.chooseAtMost", {count: limits.max_message_attachments})});
   for (const file of files) {
-    if (file.size > limits.max_attachment_bytes) errors.push(t("attach.overLimit", {name: file.name, limit: attachmentBytes(limits.max_attachment_bytes)}));
-    if (!file.name || new TextEncoder().encode(file.name).length > 255 || /[\/\p{Cc}]/u.test(file.name)) errors.push(t("attach.invalidName", {name: file.name || t("attach.unnamed")}));
+    if (file.size > limits.max_attachment_bytes) issues.push({file, text: words("attach.overLimit", {name: file.name, limit: () => attachmentBytes(limits.max_attachment_bytes)})});
+    if (!file.name || new TextEncoder().encode(file.name).length > 255 || /[\/\p{Cc}]/u.test(file.name)) issues.push({file, text: words("attach.invalidName", {name: file.name || words("attach.unnamed")})});
   }
-  return errors;
+  return issues;
 }
 
-export function attachmentFailure(cause: unknown): string {
+export function attachmentErrors(files: File[], limits?: AttachmentLimits): string[] {
+  return attachmentIssues(files, limits).map((issue) => say(issue.text));
+}
+
+export function attachmentFailure(cause: unknown): Text {
   const details = (cause as {document?: {error?: {details?: {setting?: string; limit?: number}}}})?.document?.error?.details;
-  if (details?.setting === "max_attachment_bytes" && typeof details.limit === "number") return t("attach.exceeds", {limit: attachmentBytes(details.limit)});
-  if (details?.setting === "max_message_attachments" && typeof details.limit === "number") return t("attach.chooseAtMostFiles", {count: details.limit});
-  return failureText(cause);
+  if (details?.setting === "max_attachment_bytes" && typeof details.limit === "number") return words("attach.exceeds", {limit: () => attachmentBytes(details.limit!)});
+  if (details?.setting === "max_message_attachments" && typeof details.limit === "number") return words("attach.chooseAtMostFiles", {count: details.limit});
+  return failureShown(cause);
 }
 
 const noSubscription = () => () => {};
 
 export function useAttachmentLimits(controller: RoomController, connection: RoomView["connection"]) {
   const [limits, setLimits] = useState<AttachmentLimits>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const [loading, setLoading] = useState(true);
   const request = useRef(0);
   const previousConnection = useRef<RoomView["connection"] | undefined>(undefined);
@@ -127,7 +136,7 @@ export function useAttachmentLimits(controller: RoomController, connection: Room
     }, (cause) => {
       if (current !== request.current) return;
       console.warn("Could not read attachment limits", cause);
-      if (!limits) setError(t("attach.limitCheckFailed"));
+      if (!limits) setError(words("attach.limitCheckFailed"));
       setLoading(false);
     });
   };
@@ -166,7 +175,7 @@ export function AttachmentPicker({files, setFiles, disabled, limits}: {files: Fi
 }
 
 export function DraftAttachments({files, setFiles, disabled, limits, error, loading, retry}: {
-  files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits; error?: string; loading: boolean; retry: () => void;
+  files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits; error?: Text; loading: boolean; retry: () => void;
 }) {
   const t = useT();
   const [previews, setPreviews] = useState<Map<File, string>>(new Map());
@@ -184,7 +193,7 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
     setPreviews(new Map(urls.current));
   }, [files]);
   useEffect(() => () => { for (const url of urls.current.values()) URL.revokeObjectURL(url); urls.current.clear(); }, []);
-  const errors = attachmentErrors(files, limits);
+  const issues = attachmentIssues(files, limits);
   if (files.length === 0) return null;
   return <div className="draft-attachments">
     {!limits && loading && <p className="muted">{t("attach.checkingLimits")}</p>}
@@ -198,10 +207,12 @@ export function DraftAttachments({files, setFiles, disabled, limits, error, load
       <IconButton icon="close" label={t("attach.removeDraft", {name: file.name})} disabled={disabled} onClick={() => setFiles(files.filter((_, position) => position !== index))} />
     </li>; })}</ul></div>}
     <Presence>{image && files.includes(image) && previews.has(image) && <ImageViewer url={previews.get(image)!} name={image.name} close={() => setImage(undefined)} />}</Presence>
-    {errors.map((message) => {
-      const file = files.find((item) => message.startsWith(`${item.name} `) || message.startsWith(`${item.name}:`));
-      return <p key={message} className="validation-error attachment-error" role="alert" title={message}>
-        {file ? <><span>{file.name}</span><span>{message.slice(file.name.length)}</span></> : message}
+    {issues.map((issue, index) => {
+      const message = say(issue.text);
+      // The file's name sits in its own span (it may be cut with an ellipsis); the text around it is the catalog's, split at the name's place and nowhere else.
+      const [before, after] = issue.file?.name ? say({...issue.text, values: {...issue.text.values, name: nameMark}}).split(nameMark) : [message, undefined];
+      return <p key={`${index}:${message}`} className="validation-error attachment-error" role="alert" title={message}>
+        {issue.file?.name && after !== undefined ? <>{before && <span>{before}</span>}<span>{issue.file.name}</span><span>{after}</span></> : message}
       </p>;
     })}
   </div>;
@@ -213,7 +224,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
   const [imageOpen, setImageOpen] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const kind = attachmentKind(item);
   const url = useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   return <div ref={root} tabIndex={-1} className="attachment-item" data-attachment-id={item.id}>
@@ -234,7 +245,7 @@ export function AttachmentItem({item, controller, owner, afterRemove, returnTo, 
         void controller.removeAttachment(item.id).then(() => afterRemove?.()).catch((cause) => setError(attachmentFailure(cause))).finally(() => setBusy(false));
       }}><p>{t("attach.removeWarning")}</p></Dialog>}</Presence>
     </>}
-    {error && <p className="validation-error" role="alert">{error}</p>}
+    {error && <p className="validation-error" role="alert">{say(error)}</p>}
   </div>;
 }
 
@@ -267,14 +278,14 @@ export function runAttachmentRowAction(id: string, actions: {download: () => voi
 
 function AttachmentListRow({item,room,controller,showMessage,removed}:{item:AttachmentEntry;room:RoomView;controller:RoomController;showMessage:(item:AttachmentEntry)=>Promise<boolean|undefined>;removed:()=>void}) {
   const t = useT();
-  const phone=usePhone(),actionsRef=useRef<HTMLButtonElement>(null),[image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),showOpen=useOpenFailure(item.id);
+  const phone=usePhone(),actionsRef=useRef<HTMLButtonElement>(null),[image,setImage]=useState(false),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<Text>(),showOpen=useOpenFailure(item.id);
   const kind=attachmentKind(item),url=useBrowserResource(`/api/v1/attachments/${encodeURIComponent(item.id)}`);
   const sender=room.snapshot?.members.find((member)=>member.id===item.sender_member_id)?.display_name??item.sender_member_id;
   const channel=room.snapshot?.channels.find((entry)=>entry.id===item.channel_id)?.name??t("attach.deletedChannel");
   const activate=()=>{if(kind==="image")setImage(true);else window.open(url,"_blank","noopener,noreferrer");};
   return <>
     <ListRow className="attachment-list-row attachment-item" dataAttributes={{"data-attachment-id":item.id}} media={<Icon name="attachment"/>} title={item.file_name} filenameTitle onActivate={kind === "download" ? undefined : activate}
-      meta={<span className="attachment-details"><span>{t("attach.senderChannel", {sender, channel})}</span></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{error}</span> : undefined}
+      meta={<span className="attachment-details"><span>{t("attach.senderChannel", {sender, channel})}</span></span>} footer={showOpen.failed ? <span>{showOpen.retry}</span> : error ? <span role="alert">{say(error)}</span> : undefined}
       trailing={<><span className="attachment-facts"><span className="attachment-size">{attachmentBytes(item.size_bytes)}</span><Time value={item.created_at}/></span>{phone
         ? <Menu className="attachment-row-menu" trigger={<IconButton buttonRef={actionsRef} className="attachment-row-actions" icon="more" label={t("attach.actionsFor", {name: item.file_name})}/>} items={attachmentRowMenuItems(busy)}
             onSelect={(id)=>runAttachmentRowAction(id,{download:()=>downloadFile(url,item.file_name),message:()=>showOpen.run(()=>showMessage(item)),remove:()=>setConfirm(true)})}/>

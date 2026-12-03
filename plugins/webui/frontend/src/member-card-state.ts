@@ -100,5 +100,5 @@ export function showsActivityLine(member: Pick<Member, "kind" | "presence">): bo
 
 /** The avatar's accessible name: who, and whether connected. */
 export function avatarName(member: Pick<Member, "display_name" | "presence">): string {
-  return `${member.display_name}, ${member.presence === "online" ? "online" : "offline"}`;
+  return t(member.presence === "online" ? "memberCardState.avatarOnline" : "memberCardState.avatarOffline", {name: member.display_name});
 }

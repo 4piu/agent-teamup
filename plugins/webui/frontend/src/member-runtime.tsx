@@ -3,17 +3,18 @@ import {memberContext} from "./composition";
 import {adapterName, newestPendingCommand, PendingWorkerStatus} from "./worker-ui";
 import {MemberPresence} from "./member-presence";
 import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {Avatar} from "./avatar";
 import {connectorBuildDiffers, connectorBuildNoteText} from "./composition";
 import {limitHue} from "./member-card-state";
 import {adapterOffer, cardChipText, hostOffline, isManaged, memberBadge, workerActivity} from "./member-row-state";
 import type {RoomController} from "./state";
-import {capitalizeWindowName, usageModelGroup, usageWindowName} from "./usage-window-label";
+import {usageModelGroup, usageWindowName} from "./usage-window-label";
+import {say, type Text} from "./words";
 import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText, useNarrow} from "./ui";
-import {t, useT} from "./i18n";
+import {i18n, t, useT} from "./i18n";
 
 /** A translated sentence with a React node inside it: the template is rendered with a marker where the node goes. */
 function withSlot(key: string, node: ReactNode): ReactNode {
@@ -109,7 +110,7 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
   const room = useSyncExternalStore(useCallback(listener => controller.subscribe(listener), [controller]), useCallback(() => controller.current(), [controller]), useCallback(() => controller.current(), [controller]));
   const [retry, setRetry] = useState(0);
   const [history, setHistory] = useState<{items: WorkerCommand[]; hasMore: boolean; older: boolean}>({items: [], hasMore: false, older: false});
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const [loading, setLoading] = useState(false);
   const alive = useRef(true), firstRead = useRef(0);
   useEffect(() => {alive.current = true; return () => {alive.current = false;};}, []);
@@ -125,7 +126,7 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
         return {items: [...page.items, ...(previous.older ? previous.items.filter(item => !ids.has(item.command_id)) : [])], hasMore: previous.older ? previous.hasMore : page.has_more, older: previous.older};
       });
       setError(undefined);
-    }, cause => {if (active && alive.current && version === firstRead.current) setError(failureText(cause));})
+    }, cause => {if (active && alive.current && version === firstRead.current) setError(failureShown(cause));})
       .finally(() => {if (active && alive.current && version === firstRead.current) setLoading(false);});
     return () => {active = false;};
   }, [retry, hint, controller, member.id]);
@@ -139,12 +140,12 @@ export function WorkerCardCommands({member, controller}: {member: Member; contro
       if (!alive.current || version !== firstRead.current) return;
       setHistory(previous => {const ids = new Set(previous.items.map(item => item.command_id)); return {items: [...previous.items, ...page.items.filter(item => !ids.has(item.command_id))], hasMore: page.has_more, older: true};});
       setError(undefined);
-    } catch (cause) {if (alive.current && version === firstRead.current) setError(failureText(cause));}
+    } catch (cause) {if (alive.current && version === firstRead.current) setError(failureShown(cause));}
     finally {if (alive.current && version === firstRead.current) setLoading(false);}
   }
   const sender = (command: WorkerCommand) => command.sender.kind === "operator" ? t("memberCard.byCommandLine") : room.snapshot?.members.find(item => item.id === command.sender.member_id && item.membership !== "dismissed" && !item.dismissed_at)?.display_name;
   return <section className="worker-history">
-        {error && <><p role="alert">{t("memberCard.loadActionsFailed", {error})}</p><Button variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>{t("memberCard.tryAgain")}</Button></>}
+        {error && <><p role="alert">{t("memberCard.loadActionsFailed", {error: say(error)})}</p><Button variant="outline" size="sm" onClick={() => setRetry(value => value + 1)}>{t("memberCard.tryAgain")}</Button></>}
         {!error && !loading && history.items.length === 0 && <p>{t("memberCard.noActions")}</p>}
         <ol>{history.items.map(command => <li key={command.command_id}>
           <p>{t("memberCard.resultTitle", {kind: commandKind(command.kind), state: commandState(command.state)})}</p>
@@ -186,7 +187,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending}: {me
 }
 
 export function autocompactFact(value: "auto" | number | null): string | undefined {
-  return value === null ? undefined : value === "auto" ? t("memberCard.autocompactDefault") : t("memberCard.autocompactTokens", {value: Number((value / 1000).toFixed(3))});
+  return value === null ? undefined : value === "auto" ? t("memberCard.autocompactDefault") : t("memberCard.autocompactTokens", {value: new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 3, useGrouping: false}).format(value / 1000)});
 }
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
@@ -243,7 +244,7 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
     const credits = runtime.credits.unlimited ? t("memberCard.unlimited") : runtime.credits.balance ?? (runtime.credits.has_credits === false ? t("memberCard.noneLeft") : runtime.credits.has_credits ? t("memberCard.available") : t("memberCard.unknown"));
     facts.push({label: t("memberCard.fact.credits"), value: credits, historical: runtime.credits.historical});
   }
-  if (runtime?.session_cost) facts.push({label: t("memberCard.fact.sessionCost"), value: `$${runtime.session_cost.usd.toFixed(2)}`, historical: runtime.session_cost.historical});
+  if (runtime?.session_cost) facts.push({label: t("memberCard.fact.sessionCost"), value: new Intl.NumberFormat(i18n.language, {style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false}).format(runtime.session_cost.usd), historical: runtime.session_cost.historical});
   if (runtime?.subagents) facts.push({label: t("memberCard.fact.subagents"), value: t("memberCard.subagentsRunning", {count: runtime.subagents.running}), historical: runtime.subagents.historical});
   if (runtime?.compaction && runtime.compaction.in_progress !== null) {
     facts.push({label: t("memberCard.fact.compaction"), historical: runtime.compaction.historical, value: runtime.compaction.in_progress ? t("memberCard.inProgress")
@@ -294,11 +295,12 @@ function limitLabel(window: RuntimeLimitWindow, all: RuntimeLimitWindow[]): stri
   const group = usageModelGroup(window);
   const shared = !group && all.filter((other) => other.kind === window.kind && other.window_minutes === window.window_minutes).length > 1;
   const suffix = group ?? (shared ? `${window.bucket_label ?? window.bucket_id} ${window.slot}` : undefined);
-  return capitalizeWindowName(usageWindowName(window, suffix));
+  return usageWindowName(window, suffix, true);
 }
 
+const oneDecimal = (value: number): string => new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 1}).format(Math.round(value * 10) / 10);
 function tokens(count: number): string {
-  return count >= 1_000_000 ? `${Math.round(count / 100_000) / 10}M` : count >= 1000 ? `${Math.round(count / 100) / 10}k` : String(count);
+  return count >= 1_000_000 ? t("memberCard.countM", {value: oneDecimal(count / 1_000_000)}) : count >= 1000 ? t("memberCard.countK", {value: oneDecimal(count / 1000)}) : new Intl.NumberFormat(i18n.language).format(count);
 }
 
 function usageOrder(window: RuntimeLimitWindow): number { return window.kind === "five_hour" ? 0 : window.kind === "weekly" ? 1 : 2 + window.window_minutes; }

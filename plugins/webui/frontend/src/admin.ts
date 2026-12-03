@@ -1,12 +1,13 @@
 import type {Channel, DismissBody, Member, RoomSnapshot} from "./types";
 import {OwnWording} from "./failure";
 import {t} from "./i18n";
+import {words, type Words} from "./words";
 
 /** What is wrong with a channel name before it is sent: the room accepts any text except a blank name and the reserved "global". */
-export function channelNameProblem(name: string): string | undefined {
+export function channelNameProblem(name: string): Words | undefined {
   const trimmed = name.trim();
-  if (!trimmed) return t("admin.channelNameBlank");
-  if (trimmed === "global") return t("admin.channelNameReserved");
+  if (!trimmed) return words("admin.channelNameBlank");
+  if (trimmed === "global") return words("admin.channelNameReserved");
   return undefined;
 }
 
@@ -37,11 +38,11 @@ export const adminBodies = {
     return {expected_revision: channel.revision, name, description};
   },
   archiveChannel(channel: Channel) {
-    if (channel.global) throw new OwnWording(t("admin.globalNoArchive"));
+    if (channel.global) throw new OwnWording(words("admin.globalNoArchive"));
     return {expected_revision: channel.revision};
   },
   deleteChannel(channel: Channel) {
-    if (channel.global) throw new OwnWording(t("admin.globalNoDelete"));
+    if (channel.global) throw new OwnWording(words("admin.globalNoDelete"));
     return {expected_revision: channel.revision};
   },
   cohort(channel: Channel, memberIDs: string[]) {

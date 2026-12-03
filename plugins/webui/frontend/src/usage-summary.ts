@@ -15,7 +15,9 @@ export interface UsageLine {
   key: string;
   text: string;
   app: string;
+  /** The window's name in a sentence, and the same at the start of a label. */
   window: string;
+  windowCapital: string;
   observedAt: string;
   /** The reset time when the reading is fresh and has one; the line's `title` and the notice body use it. */
   resetsAt: string | null;
@@ -67,10 +69,10 @@ export function usageLines(members: ReadonlyArray<Member>, now: number, warnPerc
     const modelGroup = usageModelGroup(shown);
     const app = modelGroup ? "Antigravity" : appName(shown);
     const name = usageWindowName(shown, modelGroup), percent = Math.round(shown.used_percent);
-    const head = `${app} · ${name} ${percent}%`;
-    const text = isFresh ? `${head}${shown.resets_at ? t("usageSummary.resets", {time: formatTime(shown.resets_at, {now})}) : ""}` : t("usageSummary.asOf", {head, time: formatTime(shown.observed_at, {now})});
+    const head = t("usageSummary.head", {app, name, percent});
+    const text = isFresh ? (shown.resets_at ? t("usageSummary.headResets", {head, time: formatTime(shown.resets_at, {now})}) : head) : t("usageSummary.asOf", {head, time: formatTime(shown.observed_at, {now})});
     const warn = isFresh && percent >= warnPercent;
-    lines.push({window: shown, modelGroup, line: {key, text, app, window: name, observedAt: shown.observed_at, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
+    lines.push({window: shown, modelGroup, line: {key, text, app, window: name, windowCapital: usageWindowName(shown, modelGroup, true), observedAt: shown.observed_at, resetsAt: shown.resets_at, percent, fresh: isFresh, warn,
       noticeTitle: t("usageSummary.noticeTitle", {app, name, percent}),
       noticeDetail: shown.resets_at ? t("usageSummary.noticeDetail", {time: formatTime(shown.resets_at, {now})}) : undefined}});
   }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {say, type Text} from "./words";
 import {newRequestKey} from "./request-key";
 import type { RoomController } from "./state";
 import type { AddExistingWorkerArgs, CreateWorkerArgs, HostAdapter, WorkerCommand, WorkerHost } from "./types";
@@ -34,7 +35,7 @@ export function unavailableApps(templates: unknown, host: WorkerHost): string {
         if (!template || typeof template !== "object" || !("adapter" in template) || typeof template.adapter !== "string" || seen.has(template.adapter)) continue;
         seen.add(template.adapter);
         const offer = host.report?.adapters.find(item => item.adapter === template.adapter);
-        if (offer?.available === false) messages.push(`${offer.unavailable_reason} ${t("addAgent.tryingAgain")}`);
+        if (offer?.available === false) messages.push(t("addAgent.unavailableTrying", {reason: offer.unavailable_reason}));
     }
     return messages.join(" ");
 }
@@ -96,7 +97,7 @@ export function AddAgentForm({ controller, onClose, mode }: {
         }
         if (folderHost.current !== host.host_id) { folderHost.current = host.host_id; setFolder(host.report!.default_folder); }
     }, [ready, host, selected, adapter]);
-    const [submitted, setSubmitted] = useState<WorkerCommand>(), command = useWorkerCommand(controller, submitted), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState<string>();
+    const [submitted, setSubmitted] = useState<WorkerCommand>(), command = useWorkerCommand(controller, submitted), [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState<Text>();
     const request = useRef<{
         kind: typeof mode;
         args: CreateWorkerArgs | AddExistingWorkerArgs;
@@ -159,6 +160,6 @@ export function AddAgentForm({ controller, onClose, mode }: {
   <div className="add-agent-input"><label>{t("addAgent.name")}<Input className="ui-input" required value={name} aria-invalid={nameProblem ? true : undefined} title={nameProblem || undefined} onChange={event => setName(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={nameProblem || undefined}>{nameProblem}</p></div>
   <div className="add-agent-input"><label>{t("addAgent.description")}<Input className="ui-input" value={description} aria-invalid={descriptionProblem ? true : undefined} title={descriptionProblem || undefined} onChange={event => setDescription(event.target.value)}/></label><p className="agent-choice-status" role="alert" title={descriptionProblem || undefined}>{descriptionProblem}</p></div>
  </fieldset><p className="agent-choice-status" role="status" title={status}>{status}</p></div>
- {(error || command) && <div className="add-agent-result">{error && <Alert tone="error" title={error}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}</div>}
+ {(error || command) && <div className="add-agent-result">{error && <Alert tone="error" title={say(error)}/>}{command && <WorkerCommandStatus command={command} creating={name.trim()}/>}</div>}
  <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>{t("addAgent.cancel")}</Button><span className="disabled-reason" title={problem || undefined}><Button type="submit" disabled={busy || !uncertain && (!valid || Boolean(command && !terminal))}>{uncertain ? t("addAgent.retrySame") : mode === "create" ? t("addAgent.create") : t("addAgent.add")}</Button></span></div></form>;
 }

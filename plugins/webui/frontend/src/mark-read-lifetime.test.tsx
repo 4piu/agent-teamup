@@ -4,7 +4,7 @@ import {createRoot} from "react-dom/client";
 import {useChannelMarkRead, ChannelMarkReadNotice, MarkEverythingDialog} from "./mark-read";
 import {describe, expect, it, vi, afterEach} from "vitest";
 import {readReceipts, unreadFor} from "./composition";
-import {goneText, serverText, unreachableText} from "./failure";
+import {goneTextFn, serverTextFn, unreachableTextFn} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
 import type {SeenResponse, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot, UnreadSummary} from "./types";
 import {batch} from "./question-fixtures";

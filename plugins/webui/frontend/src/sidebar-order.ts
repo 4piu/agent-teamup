@@ -1,7 +1,6 @@
 import {localAnswer, type RoomTransport} from "./transport";
-import {failureText} from "./failure";
-import {t} from "./i18n";
-import en from "./locales/en.json";
+import {failureShown} from "./failure";
+import {words, type Text} from "./words";
 
 /** The owner's saved order for the channel and member lists (AT-29). */
 export interface SidebarOrder { revision: number; channels: string[]; members: string[] }
@@ -45,11 +44,11 @@ export function dropIndex(from: number, target: number, after: boolean): number 
 }
 
 /** "Moved #core above #webui": the neighbour the item now sits before, else the one it now follows. */
-export function moveAnnouncement(ids: string[], id: string, label: (id: string) => string): string {
+export function moveAnnouncement(ids: string[], id: string, label: (id: string) => string): Text {
   const at = ids.indexOf(id);
-  if (at >= 0 && at < ids.length - 1) return t("sidebar.movedAbove", {name: label(id), other: label(ids[at + 1])});
-  if (at > 0) return t("sidebar.movedBelow", {name: label(id), other: label(ids[at - 1])});
-  return t("sidebar.moved", {name: label(id)});
+  if (at >= 0 && at < ids.length - 1) return words("sidebar.movedAbove", {name: label(id), other: label(ids[at + 1])});
+  if (at > 0) return words("sidebar.movedBelow", {name: label(id), other: label(ids[at - 1])});
+  return words("sidebar.moved", {name: label(id)});
 }
 
 /** Reloads the order whenever the window gains focus; returns the way to stop. */
@@ -59,10 +58,7 @@ export function refreshOnFocus(store: Pick<SidebarOrderStore, "load">, target: P
   return () => target.removeEventListener("focus", refresh);
 }
 
-/** The English text, as the oracle for tests; the page shows `t("sidebar.conflict")`. */
-export const conflictNotice: string = en["sidebar.conflict"];
-
-export interface SidebarNotice { kind: OrderKind; text: string }
+export interface SidebarNotice { kind: OrderKind; text: Text }
 
 /**
  * The order document, shared by every browser through the Web UI's own
@@ -75,7 +71,7 @@ export class SidebarOrderStore {
   private saved: SidebarOrder = empty();
   private pending?: SidebarOrder;
   private saving = false;
-  private message?: string;
+  private message?: Text;
   private problem?: SidebarNotice;
   private readonly listeners = new Set<() => void>();
   constructor(private readonly transport: RoomTransport, private readonly onRead?: (ok: boolean) => void) {}
@@ -83,7 +79,7 @@ export class SidebarOrderStore {
   /** The order to display, with an unconfirmed move applied. */
   current(): SidebarOrder { return this.pending ?? this.saved; }
   busy(): boolean { return this.saving; }
-  announcement(): string | undefined { return this.message; }
+  announcement(): Text | undefined { return this.message; }
   notice(): SidebarNotice | undefined { return this.problem; }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private notify(): void { for (const listener of this.listeners) listener(); }
@@ -108,7 +104,7 @@ export class SidebarOrderStore {
    * Saves one list in the given order (both lists are replaced, the other as
    * saved) and shows it at once. Resolves when the save has settled.
    */
-  async save(kind: OrderKind, ids: string[], announcement: string): Promise<void> {
+  async save(kind: OrderKind, ids: string[], announcement: Text): Promise<void> {
     if (this.saving) return;
     const base = this.saved;
     const next: SidebarOrder = {...base, [kind]: ids};
@@ -123,12 +119,12 @@ export class SidebarOrderStore {
       const current = (answer?.document as {current?: SidebarOrder} | undefined)?.current;
       if (answer?.status === 409 && current) {
         this.adopt(current);
-        this.problem = {kind, text: t("sidebar.conflict")};
+        this.problem = {kind, text: words("sidebar.conflict")};
       } else if (answer) {
-        this.problem = {kind, text: failureText(error)};
+        this.problem = {kind, text: failureShown(error)};
       } else {
         // The result of the save is unknown: show what is saved, and say so.
-        this.problem = {kind, text: t("sidebar.unconfirmed")};
+        this.problem = {kind, text: words("sidebar.unconfirmed")};
         this.pending = undefined; this.saving = false;
         await this.load();
       }

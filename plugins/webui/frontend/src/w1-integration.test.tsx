@@ -7,7 +7,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {ProjectStore} from "./project";
 import {ProjectName} from "./project-name";
 import {ConfigSettings} from "./config-settings-ui";
-import {ConfigSettingsStore, changedElsewhere, type ConfigDocument} from "./config-settings";
+import {ConfigSettingsStore, changedElsewhereText, type ConfigDocument} from "./config-settings";
 import {ChannelSettings, MemberDetailsForm} from "./admin-ui";
 import {RoomController} from "./state";
 import {HTTPError, TransportResponseLostError, type RoomTransport} from "./transport";
@@ -103,7 +103,7 @@ describe("W-1 channel instruction R-4/R-5",()=>{
  it("a 409 keeps text and offers Reload with the exact conflict sentence",async()=>{
   const updateInstruction=vi.fn(async()=>{throw new HTTPError(409,{error:{code:"revision_conflict"}});});await mount({updateInstruction});
   await fill(host.querySelector("textarea")!,"Keep this draft");await submit();
-  expect(host.querySelector("textarea")!.value).toBe("Keep this draft");expect(host.textContent).toContain(changedElsewhere);expect([...host.querySelectorAll("button")].some(b=>b.textContent==="Reload")).toBe(true);
+  expect(host.querySelector("textarea")!.value).toBe("Keep this draft");expect(host.textContent).toContain(changedElsewhereText());expect([...host.querySelectorAll("button")].some(b=>b.textContent==="Reload")).toBe(true);
  });
  it("channel conflict Reload replaces its draft with the current instruction",async()=>{
   const updateInstruction=vi.fn(async()=>{throw new HTTPError(409,{error:{code:"revision_conflict"}});});let reads=0;

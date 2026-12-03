@@ -11,10 +11,11 @@ import {MentionSearchExcerpt} from "./mentions";
 import {EXCERPT_LEAD_PHONE, excerptLead, shownExcerpt} from "./search-excerpt";
 import {unreadFor} from "./composition";
 import {Alert, Badge, Button, Input, ListRow, Time, usePhone} from "./ui";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {useT} from "./i18n";
 import {openModalSelector} from "./ui/modal";
 import {openFailureText} from "./open-failure";
+import {say, type Text} from "./words";
 
 /** Results update after typing pauses this long; Enter searches at once (owner, 2026-10-13). */
 const typingPause = 250;
@@ -57,7 +58,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
   const [scope, setScope] = useState<Scope>("all");
   const [results, setResults] = useState<Results>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const [notice, setNotice] = useState<string>();
   const [openFailed, setOpenFailed] = useState<Message>();
   const openAttempt = useRef(0);
@@ -108,7 +109,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
       setStale(false);
     } catch (cause) {
       if (request !== latest.current) return;
-      setError(failureText(cause));
+      setError(failureShown(cause));
     } finally {
       if (request === latest.current) setBusy(false);
     }
@@ -184,7 +185,7 @@ export function SearchPanel({room, controller, memberByID, close, expand, expand
           time={<Time value={message.created_at}/>} unread={unreadFor(message,room.snapshot?.caller.member_id)} summary={message.content.text ? excerpt : message.attachments?.find(file => file.id === message.search_files?.[0]?.attachment_id)?.file_name ?? ""} onActivate={()=>void activate()}
           body={<SearchResultBody message={message} excerpt={message.mentions?.length?<MentionSearchExcerpt interactive={false} message={message} markdown={isMarkdown(message.content.format)} members={memberByID} channels={room.snapshot?.channels??[]} selfID={room.snapshot?.caller.member_id} controller={controller} onChannel={onChannel}/>:<Excerpt lead={excerptLead(phone)} excerpt={message.search_excerpt} format={message.content.format}/>}/>}/>;})}
     </ol>}
-    {error && <Alert tone="error" title={results&&!stale?t("search.loadMoreFailed"):t("search.searchFailed")} detail={error} action={{label:t("search.retry"),onClick:()=>void run(Boolean(results?.hasMore&&!stale))}} />}
+    {error && <Alert tone="error" title={results&&!stale?t("search.loadMoreFailed"):t("search.searchFailed")} detail={say(error)} action={{label:t("search.retry"),onClick:()=>void run(Boolean(results?.hasMore&&!stale))}} />}
     {results?.hasMore && !stale && !error && <ScrollMore cursor={results.next} enabled={!busy} load={() => void run(true)} label={busy ? t("search.loadingMore") : t("search.more")} />}
     </section>}
   </div>;

@@ -2,6 +2,7 @@ import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport} from "./transport";
 import {TrustedClientsStore} from "./trusted-clients";
+import {say} from "./words";
 
 const id = `wcl_${"a".repeat(32)}`;
 const selfText = "This browser is no longer trusted. Pair it again.";
@@ -53,10 +54,10 @@ it("P-2 self-revoke keeps its sentence when the stream closes before its success
   // sessionEvents.onerror invokes this exact check on the closed stream.
   await f.access.checkStream();
   await vi.waitFor(() => expect(f.access.state).toBe("denied"));
-  expect(f.access.error).toBe(externalText);
+  expect(say(f.access.error)).toBe(externalText);
   f.receipt();
   await revoke;
-  expect(f.access.error).toBe(selfText);
+  expect(say(f.access.error)).toBe(selfText);
 });
 
 it("P-2 receipt-first self-revoke control keeps its sentence", async () => {
@@ -66,7 +67,7 @@ it("P-2 receipt-first self-revoke control keeps its sentence", async () => {
   await revoke;
   await f.access.checkStream();
   expect(f.access.state).toBe("denied");
-  expect(f.access.error).toBe(selfText);
+  expect(say(f.access.error)).toBe(selfText);
 });
 
 it("P-2 external-revoke control keeps the unauthenticated sentence", async () => {
@@ -74,7 +75,7 @@ it("P-2 external-revoke control keeps the unauthenticated sentence", async () =>
   f.external();
   await f.access.checkStream();
   await vi.waitFor(() => expect(f.access.state).toBe("denied"));
-  expect(f.access.error).toBe(externalText);
+  expect(say(f.access.error)).toBe(externalText);
 });
 
 it.each(["refused", "lost"])("P-2 %s self-revoke receipt cannot claim confirmed self-revocation", async outcome => {
@@ -86,5 +87,5 @@ it.each(["refused", "lost"])("P-2 %s self-revoke receipt cannot claim confirmed 
   await vi.waitFor(() => expect(f.access.state).toBe("denied"));
   if (outcome === "refused") f.receipt(500); else f.loseReceipt();
   await rejected;
-  expect(f.access.error).toBe(externalText);
+  expect(say(f.access.error)).toBe(externalText);
 });

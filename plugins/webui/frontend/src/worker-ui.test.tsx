@@ -8,6 +8,7 @@ import { HTTPError, TransportResponseLostError, type RoomTransport } from "./tra
 import type { WorkerCommand } from "./types";
 import { WorkerCardCommands, WorkerCardResult } from "./member-runtime";
 import type { Member } from "./types";
+import {say} from "./words";
 let cleanup = () => { };
 it("W3b auto-compact accepts default and inclusive bounds, rejecting non-integer syntax", () => {
     const range = {min: 100000, max: 1000000};
@@ -19,7 +20,7 @@ it("W3b auto-compact accepts default and inclusive bounds, rejecting non-integer
 });
 afterEach(() => cleanup());
 const command: WorkerCommand = { command_id: "wcmd_r", member_id: "mem_a", kind: "remove", args: { conversation: "keep" }, sender: { kind: "operator", member_id: null }, state: "failed", result_text: "Could not stop the process.", created_at: "2026-10-29T14:00:00Z", finished_at: "2026-10-29T14:00:01Z" };
-it("room refusal wording is verbatim", () => { expect(workerFailure(new HTTPError(409, { error: { code: "host_offline", message: "Agent manager offline" } }))).toBe("Agent manager offline"); });
+it("room refusal wording is verbatim", () => { expect(say(workerFailure(new HTTPError(409, { error: { code: "host_offline", message: "Agent manager offline" } })))).toBe("Agent manager offline"); });
 it("a failed Remove stays on the same command, never offers page retry, and closes on its later done result", async () => {
     const fetchJSON = vi.fn(async () => command), controller = new RoomController({ fetchJSON, later: () => 1, cancelLater: () => { } } as unknown as RoomTransport), element = document.createElement("div"), root = createRoot(element), done = vi.fn();
     document.body.append(element);
@@ -178,10 +179,10 @@ it("W3 History omits null, empty and whitespace result lines and preserves nonem
 });
 
 it.each(["forbidden", "no_host", "host_not_connected", "host_offline", "name_taken", "unknown_value", "input_invalid", "adapter_unavailable", "conversation_in_room", "byoc_worker", "not_found", "member_removed"])("PLAINWORDS P-3 shows the room's reviewed %s sentence",code=>{
- expect(workerFailure(new HTTPError(400,{error:{code,message:"Written for a person."}}))).toBe("Written for a person.");
+ expect(say(workerFailure(new HTTPError(400,{error:{code,message:"Written for a person."}})))).toBe("Written for a person.");
 });
 it.each(["invalid_request", "internal_error", "future_code"])("PLAINWORDS P-3 maps unreviewed %s",code=>{
- expect(workerFailure(new HTTPError(400,{error:{code,message:"internal value is invalid"}}))).toBe("The room didn't accept this. Check what you entered and try again.");
+ expect(say(workerFailure(new HTTPError(400,{error:{code,message:"internal value is invalid"}})))).toBe("The room didn't accept this. Check what you entered and try again.");
 });
 
 it("M-7 a busy-worker form closes once the room admits the command; an idle one waits for done", async () => {

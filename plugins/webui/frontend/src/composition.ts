@@ -3,7 +3,8 @@ import type {ProjectEntry} from "./browser-entry";
 import type {DraftMention} from "./mentions";
 import type {Addressing, ReplyRestore} from "./reply-cancel";
 import {LocalValue} from "./local-value";
-import {t} from "./i18n";
+import {i18n, t} from "./i18n";
+import {valueText} from "./words";
 import type {Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
 export interface ServiceSchema { label: string; schema: Record<string, unknown>; maximum_bytes: number }
@@ -30,8 +31,6 @@ export function priorityExplanation(priority: ComposerPriority, delays?: Priorit
 }
 /** The refusal shown wherever a person could try to answer Teamup (W5-6). */
 export const teamupRefusalText = (): string => t("composition.teamupRefusal");
-/** The sentence as it reads when this module loads (English); screens call `teamupRefusalText()` so a language change applies. */
-export const teamupRefusal = teamupRefusalText();
 /**
  * The priority after a send settles: Urgent applies to one message, so it
  * returns to the last non-urgent choice only when the send succeeded and the
@@ -367,9 +366,8 @@ export function replyRecipients(message: Message, snapshot: RoomSnapshot, replyA
 // An unknown activity with no observation time means nothing was reported yet.
 export function activityLabel(activity: MemberActivity): string {
   if (activity.status === "unknown" && !activity.observed_at) return t("composition.notReported");
-  return humanize(activity.status);
+  return valueText("composition.activity", activity.status);
 }
-export function humanize(value: string): string { return value.replaceAll("_", " ").replace(/^./, (character) => character.toUpperCase()); }
 /** Context has one reporter: the host when a worker exists, otherwise the connector. */
 export function memberContext(member: Member) {
   return member.worker ? member.worker.context === null ? null : {...member.worker.context, historical: false} : member.runtime?.context ?? null;
@@ -377,13 +375,12 @@ export function memberContext(member: Member) {
 /** The one state worth a flag: both builds are known and clean, and they differ. */
 export function connectorBuildDiffers(member: { connector_build_state?: string }): boolean { return member.connector_build_state === "different"; }
 export const connectorBuildNoteText = (): string => t("composition.connectorOutOfDate");
-/** The sentence as it reads when this module loads (English); screens call `connectorBuildNoteText()`. */
-export const connectorBuildNote = connectorBuildNoteText();
 export function memberCondition(member: Member): string {
   const activity = member.activity;
   const reported = activity && !(activity.status === "unknown" && !activity.observed_at);
-  return [member.presence, activity ? (reported ? (activity.historical ? t("composition.lastStatus", {status: activity.status}) : activity.status) : t("composition.notReportedLower")) : "", member.kind === "agent" && member.mail_paused ? t("composition.deliveryPaused") : "", connectorBuildDiffers(member) ? t("composition.appOutOfDate") : "",
-    activity?.reason?.summary ?? ""].filter(Boolean).join(" · ");
+  const status = activity ? valueText("composition.status", activity.status) : "";
+  return [valueText("composition.presence", member.presence), activity ? (reported ? (activity.historical ? t("composition.lastStatus", {status}) : status) : t("composition.notReportedLower")) : "", member.kind === "agent" && member.mail_paused ? t("composition.deliveryPaused") : "", connectorBuildDiffers(member) ? t("composition.appOutOfDate") : "",
+    activity?.reason?.summary ?? ""].filter(Boolean).join(t("composition.listSeparator"));
 }
 /** Receipts with a first presentation time. Membership supplies Removed in the view. */
 export function readReceipts(message: Message): {seen: ReadState[]} {
@@ -481,7 +478,7 @@ export function runtimeDetails(runtime: Member["runtime"]): RuntimeDetail[] {
     row(t("composition.credits"), [balance !== null ? t("composition.balance", {balance}) : "", has_credits === null ? "" : has_credits ? t("composition.hasCredits") : t("composition.noCredits"),
       unlimited ? t("composition.unlimited") : ""].filter(Boolean).join(", ") || t("composition.reported"), runtime.credits);
   }
-  if (runtime.session_cost) row(t("composition.sessionCost"), `$${runtime.session_cost.usd.toFixed(2)}`, runtime.session_cost);
+  if (runtime.session_cost) row(t("composition.sessionCost"), `$${new Intl.NumberFormat(i18n.language, {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(runtime.session_cost.usd)}`, runtime.session_cost);
   if (runtime.cwd) row(t("composition.workingDirectory"), runtime.cwd.path, runtime.cwd);
   if (runtime.branch) row(t("composition.branch"), runtime.branch.name, runtime.branch);
   if (runtime.subagents) row(t("composition.subagents"), t("composition.subagentsReported", {count: runtime.subagents.running}), runtime.subagents);

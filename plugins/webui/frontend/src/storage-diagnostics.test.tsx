@@ -5,7 +5,7 @@ import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {RuntimeController} from "./runtime";
 import {RuntimeSections} from "./runtime-ui";
 import {HTTPError} from "./transport";
-import {serverText} from "./failure";
+import {serverTextFn} from "./failure";
 import type {RoomController, RoomTransport} from "./state";
 import type {RoomView} from "./types";
 
@@ -57,7 +57,7 @@ it("SCALEDISK: the next 30 s read removes the warning after a running threshold 
 it("SCALEDISK: a failed measurement replaces the notice with shared failure text and a fresh read recovers",async()=>{
  const s=setup();await act(async()=>root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
  s.setFailure(true);await act(async()=>s.runtime.refresh());
- const panel=host.querySelector('.diagnostics')!;expect(panel.firstElementChild?.textContent).toBe(serverText);
+ const panel=host.querySelector('.diagnostics')!;expect(panel.firstElementChild?.textContent).toBe(serverTextFn());
  expect(host.textContent).not.toContain('private disk detail');expect(host.textContent).not.toContain('Attachments use');
  s.setFailure(false);await act(async()=>s.runtime.refresh());expect(panel.firstElementChild?.textContent).toContain('Attachments use 20 GB.');
 });
@@ -81,12 +81,12 @@ it("SCALEDISK/UIFIX: dismissing a plugin error preserves the first storage notic
  await act(async()=>root.render(<RuntimeSections controller={s.controller} part="diagnostics"/>));
  const panel=host.querySelector('.diagnostics')!;
  expect(panel.firstElementChild?.textContent).toBe('Attachments use 20 GB. Nothing is removed automatically.');
- expect(host.textContent).toContain(serverText);
+ expect(host.textContent).toContain(serverTextFn());
  const dismiss=host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss error"]')!;
  await act(async()=>dismiss.click());
- expect(host.textContent).not.toContain(serverText);
+ expect(host.textContent).not.toContain(serverTextFn());
  expect(panel.firstElementChild?.textContent).toContain('Attachments use 20 GB.');
  s.setThreshold(30*1024**3);await act(async()=>s.timers.shift()!());
  expect(host.textContent).not.toContain('Attachments use');
- expect(host.textContent).toContain(serverText);
+ expect(host.textContent).toContain(serverTextFn());
 });

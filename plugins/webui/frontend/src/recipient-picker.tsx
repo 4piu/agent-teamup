@@ -4,7 +4,7 @@ import type {Member} from "./types";
 import {Button, Input, TruncatedText} from "./ui";
 import {motionOn} from "./motion";
 import {closeHold} from "./presence";
-import {useT} from "./i18n";
+import {t, useT} from "./i18n";
 export type PickerClose = "escape" | "selection" | "outside" | "tab" | "obsolete";
 type Props = {open: boolean; channelID: string; channelName: string; locked: boolean;
  members: Member[]; recipients: string[]; audience: string[];
@@ -14,7 +14,7 @@ export function recipientChoices(members: Member[], selected: string[], audience
  const selectedIDs = new Set(selected), filter = query.trim().toLowerCase();
  const audienceIDs = new Set(audience);
  const remaining = members.filter(member => !selectedIDs.has(member.id) && member.display_name.toLowerCase().includes(filter));
- const everyone = `Everyone in # ${channel} (${audience.length})`;
+ const everyone = t("recipient.everyone", {channel, count: audience.length});
  // Everyone stands for two or more members; with one, that member is the choice (AT-358 RO-1).
  return {everyone: audience.length > 1 && audience.some(id => !selectedIDs.has(id)) && everyone.toLowerCase().includes(filter) ? everyone : undefined,
   inChannel: remaining.filter(member => audienceIDs.has(member.id)),

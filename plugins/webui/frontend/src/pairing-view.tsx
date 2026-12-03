@@ -1,24 +1,26 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
-import {authMessage, browserStorage, locatorKey, pairBrowser, proveLocator, readLocator, storageNotice, type ProjectEntry, type Fetcher} from "./browser-entry";
+import {authMessage, browserStorage, locatorKey, pairBrowser, proveLocator, readLocator, storageNotice, uncertainPairingKey, type ProjectEntry, type Fetcher} from "./browser-entry";
 import {BrowserAccess} from "./browser-session";
 import {createBrowserTransport, HTTPError, TransportResponseLostError} from "./transport";
 import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
 import {Button, Input} from "./ui";
-import {useT} from "./i18n";
+import {i18n, useT} from "./i18n";
+import {OwnWording} from "./failure";
+import {isKey, say, words, type Text} from "./words";
 
 
-type Props = {entry: ProjectEntry; initialError?: string; initialNotice?: string; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: string) => void};
+type Props = {entry: ProjectEntry; initialError?: Text; initialNotice?: Text; retryLocator?: string; fetcher?: Fetcher; onComplete: (access: BrowserAccess, notice?: Text) => void};
 export function PairingView({entry, initialError = "", initialNotice = "", retryLocator, fetcher = fetch, onComplete}: Props) {
   const t = useT();
   const [defaultName] = useState(() => normalizedBrowserName(defaultBrowserName(navigator)));
   const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState("");
-  const [error, setError] = useState(initialError);
+  const [codeError, setCodeError] = useState<Text>("");
+  const [error, setError] = useState<Text>(initialError);
   const [receipt, setReceipt] = useState<string>();
   const [proofLocator, setProofLocator] = useState(retryLocator);
   const [access, setAccess] = useState<BrowserAccess>();
-  const [notice, setNotice] = useState(initialNotice);
+  const [notice, setNotice] = useState<Text>(initialNotice);
   const [pending, setPending] = useState(false);
   const [lockedUntil, setLockedUntil] = useState<number>();
   const busy = useRef(false), composing = useRef(false);
@@ -47,7 +49,7 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
     await next.start();
     return next;
   };
-  const remember = (path: string): string => {
+  const remember = (path: string): Text => {
     try {browserStorage().setItem(locatorKey(entry), path);return "";}
     catch {setNotice(storageNotice());return storageNotice();}
   };
@@ -60,8 +62,8 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
       const locked = reason instanceof HTTPError && (reason.document as {error?: {code?: string}})?.error?.code === "pairing_locked" && reset;
       if (locked) setLockedUntil(Date.parse(reset));
       setError(locked
-        ? t("pairing.locked", {time: new Intl.DateTimeFormat(undefined, {timeStyle: "short"}).format(new Date(reset))})
-        : authMessage(reason, t("pairing.connectFailed")));
+        ? words("pairing.locked", {time: () => new Intl.DateTimeFormat(i18n.language, {timeStyle: "short"}).format(new Date(reset))})
+        : authMessage(reason, words("pairing.connectFailed")));
       codeInput.current?.focus();codeInput.current?.select();
     } finally {busy.current = false;setPending(false);}
   };
@@ -69,7 +71,7 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
     if (composing.current || busy.current || (lockedUntil !== undefined && lockedUntil > Date.now())) return;
     let normalized: string;
     try {normalized = normalizedPairingCode(code);setCodeError("");}
-    catch (reason) {setCodeError((reason as Error).message);codeInput.current?.focus();return;}
+    catch (reason) {setCodeError(reason instanceof OwnWording ? reason.text : (reason as Error).message);codeInput.current?.focus();return;}
     void run(async () => {
       const path = await pairBrowser(entry, defaultName, normalized, fetcher);
       setCode("");
@@ -88,13 +90,13 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
     if (!proofLocator || busy.current) return;
     busy.current = true;setPending(true);setError("");
     void connect(proofLocator).then(next => onComplete(next, remember(proofLocator))).catch(reason => {
-      setError(reason instanceof HTTPError && [401,404].includes(reason.status) ? t("pairing.pairAgain") : authMessage(reason, t("pairing.returnFailed")));
+      setError(reason instanceof HTTPError && [401,404].includes(reason.status) ? words("pairing.pairAgain") : authMessage(reason, words("pairing.returnFailed")));
       if (!(reason instanceof TransportResponseLostError)) setProofLocator(undefined);
     }).finally(() => {busy.current = false;setPending(false);});
   };
   if (proofLocator) return <main className="pairing-page"><section className="pairing-form" aria-label={t("pairing.returnToProject")}>
     <h1>{t("pairing.brand")}</h1>
-    {error && <p role="alert" className="pairing-error">{error}</p>}
+    {error && <p role="alert" className="pairing-error">{say(error)}</p>}
     <Button variant="outline" type="button" disabled={pending} onClick={retryProof}>{pending ? t("pairing.connecting") : t("pairing.tryAgain")}</Button>
   </section></main>;
   if (access) return <DeviceNaming access={access} defaultName={defaultName} notice={notice} onComplete={onComplete} />;
@@ -107,24 +109,24 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
         onChange={event => {setCode(event.target.value);setCodeError("");}} onCompositionStart={() => {composing.current = true;}} onCompositionEnd={() => {composing.current = false;}}
         onKeyDown={event => {if (event.key === "Enter" && (event.nativeEvent.isComposing || composing.current)) event.preventDefault();}} />
       <p id="pairing-code-help" className="pairing-help">{t("pairing.codeHelp")}</p>
-      {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{codeError}</p>}
+      {codeError && <p id="pairing-code-error" role="alert" className="pairing-error">{say(codeError)}</p>}
       <Button type="submit" disabled={pending || (lockedUntil !== undefined && lockedUntil > Date.now())}>{pending ? t("pairing.pairing") : t("pairing.pairBrowser")}</Button>
     </>}
     {receipt && <Button variant="outline" type="button" disabled={pending} onClick={() => void run(async () => {setAccess(await connect(receipt));})}>{pending ? t("pairing.connecting") : t("pairing.tryAgain")}</Button>}
-    {error === t("browserEntry.uncertain") && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>{t("pairing.returnToProject")}</Button>}
+    {isKey(error, uncertainPairingKey) && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>{t("pairing.returnToProject")}</Button>}
     {initialError && !receipt && <Button variant="outline" type="button" disabled={pending} onClick={returnToProject}>{t("pairing.tryReturning")}</Button>}
     {receipt && error && <Button variant="outline" type="button" disabled={pending} onClick={() => {active.current?.dispose();active.current = undefined;setReceipt(undefined);setError("");}}>{t("pairing.useCurrent")}</Button>}
-    {notice && <p role="status" className="pairing-help">{notice}</p>}
-    {error && <p role="alert" className="pairing-error">{error}</p>}
+    {notice && <p role="status" className="pairing-help">{say(notice)}</p>}
+    {error && <p role="alert" className="pairing-error">{say(error)}</p>}
   </form></main>;
 }
 
-function DeviceNaming({access, defaultName, notice, onComplete}: {access: BrowserAccess; defaultName: string; notice: string; onComplete: Props["onComplete"]}) {
+function DeviceNaming({access, defaultName, notice, onComplete}: {access: BrowserAccess; defaultName: string; notice: Text; onComplete: Props["onComplete"]}) {
   const t = useT();
   const store = useMemo(() => new TrustedClientsStore(createBrowserTransport(access, access.path), () => access.deny()), [access]);
   const [, update] = useState(0);
   const [name, setName] = useState(defaultName);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Text>("");
   const [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState<string>();
   const [confirmed, setConfirmed] = useState(false);
@@ -139,7 +141,7 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
     if (busy.current || uncertain || access.state !== "ready") return;
     let normalized: string;
     try {normalized = normalizedBrowserName(name);}
-    catch (reason) {setError((reason as Error).message);return;}
+    catch (reason) {setError(reason instanceof OwnWording ? reason.text : (reason as Error).message);return;}
     if (normalized === defaultName) {finish();return;}
     const id = store.value?.current_client_id;
     if (!id || store.errors.list) return;
@@ -147,8 +149,8 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
     busy.current = true;setPending(true);setError("");
     try {await store.rename(id, normalized);finish();}
     catch (reason) {
-      if (reason instanceof TransportResponseLostError) {setUncertain(normalized);setError(t("pairing.nameMaybeSaved"));}
-      else setError(authMessage(reason, t("pairing.nameSaveFailed")));
+      if (reason instanceof TransportResponseLostError) {setUncertain(normalized);setError(words("pairing.nameMaybeSaved"));}
+      else setError(authMessage(reason, words("pairing.nameSaveFailed")));
     } finally {busy.current = false;setPending(false);}
   };
   const checkSaved = async () => {
@@ -158,9 +160,9 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
       await store.load();
       if (store.errors.list) return;
       const current = store.value?.clients.find(client => client.id === store.value?.current_client_id);
-      if (!current) {setError(t("pairing.noLongerTrusted"));return;}
+      if (!current) {setError(words("pairing.noLongerTrusted"));return;}
       if (current.name === uncertain) {setConfirmed(true);setError("");}
-      else setError(t("pairing.nameAlready", {name: current.name}));
+      else setError(words("pairing.nameAlready", {name: current.name}));
       setUncertain(undefined);
     } finally {busy.current = false;setPending(false);}
   };
@@ -174,9 +176,9 @@ function DeviceNaming({access, defaultName, notice, onComplete}: {access: Browse
     </form>
     <Button variant="outline" type="button" disabled={pending || blocked} onClick={finish}>{confirmed || uncertain ? t("pairing.continue") : t("pairing.continueDefault")}</Button>
     {uncertain && <Button variant="outline" disabled={pending || blocked} onClick={() => void checkSaved()}>{t("pairing.checkSaved")}</Button>}
-    {store.errors.list && <p role="alert" className="pairing-error">{store.errors.list.message} <Button variant="outline" disabled={pending || blocked} onClick={() => void store.load()}>{t("pairing.readNames")}</Button></p>}
-    {error && <p id="device-name-error" role="alert" className="pairing-error">{error}</p>}
-    {blocked && <p ref={repair} role="alert" className="pairing-error">{access.error || t("pairing.connecting")} {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>{t("pairing.tryAgain")}</Button> : <a href={access.entry.publicPrefix}>{t("pairing.openAddress")}</a>}</p>}
-    {notice && <p role="status" className="pairing-help">{notice}</p>}
+    {store.errors.list && <p role="alert" className="pairing-error">{say(store.errors.list.message)} <Button variant="outline" disabled={pending || blocked} onClick={() => void store.load()}>{t("pairing.readNames")}</Button></p>}
+    {error && <p id="device-name-error" role="alert" className="pairing-error">{say(error)}</p>}
+    {blocked && <p ref={repair} role="alert" className="pairing-error">{say(access.error) || t("pairing.connecting")} {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>{t("pairing.tryAgain")}</Button> : <a href={access.entry.publicPrefix}>{t("pairing.openAddress")}</a>}</p>}
+    {notice && <p role="status" className="pairing-help">{say(notice)}</p>}
   </section></main>;
 }

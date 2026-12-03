@@ -1,3 +1,4 @@
+import type {Text} from "./words";
 export type ConnectionState = "connecting" | "connected" | "lost" | "terminal";
 export type HumanStatusState = "available" | "busy" | "away";
 export interface HumanStatus {state: HumanStatusState; automatic: boolean; updated_at: string}
@@ -433,7 +434,7 @@ export interface MessageChange { reason: MessageChangeReason; serial: number }
 export interface RoomView {
   attachmentRevision?: number;
   connection: ConnectionState;
-  error?: string;
+  error?: Text;
   /** Terminal until the person reloads: the room expects another protocol, or a newer connection replaced this tab. */
   blocked?: "teamup_updated" | "replaced" | "room_too_old";
   snapshot?: RoomSnapshot;
@@ -445,15 +446,15 @@ export interface RoomView {
   unreadEntry?: UnreadEntry;
   /** False from entering a channel until its unread entry is captured from the unread summary; nothing in it is Seen before (R-1, R-2). */
   entryCaptured?: boolean;
-  channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: string};
+  channelCreation?: {state: "sending" | "uncertain"; name: string; description?: string; message: Text};
   olderCursor?: number;
   hasMore: boolean;
   loadingOlder: boolean;
   hasNewer?: boolean;
   loadingNewer?: boolean;
   newerCount?: number;
-  submission?: {state: "sending" | "uncertain"; message: string; progress?: {loaded: number; total?: number}};
-  messageSubmissions?: Record<string, {state: "sending" | "uncertain"; message: string}>;
+  submission?: {state: "sending" | "uncertain"; message: Text; progress?: {loaded: number; total?: number}};
+  messageSubmissions?: Record<string, {state: "sending" | "uncertain"; message: Text}>;
   /** Open question batches waiting for the human's answer; undefined until read. */
   questionCount?: number;
   /** Bumped whenever a question batch copy changes, so views re-read their lists. */
@@ -472,5 +473,5 @@ export interface RoomView {
   /** A background read failed and older data is still shown (AT-144 D1). Cleared by the next read of the same thing, or by Refresh. */
   outOfDate?: boolean;
   /** Marking messages as read failed (AT-144 D1): the sentence for why, shown with Try again; "retrying" while that request runs. */
-  readMarks?: {reason: string; retrying: boolean};
+  readMarks?: {reason: Text; retrying: boolean};
 }

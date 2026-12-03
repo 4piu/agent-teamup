@@ -1,10 +1,11 @@
 import type {RoomInstructions} from "./types";
 import {HTTPError, type RoomTransport} from "./transport";
-import {failureText, OwnWording} from "./failure";
+import {failureShown, OwnWording} from "./failure";
 import {t} from "./i18n";
+import {words, type Text} from "./words";
 
-export function instructionSaveFailure(cause: unknown): string {
-  return cause instanceof HTTPError && cause.status === 403 ? t("roomInstructions.ownerOnly") : failureText(cause);
+export function instructionSaveFailure(cause: unknown): Text {
+  return cause instanceof HTTPError && cause.status === 403 ? words("roomInstructions.ownerOnly") : failureShown(cause);
 }
 
 export const roomInstructionBytes = 65_536;
@@ -23,7 +24,7 @@ export function validRoomInstructions(value: unknown): value is RoomInstructions
     (v.revision === 0 ? v.text === "" && v.author_role === null && v.author_member_id === null && v.updated_at === null :
       ["system", "operator", "agent"].includes(v.author_role ?? "") && (v.author_member_id === null || typeof v.author_member_id === "string") && typeof v.updated_at === "string");
 }
-interface View {value?: RoomInstructions; error?: string}
+interface View {value?: RoomInstructions; error?: Text}
 /** Decision: separate current policy from the editor's frozen draft/revision.
  * Serves: explicit CAS review without refresh-driven draft loss. Evidence: the
  * envelope event and 409 contract. Alternative: bind the textarea to snapshot.
@@ -37,7 +38,7 @@ export class RoomInstructionsStore {
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   private publish(view: View): void { this.view = view; for (const listener of this.listeners) listener(); }
   accept(value: unknown): void {
-    if (!validRoomInstructions(value)) throw new OwnWording(t("roomInstructions.unreadable"));
+    if (!validRoomInstructions(value)) throw new OwnWording(words("roomInstructions.unreadable"));
     const prior = this.view.value;
     if (prior && value.room_id !== prior.room_id) throw new Error(t("roomInstructions.otherRoom"));
     if (!prior || value.revision >= prior.revision) this.publish({value});
@@ -45,7 +46,7 @@ export class RoomInstructionsStore {
   async load(): Promise<void> {
     const read = ++this.read;
     try { this.accept(await this.transport.fetchJSON<RoomInstructions>("/api/v1/room/instructions")); }
-    catch { if (read === this.read) this.publish({...this.view, error: t("roomInstructions.refreshFailed")}); }
+    catch { if (read === this.read) this.publish({...this.view, error: words("roomInstructions.refreshFailed")}); }
   }
   async save(expected_revision: number, text: string): Promise<RoomInstructions> {
     const error = instructionError(text); if (error) throw new Error(error);

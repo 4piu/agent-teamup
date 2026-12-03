@@ -111,9 +111,13 @@ if (!lock.packages || !installedLock.packages) {
   throw new Error("Web UI lockfile has no packages map");
 }
 
+// A package the plugin declares only as a development dependency is a build tool, even when a runtime package lists it as an optional peer
+// (npm then marks it `devOptional`); it is not embedded in the browser assets.
+const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, "package.json"), "utf8"));
+const buildOnly = new Set(Object.keys(manifest.devDependencies || {}).filter((name) => !(manifest.dependencies || {})[name]));
 const records = [];
 for (const [packagePath, locked] of Object.entries(lock.packages)) {
-  if (!packagePath.startsWith("node_modules/") || locked.dev === true) continue;
+  if (!packagePath.startsWith("node_modules/") || locked.dev === true || buildOnly.has(packagePath.slice("node_modules/".length))) continue;
   const installed = installedLock.packages[packagePath];
   if (!installed || installed.version !== locked.version) {
     throw new Error(`${packagePath}@${locked.version} is not installed from the committed lockfile`);

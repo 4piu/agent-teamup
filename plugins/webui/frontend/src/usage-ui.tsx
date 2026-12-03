@@ -7,9 +7,8 @@ import type {Member} from "./types";
 import type {Notice} from "./ui";
 import type {ConfigSettingsStore} from "./config-settings";
 import {UsageDismissals, usageLines, usageRefreshMilliseconds, usageWarnPercent, type UsageLine} from "./usage-summary";
-import {capitalizeWindowName} from "./usage-window-label";
 import {Presence} from "./presence";
-import {t, useT} from "./i18n";
+import {i18n, t, useT} from "./i18n";
 
 export interface UsageSummary {
   lines: UsageLine[];
@@ -31,7 +30,9 @@ export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSe
     return () => clearInterval(timer);
   }, [config]);
   const warn = usageWarnPercent(view.document?.entries);
-  const lines = useMemo(() => usageLines(members, now(), warn), [members, warn, tick]);
+  useT(); // re-render on a language switch
+  const language = i18n.language;
+  const lines = useMemo(() => usageLines(members, now(), warn), [members, warn, tick, language]);
   const at = now();
   dismissals.current.settle(new Set(lines.filter((line) => line.warn).map((line) => line.key)));
   const notices: Notice[] = lines.filter((line) => line.warn && !dismissals.current.isDismissed(line, at)).map((line) => ({
@@ -89,7 +90,7 @@ export function UsageMeter({lines}: {lines: UsageLine[]}) {
           return <section className="usage-app" key={app} aria-label={app}>
             <h4>{app}</h4>
             <ul aria-label={app}>{windows.map(line => <li className="ui-meter-row" key={line.key} data-warn={line.warn || undefined} data-historical={!line.fresh || undefined}>
-              <span>{capitalizeWindowName(line.window)}</span>
+              <span>{line.windowCapital}</span>
               <span role="meter" className="limit-track" aria-label={t("usage.limit", {app: line.app, window: line.window})} aria-valuemin={0} aria-valuemax={100} aria-valuenow={line.percent}>
                 <span className="limit-fill" data-gradient style={{width: `${Math.min(100, Math.max(0, line.percent))}%`, "--limit-hue": limitHue(line.percent)} as React.CSSProperties}/>
               </span>

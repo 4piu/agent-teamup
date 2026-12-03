@@ -7,7 +7,8 @@ import type {RoomController} from "./state";
 import {plainMarkdownExcerpt, renderMarkdown} from "./markdown";
 import {MemberCardPopover} from "./member-card";
 import {Button, usePhone} from "./ui";
-import {t, useT} from "./i18n";
+import {i18n, t, useT} from "./i18n";
+import {valueText} from "./words";
 
 export interface DraftMention {start:number;length:number;kind:"member"|"channel";id:string}
 export const pointLength = (text:string) => Array.from(text).length;
@@ -71,7 +72,7 @@ export function MentionChip({mention,stored,members,channels,selfID,controller,o
   const retry=()=>{setOpen(true);void loader.current?.retry();};
   const closeCard=useCallback(()=>setOpen(false),[]);
   const accessible=mention.kind==="member"?t("mention.member",{name:label.slice(1)}):t("mention.channel",{name:label});
-  return <span className="mention-anchor"><Button variant="link" ref={anchor} type="button" className="mention-chip" data-self={mention.kind==="member"&&mention.id===selfID||undefined} data-inactive={inactive||undefined} aria-label={`${accessible}${inactive?`, ${state}`:""}`} aria-haspopup={mention.kind==="member"||undefined} aria-expanded={mention.kind==="member"?open:undefined} onClick={()=>void activate()}>{label}</Button>
+  return <span className="mention-anchor"><Button variant="link" ref={anchor} type="button" className="mention-chip" data-self={mention.kind==="member"&&mention.id===selfID||undefined} data-inactive={inactive||undefined} aria-label={inactive?t("mention.withStatus",{name:accessible,status:valueText("mention.status",String(state))}):accessible} aria-haspopup={mention.kind==="member"||undefined} aria-expanded={mention.kind==="member"?open:undefined} onClick={()=>void activate()}>{label}</Button>
     {typeof card==="object"&&controller&&<MemberCardPopover member={card} controller={controller} anchor={anchor} open={open} onClose={closeCard}/>}
     {open&&(card==="loading"||card==="failed")&&<span className="mention-card" role="status">{card==="loading"?t("mention.loading"):<><strong>{mention.name??t("mention.former")}</strong><small>{t("mention.former")}</small><span>{t("mention.loadFailed")}</span><Button variant="ghost" type="button" onClick={retry}>{t("mention.retry")}</Button></>}</span>}
   </span>;
@@ -99,8 +100,9 @@ const MarkdownIsland=memo(forwardRef<HTMLDivElement,{html:string;className:strin
 
 /** Full Markdown with opaque annotated spans replaced by live React chips. */
 export function MentionMarkdown({message,className="markdown-body",...context}:{message:Message;className?:string}&MentionContext){
+  useT();
   const spanKey=JSON.stringify(message.mentions);
-  const plan=useMemo(()=>mentionMarkdownPlan(message),[message.content.text,spanKey]);const spans=plan.spans;
+  const plan=useMemo(()=>mentionMarkdownPlan(message),[message.content.text,spanKey,i18n.language]);const spans=plan.spans;
   const root=useRef<HTMLDivElement>(null);const [slots,setSlots]=useState<Element[]>([]);
   useLayoutEffect(()=>setSlots(root.current?[...root.current.querySelectorAll("[data-mention-slot]")]:[]),[plan.html]);
   const attempts=useRef(new WeakMap<Element,symbol>());

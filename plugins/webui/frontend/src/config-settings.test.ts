@@ -1,6 +1,7 @@
 import {expect, it, vi} from "vitest";
 import {ConfigSettingsStore, configSaveFailure, formatConfigValue} from "./config-settings";
 import {HTTPError, type RoomTransport} from "./transport";
+import {say} from "./words";
 const config = (revision = "r1", saved = 10) => ({revision,problems:[],templates:{one:{harness_id:"codex"}},plugins:{},entries:[{key:"timeout_ms",saved,running:10,default:10,start_only:false,applies_at_next_start:false,meaning:"Delay in milliseconds."}]});
 function setup() {
   let doc = config();
@@ -34,11 +35,11 @@ it("R-2 refuses concurrent writes and keeps the prior confirmed document on reje
 });
 it("R-3 reload handles refused 200 and rereads config, without another write", async () => {
   const {store,fetchJSON} = setup();await store.load();fetchJSON.mockResolvedValueOnce({outcome:"refused",revision:"r1",lines:[],problems:["settings.json: wrong"]});
-  await store.reload();expect(store.current().reloadText).toBe("Reload refused:");expect(store.current().reloadProblems).toEqual(["settings.json: wrong"]);
+  await store.reload();expect(say(store.current().reloadText)).toBe("Reload refused:");expect(store.current().reloadProblems).toEqual(["settings.json: wrong"]);
   expect(fetchJSON.mock.calls.slice(1).map(([path,init])=>[path,init?.method??"GET"])).toEqual([["/api/v1/config:reload","POST"],["/api/v1/config","GET"]]);
 });
 it.each([["applied","Reloaded."],["unchanged","Nothing changed."]])("R-3 reload %s", async (outcome,text) => {
-  const {store,fetchJSON}=setup();fetchJSON.mockResolvedValueOnce({outcome,revision:"r1",lines:[],problems:[]});await store.reload();expect(store.current().reloadText).toBe(text);
+  const {store,fetchJSON}=setup();fetchJSON.mockResolvedValueOnce({outcome,revision:"r1",lines:[],problems:[]});await store.reload();expect(say(store.current().reloadText)).toBe(text);
 });
 it("P-4 expires results after 10 seconds and retires the old timer on the next Reload", async()=>{
   vi.useFakeTimers();
@@ -46,7 +47,7 @@ it("P-4 expires results after 10 seconds and retires the old timer on the next R
     const {store,fetchJSON}=setup();
     const result=()=>fetchJSON.mockResolvedValueOnce({outcome:"refused",problems:["settings.json: invalid value"]});
     result();await store.reload();await vi.advanceTimersByTimeAsync(9999);
-    expect(store.current().reloadText).toBe("Reload refused:");
+    expect(say(store.current().reloadText)).toBe("Reload refused:");
     await vi.advanceTimersByTimeAsync(1);
     expect(store.current().reloadText).toBeUndefined();expect(store.current().reloadProblems).toEqual([]);
     result();await store.reload();await vi.advanceTimersByTimeAsync(5000);
@@ -54,7 +55,7 @@ it("P-4 expires results after 10 seconds and retires the old timer on the next R
     fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
     const next=store.reload();expect(store.current().reloadText).toBeUndefined();
     finish({outcome:"applied",problems:[]});await next;
-    await vi.advanceTimersByTimeAsync(5000);expect(store.current().reloadText).toBe("Reloaded.");
+    await vi.advanceTimersByTimeAsync(5000);expect(say(store.current().reloadText)).toBe("Reloaded.");
     await vi.advanceTimersByTimeAsync(5000);expect(store.current().reloadText).toBeUndefined();
   } finally {vi.useRealTimers();}
 });
@@ -63,7 +64,7 @@ it("R-3 routes only this key's 422 problems under the field", () => {
   expect(result).toEqual({messages:["too small"],problems:["settings.json: other: unknown key"]});
 });
 it.each([[409,"config_edited","The configuration files were edited. Run teamup config reload first.","reload"],[409,"config_stale","The configuration changed. Reload it and try again.","reload"],[403,"forbidden","Only the room's owner can change settings.",undefined],[500,"internal","Something went wrong. Try again.","retry"]])("R-3 %s %s", (status,code,text,action) => {
-  const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages).toEqual([text]);expect(result.action).toBe(action);
+  const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages.map(line=>say(line))).toEqual([text]);expect(result.action).toBe(action);
 });
 
 it("U-1 C-1 each request sends its own read; only the newest answer is shown", async()=>{

@@ -1,4 +1,4 @@
-import {t} from "./i18n";
+import {i18n, t} from "./i18n";
 // The one time format (contract UI-1 §4). With d = now − t: a time more than 45 s in the future (clock skew) is shown absolute,
 // never "in N min"; within 45 s it is "now"; up to an hour "N min"; then the local time on the same local day, "Mon 14:02" within
 // the previous 6 local days, "Oct 12" in the same local year, and "Oct 12, 2025" before that. Local days are midnights in the
@@ -16,9 +16,11 @@ const SECOND = 1000, MINUTE = 60 * SECOND, DAY_MS = 86_400_000;
 const formats = new Map<string, Intl.DateTimeFormat>();
 function format(locale: string | string[] | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   // The offset is in the key so a change of the system time zone (or a DST change) shows from the next render, as it always did.
-  const key = JSON.stringify([locale ?? null, options, new Date().getTimezoneOffset()]);
+  // With no locale given, the page's active language is the locale (AT-460 L-7).
+  const shown = locale ?? i18n.language;
+  const key = JSON.stringify([shown, options, new Date().getTimezoneOffset()]);
   let found = formats.get(key);
-  if (!found) { found = new Intl.DateTimeFormat(locale, options); formats.set(key, found); }
+  if (!found) { found = new Intl.DateTimeFormat(shown, options); formats.set(key, found); }
   return found;
 }
 

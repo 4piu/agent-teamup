@@ -1,7 +1,8 @@
 import {newRequestKey} from "./request-key";
 import {HTTPError, TransportResponseLostError} from "./transport";
 import type {Message, Question, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
+import type {Text} from "./words";
 import {t} from "./i18n";
 
 /** One question's unsent answer: chosen choice IDs and the custom text. */
@@ -86,7 +87,7 @@ export type QuestionFailure =
   /** The message no longer exists (its channel was deleted). */
   | {kind: "gone"}
   /** A definite refusal: nothing was saved. */
-  | {kind: "refused"; message: string};
+  | {kind: "refused"; message: Text};
 
 export function classifyQuestionFailure(error: unknown): QuestionFailure {
   if (error instanceof TransportResponseLostError) return {kind: "uncertain"};
@@ -96,10 +97,10 @@ export function classifyQuestionFailure(error: unknown): QuestionFailure {
     if (error.status === 409 && body?.code === "question_batch_closed") return {kind: "closed",
       state: typeof body.details?.state === "string" ? body.details.state : undefined,
       sequence: typeof body.details?.sequence === "number" ? body.details.sequence : undefined};
-    return {kind: "refused", message: failureText(error)};
+    return {kind: "refused", message: failureShown(error)};
   }
   // Anything else failed before a request left the browser.
-  return {kind: "refused", message: failureText(error)};
+  return {kind: "refused", message: failureShown(error)};
 }
 
 /** The browser storage this store can use: localStorage, or a test double. */

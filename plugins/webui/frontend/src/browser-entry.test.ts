@@ -1,5 +1,5 @@
 import {describe, it, expect, vi} from "vitest";
-import {locatorKey, validLocator, readLocator, resolveEntry, proveLocator, pairBrowser, uncertainPairing, type ProjectEntry} from "./browser-entry";
+import {locatorKey, validLocator, readLocator, resolveEntry, proveLocator, pairBrowser, uncertainPairingKey, type ProjectEntry} from "./browser-entry";
 const namespace = "n".repeat(43), prefix = `/projects/c/${namespace}/`;
 const entry: ProjectEntry = {projectID: "prj_test", publicPrefix: prefix};
 const id = `wcl_${"a".repeat(32)}`;
@@ -32,7 +32,7 @@ describe("metadata-first entry", () => {
     expect(fetcher.mock.calls.every(call => String(call[0]).endsWith("browser-session"))).toBe(true);
   });
   it("an uncertain pair has exact repair text and exactly one submission", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("lost"));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toThrow(new Error("Pairing may have worked. Go back to the project, or enter the new code."));expect(fetcher).toHaveBeenCalledTimes(1);
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("lost"));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toThrow("Pairing may have worked. Go back to the project, or enter the new code.");expect(fetcher).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({name:"Laptop",code:"ABCD-EFGH"});
   });
 });
@@ -44,11 +44,11 @@ it("auth errors keep safe launcher reasons without status suffixes or invented n
 it("a definitive pre-commit pairing failure is not mislabeled as an uncertain success",async()=>{
  const {HTTPError}=await import("./transport");
  for(const [code,status] of [["trust_unwritable",500],["pairing_unavailable",500],["stopping",503]] as const){const fetcher=vi.fn<typeof fetch>().mockResolvedValue(response({error:{code,message:"This browser was not paired."}},status));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toBeInstanceOf(HTTPError);expect(fetcher).toHaveBeenCalledTimes(1);}
- const uncertain=vi.fn<typeof fetch>().mockResolvedValue(response({error:{code:"unknown_proxy_failure"}},502));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",uncertain)).rejects.toThrow(uncertainPairing);expect(uncertain).toHaveBeenCalledTimes(1);
+ const uncertain=vi.fn<typeof fetch>().mockResolvedValue(response({error:{code:"unknown_proxy_failure"}},502));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",uncertain)).rejects.toMatchObject({text:{key:uncertainPairingKey}});expect(uncertain).toHaveBeenCalledTimes(1);
 });
 
 it("malformed pairing success has the frozen uncertainty repair, never a property exception",async()=>{
- for(const body of [null,{},[]]){const fetcher=vi.fn<typeof fetch>().mockResolvedValue(response(body));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toThrow(uncertainPairing);expect(fetcher).toHaveBeenCalledTimes(1);}
+ for(const body of [null,{},[]]){const fetcher=vi.fn<typeof fetch>().mockResolvedValue(response(body));await expect(pairBrowser(entry,"Laptop","ABCD-EFGH",fetcher)).rejects.toMatchObject({text:{key:uncertainPairingKey}});expect(fetcher).toHaveBeenCalledTimes(1);}
 });
 
 it("PLAINWORDS P-7 entry failures carry safe repair sentences",async()=>{

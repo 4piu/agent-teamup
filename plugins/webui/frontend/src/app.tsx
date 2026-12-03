@@ -17,7 +17,7 @@ import {ChannelRow} from "./channel-row";
 import {AgentsAfterRestartControl} from "./agents-after-restart";
 import {effectiveOrder} from "./sidebar-order";
 import {PaneNotes} from "./pane-notes";
-import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNoteText, createMessageRequest, humanize, ChannelDraftStore, emptyChannelDraft, readLastPriority, rememberPriority, teamupRefusalText, type ChannelDraft, replyRecipients, sameRecipients, unreadFor} from "./composition";
+import {activityLabel, isTeamupMail, messageSenderName, connectorBuildDiffers, connectorBuildNoteText, createMessageRequest, ChannelDraftStore, emptyChannelDraft, readLastPriority, rememberPriority, teamupRefusalText, type ChannelDraft, replyRecipients, sameRecipients, unreadFor} from "./composition";
 import {MemberRow} from "./member-row";
 import {WorkerRemovalArea} from "./worker-ui";
 import type {Channel, Member, Message, ReadState, RoomView, UnreadEntry} from "./types";
@@ -32,6 +32,7 @@ import {SettingsPanel} from "./runtime-ui";
 import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
+import {usePreference} from "./browser-storage";
 import {WebUISettings} from "./settings-webui";
 import {ConfigReload, ConfigSettings} from "./config-settings-ui";
 import {ProjectName} from "./project-name";
@@ -64,7 +65,8 @@ import {openModalSelector} from "./ui/modal";
 import {Alert, Badge, Button, Input, Menu, NoticeStack, Popover, Sheet, Textarea, Time, TruncatedText, useNarrow, usePhone, type Notice as StackNotice} from "./ui";
 import {formatDay} from "./time-format";
 import {UsageMeter, useUsageSummary} from "./usage-ui";
-import {failureText, lostStreamTextFn, roomTooOldTextFn} from "./failure";
+import {failureShown, lostStreamTextFn, roomTooOldTextFn} from "./failure";
+import {say, words, type Text} from "./words";
 import {RetainedMembers} from "./retained-members";
 import {stableMembers, type StableMembers} from "./stable-members";
 import {firstUnreadOpenDue, keyScrolls, opensAtFirstUnread, openingHold, pointerScrolls, useReadOnScroll} from "./read-on-scroll";
@@ -75,7 +77,7 @@ import {i18n, t, useT} from "./i18n";
 
 const noDraft = emptyChannelDraft({ids: [], aggregate: false}, "normal");
 
-interface AppProps { controller: RoomController; browserAccess?: BrowserAccess; /** R-17a: shown first in the overlay over the message list's foot when this browser cannot keep the project address. */ locatorNotice?: string }
+interface AppProps { controller: RoomController; browserAccess?: BrowserAccess; /** R-17a: shown first in the overlay over the message list's foot when this browser cannot keep the project address. */ locatorNotice?: Text }
 
 export function recipientPillIDs(recipients: string[], activeRecipientIDs: ReadonlySet<string>, audience: readonly string[] = []): string[] {
   const visible = recipients.filter((id) => activeRecipientIDs.has(id));
@@ -122,7 +124,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const mentionClosedAt=useRef<number|null>(null);
   const [composerForm,setComposerForm]=useState<HTMLFormElement|null>(null);
   const submittedDrafts = useRef(new Map<string, ChannelDraft>());
-  const [composeError, setComposeError] = useState<string>();
+  const [composeError, setComposeError] = useState<Text>();
   // Counts send attempts without a recipient; each restarts the shake.
   const [recipientError, setRecipientError] = useState(0);
   const recipientPickerRef = useRef<HTMLButtonElement>(null);
@@ -529,6 +531,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   useQuestionCount(controller, snapshot, room.questionListRevision);
   const channelArchived = (channelID: string) => { const channel = snapshot?.channels.find((item) => item.id === channelID); return Boolean(channel && (channel.status === "archived" || channel.archived_at)); };
   const theme = useTheme();
+  const [languageSetting, setLanguageSetting] = usePreference("language");
   const accent = useAccent();
   const motion = useMotion();
   const attachmentPolicy = useAttachmentLimits(controller, room.connection);
@@ -684,7 +687,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 
   const prepareReply = (message: Message, all: boolean) => {
     if (!snapshot || !draftChannelID || composeLocked) return;
-    if (isTeamupMail(message)) { setComposeError(teamupRefusalText()); return; }
+    if (isTeamupMail(message)) { setComposeError(words("composition.teamupRefusal")); return; }
     const reply = replyRecipients(message, snapshot, all, channelAudience, activeRecipientIDs);
     const everyone = reply.length === 1 && reply[0] === "*";
     editDraft({
@@ -741,7 +744,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     } catch (error) {
       if (controller.current().messageSubmissions?.[channelID]?.state !== "uncertain") {
         if (submitted) finishSubmission(channelID, submitted, false);
-        if (controller.current().selectedChannelID === channelID) setComposeError(failureText(error));
+        if (controller.current().selectedChannelID === channelID) setComposeError(failureShown(error));
       }
     } finally {
       if (controller.current().selectedChannelID === channelID) finishFocus();
@@ -800,7 +803,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       <div className="banner-actions">
       {/* Connection changes remain announced; the only visible indicator is
           the profile dot, which greys on a confirmed disconnect. */}
-      <p className="visually-hidden" role="status" aria-live="polite">{sidebar.announcement}</p>
+      <p className="visually-hidden" role="status" aria-live="polite">{say(sidebar.announcement)}</p>
       <div className="connection visually-hidden" data-state={room.connection} role="status" aria-live="polite">
         {connectionLabel(room)}
       </div>
@@ -860,7 +863,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       </div>
       {self && <div className="self-profile" aria-label={t("app.profile")}>
         {self.kind === "human" ? <HumanProfile member={self} choices={humanStatus} connection={room.connection} /> : <><Avatar memberID={self.id} size={32} /><strong title={self.display_name}>{self.display_name}</strong></>}
-        {humanStatus.error && <p className="status-error" role="alert"><span>{humanStatus.error}</span><IconButton icon="close" label={t("app.statusDismiss")} onClick={humanStatus.dismissError} /></p>}
+        {humanStatus.error && <p className="status-error" role="alert"><span>{t("status.updateFailed")}</span><IconButton icon="close" label={t("app.statusDismiss")} onClick={humanStatus.dismissError} /></p>}
         <MemberMenu profileMenu member={self} room={room} controller={controller} channelName={selected?.name} onMessage={() => composerRef.current?.focus()} onRemove={removal.open} />
       </div>}
     </div>
@@ -871,7 +874,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
       {(Object.keys(room.messageSubmissions ?? {}).some((channelID) => channelID !== selected?.id)) &&
       <div className="conversation-top" role="region" aria-label={t("app.channelNotices")} tabIndex={0}>
       {Object.entries(room.messageSubmissions ?? {}).filter(([channelID]) => channelID !== selected?.id).map(([channelID,pending]) =>
-        <div key={channelID} className="notice warning" role="status"><p>{t("app.inChannel", {name: snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID, message: pending.message})}</p>
+        <div key={channelID} className="notice warning" role="status"><p>{t("app.inChannel", {name: snapshot?.channels.find((channel) => channel.id === channelID)?.name ?? channelID, message: say(pending.message)})}</p>
           {pending.state === "uncertain" && <Button variant="outline" type="button" onClick={() => void retryMessage(channelID)}>{t("app.retry")}</Button>}
         </div>)}
       </div>}
@@ -906,7 +909,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           await controller.loadOlder();
         }}>
           {room.loadingOlder ? t("app.loading") : controller.olderError && room.connection === "connected" ? t("app.retry") : t("app.loadOlder")}
-        </Button>{controller.olderError && room.connection === "connected" && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={controller.olderError}>
+        </Button>{controller.olderError && room.connection === "connected" && !controller.olderErrorHidden && (!unreadError || unreadError.hidden) && <span className="error" role="alert" title={say(controller.olderError)}>
           {t("app.olderFailed")}<IconButton icon="close" label={t("app.historyDismiss")} onClick={event => {
             const focused = document.activeElement === event.currentTarget;
             controller.dismissOlderError();
@@ -930,14 +933,14 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
             })}</ol>}
         {room.hasNewer && <div className="history-paging"><Button variant="outline" className="load-newer" type="button" disabled={room.loadingOlder||room.loadingNewer} onClick={()=>void controller.loadNewer()}>
           {room.loadingNewer?t("app.loading"):controller.newerError&&room.connection==="connected"?t("app.retry"):t("app.loadNewer")}
-        </Button>{controller.newerError&&room.connection==="connected"&&!controller.newerErrorHidden&&<span className="error" role="alert" title={controller.newerError}>
+        </Button>{controller.newerError&&room.connection==="connected"&&!controller.newerErrorHidden&&<span className="error" role="alert" title={say(controller.newerError)}>
           {t("app.newerFailed")}<IconButton icon="close" label={t("app.newerDismiss")} onClick={()=>controller.dismissNewerError()}/>
         </span>}{controller.newerError&&room.connection==="connected"&&controller.newerErrorHidden&&<span className="error error-reserved" aria-hidden="true">{t("app.newerFailed")}<IconButton icon="close" label="" tabIndex={-1}/></span>}</div>}
 
       </section>
       {/* CO-23 and R-17a: these lines are laid over the foot of the list, directly above the composer, so their coming and going never moves the composer or its controls. The project-address line comes first. */}
       {(locatorNotice || (draftChannelID && drafts.storageRefused(draftChannelID))) && <PaneNotes>
-        {locatorNotice && <p className="locator-note" role="status">{locatorNotice}</p>}
+        {locatorNotice && <p className="locator-note" role="status">{say(locatorNotice)}</p>}
         {draftChannelID && drafts.storageRefused(draftChannelID) && <p className="draft-kept-note" role="status">{t("app.draftNotKept")}</p>}
       </PaneNotes>}
       {/* Shown whenever the reader is above the latest message, with the
@@ -1029,10 +1032,10 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           onDismiss={() => editDraft({sending: false, restoredSending: false})} />}
         {room.submission?.state === "sending" && files.length > 0 && <progress aria-label={t("app.uploadProgress")} max={room.submission.progress?.total}
           value={room.submission.progress?.total ? room.submission.progress.loaded : undefined} />}
-        {composeError && <p className="validation-error" role="alert">{composeError}</p>}
+        {composeError && <p className="validation-error" role="alert">{say(composeError)}</p>}
         {/* While a send is in flight the Send button shows a spinner; the
             notice is only for an uncertain send that needs a decision. */}
-        {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{room.submission.message}</p>
+        {room.submission && room.submission.state !== "sending" && <div className="notice warning" role="status"><p>{say(room.submission.message)}</p>
           {room.submission.state === "uncertain" && !terminalComposer && <div className="message-actions">
             <Button variant="outline" type="button" disabled={!composerConnected} onClick={() => void retryMessage(selected.id)}>{t("app.retry")}</Button>
           </div>}
@@ -1077,7 +1080,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           roomSettings={<ConfigSettings store={controller.configSettings}
             restartControl={<AgentsAfterRestartControl store={controller.agentsAfterRestart} />}
             roomInstructions={<RoomInstructionsSettings store={controller.roomInstructions} snapshot={snapshot} grouped={false} />} />}
-          webui={<WebUISettings notifications={notifications}
+          webui={<WebUISettings notifications={notifications} language={{setting: languageSetting, set: setLanguageSetting}}
             theme={theme} accent={accent} motion={motion} recipients={recipientDefault} receipts={receiptDisplay} sendKey={sendKey} historyScroll={historyScroll} markReadOnScroll={markReadOnScroll} errorReports={errorReports} />}
           access={browserAccess && <TrustedClientSettings access={browserAccess} />} />}</Presence>
   {removal.dialog}
@@ -1268,7 +1271,7 @@ export function backgroundNotices(room: RoomView, controller: Pick<RoomControlle
   if (room.outOfDate) notices.push({key: "out-of-date", tone: "warning", title: t("app.outOfDate"),
     action: {label: t("app.retry"), onClick: () => void controller.refreshOutOfDate()}});
   if (room.readMarks) notices.push({key: "read-marks", tone: "warning", title: t("app.readMarksFailed"),
-    detail: room.readMarks.retrying ? t("app.tryingAgain") : room.readMarks.reason || undefined,
+    detail: room.readMarks.retrying ? t("app.tryingAgain") : say(room.readMarks.reason) || undefined,
     action: room.readMarks.retrying ? undefined : {label: t("app.tryAgain"), onClick: () => void controller.retryReadMarks()}});
   return notices;
 }

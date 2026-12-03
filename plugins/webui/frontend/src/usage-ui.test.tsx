@@ -9,7 +9,7 @@ it("F-1 touch toggles the pinned gauge after a live update, while outside touch 
   vi.stubGlobal("matchMedia", (query: string) => ({matches: query === "(hover: none)", addEventListener() {}, removeEventListener() {}}));
   const host = document.createElement("div"), root = createRoot(host);
   document.body.append(host);
-  const line = (percent: number): UsageLine => ({key: "claude:weekly", app: "Claude", window: "weekly", text: `Claude weekly ${percent}%`, percent, fresh: true, warn: false, observedAt: "2026-11-18T12:00:00Z", resetsAt: null, noticeTitle: ""});
+  const line = (percent: number): UsageLine => ({key: "claude:weekly", app: "Claude", window: "weekly", windowCapital: "Weekly", text: `Claude weekly ${percent}%`, percent, fresh: true, warn: false, observedAt: "2026-11-18T12:00:00Z", resetsAt: null, noticeTitle: ""});
   const tap = async (target: Element) => {
     for (const type of ["pointerdown", "touchstart", "pointerup", "touchend", "mousedown", "mouseup", "click"]) {
       const event = new MouseEvent(type, {bubbles: true, cancelable: true, button: 0, detail: 1});
@@ -45,13 +45,13 @@ it("capitalizes the visible usage window names (UW-6)", async () => {
   document.body.append(host);
   const root = createRoot(host);
   const entries = [
-    {app: "Antigravity", window: "5-hour (Claude/GPT)"},
-    {app: "Antigravity", window: "weekly (Gemini)"},
-    {app: "Copilot", window: "monthly"},
-    {app: "Copilot", window: "1440-minute"},
+    {app: "Antigravity", window: "5-hour (Claude/GPT)", windowCapital: "5-hour (Claude/GPT)"},
+    {app: "Antigravity", window: "weekly (Gemini)", windowCapital: "Weekly (Gemini)"},
+    {app: "Copilot", window: "monthly", windowCapital: "Monthly"},
+    {app: "Copilot", window: "1440-minute", windowCapital: "1440-minute"},
   ];
-  const lines: UsageLine[] = entries.map(({app, window}) => ({
-    app, window, key: `${app}:${window}`, text: `${app} · ${window} 32%`,
+  const lines: UsageLine[] = entries.map(({app, window, windowCapital}) => ({
+    app, window, windowCapital, key: `${app}:${window}`, text: `${app} · ${window} 32%`,
     percent: 32, fresh: true, warn: false, observedAt: "2026-11-30T12:00:00Z",
     resetsAt: null, noticeTitle: "",
   }));

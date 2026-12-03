@@ -1,17 +1,19 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from "react";
 import {roomPermissions} from "./admin";
-import {activityLabel, humanize} from "./composition";
+import {activityLabel} from "./composition";
 import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
+import {releaseLabelText} from "./runtime";
 import {Icon, IconButton} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
 import {Alert, Badge, Button, Dialog, InfoTip, Input, Select, Tab, Tabs, TruncatedText} from "./ui";
 import {formatTime} from "./time-format";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {attachmentBytes} from "./bytes";
 import {Presence} from "./presence";
 import {i18n, t, useT} from "./i18n";
 import {Trans} from "react-i18next";
+import {say, valueText, type Text} from "./words";
 
 /** Settings retains plugin administration and diagnostics; worker commands belong to the member controls. */
 type SettingsTab = "webui" | "room" | "access" | "attachments" | "plugins" | "diagnostics";
@@ -95,14 +97,14 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
   useEffect(() => { if (allowed && part === "plugins") void controller.runtime.refreshReleases(); }, [controller, allowed, part]);
   if (!snapshot || !allowed) return null;
   if (part === "plugins") return <>
-    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
+    {runtime.error && <Alert tone="error" title={say(runtime.error)} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
     <PluginList runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error} />
   </>;
   return <div className="diagnostics">
-    {runtime.storageError ? <Alert tone="error" title={runtime.storageError} className="storage-notice" />
+    {runtime.storageError ? <Alert tone="error" title={say(runtime.storageError)} className="storage-notice" />
       : runtime.storage && runtime.storage.attachments_bytes > runtime.storage.attachments_warn_bytes
         && <Alert tone="warning" title={t("runtime.attachmentsUse", {size: attachmentBytes(runtime.storage.attachments_bytes)})} className="storage-notice" />}
-    {runtime.error && <Alert tone="error" title={runtime.error} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
+    {runtime.error && <Alert tone="error" title={say(runtime.error)} onDismiss={() => controller.runtime.dismissError()} dismissLabel={t("runtime.dismissError")} />}
     <section className="diagnostics-plugins" aria-labelledby="plugins-heading"><div className="runtime-group-heading"><h3 id="plugins-heading">{t("runtime.plugins")}</h3><Button variant="outline" size="sm" disabled={runtime.loading} onClick={()=>void controller.runtime.refresh()}>{t("runtime.refresh")}</Button></div><div className="runtime-plugin-list">{runtime.plugins.map(plugin=><PluginCard key={plugin.plugin_id} plugin={plugin} runtime={runtime} controller={controller} membersAvailable={room.connection==="connected"&&!room.error}/>)}</div></section>
   </div>;
 }
@@ -159,7 +161,7 @@ export function newerRelease(release: string, pinned?: string): boolean {
 
 export function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const t = useT();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const [confirmOff, setConfirmOff] = useState<PluginStatus>();
   const [confirm, setConfirm] = useState<{plugin: PluginStatus; version?: string}>();
   const act = (run: () => Promise<void>) => { setError(undefined); void run().catch((cause) => setError(describe(cause))); };
@@ -172,7 +174,7 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
     {runtime.releasesLoading ? <p role="status">{t("runtime.checkingReleases")}</p>
       : releaseRead?.releases_state === "none" ? <p role="status">{t("runtime.noReleases")}</p>
       : releaseRead?.releases_state === "unreachable" ? <p role="status">{t("runtime.releasesUnreachable")} <Button variant="outline" disabled={busy} onClick={() => void controller.runtime.refreshReleases()}>{t("runtime.retry")}</Button></p> : null}
-    {(error || runtime.changeError) && <Alert tone="error" title={runtime.changeError ?? error!} onDismiss={() => {setError(undefined); controller.runtime.dismissChangeError();}} dismissLabel={t("runtime.dismissError")} detail={runtime.releaseRetry && <Button variant="outline" disabled={allBusy} onClick={() => act(() => controller.runtime.retryReleaseChange())}>{t("runtime.retry")}</Button>} />}
+    {(error || runtime.changeError) && <Alert tone="error" title={say(runtime.changeError ?? error!)} onDismiss={() => {setError(undefined); controller.runtime.dismissChangeError();}} dismissLabel={t("runtime.dismissError")} detail={runtime.releaseRetry && <Button variant="outline" disabled={allBusy} onClick={() => act(() => controller.runtime.retryReleaseChange())}>{t("runtime.retry")}</Button>} />}
     {runtime.plugins.length === 0 ? <p>{runtime.loading ? t("runtime.loading") : t("runtime.noPlugins")}</p> : <ul className="plugin-list">{runtime.plugins.map((plugin) => {
       const name = pluginName(plugin);
       const purpose = pluginNames(plugin.plugin_id)?.[1] ?? (name === plugin.plugin_id ? "" : plugin.plugin_id);
@@ -184,8 +186,8 @@ export function PluginList({runtime, controller,membersAvailable}: {runtime: Run
       const release = available && releaseRead.plugins.find(p => p.plugin_id === plugin.plugin_id);
       const newer = release && newerRelease(release.newest_version, plugin.observed_version);
       return <li key={plugin.plugin_id} className="plugin-row">
-        <div className="plugin-copy"><strong>{name}</strong>{/* A warning outranks a client note on the row: row warnings need a room-run plugin (`!client`) or a stopped-unconfirmed one, which a client's answer note never accompanies. */}{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{runtime.clientNotes[plugin.plugin_id]}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
-        <Badge className="plugin-state">{changing ? t("runtime.pendingLabel", {label: changing}) : pending ? t("runtime.pendingLabel", {label: pending}) : pluginStateText(plugin)}</Badge>
+        <div className="plugin-copy"><strong>{name}</strong>{/* A warning outranks a client note on the row: row warnings need a room-run plugin (`!client`) or a stopped-unconfirmed one, which a client's answer note never accompanies. */}{rowWarning(plugin, client) ? <InfoTip kind="warning" label={name}>{rowWarning(plugin, client)}</InfoTip> : runtime.clientNotes?.[plugin.plugin_id] ? <InfoTip kind="info" label={name}>{say(runtime.clientNotes[plugin.plugin_id])}</InfoTip> : null}{purpose && <span className="hint"> {purpose}</span>}</div>
+        <Badge className="plugin-state">{changing ? t("runtime.pendingLabel", {label: releaseLabelText(changing)}) : pending ? t("runtime.pendingLabel", {label: valueText("runtime.pending", pending)}) : pluginStateText(plugin)}</Badge>
         {plugin.observed_version && <p className="hint plugin-version">{!client && plugin.running_version && plugin.running_version !== plugin.observed_version ? t("runtime.versionRunning", {version: plugin.observed_version, running: plugin.running_version}) : t("runtime.version", {version: plugin.observed_version})}</p>}
         {(!client || newer || !webui) && <div className="plugin-actions">
           {!client && <>
@@ -240,7 +242,7 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
         }}/>
       </div>
       <p role="status">{runtime.packageChecking ? t("runtime.checkingPackage") : installing ? t("runtime.installingPackage", {name: packageName(installing), version: installing.plugin_version}) : ""}</p>
-      {runtime.packageError && <p role="alert">{runtime.packageError}</p>}
+      {runtime.packageError && <p role="alert">{say(runtime.packageError)}</p>}
       <Presence>{pack && <PackageConfirmation pack={pack} runtime={runtime} controller={controller} membersAvailable={membersAvailable}/>}</Presence>
     </div>
   </section>;
@@ -296,7 +298,7 @@ export function pluginStateText(plugin:PluginStatus):string {
   if(plugin.runtime_reason==="stop_unconfirmed")return t("runtime.state.stopUnconfirmed");
   if(plugin.component_kind==="client")return t("runtime.state.fromTerminal");
   if(!plugin.enabled)return t("runtime.state.off");
-  if(plugin.runtime_state==="running")return plugin.service_availability&&plugin.service_availability!=="ready"?t("runtime.state.onAvail",{availability:plugin.service_availability}):t("runtime.state.on");
+  if(plugin.runtime_state==="running")return plugin.service_availability&&plugin.service_availability!=="ready"?t("runtime.state.onAvail",{availability:valueText("runtime.availability", plugin.service_availability)}):t("runtime.state.on");
   const failure=plugin.last_failure,reason=plugin.runtime_reason;
   return failure&&reason?t("runtime.state.notRunningBoth",{failure,reason}):failure?t("runtime.state.notRunningFailure",{failure}):reason?t("runtime.state.notRunningReason",{reason}):t("runtime.state.notRunning");
 }
@@ -310,13 +312,13 @@ export function runningVersionText(plugin: PluginStatus): string {
 export function runtimeRowText(plugin: PluginStatus): string {
   if (plugin.component_kind === "client") return t("runtime.state.fromTerminal");
   if (plugin.runtime_reason === "stop_unconfirmed") return t("runtime.state.stopUnconfirmed");
-  const state = plugin.runtime_state ?? t("runtime.notStarted");
+  const state = plugin.runtime_state ? valueText("runtime.runtimeState", plugin.runtime_state) : t("runtime.notStarted");
   return plugin.runtime_reason ? t("runtime.stateReason", {state, reason: plugin.runtime_reason}) : state;
 }
 
 export function PluginCard({plugin, runtime, controller,membersAvailable}: {plugin: PluginStatus; runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const t = useT();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Text>();
   const card = useRef<HTMLDivElement>(null), name = useRef<HTMLSpanElement>(null);
   const [tipAt, setTipAt] = useState<{left: number; top: number}>();
   useLayoutEffect(() => {
@@ -340,12 +342,12 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
   const warning = detailWarning(plugin);
   // The ⚠ is a button, so it can't sit inside the summary (axe nested-interactive); it is placed right after the name instead. It comes first in the DOM, so in the tab order it sits next to the summary.
   return <div className={warning ? "runtime-card runtime-card-warned" : "runtime-card"} ref={card}>{warning && <span className="runtime-card-tip" style={tipAt ? {insetInlineStart: tipAt.left, insetBlockStart: tipAt.top} : undefined}><InfoTip kind="warning" label={pluginName(plugin)}>{warning}</InfoTip></span>}<details><summary className="ui-details-summary"><Icon name="caret-down" /><strong><span ref={name}>{pluginName(plugin)}</span></strong><Badge>{plugin.enabled ? t("runtime.stateEnabled", {state: plugin.state}) : plugin.state}</Badge></summary>
-    <dl className="detail-grid"><dt>{t("runtime.kind")}</dt><dd>{plugin.component_kind ?? t("runtime.unknown")}</dd><dt>{t("runtime.selectedVersion")}</dt><dd>{plugin.observed_version ?? t("runtime.none")}</dd><dt>{t("runtime.selectedManifest")}</dt><dd>{plugin.manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.runningVersion")}</dt><dd>{runningVersionText(plugin)}</dd><dt>{t("runtime.pinnedManifest")}</dt><dd>{plugin.pinned_manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.enabledRow")}</dt><dd>{plugin.enabled ? t("runtime.yes") : t("runtime.no")}</dd><dt>{t("runtime.runtime")}</dt><dd>{runtimeRowText(plugin)}</dd><dt>{t("runtime.serviceAvailability")}</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? t("runtime.unknown") : t("runtime.notApplicable")}</dd></dl>
+    <dl className="detail-grid"><dt>{t("runtime.kind")}</dt><dd>{plugin.component_kind ? valueText("runtime.kind", plugin.component_kind) : t("runtime.unknown")}</dd><dt>{t("runtime.selectedVersion")}</dt><dd>{plugin.observed_version ?? t("runtime.none")}</dd><dt>{t("runtime.selectedManifest")}</dt><dd>{plugin.manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.runningVersion")}</dt><dd>{runningVersionText(plugin)}</dd><dt>{t("runtime.pinnedManifest")}</dt><dd>{plugin.pinned_manifest_path ?? t("runtime.none")}</dd><dt>{t("runtime.enabledRow")}</dt><dd>{plugin.enabled ? t("runtime.yes") : t("runtime.no")}</dd><dt>{t("runtime.runtime")}</dt><dd>{runtimeRowText(plugin)}</dd><dt>{t("runtime.serviceAvailability")}</dt><dd>{plugin.enabled && plugin.component_kind === "service" ? plugin.service_availability ?? t("runtime.unknown") : t("runtime.notApplicable")}</dd></dl>
     {plugin.last_failure && <p className="validation-error">{t("runtime.lastFailure", {failure: plugin.last_failure})}</p>}
     <p>{t("runtime.managedAdapters", {adapters: plugin.managed_adapters.map(adapterLabel).join(", ") || t("runtime.none")})}</p>
     {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />{t("runtime.resourceDisclosure")}</summary><pre>{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
-    {error && <Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel={t("runtime.dismissError")} />}{pending && <p role="status">{t("runtime.pendingStatus", {pending})}</p>}
+    {error && <Alert tone="error" title={say(error)} onDismiss={() => setError(undefined)} dismissLabel={t("runtime.dismissError")} />}{pending && <p role="status">{t("runtime.pendingStatus", {pending: valueText("runtime.pending", pending)})}</p>}
     <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>{t("runtime.enable")}</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label={t("runtime.enable")}><Trans i18n={i18n} i18nKey="runtime.discordConfigure" components={{code: <code>teamup plugin configure teamup.discord-bridge</code>}} /></InfoTip>}
       {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>{t("runtime.disable")}</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>{t("runtime.stopOwned")}</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label={t("runtime.restartExplicitly")} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>{t("runtime.restartExplicitly")}</Button>}</>}</div></> : <p>{t("runtime.clientNote")}</p>}
   </details></div>;
@@ -364,12 +366,12 @@ export function restartImpact(members:Member[]|undefined):RestartImpact {
 
 export function ManagerRestartButton({plugin,controller,disabled,label,membersAvailable}:{plugin:PluginStatus;controller:RoomController;disabled?:boolean;label?:string;membersAvailable?:boolean}){
   const t=useT();
-  const [open,setOpen]=useState(false),[room,setRoom]=useState(()=>controller.current()),[error,setError]=useState<string>();
+  const [open,setOpen]=useState(false),[room,setRoom]=useState(()=>controller.current()),[error,setError]=useState<Text>();
   useEffect(()=>open?controller.subscribe(setRoom):undefined,[controller,open]);
   const available=membersAvailable??(room.connection==="connected"&&!room.error);
   const impact=restartImpact(available&&room.snapshot&&room.live?room.live.members:undefined);
   const restart=()=>{setOpen(false);setError(undefined);void controller.runtime.pluginAction(plugin.plugin_id,"restart").catch(cause=>setError(describe(cause)));};
-  return <>{error&&<Alert tone="error" title={error} onDismiss={() => setError(undefined)} dismissLabel={t("runtime.dismissError")} />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label ?? t("runtime.restart")}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?t("runtime.restartApplyTitle"):t("runtime.restartManagerTitle")} confirmLabel={t("runtime.restart")} onClose={()=>setOpen(false)} onConfirm={restart}>
+  return <>{error&&<Alert tone="error" title={say(error)} onDismiss={() => setError(undefined)} dismissLabel={t("runtime.dismissError")} />}<Button variant="outline" type="button" disabled={disabled} onClick={()=>{setRoom(controller.current());setOpen(true);}}>{label ?? t("runtime.restart")}</Button>{open&&<Dialog open actions="footer" title={plugin.restart_needed?t("runtime.restartApplyTitle"):t("runtime.restartManagerTitle")} confirmLabel={t("runtime.restart")} onClose={()=>setOpen(false)} onConfirm={restart}>
     <ManagerImpactText impact={impact}/>
   </Dialog>}</>;
 }
@@ -387,4 +389,4 @@ function ManagerImpactText({impact}:{impact:RestartImpact}) { const t=useT(); re
 function adapterLabel(adapter: ManagedAdapter): string { return `${adapter.adapter_id}/${adapter.adapter_version}/${adapter.subject_namespace}`; }
 
 
-function describe(error:unknown):string {return failureText(error);}
+function describe(error:unknown):Text {return failureShown(error);}

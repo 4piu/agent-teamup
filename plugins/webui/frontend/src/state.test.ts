@@ -1,9 +1,10 @@
 import {describe, expect, it, vi} from "vitest";
 import {readReceipts, unreadFor} from "./composition";
-import {goneText, serverText, unreachableText} from "./failure";
+import {goneTextFn, serverTextFn, unreachableTextFn} from "./failure";
 import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
 import type {SeenResponse, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot, UnreadSummary} from "./types";
 import {batch} from "./question-fixtures";
+import {say, words} from "./words";
 
 describe("attachment limits from the running configuration", () => {
   const document = () => ({revision: "abcdef012345", templates: {}, plugins: {}, entries: [
@@ -478,7 +479,7 @@ describe("PAGESCALE concurrent paging and unread progress",()=>{
   retryFollowup.reject(new HTTPError(503,"unavailable"));await retry;
   const actual={count:c.current().newerCount,tail:c.current().messages.slice(-4).map(m=>m.accepted_sequence),error:c.newerError};
   c.stop();
-  expect(actual).toMatchObject({count:1,tail:[400,401,402,404],error:expect.any(String)});
+  expect(actual).toMatchObject({count:1,tail:[400,401,402,404],error:expect.anything()});
  });
  it("Retry repeats the latest-page read even when no arrivals followed publication",async()=>{
   const {t,c,reading,second}=await followUp();
@@ -1080,8 +1081,8 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     await controller.loadOlder(true);
-    expect(controller.olderError).toBe(unreachableText);
-    expect(controller.olderError).not.toContain("page unavailable");
+    expect(say(controller.olderError)).toBe(unreachableTextFn());
+    expect(say(controller.olderError)).not.toContain("page unavailable");
     const count = transport.requests.length;
     await controller.loadOlder(true);
     await controller.loadOlder(true);
@@ -1120,12 +1121,12 @@ describe("RoomController synchronization", () => {
     const before = transport.requests.length;
     controller.dismissOlderError();
     expect(controller.olderErrorHidden).toBe(true);
-    expect(controller.olderError).toBe(serverText);
+    expect(say(controller.olderError)).toBe(serverTextFn());
     await controller.loadOlder(true);
     expect(transport.requests).toHaveLength(before);
     await controller.loadOlder();
     expect(controller.olderErrorHidden).toBe(false);
-    expect(controller.olderError).toBe(goneText);
+    expect(say(controller.olderError)).toBe(goneTextFn());
     controller.dismissOlderError();
     await controller.loadOlder();
     expect(controller.olderError).toBeUndefined();
@@ -1326,7 +1327,7 @@ describe("message admission", () => {
     await controller.start();
     await expect(controller.submitMessage(request)).rejects.toBeInstanceOf(TransportResponseLostError);
     expect(controller.current().submission?.state).toBe("uncertain");
-    expect(controller.current().submission?.message).toBe("It may have been sent. Retry won't send it twice.");
+    expect(say(controller.current().submission?.message)).toBe("It may have been sent. Retry won't send it twice.");
     await expect(controller.submitMessage({...request, content: {format: "text/plain", text: "different"}})).rejects.toThrow("Resolve the previous exact message");
     expect(transport.calls.filter((item) => item.path === "/api/v1/messages" && item.init?.method === "POST")).toHaveLength(1);
     await controller.retryUncertainMessage();
@@ -1841,9 +1842,9 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       const {transport,controller}=await started();
       transport.seenResponses=[new HTTPError(500),new HTTPError(500)];
       await controller.markPresentedSeen(["msg_1","msg_2"]);
-      expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+      expect(controller.current().readMarks).toEqual({reason:words("failure.server"),retrying:false});
       await controller.retryReadMarks();
-      expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+      expect(controller.current().readMarks).toEqual({reason:words("failure.server"),retrying:false});
       await controller.retryReadMarks();
       expect(posts(transport,"/inbox:seen").map(c=>(JSON.parse(String(c.init?.body)) as {ids:string[]}).ids)).toEqual([["msg_1","msg_2"],["msg_1","msg_2"],["msg_1","msg_2"]]);
       expect(controller.current().readMarks).toBeUndefined();
@@ -1890,7 +1891,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
         const refused=await started();
         refused.transport.seenResponses=[wrapped500];
         await refused.controller.markPresentedSeen(["msg_1"]);
-        expect(refused.controller.current().readMarks).toEqual({reason:expect.any(String),retrying:false});
+        expect(refused.controller.current().readMarks).toEqual({reason:expect.anything(),retrying:false});
         for (const answer of [new HTTPError(502,outage),new TransportResponseLostError(new HTTPError(502,outage))]) {
           const down=await started();
           down.transport.seenResponses=[answer];
@@ -1907,7 +1908,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
         const {transport,controller}=await started();
         transport.seenResponses=[new HTTPError(500)];
         await controller.markPresentedSeen(["msg_1"]);
-        expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+        expect(controller.current().readMarks).toEqual({reason:words("failure.server"),retrying:false});
         spy.mockRestore();
       });
       it("clears an earlier notice when the automatic resend saves everything",async()=>{
@@ -1926,7 +1927,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
         transport.seenResponses=[unreachable(),new HTTPError(500)];
         await controller.markPresentedSeen(["msg_1"]);
         source.emit("live.snapshot",live());await settle();
-        expect(controller.current().readMarks).toEqual({reason:serverText,retrying:false});
+        expect(controller.current().readMarks).toEqual({reason:words("failure.server"),retrying:false});
         const quiet=await started();
         quiet.transport.seenResponses=[unreachable(),unreachable()];
         await quiet.controller.markPresentedSeen(["msg_1"]);

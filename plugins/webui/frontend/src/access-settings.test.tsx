@@ -6,7 +6,8 @@ import {renderedMarkup} from "./test-render";
 Element.prototype.scrollIntoView = () => {};
 import {describe, expect, it, vi} from "vitest";
 import {OwnWording} from "./failure";
-import {afterOptions, afterPresets, codeCopied, codeCopyFailed, copyPairingCode, defaultAfterDays, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
+import {say} from "./words";
+import {afterOptions, afterPresets, copyPairingCode, defaultAfterDays, expiryText, PairingCodeBlock, saveExpiry} from "./trusted-clients-settings";
 import * as trustedModule from "./trusted-clients-settings";
 import {WebUISettings} from "./settings-webui";
 import type {BrowserAccess} from "./browser-session";
@@ -41,7 +42,7 @@ describe("the After choices", () => {
   });
   it("reports a failed save with its message", async () => {
     expect(await saveExpiry(async () => { throw new OwnWording("Trusted browsers changed elsewhere. Review the list and try again."); }, "30")).toBe("Trusted browsers changed elsewhere. Review the list and try again.");
-    expect(await saveExpiry(async () => { throw "odd"; }, "30")).toBe("Something went wrong on this page. Reload it.");
+    expect(say(await saveExpiry(async () => { throw "odd"; }, "30"))).toBe("Something went wrong on this page. Reload it.");
   });
 });
 
@@ -98,11 +99,11 @@ describe("the pairing code", () => {
     vi.stubGlobal("navigator", {});
     Object.defineProperty(document, "execCommand", {configurable: true, value: execCommand});
     try {
-      expect(await copyPairingCode(text)).toBe(codeCopied);
+      expect(say(await copyPairingCode(text))).toBe("Code copied.");
       expect(document.activeElement).toBe(button);
       expect(document.querySelector("textarea")).toBeNull();
       execCommand.mockReturnValueOnce(false);
-      expect(await copyPairingCode(text)).toBe(codeCopyFailed);
+      expect(say(await copyPairingCode(text))).toBe("Copying failed; select the code instead.");
       expect(execCommand).toHaveBeenCalledTimes(2);
       expect(document.activeElement).toBe(button);
       expect(document.querySelector("textarea")).toBeNull();
@@ -116,12 +117,10 @@ describe("the pairing code", () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", {clipboard: {writeText}});
     try {
-      expect(await copyPairingCode("ABCD-1234")).toBe(codeCopied);
+      expect(say(await copyPairingCode("ABCD-1234"))).toBe("Code copied.");
       expect(writeText).toHaveBeenCalledWith("ABCD-1234");
-      expect(codeCopied).toBe("Code copied.");
       writeText.mockRejectedValueOnce(new Error("denied"));
-      expect(await copyPairingCode("ABCD-1234")).toBe(codeCopyFailed);
-      expect(codeCopyFailed).toBe("Copying failed; select the code instead.");
+      expect(say(await copyPairingCode("ABCD-1234"))).toBe("Copying failed; select the code instead.");
     } finally {
       vi.unstubAllGlobals();
     }

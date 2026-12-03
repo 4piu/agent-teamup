@@ -3,6 +3,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it, vi} from "vitest";
 import {chooseMove, DragHandle, DragSession, OrderNotice, reorderItems, useReorder, type Reorder} from "./sidebar-order-ui";
 import {dropIndex, moveTo, SidebarOrderStore} from "./sidebar-order";
+import {words} from "./words";
 
 function capture(shown: string[], busy = false, saved: string[] = []) {
   const save = vi.fn();
@@ -23,9 +24,9 @@ describe("keyboard and menu moves", () => {
     const down = key("ArrowDown", {altKey: true});
     reorder.rowProps("b").onKeyDownCapture!(down);
     expect(down.preventDefault).toHaveBeenCalled();
-    expect(save).toHaveBeenLastCalledWith("channels", ["a", "c", "b"], "Moved #b below #c");
+    expect(save).toHaveBeenLastCalledWith("channels", ["a", "c", "b"], words("sidebar.movedBelow", {name: "#b", other: "#c"}));
     reorder.rowProps("b").onKeyDownCapture!(key("ArrowUp", {altKey: true}));
-    expect(save).toHaveBeenLastCalledWith("channels", ["b", "a", "c"], "Moved #b above #a");
+    expect(save).toHaveBeenLastCalledWith("channels", ["b", "a", "c"], words("sidebar.movedAbove", {name: "#b", other: "#a"}));
   });
   it("ignores plain arrows, other modifiers, the edges and a save in flight", () => {
     const {reorder, save} = capture(["a", "b", "c"]);
@@ -42,9 +43,9 @@ describe("keyboard and menu moves", () => {
   it("the menu moves, and names why a move is not available", () => {
     const {reorder, save} = capture(["a", "b", "c"]);
     reorder.menuOrder("b").up();
-    expect(save).toHaveBeenLastCalledWith("channels", ["b", "a", "c"], "Moved #b above #a");
+    expect(save).toHaveBeenLastCalledWith("channels", ["b", "a", "c"], words("sidebar.movedAbove", {name: "#b", other: "#a"}));
     reorder.menuOrder("b").down();
-    expect(save).toHaveBeenLastCalledWith("channels", ["a", "c", "b"], "Moved #b below #c");
+    expect(save).toHaveBeenLastCalledWith("channels", ["a", "c", "b"], words("sidebar.movedBelow", {name: "#b", other: "#c"}));
     expect(reorder.menuOrder("b")).toMatchObject({upUnavailable: undefined, downUnavailable: undefined});
     expect(reorder.menuOrder("a").upUnavailable).toBe("It is already first.");
     expect(reorder.menuOrder("c").downUnavailable).toBe("It is already last.");

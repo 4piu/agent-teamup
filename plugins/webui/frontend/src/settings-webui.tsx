@@ -1,12 +1,15 @@
 import type {RecipientDefault, SendKey} from "./preferences";
 import {accentPresets, type AccentID} from "./accent-presets";
 import type {ThemeChoice} from "./theme";
-import {motionChoices, motionLabels, type MotionChoice} from "./motion";
+import {motionChoices, motionLabel, type MotionChoice} from "./motion";
 import {notificationHint, type NotificationSupport} from "./notifications";
 import {useT} from "./i18n";
-import {Checkbox, FormRow, FormSection, Input, Radio, Switch} from "./ui";
+import {chooseLanguage, languageSettings, type LanguageSetting} from "./language";
+import {languageNames} from "./language-runtime";
+import {Checkbox, FormRow, FormSection, Input, Radio, Select, Switch} from "./ui";
 
 interface Props {
+  language?: {setting: LanguageSetting; set: (setting: LanguageSetting) => void};
   theme: {theme: ThemeChoice; set: (theme: ThemeChoice) => void};
   accent: {accent: AccentID; set: (accent: AccentID) => void};
   motion: {motion: MotionChoice; set: (motion: MotionChoice) => void};
@@ -20,9 +23,16 @@ interface Props {
 }
 
 /** Settings → Web UI: this browser's own choices, remembered here (owner, 2026-10-13). */
-export function WebUISettings({theme, accent, motion, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications, errorReports}: Props) {
+export function WebUISettings({language, theme, accent, motion, recipients, receipts, sendKey, historyScroll, markReadOnScroll, notifications, errorReports}: Props) {
   const t = useT();
   return <div className="webui-settings">
+    {language && <FormSection title={t("settings.language")}>
+      <FormRow label={t("settings.language")} htmlFor="settings-language" help={chooseLanguage(language.setting, navigator.languages ?? []) === "en" ? undefined : t("settings.language.aiNote")}>
+        <Select id="settings-language" value={language.setting} onChange={(event) => language.set(event.target.value as LanguageSetting)}>
+          {languageSettings.map((value) => <option key={value} value={value}>{value === "auto" ? t("settings.language.auto") : languageNames[value]}</option>)}
+        </Select>
+      </FormRow>
+    </FormSection>}
     <FormSection title={t("settings.appearance")} className="appearance">
       <FormRow radios label={t("settings.theme")}><div className="appearance-group">
         {(["system", "light", "dark"] as const).map((value) => <Radio key={value} name="theme" checked={theme.theme === value} onChange={() => theme.set(value)}
@@ -34,7 +44,7 @@ export function WebUISettings({theme, accent, motion, recipients, receipts, send
           <span className="swatch" aria-hidden="true" />{preset.label}</label>)}</div>
       </div></FormRow>
       <FormRow radios label={t("settings.animations")}><div className="appearance-group">
-        {motionChoices.map((value) => <Radio key={value} name="animations" checked={motion.motion === value} onChange={() => motion.set(value)} label={motionLabels[value]} />)}
+        {motionChoices.map((value) => <Radio key={value} name="animations" checked={motion.motion === value} onChange={() => motion.set(value)} label={motionLabel(value)} />)}
       </div></FormRow>
     </FormSection>
     {notifications && <FormSection title={t("settings.notifications")}>

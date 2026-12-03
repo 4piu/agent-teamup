@@ -1,6 +1,7 @@
 import {launcherJSON, type Fetcher, type ProjectEntry} from "./browser-entry";
 import {HTTPError, reconnectDelay, type EventSourceLike, type BrowserSession} from "./transport";
 import {t} from "./i18n";
+import {isKey, say, words, type Text} from "./words";
 export type AccessState = "activating" | "ready" | "network" | "denied";
 export function authDenied(error: unknown): boolean {
   if (!(error instanceof HTTPError) || error.status !== 401) return false;
@@ -17,8 +18,8 @@ function replacedRefusal(): HTTPError {
 export const activationTimeoutMs = 10_000;
 /** After one failed attempt a single silent retry follows this long later; only a second failure shows the overlay. */
 export const activationRetryDelayMs = 1_000;
-export const unreachableMessage = () => t("browserSession.unreachable");
-const selfRevokedMessage = () => t("browserSession.revoked");
+export const unreachableMessage = () => words("browserSession.unreachable");
+const selfRevokedMessage = () => words("browserSession.revoked");
 const invalidActivation = () => t("browserSession.invalidActivation");
 // Decision: a gate outside React owns activation, not component effects, and it is never left "activating" for ever.
 // Serves: visible-return activation finishes before Seen writes/uploads, and a trusted browser goes straight to the app.
@@ -33,7 +34,7 @@ export class BrowserAccess implements BrowserSession {
   readonly loadID = randomBrowserID();
   csrfToken = "";
   state: AccessState = "activating";
-  error = "";
+  error: Text = "";
   private generation = 0;
   private visible: boolean;
   private gate: Promise<void> = Promise.resolve();
@@ -131,7 +132,7 @@ export class BrowserAccess implements BrowserSession {
       const gate = this.gate, generation = this.generation;
       await gate;
       if (generation !== this.generation || gate !== this.gate) continue;
-      if (this.state !== "ready") throw new Error(this.error || t("browserSession.pending"));
+      if (this.state !== "ready") throw new Error(say(this.error) || t("browserSession.pending"));
       // Bind refusal to this exact ready gate, before resolving its waiter.
       // Serves: old fetch/XHR denials cannot retire a newer activation.
       // Evidence: held401 ordering repro. Alternative: capture after await races.
@@ -177,7 +178,7 @@ export class BrowserAccess implements BrowserSession {
       // A confirmed self-revoke receipt can arrive after its cancelled stream
       // has already denied access. Keep that receipt's wording without reopening
       // the gate or running shutdown again. Failed/uncertain writes never call it.
-      if (this.state === "denied" && error === undefined && this.error !== selfRevokedMessage()) {
+      if (this.state === "denied" && error === undefined && !isKey(this.error, "browserSession.revoked")) {
         this.error = selfRevokedMessage(); this.publish();
       }
       return;
@@ -186,10 +187,10 @@ export class BrowserAccess implements BrowserSession {
     if (error !== undefined) console.warn("Teamup browser access denied", error);
     const code = error instanceof HTTPError ? (error.document as {error?: {code?: string}})?.error?.code : undefined;
     this.error = error === undefined ? selfRevokedMessage()
-      : code === "unauthenticated" ? t("browserSession.notTrusted")
-      : code === "expired" ? t("browserSession.expired")
-      : code === "activation_required" ? t("browserSession.activationRequired")
-      : t("browserSession.pairAgain");
+      : code === "unauthenticated" ? words("browserSession.notTrusted")
+      : code === "expired" ? words("browserSession.expired")
+      : code === "activation_required" ? words("browserSession.activationRequired")
+      : words("browserSession.pairAgain");
     for (const stream of this.streams) stream.close(); this.streams.clear(); this.publish();
   }
   track(stream: EventSourceLike): () => void {if (this.stopped || this.replaced) {stream.close();return () => {};}this.streams.add(stream);return () => {this.streams.delete(stream);};}

@@ -1,7 +1,8 @@
 import type {ConfigUnit} from "./config-units";
 import type {ConfigDocument as ConfigBase} from "./types";
 import {HTTPError, type RoomTransport} from "./transport";
-import {failureText, OwnWording} from "./failure";
+import {failureShown, OwnWording} from "./failure";
+import {words, type Text} from "./words";
 import {t} from "./i18n";
 
 export interface ConfigEntry {
@@ -13,20 +14,18 @@ export interface ConfigEntry {
 export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]; files_edited?: boolean}
 
 export const changedElsewhereText = (): string => t("configSettings.changedElsewhere");
-/** The sentence as it reads when this module loads (English); screens call `changedElsewhereText()` so a language change applies. */
-export const changedElsewhere = changedElsewhereText();
 export const formatConfigValue = (value: unknown): string => value === null ? t("configSettings.none") : JSON.stringify(value) ?? t("configSettings.none");
 export interface ConfigEdit {expected_revision: string; values: Record<string, unknown>}
-export interface ConfigFailure {messages: string[]; problems: string[]; action?: "reload" | "retry"}
+export interface ConfigFailure {messages: Text[]; problems: string[]; action?: "reload" | "retry"}
 export function configSaveFailure(error: unknown, key: string): ConfigFailure {
   if (error instanceof HTTPError) {
     const body = error.document as {error?: {code?: string}; problems?: string[]};
     const code = body?.error?.code;
-    if (error.status === 409 && code === "config_edited") return {messages:[t("configSettings.filesEdited")],problems:[],action:"reload"};
-    if (error.status === 409 && code === "config_stale") return {messages:[t("configSettings.stale")],problems:[],action:"reload"};
-    if (error.status === 403 && code === "forbidden") return {messages:[t("configSettings.ownerOnly")],problems:[]};
+    if (error.status === 409 && code === "config_edited") return {messages:[words("configSettings.filesEdited")],problems:[],action:"reload"};
+    if (error.status === 409 && code === "config_stale") return {messages:[words("configSettings.stale")],problems:[],action:"reload"};
+    if (error.status === 403 && code === "forbidden") return {messages:[words("configSettings.ownerOnly")],problems:[]};
     if (error.status === 422 && code === "config_invalid") {
-      const messages: string[] = [], problems: string[] = [], prefix = `: ${key}: `;
+      const messages: Text[] = [], problems: string[] = [], prefix = `: ${key}: `;
       for (const line of body.problems ?? []) {
         const at = line.indexOf(prefix);
         if (at >= 0) messages.push(line.slice(at + prefix.length)); else problems.push(line);
@@ -34,14 +33,14 @@ export function configSaveFailure(error: unknown, key: string): ConfigFailure {
       return {messages,problems};
     }
   }
-  return {messages:[failureText(error)],problems:[],action:"retry"};
+  return {messages:[failureShown(error)],problems:[],action:"retry"};
 }
 interface View {
   document?: ConfigDocument;
-  error?: string;
+  error?: Text;
   saving?: string;
   reloading?: boolean;
-  reloadText?: string;
+  reloadText?: Text;
   reloadProblems?: string[];
   reloadVersion: number;
   problems: string[];
@@ -59,7 +58,7 @@ export class ConfigSettingsStore {
   current = (): View => this.view;
   subscribe = (listener: ()=>void) => {this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};};
   private publish(next: Partial<View>) {this.view = {...this.view,...next};for (const listener of this.listeners) listener();}
-  private showReloadResult(reloadText: string, reloadProblems: string[] = []) {
+  private showReloadResult(reloadText: Text, reloadProblems: string[] = []) {
     this.publish({reloadText,reloadProblems});
     this.reloadTimer = setTimeout(()=>{
       this.reloadTimer = undefined;
@@ -86,16 +85,16 @@ export class ConfigSettingsStore {
       const document = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
       if (request !== this.read) return;
       this.confirmed?.(document);this.publish({document,error:undefined});return document;
-    } catch (error) {if (request === this.read) {console.warn("Configuration read failed", error);this.publish({error:failureText(error)});}}
+    } catch (error) {if (request === this.read) {console.warn("Configuration read failed", error);this.publish({error:failureShown(error)});}}
   }
   async save(edit: ConfigEdit): Promise<ConfigDocument> {
-    if (this.view.saving || this.view.reloading) throw new OwnWording(t("configSettings.wait"));
+    if (this.view.saving || this.view.reloading) throw new OwnWording(words("configSettings.wait"));
     const key = Object.keys(edit.values)[0];
     this.read++;this.publish({saving:key,problems:[]});
     try {
       await this.transport.fetchJSON("/api/v1/config/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(edit)});
       const document = await this.readDocument();
-      if (!document) throw new OwnWording(this.view.error ?? t("configSettings.unreadable"));
+      if (!document) throw new OwnWording(this.view.error ?? words("configSettings.unreadable"));
       return document;
     } catch (error) {this.publish({problems:configSaveFailure(error,key).problems});throw error;}
     finally {
@@ -109,10 +108,10 @@ export class ConfigSettingsStore {
     this.read++;this.publish({reloading:true,reloadText:undefined,reloadProblems:[],problems:[]});
     try {
       const result = await this.transport.fetchJSON<{outcome:"applied"|"unchanged"|"refused";problems:string[]}>("/api/v1/config:reload",{method:"POST"});
-      this.showReloadResult(result.outcome === "applied" ? t("configSettings.reloaded") : result.outcome === "unchanged" ? t("configSettings.unchanged") : t("configSettings.reloadRefused"),result.problems);
+      this.showReloadResult(words(result.outcome === "applied" ? "configSettings.reloaded" : result.outcome === "unchanged" ? "configSettings.unchanged" : "configSettings.reloadRefused"),result.problems);
       const confirmed = await this.readDocument();
       if (confirmed) this.publish({reloadVersion:this.view.reloadVersion+1});
-    } catch (error) {this.showReloadResult(failureText(error));}
+    } catch (error) {this.showReloadResult(failureShown(error));}
     finally {const refresh = this.invalidated;this.invalidated = false;this.publish({reloading:false});this.refreshAfter(refresh);}
   }
 }

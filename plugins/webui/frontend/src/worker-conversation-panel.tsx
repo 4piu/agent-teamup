@@ -1,4 +1,5 @@
 import {memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject} from "react";
+import {say} from "./words";
 import {copyText} from "./copy-text";
 import type {RoomController} from "./state";
 import type {ConversationItem, Member} from "./types";
@@ -11,7 +12,7 @@ import {conversationTurns, type ConversationPart} from "./worker-conversation-tu
 import {WorkerConversation} from "./worker-conversation";
 import {Alert, Button, Dialog, Tab, Tabs, Time} from "./ui";
 import {Icon} from "./icons";
-import {t, useT} from "./i18n";
+import {i18n, t, useT} from "./i18n";
 
 export function conversationStatus(member: Member, offline: boolean): string {
   const name = member.display_name;
@@ -165,7 +166,7 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
   const turns=conversationTurns(view.items,busy,view.jumped);
   const lastPrompt = view.items.reduce((last,item,index)=>item.kind==="prompt"?index:last,-1);
   return <>
-    {view.error && <Alert tone="error" title={view.error} action={{label: t("conversation.tryAgain"), onClick: () => void store.retry()}} />}
+    {view.error && <Alert tone="error" title={say(view.error)} action={{label: t("conversation.tryAgain"), onClick: () => void store.retry()}} />}
     <div className="worker-conversation-content">
       <div ref={scroller} className="worker-conversation-scroller" tabIndex={0} role="region" aria-label={t("conversation.region")} onScroll={scroll}>
         {view.replaced && <p className="worker-conversation-note">{t("conversation.started", {name: member.display_name})}</p>}
@@ -190,7 +191,8 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
   </>;
 }
 const bytes = new TextEncoder();
-export const conversationBytes = (size: number): string => size < 1024 ? t("conversation.bytes", {count: size}) : size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
+const oneDecimal = (value: number): string => new Intl.NumberFormat(i18n.language, {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(value);
+export const conversationBytes = (size: number): string => size < 1024 ? t("conversation.bytes", {count: size}) : size < 1024 * 1024 ? `${oneDecimal(size / 1024)} KB` : `${oneDecimal(size / (1024 * 1024))} MB`;
 function CutNote({text, full}: {text: string; full?: number}) {
   const t=useT();
   const shown = bytes.encode(text).length;
@@ -276,7 +278,7 @@ function ToolDetail({kind, text}: {kind: "input" | "output"; text: string}) {
 const ConversationEntry = memo(function ConversationEntry({item, running, expanded, onToggle}: {item: ConversationItem; running: boolean; expanded:boolean; onToggle?:(button:HTMLElement)=>void}) {
   const t=useT();
   const id=useId(),button=useRef<HTMLButtonElement>(null);
-  const html = useMemo(() => item.kind === "reply" ? renderMarkdown(item.text ?? "") : "", [item.kind, item.text]);
+  const html = useMemo(() => item.kind === "reply" ? renderMarkdown(item.text ?? "") : "", [item.kind, item.text, i18n.language]);
   const tool = item.tool;
   const status = tool?.status === "running" && !running ? undefined : tool?.status;
   return <li data-conversation-item={item.id} data-kind={item.kind}>

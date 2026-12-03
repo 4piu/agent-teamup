@@ -5,8 +5,9 @@ import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, type OrderKind
 import {Button, OverflowActions} from "./ui";
 import {t, useT} from "./i18n";
 
+import {say, type Text} from "./words";
 /** The owner's saved order and its notices, read on load, after this browser's own save and when the window gains focus. */
-export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: boolean): {order: SidebarOrder; busy: boolean; notice?: SidebarNotice; announcement?: string} {
+export function useSidebarOrder(store: SidebarOrderStore | undefined, enabled: boolean): {order: SidebarOrder; busy: boolean; notice?: SidebarNotice; announcement?: Text} {
   const [, setVersion] = useState(0);
   useEffect(() => {
     if (!store) return;
@@ -204,5 +205,5 @@ export function ReorderActions({label, order, children}: {label: string; order: 
 export function OrderNotice({notice, kind, dismiss}: {notice?: SidebarNotice; kind: OrderKind; dismiss: () => void}) {
   const t = useT();
   if (!notice || notice.kind !== kind) return null;
-  return <p role="alert" className="order-notice"><span>{notice.text}</span><IconButton icon="close" label={t("order.dismiss")} onClick={dismiss} /></p>;
+  return <p role="alert" className="order-notice"><span>{say(notice.text)}</span><IconButton icon="close" label={t("order.dismiss")} onClick={dismiss} /></p>;
 }

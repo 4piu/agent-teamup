@@ -1,5 +1,6 @@
 import {describe, expect, it} from "vitest";
-import {conflictNotice, effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, SidebarOrderStore, type SidebarOrder} from "./sidebar-order";
+import {say, words} from "./words";
+import {effectiveOrder, moveAnnouncement, moveTo, refreshOnFocus, SidebarOrderStore, type SidebarOrder} from "./sidebar-order";
 import {HTTPError, TransportResponseLostError, type RoomRequestInit, type RoomTransport} from "./transport";
 
 const item = (id: string) => ({id, name: id});
@@ -34,9 +35,9 @@ describe("moving", () => {
   });
   it("announces the neighbour it now sits above, or below at the end", () => {
     const name = (id: string) => `#${id}`;
-    expect(moveAnnouncement(["core", "webui", "ops"], "core", name)).toBe("Moved #core above #webui");
-    expect(moveAnnouncement(["webui", "core"], "core", name)).toBe("Moved #core below #webui");
-    expect(moveAnnouncement(["core"], "core", name)).toBe("Moved #core");
+    expect(say(moveAnnouncement(["core", "webui", "ops"], "core", name))).toBe("Moved #core above #webui");
+    expect(say(moveAnnouncement(["webui", "core"], "core", name))).toBe("Moved #core below #webui");
+    expect(say(moveAnnouncement(["core"], "core", name))).toBe("Moved #core");
   });
 });
 
@@ -88,7 +89,7 @@ describe("the order store", () => {
     await saved;
     expect(store.busy()).toBe(false);
     expect(store.current()).toEqual({revision: 1, channels: ["c2", "c1"], members: []});
-    expect(store.announcement()).toBe("Moved #two above #one");
+    expect(say(store.announcement())).toBe("Moved #two above #one");
     expect(transport.puts).toEqual([{expected_revision: 0, channels: ["c2", "c1"], members: []}]);
     expect(transport.gets).toBe(0);
   });
@@ -108,7 +109,7 @@ describe("the order store", () => {
     transport.failNext = new HTTPError(413, {error: {code: "order_too_large", message: "The order list is larger than the 256 KiB limit; the saved order is unchanged.", details: {limit_bytes: 262144}}});
     await store.save("channels", ["c2", "c1"], "no");
     expect(store.current().channels).toEqual(["c1", "c2"]);
-    expect(store.notice()).toEqual({kind: "channels", text: "This is over the 256 KB limit."});
+    expect({...store.notice(), text: say(store.notice()?.text)}).toEqual({kind: "channels", text: "This is over the 256 KB limit."});
     expect(store.announcement()).toBeUndefined();
     expect(store.busy()).toBe(false);
   });
@@ -119,7 +120,7 @@ describe("the order store", () => {
     transport.failNext = new HTTPError(409, {error: {code: "revision_conflict", message: "changed"}, current: {revision: 7, channels: ["x", "y"], members: ["z"]}});
     await store.save("members", ["m2", "m1"], "moved");
     expect(store.current()).toEqual({revision: 7, channels: ["x", "y"], members: ["z"]});
-    expect(store.notice()).toEqual({kind: "members", text: conflictNotice});
+    expect(store.notice()).toEqual({kind: "members", text: words("sidebar.conflict")});
     expect(transport.puts).toHaveLength(1);
     // The repeated move then goes out against the new revision.
     await store.save("members", ["m1", "z"], "moved again");
@@ -134,7 +135,7 @@ describe("the order store", () => {
     await store.save("channels", ["b", "a"], "moved");
     expect(transport.gets).toBe(1);
     expect(store.current().channels).toEqual(["a"]);
-    expect(store.notice()?.text).toMatch(/could not be confirmed/);
+    expect(say(store.notice()?.text)).toMatch(/could not be confirmed/);
   });
 
   it("holds a second move while one is in flight", async () => {

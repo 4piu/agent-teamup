@@ -1,11 +1,12 @@
 import type { AddExistingWorkerArgs, CreateWorkerArgs, OpenCommand, WorkerCommand, WorkerHost, WorkerKind } from "./types";
 import type { RoomTransport } from "./transport";
-import { failureText } from "./failure";
+import { failureShown } from "./failure";
+import type { Text } from "./words";
 export interface WorkerView {
     hosts: WorkerHost[];
     hostsLoaded: boolean;
-    hostsError?: string;
-    error?: string;
+    hostsError?: Text;
+    error?: Text;
     commands: Record<string, WorkerCommand>;
     latest: Record<string, string>;
     openCommands: OpenCommand[];
@@ -204,7 +205,7 @@ export class WorkerCommands {
                 }
                 catch (error) {
                     if (this.currentGeneration(generation)) {
-                        this.publish({ error: failureText(error), ...(key === "hosts" ? { hostsError: failureText(error) } : {}) });
+                        this.publish({ error: failureShown(error), ...(key === "hosts" ? { hostsError: failureShown(error) } : {}) });
                         this.readFailed(`worker:${key}`, error, () => this.read(key, operation));
                     }
                 }

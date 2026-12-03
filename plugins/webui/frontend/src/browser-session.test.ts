@@ -2,6 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from "vitest";
 import {BrowserAccess, authDenied} from "./browser-session";
 import {HTTPError, sessionEvents, TransportResponseLostError, createBrowserTransport} from "./transport";
 import {RoomController} from "./state";
+import {say} from "./words";
 // Every activation owns timers and streams, including real timers started
 // before a later test switches to a fake clock. Retire the previous fixture
 // rather than letting its lease become another test's timer.
@@ -139,7 +140,7 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
   await vi.advanceTimersByTimeAsync(1);expect(calls[0].signal?.aborted).toBe(true);expect(access.state).toBe("activating");expect(calls).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1000);expect(calls).toHaveLength(2);expect(access.state).toBe("activating");
   await vi.advanceTimersByTimeAsync(9999);expect(access.state).toBe("activating");
-  await vi.advanceTimersByTimeAsync(1);await settled;expect(access.state).toBe("network");expect(access.error).toBe("Can't reach the room.");expect(calls).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);await settled;expect(access.state).toBe("network");expect(say(access.error)).toBe("Can't reach the room.");expect(calls).toHaveLength(2);
   expect(seen).toEqual(["activating","network"]);
  }));
  it("C-7: one failed attempt then a successful retry never reaches network",()=>withClock(async()=>{
@@ -149,7 +150,7 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
  it("C-8: a denial is final: no retry, and the message is the launcher's",()=>withClock(async()=>{
   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({error:{code:"expired",message:"This browser was unused too long and must be paired again."}}),{status:401}));
   const access=createAccess(entry,path,fetcher,true);await expect(access.start()).rejects.toThrow();await vi.advanceTimersByTimeAsync(30_000);
-  expect(access.state).toBe("denied");expect(access.error).toBe("This browser was unused too long and must be paired again.");expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(access.state).toBe("denied");expect(say(access.error)).toBe("This browser was unused too long and must be paired again.");expect(fetcher).toHaveBeenCalledTimes(1);
  }));
  it("C-9: Try again from network starts exactly one activation, and a second press while it runs starts none",()=>withClock(async()=>{
   const {fetcher,calls}=scripted("offline","offline","hang");const access=createAccess(entry,path,fetcher,true);const starting=access.start();const settled=expect(starting).rejects.toThrow();
@@ -228,7 +229,7 @@ describe("a gate that never strands a trusted browser (AT-122)",()=>{
  it("C-14: an activation POST refused with a 401 auth code denies at once, with no retry",()=>withClock(async()=>{
   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({error:{code:"unauthenticated",message:"Pair again."}}),{status:401}));
   const access=createAccess(entry,path,fetcher,true);await expect(access.start()).rejects.toThrow();await vi.advanceTimersByTimeAsync(30_000);
-  expect(access.state).toBe("denied");expect(access.error).toBe("This browser is not trusted for this project. Pair it again from the project address.");expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(access.state).toBe("denied");expect(say(access.error)).toBe("This browser is not trusted for this project. Pair it again from the project address.");expect(fetcher).toHaveBeenCalledTimes(1);
  }));
  it("dispose cancels a pending retry and an attempt in flight, so nothing is sent or published later",()=>withClock(async()=>{
   const {fetcher,calls}=scripted("offline","hang");const access=createAccess(entry,path,fetcher,true);const changed=vi.fn();access.subscribe(changed);void access.start().catch(()=>{});await flush();
@@ -291,10 +292,10 @@ it.each([
  ["other", "Pair this browser again from the project address."],
 ])("PLAINWORDS P-2 maps %s without exposing the raw message", (code,text)=>{
  const access=createAccess(entry,path,vi.fn<typeof fetch>());
- access.deny(new HTTPError(401,{error:{code,message:"internal auth reason"}}));expect(access.error).toBe(text);
+ access.deny(new HTTPError(401,{error:{code,message:"internal auth reason"}}));expect(say(access.error)).toBe(text);
 });
 it("PLAINWORDS P-2 revocation has its own sentence",()=>{
- const access=createAccess(entry,path,vi.fn<typeof fetch>());access.deny();expect(access.error).toBe("This browser is no longer trusted. Pair it again.");
+ const access=createAccess(entry,path,vi.fn<typeof fetch>());access.deny();expect(say(access.error)).toBe("This browser is no longer trusted. Pair it again.");
 });
 
 describe("a replaced tab makes no further request (AT-474, R-38)",()=>{

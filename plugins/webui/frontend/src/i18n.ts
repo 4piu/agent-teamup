@@ -24,3 +24,5 @@ void instance.use(initReactI18next).init({
 export const t = instance.t.bind(instance);
 export const i18n = instance;
 export function useT() { return useTranslation(undefined, {i18n: instance}).t; }
+/** Whether the catalog has a sentence for this key (in the active language or English). */
+export const hasKey = (key: string): boolean => instance.exists(key);

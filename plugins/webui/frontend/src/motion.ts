@@ -9,10 +9,8 @@ import {t} from "./i18n";
 export type MotionChoice = "system" | "normal" | "fast" | "off";
 export type Motion = "normal" | "fast" | "off";
 export const motionChoices: readonly MotionChoice[] = ["system", "normal", "fast", "off"];
-/** Read at render, so the labels follow the page language. */
-export const motionLabels: Record<MotionChoice, string> = {
-  get system() { return t("motion.system"); }, get normal() { return t("motion.normal"); }, get fast() { return t("motion.fast"); }, get off() { return t("motion.off"); }
-};
+/** A choice's label, read when shown so it follows the page language. */
+export const motionLabel = (choice: MotionChoice): string => t(`motion.${choice}`);
 /** The motion a choice gives: `System` is `Off` when the system asks for reduced motion, otherwise `Normal`. */
 export function resolveMotion(choice: MotionChoice, reduce: boolean): Motion {
   return choice === "system" ? (reduce ? "off" : "normal") : choice;

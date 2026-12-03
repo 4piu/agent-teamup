@@ -14,13 +14,18 @@ import {applyMotion} from "./motion";
 import {PairingView} from "./pairing-view";
 import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
-import {BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
+import {languageSettings, type LanguageSetting} from "./language";
+import type {ProjectEntry} from "./browser-entry";
+import {LanguageNotice, applyLanguage, useLanguageSetting} from "./language-runtime";
+import {preferenceKey, BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
 import {acquireBrowserTabSlot, tabLimitHeading, tabLimitMessage} from "./browser-tab-slot";
 import {t, useT} from "./i18n";
+import {say, words, type Text} from "./words";
 
-function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: string}) {
+function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: Text}) {
   const t = useT();
+  useLanguageSetting();
   const [, update] = useState(0);
   const overlay = useRef<HTMLDivElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
@@ -40,11 +45,15 @@ function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; 
     if (blocked) overlay.current?.querySelector<HTMLElement>("button, a")?.focus();
     else {if (priorFocus.current?.isConnected) priorFocus.current.focus({preventScroll:true});priorFocus.current = null;}
   }, [blocked, access.state]);
-  return <div className="authenticated-frame"><BrowserStorageNotice/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} locatorNotice={notice} /></div>
+  return <div className="authenticated-frame"><BrowserStorageNotice/><LanguageNotice/><div className="authenticated-content" inert={blocked || undefined} aria-hidden={blocked || undefined}><App controller={controller} browserAccess={access} locatorNotice={notice} /></div>
     {blocked && <div ref={overlay} className="auth-overlay" role="dialog" aria-modal="true" aria-label={t("main.connection")}><div>
-      <p role="alert">{access.error}</p>
+      <p role="alert">{say(access.error)}</p>
       {access.state === "network" ? <Button variant="outline" onClick={() => access.retry()}>{t("main.tryAgain")}</Button> : <a href={access.entry.publicPrefix}>{t("main.openAddress")}</a>}
     </div></div>}</div>;
+}
+function storedLanguage(entry: ProjectEntry): LanguageSetting {
+  try { const value: unknown = JSON.parse(window.localStorage.getItem(preferenceKey(entry, "language")) ?? "null"); return typeof value === "string" && (languageSettings as readonly string[]).includes(value) ? value as LanguageSetting : "auto"; }
+  catch { return "auto"; }
 }
 async function main() {
   // The system's reduced-motion setting applies from the first frame; the stored Animations choice takes over once the app loads it.
@@ -62,6 +71,8 @@ async function main() {
   // Old fragments are neither read as proof nor sent to the launcher.
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
   const route = await resolveEntry(new URL("./", document.baseURI).pathname, fetch);
+  // This browser's chosen language shows from the first screen, pairing included (L-1, L-2).
+  await applyLanguage(storedLanguage(route.entry));
   // Admit the tab before either the returning-browser or pairing path can activate.
   const lifetime = new AbortController();
   let releaseSlot = () => {};
@@ -72,10 +83,10 @@ async function main() {
     }, lifetime.signal);
   } catch (error) {if (lifetime.signal.aborted) return;throw error;}
   if (lifetime.signal.aborted) {releaseSlot();return;}
-  const boot = (access: BrowserAccess, notice = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice || (access.storageUnavailable ? storageNotice() : ""));};
+  const boot = (access: BrowserAccess, notice: Text = "") => {window.history.replaceState(null, "", access.entry.publicPrefix);bootAuthenticated(react, access, notice || (access.storageUnavailable ? storageNotice() : ""));};
   if (!route.authenticatedPath) {
-    let error = "";
-    let notice = "";
+    let error: Text = "";
+    let notice: Text = "";
     let path: string | null = null;
     try {
       path = readLocator(browserStorage(), route.entry);
@@ -83,21 +94,21 @@ async function main() {
     } catch (reason) {
       console.warn("Teamup remembered address failed", reason);
       if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice();
-      else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? t("browserEntry.pairAgain") : authMessage(reason, t("main.returnFailed"));
-      if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
+      else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? words("browserEntry.pairAgain") : authMessage(reason, words("main.returnFailed"));
+      if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><LanguageNotice/><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
     }
-    react.render(<StrictMode><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></StrictMode>);return;
+    react.render(<StrictMode><LanguageNotice/><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></StrictMode>);return;
   }
   // Metadata already identifies P; repair must show it even if A is denied.
   window.history.replaceState(null, "", route.entry.publicPrefix);
   try {await proveLocator(route.authenticatedPath, route.entry, fetch);}
-  catch (reason) {react.render(<PairingView entry={route.entry} initialError={authMessage(reason, t("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} />);return;}
-  let notice = "";
+  catch (reason) {react.render(<StrictMode><LanguageNotice/><PairingView entry={route.entry} initialError={authMessage(reason, words("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} /></StrictMode>);return;}
+  let notice: Text = "";
   try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);}
   catch {notice = storageNotice();}
   boot(new BrowserAccess(route.entry, route.authenticatedPath, fetch, document.visibilityState === "visible"), notice);
 }
-function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
+function bootAuthenticated(react: Root, access: BrowserAccess, notice: Text) {
   const preferences = new BrowserPreferenceStore(access.entry);
   const storage = (event: StorageEvent) => preferences.storageEvent(event);
   window.addEventListener("storage", storage);
@@ -147,5 +158,5 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: string) {
 }
 void main().catch((error: unknown) => {
   const root = document.getElementById("root");
-  if (root) {const main = document.createElement("main");main.className = "fatal";const heading = document.createElement("h1");heading.textContent = t("main.fatal");const detail = document.createElement("p");detail.textContent = authMessage(error, t("browserEntry.connect"));main.append(heading, detail);root.replaceChildren(main);}
+  if (root) {const main = document.createElement("main");main.className = "fatal";const heading = document.createElement("h1");heading.textContent = t("main.fatal");const detail = document.createElement("p");detail.textContent = say(authMessage(error, words("browserEntry.connect")));main.append(heading, detail);root.replaceChildren(main);}
 });

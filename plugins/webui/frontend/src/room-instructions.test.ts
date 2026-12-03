@@ -35,6 +35,6 @@ describe("room instructions",()=>{
   expect(f.calls).toHaveLength(2);expect(f.store.current().value).toEqual(policy());
  });
  it("read failure retains current policy and exposes refresh error",async()=>{
-  const f=fixture();f.store.accept(policy());f.answers.push(new Error("offline"));await f.store.load();expect(f.store.current()).toMatchObject({value:policy(),error:expect.any(String)});
+  const f=fixture();f.store.accept(policy());f.answers.push(new Error("offline"));await f.store.load();expect(f.store.current()).toMatchObject({value:policy(),error:expect.anything()});
  });
 });

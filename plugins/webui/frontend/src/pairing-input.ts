@@ -1,11 +1,13 @@
 import {t} from "./i18n";
+import {OwnWording} from "./failure";
+import {words} from "./words";
 // Decision: validate a native raw input without rewriting its caret or paste.
 // Serves: eight-symbol code entry. Evidence: the server accepts ASCII separators
 // and lowercase. Alternative: live grouping changes editing. Cost: one validator.
 export function normalizedPairingCode(raw: string): string {
   const code = raw.replace(/[ -]/g, "").replace(/[a-z]/g, character => character.toUpperCase());
   if (!/^[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$/.test(code)) {
-    throw new Error(t("pairingInput.invalidCode"));
+    throw new OwnWording(words("pairingInput.invalidCode"));
   }
   return code;
 }

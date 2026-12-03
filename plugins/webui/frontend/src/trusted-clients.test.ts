@@ -1,6 +1,7 @@
 import {describe,it,expect,vi} from "vitest";
 import {exactTrustJSON,wholeDays,TrustedClientsStore} from "./trusted-clients";
 import {HTTPError,type RoomTransport} from "./transport";
+import {say} from "./words";
 const id=`wcl_${"a".repeat(32)}`,client={id,name:"Laptop",created_at:"2026-10-15T00:00:00Z",last_used_at:"2026-10-15T00:00:00Z",last_activated_at:"2026-10-15T00:00:00Z",state:"active",expire_after_days:null,expires_at:null};
 const initial={revision:"9007199254740993",default_expire_after_days:null,current_client_id:id,clients:[client]};
 describe("trusted browser settings",()=>{
@@ -46,7 +47,7 @@ it("a rename sends only the name and an expiry change only the expiry",async()=>
  expect(fetchJSON.mock.calls[1][1].body).toBe('{"expected_revision":9007199254740993,"name":"Mine"}');
 });
 it("refuses a view whose expiry is not whole days or whose default is old-shaped",()=>{
- const bad=async(view:unknown)=>{const store=new TrustedClientsStore({fetchJSON:async()=>view}as unknown as RoomTransport,()=>{});await store.load();return store.errors.list?.message};
+ const bad=async(view:unknown)=>{const store=new TrustedClientsStore({fetchJSON:async()=>view}as unknown as RoomTransport,()=>{});await store.load();return say(store.errors.list?.message)};
  return Promise.all([bad({...initial,clients:[{...client,expire_after_days:"0"}]}),bad({...initial,clients:[{...client,expire_after_days:7}]}),bad({...initial,default_expire_after_days:"x"}),bad({...initial,default_expire_after_days:undefined})]).then(messages=>{for(const message of messages)expect(message).toBeTruthy()});
 });
 it("a code view's countdown starts at the monotonic time it arrived",async()=>{
@@ -59,7 +60,7 @@ it.each([{},null,{...initial,clients:[null]},{...initial,default_expire_after_da
  const store=new TrustedClientsStore({fetchJSON} as unknown as RoomTransport,()=>{});
  await store.load();const prior=store.value;await store.load();
  expect(store.value).toBe(prior);
- expect(store.errors.list?.message).toBe("Something went wrong. Try again.");
- expect(store.errors.list?.message).not.toContain("Reload it.");
+ expect(say(store.errors.list?.message)).toBe("Something went wrong. Try again.");
+ expect(say(store.errors.list?.message)).not.toContain("Reload it.");
  await store.load();expect(store.errors.list).toBeUndefined();
 });

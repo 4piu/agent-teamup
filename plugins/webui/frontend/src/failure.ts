@@ -1,7 +1,7 @@
 import {attachmentBytes} from "./bytes";
-import {teamupRefusalText} from "./composition";
-import {t} from "./i18n";
+import {hasKey, t} from "./i18n";
 import {HTTPError, TransportResponseLostError} from "./transport";
+import {say, words, type Text, type Words} from "./words";
 
 /**
  * What a failure is, as far as a person reading the screen needs to tell. One
@@ -14,30 +14,23 @@ export type FailureKind = "uncertain" | "page" | "unreachable" | "session" | "go
  * An Error whose message its owner wrote for the screen, such as a refusal the
  * session manager reported in its own words. It is shown as it is.
  */
-export class OwnWording extends Error {}
+export class OwnWording extends Error {
+  /** The text as it is kept: key and values for the page's own sentence, so it follows a language switch. */
+  readonly text: Text;
+  constructor(text: Text) { super(say(text)); this.text = text; }
+}
 
-// Each sentence is a function (`xTextFn`) read when shown, so a language change applies; `xText` is the same sentence as it reads when this module loads (English), kept for code that compares against it.
+// Each sentence is a function read when shown, so a language change applies (AT-460 L-10).
 export const unreachableTextFn = (): string => t("failure.unreachable");
-export const unreachableText = unreachableTextFn();
 export const sessionTextFn = (): string => t("failure.session");
-export const sessionText = sessionTextFn();
 export const goneTextFn = (): string => t("failure.gone");
-export const goneText = goneTextFn();
-// A room too old for this app (follow-up A15, A17): the launcher answers 409 `room_too_old`. The sentence is the contract's own, with no numbers; they stay in the console.
 export const roomTooOldTextFn = (): string => t("failure.roomTooOld");
-export const roomTooOldText = roomTooOldTextFn();
 export const conflictTextFn = (): string => t("failure.conflict");
-export const conflictText = conflictTextFn();
 export const pageTextFn = (): string => t("failure.page");
-export const pageText = pageTextFn();
 export const serverTextFn = (): string => t("failure.server");
-export const serverText = serverTextFn();
 export const rejectedTextFn = (): string => t("failure.rejected");
-export const rejectedText = rejectedTextFn();
 export const lostStreamTextFn = (): string => t("failure.lostStream");
-export const lostStreamText = lostStreamTextFn();
 export const tooLargeTextFn = (): string => t("failure.tooLarge");
-export const tooLargeText = tooLargeTextFn();
 
 interface ErrorBody {code?: string; message?: string; details?: {setting?: string; limit?: number; limit_bytes?: number}}
 
@@ -72,24 +65,34 @@ const reviewedReasons: ReadonlyArray<readonly [RegExp, string]> = [
 const longSearch = /^search text is longer than/;
 
 /** A limit the room named: the size or count, in the words the attachment limits already use. */
-function limitText(body: ErrorBody): string {
+function limitText(body: ErrorBody): Words {
   const limit = body.details?.limit ?? body.details?.limit_bytes;
-  if (typeof limit !== "number") return tooLargeTextFn();
-  if (body.details?.setting === "max_message_attachments") return t("failure.maxFilesLimit", {limit});
-  return t("failure.overLimit", {limit: attachmentBytes(limit)});
+  if (typeof limit !== "number") return words("failure.tooLarge");
+  if (body.details?.setting === "max_message_attachments") return words("failure.maxFilesLimit", {limit});
+  return words("failure.overLimit", {limit: () => attachmentBytes(limit)});
 }
 
-function badRequestText(body: ErrorBody): string {
+/**
+ * The page's own sentence for a refusal code the room sends, keyed `room.error.<code>` in the catalog; a
+ * code without a key is not ours to word, and the caller falls back to the sentence for its kind.
+ */
+function codeWords(code: string | undefined): Words | undefined {
+  return code && hasKey(`room.error.${code}`) ? words(`room.error.${code}`) : undefined;
+}
+
+/** A refusal the page shows the room's own sentence for: the catalog's `room.error.<code>` when it has one, else the room's English `message`. */
+export function roomErrorText(code: string | undefined, message: string): Text {
+  return codeWords(code) ?? message;
+}
+
+function badRequestText(body: ErrorBody): Words {
   if (body.details?.setting && typeof body.details.limit === "number") return limitText(body);
-  if (body.code === "native_deletion_unsupported") return t("failure.nativeDeletion");
+  const known = codeWords(body.code);
+  if (known) return known;
   const reason = typeof body.message === "string" ? body.message.trim() : "";
-  if (longSearch.test(reason)) return t("failure.searchTooLong");
-  for (const [pattern, key] of reviewedReasons) if (pattern.test(reason)) return t(key);
-  return rejectedTextFn();
-}
-
-function rateLimitedText(): string {
-  return t("failure.rateLimited");
+  if (longSearch.test(reason)) return words("failure.searchTooLong");
+  for (const [pattern, key] of reviewedReasons) if (pattern.test(reason)) return words(key);
+  return words("failure.rejected");
 }
 
 /**
@@ -128,41 +131,40 @@ export function failureKind(failed: unknown): FailureKind {
   return "page";
 }
 
-/** The sentence a screen shows for a failure, and nothing else of it. */
-export function describeFailure(failed: unknown): string {
+/** What a screen shows for a failure, kept as key and values (or the owner's own text) so it is put into words when shown. */
+export function failureWords(failed: unknown): Text {
   const error = arrived(failed);
   switch (failureKind(error)) {
-    case "uncertain": return (error as Error).message; // the lost-reply sentence, or text its owner wrote
-    case "unreachable": return unreachableTextFn();
-    case "page": return pageTextFn();
-    case "session": return sessionTextFn();
-    case "room-too-old": return roomTooOldTextFn();
-    case "conflict": {
-      const code = errorBody(error as HTTPError).code;
-      if (code === "teamup_mail") return teamupRefusalText();
-      if (code === "channel_archived") return t("failure.channelArchived");
-      if (code === "channel_deleted") return t("failure.channelDeleted");
-      if (code === "member_dismissed") return t("failure.memberDismissed");
-      return conflictTextFn();
-    }
-    case "gone": return errorBody(error as HTTPError).code === "attachment_removed" ? t("failure.attachmentRemoved") : goneTextFn();
-    case "rate-limited": return rateLimitedText();
-    case "stopping": {
-      const code = errorBody(error as HTTPError).code;
-      if (code === "channel_cleanup_pending") return t("failure.channelCleanup");
-      return code === "server_stopping" ? t("failure.restarting") : serverTextFn();
-    }
-    case "storage": return t("failure.storageFull");
-    case "rejected": return (error as HTTPError).status === 400 ? badRequestText(errorBody(error as HTTPError)) : (error as HTTPError).status === 413 ? limitText(errorBody(error as HTTPError)) : rejectedTextFn();
-    default: return serverTextFn();
+    case "uncertain": return error instanceof OwnWording ? error.text : words("transport.lost"); // the lost-reply sentence, or text its owner wrote
+    case "unreachable": return words("failure.unreachable");
+    case "page": return words("failure.page");
+    case "session": return words("failure.session");
+    case "room-too-old": return codeWords("room_too_old") ?? words("failure.roomTooOld");
+    case "conflict": return codeWords(errorBody(error as HTTPError).code) ?? words("failure.conflict");
+    case "gone": return codeWords(errorBody(error as HTTPError).code) ?? words("failure.gone");
+    case "rate-limited": return words("failure.rateLimited");
+    case "stopping": return codeWords(errorBody(error as HTTPError).code) ?? words("failure.server");
+    case "storage": return words("failure.storageFull");
+    case "rejected": return (error as HTTPError).status === 400 ? badRequestText(errorBody(error as HTTPError)) : (error as HTTPError).status === 413 ? limitText(errorBody(error as HTTPError)) : words("failure.rejected");
+    default: return words("failure.server");
   }
 }
 
+/** The sentence for a failure, in words now. Stores keep `failureWords` instead. */
+export function describeFailure(failed: unknown): string {
+  return say(failureWords(failed));
+}
+
 /**
- * The sentence for a failure about to be shown. The raw text goes to the
- * console for diagnosis; it never reaches the page.
+ * The text for a failure about to be kept in state or shown, as key and values so it is put into words when
+ * shown (L-10). The raw text goes to the console for diagnosis; it never reaches the page.
  */
-export function failureText(error: unknown): string {
+export function failureShown(error: unknown): Text {
   console.warn("Teamup request failed", error);
-  return describeFailure(error);
+  return failureWords(error);
+}
+
+/** The same sentence in words now, for a caller that shows it at once and keeps nothing. */
+export function failureText(error: unknown): string {
+  return say(failureShown(error));
 }

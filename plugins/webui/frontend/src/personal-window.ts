@@ -1,8 +1,9 @@
 import {useEffect, useRef, useState} from "react";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {messageWindowLimit, readBound, type RoomController} from "./state";
 import type {Message, MessagePage, RoomSnapshot} from "./types";
 import {t} from "./i18n";
+import type {Text} from "./words";
 
 export interface PersonalWindow {messages:Message[];next?:number;hasMore:boolean}
 
@@ -48,7 +49,7 @@ export function removeFromWindow(window:PersonalWindow,id:string):PersonalWindow
 
 /** Ordinary snapshots update metadata only; stream recovery explicitly invalidates the list. */
 export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,head:number|undefined,controller:RoomController,kind:"involving"|"mentions",refresh?:number) {
-  const [results,setResults]=useState<PersonalWindow>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
+  const [results,setResults]=useState<PersonalWindow>(),[busy,setBusy]=useState(false),[error,setError]=useState<Text>();
   const current=useRef<PersonalWindow>(undefined),serial=useRef(0),reading=useRef<PersonalRead|undefined>(undefined),dirty=useRef(false);
   const latest=useRef({snapshot,head});latest.current={snapshot,head};
   const scope=useRef(Symbol(kind));
@@ -80,7 +81,7 @@ export function usePersonalWindow(snapshot:RoomSnapshot,feed:number|undefined,he
         next:next.hasMore?next.next:retainedCursor?base.next:page.next_at_or_before_sequence??undefined};
       current.current=result;setResults(result);
       controller.retainMessageWindow(scope.current,result.messages);
-    } catch(cause){if(request===serial.current)setError(failureText(cause));}
+    } catch(cause){if(request===serial.current)setError(failureShown(cause));}
     finally {if(request===serial.current){reading.current=undefined;setBusy(false);if(dirty.current){dirty.current=false;void runRef.current?.("new");}}}
   };
   runRef.current=run;

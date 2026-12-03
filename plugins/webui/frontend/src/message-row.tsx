@@ -1,6 +1,6 @@
 import {memo, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {copyText} from "./copy-text";
-import {useT} from "./i18n";
+import {i18n, useT} from "./i18n";
 import {Avatar} from "./avatar";
 import {Icon, IconButton} from "./icons";
 import {isMarkdown, renderMarkdown} from "./markdown";
@@ -11,7 +11,7 @@ import {useMessageReactions} from "./reactions";
 import {Badge, Button, OverflowActions, Time, TruncatedText, type MenuItem} from "./ui";
 import {isTeamupMail, teamupRefusalText} from "./composition";
 import {formatReplyDeadline} from "./reply-deadline";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {revealEvent} from "./conversation-scroll";
 import {measureUnfoldEvent} from "./conversation-virtual";
 import {useOpenFailure} from "./open-failure";
@@ -171,7 +171,8 @@ export function ReplyQuote({reply, onShowOriginal, label, mentionContext}: {repl
   const attachmentsText = reply.attachmentCount ? t("message.attachments", {count: reply.attachmentCount}) : "";
   const text = reply.state === "loading" ? t("message.loadingOriginal")
     : reply.state === "missing" ? t("message.originalGone")
-    : `${t("message.quote", {sender: reply.senderName ?? t("message.unknown"), snippet: reply.snippet ?? ""})}${attachmentsText}`;
+    : reply.attachmentCount ? t("message.quoteAttachments", {sender: reply.senderName ?? t("message.unknown"), snippet: reply.snippet ?? "", count: reply.attachmentCount})
+    : t("message.quote", {sender: reply.senderName ?? t("message.unknown"), snippet: reply.snippet ?? ""});
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
       ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" />{reply.senderName}</Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{attachmentsText}</>
@@ -205,7 +206,7 @@ function MessageBody({message, id, expanded, onFoldable, onExpand, mentionContex
   const html = useMemo(() => {
     if (!isMarkdown(message.content.format) || (message.mentions?.length ?? 0)>0 && mentionContext) return undefined;
     try { return renderMarkdown(message.content.text); } catch { return undefined; }
-  }, [message.content.format, message.content.text, Boolean(message.mentions?.length && mentionContext)]);
+  }, [message.content.format, message.content.text, Boolean(message.mentions?.length && mentionContext), i18n.language]); // the renderer's link hint and Copy code words follow the language
 
   useLayoutEffect(() => {
     const body = bodyRef.current;

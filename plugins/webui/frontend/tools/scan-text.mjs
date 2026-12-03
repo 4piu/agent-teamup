@@ -19,14 +19,18 @@ function comparisonOperand(node) {
   if (ts.isBinaryExpression(parent)) return [ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.InKeyword].includes(parent.operatorToken.kind);
   if (ts.isCaseClause(parent) || ts.isElementAccessExpression(parent) && parent.argumentExpression === node) return true;
   if (ts.isPropertyAssignment(parent) && parent.name === node || ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isLiteralTypeNode(parent) || ts.isImportTypeNode?.(parent)) return true;
-  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["require", "String", "Symbol", "t", "withSlot"].includes(parent.expression.text)) return true;
-  if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "t") return true;
+  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["require", "String", "Symbol"].includes(parent.expression.text)) return true;
+  // The key of a translation call is not text; a literal after it (a fallback) is.
+  if (ts.isCallExpression(parent) && parent.expression.kind === ts.SyntaxKind.Identifier && ["t", "withSlot"].includes(parent.expression.text) && parent.arguments[0] === node) return true;
+  if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "t" && parent.arguments[0] === node) return true;
   return false;
 }
 
 /** Every string and template literal under `node`, with its text (the static head of a template), skipping comparisons and keys. */
 function literalsUnder(node, out = []) {
   const visit = (n) => {
+    // A nested element's attributes are scanned on their own, with the rules for their name.
+    if (n !== node && ts.isJsxAttribute(n)) return;
     if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && !comparisonOperand(n)) out.push({node: n, text: n.text});
     else if (ts.isTemplateExpression(n)) {
       const parts = [n.head.text, ...n.templateSpans.map(span => span.literal.text)].join("{}");
@@ -60,7 +64,7 @@ export function scanSource(path, source, {textModule = false} = {}) {
       }
       return;
     } else if (ts.isJsxExpression(n) && n.expression && (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent))) {
-      for (const literal of literalsUnder(n.expression)) if (hasLetter(literal.text) && !classLike(literal.text) && (!/^[\w-]+$/.test(literal.text) || /^\p{Lu}\p{Ll}+$/u.test(literal.text))) add(literal.node, literal.text, "jsx-expression");
+      for (const literal of literalsUnder(n.expression)) if (hasLetter(literal.text) && (!/^[\w-]+$/.test(literal.text) || /^\p{Lu}\p{Ll}+$/u.test(literal.text))) add(literal.node, literal.text, "jsx-expression");
       // A nested element inside the expression is visited on its own, so only the literals outside it count: handled by literalsUnder above visiting all, accepted as a superset.
     } else if (textModule && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) && !jsxContext(n)) {
       const text = ts.isTemplateExpression(n) ? [n.head.text, ...n.templateSpans.map(span => span.literal.text)].join("{}") : n.text;

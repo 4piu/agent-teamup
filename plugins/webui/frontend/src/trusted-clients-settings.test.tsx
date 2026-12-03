@@ -96,12 +96,12 @@ it("W-3 Change opens a popover with the switch and After for that browser, and t
  expect(expiryControl(f).props.days).toBe("7");
  expect(expiryControl(f).props.switchLabel).toBe("Automatically revoke if inactive");
  const facts=f.find(n=>n.props?.className==="trusted-browser-times");
- expect(facts.props.children.at(-1)).toBe("Revoked after 7 days inactive");
- expect(facts.props.children.join("")).not.toContain("used");
+ expect(facts.props.children.props.children.at(-1)).toBe(" · Revoked after 7 days inactive");
+ expect(facts.props.children.props.children.join("")).not.toContain("used");
 });
 it("a browser that is not revoked automatically says so; the control gets its stored value",()=>{
  const never=fixture({...client,expire_after_days:null,expires_at:null});
- expect(never.find(n=>n.props?.className==="trusted-browser-times").props.children.at(-1)).toBe("Not revoked automatically");
+ expect(never.find(n=>n.props?.className==="trusted-browser-times").props.children.props.children.at(-1)).toBe(" · Not revoked automatically");
  expect(expiryControl(never).props.days).toBeNull();
 });
 it("W-3 changing the switch or After saves at once for that browser, null when off",async()=>{
@@ -114,6 +114,6 @@ it("a failed expiry save shows its notice and preserves the stored expiry",async
  const f=fixture();f.setExpiry.mockRejectedValueOnce(new OwnWording("Trusted browsers changed elsewhere. Review the list and try again."));
  expiryControl(f).props.onSave("90");
  await vi.waitFor(()=>{f.render();expect(f.find(n=>n.props?.error?.message).props.error.message).toBe("Trusted browsers changed elsewhere. Review the list and try again.")});
- expect(f.find(n=>n.props?.className==="trusted-browser-times").props.children.at(-1)).toBe("Revoked after 7 days inactive");
+ expect(f.find(n=>n.props?.className==="trusted-browser-times").props.children.props.children.at(-1)).toBe(" · Revoked after 7 days inactive");
  expect(expiryControl(f).props.days).toBe("7");
 });

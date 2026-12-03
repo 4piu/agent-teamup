@@ -7,6 +7,7 @@ import {answerOf, answerPayload, choose, classifyQuestionFailure, cleanupClosed,
 import type {Message, QuestionAnswer, QuestionBatch, QuestionBatchResult} from "./types";
 import {Badge, Button, Dialog, Input, Textarea} from "./ui";
 import {Presence} from "./presence";
+import {say, words, type Text} from "./words";
 
 /** What the form needs from the room controller. */
 export interface QuestionController extends QuestionActions {
@@ -27,7 +28,7 @@ export interface QuestionFormProps {
   openMessage: (messageID: string, channelID: string) => unknown;
 }
 
-type Notice = {tone: "error" | "warning"; text: string};
+type Notice = {tone: "error" | "warning"; text: Text};
 
 /** Re-renders when the store changes (another view of the same draft). */
 function useStore(store: QuestionStore): void {
@@ -75,8 +76,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const report = (outcome: SubmitOutcome | undefined) => {
     if (!outcome || outcome.kind === "answered" || outcome.kind === "uncertain") { setNotice(undefined); return; }
     if (outcome.kind === "refused") setNotice({tone: "error", text: outcome.message});
-    else if (outcome.kind === "gone") setNotice({tone: "error", text: t("question.deletedWithChannel")});
-    else setNotice({tone: "warning", text: t(outcome.state === "withdrawn" ? "question.notSavedWithdrawn" : "question.notSavedAnswered")});
+    else if (outcome.kind === "gone") setNotice({tone: "error", text: words("question.deletedWithChannel")});
+    else setNotice({tone: "warning", text: words(outcome.state === "withdrawn" ? "question.notSavedWithdrawn" : "question.notSavedAnswered")});
   };
   const run = async (send: () => Promise<SubmitOutcome | undefined>) => {
     if (busy.current) return;
@@ -86,7 +87,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
   const submit = () => {
     const missing = firstMissing(batch, draft);
     if (missing !== undefined) {
-      setNotice({tone: "error", text: t("question.needsAnswer", {number: missing + 1})});
+      setNotice({tone: "error", text: words("question.needsAnswer", {number: missing + 1})});
       document.getElementById(`${formID}-q${missing}`)?.focus();
       return;
     }
@@ -104,8 +105,8 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
       if (failure.kind !== "uncertain") store.clearWithdraw(message.id);
       if (failure.kind === "closed" || failure.kind === "gone") void controller.refreshQuestionMessage(message.id).catch(() => undefined);
       setNotice(failure.kind === "uncertain" ? undefined : failure.kind === "refused" ? {tone: "error", text: failure.message}
-        : failure.kind === "gone" ? {tone: "error", text: t("question.deletedWithChannel")}
-        : {tone: "warning", text: t(failure.state === "withdrawn" ? "question.alreadyWithdrawn" : "question.alreadyAnswered")});
+        : failure.kind === "gone" ? {tone: "error", text: words("question.deletedWithChannel")}
+        : {tone: "warning", text: words(failure.state === "withdrawn" ? "question.alreadyWithdrawn" : "question.alreadyAnswered")});
     } finally { setWithdrawing(false); }
   };
   const update = (next: QuestionDraft) => store.setDraft(message.id, next);
@@ -120,7 +121,7 @@ export function QuestionForm({message, viewerID, channelArchived, names, control
     : batch.state === "withdrawn" ? <p className="question-outcome">{t("question.withdrawnBy", {who: batch.closed_by_member_id === viewerID ? t("question.you") : names(batch.closed_by_member_id ?? message.sender_member_id)})}</p>
     : !answerer ? <p className="question-outcome">{t("question.waitingFor", {who: names(batch.answerer_member_id)})}</p> : undefined;
   const noticeLine = notice && <p className={`question-notice ${notice.tone === "error" ? "result-failure" : "result-unknown"}`} role="alert">
-    <span>{notice.text}</span><IconButton icon="close" label={t("question.dismiss")} onClick={() => setNotice(undefined)} /></p>;
+    <span>{say(notice.text)}</span><IconButton icon="close" label={t("question.dismiss")} onClick={() => setNotice(undefined)} /></p>;
   const withdrawControls = asker && open && <div className="question-actions">
     {withdrawKey ? <>
       <span className="result-unknown" role="status">{withdrawing ? t("question.withdrawing") : t("question.withdrawUnknown")}</span>

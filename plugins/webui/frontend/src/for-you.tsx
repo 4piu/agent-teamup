@@ -11,6 +11,7 @@ import {openFailureText} from "./open-failure";
 
 import {usePersonalWindow} from "./personal-window";
 import {t, useT} from "./i18n";
+import {say} from "./words";
 
 /** Read previews, not mailbox presentation. Opening an item uses its channel's normal read behavior. */
 export function ForYou({snapshot, feed, head, refresh, controller, memberByID, open, onChannel, unread, onMarkAll, headingControls}: {
@@ -48,7 +49,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
     {headingControls === undefined ? controls : headingControls && controls ? createPortal(controls, headingControls) : null}
     <p role="status" aria-live="polite" className="field-note">{busy ? t("forYou.loading") : results?.messages.length === 0 ? t("forYou.none") : ""}</p>
     {goneNotice && <p role="alert" className="field-note">{t("forYou.gone")}</p>}
-    {error && <Alert tone="error" title={t("forYou.loadFailed")} detail={error} action={{label:t("forYou.retry"),onClick:()=>void run(false)}} />}
+    {error && <Alert tone="error" title={t("forYou.loadFailed")} detail={say(error)} action={{label:t("forYou.retry"),onClick:()=>void run(false)}} />}
     <ol className="search-results ui-list">
       {results?.messages.map((message) => {const sender=messageSenderName(message, memberByID);
         const channel=snapshot.channels.find((item)=>item.id===message.channel_id)?.name ?? t("forYou.deletedChannel");
@@ -65,7 +66,7 @@ export function ForYou({snapshot, feed, head, refresh, controller, memberByID, o
 /** The row's facts, after the channel name in the head line, joined by " · ": "Reply to a message", "1 attachment" / "<n> attachments". */
 export function rowFactsText(message: Message): string {
   const count = message.attachments?.length ?? 0;
-  return [message.reply_to_message_id?t("forYou.reply"):"", count > 0 ? t("forYou.attachments", {count}) : ""].filter(Boolean).join(" · ");
+  return [message.reply_to_message_id?t("forYou.reply"):"", count > 0 ? t("forYou.attachments", {count}) : ""].filter(Boolean).join(t("composition.listSeparator"));
 }
 /** `# channel`, regular weight in the muted colour: the sender is the only bold name in the head line. */
 export function RowChannel({name}: {name: string}) {

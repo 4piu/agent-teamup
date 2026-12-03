@@ -5,7 +5,7 @@ import { IconButton, type IconName } from "./icons";
 import { Dialog, Menu, type MenuItem } from "./ui";
 import type { RoomController } from "./state";
 import type { Member, RoomView, WorkerHost, WorkerKind } from "./types";
-import { failureText } from "./failure";
+import { failureShown } from "./failure";
 import { adapterName, AutocompactFields, autocompactChoice, type AutocompactValue, WorkerCommandForm, WorkerModelFields, useWorkers } from "./worker-ui";
 import { adapterOffer, archivesOnClear, hostOffline as workerHostOffline, workerActions } from "./member-row-state";
 import {WorkerConversationPanel} from "./worker-conversation-panel";

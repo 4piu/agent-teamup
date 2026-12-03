@@ -6,13 +6,15 @@ import {TrustedClientsStore, normalizedBrowserName, type TrustedClient} from "./
 import {PairingCountdown} from "./pairing-countdown";
 import {Alert, Badge, Button, Dialog, FormRow, FormSection, Input, Popover, Select, Switch, Time} from "./ui";
 import {formatTime} from "./time-format";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {Presence} from "./presence";
 import {t, useT} from "./i18n";
+import {slotted} from "./slotted";
+import {say, words, type Text, type Words} from "./words";
 
-type Notice = {message: string};
+type Notice = {message: Text};
 function ErrorNotice({error, dismiss, retry}: {error: Notice | null; dismiss: (error: Notice) => void; retry?: () => void}) {
-  return error && <Alert tone="error" title={t("trusted.updateFailed")} detail={error.message}
+  return error && <Alert tone="error" title={t("trusted.updateFailed")} detail={say(error.message)}
     action={retry ? {label: t("trusted.tryAgain"), onClick: retry} : undefined} onDismiss={() => dismiss(error)} dismissLabel={t("trusted.dismissError")} />;
 }
 
@@ -29,9 +31,9 @@ export function afterOptions(days: string): {options: Array<{value: string; labe
 }
 
 /** Saves a chosen number of days, or null for no automatic revocation; resolves to the failure's message, or nothing when it saved. */
-export async function saveExpiry(save: (days: string | null) => Promise<void>, days: string | null): Promise<string | undefined> {
+export async function saveExpiry(save: (days: string | null) => Promise<void>, days: string | null): Promise<Text | undefined> {
   try { await save(days); return undefined; }
-  catch (reason) { return failureText(reason); }
+  catch (reason) { return failureShown(reason); }
 }
 
 /** "Revoked after 30 days inactive" or "Not revoked automatically" (the row's line 2 after the date). */
@@ -62,22 +64,19 @@ export function ExpiryControl({id, days, disabled, onSave, switchLabel = null, s
   </div>;
 }
 
-/** The two outcomes' texts as read in the page's language at import; `copyPairingCode` itself reads them at call time. */
-export const codeCopied = t("trusted.codeCopied");
-export const codeCopyFailed = t("trusted.codeCopyFailed");
 /** Copies the pairing code and says how it went; a failure is never silent. */
-export async function copyPairingCode(code: string): Promise<string> {
+export async function copyPairingCode(code: string): Promise<Words> {
   try {
     await copyText(code);
-    return t("trusted.codeCopied");
-  } catch { return t("trusted.codeCopyFailed"); }
+    return words("trusted.codeCopied");
+  } catch { return words("trusted.codeCopyFailed"); }
 }
 
 export type PairingCodeView = {code: string | null; expires_at: string; reset_at: string; window_ms: number; remaining_ms: number; locked: boolean};
 const monotonicNow = () => performance.now();
 export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onExpired}: {code: PairingCodeView | undefined; receivedAt?: number; now?: () => number; onExpired?: () => void}) {
   const t = useT();
-  const [status, setStatus] = useState<string>();
+  const [status, setStatus] = useState<Text>();
   const [, tick] = useState(0);
   const countdown = useMemo(() => code ? new PairingCountdown(code, receivedAt, now) : undefined, [code, receivedAt, now]);
   useEffect(() => {
@@ -100,7 +99,7 @@ export function PairingCodeBlock({code, receivedAt = 0, now = monotonicNow, onEx
       }}>{t("trusted.copy")}</Button>
       <span className="pairing-code-expiry" title={t("trusted.expires", {time: formatTime(code.expires_at)})}>{t("trusted.left", {time: countdown.left()})}</span>
     </div>}
-    <span className="pairing-copy-status" role="status">{status}</span>
+    <span className="pairing-copy-status" role="status">{say(status)}</span>
   </FormRow>;
 }
 
@@ -192,7 +191,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
       else setName(client.name);
       closeEditor();
     }
-    catch (reason) {setError({message: failureText(reason)});}
+    catch (reason) {setError({message: failureShown(reason)});}
     finally {busy.current = false;setPending(false);}
   };
   // Switching automatic revocation or choosing After saves at once; a failure shows its notice and the stored value stays shown.
@@ -205,7 +204,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
   const revoke = async () => {
     if (busy.current) return;busy.current = true;setPending(true);setError(null);
     try {await store.revoke(client.id);setMode("view");}
-    catch (reason) {setError({message: failureText(reason)});}
+    catch (reason) {setError({message: failureShown(reason)});}
     finally {busy.current = false;setPending(false);}
   };
   const actionPending = pending || savingExpiry;
@@ -225,7 +224,7 @@ export function ClientRow({client, current, store}: {client: TrustedClient; curr
           </form> : <span id={nameID} className="trusted-browser-name" title={client.name}>{client.name}</span>}
           {current && <Badge className="trusted-browser-current">{t("trusted.thisBrowser")}</Badge>}
         </div>
-        <span className="trusted-browser-times">{t("trusted.addedLabel")} <Time value={client.created_at} /> · {expiryText(client)}</span>
+        <span className="trusted-browser-times">{slotted("trusted.addedLabel", {expiry: expiryText(client)}, "date", <Time value={client.created_at} />)}</span>
       </div>
       <div className="trusted-browser-actions">
         {editing ? <>

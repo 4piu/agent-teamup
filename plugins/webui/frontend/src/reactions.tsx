@@ -5,10 +5,11 @@ import {IconButton} from "./icons";
 import {HTTPError, type RoomController} from "./state";
 import {Badge, Button, Popover} from "./ui";
 import type {Message, ReactionSummary, ReactionSummaryListPage} from "./types";
-import {failureText} from "./failure";
+import {failureShown} from "./failure";
 import {reactionTooltip} from "./reaction-tooltip";
 import {Presence} from "./presence";
 import {t, useT} from "./i18n";
+import {say, type Text} from "./words";
 
 
 export function reactionLabel(item: ReactionSummary): string {
@@ -18,10 +19,10 @@ export function reactionLabel(item: ReactionSummary): string {
 
 type PendingReaction = {emoji: string; add: boolean; key: string};
 
-export function ReactionError({failure, archived, pending, retry, dismiss}: {failure: PendingReaction & {message: string}; archived: boolean; pending: boolean;
+export function ReactionError({failure, archived, pending, retry, dismiss}: {failure: PendingReaction & {message: Text}; archived: boolean; pending: boolean;
   retry: () => void; dismiss: () => void}) {
   const t = useT();
-  return <p className="reaction-error" role="alert"><span title={failure.message}>{failure.add ? t("reactions.addFailed", {emoji: failure.emoji}) : t("reactions.removeFailed", {emoji: failure.emoji})}</span>
+  return <p className="reaction-error" role="alert"><span title={say(failure.message)}>{failure.add ? t("reactions.addFailed", {emoji: failure.emoji}) : t("reactions.removeFailed", {emoji: failure.emoji})}</span>
     <Button variant="outline" size="sm" type="button" disabled={archived || pending} onClick={retry}>{t("reactions.retry")}</Button>
     <Button variant="outline" size="sm" type="button" onClick={dismiss}>{t("reactions.dismiss")}</Button></p>;
 }
@@ -59,11 +60,11 @@ export function useMessageReactions(message: Message, controller: RoomController
   const [opening, setOpening] = useState(0);
   const showPicker = (anchor: HTMLElement) => { setOpening((count) => count + 1); setPicker(anchor); };
   const [pending, setPending] = useState<PendingReaction>();
-  const [failed, setFailed] = useState<PendingReaction & {message: string}>();
+  const [failed, setFailed] = useState<PendingReaction & {message: Text}>();
   // "+N more" loads the remaining summaries into the row; `expanded` then holds all of them.
   const [expanded, setExpanded] = useState<ReactionSummary[]>();
   const [moreBusy, setMoreBusy] = useState(false);
-  const [moreError, setMoreError] = useState<string>();
+  const [moreError, setMoreError] = useState<Text>();
   const mutationBusy = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
   const items = expanded ?? message.reactions?.items ?? [];
@@ -73,7 +74,7 @@ export function useMessageReactions(message: Message, controller: RoomController
     if (!controller || moreBusy) return;
     setMoreBusy(true); setMoreError(undefined);
     try { setExpanded((await allSummaries(controller, message.id)).items); }
-    catch (error) { setMoreError(failureText(error)); }
+    catch (error) { setMoreError(failureShown(error)); }
     finally { setMoreBusy(false); }
   };
   // A change to an expanded row's reactions loads the full list again.
@@ -89,7 +90,7 @@ export function useMessageReactions(message: Message, controller: RoomController
     setPending(action); setFailed(undefined);
     if (!controller) return;
     try { await controller.react(message.id, action.emoji, action.add, action.key); }
-    catch (error) { setFailed({...action, message: failureText(error)}); }
+    catch (error) { setFailed({...action, message: failureShown(error)}); }
     finally { mutationBusy.current = false; setPending(undefined); }
   };
   // Focus goes back to what opened the picker, or to Add reaction if that button is gone.
