@@ -43,6 +43,7 @@ export const layerExceptions: Array<{selector: string; reason: string}> = [
 ];
 /** Deliberate clips: the container cuts its content on purpose and offers the rest another way. One-line reason each; reviewed like an oracle change. */
 export const intentionalClips: Array<{selector: string; reason: string}> = [
+  {selector: ".question-source-clip[data-clamped=\"true\"]", reason: "the Questions message is deliberately clipped to five lines and has Show more"},
   {selector: "[data-folded=\"true\"]", reason: "a long message is folded to a fixed height and has Show more"}
 ];
 /** BD-2a: deliberate sideways scrollers. A container wider inside than outside is a finding unless it is one of these; one-line reason each, reviewed like an oracle change. */

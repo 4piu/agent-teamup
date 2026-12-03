@@ -1,5 +1,6 @@
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import AxeBuilder from "./axe";
+import {expectLayoutBounds} from "./bounds";
 import {expect, test, type APIRequestContext, type Page, type Route} from "./csp-test";
 
 // Q&A in the browser (AT-25, contract §3-§6), against the mock room.
@@ -422,5 +423,126 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.locator(".question-row .ui-list-primary").click();
     await expect(inline(page)).toBeVisible();
     await check("detail");
+  });
+}
+
+const detailView = (page: Page) => page.locator(".question-detail");
+const detailSource = (page: Page) => detailView(page).locator(".question-source");
+const detailToggle = (page: Page, label = "Show more") => detailView(page).getByRole("button", {name: label, exact: true});
+const questionText = (lines: number, prefix = "") => Array.from({length: lines}, (_, i) => `${prefix}Line ${i + 1}.`).join("\n");
+const withQuestionText = (id: string, text: string, sender_member_id = "human_peer") =>
+  asked(id, {sender_member_id, content: {format: "text/plain", text}});
+
+async function openDetail(page: Page, asker = "Remote Boss") {
+  await page.locator(".question-row .ui-list-primary").filter({hasText: asker}).click();
+  await expect(detailView(page).getByRole("heading", {name: asker, exact: true})).toBeFocused();
+}
+
+async function expectSourceLines(page: Page, visible: number, total: number) {
+  const source = detailSource(page);
+  await expect(source).toBeVisible();
+  const lines = await source.evaluate(node => {
+    const line = parseFloat(getComputedStyle(node).lineHeight);
+    const full = node.getBoundingClientRect().height;
+    const wrapper = node.parentElement!.getBoundingClientRect();
+    const showing = Math.min(full, wrapper.bottom - node.getBoundingClientRect().top);
+    return {full: full / line, showing: showing / line, line};
+  });
+  expect(lines.line).toBeGreaterThan(0);
+  expect(Math.abs(lines.full - total), "lines in the full text").toBeLessThan(0.05);
+  expect(Math.abs(lines.showing - visible), "lines within the visible clip").toBeLessThan(0.05);
+}
+
+test("AT-476 shows five lines, expands, reclamps in view, and shows a short message whole", async ({page, request}) => {
+  const long = questionText(20);
+  const short = questionText(3);
+  expect((await seed(request, [withQuestionText("msg_at476_long", long), withQuestionText("msg_at476_short", short, "mem_codex")])).ok()).toBe(true);
+  await load(page);
+  await openQuestions(page);
+  await openDetail(page);
+  const source = detailSource(page);
+  const more = detailToggle(page);
+  const less = detailToggle(page, "Show less");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  const id = await source.getAttribute("id");
+  expect(id).toBeTruthy();
+  await expect(more).toHaveAttribute("aria-controls", id!);
+  expect(await source.textContent()).toBe(long);
+  await expectSourceLines(page, 5, 20);
+  await more.click();
+  await expect(less).toHaveAttribute("aria-expanded", "true");
+  await expect(less).toHaveAttribute("aria-controls", id!);
+  await expectSourceLines(page, 20, 20);
+  await less.click();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expectSourceLines(page, 5, 20);
+  await expect(more).toBeInViewport({ratio: 1});
+  await more.click();
+  await detailView(page).getByRole("button", {name: "All questions", exact: true}).click();
+  await page.locator('[data-question-id="msg_at476_short"] .ui-list-primary').click();
+  await expect(detailView(page).getByRole("heading")).toBeFocused();
+  expect(await source.textContent()).toBe(short);
+  await expectSourceLines(page, 3, 3);
+  await expect(more.or(less)).toHaveCount(0);
+  await detailView(page).getByRole("button", {name: "All questions", exact: true}).click();
+  await openDetail(page);
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+});
+
+test("AT-476 remeasures a four-line question message when its card narrows and widens", async ({page, request}, info) => {
+  test.skip(info.project.name !== "desktop", "one resize journey spans both widths");
+  await page.setViewportSize({width: 1440, height: 833});
+  expect((await seed(request, [withQuestionText("msg_at476_wrap", questionText(4, "Each of these words fits on one line when the pane is wide. "))])).ok()).toBe(true);
+  await load(page);
+  await openQuestions(page);
+  await openDetail(page);
+  await expectSourceLines(page, 4, 4);
+  await expect(detailToggle(page)).toHaveCount(0);
+  await page.setViewportSize({width: 390, height: 844});
+  await expect(detailToggle(page)).toHaveAttribute("aria-expanded", "false");
+  const wrapped = await detailSource(page).evaluate(node => node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight));
+  expect(wrapped).toBeGreaterThan(5);
+  await expectSourceLines(page, 5, Math.round(wrapped));
+  await page.setViewportSize({width: 1440, height: 833});
+  await expect(detailToggle(page)).toHaveCount(0);
+  await expectSourceLines(page, 4, 4);
+});
+
+for (const width of [1440, 900, 390]) for (const colorScheme of ["light", "dark"] as const) {
+  test(`AT-476 Questions bounds and axe at ${width} ${colorScheme}`, async ({page, request}, info) => {
+    test.skip((width === 390) !== (info.project.name === "phone"), "use the matching pointer and viewport project");
+    await page.setViewportSize({width, height: 844});
+    await page.emulateMedia({colorScheme});
+    expect((await seed(request, [withQuestionText("msg_at476_matrix", questionText(20))])).ok()).toBe(true);
+    await load(page);
+    await openQuestions(page);
+    await expect(page.locator(".question-row")).toHaveCount(1);
+    await expectLayoutBounds(page, info, "Questions list", ".questions-view");
+    await openDetail(page);
+    const detail = detailView(page);
+    const card = detail.locator("article");
+    await expect(card).toBeVisible();
+    const available = await detail.evaluate(node => {
+      const style = getComputedStyle(node);
+      return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    });
+    expect(Math.abs((await card.boundingBox())!.width - available), "card fills the content box").toBeLessThanOrEqual(1);
+    await expect(detail.locator(".question-source[tabindex]")).toHaveCount(0);
+    expect(await detailSource(page).evaluate(node => getComputedStyle(node).overflow)).toBe("visible");
+    const scrollBoxes = await detail.evaluate(node => [node, ...node.querySelectorAll("*")].filter(element =>
+      /^(auto|scroll)$/.test(getComputedStyle(element).overflowY) && !element.matches("textarea, input, select")).map(element => element === node ? "detail" : element.className));
+    expect(scrollBoxes).toEqual(["detail"]);
+    await expect(detailToggle(page)).toHaveAttribute("aria-expanded", "false");
+    const check = async (state: string) => {
+      await expectLayoutBounds(page, info, state, ".questions-view");
+      const axe = await new AxeBuilder({page}).options({resultTypes: ["violations"]})
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(axe.violations, state).toEqual([]);
+    };
+    await check("clamped Questions detail");
+    await detailToggle(page).click();
+    await expect(detailToggle(page, "Show less")).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => detail.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
+    await check("expanded Questions detail");
   });
 }
