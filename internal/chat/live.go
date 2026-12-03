@@ -200,6 +200,9 @@ func (hub *liveHub) publishStatus(memberID, sessionID string, prepared preparedA
 	if current != nil && current.current.ObservedAt == nil && prepared.status.ObservedAt == nil {
 		activityChanged = current.sessionID != sessionID || current.current.NativeSupport != prepared.status.NativeSupport
 	}
+	if current != nil && !current.current.LimitHold.Equal(prepared.status.LimitHold) {
+		activityChanged = true
+	}
 	if !activityChanged && !runtimeChanged {
 		return hub.statusProjectionLocked(memberID), nil
 	}
@@ -537,6 +540,10 @@ func (hub *liveHub) setRuntime(runtime LiveRuntime) error {
 }
 
 func (hub *liveHub) emitLocked(event LiveEvent) {
+	hub.emitToSessionLocked(event, "")
+}
+
+func (hub *liveHub) emitToSessionLocked(event LiveEvent, sessionID string) {
 	hub.nextSequence++
 	sequence := hub.nextSequence
 	encoded, err := json.Marshal(event)
@@ -544,7 +551,7 @@ func (hub *liveHub) emitLocked(event LiveEvent) {
 		return
 	}
 	for _, subscriber := range hub.subscribers {
-		if subscriber.terminal != nil || subscriber.terminalAfterDrain != nil {
+		if (sessionID != "" && subscriber.sessionID != sessionID) || subscriber.terminal != nil || subscriber.terminalAfterDrain != nil {
 			continue
 		}
 		if len(subscriber.buffer)+1 > hub.config.MaxBufferEvents || subscriber.bytes+len(encoded) > hub.config.MaxBufferBytes {
@@ -577,6 +584,10 @@ func (hub *liveHub) currentSession(memberID string) (string, bool) {
 
 func cloneLiveEvent(event LiveEvent) LiveEvent {
 	result := LiveEvent{Kind: event.Kind}
+	if event.LimitRetry != nil {
+		retry := *event.LimitRetry
+		result.LimitRetry = &retry
+	}
 	if event.Member != nil {
 		member := *event.Member
 		member.Member.Activity = cloneMemberActivity(member.Member.Activity)
@@ -609,6 +620,7 @@ func cloneLiveEvent(event LiveEvent) LiveEvent {
 func cloneCurrentAgentStatus(status CurrentAgentStatus) CurrentAgentStatus {
 	result := status
 	result.Reason = cloneReason(status.Reason)
+	result.LimitHold = status.LimitHold.Clone()
 	result.Runtime = append(json.RawMessage(nil), status.Runtime...)
 	if status.ObservedAt != nil {
 		t := *status.ObservedAt
@@ -623,6 +635,7 @@ func cloneMemberActivity(activity *MemberActivity) *MemberActivity {
 	}
 	copy := *activity
 	copy.Reason = cloneReason(activity.Reason)
+	copy.LimitHold = activity.LimitHold.Clone()
 	if activity.ObservedAt != nil {
 		at := *activity.ObservedAt
 		copy.ObservedAt = &at

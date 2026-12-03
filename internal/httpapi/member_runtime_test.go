@@ -48,7 +48,7 @@ func TestMemberRuntimeHTTPValidationOrderingAndSurfaceParity(t *testing.T) {
 	at := time.Now().UTC()
 	statusBody := func(status string, at any, reason any) string {
 		encoded, err := json.Marshal(map[string]any{"status": status, "observed_at": at, "reason": reason,
-			"native_support": map[string]bool{"start": true, "queue": false, "steer": false, "interrupt": false}})
+			"limit_hold": nil, "native_support": map[string]bool{"start": true, "queue": false, "steer": false, "interrupt": false}})
 		if err != nil {
 			t.Fatal(err)
 		}

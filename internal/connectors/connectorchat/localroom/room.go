@@ -578,7 +578,7 @@ func (room *Room) statusBody() []byte {
 	room.mu.RUnlock()
 	document := map[string]any{
 		"status": status.Status, "reason": status.Reason, "observed_at": status.ObservedAt,
-		"native_support": room.options.NativeSupport,
+		"native_support": room.options.NativeSupport, "limit_hold": nil,
 	}
 	if !runtime.Empty() {
 		document["runtime"] = runtime

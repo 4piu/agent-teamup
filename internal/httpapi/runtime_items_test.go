@@ -14,7 +14,7 @@ func TestRuntimeItemsHTTPWholeSurfaceAndRequestBound(t *testing.T) {
 	f := newMailboxAPIFixture(t)
 	at := time.Now().UTC().Format(time.RFC3339Nano)
 	runtime := fmt.Sprintf(`{"harness":{"id":"codex","version":"0.162.1","observed_at":%q,"source":"codex.rollout.session_meta"},"model":{"id":"gpt-x","effort":null,"observed_at":%q,"source":"codex.rollout.turn_context"},"context":{"used_tokens":40,"window_tokens":100,"observed_at":%q,"source":"codex.rollout.token_count"},"limits":[{"bucket_id":"codex","bucket_label":null,"slot":"primary","kind":"weekly","window_minutes":10080,"used_percent":87,"resets_at":null,"observed_at":%q,"source":"codex.rollout.token_count"}],"plan":{"name":"pro","observed_at":%q,"source":"s"},"credits":{"balance":"0","has_credits":false,"unlimited":null,"observed_at":%q,"source":"s"},"session_cost":{"usd":0.1,"observed_at":%q,"source":"s"},"cwd":{"path":"/work","observed_at":%q,"source":"s"},"branch":{"name":"main","observed_at":%q,"source":"s"}}`, at, at, at, at, at, at, at, at, at)
-	body := `{"status":"unknown","reason":null,"observed_at":null,"native_support":{"start":false,"queue":true,"steer":false,"interrupt":false},"runtime":` + runtime + `}`
+	body := `{"status":"unknown","reason":null,"observed_at":null,"limit_hold":null,"native_support":{"start":false,"queue":true,"steer":false,"interrupt":false},"runtime":` + runtime + `}`
 	assertContractSchema(t, "/components/schemas/AgentStatusRequest", []byte(body))
 	// Whitespace is legal JSON and lets the test hit the exact request bound.
 	padded := body + strings.Repeat(" ", maxAgentStatusBodyBytes-len(body))

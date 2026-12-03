@@ -35,8 +35,12 @@ func (hub *liveHub) memberActivityLocked(member Member, currentSessionID string)
 		return nil
 	}
 	status := cloneCurrentAgentStatus(record.current)
+	historical := !member.Online || record.sessionID != currentSessionID
+	if historical {
+		status.LimitHold = nil
+	}
 	return &MemberActivity{Status: status.Status, Reason: status.Reason, ObservedAt: status.ObservedAt,
-		Historical: !member.Online || record.sessionID != currentSessionID}
+		Historical: historical, LimitHold: status.LimitHold}
 }
 
 // projectMemberLocked projects one member: who is online and, for an agent,

@@ -438,8 +438,8 @@ func TestR7DExternalBridgePublicContract(t *testing.T) {
 		}
 		evidence := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
 		status, published := api.request(http.MethodPut, "/v1/session/agent-status", map[string]any{
-			"native_support": map[string]any{"start": false, "queue": true, "steer": false, "interrupt": false},
-			"status":         "idle", "reason": nil, "observed_at": evidence,
+			"limit_hold": nil, "native_support": map[string]any{"start": false, "queue": true, "steer": false, "interrupt": false},
+			"status": "idle", "reason": nil, "observed_at": evidence,
 		}, agentHandle)
 		if status != http.StatusOK {
 			t.Fatalf("agent status publish=%d response=%#v", status, published)

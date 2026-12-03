@@ -201,7 +201,7 @@ func TestFinalizingRoutesCountWhileOpenAndFinishDuringDrain(t *testing.T) {
 		sent := admitMailboxMessage(t, f, "finalize")
 		before := gate.Snapshot().LastUse
 		evidence := time.Now().UTC().Format(time.RFC3339Nano)
-		status := `{"status":"busy","reason":null,"observed_at":"` + evidence + `","native_support":{"start":true,"queue":true,"steer":true,"interrupt":true}}`
+		status := `{"status":"busy","reason":null,"observed_at":"` + evidence + `","limit_hold":null,"native_support":{"start":true,"queue":true,"steer":true,"interrupt":true}}`
 		for _, request := range []struct{ method, path, body string }{
 			{http.MethodPost, "/v1/session:heartbeat", ""},
 			{http.MethodPut, "/v1/session/agent-status", status},

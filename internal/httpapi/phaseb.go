@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/chat"
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -105,8 +106,25 @@ func (server *Server) getSnapshot(writer http.ResponseWriter, request *http.Requ
 	_, _ = writer.Write(append(encoded, '\n'))
 }
 
+func (server *Server) retryMemberLimit(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
+	credential, err := session.ParseAuthorizationHeader(request.Header)
+	if err == nil {
+		err = server.repository.RetryMemberLimit(request.Context(), credential, request.PathValue("member_id"))
+	}
+	if err != nil {
+		writeError(writer, mapError(err))
+		return
+	}
+	writer.WriteHeader(http.StatusAccepted)
+}
+
 func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.Request, _ session.Session, _ chat.Actor) {
 	var body struct {
+		LimitHold *struct {
+			Since    time.Time       `json:"since"`
+			ResetsAt json.RawMessage `json:"resets_at"`
+			RetryAt  time.Time       `json:"retry_at"`
+		} `json:"limit_hold"`
 		Runtime       json.RawMessage `json:"runtime"`
 		Status        string          `json:"status"`
 		Reason        *chat.Reason    `json:"reason"`
@@ -118,13 +136,21 @@ func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.R
 			Interrupt *bool `json:"interrupt"`
 		} `json:"native_support"`
 	}
-	if err := decodeStrictRequired(request, &body, maxAgentStatusBodyBytes, "status", "reason", "observed_at", "native_support"); err != nil {
+	if err := decodeStrictRequired(request, &body, maxAgentStatusBodyBytes, "status", "reason", "observed_at", "native_support", "limit_hold"); err != nil {
 		writeError(writer, invalidRequest(err))
 		return
 	}
 	if body.NativeSupport == nil || body.NativeSupport.Start == nil || body.NativeSupport.Queue == nil || body.NativeSupport.Steer == nil || body.NativeSupport.Interrupt == nil {
 		writeError(writer, invalidRequest(errors.New("native_support requires start, queue, steer and interrupt booleans")))
 		return
+	}
+	var hold *connectorprotocol.LimitHold
+	if body.LimitHold != nil {
+		hold = &connectorprotocol.LimitHold{Since: body.LimitHold.Since, RetryAt: body.LimitHold.RetryAt}
+		if err := json.Unmarshal(body.LimitHold.ResetsAt, &hold.ResetsAt); err != nil {
+			writeError(writer, invalidRequest(errors.New("limit_hold requires resets_at as a date-time or null")))
+			return
+		}
 	}
 	credential, err := session.ParseAuthorizationHeader(request.Header)
 	if err != nil {
@@ -134,6 +160,7 @@ func (server *Server) putAgentStatus(writer http.ResponseWriter, request *http.R
 	status, err := server.repository.PublishAgentStatus(request.Context(), credential, chat.AgentStatusRequest{
 		Status: body.Status, Reason: body.Reason, ObservedAt: body.ObservedAt,
 		Runtime:       body.Runtime,
+		LimitHold:     hold,
 		NativeSupport: chat.NativeSupport{Start: *body.NativeSupport.Start, Queue: *body.NativeSupport.Queue, Steer: *body.NativeSupport.Steer, Interrupt: *body.NativeSupport.Interrupt},
 	})
 	if err != nil {
@@ -447,6 +474,8 @@ func encodeLiveEvents(events []chat.LiveEvent) ([]byte, error) {
 			value = event.Runtime
 		case "connection.closed":
 			value = event.Connection
+		case connectorprotocol.MemberLimitRetry:
+			value = event.LimitRetry
 		default:
 			return nil, errors.New("invalid live event kind")
 		}

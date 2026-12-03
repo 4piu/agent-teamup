@@ -22,7 +22,7 @@ func TestRuntimeS3HTTPContractAndMemberSurfaces(t *testing.T) {
 		"title":      item(map[string]any{"text": strings.Repeat("界", 256), "kind": nil}),
 	}
 	request := map[string]any{"status": "unknown", "observed_at": nil, "reason": nil,
-		"native_support": map[string]bool{"start": false, "queue": true, "steer": false, "interrupt": false}, "runtime": runtime}
+		"limit_hold": nil, "native_support": map[string]bool{"start": false, "queue": true, "steer": false, "interrupt": false}, "runtime": runtime}
 	encode := func() []byte {
 		t.Helper()
 		body, err := json.Marshal(request)

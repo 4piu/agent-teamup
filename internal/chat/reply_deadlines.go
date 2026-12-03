@@ -105,6 +105,9 @@ func deadlineReason(recipient Member) string {
 			return "stopped"
 		}
 	}
+	if recipient.Activity != nil && recipient.Activity.LimitHold != nil {
+		return "limit reached, resumes " + recipient.Activity.LimitHold.RetryAt.UTC().Format(time.RFC3339)
+	}
 	if recipient.MailPaused {
 		return "messages paused"
 	}

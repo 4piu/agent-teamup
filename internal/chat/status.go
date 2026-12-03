@@ -81,11 +81,24 @@ func prepareAgentStatus(memberID string, request AgentStatusRequest, nowUTC time
 		// recorded as unknown, without its reason.
 		request.Status, request.Reason = "unknown", nil
 	}
+	hold := request.LimitHold.Clone()
+	if hold != nil {
+		if hold.Since.IsZero() || hold.RetryAt.Before(hold.Since) ||
+			hold.Since.After(nowUTC.Add(config.EvidenceFutureSkew)) ||
+			observed == nil || request.Status != "unavailable" || request.Reason == nil || request.Reason.Code != "usage_limited" {
+			return preparedAgentStatus{}, fmt.Errorf("%w: invalid usage-limit hold", ErrInvalidRequest)
+		}
+		hold.Since, hold.RetryAt = hold.Since.UTC(), hold.RetryAt.UTC()
+		if hold.ResetsAt != nil {
+			reset := hold.ResetsAt.UTC()
+			hold.ResetsAt = &reset
+		}
+	}
 	runtime, err := prepareRuntime(request.Runtime, nowUTC, config.EvidenceFutureSkew)
 	if err != nil {
 		return preparedAgentStatus{}, err
 	}
-	status := CurrentAgentStatus{MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC, Runtime: runtimeDocument(runtime, true, "")}
+	status := CurrentAgentStatus{LimitHold: hold, MemberID: memberID, Status: request.Status, Reason: request.Reason, ObservedAt: observed, NativeSupport: request.NativeSupport, PublishedAt: nowUTC, Runtime: runtimeDocument(runtime, true, "")}
 	canonical, err := json.Marshal(status)
 	return preparedAgentStatus{status: status, canonical: canonical, runtime: runtime}, err
 }

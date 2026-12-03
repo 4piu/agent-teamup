@@ -9,6 +9,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/4piu/agent-teamup/internal/connectorprotocol"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )
@@ -478,30 +479,33 @@ type PublicEventPage struct {
 }
 
 type AgentStatusRequest struct {
-	Runtime       json.RawMessage `json:"runtime,omitempty"`
-	Status        string          `json:"status"`
-	Reason        *Reason         `json:"reason"`
-	ObservedAt    *time.Time      `json:"observed_at"`
-	NativeSupport NativeSupport   `json:"native_support"`
+	LimitHold     *connectorprotocol.LimitHold `json:"limit_hold"`
+	Runtime       json.RawMessage              `json:"runtime,omitempty"`
+	Status        string                       `json:"status"`
+	Reason        *Reason                      `json:"reason"`
+	ObservedAt    *time.Time                   `json:"observed_at"`
+	NativeSupport NativeSupport                `json:"native_support"`
 }
 
 // MemberActivity is the last observed activity, independent of presence.
 // Historical observations belong to a session that is no longer current.
 type MemberActivity struct {
-	Status     string     `json:"status"`
-	Reason     *Reason    `json:"reason"`
-	ObservedAt *time.Time `json:"observed_at"`
-	Historical bool       `json:"historical"`
+	LimitHold  *connectorprotocol.LimitHold `json:"limit_hold"`
+	Status     string                       `json:"status"`
+	Reason     *Reason                      `json:"reason"`
+	ObservedAt *time.Time                   `json:"observed_at"`
+	Historical bool                         `json:"historical"`
 }
 
 type CurrentAgentStatus struct {
-	Runtime       json.RawMessage `json:"runtime"`
-	Status        string          `json:"status"`
-	Reason        *Reason         `json:"reason"`
-	ObservedAt    *time.Time      `json:"observed_at"`
-	NativeSupport NativeSupport   `json:"native_support"`
-	MemberID      string          `json:"member_id"`
-	PublishedAt   time.Time       `json:"published_at"`
+	LimitHold     *connectorprotocol.LimitHold `json:"limit_hold"`
+	Runtime       json.RawMessage              `json:"runtime"`
+	Status        string                       `json:"status"`
+	Reason        *Reason                      `json:"reason"`
+	ObservedAt    *time.Time                   `json:"observed_at"`
+	NativeSupport NativeSupport                `json:"native_support"`
+	MemberID      string                       `json:"member_id"`
+	PublishedAt   time.Time                    `json:"published_at"`
 }
 
 type LiveMember struct {
@@ -521,10 +525,11 @@ type LiveSnapshot struct {
 }
 
 type LiveEvent struct {
-	Kind       string           `json:"kind"`
-	Member     *LiveMember      `json:"member,omitempty"`
-	Runtime    *LiveRuntime     `json:"runtime,omitempty"`
-	Connection *ConnectionEvent `json:"connection,omitempty"`
+	LimitRetry *connectorprotocol.LimitRetryEvent `json:"limit_retry,omitempty"`
+	Kind       string                             `json:"kind"`
+	Member     *LiveMember                        `json:"member,omitempty"`
+	Runtime    *LiveRuntime                       `json:"runtime,omitempty"`
+	Connection *ConnectionEvent                   `json:"connection,omitempty"`
 }
 
 type ConnectionEvent struct {

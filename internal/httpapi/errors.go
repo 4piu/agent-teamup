@@ -167,6 +167,8 @@ func mapError(err error) apiError {
 		return apiError{Status: http.StatusUnauthorized, Code: "replaced", Message: "another connection took over this member"}
 	case errors.Is(err, chat.ErrForbidden):
 		return apiError{Status: http.StatusForbidden, Code: "forbidden", Message: "operation is not authorized"}
+	case errors.Is(err, chat.ErrNotHeld):
+		return apiError{Status: http.StatusConflict, Code: "not_held", Message: err.Error()}
 	case errors.Is(err, chat.ErrNotFound):
 		return apiError{Status: http.StatusNotFound, Code: "not_found", Message: "resource was not found"}
 	case errors.Is(err, chat.ErrIdempotencyConflict):

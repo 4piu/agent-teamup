@@ -68,7 +68,7 @@ func newMailboxAPIFixture(t *testing.T) mailboxAPIFixture {
 	}
 	decodeResponse(t, agent, &bootstrap)
 	evidence := time.Now().UTC().Format(time.RFC3339Nano)
-	status := `{"status":"idle","reason":null,"observed_at":"` + evidence + `","native_support":{"start":true,"queue":true,"steer":true,"interrupt":true}}`
+	status := `{"status":"idle","reason":null,"observed_at":"` + evidence + `","limit_hold":null,"native_support":{"start":true,"queue":true,"steer":true,"interrupt":true}}`
 	published := api.request(http.MethodPut, "/v1/session/agent-status", status, bootstrap.SessionHandle, nil)
 	if published.Code != http.StatusOK {
 		t.Fatalf("publish status=%d body=%s", published.Code, published.Body.String())

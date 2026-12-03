@@ -163,7 +163,7 @@ type fixtureReason struct {
 }
 
 func (subject *fixtureSubject) publish(status string, support nativeSupport, reason *fixtureReason, wakeMode string) (any, error) {
-	body, _ := json.Marshal(map[string]any{"status": status, "native_support": support, "reason": reason,
+	body, _ := json.Marshal(map[string]any{"status": status, "native_support": support, "reason": reason, "limit_hold": nil,
 		"observed_at": time.Now().UTC().Format(time.RFC3339Nano)})
 	var response map[string]any
 	if err := subject.client.request(subject.ctx, http.MethodPut, "/v1/session/agent-status", body, subject.handle, &response); err != nil {

@@ -377,6 +377,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 	mux.HandleFunc("GET /v1/service-commands/{command_id}", server.authenticatedNoQuery(server.getServiceCommand))
 	mux.HandleFunc("POST /v1/service-commands:claim", server.claimServiceCommand)
 	mux.HandleFunc("POST /v1/service-commands/{command_action}", server.serviceCommandActionRoute)
+	mux.HandleFunc("POST /v1/members/{member_id}/limit-retry", server.authenticatedNoQuery(server.retryMemberLimit))
 	mux.HandleFunc("PUT /v1/session/agent-status", server.authenticatedNoQuery(server.putAgentStatus))
 	mux.HandleFunc("PUT /v1/session/human-status", server.authenticatedNoQuery(server.putHumanStatus))
 	mux.HandleFunc("POST /v1/session/human-activity", server.authenticatedNoQuery(server.postHumanActivity))
@@ -393,7 +394,7 @@ func (server *Server) Register(outer *http.ServeMux) {
 		"/v1/messages/{message_id}/reactions", "/v1/messages/{message_id}/question-batch:submit",
 		"/v1/messages/{message_id}/question-batch:withdraw", "/v1/members/{member_id}/question-batches",
 		"/v1/messages/{message_id}/deliveries", "/v1/deliveries", "/v1/deliveries/{delivery_id}",
-		"/v1/members/{member_id}/queue:clear",
+		"/v1/members/{member_id}/queue:clear", "/v1/members/{member_id}/limit-retry",
 		"/v1/session/delivery-inputs:start", "/v1/delivery-inputs/{input_id}/messages", "/v1/delivery-inputs/{input_action}",
 		"/v1/members/{member_id}/inbox", "/v1/members/{member_id}/inbox-cursor", "/v1/members/{member_id}/unread",
 		"/v1/members/{member_id}/client-record", "/v1/members/{member_id}/messages", "/v1/members/{member_id}/messages:summary",

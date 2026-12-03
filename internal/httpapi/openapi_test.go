@@ -75,6 +75,7 @@ func TestOpenAPIArtifactIsMachineReadableAndMatchesImplementedRoutes(t *testing.
 		"/v1/hosts/{host_id}/candidates:refresh":   {"post"},
 		"/v1/hosts/self":                           {"put"},
 		"/v1/hosts/self/workers/{member_id}":       {"put"},
+		"/v1/members/{member_id}/limit-retry":      {"post"},
 		"/v1/members/{member_id}/client-record":    {"get", "put"},
 		"/v1/members/{member_id}/messages":         {"get"},
 		"/v1/members/{member_id}/messages:summary": {"get"},

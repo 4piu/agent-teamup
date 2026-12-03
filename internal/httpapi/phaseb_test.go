@@ -162,7 +162,7 @@ func TestPhaseBProjectSnapshotAndAgentStatus(t *testing.T) {
 		t.Fatalf("project status=%d body=%s", project.Code, project.Body.String())
 	}
 	evidence := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
-	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence)
+	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"limit_hold":null,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence)
 	status := fixture.request(http.MethodPut, "/v1/session/agent-status", statusBody, agent, nil)
 	if status.Code != http.StatusOK || !bytes.Contains(status.Body.Bytes(), []byte(agentID)) {
 		t.Fatalf("status=%d body=%s", status.Code, status.Body.String())
@@ -181,9 +181,9 @@ func TestPhaseBProjectSnapshotAndAgentStatus(t *testing.T) {
 		t.Fatalf("missing support status=%d body=%s", missingSupport.Code, missingSupport.Body.String())
 	}
 	for _, malformed := range []string{
-		fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false}}`, evidence),
-		fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":null,"queue":true,"steer":false,"interrupt":false}}`, evidence),
-		fmt.Sprintf(`{"status":"idle","status":"busy","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence),
+		fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"limit_hold":null,"native_support":{"start":true,"queue":true,"steer":false}}`, evidence),
+		fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"limit_hold":null,"native_support":{"start":null,"queue":true,"steer":false,"interrupt":false}}`, evidence),
+		fmt.Sprintf(`{"status":"idle","status":"busy","reason":null,"observed_at":%q,"limit_hold":null,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence),
 		fmt.Sprintf(`{"methods":null,"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`, evidence),
 		fmt.Sprintf(`{"methods":[],"methods":[],"availability":{"state":"available","evidence_at":%q},"work_state":"idle"}`, evidence),
 		fmt.Sprintf(`{"methods":[],"availability":{"state":"available","evidence_at":%q},"work_state":"idle","unknown":true}`, evidence),
@@ -279,7 +279,7 @@ func TestSSEInitialReplayWakePrivacyAndShutdown(t *testing.T) {
 		t.Fatalf("unsafe first SSE event: %q", first)
 	}
 	evidence := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
-	statusBody := fmt.Sprintf(`{"status":"busy","reason":null,"observed_at":%q,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence)
+	statusBody := fmt.Sprintf(`{"status":"busy","reason":null,"observed_at":%q,"limit_hold":null,"native_support":{"start":true,"queue":true,"steer":false,"interrupt":false}}`, evidence)
 	status := fixture.request(http.MethodPut, "/v1/session/agent-status", statusBody, agentHandle, nil)
 	if status.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", status.Code, status.Body.String())
