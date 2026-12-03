@@ -467,7 +467,7 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 /* AT-465: the remove button is a circle inset evenly from the pill's top, bottom and end; the name is centred on the pill's middle. */
 .recipient-chips { --chip-inset: var(--space-1); --chip-remove: calc(var(--recipient-height) - 2 * var(--chip-inset)); }
 .recipient-chips .icon-button { flex: none; width: var(--chip-remove); height: var(--chip-remove); min-width: var(--chip-remove); min-height: var(--chip-remove); padding: 0; border-radius: 50% !important; }
-.recipient-chips li > span { line-height: 1; }
+.recipient-chips li > span { line-height: var(--recipient-height); }
 .recipient-chips .icon { width: .8rem; height: .8rem; }
 .recipient-chips li { min-height: var(--recipient-height); }
 .add-recipient.icon-button { flex: none; width: var(--recipient-height); height: var(--recipient-height); padding: 0; border: 1px solid var(--border); border-radius: 50%; }
