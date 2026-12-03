@@ -17,7 +17,8 @@ button:not(.ui-button) { font: inherit; }
   .app-shell { --channels-track: min(var(--channels-w, 16rem), 24vw); --roster-track: min(var(--roster-w, 23.75rem), 30vw); }
 }
 .shell-landmark { display: contents; }
-.panel-resizer { position: absolute; top: var(--resizer-hit-top); bottom: 0; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; z-index: calc(var(--z-base) + 2); }
+/* Keep the seam above the composer and other pane content, below modal layers. */
+.panel-resizer { position: absolute; top: var(--resizer-hit-top); bottom: 0; width: 1.5rem; cursor: col-resize; background: transparent; touch-action: none; z-index: calc(var(--z-overlay) + 1); }
 nav.shell-landmark .panel-resizer { grid-row: 2; grid-column: 1 / 2; right: -.75rem; }
 aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.75rem; }
 /* The resizer spans the panels' row (grid-row 2). Its hit area starts below the heading row, so it never covers a control; the line, drawn only on hover or focus, runs from the panels' top edge to the bottom and takes no pointer events. At rest the panels' own border is the divider. */
