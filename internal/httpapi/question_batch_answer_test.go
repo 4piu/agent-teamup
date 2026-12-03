@@ -102,6 +102,7 @@ func TestQuestionBatchAnswerHTTPReads(t *testing.T) {
 		{"channel", "/v1/messages?channel_id=" + f.channelID, f.operator, "messages", "", []string{sourceID, result.ReplyID, ordinary.Message.ID}},
 		{"search", "/v1/messages?q=Keep", f.operator, "messages", "", []string{result.ReplyID, ordinary.Message.ID}},
 		{"inbox", "/v1/members/" + f.agentMember + "/inbox", f.agentHandle, "messages", "InboxPage", []string{result.ReplyID, ordinary.Message.ID}},
+		{"own messages", "/v1/members/" + f.agentMember + "/messages", f.agentHandle, "messages", "MemberMessagePage", []string{result.ReplyID, ordinary.Message.ID}},
 		{"question queue", "/v1/members/" + f.humanID + "/question-batches?state=answered", f.operator, "items", "QuestionBatchPage", []string{sourceID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -245,7 +245,14 @@ func enrichMemberMessages(ctx context.Context, db queryer, viewer string, messag
 		func(ctx context.Context, db queryer, in string, args []any, byID map[string]*Message) error {
 			return loadMemberReactions(ctx, db, in, args, byID, viewer)
 		},
-		loadMemberQuestionBatches, loadMemberMentions,
+		func(ctx context.Context, db queryer, _ string, _ []any, byID map[string]*Message) error {
+			ids, err := pageIDsArgument(messages)
+			if err != nil {
+				return err
+			}
+			return loadPageQuestionBatches(ctx, db, ids, byID)
+		},
+		loadMemberMentions,
 	}
 	for _, load := range loaders {
 		if err := load(ctx, db, in, args, byID); err != nil {
@@ -356,43 +363,6 @@ WHERE s.message_id IN (` + in + `) ORDER BY s.message_id,r.rn`
 		}
 	}
 	return closeRows(rows, "page reactions")
-}
-
-func loadMemberQuestionBatches(ctx context.Context, db queryer, in string, args []any, byID map[string]*Message) error {
-	rows, err := db.QueryContext(ctx, `SELECT message_id,answerer_member_id,state,questions_json,answers_json,created_sequence,closed_sequence,closed_by_member_id,closed_at_us,reply_status,reply_message_id FROM question_batches WHERE message_id IN (`+in+`)`, args...)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var id, questions string
-		var batch QuestionBatchState
-		var answers, closedBy, replyStatus, replyID sql.NullString
-		var closedSequence, closedAt sql.NullInt64
-		if err = rows.Scan(&id, &batch.AnswererMemberID, &batch.State, &questions, &answers, &batch.CreatedSequence, &closedSequence, &closedBy, &closedAt, &replyStatus, &replyID); err != nil {
-			rows.Close()
-			return err
-		}
-		if err = json.Unmarshal([]byte(questions), &batch.Questions); err != nil {
-			rows.Close()
-			return fmt.Errorf("%w: stored questions: %v", ErrInvariant, err)
-		}
-		if answers.Valid {
-			if err = json.Unmarshal([]byte(answers.String), &batch.Answers); err != nil {
-				rows.Close()
-				return fmt.Errorf("%w: stored answers: %v", ErrInvariant, err)
-			}
-		}
-		batch.Sequence = batch.CreatedSequence
-		if closedSequence.Valid {
-			batch.Sequence = closedSequence.Int64
-		}
-		batch.ClosedAt = optionalMicro(closedAt)
-		batch.ClosedByMemberID = closedBy.String
-		batch.ReplyStatus = replyStatus.String
-		batch.ReplyMessageID = replyID.String
-		byID[id].QuestionBatch = &batch
-	}
-	return closeRows(rows, "page question batches")
 }
 
 func loadMemberMentions(ctx context.Context, db queryer, in string, args []any, byID map[string]*Message) error {
