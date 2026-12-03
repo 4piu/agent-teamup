@@ -178,7 +178,10 @@ export class RoomController {
   // After a dropped stream the replayed message events are held: a small replay is applied one by one once it goes quiet, a
   // large one (over shownEventLimit announcements, however it is chunked) is replaced by one window read (P-1).
   private holding = false;
-  private recoveryRefresh = false;
+  /** OL-14: the stream whose reconnect refresh is out; a newer stream abandons an older one's. */
+  private recoveryRefresh: unknown;
+  /** OL-14: the stream whose reconnect refresh has answered, and the sequence it reached: a first-frame reset not beyond it needs no second refresh. */
+  private reconnectCover?: {stream: unknown; through: number};
   /** A reconnect refresh could not inspect what arrived in the gap: the open lists read once after it (P-1). */
   private listsStale = false;
   /** A burst of announced arrivals was turned into one window read (P-5). */
@@ -1081,7 +1084,7 @@ export class RoomController {
       // OL-5: an entry whose message the refresh read is settled. Every other entry stays and is read next.
       this.owed.refreshEnd(owedAtStart, fresh);
       // R-34a: the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
-      if (reconnect) { this.owed.requeueFailed(this.clock()); this.retryOriginals(); }
+      if (reconnect) { this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
       this.syncNotice();
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
@@ -1271,7 +1274,7 @@ export class RoomController {
       this.patch({connection: "connected", error: undefined,...(refreshPersonal&&!reconnected?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
       void this.resendReadMarks();
       // Every reconnect is one window refresh, whatever the replay holds; what the stream replays meanwhile is absorbed by it (P-1).
-      if (reconnected) { this.startRecoveryRefresh(generation, true); void this.configSettings.load(); }
+      if (reconnected) { this.startRecoveryRefresh(generation, true, source); void this.configSettings.load(); }
     };
     source.addEventListener("connection.closed", (event) => {
       if (!current()) return;
@@ -1295,8 +1298,13 @@ export class RoomController {
           this.pendingReset = {live, cursor: live.cursor!};
           this.patch({connection: "connected", error: undefined});
           void this.resendReadMarks();
-          // OL-14: a reconnect's refresh already out takes the reset when it answers; the reconnect and its reset are one refresh.
-          if (!this.recoveryRefresh) void this.resynchronize("refresh");
+          // OL-14: the reconnect and its reset are one refresh: a reconnect's refresh out on this stream takes the reset when it answers, and
+          // one that has answered already covered a reset not beyond what it read.
+          if (this.reconnectCover?.stream === source && live.cursor! <= this.reconnectCover.through) {
+            this.pendingReset = undefined;
+            this.durableCursor = Math.max(this.durableCursor, live.cursor!);
+            this.patch({live});
+          } else if (this.recoveryRefresh !== source) void this.resynchronize("refresh");
           return;
         }
         this.patch({live, connection: "connected", error: undefined});
@@ -1420,14 +1428,15 @@ export class RoomController {
   }
 
   /** The replay is large: read the window once, then apply only the replayed events newer than that read (P-1, A-2). */
-  private startRecoveryRefresh(generation: number, reconnect = false): void {
-    if (this.recoveryRefresh) return;
-    this.recoveryRefresh = true;
+  private startRecoveryRefresh(generation: number, reconnect = false, stream: unknown = this.source): void {
+    if (this.recoveryRefresh === stream) return;
+    this.recoveryRefresh = stream;
     if (reconnect) this.listsStale = true;
     if (this.heldTimer !== undefined) { this.transport.cancelLater(this.heldTimer); this.heldTimer = undefined; }
     void this.resynchronize("refresh", "live", reconnect).finally(() => {
+      if (this.recoveryRefresh !== stream) return; // a newer stream's refresh owns the held events now (OL-14)
       const through = this.state.snapshot?.through_sequence ?? 0, held = this.heldEvents;
-      this.heldEvents = []; this.holding = false; this.recoveryRefresh = false; this.replayFloor = Math.max(this.replayFloor, through);
+      this.heldEvents = []; this.holding = false; this.recoveryRefresh = undefined; this.replayFloor = Math.max(this.replayFloor, through);
       if (generation !== this.generation || this.stopped) return;
       for (const event of held) if (event.sequence > through) this.dispatchMessageEvent(generation, event.document);
     });

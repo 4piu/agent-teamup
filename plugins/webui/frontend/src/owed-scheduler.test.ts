@@ -280,6 +280,14 @@ async function run(seed: number): Promise<void> {
     now = target;
   };
 
+  /** The stream is lost and opens again: the notice follows the loss (OL-11); the reconnect's refresh is the caller's. */
+  const reopen = async (): Promise<void> => {
+    const count = room.timers.length;
+    room.sources.at(-1)!.onerror?.(); model.lost = true; model.emit(); await settle();
+    const retry = room.timers[count]; retry.cancelled = true; retry.callback(); await settle();
+    room.sources.at(-1)!.onopen?.(); model.lost = false; model.emit();
+  };
+
   const apply = async (action: string): Promise<void> => {
     switch (action) {
       case "change": {
@@ -329,18 +337,24 @@ async function run(seed: number): Promise<void> {
       case "refreshAnswer": if (heldSnapshots.length) { heldSnapshots.shift()!(); model.refreshFinish(heldRefreshes.shift()!); } return;
       case "retry": if (model.notice()) { await controller.refreshOutOfDate(); model.retry(); } return; // OL-10: Retry is a read, never a refresh
       case "reconnect": { // OL-14: a reconnect while a refresh is held abandons it
-        const count = room.timers.length;
-        room.sources.at(-1)!.onerror?.(); model.lost = true; model.emit(); await settle();
-        const retry = room.timers[count]; retry.cancelled = true; retry.callback(); await settle();
-        room.sources.at(-1)!.onopen?.(); model.lost = false; model.emit();
+        await reopen();
         const refresh = model.refreshBegin(); await settle(40); model.refreshFinish(refresh, true);
-      } return;
+        return;
+      }
+      case "reconnectTwice": { // OL-14: the first reconnect's snapshot is still held when the stream is lost and reopened again; it is abandoned
+        snapshotHold = true;
+        await reopen();
+        heldRefreshes.push(model.refreshBegin()); await settle(40);
+        await reopen();
+        const refresh = model.refreshBegin(); await settle(40); model.refreshFinish(refresh, true);
+        return;
+      }
       case "toB": if (model.refreshesOut === 0 && !model.onB) { await controller.selectChannel(channelB); model.select(true); } return;
       case "toA": if (model.refreshesOut === 0 && model.onB) { await controller.selectChannel(channelA); model.select(false); } return;
     }
   };
 
-  const actions = ["change", "change", "changeB", "announce", "announce", "flood", "tick", "tick", "tick", "answer", "answer", "fail", "hide", "show", "refreshStart", "refreshAnswer", "retry", "reconnect", "toB", "toA"];
+  const actions = ["change", "change", "changeB", "announce", "announce", "flood", "tick", "tick", "tick", "answer", "answer", "fail", "hide", "show", "refreshStart", "refreshAnswer", "retry", "reconnect", "reconnectTwice", "toB", "toA"];
   const step = async (action: string) => {
     history.push(action);
     views = []; rawViews = 0; model.trace = []; model.pubs = []; model.lastPub = lastView;
