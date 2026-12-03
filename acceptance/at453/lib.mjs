@@ -61,7 +61,8 @@ export const readLog = (file) => existsSync(file) ? readFileSync(file, "utf8").t
 // Pairs a context if it shows the pairing screen; saves its storage.
 export async function pairIfNeeded(page, context, storageFile, browserName) {
   const codeBox = page.getByRole("textbox", {name: "Enter code", exact: true});
-  if (await codeBox.isVisible({timeout: 5000}).catch(() => false)) {
+  await Promise.race([codeBox.waitFor({timeout: 15000}), page.locator("#message-scroller").waitFor({timeout: 15000})]).catch(() => {});
+  if (await codeBox.isVisible().catch(() => false)) {
     const out = readFileSync(join(run, "webui.out"), "utf8");
     const code = [...out.matchAll(/\b([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\b/g)].at(-1)?.[1];
     await codeBox.fill(code);

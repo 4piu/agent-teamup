@@ -6,6 +6,6 @@ const page = await context.newPage();
 await page.goto(launchURL());
 console.log("paired", await pairIfNeeded(page, context, storageFile, "AT453 " + (process.argv[2] ?? "desktop")));
 await page.goto(launchURL());
-await page.waitForTimeout(5000);
+await page.waitForTimeout(5000); await page.screenshot({path: process.env.EVIDENCE_DIR + "/phone.png"});
 console.log(await page.locator("body").ariaSnapshot());
 await browser.close();
