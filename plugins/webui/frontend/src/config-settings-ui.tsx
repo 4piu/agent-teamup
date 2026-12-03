@@ -48,11 +48,16 @@ export function ConfigReload({store}: {store: ConfigSettingsStore}) {
   const say = useSay();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   useEffect(()=>{
+    // CF-2: Settings reads the configuration when it opens, and again when the person comes back to the tab or window while it is open
+    // (files are edited outside the page). Focus and visibility often arrive together: one read serves both.
     void store.load();
-    // Files are edited outside the page: read again when the person comes back.
-    const back = () => {if (document.visibilityState === "visible") void store.load();};
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const back = () => {
+      if (document.visibilityState !== "visible" || pending !== undefined) return;
+      pending = setTimeout(() => {pending = undefined; void store.load();}, 0);
+    };
     window.addEventListener("focus",back);document.addEventListener("visibilitychange",back);
-    return ()=>{window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};
+    return ()=>{clearTimeout(pending);window.removeEventListener("focus",back);document.removeEventListener("visibilitychange",back);};
   },[store]);
   return <div className="config-toolbar">
     {view.error && <Alert className="config-read-error" tone="error" title={say(view.error)} action={{label:t("config.retry"),onClick:()=>void store.load()}}/>}
@@ -67,7 +72,7 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
   const t = useT();
   const say = useSay();
   const view = useSyncExternalStore(store.subscribe, store.current, store.current);
-  useEffect(() => { void store.load(); }, [store]);
+  useEffect(() => { store.ensure(); }, [store]);
   const document = view.document;
   const root = useRef<HTMLDivElement>(null);
   const advancedID = useId();

@@ -51,6 +51,8 @@ export class ConfigSettingsStore {
   private view: View = {problems:[],reloadVersion:0};
   private listeners = new Set<()=>void>();
   private read = 0;
+  private inflight?: Promise<void>;
+  private followUp?: Promise<void>;
   private invalidated = false;
   private waiting: Array<() => void> = [];
   private reloadTimer?: ReturnType<typeof setTimeout>;
@@ -65,13 +67,28 @@ export class ConfigSettingsStore {
       this.publish({reloadText:undefined,reloadProblems:[]});
     },10000);
   }
-  /** C-1: every request sends its own read at once and only the newest answer is shown. A request during a save or reload waits for it. */
+  /**
+   * CF-3: one read at a time. A read asked for while another is in flight isn't sent then; one read is sent when the one in flight
+   * ends, and its answer serves every request made meanwhile. A request during a save or reload waits for it (C-1).
+   */
   async load(): Promise<void> {
     if (this.view.saving || this.view.reloading) {
       this.invalidated = true;
       return new Promise<void>(resolve => {this.waiting.push(resolve);});
     }
-    await this.readDocument();
+    if (this.inflight === undefined) return this.startRead();
+    this.followUp ??= this.inflight.then(() => {this.followUp = undefined; return this.startRead();});
+    return this.followUp;
+  }
+  /** For a part that shows the document: a read only when nothing has been read, nothing is being read and no read has failed (a failed one has its own Retry). */
+  ensure(): void {
+    if (this.view.document === undefined && this.view.error === undefined && this.inflight === undefined && !this.view.saving && !this.view.reloading) void this.load();
+  }
+  private startRead(): Promise<void> {
+    const reading = this.readDocument().then(() => undefined);
+    this.inflight = reading;
+    void reading.finally(() => {if (this.inflight === reading) this.inflight = undefined;});
+    return reading;
   }
   /** One read after a save or reload ends, for the requests made during it; their callers are answered by it (C-2). */
   private refreshAfter(refresh: boolean) {

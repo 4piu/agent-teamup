@@ -5,6 +5,7 @@ import {afterEach, beforeEach, expect, it, vi} from "vitest";
 import {NewChannelPanel, ChannelPanel} from "./admin-ui";
 import {MentionsView} from "./mentions-view";
 import {AgentsAfterRestartControl, AgentsAfterRestartStore} from "./agents-after-restart";
+import {ConfigSettingsStore} from "./config-settings";
 import {renderMarkdown} from "./markdown";
 import {HTTPError} from "./transport";
 import {TransportResponseLostError, type RoomController} from "./state";
@@ -38,7 +39,9 @@ it("UIFIX2: two Markdown tables keep keyboard scrolling without repeated regions
  for(const table of node.querySelectorAll(".table-scroll")){expect(table.getAttribute("tabindex")).toBe("0");expect(table.hasAttribute("role")).toBe(false);expect(table.hasAttribute("aria-label")).toBe(false);}
 });
 it("UIFIX2: restart read error offers Retry",async()=>{
- const store=new AgentsAfterRestartStore({fetchJSON:async()=>{throw new Error("offline");}} as never);
+ const wire={fetchJSON:async()=>{throw new Error("offline");}} as never;
+ const config=new ConfigSettingsStore(wire),store=new AgentsAfterRestartStore(wire,config);
+ await act(async()=>config.load());
  await mount(<AgentsAfterRestartControl store={store}/>);expect(button("Retry")).toBeDefined();
 });
 it("PS-7: Mentions reconnect supersedes an in-flight catch-up and retains loaded overlap",async()=>{

@@ -534,8 +534,8 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const [languageSetting, setLanguageSetting] = usePreference("language");
   const accent = useAccent();
   const motion = useMotion();
-  const attachmentPolicy = useAttachmentLimits(controller, room.connection);
-  const priorityDelays = usePriorityDelays(controller, room.connection);
+  const attachmentPolicy = useAttachmentLimits(controller);
+  const priorityDelays = usePriorityDelays(controller);
   const panels = usePanelWidths();
   // Brings a message into view, loading older history until it is there,
   // then moves focus to it and marks it briefly.

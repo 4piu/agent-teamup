@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react";
 import {HTTPError, type RoomTransport} from "./transport";
-import type {ConfigDocument} from "./types";
+import type {ConfigSettingsStore} from "./config-settings";
 import {Alert, FormRow, Select} from "./ui";
 import {failureShown} from "./failure";
 import {t, useT} from "./i18n";
@@ -19,55 +19,56 @@ const restartChoices = () => [
 
 const pluginPath = "/api/v1/config/plugins/teamup.session-manager";
 
-/** The room's agents-after-restart setting (PAGEPOLISH S-2, S-3): read from the configuration, saved at once on choosing. */
+/**
+ * The room's agents-after-restart setting (PAGEPOLISH S-2, S-3): its value is read from the page's one configuration document
+ * (AT-470 CF-1) and saved at once on choosing. A failed read shows the error with Retry until one read succeeds (CF-5); a save's
+ * read-back is the shared read (R-11).
+ */
 export class AgentsAfterRestartStore {
-  private state: AgentsAfterRestartState = {kind: "loading"};
+  private saving = false;
+  private notice?: {tone: "info" | "error"; text: Text};
   private listeners = new Set<(value: AgentsAfterRestartState) => void>();
-  constructor(private transport: RoomTransport) {}
-  current() { return this.state; }
-  subscribe(listener: (value: AgentsAfterRestartState) => void) {
-    this.listeners.add(listener); listener(this.state);
-    return () => { this.listeners.delete(listener); };
-  }
-  private set(value: AgentsAfterRestartState) {
-    this.state = value;
-    for (const listener of this.listeners) listener(value);
-  }
-  private async read(): Promise<{value: unknown; revision: string}> {
-    const config = await this.transport.fetchJSON<ConfigDocument>("/api/v1/config");
-    const plugin = config?.plugins?.["teamup.session-manager"];
-    const policy = plugin && typeof plugin === "object" && !Array.isArray(plugin)
-      ? (plugin as Record<string, unknown>).restart_policy : undefined;
-    const value = policy && typeof policy === "object" && !Array.isArray(policy)
-      ? (policy as Record<string, unknown>).default : undefined;
+  constructor(private transport: RoomTransport, private config: ConfigSettingsStore) {}
+  current(): AgentsAfterRestartState {
+    const view = this.config.current(), config = view.document;
+    if (view.error) return {kind: "error", message: view.error};
+    if (!config) return {kind: "loading"};
+    const plugin = config.plugins?.["teamup.session-manager"];
+    const policy = plugin && typeof plugin === "object" && !Array.isArray(plugin) ? (plugin as Record<string, unknown>).restart_policy : undefined;
+    const value = policy && typeof policy === "object" && !Array.isArray(policy) ? (policy as Record<string, unknown>).default : undefined;
     // The room runs `last_state` when the setting is absent.
-    return {value: value === undefined || value === null ? "last_state" : value, revision: config?.revision};
+    return {kind: "value", value: value === undefined || value === null ? "last_state" : value, revision: config.revision, saving: this.saving, notice: this.notice};
   }
-  async load() {
-    this.set({kind: "loading"});
-    try { this.set({kind: "value", ...(await this.read()), saving: false}); }
-    catch (error) { this.set({kind: "error", message: failureShown(error)}); }
+  subscribe(listener: (value: AgentsAfterRestartState) => void) {
+    this.listeners.add(listener); listener(this.current());
+    const unsubscribe = this.config.subscribe(() => listener(this.current()));
+    return () => { this.listeners.delete(listener); unsubscribe(); };
   }
+  private changed() { for (const listener of this.listeners) listener(this.current()); }
+  /** Retry: the shared read. */
+  async load() { await this.config.load(); }
   async save(choice: string) {
-    const before = this.state;
+    const before = this.current();
     if (before.kind !== "value" || before.saving) return;
-    this.set({...before, saving: true, notice: undefined});
+    this.saving = true; this.notice = undefined; this.changed();
     try {
-      await this.transport.fetchJSON(pluginPath, {method: "PUT", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({expected_revision: before.revision, values: {restart_policy: {default: choice}}})});
-    } catch (error) {
-      if (error instanceof HTTPError && error.status === 409) {
-        try { this.set({kind: "value", ...(await this.read()), saving: false, notice: {tone: "info", text: words("agentsAfterRestart.changedElsewhere")}}); return; }
-        catch (reread) { this.set({...before, saving: false, notice: {tone: "error", text: words("agentsAfterRestart.saveFailed", {reason: failureShown(reread)})}}); return; }
+      try {
+        await this.transport.fetchJSON(pluginPath, {method: "PUT", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({expected_revision: before.revision, values: {restart_policy: {default: choice}}})});
+      } catch (error) {
+        if (error instanceof HTTPError && error.status === 409) {
+          await this.config.load();
+          const view = this.config.current();
+          this.notice = view.error ? {tone: "error", text: words("agentsAfterRestart.saveFailed", {reason: say(view.error)})} : {tone: "info", text: words("agentsAfterRestart.changedElsewhere")};
+          return;
+        }
+        const problems = error instanceof HTTPError ? (error.document as {problems?: unknown} | undefined)?.problems : undefined;
+        const first = Array.isArray(problems) && typeof problems[0] === "string" ? problems[0] : failureShown(error);
+        this.notice = {tone: "error", text: words("agentsAfterRestart.saveFailed", {reason: first})};
+        return;
       }
-      const problems = error instanceof HTTPError ? (error.document as {problems?: unknown} | undefined)?.problems : undefined;
-      const first = Array.isArray(problems) && typeof problems[0] === "string" ? problems[0] : failureShown(error);
-      this.set({...before, saving: false, notice: {tone: "error", text: words("agentsAfterRestart.saveFailed", {reason: first})}});
-      return;
-    }
-    // The save worked: the select shows the choice. A failed read-back only leaves the old revision, which the next save's 409 reconciles.
-    try { this.set({kind: "value", ...(await this.read()), saving: false}); }
-    catch { this.set({...before, value: choice, saving: false, notice: undefined}); }
+      await this.config.load();
+    } finally { this.saving = false; this.changed(); }
   }
 }
 
@@ -75,7 +76,6 @@ export function AgentsAfterRestartControl({store}: {store: AgentsAfterRestartSto
   const t = useT();
   const [state, setState] = useState(() => store.current());
   useEffect(() => store.subscribe(setState), [store]);
-  useEffect(() => { void store.load(); }, [store]);
   const known = state.kind === "value" && restartChoices().some((choice) => choice.value === state.value);
   return <FormRow label={t("agentsAfterRestart.label")} htmlFor="agents-after-restart">
     {state.kind === "loading" && <p role="status">{t("agentsAfterRestart.loading")}</p>}

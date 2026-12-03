@@ -190,16 +190,6 @@
     "reason": "media query or CSS selector"
   },
   {
-    "file": "project.ts",
-    "text": "The room did not provide a valid running display_name.",
-    "reason": "console diagnostic or internal identifier, never shown in the page"
-  },
-  {
-    "file": "project.ts",
-    "text": "The room name could not be read.",
-    "reason": "console diagnostic or internal identifier, never shown in the page"
-  },
-  {
     "file": "read-on-scroll.ts",
     "text": "ArrowUp",
     "reason": "keyboard key name compared with KeyboardEvent.key"

@@ -121,47 +121,23 @@ export function attachmentFailure(cause: unknown): Text {
 
 const noSubscription = () => () => {};
 
-export function useAttachmentLimits(controller: RoomController, connection: RoomView["connection"]) {
-  const [limits, setLimits] = useState<AttachmentLimits>();
-  const [error, setError] = useState<Text>();
-  const [loading, setLoading] = useState(true);
-  const request = useRef(0);
-  const previousConnection = useRef<RoomView["connection"] | undefined>(undefined);
-  const load = () => {
-    const current = ++request.current;
-    if (!limits) { setLoading(true); setError(undefined); }
-    void controller.attachmentLimits().then((value) => {
-      if (current !== request.current) return;
-      setLimits(value); setError(undefined); setLoading(false);
-    }, (cause) => {
-      if (current !== request.current) return;
-      console.warn("Could not read attachment limits", cause);
-      if (!limits) setError(words("attach.limitCheckFailed"));
-      setLoading(false);
-    });
-  };
-  useEffect(() => { load(); return () => { request.current++; }; }, [controller]);
-  useEffect(() => {
-    const previous = previousConnection.current;
-    previousConnection.current = connection;
-    if (previous !== undefined && previous !== "connected" && connection === "connected") load();
-  }, [controller, connection]);
-  // CO-15 rule 1: a limit saved in Settings (or by another operator) applies at once. The room's `config.changed` makes the page read its configuration again;
-  // the limits are taken from that confirmed document (no second read), and the chosen files are checked against them on the next render. A document without
-  // valid limits keeps the last valid ones.
+/**
+ * The running attachment limits (CO-15), taken from the page's one configuration document (AT-470 CF-1): no read of their own. A document
+ * without valid limits keeps the last valid ones; the failure line shows only while no limits were ever read (CF-5). Retry is the shared read.
+ */
+export function useAttachmentLimits(controller: RoomController) {
   const settings = controller.configSettings;
-  const document = useSyncExternalStore(settings?.subscribe ?? noSubscription, () => settings?.current().document, () => undefined);
-  const seen = useRef(document);
-  useEffect(() => {
-    if (seen.current === document) return;
-    seen.current = document;
-    try {
-      const value = attachmentLimitsOf(document);
-      request.current++; // an older read still in flight must not replace these
-      setLimits(value); setError(undefined); setLoading(false);
-    } catch (cause) { console.warn("Could not read attachment limits", cause); }
-  }, [document]);
-  return {limits, error, loading, retry: load};
+  const view = useSyncExternalStore(settings.subscribe, settings.current, settings.current);
+  const last = useRef<{document: unknown; limits?: AttachmentLimits}>({document: undefined});
+  if (last.current.document !== view.document) {
+    last.current.document = view.document;
+    if (view.document) {
+      try { last.current.limits = attachmentLimitsOf(view.document); } catch (cause) { console.warn("Could not read attachment limits", cause); }
+    }
+  }
+  const limits = last.current.limits;
+  const error: Text | undefined = !limits && view.error ? words("attach.limitCheckFailed") : undefined;
+  return {limits, error, loading: !limits && !error, retry: () => { void settings.load(); }};
 }
 
 export function AttachmentPicker({files, setFiles, disabled, limits}: {files: File[]; setFiles: (files: File[]) => void; disabled: boolean; limits?: AttachmentLimits}) {

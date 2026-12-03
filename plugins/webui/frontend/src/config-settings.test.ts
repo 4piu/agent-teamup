@@ -67,26 +67,30 @@ it.each([[409,"config_edited","The configuration files were edited. Run teamup c
   const result=configSaveFailure(new HTTPError(status as number,{error:{code}}),"timeout_ms");expect(result.messages.map(line=>say(line))).toEqual([text]);expect(result.action).toBe(action);
 });
 
-it("U-1 C-1 each request sends its own read; only the newest answer is shown", async()=>{
+it("U-1 CF-3 a read asked for while one is in flight waits; one read is sent when it ends and its answer serves every request made meanwhile", async()=>{
   const {store,fetchJSON}=setup();
   const answers:Array<(value:unknown)=>void>=[];
   fetchJSON.mockImplementation(()=>new Promise(resolve=>{answers.push(resolve);}));
-  const first=store.load();const second=store.load();
-  expect(fetchJSON).toHaveBeenCalledTimes(2);
-  answers[1]({...config(),revision:"second"});await second;
-  expect(store.current().document?.revision).toBe("second");
+  const first=store.load();const second=store.load();const third=store.load();
+  expect(fetchJSON).toHaveBeenCalledTimes(1);
   answers[0]({...config(),revision:"first"});await first;
+  expect(store.current().document?.revision).toBe("first");
+  await Promise.resolve();await Promise.resolve();
+  expect(fetchJSON).toHaveBeenCalledTimes(2);
+  answers[1]({...config(),revision:"second"});await Promise.all([second,third]);
   expect(store.current().document?.revision).toBe("second");
+  expect(fetchJSON).toHaveBeenCalledTimes(2);
 });
-it("U-1 C-1 a failure of the newest read is shown and the older answer is dropped", async()=>{
+it("U-1 CF-3/CF-5 a failure of the follow-up read is shown and keeps the last good document", async()=>{
   const {store,fetchJSON}=setup();
   const settle:Array<{ok:(value:unknown)=>void;fail:(error:unknown)=>void}>=[];
   fetchJSON.mockImplementation(()=>new Promise((ok,fail)=>{settle.push({ok,fail});}));
   const first=store.load();const second=store.load();
+  settle[0].ok({...config(),revision:"first"});await first;
+  await Promise.resolve();await Promise.resolve();
   settle[1].fail(new HTTPError(500,{error:{code:"internal"}}));await second;
   expect(store.current().error).toBeTruthy();
-  settle[0].ok({...config(),revision:"first"});await first;
-  expect(store.current().document).toBeUndefined();expect(store.current().error).toBeTruthy();
+  expect(store.current().document?.revision).toBe("first");
 });
 it("U-1 C-1/C-2 a request during a save or a reload waits for it and one read is sent after it ends", async()=>{
   const {store,fetchJSON}=setup();
@@ -126,12 +130,13 @@ async function duringOperation(operation: "save" | "reload") {
 }
 it("U-1 C-2 a request during a save is answered by the one read sent after the save ends", async()=>{await duringOperation("save");});
 it("U-1 C-2 a request during a reload is answered by the one read sent after the reload ends", async()=>{await duringOperation("reload");});
-it("U-1 C-1 two requests in one moment send two reads and the newer is shown", async()=>{
+it("U-1 CF-3 two requests in one moment send one read, then one more that serves the second", async()=>{
   const {store,fetchJSON}=setup();
   const answers:Array<(value:unknown)=>void>=[];
   fetchJSON.mockImplementation(()=>new Promise(resolve=>{answers.push(resolve);}));
   const a=store.load();const b=store.load();
-  expect(fetchJSON).toHaveBeenCalledTimes(2);
-  answers[0]({...config(),revision:"older"});answers[1]({...config(),revision:"newer"});await Promise.all([a,b]);
+  expect(fetchJSON).toHaveBeenCalledTimes(1);
+  answers[0]({...config(),revision:"older"});await a;await Promise.resolve();await Promise.resolve();
+  answers[1]({...config(),revision:"newer"});await b;
   expect(store.current().document?.revision).toBe("newer");
 });

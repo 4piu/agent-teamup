@@ -107,7 +107,7 @@ it("U-2 F-2/F-3 Reload follows files_edited, is off while a reload runs, and rea
   const button=()=>host.querySelector<HTMLButtonElement>("header button")!;
   await act(async()=>store.load());expect(button().disabled).toBe(true);
   edited=true;
-  await act(async()=>{window.dispatchEvent(new Event("focus"));});
+  await act(async()=>{window.dispatchEvent(new Event("focus"));await new Promise(done=>setTimeout(done,5));});
   expect(button().disabled).toBe(false);
   let finish!:(value:unknown)=>void;
   fetchJSON.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
@@ -117,7 +117,7 @@ it("U-2 F-2/F-3 Reload follows files_edited, is off while a reload runs, and rea
   await act(async()=>{finish({outcome:"applied",problems:[]});});
   expect(button().disabled).toBe(true);expect(button().getAttribute("aria-label")).toBe("Reload settings");expect(button().querySelector("svg")?.getAttribute("data-icon")).toBe("refresh");
   const before=fetchJSON.mock.calls.length;
-  await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+  await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));await new Promise(done=>setTimeout(done,5));});
   expect(fetchJSON.mock.calls.length).toBe(before+1);
 });
 

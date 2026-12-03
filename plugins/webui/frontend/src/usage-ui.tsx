@@ -25,7 +25,6 @@ export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSe
   const [tick, setTick] = useState(0);
   const dismissals = useRef(new UsageDismissals());
   useEffect(() => {
-    void config.load();
     const timer = setInterval(() => setTick((value) => value + 1), usageRefreshMilliseconds);
     return () => clearInterval(timer);
   }, [config]);

@@ -127,6 +127,15 @@ export function attachmentLimitsOf(config: import("./types").ConfigDocument | un
   return {max_attachment_bytes, max_message_attachments, max_message_bytes};
 }
 
+/** The running wake delays for normal and low mail (W5-8) in a configuration document; throws when the room doesn't give valid ones. */
+export function priorityDelaysOf(config: import("./types").ConfigDocument | undefined): import("./composition").PriorityDelays {
+  const running = (key: string): unknown => Array.isArray(config?.entries) ? config.entries.find(entry => entry?.key === key)?.running : undefined;
+  const normal_delay_ms = running("normal_delay_ms"), low_delay_ms = running("low_delay_ms");
+  if (typeof normal_delay_ms !== "number" || !Number.isSafeInteger(normal_delay_ms) || normal_delay_ms < 0 ||
+    typeof low_delay_ms !== "number" || !Number.isSafeInteger(low_delay_ms) || low_delay_ms < -1) throw new Error("The room did not provide valid delays.");
+  return {normal_delay_ms, low_delay_ms};
+}
+
 export class RoomController {
   private state: RoomView = {connection: "connecting", messages: [], hasMore: false, loadingOlder: false};
   private readonly listeners = new Set<(state: RoomView) => void>();
@@ -253,8 +262,7 @@ export class RoomController {
   private readonly transport: RoomTransport;
   private pendingReset?: {live: LiveSnapshot; cursor: number};
 
-  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error, retry) => this.readFailed(key, error, retry), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined, () => this.sidebarOrder.load())); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
-    this.configSettings.subscribe(() => {if (this.configSettings.current().saving || this.configSettings.current().reloading) this.project.retireReads();});
+  constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error, retry) => this.readFailed(key, error, retry), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined, () => this.sidebarOrder.load())); this.project = new ProjectStore(); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport, this.configSettings);
     base.onReplaced?.(() => this.block("replaced"));
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.visibilityChanged);
   }
@@ -291,6 +299,8 @@ export class RoomController {
   startChannel?: (memberID: string) => string | undefined;
 
   async start(): Promise<void> {
+    // CF-2: the page reads its configuration once when it starts; every part that shows a value takes it from that read.
+    void this.configSettings.load();
     await this.resynchronize("connecting");
   }
 
@@ -1121,20 +1131,6 @@ export class RoomController {
 
   async member(memberID:string):Promise<Member>{return this.transport.fetchJSON<Member>(`/api/v1/members/${encodeURIComponent(memberID)}`);}
 
-  async attachmentLimits(): Promise<AttachmentLimits> {
-    return attachmentLimitsOf(await this.transport.fetchJSON<import("./types").ConfigDocument>("/api/v1/config"));
-  }
-
-  /** The running wake delays for normal and low mail (W5-8); throws when the room doesn't give valid ones. */
-  async priorityDelays(): Promise<import("./composition").PriorityDelays> {
-    const config = await this.transport.fetchJSON<import("./types").ConfigDocument>("/api/v1/config");
-    const running = (key: string): unknown => Array.isArray(config?.entries) ? config.entries.find(entry => entry?.key === key)?.running : undefined;
-    const normal_delay_ms = running("normal_delay_ms"), low_delay_ms = running("low_delay_ms");
-    if (typeof normal_delay_ms !== "number" || !Number.isSafeInteger(normal_delay_ms) || normal_delay_ms < 0 ||
-      typeof low_delay_ms !== "number" || !Number.isSafeInteger(low_delay_ms) || low_delay_ms < -1) throw new Error("The room did not provide valid delays.");
-    return {normal_delay_ms, low_delay_ms};
-  }
-
   async listAttachments(order: "size" | "newest", channelID?: string, cursor?: string, limit = 50, q = "", offset?: number): Promise<AttachmentPage> {
     const query = new URLSearchParams({order, limit: String(limit)});
     if (channelID) query.set("channel_id", channelID);
@@ -1248,7 +1244,7 @@ export class RoomController {
       this.patch({connection: "connected", error: undefined,...(refreshPersonal&&!reconnected?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
       void this.resendReadMarks();
       // Every reconnect is one window refresh, whatever the replay holds; what the stream replays meanwhile is absorbed by it (P-1).
-      if (reconnected) this.startRecoveryRefresh(generation, true);
+      if (reconnected) { this.startRecoveryRefresh(generation, true); void this.configSettings.load(); }
     };
     source.addEventListener("connection.closed", (event) => {
       if (!current()) return;

@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from "vitest";
 import {batchIDs} from "./batch-fake";
 import {readReceipts, unreadFor} from "./composition";
 import {goneTextFn, serverTextFn, unreachableTextFn} from "./failure";
-import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, type EventSourceLike, type RoomTransport} from "./state";
+import {createBrowserTransport, HTTPError, initialChannel, mergeReadState, readBound, RoomController, TransportResponseLostError, attachmentLimitsOf, priorityDelaysOf, type EventSourceLike, type RoomTransport} from "./state";
 import type {SeenResponse, LiveSnapshot, Member, Message, MessageAdmissionResponse, MessageCreateRequest, MessagePage, QuestionBatch, QuestionBatchPage, QuestionBatchResult, RoomSnapshot, UnreadSummary} from "./types";
 import {batch} from "./question-fixtures";
 import {say, words} from "./words";
@@ -13,26 +13,27 @@ describe("attachment limits from the running configuration", () => {
     {key: "max_message_bytes", running: 8192, saved: 100, default: 200},
     {key: "max_attachment_bytes", running: 4096, saved: 2048, default: 1024}
   ]});
-  it("uses exact running keys through the current GET route", async () => {
-    const transport = new FakeTransport(); transport.responses.push(document());
-    const limits = await new RoomController(transport).attachmentLimits();
-    expect(limits).toEqual({max_attachment_bytes: 4096, max_message_attachments: 3, max_message_bytes: 8192});
-    expect(transport.calls).toEqual([{path: "/api/v1/config", init: undefined}]);
+  it("uses exact running keys", () => {
+    expect(attachmentLimitsOf(document())).toEqual({max_attachment_bytes: 4096, max_message_attachments: 3, max_message_bytes: 8192});
   });
-  it.each([undefined, null, {}, {entries: null}, {entries: []}])("rejects an incomplete document %j", async (value) => {
-    const transport = new FakeTransport(); transport.responses.push(value);
-    await expect(new RoomController(transport).attachmentLimits()).rejects.toThrow("The room did not provide valid attachment limits.");
+  it.each([undefined, null, {}, {entries: null}, {entries: []}])("rejects an incomplete document %j", (value) => {
+    expect(() => attachmentLimitsOf(value as never)).toThrow("The room did not provide valid attachment limits.");
   });
   for (const key of ["max_attachment_bytes", "max_message_attachments", "max_message_bytes"]) {
-    it.each([undefined, null, 0, -1, 1.5, "4096", Number.MAX_SAFE_INTEGER + 1])(`rejects invalid running ${key} %j without saved/default substitution`, async (value) => {
+    it.each([undefined, null, 0, -1, 1.5, "4096", Number.MAX_SAFE_INTEGER + 1])(`rejects invalid running ${key} %j without saved/default substitution`, (value) => {
       const config = document(); (config.entries.find(entry => entry.key === key)! as {running: unknown}).running = value;
-      const transport = new FakeTransport(); transport.responses.push(config);
-      await expect(new RoomController(transport).attachmentLimits()).rejects.toThrow("The room did not provide valid attachment limits.");
+      expect(() => attachmentLimitsOf(config as never)).toThrow("The room did not provide valid attachment limits.");
     });
   }
 });
 
-
+describe("priority delays from the running configuration", () => {
+  const entries = (normal: unknown, low: unknown) => ({revision: "r", templates: {}, plugins: {}, entries: [{key: "normal_delay_ms", running: normal}, {key: "low_delay_ms", running: low}]});
+  it("uses exact running keys", () => { expect(priorityDelaysOf(entries(60000, -1) as never)).toEqual({normal_delay_ms: 60000, low_delay_ms: -1}); });
+  it.each([[undefined, 1], [-1, 1], [1.5, 1], ["1", 1], [1, undefined], [1, -2], [1, 0.5]])("rejects %j, %j", (normal, low) => {
+    expect(() => priorityDelaysOf(entries(normal, low) as never)).toThrow("The room did not provide valid delays.");
+  });
+});
 
 class FakeSource implements EventSourceLike {
   onopen: (() => void) | null = null;
@@ -71,6 +72,8 @@ class FakeTransport implements RoomTransport {
     this.requests.push(path);
     this.calls.push({path, init});
     if (path === "/api/v1/hosts") return {hosts:[]} as T;
+    // AT-469/470: the page reads its configuration when it starts; the answer is its own so the ordered queues below stay as written.
+    if (path === "/api/v1/config" && (init?.method ?? "GET") === "GET") return {revision: "r1", templates: {}, plugins: {}, problems: [], entries: []} as T;
     if (path.startsWith("/api/v1/workers/open-commands")) return {items:[],has_more:false} as T;
     if (path === "/api/v1/channels" && init?.method === "POST" && this.channelResponses.length > 0) {
       const value = this.channelResponses.shift();
@@ -870,6 +873,7 @@ describe("RoomController synchronization", () => {
     const controller = new RoomController(transport);
     await controller.start();
     expect(transport.requests).toEqual([
+      "/api/v1/config",
       "/api/v1/snapshot",
       "/api/v1/messages?channel_id=chn_global&at_or_before_sequence=9&limit=100",
       "/api/v1/events?after_sequence=9",

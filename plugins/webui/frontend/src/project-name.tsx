@@ -8,10 +8,9 @@ export function ProjectName({store, projectID}: {store: ProjectStore | undefined
   const [settings, setSettings] = useState<ProjectSettings>(() => store?.current() ?? {displayName: null});
   useEffect(() => {
     if (!store) return;
-    const unsubscribe = store.subscribe(() => setSettings(store.current()));
-    const reload = () => void store.load();
-    reload(); window.addEventListener("focus", reload);
-    return () => { unsubscribe(); window.removeEventListener("focus", reload); };
+    // The name comes from the page's one configuration read (AT-470); a read that changed it has already happened by now or will notify.
+    setSettings(store.current());
+    return store.subscribe(() => setSettings(store.current()));
   }, [store]);
   useEffect(() => { document.title = settings.displayName ? `${settings.displayName} · Teamup` : "Teamup"; }, [settings.displayName]);
   return <div className="project-name">{settings.displayName !== null && <h1 title={projectID ? t("project.id", {id: projectID}) : undefined}>{settings.displayName}</h1>}</div>;

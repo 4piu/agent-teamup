@@ -29,7 +29,7 @@ async function submit(){await act(async()=>host.querySelector("form")!.dispatchE
 
 describe("W-1 integration R-8/R-9",()=>{
  it("null project name leaves the header empty",async()=>{
-  const store=new ProjectStore(wire());await store.load();
+  const store=new ProjectStore();store.accept(doc());
   const html=renderToStaticMarkup(<ProjectName store={store}/>);
   const holder=document.createElement("div");holder.innerHTML=html;
   expect(holder.querySelector("h1")?.textContent??"").toBe("");expect(holder.textContent).not.toContain("Teamup");
@@ -123,20 +123,20 @@ describe("W-1 controller confirmation fences R-2/R-4/R-8",()=>{
   await expect(controller.channelInstruction("chn_known")).resolves.toMatchObject({channel_id:"chn_known",text:"",revision:0});
   await expect(controller.channelInstruction("chn_missing")).rejects.toBeInstanceOf(HTTPError);
  });
- it("keeps the old header through pending save, blocks focus reads and accepts the confirmed reread",async()=>{
+ it("keeps the old header through pending save, a read asked for meanwhile waits, and the confirmed reread is accepted",async()=>{
   let current=doc("Before"),finish!:(value:unknown)=>void;
   const fetchJSON=vi.fn(async(_path:string,init?:RequestInit):Promise<unknown>=>init?.method==="PUT"?new Promise(done=>{finish=done;}):current);
-  const controller=new RoomController(wire(fetchJSON));await controller.project.load();
+  const controller=new RoomController(wire(fetchJSON));await controller.configSettings.load();
   const saving=controller.configSettings.save({expected_revision:"opaque",values:{display_name:"After"}});
-  current=doc("After");const requested=controller.configSettings.load();await controller.project.load();
+  current=doc("After");const requested=controller.configSettings.load();
   expect(controller.project.current().displayName).toBe("Before");expect(fetchJSON).toHaveBeenCalledTimes(2);
   finish({revision:"new",lines:[]});await saving;await requested;expect(controller.project.current().displayName).toBe("After");
  });
- it("retires independent project reads when a settings save begins",async()=>{
+ it("retires an older configuration read when a settings save begins",async()=>{
   let old!:(value:unknown)=>void,confirm!:(value:unknown)=>void;
   const fetchJSON=vi.fn(async(_path:string,init?:RequestInit):Promise<unknown>=>init?.method==="PUT"?new Promise(done=>{confirm=done;}):doc("Confirmed"));
   fetchJSON.mockImplementationOnce(()=>new Promise(done=>{old=done;}));const controller=new RoomController(wire(fetchJSON));
-  const earlier=controller.project.load(),saving=controller.configSettings.save({expected_revision:"opaque",values:{display_name:"Confirmed"}});
+  const earlier=controller.configSettings.load(),saving=controller.configSettings.save({expected_revision:"opaque",values:{display_name:"Confirmed"}});
   old(doc("Premature"));await earlier;expect(controller.project.current().displayName).toBeNull();confirm({});await saving;expect(controller.project.current().displayName).toBe("Confirmed");
  });
 });

@@ -21,32 +21,25 @@ function transport(answer: () => Promise<unknown> = async () => config("Apollo")
 const member = (extra: Partial<Member> = {}): Member => ({id: "member", kind: "human", display_name: "Ada", description: "Original", avatar_seed: "kept-seed", avatar_family: "thumbs", revision: 3, membership: "active", presence: "online", activity: null, runtime: null, mail_paused:false,worker:null, control_mode: null, authority_epoch: 1, created_at: "2026-10-29T00:00:00Z", updated_at: "2026-10-29T00:00:00Z", last_online_at: null, ...extra});
 
 describe("R-8 canonical read-only project name", () => {
-  it("reads only running display_name through GET config and exposes no save", async () => {
-    const wire = transport(); const store = new ProjectStore(wire);
-    await store.load();
-    expect(wire.fetchJSON).toHaveBeenCalledExactlyOnceWith("/api/v1/config");
+  it("takes only running display_name from the page's one configuration document and exposes no save and no read", () => {
+    const store = new ProjectStore();
+    store.accept(config("Apollo"));
     expect(store.current()).toEqual({displayName: "Apollo"});
     expect("save" in store).toBe(false);
+    expect("load" in store).toBe(false);
   });
-  it("keeps a newer completed read when an older read finishes later", async () => {
-    let resolve!: (value: unknown) => void;
-    const wire = transport(() => new Promise(done => { resolve = done; }));
-    const store = new ProjectStore(wire); const older = store.load();
-    wire.fetchJSON.mockImplementationOnce(async () => config("New name", "a-not-an-ordered-number"));
-    await store.load(); resolve(config("Old name", "z-not-an-ordered-number")); await older;
-    expect(store.current()).toEqual({displayName: "New name"});
+  it("supports canonical null; a document without a valid running name keeps the last name", () => {
+    const store = new ProjectStore();
+    store.accept(config(null)); expect(store.current()).toEqual({displayName: null});
+    store.accept(config("Apollo"));
+    store.accept({...config("Apollo"), entries: [{key: "display_name", running: 5} as ConfigDocument["entries"][number]]});
+    store.accept({...config("Apollo"), entries: null as never});
+    expect(store.current()).toEqual({displayName: "Apollo"});
   });
-  it("supports canonical null; a failed read keeps the last name, logs to the console and reads only config", async () => {
-    const wire = transport(async () => config(null)); const store = new ProjectStore(wire);
-    await store.load(); expect(store.current()).toEqual({displayName: null});
-    wire.fetchJSON.mockResolvedValueOnce(config("Apollo")); await store.load();
-    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    try {
-      wire.fetchJSON.mockRejectedValueOnce(new HTTPError(500, {})); await store.load();
-      expect(store.current()).toEqual({displayName: "Apollo"});
-      expect(log).toHaveBeenCalledTimes(1);
-    } finally { log.mockRestore(); }
-    expect(wire.fetchJSON.mock.calls.every(([path]) => path === "/api/v1/config")).toBe(true);
+  it("tells its subscribers when the name changes", () => {
+    const store = new ProjectStore(); const seen = vi.fn(); store.subscribe(seen);
+    store.accept(config("One")); store.accept(config("Two"));
+    expect(seen).toHaveBeenCalledTimes(2);
   });
 });
 
