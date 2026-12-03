@@ -35,20 +35,31 @@ test("AT-460 A-4 a chosen Russian language applies immediately and survives relo
 test("AT-460 A-5 a failed Russian catalog is silent before mount, then shows one dismissible room notice and retries", async ({page}) => {
   let attempts = 0;
   let fail = true;
+  let failed!: () => void;
+  const catalogFailed = new Promise<void>(resolve => { failed = resolve; });
   await page.route(url => /(?:^|[./_-])ru(?:[./_-]|$)/i.test(url.pathname), route => {
     attempts++;
-    return fail ? route.abort("failed") : route.continue();
+    if (fail) {
+      failed();
+      return route.abort("failed");
+    }
+    return route.continue();
   });
 
   await setStoredLanguage(page, "ru");
-  const fixture = await (await page.request.get(`${mock}/test/auth`)).json() as {public_prefix: string};
+  const fixture = await (await page.request.get(`${mock}/test/auth`)).json() as {public_prefix: string; code: string};
   await page.goto(`${mock}${fixture.public_prefix}`);
+  await catalogFailed;
   await expect(page.getByRole("textbox", {name: "Enter code", exact: true})).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByText("Couldn't load Russian. Showing English.", {exact: true})).toHaveCount(0);
+  await expect(page.getByText("Couldn't load Русский. Showing English.", {exact: true})).toHaveCount(0);
 
-  await openPaired(page);
-  const notice = page.getByRole("alert").filter({hasText: "Couldn't load Russian. Showing English."});
+  await page.getByRole("textbox", {name: "Enter code", exact: true}).fill(fixture.code);
+  await page.getByRole("button", {name: "Pair browser", exact: true}).click();
+  await page.getByRole("textbox", {name: "Browser name", exact: true}).fill("AT-460 language handoff");
+  await page.getByRole("button", {name: "Save and continue", exact: true}).click();
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const notice = page.getByRole("alert").filter({hasText: "Couldn't load Русский. Showing English."});
   await expect(notice).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   expect(await notice.evaluate(element => {
