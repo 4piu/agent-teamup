@@ -51,7 +51,7 @@ export function BoundMemberCard({member, controller, titleID, onClose, onAction,
   useEffect(() => { const timer = window.setInterval(() => tick(value => value + 1), 30_000); return () => window.clearInterval(timer); }, []);
   const room = useSyncExternalStore(useCallback(listener => controller.subscribe(listener), [controller]), useCallback(() => controller.current(), [controller]), useCallback(() => controller.current(), [controller]));
   const operator = room.snapshot?.caller.role === "operator";
-  const project = useSyncExternalStore(useCallback(listener => controller.project.subscribe(listener), [controller]), useCallback(() => controller.project.current(), [controller]));
+  const project = useSyncExternalStore(useCallback(listener => controller.project.subscribe(listener), [controller]), useCallback(() => controller.project.current(), [controller]), useCallback(() => controller.project.current(), [controller]));
   const offers = cardOffers(member, operator, workers.hostsLoaded, workers.hosts);
   const retry = operator && ownerLimitHold(member);
   const [retrying, setRetrying] = useState(false), [retryError, setRetryError] = useState<Text>();
