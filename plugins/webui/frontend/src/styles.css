@@ -1087,6 +1087,8 @@ button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .trusted-browser-times { display: block; font-size: var(--text-sm); color: var(--muted-foreground); }
 .trusted-browser-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 /* AT-480: Rename, Automatic revocation and Revoke are icon buttons (colours are the kit's utilities on the buttons: they sit above this sheet). */
+/* Below 640 px the buttons wrap under line 2 and each glyph is centred in its tap area: pull the group back by that inset so the first glyph lines up with the name's left edge. The tap areas keep 44 px and their spacing. */
+@media (max-width: 639px) { .trusted-browser-actions { --action-inset: calc((max(var(--space-7), var(--hit-height, var(--space-7))) - var(--space-4)) / 2); margin-inline-start: calc(var(--action-inset) * -1); } }
 
 /* Phone targets (artboards 5 and 6, contract A5): the header Channels and Members buttons and every sheet's Close are 44 px. */
 @media (max-width: 52rem) {
