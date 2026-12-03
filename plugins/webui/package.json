@@ -34,11 +34,13 @@
     "@tanstack/react-virtual": "3.14.31",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
+    "i18next": "27.2.10",
     "json-schema-library": "11.6.2",
     "lucide-react": "1.76.0",
     "markdown-it": "15.0.2",
     "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "react-dom": "19.1.1",
+    "react-i18next": "18.0.3"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
