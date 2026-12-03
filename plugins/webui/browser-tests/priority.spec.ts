@@ -51,6 +51,47 @@ test("the priority choice offers Low, Normal and Urgent, defaults to Normal and 
   }
 });
 
+for (const theme of ["light", "dark"] as const) {
+  test(`AT-457 priority text clears the chevron in ${theme}`, async ({page}, info) => {
+    const width = info.project.name === "phone" ? 390 : 1440;
+    await page.setViewportSize({width, height: info.project.name === "phone" ? 844 : 900});
+    await page.emulateMedia({colorScheme: theme});
+    const select = priority(page);
+    const chevron = select.locator("..").locator('[data-slot="native-select-icon"]');
+    await expect(select).toBeVisible();
+    await expect(chevron).toBeVisible();
+    await expect(select.locator("option")).toHaveText(["Low", "Normal", "Urgent"]);
+    await page.evaluate(() => document.fonts.ready);
+
+    for (const choice of ["low", "normal", "urgent"] as const) {
+      await select.selectOption(choice);
+      const geometry = await select.evaluate((element: HTMLSelectElement) => {
+        const icon = element.parentElement!.querySelector<SVGSVGElement>('[data-slot="native-select-icon"]')!;
+        const stroke = icon.querySelector<SVGGraphicsElement>("polyline, path")!;
+        const style = getComputedStyle(element);
+        // Native select text has no DOM text box. Measure its selected label in the
+        // live control's font and locate the painted chevron rather than its SVG viewport.
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        ctx.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+        const text = ctx.measureText(element.selectedOptions[0].label);
+        const box = element.getBoundingClientRect();
+        const textStart = box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+        const contentEnd = box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+        const scale = icon.getBoundingClientRect().width / icon.viewBox.baseVal.width;
+        const strokeLeft = stroke.getBoundingClientRect().left - parseFloat(getComputedStyle(stroke).strokeWidth) * scale / 2;
+        return {
+          textFitsBy: contentEnd - textStart - text.width,
+          gap: strokeLeft - (textStart + text.actualBoundingBoxRight),
+        };
+      });
+      const state = `${width}px ${theme} ${choice}: ${JSON.stringify(geometry)}`;
+      expect.soft(geometry.textFitsBy, `The full label fits in the select. ${state}`).toBeGreaterThanOrEqual(-0.25);
+      expect.soft(geometry.gap, `There is visible space between the label and chevron. ${state}`).toBeGreaterThan(1);
+    }
+  });
+}
+
 for (const choice of ["low", "urgent"] as const) {
   test(`a ${choice} message is sent with that priority and ${choice === "low" ? "Low is remembered" : "the composer returns to the last non-urgent choice, Normal"}`, async ({page, request}) => {
     await priority(page).selectOption(choice);
