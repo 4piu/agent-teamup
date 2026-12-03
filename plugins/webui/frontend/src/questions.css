@@ -57,7 +57,7 @@
 .question-detail-head > .avatar, .question-detail-head > :first-child { grid-row: 1 / 3; }
 .question-detail-heading { grid-column: 2; margin: 0; font-size: var(--text-base); font-weight: 650; overflow-wrap: anywhere; }
 .question-detail-meta { grid-column: 2; margin: 0; color: var(--muted-foreground); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.question-detail-open { grid-column: 3; grid-row: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
+.question-detail-open { grid-column: 3; grid-row: 1 / 3; align-self: start; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
 @container (max-width: 40rem) { .question-detail-open { grid-column: 2; grid-row: 3; justify-content: flex-start; } }
 .question-inactive { color: var(--muted-foreground); font-weight: 500; }
 .question-detail-message { padding: var(--space-2_5) var(--space-4) 0; display: grid; gap: var(--space-1); justify-items: start; }
