@@ -1650,11 +1650,12 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     // Meanwhile the open stream reports the Seen write, and it is read.
     transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","seen"]])]);
     source.emit("durable.event",readUpdate(5,"msg_2"));
-    transport.runDelay(100);await settle();
+    await settle();
     // OL-5: no read starts while the refresh is out.
     expect(transport.requests.filter((path)=>/batch-get/.test(path))).toHaveLength(0);
-    // The stale history arrives last; the stream will not repeat event 5, so the change's collection time elapsed meanwhile, so it is read as the refresh answers.
+    // The stale history arrives last; the stream will not repeat event 5, so the change is read once its collection time passes after the refresh answers.
     held.resolve(history(tracked("msg_2",2,[["mem_agent","unseen"]])));await settle();
+    {const index=transport.timers.map((timer,at)=>({timer,at})).filter(({timer})=>!timer.cancelled&&timer.delay>=50&&timer.delay<=100).at(-1)!.at;transport.runTimer(index);}await settle();
     expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
     expect(transport.sources).toHaveLength(1);
     expect(controller.current().connection).toBe("connected");
@@ -1989,7 +1990,9 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       transport.messageReads.set("msg_1",[new HTTPError(500),tracked("msg_1",1,[["mem_human","seen"]])]);
       source.emit("durable.event",readUpdate(3,"msg_1"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(true);
-      source.emit("durable.event",readUpdate(4,"msg_1"));transport.runDelay(100);await settle();
+      // OL-9: a failed entry is read again with the next read; an event for another message starts one, and it carries the failed message too.
+      transport.messageReads.set("msg_2",[tracked("msg_2",2,[["mem_agent","seen"]])]);
+      source.emit("durable.event",readUpdate(4,"msg_2"));transport.runDelay(100);await settle();
       expect(controller.current().outOfDate).toBe(false);
       transport.messageReads.set("msg_2",[new HTTPError(404)]);
       source.emit("durable.event",reactionsUpdate(5,"msg_2"));transport.runDelay(100);await settle();

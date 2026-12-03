@@ -31,15 +31,14 @@ function random(seed: number): () => number {
 }
 
 type EntryState = "queued" | "held" | "reading" | "failed";
-interface Entry {kind: "arrival" | "change"; gen: number; state: EntryState}
-type Timer = {kind: "arrival" | "change" | "refetch"; at: number; seq: number};
+interface Entry {kind: "arrival" | "change"; gen: number; state: EntryState; raisedAt: number}
+type Timer = {kind: "wake" | "refetch"; at: number; seq: number};
 type Refresh = {token: number; started: Map<string, number>; onB: boolean};
 
 /** The reference: what the page must do, written from OL-1 to OL-8, not from the controller's code. */
 class Reference {
   entries = new Map<string, Entry>();
   clock = 0; refreshGen = 0; now = 0; seq = 0; hidden = false; onB = false;
-  due = {arrival: 0, change: 0};
   readOut?: string[];
   refreshesOut = 0; latestRefresh = 0;
   timers: Timer[] = [];
@@ -60,12 +59,19 @@ class Reference {
   notice(): boolean { return [...this.entries.values()].some(entry => entry.state === "failed"); }
 
   hasTimer(kind: Timer["kind"]): boolean { return this.timers.some(timer => timer.kind === kind); }
-  arm(kind: Timer["kind"]): void { if (!this.hasTimer(kind)) this.timers.push({kind, at: this.now + (kind === "change" ? CHANGE_DELAY : ARRIVAL_DELAY), seq: this.seq++}); }
+  arm(kind: "refetch"): void { if (!this.hasTimer(kind)) this.timers.push({kind, at: this.now + ARRIVAL_DELAY, seq: this.seq++}); }
   disarm(kind: Timer["kind"]): void { this.timers = this.timers.filter(timer => timer.kind !== kind); }
+  /** The one wake-up of the start decision: kept when it is already due no later, replaced when an earlier time is needed. */
+  armWake(at: number): void {
+    const existing = this.timers.find(timer => timer.kind === "wake");
+    if (existing && existing.at <= at) return;
+    this.timers = this.timers.filter(timer => timer.kind !== "wake");
+    this.timers.push({kind: "wake", at, seq: this.seq++});
+  }
 
   raise(id: string, kind: "arrival" | "change"): void {
     const entry = this.entries.get(id), gen = ++this.clock;
-    if (!entry) { this.entries.set(id, {kind, gen, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
+    if (!entry) { this.entries.set(id, {kind, gen, raisedAt: this.now, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
     entry.gen = gen;
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
   }
@@ -77,17 +83,24 @@ class Reference {
     }
   }
   queuedCount(kind: "arrival" | "change", since: number): number {
-    return [...this.entries.values()].filter(entry => entry.kind === kind && entry.gen > since && (entry.state === "queued" || entry.state === "failed")).length;
+    return [...this.entries.values()].filter(entry => entry.kind === kind && entry.gen > since && entry.state === "queued").length;
   }
   hasQueued(): boolean { return [...this.entries.values()].some(entry => entry.state === "queued"); }
-  hasDue(failed = true): boolean { return [...this.entries.values()].some(entry => (entry.state === "queued" || (failed && entry.state === "failed")) && (entry.kind === "arrival" || !this.hidden) && entry.gen <= this.due[entry.kind]); }
-  armByKind(): void { this.arm([...this.entries.values()].some(entry => entry.kind === "arrival" && (entry.state === "queued" || entry.state === "failed")) ? "arrival" : "change"); }
+  /** The earliest time a queued entry's collection time ends (OL-9 steps 3 and 4). */
+  wakeAt(): number | undefined {
+    const queued = [...this.entries.values()].filter(entry => entry.state === "queued");
+    if (!queued.length) return undefined;
+    return Math.min(...queued.map(entry => entry.raisedAt + (entry.kind === "arrival" ? ARRIVAL_DELAY : CHANGE_DELAY)));
+  }
 
-  /** The one start decision: every trigger asks it. */
-  pump(afterRead = false): void {
-    if (this.refreshesOut > 0) return;
-    if (this.queuedCount("arrival", this.refreshGen) > BURST_LIMIT || (!this.hidden && this.queuedCount("change", this.refreshGen) > BURST_LIMIT)) { this.refreshFinish(this.refreshBegin()); return; }
-    if (!this.hasDue(!afterRead) || this.readOut) return;
+  /** OL-9 `decide(now)`: the one start decision. An event only arms the wake-up; every other trigger applies the steps in order. */
+  decide(event = false): void {
+    if (this.refreshesOut > 0 || this.readOut) return;
+    if (event) { const wake = this.wakeAt(); if (wake !== undefined) this.armWake(wake); return; }
+    if (this.queuedCount("arrival", this.refreshGen) > BURST_LIMIT || this.queuedCount("change", this.refreshGen) > BURST_LIMIT) { this.pendingFinish.push(this.refreshBegin()); return; }
+    const wake = this.wakeAt();
+    if (wake === undefined) return;
+    if (wake > this.now) { this.armWake(wake); return; }
     const eligible = [...this.entries.entries()].filter(([, entry]) => (entry.state === "queued" || entry.state === "failed") && (entry.kind === "arrival" || !this.hidden))
       .sort((a, b) => a[1].gen - b[1].gen).slice(0, READ_LIMIT);
     for (const [, entry] of eligible) entry.state = "reading";
@@ -97,7 +110,9 @@ class Reference {
     this.emit();
   }
   readGens = new Map<string, number>();
-  armNext(afterRead = false): void { if (this.hasDue(!afterRead)) this.pump(afterRead); else if (this.hasQueued()) this.armByKind(); }
+  /** Refreshes the decision started: they answer once the step's synchronous work is done. */
+  pendingFinish: Refresh[] = [];
+  flush(): void { while (this.pendingFinish.length) this.refreshFinish(this.pendingFinish.shift()!); }
 
   /** A read answered (`ok`) or failed: one publication. */
   answer(ok: boolean): void {
@@ -118,13 +133,13 @@ class Reference {
       else if (!ok) entry.state = "failed";
       else this.entries.delete(id);
     }
-    this.armNext(true);
+    this.decide();
     this.emit();
   }
 
   fetchedByRefresh(onB: boolean): string[] { return onB ? [bID] : this.serverIDs().slice(-WINDOW); }
   refreshBegin(): Refresh {
-    this.disarm("change"); this.disarm("refetch");
+    this.disarm("refetch");
     this.refreshGen = this.clock; this.refreshesOut++;
     this.trace.push("S");
     return {token: ++this.latestRefresh, started: new Map([...this.entries].map(([id, entry]) => [id, entry.gen])), onB: this.onB};
@@ -139,7 +154,7 @@ class Reference {
       this.emit();
     }
     this.refreshesOut--;
-    if (this.entries.size > 0) this.armNext();
+    if (this.entries.size > 0) this.decide();
     this.emit();
   }
 
@@ -155,17 +170,18 @@ class Reference {
     this.emit();
   }
 
-  /** Time passes: timers fire in order of their time. A refresh a timer starts is still out when the next timer fires, and answers afterwards. */
+  /** Time passes: timers fire in order of their time, each at its own time. A refresh a timer starts is still out when the next timer fires, and answers afterwards. */
   tick(ms: number): void {
-    this.now += ms;
+    const target = this.now + ms;
     const begun: Refresh[] = [];
     for (;;) {
-      const next = this.timers.filter(timer => timer.at <= this.now).sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+      const next = this.timers.filter(timer => timer.at <= target).sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
       if (!next) break;
       this.timers = this.timers.filter(timer => timer !== next);
-      if (next.kind === "refetch") begun.push(this.refreshBegin());
-      else { this.due[next.kind] = this.clock; this.pump(); }
+      this.now = Math.max(this.now, next.at);
+      if (next.kind === "refetch") begun.push(this.refreshBegin()); else this.decide();
     }
+    this.now = target;
     for (const refresh of begun) this.refreshFinish(refresh);
   }
 }
@@ -181,6 +197,7 @@ async function run(seed: number): Promise<void> {
   room.later = (callback: () => void, delay: number) => { const handle = later(callback, delay); stamped.set(room.timers[handle], now + delay); return handle; };
   const controller = new RoomController(room);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const clockSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
   await controller.start();
   room.emit("live.snapshot", {members: [], runtime: {state: "ready"}});
   await settle();
@@ -229,12 +246,14 @@ async function run(seed: number): Promise<void> {
   });
   /** Fires, in order of time, the timers whose time has come. */
   const advanceClock = (ms: number) => {
-    now += ms;
+    const target = now + ms;
     for (;;) {
-      const due = room.timers.filter(timer => !timer.cancelled && (stamped.get(timer) ?? Infinity) <= now).sort((a, b) => stamped.get(a)! - stamped.get(b)!)[0];
+      const due = room.timers.filter(timer => !timer.cancelled && (stamped.get(timer) ?? Infinity) <= target).sort((a, b) => stamped.get(a)! - stamped.get(b)!)[0];
       if (!due) break;
+      now = Math.max(now, stamped.get(due)!);
       due.cancelled = true; due.callback();
     }
+    now = target;
   };
 
   const apply = async (action: string): Promise<void> => {
@@ -242,20 +261,29 @@ async function run(seed: number): Promise<void> {
       case "change": {
         const row = pick(rows), id = rowID(row);
         model.version.set(id, model.serverCount(id) + 1); republish();
-        if (model.shown.has(id)) { model.raise(id, "change"); model.arm("change"); }
+        if (model.shown.has(id)) { model.raise(id, "change"); model.decide(true); }
         room.durable(++sequence, "message.reactions.updated", "message", id);
         return;
       }
       case "changeB": {
         model.version.set(bID, model.serverCount(bID) + 1); republish();
-        if (model.shown.has(bID)) { model.raise(bID, "change"); model.arm("change"); }
+        if (model.shown.has(bID)) { model.raise(bID, "change"); model.decide(true); }
         room.durable(++sequence, "message.reactions.updated", "message", bID);
+        return;
+      }
+      case "flood": {
+        if (model.arrived + 45 > 60) return;
+        for (let count = 0; count < 45; count++) {
+          const item = message(firstArrival + model.arrived++); room.channels.get(channelA)!.push(item);
+          model.raise(item.id, "arrival"); model.decide(true);
+          room.durable(++sequence, "message.accepted", "message", item.id);
+        }
         return;
       }
       case "announce": {
         if (model.arrived >= arrivalCount) return;
         const item = message(firstArrival + model.arrived++); room.channels.get(channelA)!.push(item);
-        model.raise(item.id, "arrival"); model.arm("arrival");
+        model.raise(item.id, "arrival"); model.decide(true);
         room.durable(++sequence, "message.accepted", "message", item.id);
         return;
       }
@@ -272,7 +300,7 @@ async function run(seed: number): Promise<void> {
         return;
       }
       case "hide": if (visibility === "visible") { setVisibility("hidden"); model.setHidden(true); } return;
-      case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); if (model.entries.size) model.arm("change"); } return;
+      case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); model.decide(); } return;
       case "refreshStart": if (model.refreshesOut === 0) { snapshotHold = true; void controller.refreshAfterActivation(); heldRefreshes.push(model.refreshBegin()); } return;
       case "refreshAnswer": if (heldSnapshots.length) { heldSnapshots.shift()!(); model.refreshFinish(heldRefreshes.shift()!); } return;
       case "retry": if (model.refreshesOut === 0 && model.notice()) {
@@ -293,13 +321,14 @@ async function run(seed: number): Promise<void> {
     }
   };
 
-  const actions = ["change", "change", "changeB", "announce", "announce", "tick", "tick", "tick", "answer", "answer", "fail", "hide", "show", "refreshStart", "refreshAnswer", "retry", "reconnect", "toB", "toA"];
+  const actions = ["change", "change", "changeB", "announce", "announce", "flood", "tick", "tick", "tick", "answer", "answer", "fail", "hide", "show", "refreshStart", "refreshAnswer", "retry", "reconnect", "toB", "toA"];
   const step = async (action: string) => {
     history.push(action);
     views = []; model.trace = []; model.pubs = []; model.lastPub = lastView;
     const traceBefore = tokens().length;
     await apply(action);
     await settle(40);
+    model.flush();
     try {
       // The requests sent, in order.
       expect(tokens().slice(traceBefore)).toEqual(model.trace);
@@ -334,7 +363,7 @@ async function run(seed: number): Promise<void> {
       const shown = controller.current().messages.find(item => item.id === rowID(row));
       if (shown) expect(shown.reactions?.items[0]?.count ?? 0).toBe(model.serverCount(rowID(row)));
     }
-  } finally { controller.stop(); }
+  } finally { controller.stop(); clockSpy.mockRestore(); }
 }
 
 it("through the real controller, 1,000 random sequences match the reference after every step and end with nothing owed", async () => {

@@ -5,7 +5,7 @@
  */
 export type OwedKind = "arrival" | "change";
 export type OwedState = "queued" | "held" | "reading" | "failed";
-export interface OwedEntry {id: string; kind: OwedKind; generation: number; state: OwedState}
+export interface OwedEntry {id: string; kind: OwedKind; generation: number; state: OwedState; raisedAt: number}
 /** How an answered read settled one ID: its message was found or is missing (`settled`), the read failed, or the answer was discarded (`released`, no notice). */
 export type OwedOutcome = "settled" | "failed" | "released";
 
@@ -20,10 +20,10 @@ export class OwedLedger {
   private hidden = false;
 
   /** OL-2: an announcement or a change raises the ID's generation, creating its entry `queued` (or `held` for a change while the tab is hidden). */
-  raise(id: string, kind: OwedKind): void {
+  raise(id: string, kind: OwedKind, now = 0): void {
     const entry = this.entries.get(id);
     const generation = ++this.clock;
-    if (!entry) { this.entries.set(id, {id, kind, generation, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
+    if (!entry) { this.entries.set(id, {id, kind, generation, raisedAt: now, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
     entry.generation = generation;
     // An arrival is read while hidden too, so it outranks a change to the same ID.
     if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
@@ -91,9 +91,17 @@ export class OwedLedger {
 
   /** OL-1: the notice shows while any entry is failed. */
   /** Whether any entry waits in `queued` (a change held while hidden isn't one). */
-  /** Whether an entry that can be read now has had its collection time elapse (`due`: the generation each kind's timer last fired at); `failed` entries count when the trigger isn't a read's own answer. */
-  hasDue(due: {arrival: number; change: number}, failed = true): boolean {
-    return [...this.entries.values()].some((entry) => (entry.state === "queued" || (failed && entry.state === "failed")) && (entry.kind === "arrival" || !this.hidden) && entry.generation <= due[entry.kind]);
+  /** The time of the event that raised the oldest queued entry of a kind (OL-9 step 3); undefined when none is queued. */
+  oldestQueued(kind: OwedKind): number | undefined {
+    let oldest: number | undefined;
+    for (const entry of this.entries.values()) if (entry.kind === kind && entry.state === "queued" && (oldest === undefined || entry.raisedAt < oldest)) oldest = entry.raisedAt;
+    return oldest;
+  }
+  /** The earliest time a queued entry's collection time ends (OL-9 steps 3 and 4); undefined when none is queued. */
+  wakeAt(arrivalDelay: number, changeDelay: number): number | undefined {
+    const arrival = this.oldestQueued("arrival"), change = this.oldestQueued("change");
+    const at = Math.min(arrival === undefined ? Infinity : arrival + arrivalDelay, change === undefined ? Infinity : change + changeDelay);
+    return at === Infinity ? undefined : at;
   }
   hasQueued(): boolean { return [...this.entries.values()].some((entry) => entry.state === "queued"); }
   hasFailed(): boolean { return [...this.entries.values()].some((entry) => entry.state === "failed"); }
@@ -106,6 +114,6 @@ export class OwedLedger {
   generationNow(): number { return this.clock; }
   /** The queued entries of one kind raised after `since` (the limit of 40 decides between a read and a refresh, BF-4). */
   queued(kind: OwedKind, since = 0): number {
-    return [...this.entries.values()].filter((entry) => entry.kind === kind && entry.generation > since && (entry.state === "queued" || entry.state === "failed")).length;
+    return [...this.entries.values()].filter((entry) => entry.kind === kind && entry.generation > since && entry.state === "queued").length;
   }
 }

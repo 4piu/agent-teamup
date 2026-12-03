@@ -148,8 +148,10 @@ export class RoomController {
   private refreshesOut = 0;
   /** The ledger's generation when the last refresh started: the limit of 40 counts only entries raised after it (OL-3). */
   private refreshGeneration = 0;
-  /** The ledger generation at which each kind's collection time last elapsed: entries raised up to it are due (OL-3). */
-  private readonly dueClock = {arrival: 0, change: 0};
+  /** OL-9: the one wake-up for the start decision, and the time it is due; the clock never reads earlier than a timer that has fired. */
+  private owedTimer?: number;
+  private owedTimerAt = 0;
+  private clockFloor = 0;
   private quiet = 0;
   private quietChanged = false;
   private durableCursor = 0;
@@ -159,9 +161,7 @@ export class RoomController {
   private refreshRequest = 0;
   private retryTimer?: number;
   private refetchTimer?: number;
-  private readStateTimer?: number;
   // Messages the room announced (message.accepted) and this tab has yet to read, one by one, in a 50 ms collection window (AT-134).
-  private acceptedTimer?: number;
   // Entries this view already presented since the last
   // resynchronization. A failed Seen write is not retried until the next
   // resynchronization reads the authoritative state again.
@@ -346,7 +346,6 @@ export class RoomController {
     if (this.state.blocked || this.stopped) return;
     this.patch({blocked, connection: "terminal", error: undefined});
     this.pendingReset = undefined;
-    if (this.acceptedTimer !== undefined) this.transport.cancelLater(this.acceptedTimer);
     this.stop();
   }
 
@@ -357,8 +356,7 @@ export class RoomController {
     this.source?.close();
     if (this.retryTimer !== undefined) this.transport.cancelLater(this.retryTimer);
     if (this.refetchTimer !== undefined) this.transport.cancelLater(this.refetchTimer);
-    if (this.readStateTimer !== undefined) this.transport.cancelLater(this.readStateTimer);
-    if (this.acceptedTimer !== undefined) this.transport.cancelLater(this.acceptedTimer);
+    if (this.owedTimer !== undefined) this.transport.cancelLater(this.owedTimer);
     for (const timer of [this.unreadTimer, this.questionCountTimer, this.snapshotTimer, this.heldTimer]) if (timer !== undefined) this.transport.cancelLater(timer);
     this.runtime.stop();
     this.workers.stop();
@@ -935,7 +933,7 @@ export class RoomController {
       if (this.refreshRead === reading) this.refreshRead = undefined;
       this.refreshesOut--;
       // OL-3: the refresh's answer asks the same start decision as every other trigger, after the collection time (not while the room can't be reached: the next refresh does).
-      if (this.state.connection !== "lost" && this.owed.size() > 0) this.armNext();
+      if (this.state.connection !== "lost" && this.owed.size() > 0) this.decideOwed();
     });
     return reading;
   }
@@ -951,10 +949,6 @@ export class RoomController {
     }
     // The fresh history carries current read state; the reopened stream
     // replays any later change.
-    if (this.readStateTimer !== undefined) {
-      this.transport.cancelLater(this.readStateTimer);
-      this.readStateTimer = undefined;
-    }
     // OL-5: the generation of every owed entry when this refresh starts; it settles only entries whose generation hasn't moved.
     const owedAtStart = this.owed.refreshStart();
     this.refreshGeneration = this.owed.generationNow();
@@ -1383,7 +1377,7 @@ export class RoomController {
     const type = document.event_type ?? "", id = document.resource_id;
     // A new message names only itself: that message alone is read, and the rest of the room is not read again (AT-134).
     if (type === "message.accepted") {
-      if (document.resource_type === "message" && typeof id === "string" && id.length > 0) this.raiseOwed(generation, id, "arrival");
+      if (document.resource_type === "message" && typeof id === "string" && id.length > 0) this.raiseOwed(id, "arrival");
       // An announcement that names no message cannot be applied alone: the window is read again rather than missing it.
       else this.scheduleAuthoritativeRefetch(generation);
       return;
@@ -1391,7 +1385,7 @@ export class RoomController {
     // The per-message changes touch only what is shown (P-3).
     if (document.resource_type === "message" && typeof id === "string" && id.length > 0 &&
       ["message.reactions.updated", "message.read_state.updated", "message.mentions.updated", "message.question_batch.updated", "message.attachment_removed"].includes(type)) {
-      if (this.retainedMessageIDs().has(id)) this.raiseOwed(generation, id, "change");
+      if (this.retainedMessageIDs().has(id)) this.raiseOwed(id, "change");
       if (type === "message.question_batch.updated") this.scheduleQuestionCount(id);
       if (type === "message.read_state.updated") this.scheduleUnreadRead();
     }
@@ -1517,53 +1511,63 @@ export class RoomController {
     }
   }
 
-  /** OL-2: an announcement or a change raises the ID's generation; the read starts after the collection time (BF-4). */
-  private raiseOwed(generation: number, id: string, kind: "arrival" | "change"): void {
+  /** The time the page reasons with: the clock, never earlier than a collection timer that has fired. */
+  private clock(): number { return Math.max(Date.now(), this.clockFloor); }
+
+  /** OL-2: an announcement or a change raises the ID's entry, then asks the start decision. */
+  private raiseOwed(id: string, kind: "arrival" | "change"): void {
+    const now = this.clock();
     this.syncVisibility();
-    this.owed.raise(id, kind);
-    this.armOwed(generation, kind === "arrival" ? 50 : 100);
+    this.owed.raise(id, kind, now);
+    this.decideOwed(now, true);
   }
 
   private syncVisibility(): void { this.owed.setHidden(this.hiddenTab()); }
 
-  /** Arms the collection timer of a kind of owed work (BF-4: 50 ms for announcements, 100 ms for changes). */
-  private armOwed(generation: number, delay: number): void {
-    if (this.stopped) return;
-    this.syncVisibility();
-    const arrival = delay === 50;
-    if ((arrival ? this.acceptedTimer : this.readStateTimer) !== undefined) return;
-    const timer = this.transport.later(() => {
-      if (arrival) this.acceptedTimer = undefined; else this.readStateTimer = undefined;
-      this.dueClock[arrival ? "arrival" : "change"] = this.owed.generationNow();
-      // The stream may have been reopened since the timer was armed: the decision is asked of the stream that is open now.
-      this.pumpOwed(this.generation);
-    }, delay);
-    if (arrival) this.acceptedTimer = timer; else this.readStateTimer = timer;
-  }
-
   /**
-   * OL-3: the one start decision every trigger asks (a collection timer, a read's answer, a refresh's answer, becoming visible). It starts
-   * nothing while a refresh is out, applies the limit of 40 to what was raised since the last refresh started, and keeps one read out.
+   * OL-9: the one start decision, a function of the ledger's current entries, the clock and whether a read or refresh is out. Every
+   * trigger (an event, a collection timer, a read's answer, a refresh's answer, becoming visible) only calls it.
+   *   1. a read or refresh is out: nothing (its answer asks again);
+   *   2. more than 40 queued arrivals, or more than 40 queued changes, raised since the last refresh started: a refresh;
+   *   3. the oldest queued arrival is past its collection time (50 ms) or the oldest queued change past 100 ms: one read of every queued entry;
+   *   4. otherwise, if anything is queued: one timer for the earliest time step 3 would hold.
    */
-  private pumpOwed(generation: number, afterRead = false): void {
-    if (generation !== this.generation || this.stopped || this.refreshesOut > 0) return;
+  private decideOwed(now = this.clock(), event = false): void {
+    if (this.stopped || this.refreshesOut > 0 || this.owed.readOut()) return;
     this.syncVisibility();
+    // An event only arms the wake-up: the limit of 40 and the collection time are applied when it fires (BF-4).
+    if (event) { const wake = this.owed.wakeAt(50, 100); if (wake !== undefined) this.armOwedTimer(wake, now); return; }
     if (this.owed.queued("arrival", this.refreshGeneration) > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
-    if (!this.hiddenTab() && this.owed.queued("change", this.refreshGeneration) > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
-    // Nothing starts before an entry's collection time has elapsed, and not while a read is out: it is asked again when that read answers.
-    if (!this.owed.hasDue(this.dueClock, !afterRead) || this.owed.readOut()) return;
+    if (this.owed.queued("change", this.refreshGeneration) > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
+    const arrival = this.owed.oldestQueued("arrival"), change = this.owed.oldestQueued("change");
+    const readyAt = Math.min(arrival === undefined ? Infinity : arrival + 50, change === undefined ? Infinity : change + 100);
+    if (readyAt === Infinity) return;
+    if (readyAt > now) { this.armOwedTimer(readyAt, now); return; }
     const ids = this.owed.startRead();
     if (!ids) return;
     // OL-1: the notice follows the failed entries, so it clears when their read starts.
     this.syncNotice();
-    void this.readOwed(generation, ids);
+    void this.readOwed(this.generation, ids);
+  }
+
+  private armOwedTimer(at: number, now: number): void {
+    if (this.owedTimer !== undefined) {
+      if (this.owedTimerAt <= at) return;
+      this.transport.cancelLater(this.owedTimer);
+    }
+    this.owedTimerAt = at;
+    this.owedTimer = this.transport.later(() => {
+      this.owedTimer = undefined;
+      this.clockFloor = Math.max(this.clockFloor, at);
+      this.decideOwed();
+    }, Math.max(0, at - now));
   }
 
   /** OL-4: the read that is out answered: every message in it is applied, then each entry settles by its generation. */
   private async readOwed(generation: number, ids: string[]): Promise<void> {
     const outcomes = await this.batchRead(ids);
     if (this.stopped) return;
-    if (generation !== this.generation) { this.owed.finishRead(() => "released"); this.syncNotice(); this.armNext(true); return; }
+    if (generation !== this.generation) { this.owed.finishRead(() => "released"); this.syncNotice(); this.decideOwed(); return; }
     this.publishOnce(() => {
       const live = outcomes.filter((outcome) => this.owed.get(outcome.id)?.state === "reading");
       this.applyArrivals(generation, live.filter((outcome) => this.owed.get(outcome.id)!.kind === "arrival"));
@@ -1574,15 +1578,9 @@ export class RoomController {
         return failed !== undefined && !(failed instanceof HTTPError && failed.status === 404) ? "failed" : "settled";
       });
       // What the answer left to read starts in the same update, so the notice doesn't flash on for a read that is retried at once.
-      this.armNext(true);
+      this.decideOwed();
       this.syncNotice();
     });
-  }
-
-  /** What is queued after a read is read after its collection time, like any other owed work. */
-  private armNext(afterRead = false): void {
-    if (this.owed.hasDue(this.dueClock, !afterRead)) { this.pumpOwed(this.generation, afterRead); return; }
-    if (this.owed.hasQueued()) this.armOwed(this.generation, this.owed.queued("arrival") > 0 ? 50 : 100);
   }
 
   private syncNotice(): void {
@@ -1644,7 +1642,7 @@ export class RoomController {
     if (this.stopped) return;
     this.syncVisibility();
     if (this.hiddenTab()) return;
-    if (this.owed.size()) this.armOwed(this.generation, 100);
+    this.decideOwed();
     this.scheduleUnreadRead();
   };
 
