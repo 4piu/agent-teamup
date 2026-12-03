@@ -28,23 +28,25 @@ type UsageEntry struct {
 	ResetsAt      *time.Time `json:"resets_at"`
 }
 
-// usageApp is the display name of the app a bucket belongs to.
+// usageApp is the window group's display name as the page's usage summary
+// shows it: Antigravity for a model-group bucket, else the bucket's label,
+// else its app's name, else its id.
 func usageApp(window RuntimeLimitWindow) string {
-	id := strings.ToLower(window.BucketID)
-	switch {
-	case strings.HasPrefix(id, "antigravity"):
+	if strings.HasPrefix(window.BucketID, "antigravity.") && len(window.BucketID) > len("antigravity.") {
 		return "Antigravity"
-	case strings.HasPrefix(id, "claude"):
-		return "Claude"
-	case strings.HasPrefix(id, "codex"):
-		return "Codex"
-	case strings.HasPrefix(id, "opencode"):
-		return "OpenCode"
-	case strings.HasPrefix(id, "copilot"):
-		return "Copilot"
 	}
 	if window.BucketLabel != nil && *window.BucketLabel != "" {
 		return *window.BucketLabel
+	}
+	switch window.BucketID {
+	case "claude":
+		return "Claude"
+	case "codex":
+		return "Codex"
+	case "opencode":
+		return "OpenCode"
+	case "copilot":
+		return "Copilot"
 	}
 	return window.BucketID
 }

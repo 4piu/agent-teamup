@@ -2,6 +2,7 @@ package localroom
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,11 +13,23 @@ import (
 func (room *Room) deliverySummary(ctx context.Context, delivered, instructions int64) (connectorchat.LandingSummary, uint64, error) {
 	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)
 	defer cancel()
-	var summary connectorchat.LandingSummary
+	var received struct {
+		connectorchat.LandingSummary
+		Usage *[]connectorchat.UsageEntry `json:"usage"`
+	}
 	query := url.Values{"after_sequence": {strconv.FormatInt(delivered, 10)}, "instructions_after": {strconv.FormatInt(instructions, 10)}}
 	path := "/v1/members/" + url.PathEscape(room.Attachment().MemberID) + "/messages:summary?" + query.Encode()
-	generation, err := room.doOnSession(ctx, http.MethodGet, path, nil, nil, &summary)
-	return summary, generation, err
+	generation, err := room.doOnSession(ctx, http.MethodGet, path, nil, nil, &received)
+	if err != nil {
+		return connectorchat.LandingSummary{}, generation, err
+	}
+	// UL-8: a summary without its usage list is malformed, like any other.
+	if received.Usage == nil {
+		return connectorchat.LandingSummary{}, generation, errors.New("the room's member summary has no usage list")
+	}
+	summary := received.LandingSummary
+	summary.Usage = *received.Usage
+	return summary, generation, nil
 }
 func (room *Room) newestDeliveryMessages(ctx context.Context, after, through int64, limit int) ([]connectorchat.Message, uint64, error) {
 	ctx, cancel := context.WithTimeout(connectorchat.Passive(ctx), room.options.RequestTimeout)

@@ -37,6 +37,8 @@ type actorBackend struct {
 	bad                        string
 	seenStatus, saveStatus     int
 	summaryReads, messageReads int
+	// withoutUsage serves a summary lacking its usage list (UL-8).
+	withoutUsage bool
 }
 
 func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +104,7 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/messages:summary"):
 		b.summaryReads++
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after_sequence"), 10, 64)
-		s := connectorchat.LandingSummary{ThroughSequence: after}
+		s := connectorchat.LandingSummary{ThroughSequence: after, Usage: []connectorchat.UsageEntry{}}
 		for _, m := range b.messages {
 			if m.AcceptedSequence <= after {
 				continue
@@ -121,6 +123,14 @@ func (b *actorBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				at := m.CreatedAt
 				p.OldestSentAt = &at
 			}
+		}
+		if b.withoutUsage {
+			body, _ := json.Marshal(s)
+			var fields map[string]json.RawMessage
+			_ = json.Unmarshal(body, &fields)
+			delete(fields, "usage")
+			_ = json.NewEncoder(w).Encode(fields)
+			return
 		}
 		_ = json.NewEncoder(w).Encode(s)
 	case strings.HasSuffix(r.URL.Path, "/messages"):
@@ -733,5 +743,19 @@ func TestDeliveryActorLandsALargeMessageWholeAndMarksItSeen(t *testing.T) {
 	f.backend.mu.Unlock()
 	if len(sent) != 1 || sent[0] != actorTestID(1) || len(f.actor.record.SeenPending) != 0 {
 		t.Fatalf("Seen went out for %v (pending %v), want the shown message", sent, f.actor.record.SeenPending)
+	}
+}
+
+// UL-8: a summary without its usage list is refused, not read as empty.
+func TestDeliverySummaryWithoutUsageIsRefused(t *testing.T) {
+	f := newActorFixture(t)
+	if _, _, err := f.room.deliverySummary(f.room.ctx, 0, 0); err != nil {
+		t.Fatalf("a summary with an empty usage list: %v", err)
+	}
+	f.backend.mu.Lock()
+	f.backend.withoutUsage = true
+	f.backend.mu.Unlock()
+	if _, _, err := f.room.deliverySummary(f.room.ctx, 0, 0); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("a summary without usage: %v", err)
 	}
 }

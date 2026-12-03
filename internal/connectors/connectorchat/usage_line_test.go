@@ -20,8 +20,8 @@ func TestUsageLineFormat(t *testing.T) {
 			"Usage: Claude weekly limit 85% used, resets 2026-12-03 14:00 UTC."},
 		{"five hour, no reset", UsageEntry{App: "Codex", BucketID: "codex", Slot: "primary", Kind: "five_hour", WindowMinutes: 300, UsedPercent: 80},
 			"Usage: Codex 5-hour limit 80% used."},
-		{"other, days", UsageEntry{App: "OpenCode", BucketID: "opencode-go", Slot: "monthly", Kind: "other", WindowMinutes: 43200, UsedPercent: 100, ResetsAt: &reset},
-			"Usage: OpenCode 30-day limit 100% used, resets 2026-12-03 14:00 UTC."},
+		{"other, days", UsageEntry{App: "OpenCode Go", BucketID: "opencode-go", Slot: "monthly", Kind: "other", WindowMinutes: 43200, UsedPercent: 100, ResetsAt: &reset},
+			"Usage: OpenCode Go 30-day limit 100% used, resets 2026-12-03 14:00 UTC."},
 		{"other, hours", UsageEntry{App: "Copilot", BucketID: "copilot", Slot: "x", Kind: "other", WindowMinutes: 120, UsedPercent: 90},
 			"Usage: Copilot 2-hour limit 90% used."},
 		{"other, minutes", UsageEntry{App: "Copilot", BucketID: "copilot", Slot: "x", Kind: "other", WindowMinutes: 90, UsedPercent: 90},
@@ -193,9 +193,11 @@ func TestUsageListBoundIsEnforced(t *testing.T) {
 func TestDeliveryRecordValidatesUsageLines(t *testing.T) {
 	record := EmptyDeliveryRecord()
 	record.Batch = &LandingBatch{ID: deliveryTestID("bat", 1), Attempt: 1, Through: 1, Shown: []string{}, K: 1, Usage: []string{"Usage: Claude weekly limit 85% used."}}
-	if _, err := EncodeDeliveryRecord(record); err != nil {
+	body, err := EncodeDeliveryRecord(record)
+	if err != nil {
 		t.Fatal(err)
 	}
+	checkDeliverySchema(t, body)
 	for name, lines := range map[string][]string{
 		"not a usage line": {"Hello"},
 		"embedded newline": {"Usage: a\nb"},

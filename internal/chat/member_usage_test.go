@@ -142,3 +142,24 @@ func TestMemberSummaryUsageIsAlwaysPresent(t *testing.T) {
 		t.Fatalf("usage = %s, want []", fields["usage"])
 	}
 }
+
+// UL-8: the app is the group's display name as the page's usage summary shows it.
+func TestUsageAppIsTheDisplayNameThePageShows(t *testing.T) {
+	label := func(s string) *string { return &s }
+	for _, c := range []struct {
+		window RuntimeLimitWindow
+		want   string
+	}{
+		{RuntimeLimitWindow{BucketID: "claude"}, "Claude"},
+		{RuntimeLimitWindow{BucketID: "codex"}, "Codex"},
+		{RuntimeLimitWindow{BucketID: "opencode-go", BucketLabel: label("OpenCode Go")}, "OpenCode Go"},
+		{RuntimeLimitWindow{BucketID: "copilot"}, "Copilot"},
+		{RuntimeLimitWindow{BucketID: "antigravity.gemini-models", BucketLabel: label("Gemini Models")}, "Antigravity"},
+		{RuntimeLimitWindow{BucketID: "other-app"}, "other-app"},
+		{RuntimeLimitWindow{BucketID: "other-app", BucketLabel: label("Other App")}, "Other App"},
+	} {
+		if got := usageApp(c.window); got != c.want {
+			t.Fatalf("%+v: %q, want %q", c.window, got, c.want)
+		}
+	}
+}
