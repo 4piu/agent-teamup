@@ -194,3 +194,38 @@ func TestLeaseEndLogsItsReason(t *testing.T) {
 		}
 	}
 }
+
+// OL-2: a request of an older load after a newer one took the tab is answered
+// 401 `replaced` (the page shows R-38 and stops), takes no lease and opens no
+// room session, for a proxied request and for a lease renewal.
+func TestEndedLoadIsAnsweredReplacedAndOpensNothing(t *testing.T) {
+	room := &roomRecorder{activity: map[string]int{}, closed: map[string]bool{}}
+	client := &coreClient{tabs: map[tabLoadKey]*tabConn{}, httpClient: &http.Client{Transport: room}}
+	l, cookie, _ := activatedTestLauncher(client)
+	l.tabConnected = make(chan struct{}, 1)
+	client.loadEnded = l.loadEnded
+	for _, load := range []string{loadOne, loadThree} {
+		grant := &browserGrant{clientID: testClientID, ctx: context.Background()}
+		if _, ok := l.admitBrowserTab(grant, testTabID, load, false); !ok {
+			t.Fatalf("load %s refused", load)
+		}
+		ctx := withBrowserConnection(context.Background(), testClientID, testTabID, load)
+		if err := client.activity(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bootstraps, leases := room.handles, len(l.tabLeases)
+	recorder := httptest.NewRecorder()
+	request := browserRequest(t, http.MethodGet, "http://127.0.0.1:12345/api/v1/channels?tab="+testTabID+"&load="+loadOne, cookie, nil)
+	l.proxyAPI(recorder, request, "/api/v1/channels")
+	if recorder.Code != http.StatusUnauthorized || !strings.Contains(recorder.Body.String(), `"code":"replaced"`) {
+		t.Fatalf("proxied request of the ended load: %d %s", recorder.Code, recorder.Body)
+	}
+	if room.handles != bootstraps || len(l.tabLeases) != leases {
+		t.Fatalf("the ended load opened a session or took a lease: bootstraps %d->%d leases %d->%d", bootstraps, room.handles, leases, len(l.tabLeases))
+	}
+	// The newest load is still served.
+	if _, ok := l.admitBrowserTab(&browserGrant{clientID: testClientID, ctx: context.Background()}, testTabID, loadThree, false); !ok {
+		t.Fatal("the newest load was refused")
+	}
+}

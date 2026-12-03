@@ -58,6 +58,9 @@ type coreRefusal struct{ document []byte }
 
 func (refusal *coreRefusal) Error() string { return "the Teamup room refused this protocol" }
 
+// errLoadReplaced marks a request of a load a newer load of its tab ended.
+var errLoadReplaced = errors.New("a newer load of this tab holds the room connection")
+
 type coreRequestError struct {
 	cause              error
 	mayHaveReachedCore bool
@@ -178,7 +181,7 @@ func (client *coreClient) tabConnection(ctx context.Context) (*tabConn, browserC
 		return nil, identity, errors.New("browser connection identity is required")
 	}
 	if client.loadEnded != nil && client.loadEnded(identity.Client, identity.Key.Tab, identity.Key.Load) {
-		return nil, identity, errors.New("a newer load of this tab holds the room connection")
+		return nil, identity, errLoadReplaced
 	}
 	client.mu.Lock()
 	defer client.mu.Unlock()

@@ -569,6 +569,22 @@ func (launcher *launcher) leaseLocked(clientID, tab, load string) (*tabLease, []
 	return lease, displaced
 }
 
+// writeTabRefusal answers a request the tab slot refused: 401 `replaced` for an
+// older load a newer load ended (the page shows R-38 and stops; it must not
+// start an activation episode, which would take the tab back), otherwise the
+// browser is not trusted.
+func (launcher *launcher) writeTabRefusal(writer http.ResponseWriter, clientID, tab, load string) {
+	if launcher.loadEnded(clientID, tab, load) {
+		writeTabReplaced(writer)
+		return
+	}
+	writeConfigError(writer, http.StatusUnauthorized, "unauthenticated", "This browser is not trusted for this project. Pair it again from the project address.", nil)
+}
+
+func writeTabReplaced(writer http.ResponseWriter) {
+	writeConfigError(writer, http.StatusUnauthorized, "replaced", "This tab was replaced by a newer one.", nil)
+}
+
 // loadEnded reports whether a newer load ended this load's lease (OL-2).
 func (launcher *launcher) loadEnded(clientID string, tab, load string) bool {
 	launcher.mu.Lock()
@@ -764,7 +780,7 @@ func (launcher *launcher) browserSessionAlive(writer http.ResponseWriter, reques
 		return
 	}
 	if _, admitted := launcher.admitBrowserTab(grant, document.Tab, document.Load, false); !admitted {
-		writeConfigError(writer, http.StatusUnauthorized, "unauthenticated", "This browser is not trusted for this project. Pair it again from the project address.", nil)
+		launcher.writeTabRefusal(writer, grant.clientID, document.Tab, document.Load)
 		return
 	}
 	writeBrowserJSON(writer, map[string]int64{"renew_after_ms": (launcher.options.TabLease / 6).Milliseconds()})
@@ -804,7 +820,7 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 	grant.ctx = withBrowserConnection(grant.ctx, grant.clientID, tab, load)
 	releaseTab, admitted := launcher.admitBrowserTab(grant, tab, load, isSSE)
 	if !admitted {
-		writeConfigError(writer, http.StatusUnauthorized, "unauthenticated", "This browser is not trusted for this project. Pair it again from the project address.", nil)
+		launcher.writeTabRefusal(writer, grant.clientID, tab, load)
 		return
 	}
 	defer releaseTab()
@@ -895,6 +911,10 @@ func (launcher *launcher) proxyAPI(writer http.ResponseWriter, request *http.Req
 				"code": "room_too_old", "message": tooOld.Error(),
 				"details": map[string]int{"room_protocol": tooOld.Room, "min_room_protocol": tooOld.Minimum},
 			}})
+			return
+		}
+		if errors.Is(err, errLoadReplaced) {
+			writeTabReplaced(writer)
 			return
 		}
 		var refusal *coreRefusal
