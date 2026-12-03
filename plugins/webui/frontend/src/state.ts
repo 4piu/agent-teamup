@@ -248,6 +248,7 @@ export class RoomController {
 
   constructor(base: RoomTransport) { const transport = this.transport = this.guarded(base); this.runtime = new RuntimeController(transport); this.workers = new WorkerCommands(transport, (key, error, retry) => this.readFailed(key, error, retry), key => this.readSucceeded(key)); this.sidebarOrder = new SidebarOrderStore(transport, (ok) => ok ? this.readSucceeded("sidebar-order") : this.readFailed("sidebar-order", undefined, () => this.sidebarOrder.load())); this.project = new ProjectStore(transport, () => !this.configSettings.current().saving && !this.configSettings.current().reloading); this.configSettings = new ConfigSettingsStore(transport, document => this.project.accept(document)); this.roomInstructions = new RoomInstructionsStore(transport); this.agentsAfterRestart = new AgentsAfterRestartStore(transport);
     this.configSettings.subscribe(() => {if (this.configSettings.current().saving || this.configSettings.current().reloading) this.project.retireReads();});
+    base.onReplaced?.(() => this.block("replaced"));
   }
 
   subscribe(listener: (state: RoomView) => void): () => void {
@@ -309,6 +310,7 @@ export class RoomController {
         return answer;
       },
       events: (path) => base.events(path),
+      onReplaced: (listener) => base.onReplaced?.(listener),
       later: (callback, milliseconds) => base.later(callback, milliseconds),
       cancelLater: (handle) => base.cancelLater(handle)
     };

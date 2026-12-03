@@ -1,6 +1,7 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from "vitest";
 import {BrowserAccess, authDenied} from "./browser-session";
-import {HTTPError, sessionEvents, TransportResponseLostError} from "./transport";
+import {HTTPError, sessionEvents, TransportResponseLostError, createBrowserTransport} from "./transport";
+import {RoomController} from "./state";
 // Every activation owns timers and streams, including real timers started
 // before a later test switches to a fake clock. Retire the previous fixture
 // rather than letting its lease become another test's timer.
@@ -312,6 +313,15 @@ describe("a replaced tab makes no further request (AT-474, R-38)",()=>{
   expect(refusal).toBeInstanceOf(HTTPError);expect((refusal as HTTPError).status).toBe(401);
   expect(((refusal as HTTPError).document as {error:{code:string}}).error.code).toBe("replaced");
   expect(closed).toBe(true);expect(access.state).not.toBe("denied");
+ }));
+ it("a replaced seen only by the lease renewal ends the room view blocked replaced, with no room request made",()=>withClock(async()=>{
+  const fetcher=vi.fn<typeof fetch>((input)=>String(input).endsWith("browser-session:alive")?Promise.resolve(replaced()):Promise.resolve(success()));
+  const access=createAccess(entry,path,fetcher,true);
+  const room=new RoomController(createBrowserTransport(access,path));
+  let view:{blocked?:string;connection?:string}={};room.subscribe((state)=>{view=state;});
+  await access.start();await vi.advanceTimersByTimeAsync(0);await vi.advanceTimersByTimeAsync(10*60_000);
+  expect(view.blocked).toBe("replaced");expect(view.connection).toBe("terminal");
+  expect(fetcher.mock.calls.filter(([url])=>!String(url).endsWith("browser-session:alive")&&!String(url).endsWith("browser-session:activate"))).toHaveLength(0);
  }));
  it("any guarded request answered 401 replaced also ends the renewals",()=>withClock(async()=>{
   const fetcher=vi.fn<typeof fetch>((input)=>String(input).endsWith("browser-session:alive")?Promise.resolve(alive()):Promise.resolve(success()));

@@ -44,6 +44,8 @@ export class BrowserAccess implements BrowserSession {
   private stopped = false;
   /** R-38: a newer load of this tab took over. Terminal: no renewal, no activation and no room request follows. */
   private replaced = false;
+  private readonly replacedListeners = new Set<() => void>();
+  onReplaced = (listener: () => void): void => {if (this.replaced) listener(); else this.replacedListeners.add(listener);};
   /** The generation a refused room request last started; a refusal inside it denies (AT-122 A2), so recovery cannot loop. */
   private recovered = 0;
   private readonly listeners = new Set<() => void>();
@@ -161,6 +163,8 @@ export class BrowserAccess implements BrowserSession {
     if (typeof window !== "undefined") window.removeEventListener("pageshow", this.pageShow);
     for (const stream of this.streams) stream.close();
     this.streams.clear();
+    const listeners = [...this.replacedListeners]; this.replacedListeners.clear();
+    for (const listener of listeners) listener();
   }
   dispose(): void {
     if (this.stopped) return;

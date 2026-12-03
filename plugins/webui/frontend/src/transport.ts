@@ -6,6 +6,8 @@ export interface BrowserSession {
   refused: (error: unknown) => void;
   checkStream: () => Promise<void>;
   track: (stream: EventSourceLike) => () => void;
+  /** Calls the listener once if this tab is replaced by a newer load (R-38), however the room learned it. */
+  onReplaced?: (listener: () => void) => void;
   state: string;
 }
 export interface EventSourceLike {
@@ -18,6 +20,8 @@ export interface EventSourceLike {
 export interface RoomTransport {
   fetchJSON<T>(path: string, init?: RoomRequestInit): Promise<T>;
   events(path: string): EventSourceLike;
+  /** Optional: calls the listener once when the transport learns outside a request that this tab was replaced (R-38). */
+  onReplaced?(listener: () => void): void;
   later(callback: () => void, milliseconds: number): number;
   cancelLater(handle: number): void;
 }
@@ -84,6 +88,7 @@ export function createBrowserTransport(session: BrowserSession, authenticatedBas
       catch (error) { throw new TransportResponseLostError(error, method === "GET" || method === "HEAD"); }
     },
     events(path: string): EventSourceLike { return sessionEvents(browserURL(path, authenticatedBase, session.tabID, session.loadID), session); },
+    onReplaced(listener) { session.onReplaced?.(listener); },
     later(callback, milliseconds) { return window.setTimeout(callback, milliseconds); },
     cancelLater(handle) { window.clearTimeout(handle); }
   };
