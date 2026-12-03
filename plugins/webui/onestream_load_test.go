@@ -229,3 +229,74 @@ func TestEndedLoadIsAnsweredReplacedAndOpensNothing(t *testing.T) {
 		t.Fatal("the newest load was refused")
 	}
 }
+
+// OL-1: the displaced load's open event stream ends when the newer load takes
+// the tab.
+func TestDisplacedLoadsStreamEnds(t *testing.T) {
+	l, _, _ := newLoadTestLauncher(t)
+	streamCtx, release := l.claimTabStream(context.Background(), testClientID, testTabID, loadOne)
+	defer release()
+	if streamCtx.Err() != nil {
+		t.Fatal("the stream ended before a newer load")
+	}
+	l.renewTab(testClientID, testTabID, loadTwo)
+	if streamCtx.Err() == nil {
+		t.Fatal("the older load's stream stayed open after a newer load took the tab")
+	}
+}
+
+// Once the newest lease lapses and the tab has no live lease, the ended loads
+// are forgotten.
+func TestEndedLoadsAreForgottenWhenTheTabLapses(t *testing.T) {
+	l, _, _ := newLoadTestLauncher(t)
+	l.renewTab(testClientID, testTabID, loadOne)
+	l.renewTab(testClientID, testTabID, loadTwo)
+	if !l.loadEnded(testClientID, testTabID, loadOne) {
+		t.Fatal("the older load was not marked ended")
+	}
+	key := tabLeaseKey(testClientID, testTabID, loadTwo)
+	lease := l.tabLeases[key]
+	l.expireTab(key, lease, lease.generation)
+	if l.loadEnded(testClientID, testTabID, loadOne) || len(l.endedLoads) != 0 {
+		t.Fatalf("ended loads remain after the tab lapsed: %v", l.endedLoads)
+	}
+}
+
+// F-1: closing a displaced load's room connection is a room call; it must not
+// hold the lock every browser request's admission takes.
+func TestSlowRoomCloseDoesNotStallAdmission(t *testing.T) {
+	block, entered := make(chan struct{}), make(chan struct{}, 1)
+	room := &roomRecorder{activity: map[string]int{}, closed: map[string]bool{}}
+	client := &coreClient{tabs: map[tabLoadKey]*tabConn{}, httpClient: &http.Client{Transport: activityRoundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodDelete {
+			entered <- struct{}{}
+			<-block
+		}
+		return room.RoundTrip(r)
+	})}}
+	l, _, _ := newLoadTestLauncher(t)
+	l.core = client
+	client.loadEnded = l.loadEnded
+	if ok, err := l.page(loadOne); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		l.admitBrowserTab(&browserGrant{clientID: testClientID, ctx: context.Background()}, testTabID, loadTwo, false)
+	}()
+	<-entered // the close of load one's connection is now waiting on the room
+	locked := make(chan bool, 1)
+	go func() {
+		l.authMu.Lock()
+		l.authMu.Unlock()
+		locked <- true
+	}()
+	select {
+	case <-locked:
+	case <-time.After(time.Second):
+		t.Fatal("admission lock held while the room close was pending")
+	}
+	close(block)
+	<-done
+}

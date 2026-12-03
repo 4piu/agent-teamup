@@ -629,6 +629,14 @@ func logLeaseEnded(lease *tabLease, why string) {
 // Multiple calls may share a connection. Admission never cancels another call:
 // only the room determines replacement. Each call releases just its own entry.
 func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, load string) (context.Context, func()) {
+	ctx, release, displaced := launcher.claimTabStreamD(parent, clientID, tab, load)
+	launcher.endDisplaced(displaced)
+	return ctx, release
+}
+
+// claimTabStreamD is claimTabStream without closing the displaced leases: the
+// caller closes them after it released its locks (endDisplaced calls the room).
+func (launcher *launcher) claimTabStreamD(parent context.Context, clientID, tab, load string) (context.Context, func(), []*tabLease) {
 	ctx, cancel := context.WithCancel(parent)
 	stream := &tabStream{cancel: cancel}
 	key := tabLeaseKey(clientID, tab, load)
@@ -636,7 +644,6 @@ func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, 
 	lease, displaced := launcher.leaseLocked(clientID, tab, load)
 	lease.room[stream] = true
 	launcher.mu.Unlock()
-	launcher.endDisplaced(displaced)
 	return ctx, func() {
 		cancel()
 		launcher.mu.Lock()
@@ -647,36 +654,47 @@ func (launcher *launcher) claimTabStream(parent context.Context, clientID, tab, 
 			// pair reuses its room connection rather than admitting a new session.
 		}
 		launcher.mu.Unlock()
-	}
+	}, displaced
 }
 func (launcher *launcher) renewTab(clientID, tab, load string) {
+	launcher.endDisplaced(launcher.renewTabD(clientID, tab, load))
+}
+
+func (launcher *launcher) renewTabD(clientID, tab, load string) []*tabLease {
 	launcher.mu.Lock()
 	_, displaced := launcher.leaseLocked(clientID, tab, load)
 	launcher.mu.Unlock()
-	launcher.endDisplaced(displaced)
+	return displaced
 }
 
 // Serialize admission with denyLocked (authMu, then mu). Authorization may
 // precede reading a slow request body; a revoked grant must not recreate a
 // lease or register a stream after revocation has removed its leases.
 func (launcher *launcher) admitBrowserTab(grant *browserGrant, tab, load string, stream bool) (func(), bool) {
+	release, admitted, displaced := launcher.admitBrowserTabD(grant, tab, load, stream)
+	// Closing a displaced load's room connection is a room call: it runs after
+	// authMu is released, so a slow room never stalls other tabs' admission.
+	launcher.endDisplaced(displaced)
+	return release, admitted
+}
+
+func (launcher *launcher) admitBrowserTabD(grant *browserGrant, tab, load string, stream bool) (func(), bool, []*tabLease) {
 	launcher.authMu.Lock()
 	defer launcher.authMu.Unlock()
 	if _, active := launcher.activated[grant.clientID]; !active || grant.ctx.Err() != nil {
-		return func() {}, false
+		return func() {}, false, nil
 	}
 	if launcher.loadEnded(grant.clientID, tab, load) {
 		// A newer load of this tab holds the connection; this load's lease
 		// has ended and never takes it back (OL-2).
-		return func() {}, false
+		return func() {}, false, nil
 	}
 	if stream {
-		var release func()
-		grant.ctx, release = launcher.claimTabStream(grant.ctx, grant.clientID, tab, load)
-		return release, true
+		ctx, release, displaced := launcher.claimTabStreamD(grant.ctx, grant.clientID, tab, load)
+		grant.ctx = ctx
+		return release, true, displaced
 	}
-	launcher.renewTab(grant.clientID, tab, load)
-	return func() {}, true
+	return func() {}, true, launcher.renewTabD(grant.clientID, tab, load)
 }
 
 func (launcher *launcher) resetTabDeadlineLocked(key string, lease *tabLease) {
