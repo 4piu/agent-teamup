@@ -56,7 +56,7 @@ describe("ListRow structure", () => {
   });
   it("uses a ghost Button for an in-place action and names it by the title and the first line", () => {
     const html = renderToStaticMarkup(<ul><ListRow title="Report.pdf" body="2 MB" summary="2 MB" onActivate={noop} /></ul>);
-    expect(html).toMatch(/<button[^>]*data-variant="ghost"[^>]*class="[^"]*ui-button ui-list-primary"[^>]*>Report\.pdf<\/button>/);
+    expect(html).toMatch(/<button[^>]*data-variant="ghost"[^>]*class="[^"]*ui-button ui-list-primary\b[^"]*"[^>]*>Report\.pdf<\/button>/);
     expect(html).toContain('aria-label="Report.pdf: 2 MB"');
   });
   it("marks unread with a dot and the current row with aria-current", () => {
