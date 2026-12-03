@@ -182,7 +182,7 @@ func TestFUC2cOtherChatCommandsNeverRateRefused(t *testing.T) {
 	first := time.Now().UTC().Add(-30 * time.Second)
 	results, elapsed = burst(n, 1, func(i int) burstResult {
 		status, raw, err := f.rawCall(socket, agent.Handle, http.MethodPut, "/v1/session/agent-status", map[string]any{
-			"status": "idle", "reason": nil, "observed_at": first.Add(time.Duration(i) * 10 * time.Millisecond).Format(time.RFC3339Nano),
+			"status": "idle", "reason": nil, "observed_at": first.Add(time.Duration(i) * 10 * time.Millisecond).Format(time.RFC3339Nano), "limit_hold": nil,
 			"native_support": map[string]any{"start": false, "queue": false, "steer": false, "interrupt": false},
 		})
 		return burstResult{status, raw, err}

@@ -471,7 +471,7 @@ func TestUsagewarnA2OwnersPath(t *testing.T) {
 		"bucket_id": "claude", "bucket_label": nil, "slot": "five_hour", "kind": "five_hour", "window_minutes": 300,
 		"used_percent": 77, "resets_at": reset5.Format(time.RFC3339Nano), "observed_at": observed.Format(time.RFC3339Nano), "source": "claude.status_line"}}}
 	code, raw, err := f.rawCall(f.socket(), conn.Handle, http.MethodPut, "/v1/session/agent-status", map[string]any{
-		"status": "idle", "reason": nil, "observed_at": observed.Format(time.RFC3339Nano),
+		"status": "idle", "reason": nil, "observed_at": observed.Format(time.RFC3339Nano), "limit_hold": nil,
 		"native_support": map[string]any{"start": false, "queue": false, "steer": false, "interrupt": false}, "runtime": runtime})
 	if err != nil || code != http.StatusOK {
 		t.Fatalf("fixture precondition: owner-run runtime report = %d %s %v", code, raw, err)

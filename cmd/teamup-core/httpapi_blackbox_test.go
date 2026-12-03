@@ -264,7 +264,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 		distinctAgent.Member.ID == "" || distinctAgent.Member.ID == secondAgent.Member.ID {
 		t.Fatalf("distinct agent status=%d stable=%s distinct=%s body=%s", code, secondAgent.Member.ID, distinctAgent.Member.ID, distinctAgentBody)
 	}
-	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"native_support":{"start":false,"queue":false,"steer":false,"interrupt":false}}`,
+	statusBody := fmt.Sprintf(`{"status":"idle","reason":null,"observed_at":%q,"limit_hold":null,"native_support":{"start":false,"queue":false,"steer":false,"interrupt":false}}`,
 		time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano))
 	for _, agent := range []struct {
 		name, handle, memberID string
@@ -322,7 +322,7 @@ func TestHTTPAPIExternalBlackBox(t *testing.T) {
 	}
 	// A republished observation with the same time is silent; only a newer
 	// observation changes the member and emits live.member.
-	newerStatusBody := fmt.Sprintf(`{"status":"busy","reason":null,"observed_at":%q,"native_support":{"start":false,"queue":false,"steer":false,"interrupt":false}}`,
+	newerStatusBody := fmt.Sprintf(`{"status":"busy","reason":null,"observed_at":%q,"limit_hold":null,"native_support":{"start":false,"queue":false,"steer":false,"interrupt":false}}`,
 		time.Now().UTC().Format(time.RFC3339Nano))
 	code, statusBodyResponse := firstClient.request(t, http.MethodPut, "/v1/session/agent-status", newerStatusBody, secondAgent.SessionHandle, nil)
 	if code != http.StatusOK {
