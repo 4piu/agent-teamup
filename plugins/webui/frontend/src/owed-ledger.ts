@@ -91,6 +91,10 @@ export class OwedLedger {
 
   /** OL-1: the notice shows while any entry is failed. */
   /** Whether any entry waits in `queued` (a change held while hidden isn't one). */
+  /** Whether an entry that can be read now has had its collection time elapse (`due`: the generation each kind's timer last fired at); `failed` entries count when the trigger isn't a read's own answer. */
+  hasDue(due: {arrival: number; change: number}, failed = true): boolean {
+    return [...this.entries.values()].some((entry) => (entry.state === "queued" || (failed && entry.state === "failed")) && (entry.kind === "arrival" || !this.hidden) && entry.generation <= due[entry.kind]);
+  }
   hasQueued(): boolean { return [...this.entries.values()].some((entry) => entry.state === "queued"); }
   hasFailed(): boolean { return [...this.entries.values()].some((entry) => entry.state === "failed"); }
   isHidden(): boolean { return this.hidden; }

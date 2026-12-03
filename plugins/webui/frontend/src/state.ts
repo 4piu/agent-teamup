@@ -148,7 +148,8 @@ export class RoomController {
   private refreshesOut = 0;
   /** The ledger's generation when the last refresh started: the limit of 40 counts only entries raised after it (OL-3). */
   private refreshGeneration = 0;
-  private owedDue = false;
+  /** The ledger generation at which each kind's collection time last elapsed: entries raised up to it are due (OL-3). */
+  private readonly dueClock = {arrival: 0, change: 0};
   private quiet = 0;
   private quietChanged = false;
   private durableCursor = 0;
@@ -934,7 +935,7 @@ export class RoomController {
       if (this.refreshRead === reading) this.refreshRead = undefined;
       this.refreshesOut--;
       // OL-3: the refresh's answer asks the same start decision as every other trigger, after the collection time (not while the room can't be reached: the next refresh does).
-      if (this.state.connection !== "lost" && this.owed.size() > 0) this.armOwed(this.generation, this.owed.queued("arrival") > 0 ? 50 : 100);
+      if (this.state.connection !== "lost" && this.owed.size() > 0) this.armNext();
     });
     return reading;
   }
@@ -1020,6 +1021,8 @@ export class RoomController {
         }
       }
       if (stale()) return;
+      // One publication for everything this answer changes: the window, the settled entries and the notice.
+      this.publishOnce(() => {
       if (channelRequest !== this.channelRequest) {
         // A user selection made while history was in flight owns the visible
         // channel. Restarting also invalidates that older selection request
@@ -1086,6 +1089,7 @@ export class RoomController {
       if (everything || burst) this.patch({attachmentRevision: (this.state.attachmentRevision ?? 0) + 1, ...(everything ? {questionListRevision: (this.state.questionListRevision ?? 0) + 1} : {})});
       // The badge still follows a question put to the person that this read can see.
       if (!everything && this.state.messages.some(message => message.accepted_sequence > priorHead && message.question_batch?.answerer_member_id === snapshot.caller.member_id)) void this.refreshQuestionCount();
+      });
     } catch (error) {
       if (stale()) return;
       console.warn("Teamup room synchronization failed:", error);
@@ -1530,6 +1534,7 @@ export class RoomController {
     if ((arrival ? this.acceptedTimer : this.readStateTimer) !== undefined) return;
     const timer = this.transport.later(() => {
       if (arrival) this.acceptedTimer = undefined; else this.readStateTimer = undefined;
+      this.dueClock[arrival ? "arrival" : "change"] = this.owed.generationNow();
       // The stream may have been reopened since the timer was armed: the decision is asked of the stream that is open now.
       this.pumpOwed(this.generation);
     }, delay);
@@ -1540,13 +1545,13 @@ export class RoomController {
    * OL-3: the one start decision every trigger asks (a collection timer, a read's answer, a refresh's answer, becoming visible). It starts
    * nothing while a refresh is out, applies the limit of 40 to what was raised since the last refresh started, and keeps one read out.
    */
-  private pumpOwed(generation: number): void {
+  private pumpOwed(generation: number, afterRead = false): void {
     if (generation !== this.generation || this.stopped || this.refreshesOut > 0) return;
     this.syncVisibility();
     if (this.owed.queued("arrival", this.refreshGeneration) > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
     if (!this.hiddenTab() && this.owed.queued("change", this.refreshGeneration) > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
-    // The collection time has passed while a read is out: what is queued is read when that read answers, by the same decision.
-    if (this.owed.readOut()) { this.owedDue = this.owed.hasQueued(); return; }
+    // Nothing starts before an entry's collection time has elapsed, and not while a read is out: it is asked again when that read answers.
+    if (!this.owed.hasDue(this.dueClock, !afterRead) || this.owed.readOut()) return;
     const ids = this.owed.startRead();
     if (!ids) return;
     // OL-1: the notice follows the failed entries, so it clears when their read starts.
@@ -1558,7 +1563,7 @@ export class RoomController {
   private async readOwed(generation: number, ids: string[]): Promise<void> {
     const outcomes = await this.batchRead(ids);
     if (this.stopped) return;
-    if (generation !== this.generation) { this.owed.finishRead(() => "released"); this.syncNotice(); this.armNext(); return; }
+    if (generation !== this.generation) { this.owed.finishRead(() => "released"); this.syncNotice(); this.armNext(true); return; }
     this.publishOnce(() => {
       const live = outcomes.filter((outcome) => this.owed.get(outcome.id)?.state === "reading");
       this.applyArrivals(generation, live.filter((outcome) => this.owed.get(outcome.id)!.kind === "arrival"));
@@ -1569,14 +1574,14 @@ export class RoomController {
         return failed !== undefined && !(failed instanceof HTTPError && failed.status === 404) ? "failed" : "settled";
       });
       // What the answer left to read starts in the same update, so the notice doesn't flash on for a read that is retried at once.
-      this.armNext();
+      this.armNext(true);
       this.syncNotice();
     });
   }
 
   /** What is queued after a read is read after its collection time, like any other owed work. */
-  private armNext(): void {
-    if (this.owedDue) { this.owedDue = false; this.pumpOwed(this.generation); return; }
+  private armNext(afterRead = false): void {
+    if (this.owed.hasDue(this.dueClock, !afterRead)) { this.pumpOwed(this.generation, afterRead); return; }
     if (this.owed.hasQueued()) this.armOwed(this.generation, this.owed.queued("arrival") > 0 ? 50 : 100);
   }
 

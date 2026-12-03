@@ -580,3 +580,82 @@ describe("AT-469 review: the ledger at the controller boundary", () => {
     } finally { controller.releaseMessageWindow(owner); controller.stop(); }
   });
 });
+
+
+describe("OL-3 controller dispatch review", () => {
+  it("a departed row's elapsed timer does not start a new channel's change early", async () => {
+    const first = message(41);
+    const changed = message(50, channelB);
+    const batch = "/api/v1/messages:batch-get";
+    const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [changed]});
+    try {
+      let release!: (answer: {messages: [typeof first]; missing_message_ids: []}) => void;
+      room.extra.set(batch, () => new Promise(resolve => { release = resolve; }));
+      room.channels.get(channelA)!.push(first);
+      room.durable(2000, "message.accepted", "message", first.id);
+      runOnly(room, 50); await settle(60);
+      expect(release).toBeTypeOf("function");
+      room.durable(2001, "message.reactions.updated", "message", message(1).id);
+      runOnly(room, 100); await settle(60);
+      await controller.selectChannel(channelB);
+      expect(controller.current().selectedChannelID).toBe(channelB);
+
+      const mark = room.requests.length;
+      room.durable(2002, "message.reactions.updated", "message", changed.id);
+      room.extra.delete(batch);
+      release({messages:[first], missing_message_ids:[]});
+      await settle(60);
+      const beforeChangeTimer = room.since(mark).filter(path => batchPath.test(path)).map(idsOf);
+
+      runOnly(room, 100); await settle(60);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[changed.id]]);
+      expect(beforeChangeTimer).toEqual([]);
+    } finally { controller.stop(); }
+  });
+
+  it("an overflow raised during a refresh is counted after it answers", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40)});
+    try {
+      const snapshot = room.snapshot();
+      let release!: (answer: typeof snapshot) => void;
+      room.extra.set("/api/v1/snapshot", () => new Promise(resolve => { release = resolve; }));
+      const mark = room.requests.length;
+      const refreshing = controller.refreshAfterActivation();
+      await settle(60);
+      expect(release).toBeTypeOf("function");
+      for (const item of range(41, 81)) {
+        room.channels.get(channelA)!.push(item);
+        room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id);
+      }
+      runOnly(room, 50); await settle(60);
+      expect(room.since(mark).filter(path => batchPath.test(path))).toEqual([]);
+      expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+      room.extra.delete("/api/v1/snapshot");
+      release(snapshot);
+      await refreshing;
+      room.runTimers(); await settle(60);
+      expect(room.since(mark).filter(path => batchPath.test(path))).toEqual([]);
+      expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(2);
+    } finally { controller.stop(); }
+  });
+
+  it("an overflow of rows outside this channel refreshes once then drains in 100-ID batches", async () => {
+    const {room, controller} = await started({[channelA]: range(1, 40), [channelB]: [message(1, channelB)]});
+    try {
+      const mark = room.requests.length;
+      const arrivals = range(41, 190, channelB);
+      for (const item of arrivals) {
+        room.channels.get(channelB)!.push(item);
+        room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id);
+      }
+      for (let step = 0; step < 4; step++) {
+        room.runTimers(); await settle(60);
+      }
+      expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
+      expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([
+        arrivals.slice(0, 100).map(item => item.id),
+        arrivals.slice(100).map(item => item.id)
+      ]);
+    } finally { controller.stop(); }
+  });
+});
