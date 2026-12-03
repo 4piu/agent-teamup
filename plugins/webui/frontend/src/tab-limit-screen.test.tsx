@@ -21,4 +21,13 @@ describe("the tab-limit waiting screen (AT-460 L-2, L-10)", () => {
     expect(host.querySelector("p")!.textContent).toBe("4 onglets sont déjà ouverts.");
     await act(async () => root.unmount());
   });
+  it("says so, in English, when the catalog cannot be loaded, and keeps waiting in English (L-3)", async () => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    await act(async () => { root.render(<TabLimitScreen/>); });
+    await act(async () => { await applyLanguage("fr", [], () => Promise.resolve(new Response("{}", {status: 503}))); });
+    expect(host.querySelector("[role=status].storage-notice")!.textContent).toBe("Couldn't load Français. Showing English.");
+    expect(host.querySelector("h1")!.textContent).toBe("Too many Teamup tabs");
+    await act(async () => root.unmount());
+  });
 });
