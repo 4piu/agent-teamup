@@ -58,6 +58,7 @@
         "next_cursor": null
       },
       "question_batch": null,
+      "question_batch_answer": null,
       "mentions": [],
       "regarding_message_id": null
     },
@@ -90,6 +91,7 @@
       "next_cursor": null
     },
     "question_batch": null,
+    "question_batch_answer": null,
     "mentions": [],
     "regarding_message_id": null
   },

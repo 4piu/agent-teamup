@@ -66,9 +66,14 @@ func (value Message) Document() messagewire.Message {
 	if value.QuestionBatch != nil {
 		batch = value.QuestionBatch.Document()
 	}
+	var answer *messagewire.QuestionBatchAnswer
+	if value.QuestionBatchAnswer != nil {
+		answer = value.QuestionBatchAnswer.Document()
+	}
 	return messagewire.Message{ID: value.ID, Attachments: attachments, Reactions: reactions, QuestionBatch: batch,
-		Mentions:         mentionDocuments(value.Mentions),
-		AcceptedSequence: value.AcceptedSequence, SearchExcerpt: excerpt, SearchFiles: searchFiles,
+		QuestionBatchAnswer: answer,
+		Mentions:            mentionDocuments(value.Mentions),
+		AcceptedSequence:    value.AcceptedSequence, SearchExcerpt: excerpt, SearchFiles: searchFiles,
 		SenderMemberID: value.SenderMemberID, SenderLabel: value.SenderLabel, ChannelID: value.ChannelID, RecipientMemberIDs: recipients,
 		Content: messagewire.Content{Format: value.ContentFormat, Text: value.ContentText}, Priority: value.Priority, Complete: value.Complete,
 		ReplyToMessageID: reply, RegardingMessageID: regarding, ReplyBy: documentTime(value.ReplyBy), SelectorProvenance: value.SelectorProvenance,

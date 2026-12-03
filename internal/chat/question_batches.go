@@ -90,6 +90,14 @@ type QuestionBatchState struct {
 	ReplyMessageID   string
 }
 
+// QuestionBatchAnswer is the answered batch projected on its generated reply.
+type QuestionBatchAnswer struct {
+	SourceMessageID  string
+	Questions        []Question
+	Answers          []QuestionAnswer
+	ClosedByMemberID string
+}
+
 // QuestionBatchResult is the outcome of a submit or withdraw. A replay
 // returns the recorded result.
 type QuestionBatchResult struct {
@@ -732,21 +740,9 @@ WHERE answerer_member_id = ? AND state = ?`+where+` AND `+bound+` ORDER BY `+ord
 // Document is the wire form of a batch.
 func (value QuestionBatchState) Document() *messagewire.QuestionBatch {
 	document := &messagewire.QuestionBatch{AnswererMemberID: value.AnswererMemberID, State: value.State,
-		Sequence: value.Sequence, Questions: make([]messagewire.Question, 0, len(value.Questions))}
-	for _, question := range value.Questions {
-		converted := messagewire.Question{ID: question.ID, Prompt: question.Prompt, MultiSelect: question.MultiSelect,
-			Choices: make([]messagewire.QuestionChoice, 0, len(question.Choices))}
-		for _, choice := range question.Choices {
-			converted.Choices = append(converted.Choices, messagewire.QuestionChoice(choice))
-		}
-		document.Questions = append(document.Questions, converted)
-	}
+		Sequence: value.Sequence, Questions: questionDocuments(value.Questions)}
 	if value.Answers != nil {
-		document.Answers = make([]messagewire.QuestionAnswer, 0, len(value.Answers))
-		for _, answer := range value.Answers {
-			document.Answers = append(document.Answers, messagewire.QuestionAnswer{QuestionID: answer.QuestionID,
-				ChoiceIDs: append([]string{}, answer.ChoiceIDs...), Text: answer.Text})
-		}
+		document.Answers = questionAnswerDocuments(value.Answers)
 	}
 	if value.ClosedByMemberID != "" {
 		closedBy := value.ClosedByMemberID
@@ -762,4 +758,33 @@ func (value QuestionBatchState) Document() *messagewire.QuestionBatch {
 		document.ReplyMessageID = &reply
 	}
 	return document
+}
+
+func (value QuestionBatchAnswer) Document() *messagewire.QuestionBatchAnswer {
+	return &messagewire.QuestionBatchAnswer{
+		SourceMessageID: value.SourceMessageID, Questions: questionDocuments(value.Questions),
+		Answers: questionAnswerDocuments(value.Answers), ClosedByMemberID: value.ClosedByMemberID,
+	}
+}
+
+func questionDocuments(questions []Question) []messagewire.Question {
+	documents := make([]messagewire.Question, 0, len(questions))
+	for _, question := range questions {
+		converted := messagewire.Question{ID: question.ID, Prompt: question.Prompt, MultiSelect: question.MultiSelect,
+			Choices: make([]messagewire.QuestionChoice, 0, len(question.Choices))}
+		for _, choice := range question.Choices {
+			converted.Choices = append(converted.Choices, messagewire.QuestionChoice(choice))
+		}
+		documents = append(documents, converted)
+	}
+	return documents
+}
+
+func questionAnswerDocuments(answers []QuestionAnswer) []messagewire.QuestionAnswer {
+	documents := make([]messagewire.QuestionAnswer, 0, len(answers))
+	for _, answer := range answers {
+		documents = append(documents, messagewire.QuestionAnswer{QuestionID: answer.QuestionID,
+			ChoiceIDs: append([]string{}, answer.ChoiceIDs...), Text: answer.Text})
+	}
+	return documents
 }

@@ -8,8 +8,8 @@ import (
 )
 
 // A page of messages reads what each message carries (recipients, attachments,
-// receipts, reactions, question batch, mentions) with one statement per kind
-// for the whole page, so the cost of a page doesn't depend on how many
+// receipts, reactions, question batches and their answers, mentions) with one
+// statement per kind for the whole page, so the cost doesn't depend on how many
 // messages it holds (AT-468). The message IDs travel as one JSON array
 // argument, so every statement's text is the same for every page size.
 const pageIDs = `(SELECT value FROM json_each(?))`
@@ -220,7 +220,8 @@ WHERE s.message_id IN `+pageIDs+` ORDER BY s.message_id, r.rn`, viewer, ids, ids
 func loadPageQuestionBatches(ctx context.Context, database queryer, ids string, byID map[string]*Message) error {
 	rows, err := database.QueryContext(ctx, `SELECT message_id, answerer_member_id, state, questions_json, answers_json,
 created_sequence, closed_sequence, closed_by_member_id, closed_at_us, reply_status, reply_message_id
-FROM question_batches WHERE message_id IN `+pageIDs, ids)
+FROM question_batches WHERE message_id IN `+pageIDs+`
+OR (reply_message_id IS NOT NULL AND reply_message_id IN `+pageIDs+`)`, ids, ids)
 	if err != nil {
 		return fmt.Errorf("read question batch: %w", err)
 	}
@@ -250,7 +251,15 @@ FROM question_batches WHERE message_id IN `+pageIDs, ids)
 		}
 		batch.ClosedAt = optionalMicro(closedAt)
 		batch.ClosedByMemberID, batch.ReplyStatus, batch.ReplyMessageID = closedBy.String, replyStatus.String, replyID.String
-		byID[id].QuestionBatch = &batch
+		if message := byID[id]; message != nil {
+			message.QuestionBatch = &batch
+		}
+		if reply := byID[batch.ReplyMessageID]; reply != nil {
+			reply.QuestionBatchAnswer = &QuestionBatchAnswer{
+				SourceMessageID: id, Questions: batch.Questions,
+				Answers: batch.Answers, ClosedByMemberID: batch.ClosedByMemberID,
+			}
+		}
 	}
 	return closeRows(rows, "question batches")
 }

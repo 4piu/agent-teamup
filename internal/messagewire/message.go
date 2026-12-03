@@ -72,6 +72,8 @@ type Message struct {
 	Reactions Reactions `json:"reactions"`
 	// QuestionBatch is the message's Q&A batch, or null when it has none.
 	QuestionBatch *QuestionBatch `json:"question_batch"`
+	// QuestionBatchAnswer is the batch answered by this generated reply, or null.
+	QuestionBatchAnswer *QuestionBatchAnswer `json:"question_batch_answer"`
 	// Mentions annotate spans of the text with the member or channel they
 	// name, each with its current name; empty when there are none.
 	Mentions []Mention `json:"mentions"`
@@ -138,6 +140,13 @@ type QuestionBatch struct {
 	ClosedAt         *string          `json:"closed_at"`
 	ReplyStatus      *string          `json:"reply_status"`
 	ReplyMessageID   *string          `json:"reply_message_id"`
+}
+
+type QuestionBatchAnswer struct {
+	SourceMessageID  string           `json:"source_message_id"`
+	Questions        []Question       `json:"questions"`
+	Answers          []QuestionAnswer `json:"answers"`
+	ClosedByMemberID string           `json:"closed_by_member_id"`
 }
 
 // Question is one question with its choices; free text is always allowed.
