@@ -102,8 +102,8 @@ it("U-1 C-1/C-2 a request during a save or a reload waits for it and one read is
   expect(answered).toBe(false);expect(fetchJSON).toHaveBeenCalledTimes(1);
   release({});await saving;await waiter;
   expect(answered).toBe(true);
-  // the save's own re-read and one read for the request made during it
-  expect(fetchJSON).toHaveBeenCalledTimes(3);
+  // the save's own re-read, which also serves the request made during it
+  expect(fetchJSON).toHaveBeenCalledTimes(2);
 });
 /** A save or reload whose own request is held; the read after it is held too, so a waiter's answer can be told from the end of the operation. */
 async function duringOperation(operation: "save" | "reload") {
@@ -112,21 +112,20 @@ async function duringOperation(operation: "save" | "reload") {
   fetchJSON.mockImplementation((path:string,init?:RequestInit)=>{
     if (init?.method==="PUT"||init?.method==="POST") return new Promise(resolve=>{finishOperation=resolve;});
     gets++;
-    return gets===1?Promise.resolve({...config("own"),files_edited:false}):new Promise(resolve=>{releasePost=resolve;});
+    return new Promise(resolve=>{releasePost=resolve;});
   });
   const running=operation==="save"?store.save({expected_revision:"r1",values:{timeout_ms:2000}}):store.reload();
   let answered=false;const waiter=store.load().then(()=>{answered=true;});
   await Promise.resolve();
   expect(gets).toBe(0);expect(answered).toBe(false);
   finishOperation(operation==="save"?{}:{outcome:"applied",problems:[]});
-  await running.catch(()=>undefined);
-  await vi.waitFor(()=>expect(gets).toBe(2));
-  // the read after the operation is on the wire and unanswered: the waiter is still waiting
+  // CF-3: the operation's own read-back starts after the request, so it is the one read that serves it
+  await vi.waitFor(()=>expect(gets).toBe(1));
   await Promise.resolve();await Promise.resolve();
   expect(answered).toBe(false);
-  releasePost({...config("post"),files_edited:false});await waiter;
+  releasePost({...config("post"),files_edited:false});await running.catch(()=>undefined);await waiter;
   expect(answered).toBe(true);expect(store.current().document?.revision).toBe("post");
-  expect(gets).toBe(2);
+  expect(gets).toBe(1);
 }
 it("U-1 C-2 a request during a save is answered by the one read sent after the save ends", async()=>{await duringOperation("save");});
 it("U-1 C-2 a request during a reload is answered by the one read sent after the reload ends", async()=>{await duringOperation("reload");});
@@ -139,4 +138,33 @@ it("U-1 CF-3 two requests in one moment send one read, then one more that serves
   answers[0]({...config(),revision:"older"});await a;await Promise.resolve();await Promise.resolve();
   answers[1]({...config(),revision:"newer"});await b;
   expect(store.current().document?.revision).toBe("newer");
+});
+
+const turns = async () => { for (let index = 0; index < 8; index++) await Promise.resolve(); };
+it("U-1 CF-3 a save's read-back waits for a read already in flight, then is the one read that follows it", async()=>{
+  const {store,fetchJSON}=setup();
+  const gets:Array<(value:unknown)=>void>=[];
+  fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>init?.method==="PUT"?Promise.resolve({}):new Promise(resolve=>{gets.push(resolve);}));
+  const startup=store.load();
+  const saving=store.save({expected_revision:"r1",values:{timeout_ms:2000}});
+  await turns();
+  expect(gets).toHaveLength(1);
+  gets[0]({...config(),revision:"startup"});await turns();
+  expect(gets).toHaveLength(2);
+  gets[1]({...config(),revision:"readback"});await Promise.all([startup,saving]);
+  expect(store.current().document?.revision).toBe("readback");
+  expect(gets).toHaveLength(2);
+});
+it("U-1 CF-3 a request made while a save runs is served by the save's read-back, not by a second read", async()=>{
+  const {store,fetchJSON}=setup();
+  let release!:(value:unknown)=>void,gets=0;
+  fetchJSON.mockImplementation((_path:string,init?:RequestInit)=>{
+    if(init?.method==="PUT")return new Promise(resolve=>{release=resolve;});
+    gets++;return Promise.resolve({...config(),revision:`get${gets}`});
+  });
+  const saving=store.save({expected_revision:"r1",values:{timeout_ms:2000}});
+  let answered=false;const waiter=store.load().then(()=>{answered=true;});
+  await turns();expect(answered).toBe(false);
+  release({});await saving;await waiter;
+  expect(gets).toBe(1);expect(answered).toBe(true);
 });

@@ -4,10 +4,12 @@ import {priorityDelaysOf, type RoomController} from "./state";
 import {Select} from "./ui";
 import {t, useT} from "./i18n";
 
-/** The room's running delays for the priority copy (W5-8), taken from the page's one configuration document (AT-470 CF-1); undefined until read, or while the document gives none that are valid. */
+/** The room's running delays for the priority copy (W5-8), taken from the page's one configuration document (AT-470 CF-1); undefined until read, or while the document gives none that are valid or the last read failed (CF-5). */
 export function usePriorityDelays(controller: Pick<RoomController, "configSettings">): PriorityDelays | undefined {
   const settings = controller.configSettings;
-  const document = useSyncExternalStore(settings.subscribe, () => settings.current().document, () => undefined);
+  const view = useSyncExternalStore(settings.subscribe, settings.current, settings.current);
+  // CF-5: while the last read failed the priority copy is the generic one; a successful read brings the exact values back.
+  const document = view.error ? undefined : view.document;
   return useMemo(() => {
     if (!document) return undefined;
     try { return priorityDelaysOf(document); } catch (cause) { console.warn("Could not read priority delays", cause); return undefined; }

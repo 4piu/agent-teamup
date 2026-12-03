@@ -111,8 +111,14 @@ describe("CF-4, CF-5 one bad value breaks only its part; a failed read keeps the
     answer = () => config();
     await act(async () => { shown!.retry(); await Promise.resolve(); await Promise.resolve(); });
     expect(shown!.limits?.max_message_attachments).toBe(3); expect(shown!.error).toBeUndefined();
+    expect(delays).toEqual({normal_delay_ms: 60_000, low_delay_ms: 600_000});
     answer = () => { throw new HTTPError(503, {}); };
     await act(async () => { await store.load(); });
     expect(shown!.limits?.max_message_attachments).toBe(3); expect(shown!.error).toBeUndefined();
+    // CF-5: while the last read failed the priority copy is the generic one; the next good read restores the exact values.
+    expect(delays).toBeUndefined();
+    answer = () => config();
+    await act(async () => { await store.load(); });
+    expect(delays).toEqual({normal_delay_ms: 60_000, low_delay_ms: 600_000});
   });
 });

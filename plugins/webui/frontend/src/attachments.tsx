@@ -128,15 +128,15 @@ const noSubscription = () => () => {};
 export function useAttachmentLimits(controller: RoomController) {
   const settings = controller.configSettings;
   const view = useSyncExternalStore(settings.subscribe, settings.current, settings.current);
-  const last = useRef<{document: unknown; limits?: AttachmentLimits}>({document: undefined});
+  const last = useRef<{document: unknown; limits?: AttachmentLimits; invalid?: boolean}>({document: undefined});
   if (last.current.document !== view.document) {
     last.current.document = view.document;
     if (view.document) {
-      try { last.current.limits = attachmentLimitsOf(view.document); } catch (cause) { console.warn("Could not read attachment limits", cause); }
+      try { last.current.limits = attachmentLimitsOf(view.document); last.current.invalid = false; } catch (cause) { last.current.invalid = true; console.warn("Could not read attachment limits", cause); }
     }
   }
   const limits = last.current.limits;
-  const error: Text | undefined = !limits && view.error ? words("attach.limitCheckFailed") : undefined;
+  const error: Text | undefined = !limits && (view.error || last.current.invalid) ? words("attach.limitCheckFailed") : undefined;
   return {limits, error, loading: !limits && !error, retry: () => { void settings.load(); }};
 }
 

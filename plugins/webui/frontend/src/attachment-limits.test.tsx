@@ -19,8 +19,8 @@ const file = (size: number) => ({name: "report.pdf", size, type: "application/pd
 
 const configDocument = (bytes: number) => ({revision: String(bytes), entries: [{key: "max_attachment_bytes", running: bytes}, {key: "max_message_attachments", running: 5}, {key: "max_message_bytes", running: 1_000_000}]});
 
-function setup() {
-  let view: {document?: object} = {document: configDocument(1_000)};
+function setup(first: object = configDocument(1_000)) {
+  let view: {document?: object} = {document: first};
   const listeners = new Set<() => void>();
   const load = vi.fn();
   const configSettings = {current: () => view, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); }, load};
@@ -56,5 +56,13 @@ describe("the message box follows the room's file limits", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     await t.publish({revision: "x", entries: []});
     expect(t.shown().limits).toEqual(limits(1_000)); expect(t.shown().error).toBeUndefined();
+  });
+  it("a first document whose limits are invalid shows the failure line, not Checking, and a valid one clears it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const t = setup({revision: "x", entries: [{key: "max_attachment_bytes", running: 4096}, {key: "max_message_attachments", running: 0}, {key: "max_message_bytes", running: 8192}]});
+    await t.mount();
+    expect(t.shown().limits).toBeUndefined(); expect(t.shown().error).toBeDefined(); expect(t.shown().loading).toBe(false);
+    await t.publish(configDocument(2_000));
+    expect(t.shown().limits).toEqual(limits(2_000)); expect(t.shown().error).toBeUndefined();
   });
 });
