@@ -22,7 +22,7 @@ function baseKeys(catalog: Record<string, unknown>) {
 }
 
 describe("the locale catalogs", () => {
-  it("has exactly the five catalogs", () => { expect(files).toEqual(["en.json", "es.json", "fr.json", "ru.json", "zh.json"]); });
+  it("has exactly the six catalogs", () => { expect(files).toEqual(["ar.json", "en.json", "es.json", "fr.json", "ru.json", "zh.json"]); });
   it("English keys are <area>.<name> in lower camel case, and every value is a string", () => {
     for (const [key, text] of Object.entries(english)) {
       expect(key, key).toMatch(/^[a-z][A-Za-z0-9]*(\.[A-Za-z0-9<>_-]+)+$/);

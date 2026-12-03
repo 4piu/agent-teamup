@@ -6,14 +6,14 @@ import { HTTPError, TransportResponseLostError } from "./transport";
 import { failureShown, roomErrorText } from "./failure";
 import { say, type Text } from "./words";
 import { Alert, Button, Input, Select } from "./ui";
-import { i18n, t, useT } from "./i18n";
+import { formattingLocale, t, useT } from "./i18n";
 export type AutocompactValue = {selection: "" | "auto" | "limit"; text: string};
 type AutocompactRange = NonNullable<HostAdapter["autocompact"]>;
 export function autocompactChoice(selection: string, text: string, range: AutocompactRange): {value: "auto" | number} | {problem: string} {
     if (selection === "auto") return {value: "auto"};
     const value = Number(text);
     return selection === "limit" && /^[0-9]+$/.test(text) && value >= range.min && value <= range.max
-        ? {value} : {problem: t("worker.enterRange", {min: range.min.toLocaleString(i18n.language), max: range.max.toLocaleString(i18n.language)})};
+        ? {value} : {problem: t("worker.enterRange", {min: range.min.toLocaleString(formattingLocale()), max: range.max.toLocaleString(formattingLocale())})};
 }
 export function AutocompactFields({app, range, value, onChange, placeholder}: {app: string; range?: AutocompactRange; value: AutocompactValue; onChange: (value: AutocompactValue) => void; placeholder?: string}) {
     const t = useT();

@@ -26,7 +26,7 @@ func TestLocaleCatalogRoute(t *testing.T) {
 		if script.Code != http.StatusOK {
 			t.Fatalf("%sapp.js: status = %d", prefix, script.Code)
 		}
-		for _, name := range []string{"zh.json", "fr.json", "ru.json", "es.json"} {
+		for _, name := range []string{"zh.json", "fr.json", "ru.json", "es.json", "ar.json"} {
 			t.Run(prefix+name, func(t *testing.T) {
 				response := get(http.MethodGet, prefix+"locales/"+name)
 				if response.Code != http.StatusOK {

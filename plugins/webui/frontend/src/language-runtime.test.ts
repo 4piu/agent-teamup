@@ -1,12 +1,34 @@
 // @vitest-environment jsdom
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {applyLanguage, catalogURL, failedLanguage, languageFailureText, resetLanguageForTest, shownLanguage} from "./language-runtime";
-import {t} from "./i18n";
+import {applyLanguage, catalogURL, failedLanguage, languageFailureText, resetLanguageForTest, shownDirection, shownLanguage} from "./language-runtime";
+import {i18n, t} from "./i18n";
 
 const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), {status, headers: {"Content-Type": "application/json"}}));
 afterEach(() => resetLanguageForTest());
 
 describe("showing a language (AT-460 L-1 to L-4)", () => {
+  it("swaps the catalog and document direction on auto and explicit switches (AT-481)", async () => {
+    const seen: string[][] = [];
+    const observe = () => {
+      const {lang, dir} = document.documentElement;
+      seen.push([lang, dir, shownDirection(), t("settings.language")]);
+    };
+    i18n.on("languageChanged", observe);
+    try {
+      const fetcher = vi.fn(() => answer({"settings.language": "اللغة"}));
+      await applyLanguage("auto", ["ar-EG"], fetcher);
+      await applyLanguage("en", [], fetcher);
+      await applyLanguage("ar", [], fetcher);
+      expect(seen).toEqual([
+        ["ar", "rtl", "rtl", "اللغة"],
+        ["en", "ltr", "ltr", "Language"],
+        ["ar", "rtl", "rtl", "اللغة"],
+      ]);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      i18n.off("languageChanged", observe);
+    }
+  });
   it("fetches the chosen catalog, then switches the texts and <html lang> at once", async () => {
     const fetcher = vi.fn(() => answer({"settings.language": "Langue"}));
     await applyLanguage("fr", [], fetcher);

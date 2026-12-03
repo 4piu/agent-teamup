@@ -5,7 +5,7 @@ import {createBrowserTransport, HTTPError, TransportResponseLostError} from "./t
 import {TrustedClientsStore, normalizedBrowserName} from "./trusted-clients";
 import {defaultBrowserName, normalizedPairingCode} from "./pairing-input";
 import {Button, Input} from "./ui";
-import {i18n, useT} from "./i18n";
+import {formattingLocale, useT} from "./i18n";
 import {OwnWording} from "./failure";
 import {isKey, say, words, type Text} from "./words";
 
@@ -62,7 +62,7 @@ export function PairingView({entry, initialError = "", initialNotice = "", retry
       const locked = reason instanceof HTTPError && (reason.document as {error?: {code?: string}})?.error?.code === "pairing_locked" && reset;
       if (locked) setLockedUntil(Date.parse(reset));
       setError(locked
-        ? words("pairing.locked", {time: () => new Intl.DateTimeFormat(i18n.language, {timeStyle: "short"}).format(new Date(reset))})
+        ? words("pairing.locked", {time: () => new Intl.DateTimeFormat(formattingLocale(), {timeStyle: "short"}).format(new Date(reset))})
         : authMessage(reason, words("pairing.connectFailed")));
       codeInput.current?.focus();codeInput.current?.select();
     } finally {busy.current = false;setPending(false);}

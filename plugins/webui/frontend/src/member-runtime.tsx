@@ -14,7 +14,7 @@ import {say, type Text} from "./words";
 import {fullTime, formatResumeTime, formatTime} from "./time-format";
 import type {LimitResumePolicy, Member, RuntimeLimitWindow, WorkerHost, WorkerCommand} from "./types";
 import {Alert, Badge, Button, IconButton, Time, TruncatedText, useNarrow} from "./ui";
-import {i18n, t, useT} from "./i18n";
+import {formattingLocale, t, useT} from "./i18n";
 
 /** A translated sentence with a React node inside it: the template is rendered with a marker where the node goes. */
 function withSlot(key: string, node: ReactNode): ReactNode {
@@ -211,7 +211,7 @@ export function MemberCardHeader({member, hosts, titleID, onClose, pending, limi
 }
 
 export function autocompactFact(value: "auto" | number | null): string | undefined {
-  return value === null ? undefined : value === "auto" ? t("memberCard.autocompactDefault") : t("memberCard.autocompactTokens", {value: new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 3, useGrouping: false}).format(value / 1000)});
+  return value === null ? undefined : value === "auto" ? t("memberCard.autocompactDefault") : t("memberCard.autocompactTokens", {value: new Intl.NumberFormat(formattingLocale(), {maximumFractionDigits: 3, useGrouping: false}).format(value / 1000)});
 }
 type Fact = {label: string; value: React.ReactNode; historical?: boolean; role?: "note"};
 
@@ -268,7 +268,7 @@ export function memberFacts(member: Member, time: (value: string) => ReactNode):
     const credits = runtime.credits.unlimited ? t("memberCard.unlimited") : runtime.credits.balance ?? (runtime.credits.has_credits === false ? t("memberCard.noneLeft") : runtime.credits.has_credits ? t("memberCard.available") : t("memberCard.unknown"));
     facts.push({label: t("memberCard.fact.credits"), value: credits, historical: runtime.credits.historical});
   }
-  if (runtime?.session_cost) facts.push({label: t("memberCard.fact.sessionCost"), value: new Intl.NumberFormat(i18n.language, {style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false}).format(runtime.session_cost.usd), historical: runtime.session_cost.historical});
+  if (runtime?.session_cost) facts.push({label: t("memberCard.fact.sessionCost"), value: new Intl.NumberFormat(formattingLocale(), {style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false}).format(runtime.session_cost.usd), historical: runtime.session_cost.historical});
   if (runtime?.subagents) facts.push({label: t("memberCard.fact.subagents"), value: t("memberCard.subagentsRunning", {count: runtime.subagents.running}), historical: runtime.subagents.historical});
   if (runtime?.compaction && runtime.compaction.in_progress !== null) {
     facts.push({label: t("memberCard.fact.compaction"), historical: runtime.compaction.historical, value: runtime.compaction.in_progress ? t("memberCard.inProgress")
@@ -322,9 +322,9 @@ function limitLabel(window: RuntimeLimitWindow, all: RuntimeLimitWindow[]): stri
   return usageWindowName(window, suffix, true);
 }
 
-const oneDecimal = (value: number): string => new Intl.NumberFormat(i18n.language, {maximumFractionDigits: 1}).format(Math.round(value * 10) / 10);
+const oneDecimal = (value: number): string => new Intl.NumberFormat(formattingLocale(), {maximumFractionDigits: 1}).format(Math.round(value * 10) / 10);
 function tokens(count: number): string {
-  return count >= 1_000_000 ? t("memberCard.countM", {value: oneDecimal(count / 1_000_000)}) : count >= 1000 ? t("memberCard.countK", {value: oneDecimal(count / 1000)}) : new Intl.NumberFormat(i18n.language).format(count);
+  return count >= 1_000_000 ? t("memberCard.countM", {value: oneDecimal(count / 1_000_000)}) : count >= 1000 ? t("memberCard.countK", {value: oneDecimal(count / 1000)}) : new Intl.NumberFormat(formattingLocale()).format(count);
 }
 
 function usageOrder(window: RuntimeLimitWindow): number { return window.kind === "five_hour" ? 0 : window.kind === "weekly" ? 1 : 2 + window.window_minutes; }

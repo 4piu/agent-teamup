@@ -4,7 +4,7 @@ import {i18n, languages, type Language} from "./i18n";
 import {chooseLanguage, type LanguageSetting} from "./language";
 
 /** Each language's name in itself (the Language choices are never translated). */
-export const languageNames: Record<Language, string> = {en: "English", zh: "中文", fr: "Français", ru: "Русский", es: "Español"};
+export const languageNames: Record<Language, string> = {en: "English", zh: "中文", fr: "Français", ru: "Русский", es: "Español", ar: "العربية"};
 
 type Catalog = Record<string, string>;
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
@@ -18,11 +18,15 @@ const emit = () => listeners.forEach(fn => fn());
 
 /** The language the page shows now (L-2). */
 export const shownLanguage = (): Language => shown;
+export const shownDirection = (): "ltr" | "rtl" => shown === "ar" ? "rtl" : "ltr";
 /** The language whose catalog failed to load and is not shown (L-3), until it is dismissed or a later switch or load succeeds. */
 export const failedLanguage = (): Language | undefined => failed;
 /** The person has seen the failure notice on the room page: it is not shown again for this failure. */
 export function dismissLanguageFailure(): void { if (failed) { failed = undefined; emit(); } }
 export const subscribeLanguage = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
+export function usePageDirection(): "ltr" | "rtl" {
+  return useSyncExternalStore(subscribeLanguage, shownDirection, shownDirection);
+}
 export function useFailedLanguage(): Language | undefined { return useSyncExternalStore(subscribeLanguage, failedLanguage, failedLanguage); }
 /** L-3, always in English: the page stays in the language it had. */
 export const languageFailureText = (language: Language): string => i18n.getFixedT("en")("language.loadFailed", {language: languageNames[language]});
@@ -30,8 +34,10 @@ export const languageFailureText = (language: Language): string => i18n.getFixed
 function show(language: Language): void {
   shown = language;
   failed = undefined;
+  const root = document.documentElement;
+  root.lang = language;
+  root.dir = shownDirection();
   void i18n.changeLanguage(language);
-  document.documentElement.lang = language;
   emit();
 }
 
@@ -75,7 +81,7 @@ export async function applyLanguage(setting: LanguageSetting, browserLanguages: 
 /** For tests: back to a page that has only English. */
 export function resetLanguageForTest(): void {
   for (const language of languages) if (language !== "en") { i18n.removeResourceBundle(language, "translation"); loaded.delete(language); }
-  sequence++; requested = undefined; shown = "en"; failed = undefined; void i18n.changeLanguage("en"); emit();
+  sequence++; requested = undefined; show("en");
 }
 
 /** The Language choice of this browser (Settings → General); a change, from this tab or another, applies at once (L-2). */

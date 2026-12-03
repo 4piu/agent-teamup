@@ -4,7 +4,8 @@
     "/locales/zh.json",
     "/locales/fr.json",
     "/locales/ru.json",
-    "/locales/es.json"
+    "/locales/es.json",
+    "/locales/ar.json"
   ],
   "allowed": [
     ["GET", "/v1/plugin-releases"],

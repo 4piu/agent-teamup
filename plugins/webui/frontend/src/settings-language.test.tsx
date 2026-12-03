@@ -14,7 +14,7 @@ describe("the Language row (AT-460)", () => {
   it("offers Automatic and each language in its own language", () => {
     const html = render("en");
     expect(html).toContain('id="settings-language"');
-    for (const name of ["Automatic", "English", "中文", "Français", "Русский", "Español"]) expect(html).toContain(`>${name}</option>`);
+    for (const name of ["Automatic", "English", "中文", "Français", "Русский", "Español", "العربية"]) expect(html).toContain(`>${name}</option>`);
   });
   it("shows the ⓘ (the AI-translation note) for a non-English choice only", () => {
     expect(render("ru")).toContain('aria-label="About Language"');

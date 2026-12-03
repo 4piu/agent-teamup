@@ -12,7 +12,7 @@ import {conversationTurns, type ConversationPart} from "./worker-conversation-tu
 import {WorkerConversation} from "./worker-conversation";
 import {Alert, Button, Dialog, Tab, Tabs, Time} from "./ui";
 import {Icon} from "./icons";
-import {i18n, t, useT} from "./i18n";
+import {formattingLocale, i18n, t, useT} from "./i18n";
 
 export function conversationStatus(member: Member, offline: boolean): string {
   const name = member.display_name;
@@ -191,7 +191,7 @@ function WorkerConversationContent({member, controller, onClose}: PanelProps) {
   </>;
 }
 const bytes = new TextEncoder();
-const oneDecimal = (value: number): string => new Intl.NumberFormat(i18n.language, {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(value);
+const oneDecimal = (value: number): string => new Intl.NumberFormat(formattingLocale(), {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(value);
 export const conversationBytes = (size: number): string => size < 1024 ? t("conversation.bytes", {count: size}) : size < 1024 * 1024 ? `${oneDecimal(size / 1024)} KB` : `${oneDecimal(size / (1024 * 1024))} MB`;
 function CutNote({text, full}: {text: string; full?: number}) {
   const t=useT();

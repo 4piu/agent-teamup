@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it} from "vitest";
-import {i18n} from "./i18n";
+import {formattingLocale, i18n} from "./i18n";
 import {formatDay, formatTime} from "./time-format";
 import {formatReplyDeadline} from "./reply-deadline";
 
@@ -30,6 +30,16 @@ describe("formats follow the active language", () => {
     expect(formatReplyDeadline("2026-10-25T14:02:00Z", options)).toBe("Oct 25, 14:02");
     await i18n.changeLanguage("fr");
     expect(formatReplyDeadline("2026-10-25T14:02:00Z", options)).toContain("oct");
+  });
+  it("keeps Arabic date wording and Latin digits for times, counts and sizes", async () => {
+    i18n.addResourceBundle("ar", "translation", {"timeFormat.minutes_two": "دقيقتان"}, true, true);
+    await i18n.changeLanguage("ar");
+    const date = formatDay(Date.parse("2026-10-20T09:05:00Z"), {timeZone: "UTC"});
+    expect(date).toMatch(/\p{Script=Arabic}/u);
+    expect(date).toContain("2026");
+    expect(formatReplyDeadline("2026-10-21T14:02:00Z", options)).toBe("14:02");
+    expect(new Intl.NumberFormat(formattingLocale()).format(1234.5)).toBe("1,234.5");
+    expect(formatTime(options.now - 2 * 60_000, options)).toBe("دقيقتان");
   });
   it("Russian plural forms for 1, 2, 5 and 21 come from Intl.PluralRules into the catalog's categories", async () => {
     i18n.addResourceBundle("ru", "translation", {"test.items_one": "{{count}} элемент", "test.items_few": "{{count}} элемента", "test.items_many": "{{count}} элементов", "test.items_other": "{{count}} элемента"}, true, true);

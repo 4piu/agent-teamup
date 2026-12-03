@@ -1,4 +1,4 @@
-import {i18n, t} from "./i18n";
+import {formattingLocale, t} from "./i18n";
 import type {Member, ReadState} from "./types";
 
 export interface DeadlineFormatOptions {now?: string | number | Date; timeZone?: string}
@@ -11,9 +11,9 @@ const dateKey = (value: Date, timeZone?: string) => new Intl.DateTimeFormat("en-
 export function formatReplyDeadline(value: string, options: DeadlineFormatOptions = {}): string {
   const deadline = new Date(value);
   const now = new Date(options.now ?? Date.now());
-  const time = new Intl.DateTimeFormat(i18n.language, {hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: options.timeZone}).format(deadline);
+  const time = new Intl.DateTimeFormat(formattingLocale(), {hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: options.timeZone}).format(deadline);
   if (dateKey(deadline, options.timeZone) === dateKey(now, options.timeZone)) return time;
-  const date = new Intl.DateTimeFormat(i18n.language, {month: "short", day: "numeric", timeZone: options.timeZone}).format(deadline);
+  const date = new Intl.DateTimeFormat(formattingLocale(), {month: "short", day: "numeric", timeZone: options.timeZone}).format(deadline);
   return `${date}, ${time}`;
 }
 

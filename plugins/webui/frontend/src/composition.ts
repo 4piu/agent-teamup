@@ -3,7 +3,7 @@ import type {ProjectEntry} from "./browser-entry";
 import type {DraftMention} from "./mentions";
 import type {Addressing, ReplyRestore} from "./reply-cancel";
 import {LocalValue} from "./local-value";
-import {i18n, t} from "./i18n";
+import {formattingLocale, t} from "./i18n";
 import {valueText} from "./words";
 import type {Member, MemberActivity, Message, MessageCreateRequest, ReadState, RoomSnapshot} from "./types";
 
@@ -478,7 +478,7 @@ export function runtimeDetails(runtime: Member["runtime"]): RuntimeDetail[] {
     row(t("composition.credits"), [balance !== null ? t("composition.balance", {balance}) : "", has_credits === null ? "" : has_credits ? t("composition.hasCredits") : t("composition.noCredits"),
       unlimited ? t("composition.unlimited") : ""].filter(Boolean).join(", ") || t("composition.reported"), runtime.credits);
   }
-  if (runtime.session_cost) row(t("composition.sessionCost"), `$${new Intl.NumberFormat(i18n.language, {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(runtime.session_cost.usd)}`, runtime.session_cost);
+  if (runtime.session_cost) row(t("composition.sessionCost"), `$${new Intl.NumberFormat(formattingLocale(), {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(runtime.session_cost.usd)}`, runtime.session_cost);
   if (runtime.cwd) row(t("composition.workingDirectory"), runtime.cwd.path, runtime.cwd);
   if (runtime.branch) row(t("composition.branch"), runtime.branch.name, runtime.branch);
   if (runtime.subagents) row(t("composition.subagents"), t("composition.subagentsReported", {count: runtime.subagents.running}), runtime.subagents);

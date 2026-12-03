@@ -1,4 +1,5 @@
-import {StrictMode, useEffect, useLayoutEffect, useRef, useState} from "react";
+import {DirectionProvider} from "@base-ui/react/direction-provider";
+import {StrictMode, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from "react";
 import {setErrorReportSender} from "./error-reports-runtime";
 import {FocusKeeper} from "./focus-keeper";
 import {type Root} from "react-dom/client";
@@ -16,13 +17,18 @@ import {BrowserResources} from "./browser-resources";
 import {PrimitiveGallery} from "./ui/gallery";
 import {languageSettings, type LanguageSetting} from "./language";
 import type {ProjectEntry} from "./browser-entry";
-import {applyLanguage, useLanguageSetting} from "./language-runtime";
+import {applyLanguage, useLanguageSetting, usePageDirection} from "./language-runtime";
 import {preferenceKey, BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
 import {acquireBrowserTabSlot} from "./browser-tab-slot";
 import {FatalScreen, TabLimitScreen} from "./pre-mount";
 import {t, useT} from "./i18n";
 import {say, words, type Text} from "./words";
+
+function PageRoot({children}: {children: ReactNode}) {
+  const direction = usePageDirection();
+  return <StrictMode><DirectionProvider direction={direction}>{children}</DirectionProvider></StrictMode>;
+}
 
 function AuthenticatedApp({access, controller, notice}: {access: BrowserAccess; controller: RoomController; notice: Text}) {
   const t = useT();
@@ -68,7 +74,7 @@ async function main() {
   // KEEPPLACE P-9 to P-11: focus never falls to the page.
   new FocusKeeper(document).start();
   if (new URLSearchParams(location.search).has("ui-primitives")) {
-    react.render(<StrictMode><PrimitiveGallery/></StrictMode>);return;
+    react.render(<PageRoot><PrimitiveGallery/></PageRoot>);return;
   }
   // Old fragments are neither read as proof nor sent to the launcher.
   if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
@@ -81,7 +87,7 @@ async function main() {
   window.addEventListener("pagehide", event => {if (!event.persisted) {lifetime.abort();releaseSlot();}});
   try {
     releaseSlot = await acquireBrowserTabSlot(route.entry, () => {
-      react.render(<StrictMode><TabLimitScreen/></StrictMode>);
+      react.render(<PageRoot><TabLimitScreen/></PageRoot>);
     }, lifetime.signal);
   } catch (error) {if (lifetime.signal.aborted) return;throw error;}
   if (lifetime.signal.aborted) {releaseSlot();return;}
@@ -97,14 +103,14 @@ async function main() {
       console.warn("Teamup remembered address failed", reason);
       if (reason instanceof BrowserStorageUnavailableError) notice = storageNotice();
       else error = reason instanceof HTTPError && [401,404].includes(reason.status) ? words("browserEntry.pairAgain") : authMessage(reason, words("main.returnFailed"));
-      if (path && reason instanceof TransportResponseLostError) {react.render(<StrictMode><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></StrictMode>);return;}
+      if (path && reason instanceof TransportResponseLostError) {react.render(<PageRoot><PairingView entry={route.entry} initialError={error} retryLocator={path} onComplete={boot} /></PageRoot>);return;}
     }
-    react.render(<StrictMode><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></StrictMode>);return;
+    react.render(<PageRoot><PairingView entry={route.entry} initialError={error} initialNotice={notice} onComplete={boot} /></PageRoot>);return;
   }
   // Metadata already identifies P; repair must show it even if A is denied.
   window.history.replaceState(null, "", route.entry.publicPrefix);
   try {await proveLocator(route.authenticatedPath, route.entry, fetch);}
-  catch (reason) {react.render(<StrictMode><PairingView entry={route.entry} initialError={authMessage(reason, words("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} /></StrictMode>);return;}
+  catch (reason) {react.render(<PageRoot><PairingView entry={route.entry} initialError={authMessage(reason, words("browserEntry.connect"))} retryLocator={reason instanceof TransportResponseLostError ? route.authenticatedPath : undefined} onComplete={boot} /></PageRoot>);return;}
   let notice: Text = "";
   try {browserStorage().setItem(locatorKey(route.entry), route.authenticatedPath);}
   catch {notice = storageNotice();}
@@ -149,7 +155,7 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: Text) {
   access.subscribe(changed);
   // A terminal refusal (W-6) leaves the page making no further request until it is reloaded.
   controller.subscribe(view => {if (view.blocked) {access.dispose();}});
-  react.render(<StrictMode><BrowserStorageProvider store={preferences}><BrowserResources base={access.path} tabID={access.tabID} loadID={access.loadID}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></BrowserStorageProvider></StrictMode>);
+  react.render(<PageRoot><BrowserStorageProvider store={preferences}><BrowserResources base={access.path} tabID={access.tabID} loadID={access.loadID}><AuthenticatedApp access={access} controller={controller} notice={notice} /></BrowserResources></BrowserStorageProvider></PageRoot>);
   if (access.state === "ready") changed();
   else void access.start().catch(() => {});
   window.addEventListener("pageshow", event => {if (event.persisted) visibility();});
@@ -160,5 +166,5 @@ function bootAuthenticated(react: Root, access: BrowserAccess, notice: Text) {
 }
 void main().catch((error: unknown) => {
   const root = document.getElementById("root");
-  if (root) (page ?? createPageRoot(root)).render(<StrictMode><FatalScreen error={error} /></StrictMode>);
+  if (root) (page ?? createPageRoot(root)).render(<PageRoot><FatalScreen error={error} /></PageRoot>);
 });
