@@ -832,15 +832,25 @@ describe("OL-10 to OL-19: the closing rules", () => {
       // Exactly 100 newer messages: the resync's latest page holds all of them and not the original.
       for (const item of range(6, 105)) { room.channels.get(channelA)!.push(item); room.durable(2000 + item.accepted_sequence, "message.accepted", "message", item.id); }
       room.extra.delete("/api/v1/messages:batch-get");
+      const views: boolean[] = [];
+      controller.subscribe(view => views.push(view.outOfDate === true));
       fail(); await settle(60);
       for (let round = 0; round < 8; round++) { room.runTimers(); await settle(60); }
+      expect(views.length).toBeGreaterThan(0);
+      expect(views.slice(views.indexOf(true))).not.toContain(false); // once on, the notice never drops while the original is failed
       const reads = () => room.since(mark).filter(path => batchPath.test(path)).map(idsOf).filter(ids => ids.includes(original.id));
       expect(room.since(mark).filter(path => path === "/api/v1/snapshot")).toHaveLength(1);
       expect(reads()).toEqual([[original.id]]); // only the failed one
       expect(controller.current().messages.some(item => item.id === original.id)).toBe(false);
       expect(controller.current().outOfDate).toBe(true);
-      await controller.refreshOutOfDate(); room.runTimers(); await settle(60);
+      let answer!: () => void;
+      room.extra.set("/api/v1/messages:batch-get", () => new Promise(resolve => { answer = () => resolve({messages: [original], missing_message_ids: []}); }));
+      const retry = controller.refreshOutOfDate(); room.runTimers(); await settle(60);
       expect(reads()).toEqual([[original.id], [original.id]]); // one Retry, one read
+      expect(controller.current().outOfDate).toBe(true); // OL-11: still on while the read is unanswered
+      expect(views.slice(views.indexOf(true))).not.toContain(false);
+      room.extra.delete("/api/v1/messages:batch-get");
+      answer(); await retry; room.runTimers(); await settle(60);
       expect(controller.current().messages.some(item => item.id === original.id)).toBe(true);
       expect(controller.current().outOfDate).toBe(false);
     } finally { controller.stop(); }
