@@ -34,8 +34,21 @@ export async function firstVisibleArticle(page: Page) {
 export async function reachMessage(page: Page, id: string) {
   const row = page.locator(`#message-scroller li[data-message-id="${id}"]`);
   const scroller = page.locator("#message-scroller");
+  const scrollMountedRow = async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (!await row.count()) return false;
+      try {
+        await row.scrollIntoViewIfNeeded();
+        return true;
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("not attached to the DOM")) throw error;
+        await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())));
+      }
+    }
+    return false;
+  };
   for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
-    if (await row.count()) { await row.scrollIntoViewIfNeeded(); return row; }
+    if (await scrollMountedRow()) return row;
     const geometry = await scroller.evaluate(element => ({
       maximum: Math.max(0, element.scrollHeight - element.clientHeight),
       step: Math.max(1, Math.floor(element.clientHeight * 0.75)),
@@ -46,7 +59,7 @@ export async function reachMessage(page: Page, id: string) {
         element.dispatchEvent(new Event("scroll"));
       }, top);
       await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-      if (await row.count()) { await row.scrollIntoViewIfNeeded(); return row; }
+      if (await scrollMountedRow()) return row;
     }
     const older = page.getByRole("button", {name: "Load older messages", exact: true});
     if (!await older.isVisible()) break;

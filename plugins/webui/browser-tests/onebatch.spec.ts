@@ -55,7 +55,14 @@ test("O-4 twenty Seen events inside one batch update every footer in one page up
     w.__ob = {footerFrames: [], scrolls: 0};
     const tick = () => { frame++; requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
-    new MutationObserver(() => { w.__ob.footerFrames.push(frame); }).observe(box, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"]});
+    new MutationObserver(records => {
+      const targetChanged = records.some(record => {
+        const element = record.target instanceof Element ? record.target : record.target.parentElement;
+        const row = element?.closest<HTMLElement>("li[data-message-id]");
+        return row?.dataset.messageId?.startsWith("msg_ob_") && Boolean(element?.closest(".receipt-trigger"));
+      });
+      if (targetChanged) w.__ob.footerFrames.push(frame);
+    }).observe(box, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["aria-label"]});
     box.addEventListener("scroll", () => { if (box.scrollTop !== last) { w.__ob.scrolls++; last = box.scrollTop; } });
   });
   await Promise.all(ids.map(id => request.post(`${mock}/test/update-read-state`, {data: {id, read_state: [p5Receipt("mem_codex", at)]}})));
