@@ -109,7 +109,7 @@ export function MessageRow({message, senderName, recipientNames, continued, repl
       setCopied(t("message.copyFailed"));
     }
   };
-  return <article className="message-row" data-continued={continued} aria-label={t("message.from", {name: senderName})} tabIndex={-1}>
+  return <article className="message-row" data-continued={continued} data-plain-continuation={continued && !message.reply_by && message.priority !== "urgent" && message.priority !== "low" ? "true" : undefined} data-reply-deadline={message.reply_by ? "true" : undefined} aria-label={t("message.from", {name: senderName})} tabIndex={-1}>
     {/* The sender's avatar on the left; a continued message from the same
         sender keeps the column empty, as chat apps do. */}
     <div className="message-avatar">{!continued && <Avatar memberID={message.sender_member_id} />}</div>

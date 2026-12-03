@@ -232,3 +232,13 @@ it("AT-459 the idle reminder and idle notice settings render from the catalog wi
   expect(rows.map(tipText)).toEqual(["Wakes an idle agent that still owes a reply.Default: 15 minutes", "Tells the sender if the agent stays idle.Default: 5 minutes"]);
   expect(rows.map(row => [row.querySelector<HTMLInputElement>("input")!.value, row.querySelector<HTMLSelectElement>("select")!.selectedOptions[0].textContent])).toEqual([["15", "minutes"], ["5", "minutes"]]);
 });
+
+it("marks an entry form that has a unit choice, for its grid layout (AT-472: no :has() rule)", async()=>{
+  const document=doc();
+  document.entries.push({label:"Pause",group:"room",unit:"duration_ms",minimum:0,maximum:null,never_value:null,key:"pause",saved:1000,running:1000,default:1000,start_only:false,applies_at_next_start:false,meaning:"A delay."});
+  const fetchJSON=vi.fn(async (path:string):Promise<unknown>=>path.endsWith("plugins")?{plugins:[{plugin_id:"teamup.webui",display_name:"Web UI"}]}:document);
+  const store=new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async()=>root.render(<ConfigSettings store={store}/>));
+  expect(field("pause").querySelector("form")!.getAttribute("data-with-unit")).toBe("true");
+  expect(field("other").querySelector("form")!.hasAttribute("data-with-unit")).toBe(false);
+});

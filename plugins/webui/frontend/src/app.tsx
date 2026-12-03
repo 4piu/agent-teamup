@@ -791,7 +791,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
     };
   });
 
-  return <AvatarContext.Provider value={rowMembers.map}><div className="app-shell" style={panels.style}>
+  return <AvatarContext.Provider value={rowMembers.map}><div className="app-shell" data-phone-search-open={phone && searchOpen ? "true" : undefined} data-drawer-open={channelsOpen || rosterOpen ? "true" : undefined} style={panels.style}>
     <TooltipLayer />
     <nav className="skip-links" aria-label={t("app.skipLinks")}>
       <a href="#message-scroller">{t("app.skipMessages")}</a>

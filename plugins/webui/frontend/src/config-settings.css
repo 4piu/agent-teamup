@@ -18,11 +18,11 @@
 .config-confirmed { margin: 0 0 var(--space-1_5); }
 .config-settings .validation-error p { margin: 0; }
 .config-entry-form { flex-wrap: wrap; }
-.config-entry-form:has(> [data-slot="native-select-wrapper"]) {
+.config-entry-form[data-with-unit="true"] {
   display: grid;
   grid-template-columns: minmax(0, 8rem) minmax(0, max-content);
 }
-.config-entry-form:has(> [data-slot="native-select-wrapper"]) > :not(input, [data-slot="native-select-wrapper"]) {
+.config-entry-form[data-with-unit="true"] > :not(input, [data-slot="native-select-wrapper"]) {
   grid-column: 1 / -1;
   justify-self: start;
 }
