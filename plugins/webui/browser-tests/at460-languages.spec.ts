@@ -76,40 +76,39 @@ test("AT-460 A-5 a failed Russian catalog is silent before mount, then shows one
   expect(attempts, "the saved choice asks for Russian again").toBeGreaterThanOrEqual(2);
 });
 
-test("AT-460 L-10 a live Spanish switch retranslates a rendered code block and a retained error", async ({page, request}) => {
+test("AT-460 L-10 a live Spanish switch retranslates a rendered code block and a retained error", async ({page}) => {
+  await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => route.request().method() === "POST"
+    ? route.fulfill({status: 500, headers: {"X-Teamup-Proxy-Admission": "unknown"},
+      json: {error: {code: "internal", message: "AT-460 uncertain send"}}})
+    : route.continue());
   await openPaired(page);
   const message = await reachMessage(page, "msg_055");
   const snippet = message.locator(".code-snippet").first();
   await expect(snippet.getByRole("button", {name: "Copy code", exact: true})).toBeVisible();
   await expect(snippet.getByRole("group", {name: "Code block", exact: true})).toBeVisible();
 
-  await request.post(`${mock}/test/at12`, {data: {setting: {save: "500"}}});
+  const composer = page.locator("form.composer");
+  await composer.getByRole("textbox", {name: "Message", exact: true}).fill("AT-460 retained error");
+  await composer.getByRole("button", {name: "Send message", exact: true}).click();
+  const error = composer.locator('.notice[role="status"]');
+  await expect(error).toHaveText(catalogText("en", "state.mayHaveSent") + "Retry");
+
   await openSettings(page);
   const settings = page.getByRole("dialog").filter({has: page.locator('[role="tablist"]')});
   await expect(settings).toHaveAccessibleName("Settings");
-  await settings.getByRole("tab", {name: "Room", exact: true}).click();
-  const restart = settings.getByRole("combobox", {name: "After a restart", exact: true});
-  await restart.selectOption("off");
-  const error = settings.getByRole("alert").filter({hasText: "Couldn't save"});
-  await expect(error).toHaveText("Couldn't save: Something went wrong. Try again.");
-
-  await settings.getByRole("tab", {name: "General", exact: true}).click();
   const language = settings.getByRole("combobox", {name: "Language", exact: true});
   await expect(language).toBeVisible();
   await language.selectOption("es");
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
-  await settings.getByRole("tab", {name: catalogText("es", "runtime.tab.room"), exact: true}).click();
-  await expect(settings.getByRole("alert")).toHaveText(catalogText("es", "agentsAfterRestart.saveFailed", {
-    reason: catalogText("es", "failure.server"),
-  }));
+  await expect(error).toHaveText(catalogText("es", "state.mayHaveSent") + catalogText("es", "app.retry"));
 
-  await settings.locator(".ui-dialog-close").click();
+  await settings.getByRole("button", {name: catalogText("es", "ui.close"), exact: true}).click();
   await expect(snippet.getByRole("button", {name: catalogText("es", "markdown.copyCode"), exact: true})).toBeVisible();
   await expect(snippet.getByRole("group", {name: catalogText("es", "markdown.codeBlock"), exact: true})).toBeVisible();
 });
 
 test("AT-460 F-1 an updating plugin badge is Spanish", async ({page}) => {
-  await page.route(/\/api\/v1\/plugin-releases$/, route => route.fulfill({json: {
+  await page.route(url => url.pathname.endsWith("/api/v1/plugin-releases"), route => route.fulfill({json: {
     releases_state: "available",
     plugins: [{plugin_id: "teamup.session-manager", newest_version: "1.0.0", versions: ["1.0.0"]}],
   }}));
@@ -125,7 +124,8 @@ test("AT-460 F-1 an updating plugin badge is Spanish", async ({page}) => {
 
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
-  await page.route(/\/api\/v1\/plugin-releases:install$/, async route => {
+  const installRoute = (url: URL) => url.pathname.endsWith("/api/v1/plugin-releases:install");
+  await page.route(installRoute, async route => {
     await held;
     await route.fulfill({json: {outcome: "installed"}});
   });
@@ -136,11 +136,19 @@ test("AT-460 F-1 an updating plugin badge is Spanish", async ({page}) => {
     }));
   } finally {
     release();
-    await page.unroute(/\/api\/v1\/plugin-releases:install$/);
+    await page.unroute(installRoute);
   }
 });
 
 async function openSpanishRoom(page: import("@playwright/test").Page) {
+  await page.route(url => url.pathname.endsWith("/api/v1/config"), route => route.request().method() === "GET"
+    ? route.fulfill({json: {
+      revision: "at460-config-1", problems: [], plugins: {}, templates: {}, entries: [{
+        key: "display_name", label: "Room name fallback", group: "room", unit: "text",
+        minimum: null, maximum: null, never_value: null, saved: "Teamup", running: "Teamup", default: null,
+        start_only: false, applies_at_next_start: false, meaning: "English fallback must not be shown.",
+      }],
+    }}) : route.continue());
   await openPaired(page);
   await chooseLanguage(page, "es");
   const settings = page.getByRole("dialog").filter({has: page.locator('[role="tablist"]')});
@@ -174,6 +182,7 @@ async function formatChecks(page: import("@playwright/test").Page, locale: AT460
     const response = await route.fetch(), body = await response.json(); body.total = count; await route.fulfill({response, json: body});
   });
   await openInStoredLanguage(page, locale);
+  await reachMessage(page, "msg_000");
   const separator = page.locator(".day-separator:visible").first();
   await expect(separator).toBeVisible();
   const messageTime = separator.locator("xpath=ancestor::li[1]").locator("time").first();

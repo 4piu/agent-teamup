@@ -24,12 +24,16 @@ for (const width of [1440, 390]) test.describe(`AT-460 A-8 translated catalog at
       await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
       await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
       await settleOpening(page);
+      // The disconnected scene deliberately takes the mock room down. Change
+      // its language first so the control tab can connect; all other scenes
+      // keep the switch after opening so their English locators remain useful.
+      if (surface.id === "state-disconnected") await chooseLanguageFromOtherTab(page, locale);
       await surface.open(page);
       await settleOpening(page, true);
       await settleSeen(page);
       await page.waitForTimeout(250);
       await settleScroll(page);
-      await chooseLanguageFromOtherTab(page, locale);
+      if (surface.id !== "state-disconnected") await chooseLanguageFromOtherTab(page, locale);
 
       const findings = await boundsFindings(page, `${locale}-${surface.id}-${width}`, surface.scope ?? "body");
       if (findings.length) await info.attach("layout-bounds.json", {body: JSON.stringify(findings, null, 2), contentType: "application/json"});
