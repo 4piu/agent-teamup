@@ -87,7 +87,7 @@
   .composer .error-balloon { top: calc(100% + var(--space-2_5)); pointer-events: none; }
   .composer .recipients-field .to-label { min-height: 28px; font-size: var(--text-phonesm); font-weight: 400; }
   .composer .recipient-chips { gap: var(--space-1_5); height: 44px; margin-block: calc(var(--space-2) * -1); }
-  .composer .recipient-chips li { max-width: none; height: 28px; min-height: 28px; padding: 0 0 0 var(--space-2_5); font-size: var(--text-phonesm); white-space: nowrap; }
+  .composer .recipient-chips li { max-width: none; height: 28px; min-height: 28px; padding: 0 var(--chip-inset) 0 var(--space-2_5); font-size: var(--text-phonesm); white-space: nowrap; }
   .composer .recipient-chips li > .icon-button { box-sizing: border-box; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; margin: calc(var(--space-3) * -1); border: 12px solid transparent !important; background-clip: padding-box; border-radius: 50% !important; }
   .composer .recipient-chips .icon { width: 14px; height: 14px; }
   @container composer (width >= 480px) {

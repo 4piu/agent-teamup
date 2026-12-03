@@ -462,9 +462,12 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .composer { font-weight: 400; container: composer / inline-size; }
 .recipients-field .to-label { flex: none; display: flex; align-items: center; min-height: var(--recipient-height); color: var(--muted-foreground); font-size: var(--text-sm); font-weight: 600; }
 .recipient-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); min-width: 0; margin: 0; padding: 0; list-style: none; }
-.recipient-chips li { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-0_5); padding: 0 var(--space-0_5) 0 var(--space-2); outline: 1px solid var(--border); outline-offset: -1px; border-radius: 999px; font-size: var(--text-sm); }
+.recipient-chips li { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: var(--space-0_5); padding: 0 var(--chip-inset) 0 var(--space-2); outline: 1px solid var(--border); outline-offset: -1px; border-radius: 999px; font-size: var(--text-sm); }
 .recipient-chips li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recipient-chips .icon-button { flex: none; min-width: 1.5rem; min-height: 1.5rem; padding: 0; }
+/* AT-465: the remove button is a circle inset evenly from the pill's top, bottom and end; the name is centred on the pill's middle. */
+.recipient-chips { --chip-inset: var(--space-1); --chip-remove: calc(var(--recipient-height) - 2 * var(--chip-inset)); }
+.recipient-chips .icon-button { flex: none; width: var(--chip-remove); height: var(--chip-remove); min-width: var(--chip-remove); min-height: var(--chip-remove); padding: 0; border-radius: 50% !important; }
+.recipient-chips li > span { line-height: 1; }
 .recipient-chips .icon { width: .8rem; height: .8rem; }
 .recipient-chips li { min-height: var(--recipient-height); }
 .add-recipient.icon-button { flex: none; width: var(--recipient-height); height: var(--recipient-height); padding: 0; border: 1px solid var(--border); border-radius: 50%; }

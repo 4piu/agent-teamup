@@ -180,6 +180,7 @@
   "app.receipt.Withdrawn": "Withdrawn",
   "app.reload": "Reload",
   "app.remove": "Remove {{name}}",
+  "app.removeTooltip": "Remove",
   "app.removedRow": "{{name}}: Removed",
   "app.replaced": "This tab was replaced by a newer one.",
   "app.replyingTo": "Replying to",

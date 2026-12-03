@@ -982,7 +982,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
           {visibleRecipients.length > 0 && <ul ref={recipientStripRef} className="recipient-chips" data-scroll="">{visibleRecipients.map((id) => {
             const label = id === "*" ? t("app.everyoneIn", {name: selected.name}) : memberName(memberByID, id);
             return <li key={id}><TruncatedText text={label} />
-              <IconButton icon="close" label={t("app.remove", {name: label})} disabled={composeLocked} onClick={() => { editDraft({everyone: false, recipients: id === "*" ? recipients.filter(value => !channelAudience.includes(value)) : recipients.filter(value => value !== id)}); }} /></li>;
+              <IconButton icon="close" label={t("app.remove", {name: label})} tooltip={t("app.removeTooltip")} disabled={composeLocked} onClick={() => { editDraft({everyone: false, recipients: id === "*" ? recipients.filter(value => !channelAudience.includes(value)) : recipients.filter(value => value !== id)}); }} /></li>;
           })}</ul>}
           {/* A balloon pointing at the picker: it floats, so nothing moves. */}
           {recipientError > 0 && recipients.length === 0 && <p id="recipient-error" className="error-balloon" role="alert">{t("app.chooseRecipient")}</p>}
