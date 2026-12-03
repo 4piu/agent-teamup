@@ -485,6 +485,10 @@ def c4c_page_source(run: Run) -> None:
 TURN = re.compile(r"\bturn(?:s|ed|ing)?\b(?:\s+\S+){0,2}?\s+(?:on|off)\b|\bon or off\b", re.IGNORECASE)
 
 
+# Browser notifications are not a plugin (Alice, AT-454 ruling): exactly these strings, not the file.
+NOTIFICATION_OK = re.compile(r"^Couldn.t turn notifications on\. (Try again|Click to try again)\.$")
+
+
 def turn_scan(run: Run, which: str) -> list[str]:
     root = run.checkout
     findings: list[str] = []
@@ -506,7 +510,7 @@ def turn_scan(run: Run, which: str) -> list[str]:
             seen += [(text.count("\n", 0, m.start()) + 1, m.group(1)) for m in JSX_TEXT.finditer(text)]
             for line, value in seen:
                 value = re.sub(r"\$\{[^{}]*\}", " ", value)
-                if page_prose(value) and TURN.search(value):
+                if page_prose(value) and TURN.search(value) and not NOTIFICATION_OK.match(value.strip()):
                     findings.append(f"{path.relative_to(root)}:{line}: {norm(value)[:110]}")
     return findings
 
