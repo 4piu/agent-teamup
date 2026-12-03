@@ -232,7 +232,7 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     controller.stop();
   });
 
-  it("a change whose read is out when the tab is hidden and reconnects stays owed (failed) until Retry for a retained older row", async () => {
+  it("a change whose read is out when the tab is hidden and reconnects stays owed (failed) until the tab is shown, then one read asks for the retained older row (OL-15)", async () => {
     const {room, controller} = await started({[channelA]: range(1, 300)});
     while (controller.current().hasMore) await controller.loadOlder();
     const older = `msg_${channelA}_5`;
@@ -244,12 +244,11 @@ describe("BF-4, BF-5 a reconnect's retry of a failed change batch", () => {
     await reconnect(room);
     room.extra.delete("/api/v1/messages:batch-get");
     release({messages: [], missing_message_ids: []}); await settle(60);
+    // The read failed after the reconnect's refresh answered, so the refresh didn't re-queue it: it stays failed while the tab is hidden.
+    expect(controller.current().outOfDate).toBe(true);
     const mark = room.requests.length;
     show("visible"); room.runTimers(); await settle(60);
-    // The read failed after the reconnect's refresh answered, so nothing re-queued it: becoming visible doesn't (R-34a); the notice's Retry reads it once.
-    noBatchSince(room, mark);
-    expect(controller.current().outOfDate).toBe(true);
-    await retryNotice(room, controller);
+    // OL-15, BF-6: on show the failed read is asked for again, once.
     expect(room.since(mark).filter(path => batchPath.test(path)).map(idsOf)).toEqual([[older]]);
     controller.stop();
   });

@@ -5,8 +5,8 @@
  */
 export type OwedKind = "arrival" | "change";
 export type OwedState = "queued" | "held" | "reading" | "failed";
-/** `retried`: the entry was `failed` and has been queued again without an answer yet; the notice stays on for it (OL-11). */
-export interface OwedEntry {id: string; kind: OwedKind; generation: number; state: OwedState; raisedAt: number; retried: boolean}
+/** `immediate`: a Retry made the entry due at once; the deadline holds until a read carries it (OL-10). `retried`: the entry was `failed` and has been queued again without an answer yet; the notice stays on for it (OL-11). */
+export interface OwedEntry {id: string; kind: OwedKind; generation: number; state: OwedState; raisedAt: number; retried: boolean; immediate: boolean}
 /** OL-17: event order is the time of the event that raised the entry, then its ID. */
 const byEvent = (a: OwedEntry, b: OwedEntry): number => a.raisedAt - b.raisedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 /** How an answered read settled one ID: its message was found or is missing (`settled`), the read failed, or the answer was discarded (`released`, no notice). */
@@ -26,10 +26,9 @@ export class OwedLedger {
   raise(id: string, kind: OwedKind, now = 0): void {
     const entry = this.entries.get(id);
     const generation = ++this.clock;
-    if (!entry) { this.entries.set(id, {id, kind, generation, raisedAt: now, state: kind === "change" && this.hidden ? "held" : "queued", retried: false}); return; }
+    if (!entry) { this.entries.set(id, {id, kind, generation, raisedAt: now, state: kind === "change" && this.hidden ? "held" : "queued", retried: false, immediate: false}); return; }
     entry.generation = generation;
-    // OL-16: an arrival is read while hidden too, so it outranks a change to the same ID; a change for an owed arrival leaves it an arrival.
-    if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
+    // OL-16: one ID, one entry, its first kind: a later announcement or change raises it and never changes its kind.
     // R-34a: a new event for a message whose read failed asks for it again (OL-15: a change while hidden is held).
     if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; entry.retried = true; }
   }
@@ -52,7 +51,7 @@ export class OwedLedger {
     const failed = readable.filter((entry) => entry.state === "failed").slice(0, owedReadLimit - queued.length);
     const eligible = [...queued, ...failed].sort(byEvent);
     if (!eligible.length) return undefined;
-    for (const entry of eligible) { this.sent.set(entry.id, entry.generation); entry.state = "reading"; }
+    for (const entry of eligible) { this.sent.set(entry.id, entry.generation); entry.state = "reading"; entry.immediate = false; }
     return eligible.map((entry) => entry.id);
   }
 
@@ -65,16 +64,16 @@ export class OwedLedger {
       if (!entry || entry.state !== "reading") continue; // a refresh settled it meanwhile (OL-5)
       const result = outcome(id);
       if (entry.generation !== generation || result === "released") entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
-      else if (result === "failed") { entry.state = "failed"; entry.retried = false; }
+      else if (result === "failed") { entry.state = "failed"; entry.retried = false; entry.immediate = false; }
       else this.entries.delete(id);
     }
   }
 
   /** The Retry on the notice: failed entries are asked for again with the next read. */
-  requeueFailed(now: number): void {
+  requeueFailed(now: number, immediate = false): void {
     for (const entry of this.entries.values()) if (entry.state === "failed") {
       entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
-      entry.raisedAt = now; entry.retried = true;
+      entry.raisedAt = now; entry.retried = true; entry.immediate = immediate;
     }
   }
 
@@ -114,6 +113,8 @@ export class OwedLedger {
     const at = Math.min(arrival === undefined ? Infinity : arrival + arrivalDelay, change === undefined ? Infinity : change + changeDelay);
     return at === Infinity ? undefined : at;
   }
+  /** Whether a queued entry is due at once because a Retry asked for it (OL-10). */
+  hasImmediate(): boolean { return [...this.entries.values()].some((entry) => entry.state === "queued" && entry.immediate); }
   hasQueued(): boolean { return [...this.entries.values()].some((entry) => entry.state === "queued"); }
   hasFailed(): boolean { return [...this.entries.values()].some((entry) => entry.state === "failed"); }
   /** OL-11: the notice follows an entry that is `failed`, or was and has been queued again without an answer. */

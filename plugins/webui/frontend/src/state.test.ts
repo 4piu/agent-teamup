@@ -2133,6 +2133,7 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       source.onerror?.();const before=transport.requests.length;
       transport.inboxResponses=stillFails?[new HTTPError(503)]:[];
       transport.runTimer(transport.timers.length-1);await settle();
+      transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unseen"]]))]; // the reconnect's refresh
       const resumed=transport.sources.at(-1)!;resumed.onopen?.();await settle();
       expect(transport.requests.slice(before).filter(path=>path.endsWith("/unread"))).toHaveLength(1);
       // Alice, 2026-11-04: every reconnect is one window refresh (snapshot, window, one unread read).
@@ -2142,13 +2143,19 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
       controller.stop();spy.mockRestore();
     });
 
-    it("a failure that happens while the connection is down is kept, not erased",async()=>{
+    it("a failure that happens while the connection is down is kept, not erased; the connection notice speaks alone until it reopens (OL-11)",async()=>{
       const spy=warn();
       const {transport,controller,source}=await started();
       transport.inboxResponses=[new HTTPError(503)];
       await controller.refreshInbox();
+      expect(controller.current().outOfDate).toBe(true);
       source.onerror?.();
       expect(controller.current().connection).not.toBe("connected");
+      expect(controller.current().outOfDate).toBe(false);
+      transport.inboxResponses=[new HTTPError(503)];
+      transport.runTimer(transport.timers.length-1);await settle();
+      transport.responses=[snapshot(2),history(tracked("msg_1",1,[["mem_human","unseen"]]))];
+      transport.sources.at(-1)!.onopen?.();await settle();
       expect(controller.current().outOfDate).toBe(true);
       spy.mockRestore();
     });

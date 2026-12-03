@@ -13,7 +13,6 @@ class Model {
     const generation = ++this.clock, entry = this.entries[id];
     if (!entry) { this.entries[id] = {kind, generation, raisedAt: now, retried: false, state: kind === "change" && this.hidden ? "held" : "queued"}; return; }
     entry.generation = generation;
-    if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
     // A new event for a message whose read failed asks for it again (R-34a, OL-15, OL-16, OL-17).
     if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = now; entry.retried = true; }
   }
@@ -121,7 +120,7 @@ describe("the owed ledger agrees with the reference model (A-11)", () => {
 });
 
 describe("the closing rules on the ledger", () => {
-  it("OL-16: a change for an owed arrival that failed leaves it an arrival, queued even while hidden; OL-17 orders by time, then ID", () => {
+  it("OL-16: one ID keeps its first kind (a change for an owed arrival that failed leaves it an arrival, queued even while hidden; an announcement leaves a change a change); OL-17 orders by time, then ID", () => {
     const ledger = new OwedLedger();
     ledger.raise("b", "arrival", 5); ledger.raise("a", "arrival", 5); ledger.raise("c", "arrival", 1);
     ledger.setHidden(true);
@@ -130,5 +129,22 @@ describe("the closing rules on the ledger", () => {
     ledger.raise("b", "change", 9);
     expect(ledger.get("b")).toMatchObject({kind: "arrival", state: "queued", raisedAt: 9, retried: true});
     expect(ledger.noticeOn()).toBe(true);
+  });
+  it("OL-16: an announcement for an ID first held as a change leaves it a held change", () => {
+    const ledger = new OwedLedger();
+    ledger.setHidden(true);
+    ledger.raise("id", "change", 1); ledger.raise("id", "arrival", 2);
+    expect(ledger.get("id")).toMatchObject({kind: "change", state: "held", raisedAt: 1});
+    expect(ledger.startRead()).toBeUndefined();
+  });
+
+  it("OL-10: a Retry's deadline holds until a read carries the entry", () => {
+    const ledger = new OwedLedger();
+    ledger.raise("a", "arrival", 1);
+    ledger.startRead(); ledger.finishRead(() => "failed");
+    ledger.requeueFailed(5, true);
+    expect(ledger.hasImmediate()).toBe(true);
+    ledger.startRead();
+    expect(ledger.hasImmediate()).toBe(false);
   });
 });

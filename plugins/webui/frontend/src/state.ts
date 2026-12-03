@@ -145,8 +145,9 @@ export class RoomController {
   private generation = 0;
   /** AT-469 OL-1: the only record of the message reads the page owes (announced arrivals, changes to shown messages, failed reads). */
   private readonly owed = new OwedLedger();
-  /** The refreshes whose read is out: owed reads start only after the last one answers (OL-5). */
-  private refreshesOut = 0;
+  /** OL-14: the current refresh while its read is out; a refresh that started later abandons an earlier one, which no longer holds the gate. */
+  private refreshOut = 0;
+  private refreshTokens = 0;
   /** The ledger's generation when the last refresh started: the limit of 40 counts only entries raised after it (OL-3). */
   private refreshGeneration = 0;
   /** OL-9: the one wake-up for the start decision, and the time it is due; the clock never reads earlier than a timer that has fired. */
@@ -244,8 +245,9 @@ export class RoomController {
     const current=this.currentBatches(messages,true).messages;
     for(const message of current)if(!this.messageCopies.has(message.id))this.messageCopies.set(message.id,message);
     this.pruneMessageCaches();
+    this.syncNotice();
   }
-  releaseMessageWindow(owner:symbol):void {this.retainedWindows.delete(owner);this.pruneMessageCaches();}
+  releaseMessageWindow(owner:symbol):void {this.retainedWindows.delete(owner);this.pruneMessageCaches();this.syncNotice();}
   private retainedMessageIDs():Set<string> {
     return new Set([...this.state.messages.flatMap(m=>[m.id,...(m.reply_to_message_id?[m.reply_to_message_id]:[])]),...[...this.retainedWindows.values()].flatMap(ids=>[...ids])]);
   }
@@ -928,12 +930,13 @@ export class RoomController {
    * until a stream opens.
    */
   private resynchronize(connection: ConnectionState | "refresh", reason: "live" | "resync" = "resync", reconnect = false): Promise<void> {
-    this.refreshesOut++;
+    const token = this.refreshOut = ++this.refreshTokens;
     const reading = this.readSynchronization(connection, reason, reconnect);
     this.refreshRead = reading;
     void reading.finally(() => {
       if (this.refreshRead === reading) this.refreshRead = undefined;
-      this.refreshesOut--;
+      if (this.refreshOut !== token) return; // abandoned by a refresh that started later (OL-14)
+      this.refreshOut = 0;
       // OL-3: the refresh's answer asks the same start decision as every other trigger, after the collection time (not while the room can't be reached: the next refresh does).
       if (this.state.connection !== "lost" && this.owed.size() > 0) this.decideOwed();
     });
@@ -1292,7 +1295,8 @@ export class RoomController {
           this.pendingReset = {live, cursor: live.cursor!};
           this.patch({connection: "connected", error: undefined});
           void this.resendReadMarks();
-          void this.resynchronize("refresh");
+          // OL-14: a reconnect's refresh already out takes the reset when it answers; the reconnect and its reset are one refresh.
+          if (!this.recoveryRefresh) void this.resynchronize("refresh");
           return;
         }
         this.patch({live, connection: "connected", error: undefined});
@@ -1537,13 +1541,15 @@ export class RoomController {
    *   3. the oldest queued arrival is or change past its collection time (100 ms): one read of every queued entry;
    *   4. otherwise, if anything is queued: one timer for the earliest time step 3 would hold.
    */
-  private decideOwed(now = this.clock(), event = false, immediate = false): void {
-    if (this.stopped || this.refreshesOut > 0 || this.owed.readOut()) return;
+  private decideOwed(now = this.clock(), event = false): void {
+    if (this.stopped || this.refreshOut > 0 || this.owed.readOut()) return;
     this.syncVisibility();
     // An event only arms the wake-up: the limit of 40 and the collection time are applied when it fires (BF-4).
     if (event) { const wake = this.owed.wakeAt(owedCollectionMs, owedCollectionMs); if (wake !== undefined) this.armOwedTimer(wake, now); return; }
-    if (this.owed.queued("arrival", this.refreshGeneration) > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
-    if (this.owed.queued("change", this.refreshGeneration) > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
+    // OL-10: an entry the Retry made due at once is read before any refresh the collected events would start.
+    const immediate = this.owed.hasImmediate();
+    if (!immediate && this.owed.queued("arrival", this.refreshGeneration) > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
+    if (!immediate && this.owed.queued("change", this.refreshGeneration) > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
     const arrival = this.owed.oldestQueued("arrival"), change = this.owed.oldestQueued("change");
     const readyAt = Math.min(arrival === undefined ? Infinity : arrival + owedCollectionMs, change === undefined ? Infinity : change + owedCollectionMs);
     if (readyAt === Infinity) return;
@@ -1595,7 +1601,7 @@ export class RoomController {
   }
 
   /** OL-11: the notice shows while a read failed or a failed one is queued again, and never while the stream is lost (R-34a). */
-  private noticeWanted(): boolean { return this.staleReads.size > 0 || (this.owed.noticeOn() && this.state.connection !== "lost"); }
+  private noticeWanted(): boolean { return this.state.connection !== "lost" && (this.staleReads.size > 0 || this.owed.noticeOn()); }
 
   private syncNotice(): void {
     const stale = this.noticeWanted();
@@ -1656,6 +1662,8 @@ export class RoomController {
     if (this.stopped) return;
     this.syncVisibility();
     if (this.hiddenTab()) return;
+    // OL-15: on show the reads that failed are asked for again with the held changes (BF-6).
+    this.owed.requeueFailed(this.clock());
     this.decideOwed();
     this.scheduleUnreadRead();
   };
@@ -2005,11 +2013,11 @@ export class RoomController {
     const refreshKinds = [...this.staleReads.keys()].some((kind) => !/^(worker:|inbox$|question-count$)/.test(kind));
     this.staleReads.clear();
     const now = this.clock();
-    this.owed.requeueFailed(now);
+    this.owed.requeueFailed(now, true);
     this.patch({outOfDate: false});
-    const refresh = refreshKinds && this.refreshesOut === 0 ? this.resynchronize("refresh") : Promise.resolve();
+    const refresh = refreshKinds && this.refreshOut === 0 ? this.resynchronize("refresh") : Promise.resolve();
     // OL-10: Retry is a read, not a refresh: the failed entries are due at once.
-    this.decideOwed(now, false, true);
+    this.decideOwed(now);
     await Promise.all([this.refreshInbox(), refresh, this.refreshQuestionCount(), this.sidebarOrder.load(),
       ...(retryHosts ? [this.workers.refreshHosts()] : []), ...(retryOpen ? [this.workers.refreshOpen()] : [])]);
   }

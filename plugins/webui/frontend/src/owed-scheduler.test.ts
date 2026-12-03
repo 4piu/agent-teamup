@@ -31,7 +31,7 @@ function random(seed: number): () => number {
 }
 
 type EntryState = "queued" | "held" | "reading" | "failed";
-interface Entry {kind: "arrival" | "change"; gen: number; state: EntryState; raisedAt: number; retried: boolean}
+interface Entry {kind: "arrival" | "change"; gen: number; state: EntryState; raisedAt: number; retried: boolean; immediate: boolean}
 type Timer = {kind: "wake" | "refetch"; at: number; seq: number};
 type Refresh = {token: number; started: Map<string, number>; onB: boolean};
 
@@ -62,11 +62,13 @@ class Reference {
   /** OL-11: shown while an entry is failed or queued again without an answer; never while the stream is lost. */
   lost = false;
   notice(): boolean { return !this.lost && [...this.entries.values()].some(entry => entry.state === "failed" || entry.retried); }
+  /** OL-15: on show the failed entries are queued again, due after the collection time. */
+  requeueFailed(): void { for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = "queued"; entry.raisedAt = this.now; entry.retried = true; entry.immediate = false; } }
   /** OL-10: Retry queues every failed entry, due at once, and starts one read of them. */
   retry(): void {
-    for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; }
+    for (const entry of this.entries.values()) if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; entry.immediate = true; }
     this.emit();
-    this.decide(false, true);
+    this.decide();
   }
   /** OL-18: a published window that shows no row for an owed change drops it. */
   dropUnretained(): void { for (const [id, entry] of [...this.entries]) if (entry.kind === "change" && !this.shown.has(id)) this.entries.delete(id); }
@@ -84,9 +86,9 @@ class Reference {
 
   raise(id: string, kind: "arrival" | "change"): void {
     const entry = this.entries.get(id), gen = ++this.clock;
-    if (!entry) { this.entries.set(id, {kind, gen, raisedAt: this.now, retried: false, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
+    if (!entry) { this.entries.set(id, {kind, gen, raisedAt: this.now, retried: false, immediate: false, state: kind === "change" && this.hidden ? "held" : "queued"}); return; }
     entry.gen = gen;
-    if (kind === "arrival" && entry.kind === "change") { entry.kind = "arrival"; if (entry.state === "held") entry.state = "queued"; }
+    // OL-16: one ID, one entry, its first kind.
     // R-34a, OL-11, OL-15: a new event for a message whose read failed asks for it again, and the notice stays on until that read answers.
     if (entry.state === "failed") { entry.state = entry.kind === "change" && this.hidden ? "held" : "queued"; entry.raisedAt = this.now; entry.retried = true; }
     this.emit();
@@ -110,10 +112,12 @@ class Reference {
   }
 
   /** OL-9 `decide(now)`: the one start decision. An event only arms the wake-up; every other trigger applies the steps in order. */
-  decide(event = false, immediate = false): void {
+  decide(event = false): void {
     if (this.refreshesOut > 0 || this.readOut) return;
     if (event) { const wake = this.wakeAt(); if (wake !== undefined) this.armWake(wake); return; }
-    if (this.queuedCount("arrival", this.refreshGen) > BURST_LIMIT || this.queuedCount("change", this.refreshGen) > BURST_LIMIT) { this.pendingFinish.push(this.refreshBegin()); return; }
+    // OL-10: an entry a Retry made due at once is read before a refresh the collected events would start.
+    const immediate = [...this.entries.values()].some(entry => entry.state === "queued" && entry.immediate);
+    if (!immediate && (this.queuedCount("arrival", this.refreshGen) > BURST_LIMIT || this.queuedCount("change", this.refreshGen) > BURST_LIMIT)) { this.pendingFinish.push(this.refreshBegin()); return; }
     const wake = this.wakeAt();
     if (wake === undefined) return;
     if (wake > this.now && !immediate) { this.armWake(wake); return; }
@@ -121,7 +125,7 @@ class Reference {
     const queued = readable.filter(([, entry]) => entry.state === "queued").slice(0, READ_LIMIT);
     const failed = readable.filter(([, entry]) => entry.state === "failed").slice(0, READ_LIMIT - queued.length);
     const eligible = [...queued, ...failed].sort(order);
-    for (const [, entry] of eligible) entry.state = "reading";
+    for (const [, entry] of eligible) { entry.state = "reading"; entry.immediate = false; }
     this.readOut = eligible.map(([id]) => id);
     this.readGens = new Map(eligible.map(([id, entry]) => [id, entry.gen]));
     this.trace.push(`R:${this.readOut.join(",")}`);
@@ -148,7 +152,7 @@ class Reference {
       const entry = this.entries.get(id);
       if (!entry || entry.state !== "reading") continue;
       if (entry.gen !== this.readGens.get(id)) entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
-      else if (!ok) { entry.state = "failed"; entry.retried = false; }
+      else if (!ok) { entry.state = "failed"; entry.retried = false; entry.immediate = false; }
       else this.entries.delete(id);
     }
     this.decide();
@@ -158,7 +162,7 @@ class Reference {
   fetchedByRefresh(onB: boolean): string[] { return onB ? [bID] : this.serverIDs().slice(-WINDOW); }
   refreshBegin(): Refresh {
     this.disarm("refetch");
-    this.refreshGen = this.clock; this.refreshesOut++;
+    this.refreshGen = this.clock; this.refreshesOut = 1; // OL-14: the newest refresh holds the gate; an earlier one is abandoned
     this.trace.push("S");
     return {token: ++this.latestRefresh, started: new Map([...this.entries].map(([id, entry]) => [id, entry.gen])), onB: this.onB};
   }
@@ -174,8 +178,7 @@ class Reference {
       this.dropUnretained();
       this.emit();
     }
-    this.refreshesOut--;
-    if (this.entries.size > 0) this.decide();
+    if (refresh.token === this.latestRefresh) { this.refreshesOut = 0; if (this.entries.size > 0) this.decide(); }
     this.emit();
   }
 
@@ -321,11 +324,11 @@ async function run(seed: number): Promise<void> {
         return;
       }
       case "hide": if (visibility === "visible") { setVisibility("hidden"); model.setHidden(true); } return;
-      case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); model.decide(); } return;
+      case "show": if (visibility === "hidden") { setVisibility("visible"); model.setHidden(false); model.requeueFailed(); model.decide(); } return; // OL-15: BF-6 asks again for the failed reads
       case "refreshStart": if (model.refreshesOut === 0) { snapshotHold = true; void controller.refreshAfterActivation(); heldRefreshes.push(model.refreshBegin()); } return;
       case "refreshAnswer": if (heldSnapshots.length) { heldSnapshots.shift()!(); model.refreshFinish(heldRefreshes.shift()!); } return;
       case "retry": if (model.notice()) { await controller.refreshOutOfDate(); model.retry(); } return; // OL-10: Retry is a read, never a refresh
-      case "reconnect": if (model.refreshesOut === 0) {
+      case "reconnect": { // OL-14: a reconnect while a refresh is held abandons it
         const count = room.timers.length;
         room.sources.at(-1)!.onerror?.(); model.lost = true; model.emit(); await settle();
         const retry = room.timers[count]; retry.cancelled = true; retry.callback(); await settle();
