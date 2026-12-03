@@ -6,34 +6,38 @@ import {FatalScreen, PreMountFrame, TabLimitScreen} from "./pre-mount";
 import {applyLanguage, resetLanguageForTest} from "./language-runtime";
 import {PairingView} from "./pairing-view";
 import {words} from "./words";
+import {OwnWording} from "./failure";
 
 (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true;
 afterEach(() => resetLanguageForTest());
 
-const french = {"tabLimit.heading": "Trop d'onglets Teamup", "tabLimit.message": "4 onglets sont déjà ouverts.", "main.fatal": "Teamup ne peut pas démarrer"};
+const french = {"tabLimit.heading": "Trop d'onglets Teamup", "tabLimit.message": "4 onglets sont déjà ouverts.", "main.fatal": "Teamup ne peut pas démarrer", "browserEntry.connect": "Connexion impossible. Réessayez avec l'adresse du projet."};
 const loaded = () => Promise.resolve(new Response(JSON.stringify(french)));
 const failing = () => Promise.resolve(new Response("{}", {status: 503}));
 const noticeText = (host: HTMLElement) => host.querySelector(".storage-notice")?.textContent;
 
 // AT-460 L-2, L-3, L-10: every screen drawn before the app mounts, against the three states of the chosen catalog.
-const screens: Array<[string, () => ReactElement, string]> = [
-  ["the tab waiting screen", () => <TabLimitScreen/>, "Too many Teamup tabs"],
-  ["the fatal page", () => <FatalScreen error={new Error("start failed")}/>, "Teamup could not connect"],
+// [name, screen, English heading, English body, French heading, French body]
+const screens: Array<[string, () => ReactElement, string, string, string, string]> = [
+  ["the tab waiting screen", () => <TabLimitScreen/>, "Too many Teamup tabs", "4 tabs are already open. This one connects when one closes.", french["tabLimit.heading"], french["tabLimit.message"]],
+  ["the fatal page", () => <FatalScreen error={new OwnWording(words("browserEntry.connect"))}/>, "Teamup could not connect", "Could not connect. Try the project address again.", french["main.fatal"], french["browserEntry.connect"]],
 ];
 
 describe("the screens before the app mounts", () => {
-  for (const [name, screen, english] of screens) describe(name, () => {
+  for (const [name, screen, english, englishBody, frenchHeading, frenchBody] of screens) describe(name, () => {
     const mount = async () => { const host = document.createElement("div"); const root = createRoot(host); await act(async () => { root.render(screen()); }); return {host, stop: () => act(async () => root.unmount())}; };
     it("pending: shows English at once, no notice", async () => {
       const {host, stop} = await mount();
       expect(host.querySelector("h1")!.textContent).toBe(english);
+      expect(host.querySelector("h1 ~ p")!.textContent).toBe(englishBody);
       expect(noticeText(host)).toBeUndefined();
       await stop();
     });
     it("loaded: turns to the language while showing", async () => {
       const {host, stop} = await mount();
       await act(async () => { await applyLanguage("fr", [], loaded); });
-      expect(host.querySelector("h1")!.textContent).toBe(name === "the tab waiting screen" ? french["tabLimit.heading"] : french["main.fatal"]);
+      expect(host.querySelector("h1")!.textContent).toBe(frenchHeading);
+      expect(host.querySelector("h1 ~ p")!.textContent).toBe(frenchBody);
       expect(noticeText(host)).toBeUndefined();
       await stop();
     });
@@ -41,6 +45,7 @@ describe("the screens before the app mounts", () => {
       const {host, stop} = await mount();
       await act(async () => { await applyLanguage("fr", [], failing); });
       expect(host.querySelector("h1")!.textContent).toBe(english);
+      expect(host.querySelector("h1 ~ p")!.textContent).toBe(englishBody);
       expect(noticeText(host)).toBe("Couldn't load Français. Showing English.");
       await stop();
     });

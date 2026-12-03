@@ -86,5 +86,5 @@ export function useLanguageSetting(): [LanguageSetting, (value: LanguageSetting)
 /** L-3: shown while the chosen language's catalog is not loaded; always in English. */
 export function LanguageNotice(): ReactElement | null {
   const language = useFailedLanguage();
-  return language ? createElement("div", {className: "authenticated-notice storage-notice preference-notice", role: "status"}, createElement("p", null, languageFailureText(language))) : null;
+  return language ? createElement("div", {className: "authenticated-notice storage-notice preference-notice language-notice", role: "status"}, createElement("p", null, languageFailureText(language))) : null;
 }

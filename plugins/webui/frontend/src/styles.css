@@ -1051,6 +1051,8 @@ button.attachment-name { min-height: max(24px, var(--hit-height)); border: 0; ba
 
 /* One non-modal shell notice for a browser preference that cannot be read or saved (AT-45). */
 .preference-notice { position: fixed; left: var(--space-4); bottom: var(--space-4); z-index: var(--z-toast); max-width: min(28rem, calc(100vw - var(--space-8))); margin: 0; box-shadow: var(--shadow-md); pointer-events:none; }
+/* The language notice (AT-460 L-3) is the one notice that must stay visible over the full-screen waiting and connection overlays (z-index above .auth-overlay). */
+.language-notice { z-index: calc(var(--z-tooltip) + 20); }
 /* C2 primitive target oracle: every icon control has a 24px square hit area. Dense split controls may touch; each half itself remains 24px. */
 button.icon-button,a.icon-button { min-width: 24px; min-height: 24px; }
 .orderable>.drag-handle { min-width: 24px; }
