@@ -84,7 +84,7 @@ test('ONESTREAM A-3 real external revoke denies the open tab within one second',
  const log=traffic(page);await pairFromTerminal(page,room.launchURL,()=>room.browserOutput,'ONESTREAM victim');await ready(page);
  const adminContext=await browser.newContext({viewport:page.viewportSize()!});
  try{const admin=await adminContext.newPage();await pairFromTerminal(admin,room.launchURL,()=>room.browserOutput,'ONESTREAM administrator');await ready(admin);const panel=await access(admin);
-  await panel.locator('.trusted-browser-list > li').filter({has:admin.getByText('ONESTREAM victim',{exact:true})}).getByRole('button',{name:'Revoke',exact:true}).click();
+  await panel.locator('.trusted-browser-list > li').filter({has:admin.getByText('ONESTREAM victim',{exact:true})}).getByRole('button',{name:'Revoke ONESTREAM victim',exact:true}).click();
   const receipt=admin.waitForResponse(r=>r.request().method()==='POST'&&/\/trusted-clients\/[^/]+:revoke$/.test(new URL(r.url()).pathname));
   await admin.getByRole('dialog',{name:'Revoke ONESTREAM victim?',exact:true}).getByRole('button',{name:'Revoke',exact:true}).click();expect((await receipt).status()).toBe(200);const revoked=Date.now();
   await expect(page.getByRole('dialog',{name:'Browser connection',exact:true}).getByText(untrusted,{exact:true})).toBeVisible({timeout:1000});const denied=Date.now();

@@ -145,7 +145,7 @@ test("at zero the code is loaded once, and a locked code counts down to reopenin
 test("each trusted browser has its own expiry, saved on change, and the default seeds new browsers", async ({page, request}) => {
   await pair(page);
   const panel = await openAccess(page);
-  await expect(trustedBrowserRow(page, "My browser").getByRole("button", {name: "Change", exact: true})).toBeVisible();
+  await expect(trustedBrowserRow(page, "My browser").getByRole("button", {name: "Automatic revocation for My browser", exact: true})).toBeVisible();
   const facts = panel.locator(".trusted-browser-times");
   await expect(facts.filter({hasText: "· Not revoked automatically"})).toBeVisible();
   await expect(panel.getByText("Counts from when this browser last opened the Web UI")).toHaveCount(0); // no help text (UI round 2, B.4)
@@ -248,7 +248,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const second = await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}});
     expect(second.ok()).toBe(true);
     const panel = await openAccess(page);
-    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Change", exact: true})).toBeVisible();
+    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Automatic revocation for Second browser", exact: true})).toBeVisible();
     await chooseBrowserExpiry(page, "My browser", "30");
     await expectBrowserExpiry(page, "My browser", "30");
     await expectBrowserExpiry(page, "Second browser", "never");
@@ -285,7 +285,7 @@ for (const width of [1280, 390]) {
     const state = await (await request.get(`${mock}/test/auth?prefix=${encodeURIComponent(prefix)}`)).json();
     expect((await request.post(`${mock}${prefix}pair`, {headers: {origin: mock, "content-type": "application/json"}, data: {name: "Second browser", code: state.code}})).ok()).toBe(true);
     const panel = await openAccess(page);
-    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Change", exact: true})).toBeVisible();
+    await expect(trustedBrowserRow(page, "Second browser").getByRole("button", {name: "Automatic revocation for Second browser", exact: true})).toBeVisible();
     await expect(panel.getByText("Pair a browser", {exact: true})).toHaveCount(1);
     await expect(panel.getByText("Pair another browser")).toHaveCount(0);
     const label = (await panel.getByText("Trusted browsers", {exact: true}).first().boundingBox())!;
@@ -298,8 +298,9 @@ for (const width of [1280, 390]) {
       // The action buttons keep their own space, and on phones sit below line 2.
       const name = (await row.locator(".trusted-browser-name").boundingBox())!;
       const actions = (await row.locator(".trusted-browser-actions").boundingBox())!;
-      const expire = (await row.getByRole("button", {name: "Change", exact: true}).boundingBox())!;
-      const revoke = (await row.getByRole("button", {name: "Revoke", exact: true}).boundingBox())!;
+      const browserName = await row.locator(".trusted-browser-name").innerText();
+      const expire = (await row.getByRole("button", {name: `Automatic revocation for ${browserName}`, exact: true}).boundingBox())!;
+      const revoke = (await row.getByRole("button", {name: `Revoke ${browserName}`, exact: true}).boundingBox())!;
       if (width >= 640) {
         expect(actions.y).toBeLessThan(facts.y + facts.height);
         expect(actions.x).toBeGreaterThanOrEqual(name.x + name.width - 1);
@@ -376,3 +377,59 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(page.locator(".recipient-chips li")).toContainText("Reviewer");
   });
 }
+
+test("AT-480 trusted browser icons label their actions and return keyboard focus", async ({page}, info) => {
+  const phone = info.project.name === "phone";
+  await page.setViewportSize({width: phone ? 390 : 1440, height: 844});
+  await pair(page);
+  const panel = await openAccess(page);
+  const clientId = await trustedBrowserRow(page, "My browser").getAttribute("data-client-id");
+  expect(clientId).toBeTruthy();
+  const row = panel.locator(`.trusted-browser-list > li[data-client-id="${clientId}"]`);
+  const rename = row.getByRole("button", {name: "Rename My browser", exact: true});
+  const expiry = row.getByRole("button", {name: "Automatic revocation for My browser", exact: true});
+  const revoke = row.getByRole("button", {name: "Revoke My browser", exact: true});
+  const tooltip = page.locator(".tooltip-layer:not([data-closing])");
+
+  await revoke.scrollIntoViewIfNeeded();
+  if (!phone) {
+    for (const [button, label] of [[rename, "Rename"], [expiry, "Automatic revocation"], [revoke, "Revoke"]] as const) {
+      await button.hover();
+      await expect(tooltip).toHaveText(label);
+    }
+    await page.mouse.move(0, 0);
+    await expect(tooltip).toHaveCount(0);
+  }
+
+  await panel.getByRole("tab", {name: "Access", exact: true}).focus();
+  await page.keyboard.press("Tab");
+  await rename.focus();
+  await expect(tooltip).toHaveText("Rename");
+  await page.keyboard.press("Enter");
+  await expect(row.getByRole("textbox", {name: "Name for My browser", exact: true})).toBeFocused();
+  await expect(row.getByRole("button", {name: "Save", exact: true})).toBeVisible();
+  await expect(expiry).toBeVisible();
+  await expect(revoke).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rename).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(expiry).toBeFocused();
+  await expect(tooltip).toHaveText("Automatic revocation");
+  await page.keyboard.press("Enter");
+  const expiryPopover = page.getByRole("dialog", {name: "Automatic revocation for My browser", exact: true});
+  await expect(expiryPopover.getByRole("switch", {name: "Automatically revoke if inactive", exact: true})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(expiryPopover).toBeHidden();
+  await expect(expiry).toBeFocused();
+
+  await page.keyboard.press("Tab");
+  await expect(revoke).toBeFocused();
+  await expect(tooltip).toHaveText("Revoke");
+  await page.keyboard.press("Enter");
+  const confirmation = page.getByRole("dialog", {name: "Revoke My browser?", exact: true});
+  await expect(confirmation.getByRole("button", {name: "Revoke", exact: true})).toBeVisible();
+  await confirmation.getByRole("button", {name: "Cancel", exact: true}).press("Enter");
+  await expect(confirmation).toBeHidden();
+  await expect(revoke).toBeFocused();
+});

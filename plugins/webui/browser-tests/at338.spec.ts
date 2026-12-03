@@ -125,7 +125,30 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
       await expect(rows).toHaveCount(3);
       expect.soft(await rows.getByText("This browser",{exact:true}).count()).toBe(1);
       for (const row of await rows.all()) {
-        for (const action of ["Rename","Change","Revoke"]) expect.soft(await row.getByRole("button",{name:action,exact:true}).count(), action).toBe(1);
+        const name = await row.locator(".trusted-browser-name").innerText();
+        for (const action of [`Rename ${name}`, `Automatic revocation for ${name}`, `Revoke ${name}`]) expect.soft(await row.getByRole("button",{name:action,exact:true}).count(), action).toBe(1);
+        if (width === 390) {
+          const bounds = await row.evaluate(element => {
+            const actions = element.querySelector(".trusted-browser-actions")!;
+            const buttons = [...actions.querySelectorAll("button")];
+            return {
+              coarse: matchMedia("(pointer: coarse)").matches,
+              row: element.getBoundingClientRect().toJSON(),
+              nameX: element.querySelector(".trusted-browser-name")!.getBoundingClientRect().left,
+              iconX: buttons[0].querySelector("svg")!.getBoundingClientRect().left,
+              targets: buttons.map(button => button.getBoundingClientRect().toJSON()),
+            };
+          });
+          expect(bounds.coarse).toBe(true);
+          expect(bounds.targets).toHaveLength(3);
+          expect(Math.abs(bounds.iconX - bounds.nameX)).toBeLessThanOrEqual(1);
+          for (const target of bounds.targets) {
+            expect(target.width).toBeGreaterThanOrEqual(44);
+            expect(target.height).toBeGreaterThanOrEqual(44);
+            expect(target.left).toBeGreaterThanOrEqual(bounds.row.left);
+            expect(target.right).toBeLessThanOrEqual(bounds.row.right);
+          }
+        }
         expect.soft(await row.getByRole("textbox").count(), "name is text until Rename").toBe(0);
         expect.soft(await row.locator(".trusted-browser-times").innerText()).toMatch(/^Added .+ · (Revoked after \d+ days? inactive|Not revoked automatically)$/);
       }
