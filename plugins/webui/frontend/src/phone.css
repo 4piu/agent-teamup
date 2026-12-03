@@ -68,12 +68,8 @@
   /* The Questions banner has no room for its title beside the switch, so on the phone the title stays for assistive technology only (app.tsx). */
   .conversation-heading-controls:has(.segmented) { flex-basis: auto; }
   /* The switch: one outer border around both halves; the selected half filled, the other plain. The halves are one pixel apart, a divider between them: a browser's hit test reaches about a pixel past a box edge, so flush halves would capture each other's edge. Each half's tap area is its own drawn width. */
-  .conversation-heading-controls .segmented { height: 32px; gap: 1px; overflow: visible; box-sizing: border-box; }
-  .conversation-heading-controls .segmented button { margin: 0 !important; height: 30px !important; min-height: 30px !important; border-width: 0 !important; background-color: transparent !important; box-shadow: none !important; border-radius: 0 !important; }
-  .conversation-heading-controls .segmented button::after { inset: calc(var(--space-1_5) * -1 - 1px) 0; }
-  .conversation-heading-controls .segmented button:last-child::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: -1px; width: 1px; background: var(--border); pointer-events: none; }
-  .conversation-heading-controls .segmented button:first-child { border-start-start-radius: var(--radius-sm) !important; border-end-start-radius: var(--radius-sm) !important; }
-  .conversation-heading-controls .segmented button:last-child { border-start-end-radius: var(--radius-sm) !important; border-end-end-radius: var(--radius-sm) !important; }
+  .conversation-heading-controls .segmented button { height: 100% !important; min-height: 0 !important; }
+  .conversation-heading-controls .segmented button::after { content: ""; position: absolute; inset: calc(var(--space-1_5) * -1 - 1px) 0; }
 
   /* Attachments list: one ⋯ button drawn 32 px inside a 44 px tap area. */
   .attachment-list .attachment-item .attachment-row-actions { opacity: 1; width: 44px !important; height: 44px !important; min-width: 44px; min-height: 44px; border: 6px solid transparent !important; background-clip: padding-box; margin-block: calc(var(--space-1_5) * -1); }

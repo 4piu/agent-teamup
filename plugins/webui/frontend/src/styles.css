@@ -84,8 +84,6 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 .conversation-heading > span, .conversation-heading > button { flex: none; }
 .conversation-heading-controls { flex: none; display: flex; align-items: center; }
 .conversation-heading-controls .segmented { margin: 0; }
-.conversation-heading-controls .segmented button[aria-pressed="true"],
-.conversation-heading-controls .segmented button[aria-pressed="true"]:hover { background: var(--primary-soft) !important; color: var(--primary-ink) !important; }
 .region-heading > div { min-width: 0; }
 .channel-button > span { overflow-wrap: anywhere; }
 /* A panel heading is one line, ellipsized; its controls never shrink and no word is broken. */
@@ -512,9 +510,17 @@ aside.shell-landmark .panel-resizer { grid-row: 2; grid-column: 3 / 4; left: -.7
 @container message-pane (max-height: 7rem) { .icon-button.new-messages { display: none; } }
 @media (hover: none) { .actions-toggle { opacity: 1; } }
 /* Restructure (owner, 2026-10-13): Settings, Add agent and the person menu. */
-.segmented { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; margin-bottom: var(--space-2_5); }
-.segmented button { border: 0; background: transparent; color: var(--foreground); padding: var(--space-1_5) var(--space-3); cursor: pointer; }
-.segmented button[aria-pressed="true"] { background: var(--primary-soft); color: var(--primary-ink); font-weight: 650; }
+/* AT-486: the segmented switch is one control. One 1 px --input edge and --radius-md around both halves; the halves draw no border, radius, background or
+   shadow of their own (the button part's own utilities sit above this sheet, hence !important); the pressed half fills edge to edge. A 1 px gap
+   holds the divider (a browser's hit test reaches about a pixel past a box edge, so flush halves would capture each other's edge). */
+.segmented { display: inline-flex; align-items: stretch; box-sizing: border-box; height: var(--space-8); gap: 1px; margin-bottom: var(--space-2_5); border: 1px solid var(--input); border-radius: var(--radius-md); }
+.segmented button { position: relative; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 100% !important; min-height: 0 !important; margin: 0 !important; padding: 0 var(--space-3);
+  border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--foreground) !important; cursor: pointer; }
+.segmented button:first-child { border-start-start-radius: var(--radius-sm) !important; border-end-start-radius: var(--radius-sm) !important; }
+.segmented button:last-child { border-start-end-radius: var(--radius-sm) !important; border-end-end-radius: var(--radius-sm) !important; }
+.segmented button + button::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: -1px; width: 1px; background: var(--input); pointer-events: none; }
+@media (hover: hover) { .segmented button:not([aria-pressed="true"]):hover { background: var(--accent) !important; } }
+.segmented button[aria-pressed="true"], .segmented button[aria-pressed="true"]:hover { background: var(--primary-soft) !important; color: var(--primary-ink) !important; font-weight: 600; }
 .plugin-settings > p:first-child { margin-block-start: 0; }
 .plugin-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
 .plugin-row { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); gap: var(--space-1) var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
