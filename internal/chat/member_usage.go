@@ -72,8 +72,8 @@ var usageModelsSuffix = regexp.MustCompile(`(?i)(?:^|\s+)models$`)
 var usageKindOrder = map[string]int{"five_hour": 0, "weekly": 1, "other": 2}
 
 // memberUsage returns the member's usage windows at or above the room's
-// warning percent (UL-1 to UL-4): the app's windows the member itself has a
-// reading of, read from every member of the room that shares them.
+// warning percent (UL-1 to UL-4): the window groups the member itself has a
+// stored reading of, read from every member of the room that shares them.
 func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageEntry, error) {
 	members, err := r.ListMembers(ctx)
 	if err != nil {
@@ -81,7 +81,7 @@ func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageE
 	}
 	now := r.now()
 	warn := r.settings.Get().UsageWarnPercent
-	mine := map[string]bool{}
+	mine := map[[2]string]bool{}
 	groups := map[[2]string][]RuntimeLimitWindow{}
 	for _, member := range members {
 		if member.Kind != MemberAgent {
@@ -102,10 +102,10 @@ func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageE
 			windows = runtime.Limits
 		}
 		for _, window := range windows {
-			if member.ID == memberID {
-				mine[window.BucketID] = true
-			}
 			key := [2]string{window.BucketID, window.Slot}
+			if member.ID == memberID {
+				mine[key] = true
+			}
 			groups[key] = append(groups[key], window)
 		}
 	}
@@ -116,7 +116,7 @@ func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageE
 	}
 	var result []shown
 	for key, readings := range groups {
-		if !mine[key[0]] {
+		if !mine[key] {
 			continue
 		}
 		var best *RuntimeLimitWindow

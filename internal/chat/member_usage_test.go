@@ -91,8 +91,10 @@ func TestMemberSummaryUsageWindows(t *testing.T) {
 		entry("Claude", "claude", nil, "seven_day", "weekly", 10080, 90, &resetsUTC),
 		entry("Codex", "codex", nil, "monthly", "other", 43200, 88, &resetsUTC),
 	}
+	// An owner-run member's groups are the ones it holds itself: claude seven_day
+	// (its own, fresher reading) and codex monthly (its own old reading; the
+	// fresh one is the managed worker's). Not claude "rounding".
 	wantOwnerRunAt80 := []UsageEntry{
-		entry("Claude", "claude", nil, "rounding", "weekly", 10080, 80, nil),
 		entry("Claude", "claude", nil, "seven_day", "weekly", 10080, 90, &resetsUTC),
 		entry("Codex", "codex", nil, "monthly", "other", 43200, 88, &resetsUTC),
 	}
@@ -111,11 +113,10 @@ func TestMemberSummaryUsageWindows(t *testing.T) {
 		}
 	}
 	same("managed worker at 80", usageSummary(t, room, managed.Member.ID), wantAt80)
-	same("owner-run member at 80 (its own buckets only: claude and codex)", usageSummary(t, room, ownerRun.Member.ID), wantOwnerRunAt80)
-	same("a member holding only a stale reading", usageSummary(t, room, stale.Member.ID), []UsageEntry{
-		entry("Claude", "claude", nil, "rounding", "weekly", 10080, 80, nil),
-		entry("Claude", "claude", nil, "seven_day", "weekly", 10080, 90, &resetsUTC),
-	})
+	same("owner-run member at 80 (its own groups only)", usageSummary(t, room, ownerRun.Member.ID), wantOwnerRunAt80)
+	// A member whose only group is "late" holds no fresh reading of it, and the
+	// other claude groups are not its own.
+	same("a member holding only a stale reading", usageSummary(t, room, stale.Member.ID), []UsageEntry{})
 	same("a member with no readings", usageSummary(t, room, bare.Member.ID), []UsageEntry{})
 	// The setting is read live at each summary.
 	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarnPercent = 90 })
