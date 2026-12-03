@@ -540,10 +540,10 @@ func (hub *liveHub) setRuntime(runtime LiveRuntime) error {
 }
 
 func (hub *liveHub) emitLocked(event LiveEvent) {
-	hub.emitToSessionLocked(event, "")
+	hub.queueLiveEventLocked(event, "")
 }
 
-func (hub *liveHub) emitToSessionLocked(event LiveEvent, sessionID string) {
+func (hub *liveHub) queueLiveEventLocked(event LiveEvent, sessionID string) {
 	hub.nextSequence++
 	sequence := hub.nextSequence
 	encoded, err := json.Marshal(event)

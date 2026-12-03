@@ -68,10 +68,11 @@ const ctx = {
   event:{subscribe:({signal})=>({async *[Symbol.asyncIterator](){while(!signal.aborted){if(events.length){yield events.shift();continue;}await new Promise(r=>{release=r;signal.addEventListener("abort",r,{once:true});});}}})},
   tool:{transform:async f=>{f({namespace:()=>{},add:d=>tools.set(d.name,d)});return {dispose:async()=>{}};}}
 };
-const results = () => fs.readFileSync(process.env.TEAMUP_TEST_FRAMES,"utf8").trim().split("\n").filter(Boolean).map(JSON.parse).filter(f=>f.method==="mail.land_result").map(f=>f.payload);
+const frames = () => fs.readFileSync(process.env.TEAMUP_TEST_FRAMES,"utf8").trim().split("\n").filter(Boolean).map(JSON.parse);
+const results = () => frames().filter(f=>f.method==="mail.land_result").map(f=>f.payload);
 ` + body + `
 await unload();
-console.log(JSON.stringify({calls,results:results()}));
+console.log(JSON.stringify({calls,results:results(),signals:frames().filter(f=>f.method==="session.signal").map(f=>f.payload)}));
 `
 	if err := os.WriteFile(driver, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
@@ -165,5 +166,34 @@ func TestP4dOwnPluginUncertainAndRefused(t *testing.T) {
 				t.Fatalf("uncertain = %v", got)
 			}
 		})
+	}
+}
+
+func TestOwnerLimitOpenCodeNoteUsesPriorityResume(t *testing.T) {
+	const note = "Teamup: your usage limit has reset. Carry on with your work."
+	body := `prompt = async input => {
+  emit("session.inbox.enqueued", {sessionID, inboxID:input.id, item:{type:"user"}});
+  emit("session.inbox.delivered", {sessionID, inboxID:input.id});
+  return {id:input.id,sessionID};
+};` + ownLandStart + `
+emit("session.execution.failed", {sessionID,error:{type:"provider.quota",retryAfterMs:60000}});
+await sleep(200);
+`
+	got := runOwnLandPlugin(t, body, `[{"batch_id":"bat_00000000000000000000000004","prompt":"`+note+`","delivery":"steer","resume":true}]`)
+	calls := got["calls"].([]any)
+	if len(calls) != 1 {
+		t.Fatalf("native calls = %v", calls)
+	}
+	call := calls[0].(map[string]any)
+	if call["text"] != note || call["delivery"] != "steer" || call["resume"] != true {
+		t.Fatalf("native call = %v", call)
+	}
+	signals := got["signals"].([]any)
+	if len(signals) != 1 {
+		t.Fatalf("signals = %v, want a quota signal and no person start for the note", signals)
+	}
+	signal := signals[0].(map[string]any)
+	if signal["kind"] != "provider.quota" || signal["retry_after_ms"] != float64(60000) {
+		t.Fatalf("signal = %v", signal)
 	}
 }

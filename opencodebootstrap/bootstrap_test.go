@@ -45,8 +45,9 @@ func TestBootstrapInstallUpdateIdempotentAndUninstall(t *testing.T) {
 		}
 	}
 	// The receipt-era native input machinery is gone: no interrupt, no
-	// private delivery reports, no native message identity.
-	for _, retired := range [][]byte{[]byte(`ctx.session.interrupt`), []byte(`"delivery.`), []byte(`session.inbox.delivered`), []byte(`teamup_input_id`)} {
+	// private delivery reports or legacy input IDs. Inbox delivery
+	// events now identify person-started turns for usage recovery.
+	for _, retired := range [][]byte{[]byte(`ctx.session.interrupt`), []byte(`"delivery.`), []byte(`teamup_input_id`)} {
 		if bytes.Contains(installed, retired) {
 			t.Fatalf("plugin still contains %s", retired)
 		}

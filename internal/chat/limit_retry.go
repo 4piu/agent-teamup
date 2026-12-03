@@ -41,7 +41,7 @@ func (hub *liveHub) retryMemberLimit(memberID string) error {
 	if !state.active || !state.online || status == nil || status.sessionID != state.sessionID || status.current.LimitHold == nil {
 		return ErrNotHeld
 	}
-	hub.emitToSessionLocked(LiveEvent{
+	hub.queueLiveEventLocked(LiveEvent{
 		Kind: connectorprotocol.MemberLimitRetry,
 		LimitRetry: &connectorprotocol.LimitRetryEvent{
 			Type: connectorprotocol.MemberLimitRetry, MemberID: memberID,
