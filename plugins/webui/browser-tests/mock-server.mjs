@@ -7,7 +7,7 @@ import {dirname, join} from "node:path";
 import {demoRoom, realRoom} from "./demo-room.mjs";
 import {searchMessage} from "./mock-search.mjs";
 import {pagepathsRoom, unreadSummary} from "./pagepaths-fixture.mjs";
-import {browserRouteAllowed} from "./mock-allowlist.mjs";
+import {browserCatalogAllowed, browserRouteAllowed} from "./mock-allowlist.mjs";
 import {memberHoverFixture} from "./member-hover-fixture.mjs";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -142,10 +142,9 @@ function asset(response, name, type) {
   response.writeHead(200, {...securityHeaders, "Content-Type": type});
   createReadStream(join(root, "assets", name)).pipe(response);
 }
-const localeAssets = new Set(["zh.json", "fr.json", "ru.json", "es.json"]);
 function localeAsset(response, route) {
   const match = /^\/?locales\/([^/]+)$/.exec(route);
-  if (!match || !localeAssets.has(match[1])) return false;
+  if (!match || !browserCatalogAllowed(`/locales/${match[1]}`)) return false;
   response.writeHead(200, {...securityHeaders, "Content-Type": "application/json"});
   createReadStream(join(root, "frontend", "src", "locales", match[1])).pipe(response);
   return true;

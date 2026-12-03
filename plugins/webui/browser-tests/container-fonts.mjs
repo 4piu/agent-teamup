@@ -3,10 +3,12 @@ import {copyFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// FONTFACE FF-1/FF-2: the four Inter faces installed into the container's
-// $XDG_DATA_HOME/fonts, each checked against the SHA-256 recorded in fonts/inter/SOURCE before and after the copy.
+// FONTFACE FF-1/FF-2 and AT-481 AR-9: the Inter faces and Arabic fallback installed into the
+// container's $XDG_DATA_HOME/fonts, each checked against its recorded SHA-256 before and after the copy.
 export const faces = ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf', 'Inter-Bold.ttf'];
 export const defaultSource = join(dirname(fileURLToPath(import.meta.url)), 'fonts/inter');
+export const arabicFaces = ['NotoSansArabic-Regular.ttf'];
+export const defaultArabicSource = join(dirname(fileURLToPath(import.meta.url)), 'fonts/noto-sans-arabic');
 const sum = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 
 export function recordedSums(source) {
@@ -18,12 +20,9 @@ export function recordedSums(source) {
   return sums;
 }
 
-/** Copies the faces into `<destination>` and returns the verified sums; throws naming the first file that does not match. */
-export function installFonts(destination, source = defaultSource) {
+function installVerifiedFaces(destination, source, names, verified) {
   const recorded = recordedSums(source);
-  mkdirSync(destination, {recursive: true, mode: 0o700});
-  const verified = {};
-  for (const name of faces) {
+  for (const name of names) {
     const expected = recorded.get(name);
     if (!expected) throw new Error(`Font ${name} has no SHA-256 in ${join(source, 'SOURCE')}.`);
     const actual = sum(join(source, name));
@@ -33,6 +32,14 @@ export function installFonts(destination, source = defaultSource) {
     if (copied !== expected) throw new Error(`Font ${name} changed while copying into the run (expected ${expected}, found ${copied}).`);
     verified[name] = expected;
   }
+}
+
+/** Copies the faces into `<destination>` and returns the verified sums; throws naming the first file that does not match. */
+export function installFonts(destination, source = defaultSource, arabicSource = defaultArabicSource) {
+  mkdirSync(destination, {recursive: true, mode: 0o700});
+  const verified = {};
+  installVerifiedFaces(destination, source, faces, verified);
+  installVerifiedFaces(destination, arabicSource, arabicFaces, verified);
   return verified;
 }
 
@@ -46,10 +53,16 @@ export function installSystemFontAlias(configHome) {
   <match target="pattern">
     <test name="family"><string>system-ui</string></test>
     <edit name="family" mode="prepend_first" binding="strong"><string>Inter</string></edit>
+    <edit name="family" mode="append" binding="strong"><string>Noto Sans Arabic</string></edit>
   </match>
   <match target="pattern">
     <test name="family"><string>ui-sans-serif</string></test>
     <edit name="family" mode="prepend_first" binding="strong"><string>Inter</string></edit>
+    <edit name="family" mode="append" binding="strong"><string>Noto Sans Arabic</string></edit>
+  </match>
+  <match target="pattern">
+    <test name="lang" compare="contains"><string>ar</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>Noto Sans Arabic</string></edit>
   </match>
 </fontconfig>
 `);
