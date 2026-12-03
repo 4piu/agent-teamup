@@ -71,6 +71,9 @@ func TestQuestionBatchAnswerHTTPReads(t *testing.T) {
 		if err := json.Unmarshal(raw, &message); err != nil {
 			t.Fatal(err)
 		}
+		if len(message.Answer) == 0 {
+			t.Fatalf("message %s omitted question_batch_answer", message.ID)
+		}
 		if message.ID != result.ReplyID {
 			if string(message.Answer) != "null" {
 				t.Fatalf("non-answer %s has question_batch_answer %s, want null", message.ID, message.Answer)
@@ -95,6 +98,7 @@ func TestQuestionBatchAnswerHTTPReads(t *testing.T) {
 		wantIDs                           []string
 	}{
 		{"single", "/v1/messages/" + result.ReplyID, f.agentHandle, "", "Message", []string{result.ReplyID}},
+		{"batch-get", messageBatchRoute + "?message_ids=" + result.ReplyID + "," + sourceID + "," + ordinary.Message.ID, f.operator, "messages", "MessageBatchResponse", []string{result.ReplyID, sourceID, ordinary.Message.ID}},
 		{"channel", "/v1/messages?channel_id=" + f.channelID, f.operator, "messages", "", []string{sourceID, result.ReplyID, ordinary.Message.ID}},
 		{"search", "/v1/messages?q=Keep", f.operator, "messages", "", []string{result.ReplyID, ordinary.Message.ID}},
 		{"inbox", "/v1/members/" + f.agentMember + "/inbox", f.agentHandle, "messages", "InboxPage", []string{result.ReplyID, ordinary.Message.ID}},
