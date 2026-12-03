@@ -5,7 +5,6 @@ import {settleSeen} from "./seen-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
-import {batchReadsMessage} from "./message-batch-route";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 
@@ -258,7 +257,7 @@ test("a removed mention target reports failure and leaves the list (BASEFIXPAGE 
   await ready(page); await openPersonal(page, info.project.name, "Mentions");
   const rows = page.locator(".mentions-view li");
   await expect(rows).toHaveCount(2);
-  await page.route((url) => batchReadsMessage(url, "msg_gone_a"), (route) => route.fulfill({json: {messages: [], missing_message_ids: ["msg_gone_a"]}}));
+  await page.route((url) => url.pathname.endsWith("/api/v1/messages/msg_gone_a"), (route) => route.fulfill({status: 404, json: {error: {code: "not_found", message: "no such message"}}}));
   await rows.filter({hasText: "msg_gone_a"}).locator(".ui-list-primary").click();
   await expect(page.getByRole("alert").filter({hasText: "This message isn't available."})).toBeVisible();
   await expect(rows).toHaveCount(1);

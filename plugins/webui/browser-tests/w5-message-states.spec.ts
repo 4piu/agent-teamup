@@ -221,8 +221,8 @@ for (const missing of [false, true]) test(`W5-T5 W5-5: Teamup mail original ${mi
   const original = message("msg_w5_original", {channel_id: "chn_ops", read_state: [receipt("human_self", at)]});
   await seed(request, [original, message("msg_w5_mail", {channel_id: "chn_w5_mail", sender_member_id: "mem_w5_system", sender_label: "Teamup", regarding_message_id: original.id})], true);
   let reads = 0;
-  await page.route(url => batchReadsMessage(url, original.id), async route => {
-    reads++; if (missing) return route.fulfill({json: {messages: [], missing_message_ids: [original.id]}});
+  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${original.id}`), async route => {
+    reads++; if (missing) return route.fulfill({status: 404, json: {error: {code: "not_found", message: "Not found."}}});
     return route.continue();
   });
   await load(page); await channel(page, "Teamup");
@@ -280,8 +280,8 @@ for (const delays of [[60000,1800000], [0,0], [1001,61000], [60000,-1], [null,nu
 test("W5-T4 W5-4: opening an unavailable For you item reports the direct-open text", async ({page, request}) => {
   await seed(request, [message("msg_w5_missing_open", {channel_id: "chn_ops"})]);
   let reads = 0;
-  await page.route(url => batchReadsMessage(url, "msg_w5_missing_open"), route => {
-    reads++; return route.fulfill({json: {messages: [], missing_message_ids: ["msg_w5_missing_open"]}});
+  await page.route(url => url.pathname.endsWith("/api/v1/messages/msg_w5_missing_open"), route => {
+    reads++; return route.fulfill({status: 404, json: {error: {code: "not_found", message: "Not found."}}});
   });
   await load(page); await channels(page); await page.getByRole("button", {name: "For you", exact: true}).click();
   await page.locator('[data-for-you-id="msg_w5_missing_open"] button').click();

@@ -5,7 +5,6 @@ import type { Page } from '@playwright/test';
 import type { W6RealRoom } from './w6-real-fixture';
 import { clearDefaultRecipients, chooseRecipient } from './composer-helpers';
 import { messageAction } from './message-actions';
-import { batchReadsMessage } from './message-batch-route';
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
 async function operator(room: W6RealRoom) {
     const r = await room.coreCall<any>('POST', '/v1/sessions/operator', { connector_protocol: 1, attach_human: true });
@@ -350,12 +349,12 @@ for (const view of ['For you', 'Mentions', 'Questions', 'Open the reply'])
             let faults = 0, targetReads = 0, pageReads = 0;
             // The 500 comes from a bounded history page; the 404 comes from
             // the target document. Both leave the real room unchanged.
-            await page.route(url => batchReadsMessage(url, target), route => {
+            await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), route => {
                 targetReads++;
                 if (status !== 404)
                     return route.continue();
                 faults++;
-                return route.fulfill({ json: { messages: [], missing_message_ids: [target] } });
+                return route.fulfill({ status: 404, json: { error: { code: 'not_found', message: 'Injected removed message' } } });
             });
             if (status === 500)
                 await page.route(url => url.pathname.endsWith('/api/v1/messages') && url.searchParams.get('channel_id') === channel, route => {

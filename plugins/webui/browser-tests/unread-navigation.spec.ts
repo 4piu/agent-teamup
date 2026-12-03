@@ -15,7 +15,7 @@ import {batchReadsMessage} from "./message-batch-route";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const targetID = "unread_3";
 // Exact message path; browser tab/load query metadata is not part of the ID.
-const targetMessageURL = (url: URL) => batchReadsMessage(url, targetID);
+const targetMessageURL = (url: URL) => url.pathname.endsWith(`/api/v1/messages/${targetID}`);
 const message = (sequence: number, unread = false, channelID = "chn_global") => ({
   id: `unread_${sequence}`, accepted_sequence: sequence, sender_member_id: "mem_codex", channel_id: channelID,
   recipient_member_ids: ["human_self"], content: {format: "text/plain", text: `History message ${sequence}: a useful conversation line.`},
@@ -335,7 +335,7 @@ test("JUMPTO A-4b: a failed cross-channel unread open stays here and Retry repea
   const originalScroller = (await page.locator("#message-scroller").boundingBox())!;
   const relativeTop = original.top - originalScroller.y;
   let fail = true, targetReads = 0, olderReads = 0, newerReads = 0;
-  await page.route(url => batchReadsMessage(url, target), route => {
+  await page.route(url => url.pathname.endsWith(`/api/v1/messages/${target}`), route => {
     targetReads++; return route.continue();
   });
   await page.route(messagesURL, route => {
@@ -405,7 +405,7 @@ test("paging failure retains an explicit retry without automatic loops and succe
 
 test("a purged target has a compact dismissible error without history crawling", async ({page}, info) => {
   let pages = 0;
-  await page.route(targetMessageURL, route => route.fulfill({json: {messages: [], missing_message_ids: [targetID]}}));
+  await page.route(targetMessageURL, route => route.fulfill({status: 404, json: {error: {code: "not_found", message: "Gone"}}}));
   await page.route(messagesURL, route => { pages++; return route.continue(); });
   await banner(page).click();
   await expect(page.getByRole("alert").filter({hasText: "Unread message is gone."})).toBeVisible();
@@ -637,7 +637,7 @@ for (const theme of ["light", "dark"]) {
         animation.playState !== "running" || animation.effect?.getComputedTiming().iterations === Infinity));
     };
     await setTheme();
-    await page.route(targetMessageURL, route => route.fulfill({json: {messages: [], missing_message_ids: [targetID]}}));
+    await page.route(targetMessageURL, route => route.fulfill({status: 404, json: {error: {code: "not_found"}}}));
     await banner(page).focus(); await page.keyboard.press("Enter");
     await expect(page.getByRole("alert")).toContainText("Unread message is gone.");
     if (info.project.name === "desktop") {

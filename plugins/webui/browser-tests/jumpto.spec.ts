@@ -4,7 +4,6 @@ import {observeArrivalFrames,awaitArrivalFrames} from './arrival-frame-observer'
 import {topAligned} from './readscroll-fixture';
 import {openSettings, toggleChoiceAtPaintedCenter} from './phone-controls';
 import {expectWindowCount,firstVisibleArticle,windowCount} from './conversation-window';
-import {batchReadsMessage} from './message-batch-route';
 
 async function scrollNewerToFoot(page: Page) {
  const scroller = page.locator('#message-scroller');
@@ -116,10 +115,9 @@ test('JUMPTO A-3 first unread 2000 messages back is top-aligned and focused with
 });
 test('JUMPTO A-4 target 404 and page 500 leave the original window intact with visible refusal',async({page,request})=>{
  test.setTimeout(60000);await seed(request,true);await start(page);const before=await shownIDs(page);await attachments(page);
- const missingTarget=(url:URL)=>batchReadsMessage(url,'msg_path_0_1');
- await page.route(missingTarget,r=>r.fulfill({json:{messages:[],missing_message_ids:['msg_path_0_1']}}));
+ await page.route('**/api/v1/messages/msg_path_0_1?**',r=>r.fulfill({status:404,contentType:'application/json',body:JSON.stringify({error:{code:'not_found',message:'No such message.'}})}));
  await (await attachmentAction(page,1)).click();await expect(page.getByRole('alert').filter({hasText:"This message isn't available."})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
- await page.unroute(missingTarget);
+ await page.unroute('**/api/v1/messages/msg_path_0_1?**');
  await page.route('**/api/v1/messages?**',r=>new URL(r.request().url()).searchParams.has('at_or_before_sequence')?r.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:{code:'internal',message:'Injected history failure.'}})}):r.continue());
  await (await attachmentAction(page,1)).click();const failedRow=page.locator('[data-attachment-id="att_path_1"]');await expect(failedRow.getByRole('alert')).toHaveText("Couldn't open the message.");await expect(failedRow.getByRole('button',{name:'Retry',exact:true})).toBeVisible();expect(await shownIDs(page)).toEqual(before);
 });
