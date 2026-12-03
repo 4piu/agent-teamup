@@ -156,3 +156,40 @@ func TestBackgroundTasksResetAfterProcessExit(t *testing.T) {
 	}
 	t.Fatal("no running report after rejoin")
 }
+
+func TestBackgroundTasksStopReportsZeroWithPendingTasks(t *testing.T) {
+	w := sampleWorker()
+	w.RunSwitch = "run"
+	w.State = "running"
+	w.SubState = stringPtr("idle")
+	w.SubjectNamespace = stringPtr("claude")
+	w.SubjectValue = stringPtr("session")
+	w.LaunchNonce = stringPtr("nonce")
+	a, _, _, room := actorFixture(t, w)
+
+	mustEvent(t, a, ActorEvent{App: &adapter.Event{Kind: adapter.BackgroundTasks, BackgroundTasks: 2}})
+	// Stop while the last native task list still contains both tasks.
+	mustEvent(t, a, ActorEvent{Command: ptrCommand(cmd("stop", "stop"))})
+
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	want := []struct {
+		state string
+		count int
+	}{{"running", 2}, {"stopped", 0}}
+	if len(room.rawBodies) != len(want) {
+		t.Fatalf("got reports %q, want one running report and one stopped report", room.rawBodies)
+	}
+	for i, body := range room.rawBodies {
+		var report struct {
+			State string `json:"state"`
+			Count *int   `json:"background_tasks"`
+		}
+		if err := json.Unmarshal([]byte(body), &report); err != nil {
+			t.Fatal(err)
+		}
+		if report.State != want[i].state || report.Count == nil || *report.Count != want[i].count {
+			t.Fatalf("report %s, want state %s with background_tasks %d", body, want[i].state, want[i].count)
+		}
+	}
+}
