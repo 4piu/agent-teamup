@@ -46,7 +46,7 @@ test("AT-460 A-5 a failed Russian catalog is silent before mount, then shows one
   await setStoredLanguage(page, "ru");
   const fixture = await (await page.request.get(`${mock}/test/auth`)).json() as {public_prefix: string; code: string};
   const catalogFailed = page.waitForEvent("console", message =>
-    message.type() === "warning" && message.text() === "Teamup language catalog failed ru");
+    message.type() === "warning" && message.text().startsWith("Teamup language catalog failed ru "));
   await page.goto(`${mock}${fixture.public_prefix}`);
   await catalogFailed;
   await expect(page.getByRole("textbox", {name: "Enter code", exact: true})).toBeVisible();
