@@ -16,10 +16,16 @@ describe("the stray-text scanner", () => {
     expect(found('<Alert title={t("probe.title", "Visible fallback")} />')).toEqual(["Visible fallback"]);
     expect(found('<Alert title="Visible title" />')).toEqual(["Visible title"]);
   });
-  it("finds a text kept in an object or a table (the accent names, the avatar families)", () => {
+  it("finds a text kept in an object or a table (the accent names)", () => {
     expect(scanSource("probe.ts", 'export const presets = [{id: "teal", label: "Teal"}];', {}).map(item => item.text)).toEqual(["Teal"]);
     expect(scanSource("probe.ts", 'export const note = {text: "Saved", other: "x"};', {}).map(item => item.text)).toEqual(["Saved"]);
     expect(scanSource("probe.ts", 'export const note = {text: words("a.b")};', {}).map(item => item.text)).toEqual([]);
+  });
+  it("finds an object label written inside JSX, and leaves catalog keys there alone", () => {
+    expect(found('<Radio {...{label: "Teal"}} />')).toEqual(["Teal"]);
+    expect(found('<Picker choice={{label: "Teal"}} />')).toEqual(["Teal"]);
+    expect(found('<Picker choice={{label: t("accent.teal")}} />')).toEqual([]);
+    expect(found('<Picker choice={{id: "teal", label: words("accent.teal")}} />')).toEqual([]);
   });
   it("leaves catalog keys, class names and comparisons alone", () => {
     expect(found('<p>{t("probe.title")}</p>')).toEqual([]);

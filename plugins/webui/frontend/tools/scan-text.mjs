@@ -65,10 +65,23 @@ export function scanSource(path, source, {textModule = false} = {}) {
     found.push({file: path, line: line + 1, kind, text: text.replace(/\s+/g, " ").trim()});
   };
   const jsxContext = (node) => { for (let n = node.parent; n; n = n.parent) if (ts.isJsxElement(n) || ts.isJsxSelfClosingElement(n) || ts.isJsxFragment(n)) return true; return false; };
+  const objectText = (property) => {
+    for (const literal of literalsUnder(property.initializer)) if (hasLetter(literal.text)) add(literal.node, literal.text, `object ${property.name.text}`);
+  };
+  // Objects written inside JSX (`<Radio {...{label: "Teal"}} />`, `<Picker choice={{label: "Teal"}} />`): the attribute rules skip them, so their own keys are read here.
+  const objectsUnder = (node) => {
+    const walk = (c) => {
+      if (ts.isPropertyAssignment(c) && c.name && (ts.isIdentifier(c.name) || ts.isStringLiteral(c.name)) && objectTextProps.has(c.name.text)) objectText(c);
+      ts.forEachChild(c, walk);
+    };
+    walk(node);
+  };
   const visit = (n) => {
+    if (ts.isJsxSpreadAttribute(n)) { objectsUnder(n.expression); return; }
     if (ts.isJsxText(n)) { const text = n.getText(file); if (hasLetter(text) && text.trim() && !/^\s*[{}]/.test(text)) add(n, text, "jsx-text"); }
     else if (ts.isJsxAttribute(n) && n.initializer) {
       const name = n.name.getText(file);
+      objectsUnder(n.initializer);
       if (!quietProps.has(name) && !name.startsWith("data-") || name === "data-tooltip") {
         for (const literal of literalsUnder(n.initializer)) {
           if (textProps.has(name) ? hasLetter(literal.text) : looksLikeText(literal.text) && /\s/.test(literal.text.trim())) add(literal.node, literal.text, `prop ${name}`);
@@ -80,7 +93,7 @@ export function scanSource(path, source, {textModule = false} = {}) {
       // A nested element inside the expression is visited on its own, so only the literals outside it count: handled by literalsUnder above visiting all, accepted as a superset.
     } else if (ts.isPropertyAssignment(n) && n.name && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) && objectTextProps.has(n.name.text) && !jsxContext(n)) {
       // A text kept in a table or an object (`{label: "Teal"}`) is shown by whoever renders it, so it is text wherever it sits.
-      for (const literal of literalsUnder(n.initializer)) if (hasLetter(literal.text)) add(literal.node, literal.text, `object ${n.name.text}`);
+      objectText(n);
     } else if (textModule && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) && !jsxContext(n)) {
       const text = ts.isTemplateExpression(n) ? [n.head.text, ...n.templateSpans.map(span => span.literal.text)].join("{}") : n.text;
       if (!comparisonOperand(n) && looksLikeText(text) && !ts.isTemplateSpan(n.parent) && !ts.isImportDeclaration(n.parent)) add(n, text, "text-module");
