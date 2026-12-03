@@ -851,6 +851,7 @@ describe("OL-10 to OL-19: the closing rules", () => {
       expect(views.slice(views.indexOf(true))).not.toContain(false);
       room.extra.delete("/api/v1/messages:batch-get");
       answer(); await retry; room.runTimers(); await settle(60);
+      expect(reads()).toEqual([[original.id], [original.id]]); // the answer starts no further read
       expect(controller.current().messages.some(item => item.id === original.id)).toBe(true);
       expect(controller.current().outOfDate).toBe(false);
     } finally { controller.stop(); }
