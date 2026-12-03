@@ -57,6 +57,6 @@ func (observer *rolloutObserver) observeLimitWindows(windows []connectorchat.Run
 	if at.Before(observer.limitRefusalAt) {
 		return
 	}
-	observer.publishLimit(localroom.LimitObservation{Source: "codex", At: at, ResetOnly: true,
+	observer.publishLimit(localroom.LimitObservation{Source: "codex", At: at, ResetOnly: true, RefusalAt: observer.limitRefusalAt,
 		ResetsAt: connectorchat.LatestExhaustedReset(windows)})
 }

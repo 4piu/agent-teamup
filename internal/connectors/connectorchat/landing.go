@@ -163,7 +163,7 @@ func PlanLanding(summary LandingSummary, newest []Message, rec DeliveryRecord, c
 		return plan
 	}
 	if n := size(prompt); n < 0 || int64(n) > budget {
-		plan.Err = errors.New("landing metadata exceeds native route capacity")
+		plan.Err = ErrLandingRouteCapacity
 		return plan
 	}
 	plan.Batch = &b

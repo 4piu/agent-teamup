@@ -51,7 +51,7 @@ func PlanLimitLanding(summary LandingSummary, newest, owed []Message, rec Delive
 	}
 	if len(selected) == len(owed) && summary.Count > 0 {
 		ordinary := PlanLanding(summary, newest, rec, cfg, size)
-		if ordinary.Err != nil {
+		if ordinary.Err != nil && ordinary.Err != ErrLandingRouteCapacity {
 			return ordinary
 		}
 		if ordinary.AdvanceOnly {

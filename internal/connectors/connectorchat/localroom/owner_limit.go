@@ -16,6 +16,7 @@ type LimitObservation struct {
 	At       time.Time
 	ResetsAt *time.Time
 	// ResetOnly amends an open hold with post-refusal runtime evidence.
+	RefusalAt time.Time
 	// RecoveryOnly applies evidence from a startup scan to a hold already saved.
 	RecoveryOnly  bool
 	ResetOnly     bool
@@ -94,7 +95,10 @@ func (a *deliveryActor) observeLimit(ctx context.Context, e deliveryEvent) {
 	r.LimitObservedAt = &observedAt
 	retryBase := observedAt
 	if o.ResetOnly {
-		retryBase = h.Since
+		retryBase = o.RefusalAt.UTC()
+		if retryBase.Before(h.Since) || retryBase.After(observedAt) {
+			return
+		}
 	}
 	h.ResetsAt = nil
 	interval := a.room.deliverySettings().LimitRetryIntervalMS

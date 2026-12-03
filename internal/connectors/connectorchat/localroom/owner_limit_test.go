@@ -306,3 +306,18 @@ func TestOwnerLimitReplacementDropsSavedNoteAndKeepsOwedMail(t *testing.T) {
 		t.Fatalf("replacement should receive the owed mail without a note: %+v", f.port.prompts)
 	}
 }
+
+func TestOwnerLimitResetEvidenceUsesLatestRefusalTime(t *testing.T) {
+	f := newActorFixture(t)
+	f.room.attachment.NativeSubject = "thread"
+	f.observeLimit(LimitObservation{Source: "codex"})
+	refusedAt := f.advance(30 * time.Second)
+	f.observeLimit(LimitObservation{Source: "codex"})
+	f.advance(time.Second)
+	f.observeLimit(LimitObservation{Source: "codex", ResetOnly: true, RefusalAt: refusedAt})
+	hold := f.actor.record.LimitHold
+	want := refusedAt.Add(time.Duration(f.room.deliverySettings().LimitRetryIntervalMS) * time.Millisecond)
+	if hold.ResetsAt != nil || !hold.RetryAt.Equal(want) {
+		t.Fatalf("hold=%+v, retry should be %v", hold, want)
+	}
+}
