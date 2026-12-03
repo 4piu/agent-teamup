@@ -1,6 +1,6 @@
 import i18next from "i18next";
 import {initReactI18next, useTranslation} from "react-i18next";
-import en from "./locales/en.json";
+import en from "./locales/en.json" with {type: "json"};
 
 /** The page's languages (AT-460). English is bundled; the others are loaded when chosen. */
 export const languages = ["en", "zh", "fr", "ru", "es"] as const;
