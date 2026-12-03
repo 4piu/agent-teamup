@@ -1653,8 +1653,9 @@ describe("mailbox read state, badges and presentation Seen write",()=>{
     transport.runDelay(100);await settle();
     // OL-5: no read starts while the refresh is out.
     expect(transport.requests.filter((path)=>/batch-get/.test(path))).toHaveLength(0);
-    // The stale history arrives last; the stream will not repeat event 5, so the change is read right after the refresh.
+    // The stale history arrives last; the stream will not repeat event 5, so the change is read after the refresh, once its collection time has passed.
     held.resolve(history(tracked("msg_2",2,[["mem_agent","unseen"]])));await settle();
+    transport.runDelay(100);await settle();
     expect(readers(controller,"msg_2")).toEqual(["mem_agent"]);
     expect(transport.sources).toHaveLength(1);
     expect(controller.current().connection).toBe("connected");

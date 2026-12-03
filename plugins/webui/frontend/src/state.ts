@@ -146,6 +146,8 @@ export class RoomController {
   private readonly owed = new OwedLedger();
   /** The refreshes whose read is out: owed reads start only after the last one answers (OL-5). */
   private refreshesOut = 0;
+  /** The ledger's generation when the last refresh started: the limit of 40 counts only entries raised after it (OL-3). */
+  private refreshGeneration = 0;
   private owedDue = false;
   private quiet = 0;
   private quietChanged = false;
@@ -931,8 +933,8 @@ export class RoomController {
     void reading.finally(() => {
       if (this.refreshRead === reading) this.refreshRead = undefined;
       this.refreshesOut--;
-      // OL-5: what the refresh left owed is read once, after it (not while the room can't be reached: the next refresh does).
-      if (this.state.connection !== "lost") this.armOwed(this.generation, 50, "all");
+      // OL-3: the refresh's answer asks the same start decision as every other trigger, after the collection time (not while the room can't be reached: the next refresh does).
+      if (this.state.connection !== "lost" && this.owed.size() > 0) this.armOwed(this.generation, this.owed.queued("arrival") > 0 ? 50 : 100);
     });
     return reading;
   }
@@ -954,6 +956,7 @@ export class RoomController {
     }
     // OL-5: the generation of every owed entry when this refresh starts; it settles only entries whose generation hasn't moved.
     const owedAtStart = this.owed.refreshStart();
+    this.refreshGeneration = this.owed.generationNow();
     // A refresh while connected keeps the open stream: it re-reads the room
     // beside it, and events arriving meanwhile schedule another refresh.
     // Closing and reopening a healthy stream on every change exposed
@@ -1519,36 +1522,36 @@ export class RoomController {
 
   private syncVisibility(): void { this.owed.setHidden(this.hiddenTab()); }
 
-  /**
-   * The one place that decides when owed reads start. A collection timer asks after its collection time; a refresh's end or a Retry asks
-   * at once (`all` includes failed entries); a read's answer asks again after the collection time. Whatever asks, no read starts while a
-   * refresh is out (OL-5) or one is out already (OL-3), and a burst over R-36b's limit is a refresh instead (BF-4).
-   */
-  private armOwed(generation: number, delay: number, now?: "all"): void {
+  /** Arms the collection timer of a kind of owed work (BF-4: 50 ms for announcements, 100 ms for changes). */
+  private armOwed(generation: number, delay: number): void {
     if (this.stopped) return;
     this.syncVisibility();
-    if (now) { if (this.owed.size() > 0) this.pumpOwed(generation, true); return; }
     const arrival = delay === 50;
     if ((arrival ? this.acceptedTimer : this.readStateTimer) !== undefined) return;
     const timer = this.transport.later(() => {
       if (arrival) this.acceptedTimer = undefined; else this.readStateTimer = undefined;
-      this.pumpOwed(generation, false);
+      // The stream may have been reopened since the timer was armed: the decision is asked of the stream that is open now.
+      this.pumpOwed(this.generation);
     }, delay);
     if (arrival) this.acceptedTimer = timer; else this.readStateTimer = timer;
   }
 
-  /** `afterRefresh`: the call follows a refresh's end or a Retry, so the burst rule doesn't apply (the refresh just read the window). */
-  private pumpOwed(generation: number, afterRefresh: boolean): void {
+  /**
+   * OL-3: the one start decision every trigger asks (a collection timer, a read's answer, a refresh's answer, becoming visible). It starts
+   * nothing while a refresh is out, applies the limit of 40 to what was raised since the last refresh started, and keeps one read out.
+   */
+  private pumpOwed(generation: number): void {
     if (generation !== this.generation || this.stopped || this.refreshesOut > 0) return;
     this.syncVisibility();
-    if (!afterRefresh) {
-      if (this.owed.queued("arrival") > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
-      if (!this.hiddenTab() && this.owed.queued("change") > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
-    }
-    // The collection time has passed while a read is out: what is queued is read when that read answers, by the same rules.
+    if (this.owed.queued("arrival", this.refreshGeneration) > shownEventLimit) { this.arrivalBurst = true; void this.resynchronize("refresh", "live"); return; }
+    if (!this.hiddenTab() && this.owed.queued("change", this.refreshGeneration) > shownEventLimit) { void this.resynchronize("refresh", "live"); return; }
+    // The collection time has passed while a read is out: what is queued is read when that read answers, by the same decision.
     if (this.owed.readOut()) { this.owedDue = this.owed.hasQueued(); return; }
     const ids = this.owed.startRead();
-    if (ids) void this.readOwed(generation, ids);
+    if (!ids) return;
+    // OL-1: the notice follows the failed entries, so it clears when their read starts.
+    this.syncNotice();
+    void this.readOwed(generation, ids);
   }
 
   /** OL-4: the read that is out answered: every message in it is applied, then each entry settles by its generation. */
@@ -1565,14 +1568,15 @@ export class RoomController {
         const failed = byID.get(id)?.failed;
         return failed !== undefined && !(failed instanceof HTTPError && failed.status === 404) ? "failed" : "settled";
       });
+      // What the answer left to read starts in the same update, so the notice doesn't flash on for a read that is retried at once.
+      this.armNext();
       this.syncNotice();
     });
-    this.armNext();
   }
 
   /** What is queued after a read is read after its collection time, like any other owed work. */
   private armNext(): void {
-    if (this.owedDue) { this.owedDue = false; this.pumpOwed(this.generation, false); return; }
+    if (this.owedDue) { this.owedDue = false; this.pumpOwed(this.generation); return; }
     if (this.owed.hasQueued()) this.armOwed(this.generation, this.owed.queued("arrival") > 0 ? 50 : 100);
   }
 

@@ -98,8 +98,10 @@ export class OwedLedger {
   size(): number { return this.entries.size; }
   get(id: string): OwedEntry | undefined { const entry = this.entries.get(id); return entry && {...entry}; }
   entriesOf(): OwedEntry[] { return [...this.entries.values()].map((entry) => ({...entry})).sort((a, b) => a.id.localeCompare(b.id)); }
-  /** The queued entries of one kind (the limit of 40 decides between a read and a refresh, BF-4). */
-  queued(kind: OwedKind): number {
-    return [...this.entries.values()].filter((entry) => entry.kind === kind && (entry.state === "queued" || entry.state === "failed")).length;
+  /** The ledger's current generation. */
+  generationNow(): number { return this.clock; }
+  /** The queued entries of one kind raised after `since` (the limit of 40 decides between a read and a refresh, BF-4). */
+  queued(kind: OwedKind, since = 0): number {
+    return [...this.entries.values()].filter((entry) => entry.kind === kind && entry.generation > since && (entry.state === "queued" || entry.state === "failed")).length;
   }
 }
