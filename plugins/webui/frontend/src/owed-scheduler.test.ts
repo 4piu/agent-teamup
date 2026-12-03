@@ -239,7 +239,8 @@ async function run(seed: number): Promise<void> {
     view.messages.filter(item => interesting(item.id)).map((item): [string, number] => [item.id, item.reactions?.items[0]?.count ?? 0]).sort(byID)]);
   let views: string[] = [];
   let lastView = projectionOf(controller.current());
-  controller.subscribe(view => { const value = projectionOf(view); if (value !== lastView) { views.push(value); lastView = value; } });
+  let rawViews = 0;
+  controller.subscribe(view => { rawViews++; const value = projectionOf(view); if (value !== lastView) { views.push(value); lastView = value; } });
 
   let sequence = 5000;
   const owed = () => (controller as unknown as {owed: {entriesOf(): Array<{id: string; kind: string; state: string}>}}).owed.entriesOf();
@@ -332,7 +333,7 @@ async function run(seed: number): Promise<void> {
   const actions = ["change", "change", "changeB", "announce", "announce", "flood", "tick", "tick", "tick", "answer", "answer", "fail", "hide", "show", "refreshStart", "refreshAnswer", "retry", "reconnect", "toB", "toA"];
   const step = async (action: string) => {
     history.push(action);
-    views = []; model.trace = []; model.pubs = []; model.lastPub = lastView;
+    views = []; rawViews = 0; model.trace = []; model.pubs = []; model.lastPub = lastView;
     const traceBefore = tokens().length;
     await apply(action);
     await settle(40);
@@ -344,6 +345,8 @@ async function run(seed: number): Promise<void> {
       expect(reads.length).toBe(model.readOut ? 1 : 0);
       // The owed entries.
       expect(owed().map(entry => [entry.id, entry.kind, entry.state])).toEqual([...model.entries].map(([id, entry]) => [id, entry.kind, entry.state]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+      // BF-4: a ledger answer publishes once per changed state; a second update repeating the values shown fails.
+      if ((action === "answer" || action === "fail") && !model.trace.includes("S")) expect(rawViews).toBeLessThanOrEqual(Math.max(1, views.length));
       // The states published, in order, and the one shown now.
       if (JSON.stringify(views) !== JSON.stringify(model.pubs)) throw new Error(`published ${JSON.stringify(views)} but the reference expects ${JSON.stringify(model.pubs)}`);
       expect(projectionOf(controller.current())).toBe(model.projection());

@@ -68,11 +68,16 @@ export class OwedLedger {
   }
 
   /** The Retry on the notice: failed entries are asked for again with the next read. */
-  requeueFailed(now?: number): void {
-    for (const entry of this.entries.values()) if (entry.state === "failed") {
+  requeueFailed(now?: number, only?: ReadonlyMap<string, number>): void {
+    for (const entry of this.entries.values()) if (entry.state === "failed" && (!only || only.get(entry.id) === entry.generation)) {
       entry.state = entry.kind === "change" && this.hidden ? "held" : "queued";
       if (now !== undefined) entry.raisedAt = now;
     }
+  }
+
+  /** R-34a: the failed entries (with their generations) when a reconnect's refresh starts; only these are asked for again. */
+  failedNow(): ReadonlyMap<string, number> {
+    return new Map([...this.entries.values()].filter((entry) => entry.state === "failed").map((entry) => [entry.id, entry.generation]));
   }
 
   /** OL-5: a refresh records every entry's generation when it starts. */

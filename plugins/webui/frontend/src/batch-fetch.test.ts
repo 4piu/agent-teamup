@@ -710,3 +710,49 @@ it("OL-9 drains queued arrivals after a full batch fails", async () => {
     expect(reads[1]).toContain(arrivals[100].id);
   } finally { controller.stop(); }
 });
+
+it("R-34a leaves a read that fails after the stream reopens on the notice", async () => {
+  const {room, controller} = await started({[channelA]: range(1, 190)});
+  const batch = "/api/v1/messages:batch-get";
+  const snapshot = "/api/v1/snapshot";
+  try {
+    await controller.loadOlder();
+    const retained = message(1).id;
+    let rejectRead!: (error: Error) => void;
+    room.extra.set(batch, () => new Promise((_, reject) => { rejectRead = reject; }));
+    room.durable(2001, "message.reactions.updated", "message", retained);
+    runOnly(room, 100);
+    await settle(60);
+    expect(rejectRead).toBeTypeOf("function");
+
+    let releaseRefresh!: () => void;
+    room.extra.set(snapshot, () => new Promise(resolve => { releaseRefresh = () => resolve(room.snapshot()); }));
+    const mark = room.requests.length;
+    const reconnectTimerIndex = room.timers.length;
+    room.sources.at(-1)!.onerror!();
+    const reconnectTimer = room.timers[reconnectTimerIndex];
+    reconnectTimer.cancelled = true;
+    reconnectTimer.callback();
+    await settle(60);
+    room.sources.at(-1)!.onopen!();
+    await settle(60);
+    expect(controller.current().connection).toBe("connected");
+    expect(releaseRefresh).toBeTypeOf("function");
+    expect(controller.current().outOfDate).not.toBe(true);
+
+    room.extra.delete(batch);
+    rejectRead(new Error("503"));
+    await settle(60);
+    expect(controller.current().outOfDate).toBe(true);
+    noBatchSince(room, mark);
+    room.extra.delete(snapshot);
+    releaseRefresh();
+    await settle(60);
+    room.runTimers();
+    await settle(60);
+
+    expect(room.since(mark).filter(path => path === snapshot)).toHaveLength(1);
+    noBatchSince(room, mark);
+    expect(controller.current().outOfDate).toBe(true);
+  } finally { controller.stop(); }
+});
