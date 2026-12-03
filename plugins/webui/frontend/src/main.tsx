@@ -19,7 +19,8 @@ import type {ProjectEntry} from "./browser-entry";
 import {LanguageNotice, applyLanguage, useLanguageSetting} from "./language-runtime";
 import {preferenceKey, BrowserPreferenceStore, BrowserStorageNotice, BrowserStorageProvider, readLastChannel, writeLastChannel} from "./browser-storage";
 import {Button} from "./ui";
-import {acquireBrowserTabSlot, tabLimitHeading, tabLimitMessage} from "./browser-tab-slot";
+import {acquireBrowserTabSlot} from "./browser-tab-slot";
+import {TabLimitScreen} from "./tab-limit-screen";
 import {t, useT} from "./i18n";
 import {say, words, type Text} from "./words";
 
@@ -79,7 +80,7 @@ async function main() {
   window.addEventListener("pagehide", event => {if (!event.persisted) {lifetime.abort();releaseSlot();}});
   try {
     releaseSlot = await acquireBrowserTabSlot(route.entry, () => {
-      react.render(<div className="authenticated-frame"><div className="auth-overlay" role="status" aria-live="polite"><div><h1>{tabLimitHeading()}</h1><p>{tabLimitMessage()}</p></div></div></div>);
+      react.render(<StrictMode><TabLimitScreen/></StrictMode>);
     }, lifetime.signal);
   } catch (error) {if (lifetime.signal.aborted) return;throw error;}
   if (lifetime.signal.aborted) {releaseSlot();return;}
