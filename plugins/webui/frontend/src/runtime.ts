@@ -175,8 +175,12 @@ export class RuntimeController {
         let releases: PluginReleases;
         try { releases = await this.transport.fetchJSON<PluginReleases>("/api/v1/plugin-releases"); }
         catch { releases = {releases_state: "unreachable", plugins: []}; }
-        if (generation === this.generation && request === this.releaseRequest && !this.stopped)
-            this.patch({releases, releasesLoading: false, ...(seq === this.knownSeq ? {knownReleases: releases} : {})});
+        if (this.stopped) return;
+        // The dot follows the newest-started read even when Settings closed meanwhile; the panel's own view only the current opening's.
+        const newest = seq === this.knownSeq;
+        if (generation === this.generation && request === this.releaseRequest)
+            this.patch({releases, releasesLoading: false, ...(newest ? {knownReleases: releases} : {})});
+        else if (newest) this.patch({knownReleases: releases});
     }
     async installRelease(pluginID: string, version: string) {
         return this.releaseChange({path: "/api/v1/plugin-releases:install", body: JSON.stringify({plugin_id: pluginID, version, idempotency_key: newRequestKey()}), pluginID,
