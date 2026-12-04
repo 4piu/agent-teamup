@@ -531,6 +531,7 @@
   "markdown.newTab": "在新标签页中打开",
   "member.actionsFor": "针对 {{name}} 的操作",
   "member.appliesNextStarts": "将在智能体下次启动时生效。",
+  "member.appliesNowAndRetries": "立即生效，代理将使用新模型重试。",
   "member.appliesNextTurn": "从下一轮开始生效。",
   "member.appliesNextTurns": "适用于后续轮次；对话及其历史记录保持不变。",
   "member.appliesWhenStarts": "将在下次启动时生效。",

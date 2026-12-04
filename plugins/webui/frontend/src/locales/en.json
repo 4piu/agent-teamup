@@ -549,6 +549,7 @@
   "markdown.newTab": "opens in a new tab",
   "member.actionsFor": "Actions for {{name}}",
   "member.appliesNextStarts": "Applies when the agent next starts.",
+  "member.appliesNowAndRetries": "Applies now, and it tries again with the new model.",
   "member.appliesNextTurn": "Applies from its next turn.",
   "member.appliesNextTurns": "Applies to its next turns; the conversation and its history stay the same.",
   "member.appliesWhenStarts": "Applies when it next starts.",

@@ -573,6 +573,7 @@
   "markdown.newTab": "s'ouvre dans un nouvel onglet",
   "member.actionsFor": "Actions pour {{name}}",
   "member.appliesNextStarts": "S'applique au prochain démarrage de l'agent.",
+  "member.appliesNowAndRetries": "S’applique dès maintenant et l’agent réessaie avec le nouveau modèle.",
   "member.appliesNextTurn": "S'applique à partir de son prochain tour.",
   "member.appliesNextTurns": "S'applique à ses prochains tours ; la conversation et son historique restent inchangés.",
   "member.appliesWhenStarts": "S'applique à son prochain démarrage.",

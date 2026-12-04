@@ -594,6 +594,7 @@
   "markdown.newTab": "открывается в новой вкладке",
   "member.actionsFor": "Действия для {{name}}",
   "member.appliesNextStarts": "Применится при следующем запуске агента.",
+  "member.appliesNowAndRetries": "Применится сразу, и агент повторит попытку с новой моделью.",
   "member.appliesNextTurn": "Применится со следующего хода.",
   "member.appliesNextTurns": "Применится к следующим ходам; беседа и её история останутся прежними.",
   "member.appliesWhenStarts": "Применится при следующем запуске.",

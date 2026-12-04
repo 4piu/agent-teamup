@@ -636,6 +636,7 @@
   "markdown.newTab": "يفتح في علامة تبويب جديدة",
   "member.actionsFor": "إجراءات {{name}}",
   "member.appliesNextStarts": "يسري عند بدء تشغيل الوكيل التالي.",
+  "member.appliesNowAndRetries": "يسري التغيير الآن، ويعيد الوكيل المحاولة بالنموذج الجديد.",
   "member.appliesNextTurn": "يسري من دوره التالي.",
   "member.appliesNextTurns": "يسري على أدواره التالية؛ وتبقى المحادثة وسجلها كما هما.",
   "member.appliesWhenStarts": "يسري عند بدء تشغيله التالي.",

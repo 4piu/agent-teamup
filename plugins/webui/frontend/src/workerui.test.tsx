@@ -28,7 +28,7 @@ import {cardOffers, MemberCardBody} from './member-runtime';
 const hosts=[{host_id:'host',report:{adapters:[{adapter:'claude-stream-json',capabilities:{change_model:true,compact:true,stop_task:true},autocompact:{min:1,max:100}}]}}] as unknown as import('./types').WorkerHost[];
 it.each(['starting','running','recovering','limited','stopped','needs_you'])("WU-4, WU-6 offers in %s",state=>{
  const item={...member,worker:{...member.worker!,state}};
- expect(cardOffers(item,true,true,hosts)).toEqual({model:['running','stopped','needs_you'].includes(state),autocompact:true,conversation:true,commands:true});
+ expect(cardOffers(item,true,true,hosts)).toEqual({model:['running','limited','stopped','needs_you'].includes(state),autocompact:true,conversation:true,commands:true});
  expect(cardOffers(item,false,true,hosts)).toEqual({model:false,autocompact:false,conversation:false,commands:false});
  expect(cardOffers(item,true,true,[])).toEqual({model:false,autocompact:false,conversation:false,commands:true});
 });

@@ -170,8 +170,11 @@ export function ChangeModelForm({ member, controller, onDone }: {
     if (!choices)
         return <p role="status">{t("member.managerOffline")}</p>;
     const choice = choices.models.find(item => item.model === model), valid = Boolean(choice && (!choice.efforts.length || choice.efforts.includes(effort)));
+    const bodyKey = worker?.state === "limited" ? "member.appliesNowAndRetries"
+        : worker?.state === "stopped" || worker?.state === "needs_you" ? "member.appliesWhenStarts"
+        : whileBusy ? "member.appliesNextTurn" : "member.appliesNextTurns";
     return <WorkerCommandForm memberID={member.id} kind="change_model" args={{ model, effort: choice?.efforts.length ? effort : null }} controller={controller} onDone={onDone} label={t("member.changeModel")} disabled={!valid} closeOnAdmission={whileBusy}>
-  <p>{worker?.state === "stopped" || worker?.state === "needs_you" ? t("member.appliesWhenStarts") : whileBusy ? t("member.appliesNextTurn") : t("member.appliesNextTurns")}</p>
+  <p>{t(bodyKey)}</p>
   <WorkerModelFields adapter={choices} model={model} effort={effort} onModel={value => { setModel(value); setEffort(""); }} onEffort={setEffort}/>
  </WorkerCommandForm>;
 }
