@@ -82,27 +82,11 @@ func resolveRelease(ctx context.Context, client *http.Client, apiBase, channel, 
 		apiBase = GitHubReleaseAPI
 	}
 	if requested == "latest" {
-		var best Release
-		found := false
-		for page := 1; page <= 5; page++ {
-			var releases []releaseDocument
-			endpoint := fmt.Sprintf("%s?per_page=100&page=%d", apiBase, page)
-			if err := fetchJSON(ctx, client, endpoint, &releases); err != nil {
-				return Release{}, err
-			}
-			for _, candidate := range releases {
-				result, ok := channelRelease(candidate, channel, packageName, platform)
-				if ok && (!found || CompareVersions(result.Version, best.Version) > 0) {
-					best, found = result, true
-				}
-			}
-			if len(releases) < 100 {
-				break
-			}
-			if page == 5 {
-				return Release{}, errors.New("release history exceeds bounded discovery window; select an exact version")
-			}
+		releases, err := readReleases(ctx, client, apiBase)
+		if err != nil {
+			return Release{}, err
 		}
+		best, found := newestRelease(releases, channel, packageName, platform)
 		if !found {
 			return Release{}, fmt.Errorf("%w: no %s release for this computer", ErrReleaseNotFound, channel)
 		}
@@ -124,6 +108,62 @@ func resolveRelease(ctx context.Context, client *http.Client, apiBase, channel, 
 		return Release{}, fmt.Errorf("%w: release lacks matching archive and checksum asset", ErrReleaseNotFound)
 	}
 	return result, nil
+}
+
+// readReleases reads the project's release list, the bounded pages RC-6
+// discovery uses.
+func readReleases(ctx context.Context, client *http.Client, apiBase string) ([]releaseDocument, error) {
+	var all []releaseDocument
+	for page := 1; page <= 5; page++ {
+		var releases []releaseDocument
+		endpoint := fmt.Sprintf("%s?per_page=100&page=%d", apiBase, page)
+		if err := fetchJSON(ctx, client, endpoint, &releases); err != nil {
+			return nil, err
+		}
+		all = append(all, releases...)
+		if len(releases) < 100 {
+			return all, nil
+		}
+	}
+	return nil, errors.New("release history exceeds bounded discovery window; select an exact version")
+}
+
+func newestRelease(releases []releaseDocument, channel, name, platform string) (Release, bool) {
+	var best Release
+	found := false
+	for _, candidate := range releases {
+		result, ok := channelRelease(candidate, channel, name, platform)
+		if ok && (!found || CompareVersions(result.Version, best.Version) > 0) {
+			best, found = result, true
+		}
+	}
+	return best, found
+}
+
+// NewestVersions reads the release list once and returns, for each named
+// package that has a release for this computer in channel, its newest
+// version (AT-507 UN-1, UN-2). A package without one is absent from the map.
+func NewestVersions(ctx context.Context, client *http.Client, apiBase, channel string, packages []string) (map[string]string, error) {
+	if !ValidChannel(channel) {
+		return nil, fmt.Errorf("unsupported channel %s", channel)
+	}
+	if apiBase == "" {
+		apiBase = GitHubReleaseAPI
+	}
+	releases, err := readReleases(ctx, client, apiBase)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, name := range packages {
+		if !KnownPackage(name) {
+			continue
+		}
+		if best, ok := newestRelease(releases, channel, name, Platform()); ok {
+			out[name] = best.Version
+		}
+	}
+	return out, nil
 }
 
 // channelRelease applies RC-6 to one release and returns its asset for the

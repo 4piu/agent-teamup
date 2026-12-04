@@ -195,6 +195,7 @@ func runInstall(args []string) error {
 		if err != nil {
 			return fmt.Errorf("install requires an initialized project: %w", err)
 		}
+		defer clearUpdateCheck(selected.Root)
 		return installFrom(selected, from)
 	}
 	for _, arg := range args {
@@ -214,6 +215,7 @@ func runInstall(args []string) error {
 		return err
 	}
 	defer release()
+	defer clearUpdateCheck(selected.Root)
 	source := args[0]
 	if source == "" {
 		return usageError("install source is empty")

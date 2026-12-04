@@ -70,6 +70,11 @@ func run(args []string) error {
 		return runSetup(args[1:])
 	case "update":
 		return runUpdate(args[1:])
+	case "status":
+		if len(args) == 1 || len(args) == 2 && args[1] == "--json" {
+			return runStatusWithNotice(args)
+		}
+		return dispatch(args)
 	case "delete":
 		return runDestroy(args[1:])
 	case "server":
@@ -92,37 +97,47 @@ func run(args []string) error {
 }
 
 func dispatch(args []string) error {
+	path, err := prepareCore()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(path, append([]string{path}, args...), os.Environ())
+}
+
+// prepareCore checks the project's selected core and returns its path, with
+// the manager's own path passed to it in the environment.
+func prepareCore() (string, error) {
 	selected, err := currentProject()
 	if err != nil {
-		return fmt.Errorf(`project core is unavailable: %w; run "teamup setup" first`, err)
+		return "", fmt.Errorf(`project core is unavailable: %w; run "teamup setup" first`, err)
 	}
 	path := corePath(selected.Root)
 	if err := toolchain.VerifyCore(selected.Root, path); err != nil {
-		return fmt.Errorf("selected core is unavailable or invalid at %s: %w; run 'teamup install' to select one", path, err)
+		return "", fmt.Errorf("selected core is unavailable or invalid at %s: %w; run 'teamup install' to select one", path, err)
 	}
 	info, err := management.Probe(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	doc, err := toolchain.Read(selected.Root)
 	if err != nil {
-		return err
+		return "", err
 	}
 	source := "<folder>"
 	if doc.Core.Origin.Kind == "dir" && doc.Core.Origin.Path != "" {
 		source = doc.Core.Origin.Path
 	}
 	if err := checkEntryProtocol(info, source); err != nil {
-		return err
+		return "", err
 	}
 	managerPath, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("resolve Teamup manager executable: %w", err)
+		return "", fmt.Errorf("resolve Teamup manager executable: %w", err)
 	}
 	if err := os.Setenv("TEAMUP_MANAGER_EXECUTABLE", managerPath); err != nil {
-		return fmt.Errorf("pass Teamup manager executable to core: %w", err)
+		return "", fmt.Errorf("pass Teamup manager executable to core: %w", err)
 	}
-	return syscall.Exec(path, append([]string{path}, args...), os.Environ())
+	return path, nil
 }
 
 func checkEntryProtocol(info management.Info, source string) error {

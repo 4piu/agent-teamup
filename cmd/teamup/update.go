@@ -47,6 +47,7 @@ func runUpdate(args []string) error {
 		return err
 	}
 	defer release()
+	defer clearUpdateCheck(selected.Root)
 	return updateProject(selected, channel, os.Stdout, os.Stderr)
 }
 
@@ -78,6 +79,27 @@ type updatePart struct {
 	label, pkg, installed string
 }
 
+// updateParts lists what `teamup update` and the update notice cover, in
+// order: the teamup command, the core, then installed first-party plugins by
+// ID (install.md §6a).
+func updateParts(doc toolchain.Document, pinned bool) []updatePart {
+	parts := []updatePart{{"teamup", "teamup", installedManagerVersion()}, {"core", "core", ""}}
+	if pinned {
+		parts[1].installed = doc.Core.Version
+		ids := make([]string, 0, len(doc.Plugins))
+		for id := range doc.Plugins {
+			if name := strings.TrimPrefix(id, "teamup."); name != id && (name == "webui" || name == "session-manager") {
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			parts = append(parts, updatePart{id, strings.TrimPrefix(id, "teamup."), doc.Plugins[id].Version})
+		}
+	}
+	return parts
+}
+
 func updateProject(selected project.Project, channel string, stdout, stderr io.Writer) error {
 	apiBase := os.Getenv("TEAMUP_RELEASE_API_BASE")
 	doc, readErr := toolchain.Read(selected.Root)
@@ -94,20 +116,7 @@ func updateProject(selected project.Project, channel string, stdout, stderr io.W
 	if effective == "" {
 		effective = doc.ReleaseChannel()
 	}
-	parts := []updatePart{{"teamup", "teamup", installedManagerVersion()}, {"core", "core", ""}}
-	if pinned {
-		parts[1].installed = doc.Core.Version
-		ids := make([]string, 0, len(doc.Plugins))
-		for id := range doc.Plugins {
-			if name := strings.TrimPrefix(id, "teamup."); name != id && (name == "webui" || name == "session-manager") {
-				ids = append(ids, id)
-			}
-		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			parts = append(parts, updatePart{id, strings.TrimPrefix(id, "teamup."), doc.Plugins[id].Version})
-		}
-	}
+	parts := updateParts(doc, pinned)
 	savedInstallOut, savedReport := installOut, installReport
 	installOut, installReport = io.Discard, stderr
 	defer func() { installOut, installReport = savedInstallOut, savedReport }()
