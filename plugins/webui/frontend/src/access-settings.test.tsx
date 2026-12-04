@@ -137,7 +137,7 @@ describe("the Settings tabs", () => {
     expect(settingsTabs(true, false)).toEqual(["webui", "room", "attachments", "plugins", "diagnostics"]);
   });
   it("renders the Access tab beside General for a person who cannot administer plugins, with the access controls only there", async () => {
-    const controller = {current: () => ({connection: "connected", messages: [], hasMore: false, loadingOlder: false}), subscribe: () => () => undefined} as unknown as RoomController;
+    const controller = {current: () => ({connection: "connected", messages: [], hasMore: false, loadingOlder: false}), subscribe: () => () => undefined, runtime:{current:()=>({}),subscribe:()=>()=>undefined,watchUpdates:()=>()=>undefined}} as unknown as RoomController;
     const markup = await renderedMarkup(<SettingsPanel controller={controller} close={() => undefined} webui={<p>general-content</p>} access={<p>access-content</p>} attachments={null} />);
     const panel = (shown: string) => markup.includes(shown);
     expect(markup.match(/role="tab"[^>]*>([^<]*)</g)?.map((tab) => tab.replace(/.*>/, "").replace("<", ""))).toEqual(["General", "Access"]);
@@ -243,7 +243,7 @@ it("U-1 shows the Trusted browsers group once its list has loaded", async () => 
 describe("room instructions in Settings", () => {
   it.each(["operator","agent"] as const)("General retains instructions only for a non-operator (role=%s)", async role => {
     const roomSnapshot=snapshot(role);
-    const view={snapshot:roomSnapshot};const controller={current:()=>view,subscribe:()=>()=>undefined} as unknown as RoomController;
+    const view={snapshot:roomSnapshot};const controller={current:()=>view,subscribe:()=>()=>undefined,runtime:{current:()=>({}),subscribe:()=>()=>undefined,watchUpdates:()=>()=>undefined}} as unknown as RoomController;
     const markup=await renderedMarkup(<SettingsPanel controller={controller} close={()=>undefined} webui={<p>Personal settings</p>} attachments={null}
       generalInstructions={<RoomInstructionsSettings store={instructionStore(instructions())} snapshot={roomSnapshot}/>} />);
     expect(markup.includes("Work together clearly.")).toBe(role!=="operator");

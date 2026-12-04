@@ -10,6 +10,35 @@ export interface StorageDiagnostics {
 }
 export interface PluginRelease { plugin_id: string; newest_version: string; versions: string[] }
 export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; plugins: PluginRelease[] }
+// newerRelease: Semantic Versioning 2.0 precedence (AT-505 RC-7), so a nightly
+// is older than the stable it leads to and newer than the previous one.
+export function newerRelease(release: string, pinned?: string): boolean {
+  const parse = (v: string) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
+  const next = parse(release), current = pinned && parse(pinned);
+  if (!next || !current) return false;
+  for (let i = 1; i <= 3; i++) {
+    const a = BigInt(next[i]), b = BigInt(current[i]);
+    if (a !== b) return a > b;
+  }
+  if (!next[4] || !current[4]) return !next[4] && Boolean(current[4]);
+  const a = next[4].split("."), b = current[4].split(".");
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] === b[i]) continue;
+    const numA = /^\d+$/.test(a[i]), numB = /^\d+$/.test(b[i]);
+    if (numA && numB) return BigInt(a[i]) > BigInt(b[i]);
+    if (numA !== numB) return numB;
+    return a[i] > b[i];
+  }
+  return a.length > b.length;
+}
+
+/** UN-5/UN-7: the dot shows when an installed plugin has a newer release (PP-11's test). */
+export function updateWaiting(installed: {plugin_id: string; observed_version?: string}[] | undefined, releases: PluginReleases | undefined): boolean {
+    if (!installed || releases?.releases_state !== "available") return false;
+    return releases.plugins.some(release => installed.some(plugin => plugin.plugin_id === release.plugin_id && newerRelease(release.newest_version, plugin.observed_version)));
+}
+/** UN-5: how often the page asks again while open. */
+export const updateCheckInterval = 24 * 60 * 60 * 1000;
 export interface StagedPackage {
     package_id: string; plugin_id: string; display_name: string; plugin_version: string;
     component_kind: "service" | "connector" | "client";
@@ -38,6 +67,9 @@ export interface RuntimeView {
     storageError?: Text;
     plugins: PluginStatus[];
     pluginPending: Record<string, string>;
+    /** The latest answers behind the update dot (UN-5); a failed read leaves them undefined. */
+    knownReleases?: PluginReleases;
+    knownPlugins?: {plugin_id: string; observed_version?: string}[];
 }
 /** Plugin administration only. Worker control belongs to WorkerCommands. */
 export class RuntimeController {
@@ -69,6 +101,23 @@ export class RuntimeController {
             if (storage) this.storageHolders--;
             if (--this.holders === 0) this.close();
         };
+    }
+    /** UN-5: reads the releases and installed plugins once now and every 24 hours until released; a failed read clears the dot. */
+    watchUpdates() {
+        if (this.stopped) return () => {};
+        let live = true, timer: number | undefined;
+        const read = async () => {
+            timer = undefined;
+            try {
+                const [releases, plugins] = await Promise.all([
+                    this.transport.fetchJSON<PluginReleases>("/api/v1/plugin-releases"),
+                    this.transport.fetchJSON<{plugins: PluginStatus[]}>("/api/v1/plugins")]);
+                if (live && !this.stopped) this.patch({knownReleases: releases, knownPlugins: plugins.plugins});
+            } catch { if (live && !this.stopped) this.patch({knownReleases: undefined}); }
+            if (live && !this.stopped) timer = this.transport.later(() => void read(), updateCheckInterval);
+        };
+        void read();
+        return () => { live = false; if (timer !== undefined) this.transport.cancelLater(timer); };
     }
     setPackageAddress(packageAddress: string) { this.patch({packageAddress}); }
     packageControlsBusy() { return Boolean(this.state.packageChecking || this.state.releasePending || Object.keys(this.state.pluginPending).length); }
@@ -124,7 +173,7 @@ export class RuntimeController {
         try { releases = await this.transport.fetchJSON<PluginReleases>("/api/v1/plugin-releases"); }
         catch { releases = {releases_state: "unreachable", plugins: []}; }
         if (generation === this.generation && request === this.releaseRequest && !this.stopped)
-            this.patch({releases, releasesLoading: false});
+            this.patch({releases, releasesLoading: false, knownReleases: releases});
     }
     async installRelease(pluginID: string, version: string) {
         return this.releaseChange({path: "/api/v1/plugin-releases:install", body: JSON.stringify({plugin_id: pluginID, version, idempotency_key: newRequestKey()}), pluginID,
@@ -181,6 +230,7 @@ export class RuntimeController {
         const next: Partial<RuntimeView> = {loading: false};
         if (plugins.status === "fulfilled") {
             next.plugins = plugins.value.plugins;
+            next.knownPlugins = plugins.value.plugins;
             next.loaded = true;
         } else next.error = failureShown(plugins.reason);
         if (readStorage && this.storageHolders > 0) {

@@ -92,6 +92,8 @@ export const Icon = memo(function Icon({name, percent}: {name: IconName; percent
 
 type IconButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
   icon: IconName;
+  /** A mark drawn over the button's corner (the update dot); it carries no text of its own. */
+  mark?: ReactNode;
   /** The accessible name, also shown as a tooltip on hover and focus. */
   label: string;
   /** A shorter tooltip than the accessible name (AT-465: the chip's "Remove" while a screen reader hears "Remove <name>"). */
@@ -115,8 +117,8 @@ function joinRefs<T>(...refs: Array<Ref<T> | undefined>): Ref<T> | undefined {
  * and a tooltip that appears on hover and on keyboard focus, not only as a
  * native title that keyboard users never see.
  */
-export function IconButton({icon, label, tooltip, text, buttonRef, ref, className, type = "button", ...rest}: IconButtonProps) {
+export function IconButton({icon, mark, label, tooltip, text, buttonRef, ref, className, type = "button", ...rest}: IconButtonProps) {
   return <Button ref={joinRefs(buttonRef, ref)} variant="ghost" size="icon" type={type} className={`icon-button${className ? ` ${className}` : ""}`} aria-label={label} data-tooltip={tooltip ?? label} {...rest}>
-    <Icon name={icon} />{text !== undefined && <span className="icon-text" aria-hidden="true">{text}</span>}
+    <Icon name={icon} />{mark}{text !== undefined && <span className="icon-text" aria-hidden="true">{text}</span>}
   </Button>;
 }

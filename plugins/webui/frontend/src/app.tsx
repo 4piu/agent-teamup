@@ -29,7 +29,7 @@ import {roomPermissions} from "./admin";
 import {ChannelPanel, NewChannelPanel, useMemberRemoval} from "./admin-ui";
 import {AddAgentDialog} from "./add-agent";
 import {MemberMenu} from "./member-menu";
-import {SettingsPanel} from "./runtime-ui";
+import {SettingsPanel, UpdateDot, useUpdateWaiting} from "./runtime-ui";
 import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
@@ -661,6 +661,9 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const composeLocked = room.submission !== undefined || terminalComposer;
   const composerConnected = room.connection === "connected" && !terminalComposer;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
+  const pluginAdministration = Boolean(permissions?.pluginAdministration);
+  useEffect(() => pluginAdministration ? controller.runtime.watchUpdates() : undefined, [controller, pluginAdministration]);
+  const updateWaiting = useUpdateWaiting(controller) && pluginAdministration;
   const fileErrors = attachmentErrors(files, attachmentPolicy.limits);
   const canSubmit = Boolean(composerConnected && draftChannelID && unavailableRecipients.length === 0 && hasDraftContent && fileErrors.length === 0 &&
     (files.length === 0 || attachmentPolicy.limits !== undefined) &&
@@ -828,7 +831,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 		{(room.questionCount ?? 0) > 0 && <Badge className="question-badge" tone="accent" count role="img" aria-label={t("app.questionsWaiting", {count: room.questionCount})}>?{room.questionCount}</Badge>}</span>
 		<IconButton buttonRef={rosterButtonRef} className="members-button" icon="people" label={t("app.members")} aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
-      <IconButton buttonRef={phone ? undefined : runtimeButtonRef} className="topbar-settings" icon="settings" label={t("app.settings")} aria-haspopup="dialog" onClick={() => setRuntimeOpen(true)} />
+      <IconButton buttonRef={phone ? undefined : runtimeButtonRef} className="topbar-settings" icon="settings" label={updateWaiting ? t("app.settingsUpdate") : t("app.settings")} aria-haspopup="dialog" mark={updateWaiting ? <UpdateDot className="update-dot-button" /> : undefined} onClick={() => setRuntimeOpen(true)} />
       {phone && <Menu className="more-menu" align="end" edge={4} trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label={t("app.more")} />} items={moreMenuItems(notifications, notifications.sound)}
         onSelect={id => { if (id === "notifications") notifications.toggle(); else if (id === "sound") notifications.toggleSound(); else setRuntimeOpen(true); }} />}
       </div>

@@ -27,7 +27,7 @@ function mount(message: (id: string) => Promise<Message | undefined>) {
     cohorts: [], instructions: [], room_instructions: {room_id: "room", text: "", revision: 0, author_role: null, author_member_id: null, updated_at: null},
     caller: {role: "operator", member_id: "owner"}, live: {members: [], runtime: {state: "ready"}}}} as unknown as RoomView;
   const selectChannel = vi.fn(async (id: string) => { state.selectedChannelID = id; });
-  const controller = {current: () => state, subscribe: () => () => {},
+  const controller = {current: () => state, subscribe: () => () => {}, runtime: {current: () => ({}), subscribe: () => () => {}, watchUpdates: () => () => {}},
     sidebarOrder: {current: () => ({revision: 1, channels: [], members: []}), busy: () => false, notice: () => undefined, announcement: () => undefined, subscribe: () => () => {}},
     configSettings: {current: () => ({problems: [], reloadVersion: 0}), subscribe: () => () => {}, load: async () => undefined},
     workers: {current: () => ({hosts: [], hostsLoaded: true, commands: {}, latest: {}, openCommands: [], results: {}, commandHints: {}}), subscribe: () => () => {}},

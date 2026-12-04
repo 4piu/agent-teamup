@@ -4,7 +4,7 @@ import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type React
 import {roomPermissions} from "./admin";
 import {activityLabel} from "./composition";
 import type {RuntimeView, PluginRelease, StagedPackage} from "./runtime";
-import {releaseLabelText} from "./runtime";
+import {newerRelease, releaseLabelText, updateWaiting} from "./runtime";
 import {Icon, IconButton, TabCue} from "./icons";
 import type {RoomController} from "./state";
 import type {ManagedAdapter, Member, PluginStatus} from "./types";
@@ -30,6 +30,15 @@ export function settingsTabs(pluginAdministration: boolean, accessAvailable: boo
  * not mix (owner, 2026-10-13). Web UI is for everyone; Plugins and
  * Diagnostics appear for a plugin administrator.
  */
+/** UN-6: the small round dot that says a plugin update is waiting; the text is on its owner's name. */
+export function UpdateDot({className = ""}: {className?: string}) { return <span className={`update-dot ${className}`.trim()} aria-hidden="true" />; }
+/** UN-5/UN-7: whether a plugin update is waiting, following the controller's latest reads. */
+export function useUpdateWaiting(controller: RoomController): boolean {
+  const [runtime, setRuntime] = useState(() => controller.runtime.current());
+  useEffect(() => controller.runtime.subscribe(setRuntime), [controller]);
+  return updateWaiting(runtime.knownPlugins, runtime.knownReleases);
+}
+
 export function SettingsPanel({controller, close, panelRef, returnTo, webui, access, attachments, headerActions, roomSettings, generalInstructions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; returnTo?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode}) {
   const t = useT();
   const pageDirection = usePageDirection();
@@ -37,6 +46,7 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
   useEffect(() => controller.subscribe(setRoom), [controller]);
   const allowed = Boolean(room.snapshot && roomPermissions(room.snapshot).pluginAdministration);
   const tabs = settingsTabs(allowed, Boolean(access));
+  const updateWaitingNow = useUpdateWaiting(controller) && allowed;
   const [tab, setTab] = useState<SettingsTab>("webui");
   const id = useId();
   const shown = tabs.includes(tab) ? tab : "webui";
@@ -76,7 +86,7 @@ export function SettingsPanel({controller, close, panelRef, returnTo, webui, acc
         if (next >= 0) { event.preventDefault(); move(next); }
       }}>
       {tabs.map((value) => <Tab key={value} id={`${id}-${value}-tab`} className="rounded-none border-0 border-b-2 border-transparent min-[640px]:text-base font-medium after:hidden aria-selected:border-primary" aria-selected={shown === value}
-        aria-controls={`${id}-panel`} onClick={() => setTab(value)}>{tabName(value)}</Tab>)}
+        aria-controls={`${id}-panel`} aria-label={value === "plugins" && updateWaitingNow ? t("runtime.tab.pluginsUpdate") : undefined} onClick={() => setTab(value)}>{tabName(value)}{value === "plugins" && updateWaitingNow && <UpdateDot className="update-dot-tab" />}</Tab>)}
     </Tabs>{edges.before && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="left" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(-1)}><TabCue previous /></Button>}{edges.after && <Button variant="ghost" size="icon-sm" className="settings-tab-cue" data-side="right" aria-hidden="true" tabIndex={-1} onClick={() => scrollTabs(1)}><TabCue /></Button>}</div>}
     <div id={`${id}-panel`} role={tabs.length > 1 ? "tabpanel" : undefined} aria-labelledby={tabs.length > 1 ? `${id}-${shown}-tab` : undefined} className="settings-body">
       {shown === "webui" ? <>{webui}{!allowed && generalInstructions}</> : shown === "room" ? roomSettings : shown === "access" ? access : shown === "attachments" ? attachments : <RuntimeSections controller={controller} part={shown} />}
@@ -146,27 +156,7 @@ export function pluginName(plugin: Pick<PluginStatus, "plugin_id" | "display_nam
  * and the actions that apply. Versions, manifests and services are in
  * Diagnostics.
  */
-// newerRelease: Semantic Versioning 2.0 precedence (AT-505 RC-7), so a nightly
-// is older than the stable it leads to and newer than the previous one.
-export function newerRelease(release: string, pinned?: string): boolean {
-  const parse = (v: string) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
-  const next = parse(release), current = pinned && parse(pinned);
-  if (!next || !current) return false;
-  for (let i = 1; i <= 3; i++) {
-    const a = BigInt(next[i]), b = BigInt(current[i]);
-    if (a !== b) return a > b;
-  }
-  if (!next[4] || !current[4]) return !next[4] && Boolean(current[4]);
-  const a = next[4].split("."), b = current[4].split(".");
-  for (let i = 0; i < Math.min(a.length, b.length); i++) {
-    if (a[i] === b[i]) continue;
-    const numA = /^\d+$/.test(a[i]), numB = /^\d+$/.test(b[i]);
-    if (numA && numB) return BigInt(a[i]) > BigInt(b[i]);
-    if (numA !== numB) return numB;
-    return a[i] > b[i];
-  }
-  return a.length > b.length;
-}
+export {newerRelease};
 
 export function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {
   const t = useT();

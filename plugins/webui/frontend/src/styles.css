@@ -1327,3 +1327,9 @@ time, .ui-badge, .icon-text, .unread-bar, .pairing-code-expiry, .question-count-
 
 /* AT-460: the Language select and its ⓘ share one line under the section title. */
 .language-control { display: flex; align-items: center; gap: var(--space-2); }
+
+/* UN-6: the update dot, 8 px in the primary colour with a 2 px ring in the surface it sits on; no motion. */
+.update-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); flex: none; pointer-events: none; }
+.topbar-settings { position: relative; }
+.update-dot-button { position: absolute; top: 4px; inset-inline-end: 4px; box-shadow: var(--shadow-update-dot); }
+.update-dot-tab { margin-inline-start: var(--space-1_5); vertical-align: middle; }
