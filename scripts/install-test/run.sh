@@ -163,7 +163,10 @@ for sh_name in $shells; do
   expect_line "✓ Install Agent manager"
   expect_line "Teamup $stable1 is ready in $proj."
   expect_line "Open the page: teamup open"
-  grep -q "^✓ Set up this folder\|^– Set up this folder" "$out" && ok || bad "setup's own lines are missing"
+  expect_line "✓ Set up this folder"
+  expect_line "✓ Install Teamup $stable1 (stable)"
+  expect_no_line "– Set up this folder (already done)"
+  expect_no_line "– Install Teamup (already done)"
   expect "launcher is mode 0755" test "$(stat -c %a "$home/.local/bin/teamup")" = 755
   expect "launcher version" test "$(launcher_version)" = "$stable1"
   expect "stable channel recorded" test "$(toolchain 'd.get("channel","stable")')" = stable
@@ -295,6 +298,50 @@ expect "Agent manager added at the newest" test "$(toolchain 'd["plugins"]["team
 run_install sh --yes --dir "$proj"
 expect_rc 0
 expect_line "Teamup $stable2 is ready in $proj."
+stop_rooms
+only_stable
+
+# A-8: a step's reason is its last stderr line, never a stdout line (IS-6).
+# A stand-in launcher whose `update` prints success lines to stdout around a failure on stderr.
+new_case a8-stderr-reason
+fake=$work/case-a8-stderr-reason/fake
+mkdir -p "$fake/pkg"
+cat >"$fake/pkg/teamup" <<'FAKE'
+#!/bin/sh
+case $1 in
+  init) mkdir -p .teamup && : >.teamup/project.json ;;
+  update)
+    echo "teamup: up to date (0.9.0)"
+    echo "core: download failed: boom" >&2
+    echo "teamup.webui: 0.1.0 -> 0.9.0"
+    echo "teamup: update did not finish" >&2
+    exit 1 ;;
+esac
+FAKE
+chmod 755 "$fake/pkg/teamup"
+tar -czf "$fake/teamup_0.9.0_linux_amd64.tar.gz" -C "$fake/pkg" teamup
+(cd "$fake" && sha256sum teamup_0.9.0_linux_amd64.tar.gz >SHA256SUMS && rm -rf pkg)
+set_releases "[$(rel v0.9.0 false 0.9.0 | sed "s|$work/r-0.9.0|$fake|")]"
+run_install sh --yes --dir "$proj"
+expect_rc 1
+expect_line "✗ Choose the stable channel: core: download failed: boom"
+expect "no stdout line named as the reason" bash -c '! grep -q "^✗.*teamup.webui" "$1"' _ "$out"
+expect "temporary folder removed" no_temp_left
+only_stable
+
+# A-8: a plain re-run in a nightly project stays nightly (IS-11)
+new_case a8-nightly-rerun
+with_nightly
+run_install sh --channel nightly --plugins webui --yes --dir "$proj"
+expect_rc 0
+run_install sh --plugins webui --yes --dir "$proj"
+expect_rc 0
+expect_line "✓ Download teamup $nightly"
+expect "still nightly" test "$(toolchain 'd["channel"]')" = nightly
+expect "core still at the nightly version" test "$(toolchain 'd["core"]["version"]')" = "$nightly"
+run_install sh --channel stable --plugins webui --yes --dir "$proj"
+expect_rc 0
+expect "an explicit channel changes it" test "$(toolchain 'd.get("channel","stable")')" = stable
 stop_rooms
 only_stable
 

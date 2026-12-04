@@ -149,6 +149,16 @@ ask_yes_no() { # PROMPT -> sets $answer to 1 or 0; empty takes yes
   done
 }
 
+# IS-11: in a folder that is already a project, no --channel means the
+# recorded channel, and the question isn't asked.
+if [ -z "$channel" ] && [ -f "${dir:-.}/.teamup/project.json" ]; then
+  channel=$(sed -n 's/^.*"channel"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*$/\1/p' "${dir:-.}/.teamup/toolchain.json" 2>/dev/null | head -n 1)
+  case $channel in
+    stable | nightly) ;;
+    *) channel=stable ;;
+  esac
+fi
+
 if [ -z "$channel" ]; then
   channel=stable
   if [ "$have_tty" = 1 ]; then
@@ -332,11 +342,13 @@ teamup=$bin_dir/teamup
 step() {
   name=$1
   shift
-  if "$@" >"$tmp/step.out" 2>&1; then
+  if "$@" >"$tmp/step.out" 2>"$tmp/step.err"; then
     return 0
   fi
-  # `teamup update` ends with a summary line; the line before it names the cause.
-  reason=$(sed '/^[[:space:]]*$/d; /update did not finish$/d' "$tmp/step.out" | tail -n 1)
+  # The reason is the last line on standard error, never a line from standard
+  # output; `teamup update` ends with a summary line, and the line before it
+  # names the cause.
+  reason=$(sed '/^[[:space:]]*$/d; /update did not finish$/d' "$tmp/step.err" | tail -n 1)
   fail "$name" "${reason:-it failed.}"
 }
 
@@ -350,15 +362,27 @@ dir=$(pwd)
 
 # The project records the channel first, so `teamup setup` installs the core
 # from it (update installs the core of a project that has none yet).
+fresh=0
 if [ -f .teamup/project.json ]; then
   # A running room refuses a core update; setup starts it again below.
   "$teamup" stop >/dev/null 2>&1 || :
 else
+  fresh=1
   step "Set up this folder" "$teamup" init
+  printf '✓ Set up this folder\n'
 fi
 step "Choose the $channel channel" "$teamup" update --channel "$channel"
 
-"$teamup" setup || exit 1
+if [ "$fresh" = 1 ]; then
+  # IS-10: this script did the set-up and core steps; setup's "already done"
+  # lines for them would be misleading.
+  printf '✓ Install Teamup %s (%s)\n' "$version" "$channel"
+  { "$teamup" setup; echo $? >"$tmp/setup.rc"; } |
+    awk '$0 != "– Set up this folder (already done)" && $0 != "– Install Teamup (already done)" { print; fflush() }'
+  [ "$(cat "$tmp/setup.rc" 2>/dev/null)" = 0 ] || exit 1
+else
+  "$teamup" setup || exit 1
+fi
 
 if [ "$want_webui" = 1 ]; then
   step "Install Web UI" "$teamup" install webui@latest
