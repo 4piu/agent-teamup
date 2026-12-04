@@ -91,6 +91,10 @@ for (const width of [1440, 900, 390]) test.describe(`AT-481 A-3/A-8 Arabic catal
       await seedCatalogRoom(page, request);
       if (surface.id === "member-card-worker") await prepareWorkerCard(page);
       const view = await openArabic(page);
+      // Catalog scene helpers receive the localized Page proxy so their
+      // locators use Arabic. Register that exact object as well: some helpers
+      // settle Seen internally before this test reaches its own settle call.
+      watchSeen(view as Page);
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       await settleOpening(page);
       if (["room-receipts-popover", "room-message-actions", "emoji-picker", "dialog-image-viewer"].includes(surface.id)) {
@@ -181,6 +185,10 @@ test.describe("AT-481 A-4 phone drawer", () => {
     const fresh = await page.context().newPage();
     page = fresh;
     const arabic = await measure("ar");
+    await info.attach("phone-drawer-geometry.json", {
+      body: JSON.stringify({viewport: 390, english, arabic}, null, 2),
+      contentType: "application/json",
+    });
     mirrored(english, arabic, 390, "phone channel drawer");
   });
 });
@@ -248,7 +256,7 @@ test.describe("AT-481 A-6/A-7/A-9 RTL behavior", () => {
   test("message paragraphs, code and composer keep their own direction", async ({page}, info) => {
     test.skip(info.project.name !== "desktop", "content direction is viewport independent");
     await openArabic(page);
-    const message = page.locator(".message-content").first();
+    const message = page.locator(".message-content p").first();
     await expect(message).toHaveAttribute("dir", "auto");
     expect(await message.evaluate(element => getComputedStyle(element).direction), "English message in Arabic page").toBe("ltr");
     const mixed = await message.evaluate(element => {
@@ -274,7 +282,7 @@ test.describe("AT-481 A-6/A-7/A-9 RTL behavior", () => {
     await scroller.dispatchEvent("scroll");
     const before = await scroller.evaluate(element => element.scrollTop);
     await surfaces.find(item => item.id === "usage-popover")!.open(page);
-    await expect(page.locator(".ui-popover")).toBeVisible();
+    await expect(page.locator(".ui-popover:visible")).toBeVisible();
     const switchTo = async (language: "en" | "ar") => {
       const control = await page.context().newPage();
       await openPaired(control);
@@ -286,7 +294,7 @@ test.describe("AT-481 A-6/A-7/A-9 RTL behavior", () => {
       expect(Math.abs(await scroller.evaluate(element => element.scrollTop) - before), `scroll after ${language}`).toBeLessThanOrEqual(2);
     };
     await switchTo("ar");
-    await expect(page.locator(".ui-popover")).toHaveCount(0);
+    await expect(page.locator(".ui-popover:visible")).toHaveCount(0);
     await switchTo("en");
     await switchTo("ar");
   });

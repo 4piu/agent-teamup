@@ -26,6 +26,7 @@ const regexNames: Record<string, string[]> = {
   "^Everyone in # global": ["Everyone in # global"],
   "^Usage: [0-9]+% highest$": ["Usage: {{percent}}% highest"],
   "^Used 2 tools": ["Used {{count}} tools"],
+  "^Jump to latest": ["Jump to latest"],
   "^Asked": ["Asked"],
   "Create agent": ["Create agent"],
   "^(Edit channel|Channel details)$": ["Edit channel", "Channel details"],
@@ -35,7 +36,14 @@ function localize(name: string | RegExp) {
   if (name instanceof RegExp) {
     const names = regexNames[name.source];
     if (!names) return name;
-    const terms = names.flatMap(value => alternatives(value).length ? alternatives(value) : [value]).map(escape);
+    const {en: source, ar: target} = catalogs();
+    const terms = names.flatMap(value => {
+      const exact = alternatives(value);
+      if (exact.length) return exact.map(escape);
+      const key = Object.keys(source).find(candidate => source[candidate] === value && target[candidate]);
+      if (!key) return [escape(value)];
+      return [escape(target[key]).replace(/\\\{\\\{\s*\w+\s*\\\}\\\}/g, ".+?")];
+    });
     return new RegExp(`(?:${terms.join("|")})`);
   }
   const values = alternatives(name);
