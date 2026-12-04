@@ -412,7 +412,7 @@ func TestPluginPackageWireControlsAndRemovedRows(t *testing.T) {
 	}
 	defer finish()
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"1.2.3","idempotency_key":"second"}`},
+		{http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.session-manager","version":"1.2.3","idempotency_key":"second"}`},
 		{http.MethodPost, "/v1/plugins/teamup.webui:remove", `{"idempotency_key":"remove"}`},
 		{http.MethodPut, "/v1/plugins/teamup.webui/enablement", `{"expected_revision":0}`},
 		{http.MethodPost, "/v1/plugins/teamup.webui:disable", ""},

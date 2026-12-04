@@ -214,6 +214,23 @@ func TestUnsupportedSourceKindsFailBeforeInspection(t *testing.T) {
 	}
 }
 
+// AT-503 A-3: a name outside webui and session-manager is refused before any build.
+func TestInstallFromRefusesUnknownPluginName(t *testing.T) {
+	source := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(source, "cmd", "teamup"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", source}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	err := installFrom(project.Project{}, fromOptions{source: source, plugins: []string{"no-such-plugin"}})
+	if err == nil || err.Error() != "Unknown plugin no-such-plugin." {
+		t.Fatalf("installFrom = %v", err)
+	}
+}
+
 // LR-U2: use the real install entry point and fail after defaults publication.
 func TestLRInstallRollbackRestoresPluginConfig(t *testing.T) {
 	repository, err := filepath.Abs(filepath.Join("..", ".."))
