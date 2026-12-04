@@ -64,6 +64,31 @@ async function missingArabicGlyphs(page: Page) {
   });
 }
 
+const sceneMessages: Record<string, string> = {
+  "room-long-message": "msg_real_long",
+  "room-image-attachment": "msg_real_image",
+  "room-urgent-and-low": "msg_real_urgent",
+  "room-receipts-popover": "msg_real_eight",
+  "room-message-actions": "msg_real_urgent",
+  "emoji-picker": "msg_real_urgent",
+  "room-eight-recipients": "msg_real_eight",
+  "dialog-image-viewer": "msg_real_image",
+};
+
+async function materializeSceneMessage(page: Page, id: string) {
+  const row = page.locator(`[data-message-id="${id}"]`);
+  const scroller = page.locator("#message-scroller");
+  for (let step = 0; step <= 12; step++) {
+    await scroller.evaluate((element, ratio) => {
+      element.scrollTop = Math.round((element.scrollHeight - element.clientHeight) * ratio);
+      element.dispatchEvent(new Event("scroll"));
+    }, step / 12);
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    if (await row.isVisible()) return;
+  }
+  throw new Error(`AT-481 scene message ${id} was not materialized`);
+}
+
 test("AT-481 language choice exposes Arabic and applies lang and dir together", async ({page}, info) => {
   test.skip(info.project.name !== "desktop", "one persisted-language route is sufficient");
   await openPaired(page);
@@ -100,6 +125,8 @@ for (const width of [1440, 900, 390]) test.describe(`AT-481 A-3/A-8 Arabic catal
       if (["room-receipts-popover", "room-message-actions", "emoji-picker", "dialog-image-viewer"].includes(surface.id)) {
         await page.locator("#message-scroller").dispatchEvent(phone ? "touchmove" : "wheel");
       }
+      const sceneMessage = sceneMessages[surface.id];
+      if (sceneMessage) await materializeSceneMessage(page, sceneMessage);
       await surface.open(view as Page);
       await settleOpening(page, true);
       await settleSeen(page);

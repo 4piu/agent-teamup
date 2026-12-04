@@ -19,6 +19,15 @@ const alternatives = (name: string) => {
   const {en: source, ar: target} = catalogs();
   return [...new Set(Object.entries(source).filter(([key, value]) => value === name && target[key]).map(([key]) => target[key]))];
 };
+const translated = (name: string) => {
+  const values = alternatives(name);
+  for (const {pattern, params, target} of templates()) {
+    const match = pattern.exec(name);
+    if (match) values.push(target.replace(interpolation, (_, key) => match[params.indexOf(key) + 1] ?? ""));
+  }
+  return [...new Set(values)];
+};
+const regexTerm = (value: string) => escape(value).replace(/\\\{\\\{\s*\w+\s*\\\}\\\}/g, ".+?");
 const regexNames: Record<string, string[]> = {
   "^(Seen by|Sent)": ["Seen by", "Sent"],
   "Who has seen|Seen by": ["Who has seen this message", "Seen by"],
@@ -36,21 +45,13 @@ function localize(name: string | RegExp) {
   if (name instanceof RegExp) {
     const names = regexNames[name.source];
     if (!names) return name;
-    const {en: source, ar: target} = catalogs();
     const terms = names.flatMap(value => {
-      const exact = alternatives(value);
-      if (exact.length) return exact.map(escape);
-      const key = Object.keys(source).find(candidate => source[candidate] === value && target[candidate]);
-      if (!key) return [escape(value)];
-      return [escape(target[key]).replace(/\\\{\\\{\s*\w+\s*\\\}\\\}/g, ".+?")];
+      const values = translated(value);
+      return (values.length ? values : [value]).map(regexTerm);
     });
     return new RegExp(`(?:${terms.join("|")})`);
   }
-  const values = alternatives(name);
-  for (const {pattern, params, target} of templates()) {
-    const match = pattern.exec(name);
-    if (match) values.push(target.replace(interpolation, (_, key) => match[params.indexOf(key) + 1] ?? ""));
-  }
+  const values = translated(name);
   if (!values.length) return name;
   const unique = [...new Set(values)];
   return unique.length === 1 ? unique[0] : new RegExp(`^(?:${unique.map(escape).join("|")})$`);
