@@ -1332,4 +1332,6 @@ time, .ui-badge, .icon-text, .unread-bar, .pairing-code-expiry, .question-count-
 .update-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); flex: none; pointer-events: none; }
 .topbar-settings, .more-button { position: relative; }
 .update-dot-button { position: absolute; top: 4px; inset-inline-end: 4px; box-shadow: var(--shadow-update-dot); }
-.update-dot-tab { margin-inline-start: var(--space-1_5); vertical-align: middle; }
+/* The Plugins tab's own flex gap is the 6 px (UN-6); only the menu row's inline label needs a margin. */
+.update-dot-tab { vertical-align: middle; }
+.ui-menu-label > .update-dot-tab { margin-inline-start: var(--space-1_5); }
