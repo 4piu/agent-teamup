@@ -78,6 +78,7 @@ export class RuntimeController {
     private generation = 0;
     private request = 0;
     private releaseRequest = 0;
+    private knownSeq = 0;
     private holders = 0;
     private storageHolders = 0;
     private stopped = false;
@@ -108,12 +109,14 @@ export class RuntimeController {
         let live = true, timer: number | undefined;
         const read = async () => {
             timer = undefined;
+            const seq = ++this.knownSeq;
             try {
                 const [releases, plugins] = await Promise.all([
                     this.transport.fetchJSON<PluginReleases>("/api/v1/plugin-releases"),
                     this.transport.fetchJSON<{plugins: PluginStatus[]}>("/api/v1/plugins")]);
-                if (live && !this.stopped) this.patch({knownReleases: releases, knownPlugins: plugins.plugins});
-            } catch { if (live && !this.stopped) this.patch({knownReleases: undefined}); }
+                // A read that began before a later one (this watch's or the Plugins tab's) never overwrites it.
+                if (live && !this.stopped && seq === this.knownSeq) this.patch({knownReleases: releases, knownPlugins: plugins.plugins});
+            } catch { if (live && !this.stopped && seq === this.knownSeq) this.patch({knownReleases: undefined}); }
             if (live && !this.stopped) timer = this.transport.later(() => void read(), updateCheckInterval);
         };
         void read();
@@ -167,13 +170,13 @@ export class RuntimeController {
     dismissChangeError() { this.patch({changeError: undefined}); }
     async refreshReleases() {
         if (!this.state.open || this.stopped) return;
-        const generation = this.generation, request = ++this.releaseRequest;
+        const generation = this.generation, request = ++this.releaseRequest, seq = ++this.knownSeq;
         this.patch({releases: undefined, releasesLoading: true});
         let releases: PluginReleases;
         try { releases = await this.transport.fetchJSON<PluginReleases>("/api/v1/plugin-releases"); }
         catch { releases = {releases_state: "unreachable", plugins: []}; }
         if (generation === this.generation && request === this.releaseRequest && !this.stopped)
-            this.patch({releases, releasesLoading: false, knownReleases: releases});
+            this.patch({releases, releasesLoading: false, ...(seq === this.knownSeq ? {knownReleases: releases} : {})});
     }
     async installRelease(pluginID: string, version: string) {
         return this.releaseChange({path: "/api/v1/plugin-releases:install", body: JSON.stringify({plugin_id: pluginID, version, idempotency_key: newRequestKey()}), pluginID,

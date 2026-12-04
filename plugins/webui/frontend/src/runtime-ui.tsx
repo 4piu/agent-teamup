@@ -39,6 +39,12 @@ export function useUpdateWaiting(controller: RoomController): boolean {
   return updateWaiting(runtime.knownPlugins, runtime.knownReleases);
 }
 
+/** UN-5: the top bar's dot. Only a plugin administrator starts the reads (the room refuses them to anyone else) or sees the dot. */
+export function useUpdateDot(controller: RoomController, administrator: boolean): boolean {
+  useEffect(() => administrator ? controller.runtime.watchUpdates() : undefined, [controller, administrator]);
+  return useUpdateWaiting(controller) && administrator;
+}
+
 export function SettingsPanel({controller, close, panelRef, returnTo, webui, access, attachments, headerActions, roomSettings, generalInstructions}: {controller: RoomController; close: () => void; panelRef?: RefObject<HTMLElement | null>; returnTo?: RefObject<HTMLElement | null>; webui: ReactNode; access?: ReactNode; attachments: ReactNode; headerActions?: ReactNode; roomSettings?: ReactNode; generalInstructions?: ReactNode}) {
   const t = useT();
   const pageDirection = usePageDirection();

@@ -92,3 +92,24 @@ describe("AT-507 UN-8 phone width", () => {
     expect(row().dot).toBeUndefined();
   });
 });
+
+describe("AT-507 review: the watch's lifetime and ordering", () => {
+  it("releasing the watch while a read is in flight arms no timer and patches nothing", async () => {
+    let done!: (value: unknown) => void;
+    const {runtime, timers, dot} = setup(path => new Promise(resolve => { if (path === "/api/v1/plugin-releases") done = resolve; else resolve({plugins: installed("0.1.0")}); }));
+    const stop = runtime.watchUpdates(); await new Promise(resolve => setTimeout(resolve, 0));
+    stop(); done(releases("0.2.0")); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(timers).toHaveLength(0); expect(dot()).toBe(false); expect(runtime.current().knownReleases).toBeUndefined();
+    runtime.stop();
+  });
+  it("a watch read that began before an install's Plugins read can't bring the dot back", async () => {
+    let version = "0.1.0", release: ((value: unknown) => void) | undefined, defer = false;
+    const {runtime, dot} = setup(path => path === "/api/v1/plugin-releases" ? (defer ? new Promise(resolve => { release = resolve; }) : releases("0.2.0")) : {plugins: installed(version)});
+    await runtime.open();
+    defer = true; runtime.watchUpdates(); await new Promise(resolve => setTimeout(resolve, 0)); // the watch's read is in flight, with the old answer
+    defer = false; version = "0.2.0"; await runtime.refresh(); await runtime.refreshReleases(); // the install's refresh, then PP-11's read
+    release!(releases("0.2.0")); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(dot()).toBe(false);
+    runtime.stop();
+  });
+});

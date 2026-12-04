@@ -29,7 +29,7 @@ import {roomPermissions} from "./admin";
 import {ChannelPanel, NewChannelPanel, useMemberRemoval} from "./admin-ui";
 import {AddAgentDialog} from "./add-agent";
 import {MemberMenu} from "./member-menu";
-import {SettingsPanel, UpdateDot, useUpdateWaiting} from "./runtime-ui";
+import {SettingsPanel, UpdateDot, useUpdateDot} from "./runtime-ui";
 import type {BrowserAccess} from "./browser-session";
 import {TrustedClientSettings} from "./trusted-clients-settings";
 import {RoomInstructionsSettings} from "./room-instructions-ui";
@@ -662,8 +662,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
   const composerConnected = room.connection === "connected" && !terminalComposer;
   const permissions = snapshot ? roomPermissions(snapshot) : undefined;
   const pluginAdministration = Boolean(permissions?.pluginAdministration);
-  useEffect(() => pluginAdministration ? controller.runtime.watchUpdates() : undefined, [controller, pluginAdministration]);
-  const updateWaiting = useUpdateWaiting(controller) && pluginAdministration;
+  const updateWaiting = useUpdateDot(controller, pluginAdministration);
   const fileErrors = attachmentErrors(files, attachmentPolicy.limits);
   const canSubmit = Boolean(composerConnected && draftChannelID && unavailableRecipients.length === 0 && hasDraftContent && fileErrors.length === 0 &&
     (files.length === 0 || attachmentPolicy.limits !== undefined) &&
