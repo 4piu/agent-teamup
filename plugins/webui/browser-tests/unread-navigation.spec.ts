@@ -134,7 +134,9 @@ test("unread summary arriving after the latest page offers its captured older bo
   await (await badge(page)).click();
   await expect(article(page, "unread_60")).toBeFocused();
   await expect(article(page, "unread_60")).toBeInViewport();
-  await readMessageEnd(page, row(page, "unread_60"));
+  // AT-497: use a trusted scroll and prove the rendered article crossed the
+  // scroller edge; a one-shot relative assignment can settle short of it.
+  await readMessageEndWithWheel(page, "unread_60");
   await settleSeen(page);
   await channels(page);
   await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
