@@ -237,7 +237,7 @@ function PackageSource({runtime, controller, membersAvailable}: {runtime: Runtim
         <Input className="ui-input" id={addressID} type="text" placeholder={t("runtime.packagePlaceholder")} value={runtime.packageAddress ?? ""} onChange={event => controller.runtime.setPackageAddress(event.target.value)}/>
         <Button variant="outline" disabled={disabled || !runtime.packageAddress} onClick={() => void controller.runtime.checkPackageAddress()}>{t("runtime.check")}</Button>
         <Button variant="outline" disabled={disabled} onClick={() => file.current?.click()}>{t("runtime.chooseFile")}</Button>
-        <Input ref={file} type="file" hidden disabled={disabled} accept=".tar.gz,.tgz,application/gzip" onChange={event => {
+        <Input ref={file} type="file" hidden disabled={disabled} accept=".tar.gz,.tgz,.zip,application/gzip,application/zip" onChange={event => {
           const selected = event.target.files?.[0]; event.target.value = "";
           if (selected) void controller.runtime.checkPackageFile(selected);
         }}/>
