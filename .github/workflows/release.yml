@@ -126,10 +126,34 @@ jobs:
         if: steps.current.outputs.current == 'false'
         shell: bash
         run: |
-          # Upload the new nightly as a draft first, so a failed upload leaves
-          # the previous nightly in place; then replace the old release and tag.
-          gh release create nightly dist/* --draft --prerelease --target "$HEAD_COMMIT" \
-            --title "Teamup nightly $VERSION" --notes "Built from $HEAD_COMMIT."
-          draft="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft and .tag_name == "nightly")][0].id')"
-          gh release delete nightly --cleanup-tag --yes || true
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$draft" -F draft=false
+          # The new nightly is built as a draft under a unique tag name, so a
+          # failed upload leaves the previous nightly untouched. Only then are
+          # the old release and tag replaced.
+          fail() { echo "$*" >&2; exit 1; }
+          api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
+          # Drafts left by an earlier run that died.
+          for stale in $(api "releases?per_page=100" --jq '.[] | select(.draft and (.tag_name | startswith("nightly-"))) | .id'); do
+            api "releases/$stale" -X DELETE
+          done
+          draft_tag="nightly-$STAMP"
+          id="$(api releases -X POST -f tag_name="$draft_tag" -f target_commitish="$HEAD_COMMIT" \
+            -f name="Teamup nightly $VERSION" -f body="Built from $HEAD_COMMIT." \
+            -F draft=true -F prerelease=true --jq .id)"
+          [[ "$id" =~ ^[0-9]+$ ]] || fail "creating the draft nightly returned no release id"
+          echo "DRAFT_ID=$id" >>"$GITHUB_ENV"
+          gh release upload "$draft_tag" dist/*
+          # Replace the old nightly: only "not found" is tolerated, and the tag
+          # must be gone before the draft takes the name.
+          if api releases/tags/nightly >/dev/null 2>&1; then
+            gh release delete nightly --cleanup-tag --yes
+          fi
+          if api git/ref/tags/nightly >/dev/null 2>&1; then
+            api git/refs/tags/nightly -X DELETE
+          fi
+          if api git/ref/tags/nightly >/dev/null 2>&1; then
+            fail "the old nightly tag could not be removed"
+          fi
+          api "releases/$id" -X PATCH -f tag_name=nightly -f target_commitish="$HEAD_COMMIT" -F draft=false -F prerelease=true
+      - name: Remove an unpublished draft nightly
+        if: failure() && env.DRAFT_ID != ''
+        run: gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" -X DELETE || true

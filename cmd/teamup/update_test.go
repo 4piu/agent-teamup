@@ -96,6 +96,20 @@ func TestUpdateBothChannels(t *testing.T) {
 		}
 	}
 	var server *httptest.Server
+	// A newer stable release whose command asset is really the old build
+	// (so it reports another version) and whose core is sound.
+	const broken = "0.1.2"
+	failing := false
+	built := filepath.Join(work, "teamup-core-"+broken)
+	buildVersioned(t, "./cmd/teamup-core", built, broken)
+	coreName := "teamup-core_" + broken + "_" + platform + ".tar.gz"
+	managerName := "teamup_" + broken + "_" + platform + ".tar.gz"
+	files[coreName] = tarGz(t, built, "teamup-core")
+	files[managerName] = files["teamup_"+stable+"_"+platform+".tar.gz"]
+	for _, name := range []string{coreName, managerName} {
+		digest := sha256.Sum256(files[name])
+		sums[broken] += hex.EncodeToString(digest[:]) + "  " + name + "\n"
+	}
 	release := func(tag string, prerelease bool, version string) map[string]any {
 		assets := []map[string]string{}
 		for _, name := range []string{"teamup_" + version + "_" + platform + ".tar.gz", "teamup-core_" + version + "_" + platform + ".tar.gz"} {
@@ -107,7 +121,11 @@ func TestUpdateBothChannels(t *testing.T) {
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/releases":
-			_ = json.NewEncoder(w).Encode([]any{release("nightly", true, nightly), release("v0.1.0", false, stable)})
+			list := []any{release("nightly", true, nightly), release("v0.1.0", false, stable)}
+			if failing {
+				list = append(list, release("v"+broken, false, broken))
+			}
+			_ = json.NewEncoder(w).Encode(list)
 		case strings.HasPrefix(r.URL.Path, "/assets/"):
 			_, _ = w.Write(files[strings.TrimPrefix(r.URL.Path, "/assets/")])
 		case strings.HasPrefix(r.URL.Path, "/sums/"):
@@ -123,21 +141,6 @@ func TestUpdateBothChannels(t *testing.T) {
 	t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL+"/releases")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	oldVersion := installedManagerVersion
-	t.Cleanup(func() { installedManagerVersion = oldVersion })
-	installedManagerVersion = func() string {
-		out, err := exec.Command(filepath.Join(home, ".local", "bin", "teamup"), "version", "--json").Output()
-		if err != nil {
-			return "none"
-		}
-		var info struct {
-			Manager struct {
-				Version string `json:"version"`
-			} `json:"manager"`
-		}
-		_ = json.Unmarshal(out, &info)
-		return info.Manager.Version
-	}
 	selected, err := project.Init(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -162,4 +165,27 @@ func TestUpdateBothChannels(t *testing.T) {
 	step("", "nightly", "teamup: up to date ("+nightly+")", "core: up to date ("+nightly+")")
 	step("stable", "stable", "teamup: "+nightly+" → "+stable, "core: "+nightly+" → "+stable)
 	step("stable", "stable", "teamup: up to date ("+stable+")", "core: up to date ("+stable+")")
+
+	// A part that fails is reported, leaves its file untouched and fails the
+	// command, while the other parts still update.
+	target := filepath.Join(home, ".local", "bin", "teamup")
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing = true
+	var stdout, stderr bytes.Buffer
+	if err := updateProject(selected, "", &stdout, &stderr); err == nil {
+		t.Fatalf("a failed part must fail the update:\n%s%s", stdout.String(), stderr.String())
+	}
+	if !strings.HasPrefix(stderr.String(), "teamup: ") {
+		t.Fatalf("failure not reported on stderr: %q", stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "core: "+stable+" → "+broken {
+		t.Fatalf("core line missing: %q", stdout.String())
+	}
+	after, err := os.ReadFile(target)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("a failed update changed the teamup command (%v)", err)
+	}
 }

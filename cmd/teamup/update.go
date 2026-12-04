@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -51,8 +50,29 @@ func runUpdate(args []string) error {
 	return updateProject(selected, channel, os.Stdout, os.Stderr)
 }
 
-// installedManagerVersion is the version of the teamup command in use.
-var installedManagerVersion = func() string { return buildinfo.Current().Version }
+// installedManagerVersion is the version of the teamup command that
+// `teamup update` replaces, ~/.local/bin/teamup (RC-9), or "none".
+func installedManagerVersion() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "none"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, filepath.Join(home, ".local", "bin", "teamup"), "version", "--json").Output()
+	if err != nil {
+		return "none"
+	}
+	var info struct {
+		Manager struct {
+			Version string `json:"version"`
+		} `json:"manager"`
+	}
+	if json.Unmarshal(out, &info) != nil || info.Manager.Version == "" {
+		return "none"
+	}
+	return info.Manager.Version
+}
 
 type updatePart struct {
 	label, pkg, installed string
