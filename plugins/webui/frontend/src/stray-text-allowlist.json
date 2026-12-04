@@ -181,8 +181,13 @@
   },
   {
     "file": "markdown.ts",
-    "text": "<pre tabindex=\"0\" role=\"group\" aria-label=\"",
+    "text": "<pre dir=\"ltr\" tabindex=\"0\" role=\"group\" aria-label=\"",
     "reason": "HTML markup built by the renderer; its texts are keyed"
+  },
+  {
+    "file": "markdown.ts",
+    "text": "<code dir=\"ltr\">",
+    "reason": "HTML markup that preserves the physical direction of inline code"
   },
   {
     "file": "motion.ts",

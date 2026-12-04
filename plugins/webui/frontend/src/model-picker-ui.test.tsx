@@ -18,7 +18,7 @@ describe("the model picker (OpenCode screen, D4)", () => {
   it("marks the chosen model, says which it is, and offers the default row only when given one", () => {
     const markup = html("opencode/flint-40b-free");
     expect(markup.match(/aria-selected="true"/g)).toHaveLength(1);
-    expect(markup).toMatch(/aria-label="opencode\/flint-40b-free"[^>]*>flint-40b-free</);
+    expect(markup).toMatch(/aria-label="opencode\/flint-40b-free"[^>]*><bdi dir="auto">flint-40b-free</);
     expect(markup).toContain("Selected: flint-40b-free");
     expect(html("", "Default (opencode/flint-40b-free)")).toContain("Default (opencode/flint-40b-free)");
     expect(html("")).not.toContain("Default (");

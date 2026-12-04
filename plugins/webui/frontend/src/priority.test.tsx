@@ -113,6 +113,7 @@ describe("AT-457 the chevron's gap", () => {
     expect(css("shadcn.css")).toMatch(/\.composer \.priority-field select\[data-slot="native-select"\] \{ padding-inline-end: var\(--space-10\); \}/);
     const phone = css("phone.css").split("\n").find((line) => line.includes(".composer .priority-field select {"))!;
     expect(phone).toContain("width: auto !important");
-    expect(phone).toContain("padding: 0 var(--space-10) 0 var(--space-2_5) !important");
+    expect(phone).toContain("padding-block: 0 !important");
+    expect(phone).toContain("padding-inline: var(--space-2_5) var(--space-10) !important");
   });
 });

@@ -45,7 +45,7 @@ describe("SearchResultBody: the files line (MB-5b)", () => {
   } as unknown as Message;
   it("trims only the first matched name; the second is shown whole from its start with its match marked", () => {
     const html = renderToStaticMarkup(<SearchResultBody message={message} />);
-    const names = [...html.matchAll(/<span class="search-file-name">(.*?)<\/span>/g)].map((match) => match[1]);
+    const names = [...html.matchAll(/<span class="search-file-name" dir="auto">(.*?)<\/span>/g)].map((match) => match[1]);
     expect(names).toHaveLength(2);
     expect(names[0]).toContain("…");
     expect(names[0]).not.toContain("quarterly");
