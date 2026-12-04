@@ -1,4 +1,4 @@
-import {useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
+import {useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode} from "react";
 import type {ConfigDocument, ConfigEntry} from "./config-settings";
 import {changedElsewhereText, configSaveFailure, type ConfigEdit, type ConfigFailure, type ConfigSettingsStore} from "./config-settings";
 import {IconButton} from "./icons";
@@ -7,37 +7,6 @@ import {useSay, words} from "./words";
 import {Alert, Button, FormDisclosure, FormRow, FormSection, Input, Select, Switch} from "./ui";
 
 import {boundsWords, changeUnit, configNumber, formatSettingValue, openingNumber, unitChoices} from "./config-units";
-
-// Page tips supplement the room catalog. A null tip omits help for that key.
-const settingTips: Partial<Record<string, string | null>> = {
-  display_name: "config.tip.display_name",
-  on_demand: "config.tip.on_demand",
-  idle_timeout_ms: null,
-  allow_dismissed_rejoin: "config.tip.allow_dismissed_rejoin",
-  max_message_bytes: null,
-  land_message_count: "config.tip.land_message_count",
-  excerpt_bytes: "config.tip.excerpt_bytes",
-  max_tool_result_bytes: null,
-  normal_delay_ms: "config.tip.normal_delay_ms",
-  low_delay_ms: "config.tip.low_delay_ms",
-  fetch_interval_ms: null,
-  max_attachment_bytes: null,
-  max_message_attachments: null,
-  attachments_warn_bytes: "config.tip.attachments_warn_bytes",
-  usage_warn_percent: "config.tip.usage_warn_percent",
-  log_max_bytes: null,
-  log_keep: null,
-  backup_keep: "config.tip.backup_keep",
-  connection_timeout_ms: null,
-  dormant_probe_interval_ms: null,
-  event_batch_window_ms: null,
-  event_retention_ms: "config.tip.event_retention_ms",
-  max_replay_events: "config.tip.max_replay_events",
-  idempotency_ttl_ms: null,
-  service_change_rate_per_s: null,
-  service_change_burst: null,
-  format_version: null,
-};
 
 const limitResumeChoices = ["always", "mail", "never"] as const;
 
@@ -77,8 +46,22 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
   const root = useRef<HTMLDivElement>(null);
   const advancedID = useId();
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const rows = (group: ConfigEntry["group"]) => document?.entries.filter(entry => entry.group === group)
-    .map(entry => <ConfigEntryField key={entry.key} entry={entry} document={document} store={store} />);
+  // B-7: a switch's current state on the page (its unsaved draft, else its saved value) decides whether the rows shown with it appear.
+  const [switches, setSwitches] = useState<Record<string, boolean>>({});
+  const reportSwitch = useCallback((key: string, on: boolean) => setSwitches(current => current[key] === on ? current : {...current, [key]: on}), []);
+  const shown = (entry: ConfigEntry): boolean => {
+    const key = entry.shown_with;
+    if (!key) return true;
+    return switches[key] ?? document?.entries.find(value => value.key === key)?.saved === true;
+  };
+  // B-8: the person's choice of "After a wait" while the saved value is Never; the wait row then opens with the default as an unsaved draft.
+  const [lowWait, setLowWait] = useState(false);
+  const lowSaved = document?.entries.find(entry => entry.key === "low_delay_ms")?.saved;
+  useEffect(() => { if (lowSaved !== -1) setLowWait(false); }, [lowSaved]);
+  const rows = (group: ConfigEntry["group"]) => document?.entries.filter(entry => entry.group === group && shown(entry)).flatMap(entry => entry.key === "low_delay_ms"
+    ? [<LowPriorityChoice key="low_priority_choice" entry={entry} document={document} store={store} wait={lowSaved !== -1 || lowWait} onWait={() => setLowWait(true)} onOnly={() => setLowWait(false)} />,
+      ...(lowSaved !== -1 || lowWait ? [<ConfigEntryField key={entry.key} entry={entry} document={document} store={store} onSwitch={reportSwitch} />] : [])]
+    : [<ConfigEntryField key={entry.key} entry={entry} document={document} store={store} onSwitch={reportSwitch} />]);
   const advanced = rows("advanced");
   return <div className="config-settings" ref={root}>
     {view.error && <Alert tone="error" title={say(view.error)} action={{label: t("config.retry"), onClick: () => void store.load()}} />}
@@ -98,18 +81,18 @@ export function ConfigSettings({store, roomInstructions, restartControl}: {
   </div>;
 }
 
-export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; document: ConfigDocument; store: ConfigSettingsStore}) {
+export function ConfigEntryField({entry, document, store, onSwitch}: {entry: ConfigEntry; document: ConfigDocument; store: ConfigSettingsStore; onSwitch?: (key: string, on: boolean) => void}) {
   const t = useT();
   const say = useSay();
   const view = useSyncExternalStore(store.subscribe,store.current,store.current);
   const [base,setBase] = useState({entry,revision:document.revision});
-  const initial = (entry: ConfigEntry) => typeof entry.saved === "number" ? openingNumber(entry.saved === entry.never_value ? 0 : entry.saved,entry.unit) : {number:draftValue(entry),factor:1};
+  // B-8: a saved Never (-1) has no number of its own; the wait row opens with the entry's default.
+  const initial = (entry: ConfigEntry) => typeof entry.saved === "number" ? openingNumber(entry.saved === entry.never_value && typeof entry.default === "number" ? entry.default : entry.saved,entry.unit) : {number:draftValue(entry),factor:1};
   const [draft,setDraft] = useState(()=>initial(entry).number);
   const [factor,setFactor] = useState(()=>initial(entry).factor);
-  const [never,setNever] = useState(entry.never_value !== null && entry.saved === entry.never_value);
-  const resetDraft = (entry: ConfigEntry) => {const value=initial(entry);setDraft(value.number);setFactor(value.factor);setNever(entry.never_value !== null && entry.saved===entry.never_value);};
+  const resetDraft = (entry: ConfigEntry) => {const value=initial(entry);setDraft(value.number);setFactor(value.factor);};
   const numeric = typeof entry.default === "number";
-  const draftWire = numeric ? configNumber({number:draft,factor},never,entry.never_value) : typeof entry.default === "boolean" ? draft === "true" : draft === "" ? (entry.default === null ? null : "") : draft;
+  const draftWire = numeric ? configNumber({number:draft,factor},false,entry.never_value) : typeof entry.default === "boolean" ? draft === "true" : draft === "" ? (entry.default === null ? null : "") : draft;
   const [failure,setFailure] = useState<ConfigFailure>();
   const [saved,setSaved] = useState(false);
   const lastEdit = useRef<ConfigEdit>(undefined);
@@ -118,6 +101,8 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const currentDraft = draft;
   const changed = dirty && document.revision !== base.revision;
   const id = useId();
+  const isSwitch = entry.unit === "boolean";
+  useEffect(()=>{if (isSwitch) onSwitch?.(entry.key,draft==="true");},[isSwitch,onSwitch,entry.key,draft]);
   const reloaded = useRef(view.reloadVersion);
   useEffect(()=>{
     if (reloaded.current === view.reloadVersion) return;
@@ -160,11 +145,11 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
   const choices = unitChoices(entry.unit);
   const label = hasKey(`room.setting.${entry.key}.label`) ? t(`room.setting.${entry.key}.label`) : entry.label;
   const meaning = hasKey(`room.setting.${entry.key}.help`) ? t(`room.setting.${entry.key}.help`) : entry.meaning;
-  const tip = settingTips[entry.key];
-  const help = tip !== undefined ? (tip === null ? null : t(tip)) : <><p>{meaning}</p><p>{t("config.default", {value: entry.unit === "choice" ? t(`config.limitResume.${entry.default}`) : formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
+  // B-10: every entry's ⓘ is the room's text for it, then its default.
+  const help = <><p>{meaning}</p><p>{t("config.default", {value: entry.unit === "choice" ? t(`config.limitResume.${entry.default}`) : formatSettingValue(entry.default,entry.unit,entry.never_value)})}</p></>;
   // W-2: a unit suffix sits inside the field's own line, never wrapped under it.
   const unitSuffix = entry.unit === "percent" ? "%" : entry.unit === "per_second" ? t("config.perSecond") : undefined;
-  const field = <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} disabled={never} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>;
+  const field = <Input className="ui-input" id={id} aria-label={label} type={numeric ? "number" : "text"} step={numeric ? 1 : undefined} readOnly={saving} value={currentDraft} onChange={event=>edit(event.target.value)}/>;
   return <FormRow className="config-entry" data-config-key={entry.key} label={label} htmlFor={entry.unit === "format" ? undefined : id} help={help}>
     {entry.unit === "format" ? <p className="config-value" tabIndex={-1}>{formatSettingValue(entry.saved,entry.unit)}</p> : <form className="config-entry-form" data-with-unit={choices.length > 0 ? "true" : undefined} noValidate onSubmit={event=>{event.preventDefault();void submit();}}>
       {entry.unit === "boolean"
@@ -176,8 +161,7 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
         : unitSuffix
           ? <span className="config-field-unit">{field}<span>{unitSuffix}</span></span>
           : field}
-      {choices.length > 0 && <Select aria-label={t("config.unitFor", {label})} value={choices.find(choice=>choice.factor===factor)?.label} disabled={never || saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
-      {entry.never_value !== null && <Switch aria-label={t("config.never")} label={t("config.never")} checked={never} disabled={saving} onChange={event=>{if (!dirty) setBase({entry,revision:document.revision});setNever(event.target.checked);setFailure(undefined);setSaved(false);}}/>}
+      {choices.length > 0 && <Select aria-label={t("config.unitFor", {label})} value={choices.find(choice=>choice.factor===factor)?.label} disabled={saving} onChange={event=>{const next=changeUnit({number:draft,factor},choices.find(choice=>choice.label===event.target.value)!.factor);edit(next.number);setFactor(next.factor);}}>{choices.map(choice=><option key={choice.factor} value={choice.label}>{choice.label}</option>)}</Select>}
       {dirty && <Button variant="outline" type="submit" disabled={!!view.saving || view.reloading}>{saving?t("config.saving"):t("config.save")}</Button>}
       <span className="config-save-status" role="status">{saved ? t("config.saved") : ""}</span>
     </form>}
@@ -185,6 +169,45 @@ export function ConfigEntryField({entry, document, store}: {entry: ConfigEntry; 
     {changed && !saving && <Alert tone="warning" title={changedElsewhereText()} detail={<Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>void reloadField()}>{t("config.reload")}</Button>}/>}
     {failure && <div role="alert" className="validation-error">{failure.messages.map((line,index)=><p key={index}>{say(line)}</p>)}
       {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={()=>failure.action==="reload"?void store.reload():void submit(true)}>{failure.action==="reload"?t("config.reload"):t("config.retry")}</Button>}
+    </div>}
+  </FormRow>;
+}
+
+/**
+ * B-8: low priority as a choice. "Only with other messages" is the stored value -1 and saves at once; "After a wait" shows the wait row,
+ * and nothing is saved until that row's own Save. The wait row sits under this one (ConfigSettings) only while the wait is chosen.
+ */
+function LowPriorityChoice({entry, document, store, wait, onWait, onOnly}: {entry: ConfigEntry; document: ConfigDocument; store: ConfigSettingsStore; wait: boolean; onWait: () => void; onOnly: () => void}) {
+  const t = useT();
+  const say = useSay();
+  const view = useSyncExternalStore(store.subscribe, store.current, store.current);
+  const id = useId();
+  const [pendingOnly, setPendingOnly] = useState(false);
+  const [failure, setFailure] = useState<ConfigFailure>();
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { if (!saved) return; const timer = window.setTimeout(() => setSaved(false), 3000); return () => window.clearTimeout(timer); }, [saved]);
+  const saving = view.saving === entry.key && pendingOnly;
+  const only = async () => {
+    setFailure(undefined); setSaved(false);
+    if (entry.saved === entry.never_value) { onOnly(); return; }
+    setPendingOnly(true);
+    try {
+      await store.save({expected_revision: document.revision, values: {[entry.key]: entry.never_value}});
+      onOnly(); setSaved(true);
+    } catch (error) { setFailure(configSaveFailure(error, entry.key)); }
+    finally { setPendingOnly(false); }
+  };
+  const value = pendingOnly || !wait ? "only" : "wait";
+  return <FormRow className="config-entry" data-config-key="low_priority" label={t("config.lowPriority.label")} htmlFor={id} help={<p>{t("config.lowPriority.help")}</p>}>
+    <div className="config-entry-form">
+      <Select id={id} aria-label={t("config.lowPriority.label")} value={value} disabled={!!view.saving || view.reloading} onChange={event => { if (event.target.value === "only") void only(); else { setFailure(undefined); onWait(); } }}>
+        <option value="wait">{t("config.lowPriority.wait")}</option>
+        <option value="only">{t("config.lowPriority.only")}</option>
+      </Select>
+      <span className="config-save-status" role="status">{saving ? t("config.saving") : saved ? t("config.saved") : ""}</span>
+    </div>
+    {failure && <div role="alert" className="validation-error">{failure.messages.map((line, index) => <p key={index}>{say(line)}</p>)}
+      {failure.action && <Button variant="outline" disabled={!!view.saving || view.reloading} onClick={() => failure.action === "reload" ? void store.reload() : void only()}>{failure.action === "reload" ? t("config.reload") : t("config.retry")}</Button>}
     </div>}
   </FormRow>;
 }

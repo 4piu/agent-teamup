@@ -6,7 +6,7 @@ import {fullTime, formatTime} from "./time-format";
 import type {Member} from "./types";
 import type {Notice} from "./ui";
 import type {ConfigSettingsStore} from "./config-settings";
-import {UsageDismissals, usageLines, usageRefreshMilliseconds, usageWarnPercent, type UsageLine} from "./usage-summary";
+import {UsageDismissals, usageLines, usageRefreshMilliseconds, usageWarnPercent, usageWarningOn, type UsageLine} from "./usage-summary";
 import {Presence} from "./presence";
 import {i18n, t, useT} from "./i18n";
 
@@ -28,7 +28,8 @@ export function useUsageSummary(members: ReadonlyArray<Member>, config: ConfigSe
     const timer = setInterval(() => setTick((value) => value + 1), usageRefreshMilliseconds);
     return () => clearInterval(timer);
   }, [config]);
-  const warn = usageWarnPercent(view.document?.entries);
+  // B-11: with the warning switched off no line warns: no notice and no warning tone, while the meter still shows usage.
+  const warn = usageWarningOn(view.document?.entries) ? usageWarnPercent(view.document?.entries) : Number.POSITIVE_INFINITY;
   useT(); // re-render on a language switch
   const language = i18n.language;
   const lines = useMemo(() => usageLines(members, now(), warn), [members, warn, tick, language]);

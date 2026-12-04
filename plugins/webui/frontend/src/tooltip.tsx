@@ -115,6 +115,6 @@ export function TooltipLayer() {
   // The render in which the tip goes away still has it in `last`, so the same element carries on into its close and is never taken off in between.
   const shown = tip ?? leaving ?? (last.current && motionOn() ? last.current : undefined);
   if (!shown) return null;
-  return <div ref={box} data-closing={tip ? undefined : ""} onAnimationEnd={() => { if (!tip) doneLeaving(); }} className="tooltip-layer fixed z-tooltip w-max max-w-72 rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md" aria-hidden="true"
+  return <div ref={box} data-closing={tip ? undefined : ""} onAnimationEnd={() => { if (!tip) doneLeaving(); }} className="tooltip-layer fixed z-tooltip w-max max-w-72 whitespace-pre-line rounded-md bg-tooltip px-2 py-1 text-sm leading-sm font-medium text-tooltip-foreground pointer-events-none shadow-md" aria-hidden="true"
     style={position ? {left: position.left, top: position.top} : {left: 0, top: 0, visibility: "hidden"}}>{shown.text}</div>;
 }

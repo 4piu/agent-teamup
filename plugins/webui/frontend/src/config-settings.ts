@@ -10,6 +10,8 @@ export interface ConfigEntry {
   unit: ConfigUnit; minimum: number | null; maximum: number | null; never_value: number | null;
   key: string; saved: unknown; running: unknown; default: unknown;
   start_only: boolean; applies_at_next_start: boolean; meaning: string;
+  /** S-2: the key of a boolean entry whose `true` makes this entry matter; the page shows it only then. */
+  shown_with?: string | null;
 }
 export interface ConfigDocument extends ConfigBase {problems: string[]; entries: ConfigEntry[]; files_edited?: boolean}
 

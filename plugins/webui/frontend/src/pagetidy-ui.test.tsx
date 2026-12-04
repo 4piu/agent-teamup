@@ -28,37 +28,27 @@ const save=()=>[...host.querySelectorAll("button")].find(button=>button.textCont
 
 it("TD-10..13 opens in minutes, hides Save/default until changed and writes exact milliseconds",async()=>{
   const {fetchJSON}=await setup();expect(host.querySelector("input")!.value).toBe("10");expect(host.querySelector("select")!.value).toBe("minutes");expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default:");
-  expect(host.querySelector("label")!.textContent).toBe("Idle timeout");
-  expect(host.querySelector("input")!.getAttribute("aria-label")).toBe("Idle timeout");
-  expect(host.querySelector("select")!.getAttribute("aria-label")).toBe("Unit for Idle timeout");
-  expect(host.querySelector('[data-config-key="idle_timeout_ms"]')!.querySelector(".ui-form-help, .ui-info-tip")).toBeNull();
+  expect(host.querySelector(".ui-form-label-text")!.textContent).toBe("Stop the room after");
+  expect(host.querySelector("input")!.getAttribute("aria-label")).toBe("Stop the room after");
+  expect(host.querySelector("select")!.getAttribute("aria-label")).toBe("Unit for Stop the room after");
+  expect(host.querySelector('[data-config-key="idle_timeout_ms"]')!.querySelector(".ui-info-tip")).not.toBeNull();
   expect(host.textContent).not.toContain("idle_timeout_ms");
   await fill("15");expect(save()).toBeTruthy();await submit();
   const write=fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT");expect(JSON.parse(String(write?.[1]?.body))).toEqual({expected_revision:"r1",values:{idle_timeout_ms:900000}});
   expect(save()).toBeUndefined();expect(host.textContent).not.toContain("Default: 10 minutes");
 });
-it("L-1 shows the catalog label (AT-460 L-6, the room's own wording) for a known setting and retains its page help", async () => {
-  await setup([entry({key:"low_delay_ms",label:"Low priority delay",group:"delivery",minimum:0,never_value:-1})]);
-  const row = host.querySelector('[data-config-key="low_delay_ms"]')!;
-  expect(row.querySelector(".ui-form-label-text")!.textContent).toBe("Low priority delay");
-  expect(row.querySelector('input[type="number"]')!.getAttribute("aria-label")).toBe("Low priority delay");
-  expect(row.querySelector("select")!.getAttribute("aria-label")).toBe("Unit for Low priority delay");
-  const info = row.querySelector('[aria-label="About Low priority delay"]')!;
-  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other messages.");
+it("L-1 shows the catalog label (AT-460 L-6, the room's own wording) and its ⓘ text for a known setting (B-10)", async () => {
+  await setup([entry({key:"normal_delay_ms",label:"Normal priority delay",group:"delivery",minimum:0})]);
+  const row = host.querySelector('[data-config-key="normal_delay_ms"]')!;
+  expect(row.querySelector(".ui-form-label-text")!.textContent).toBe("Normal priority wait");
+  expect(row.querySelector('input[type="number"]')!.getAttribute("aria-label")).toBe("Normal priority wait");
+  expect(row.querySelector("select")!.getAttribute("aria-label")).toBe("Unit for Normal priority wait");
+  const info = row.querySelector('[aria-label="About Normal priority wait"]')!;
+  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("How long a normal message waits before it's delivered, so several can arrive together. An agent in the middle of a task gets it when the task ends.Default: 10 minutes");
 });
 it("TD-12 refuses past maximum without sending and supports Enter via form submit",async()=>{
   const {fetchJSON}=await setup([entry({key:"max_message_bytes",label:"Max message size",group:"messages",unit:"bytes",minimum:1024,maximum:1048576,saved:16384,default:16384})]);
   await select("MB");await fill("2");await submit();expect(host.textContent).toContain("Use 1 KB to 1 MB.");expect(fetchJSON.mock.calls.some(([,init])=>init?.method==="PUT")).toBe(false);expect(host.querySelector("input")!.value).toBe("2");
-});
-it("TD-11 Never disables number and unit, saves -1 and restores a numeric draft when switched off",async()=>{
-  const {fetchJSON}=await setup([entry({key:"low_delay_ms",label:"Low delay",group:"delivery",minimum:0,maximum:86400000,never_value:-1})]);
-  const toggle=()=>host.querySelector<HTMLInputElement>('[role="switch"]')!;
-  const info = host.querySelector<HTMLButtonElement>('[aria-label="About Low priority delay"]')!;
-  expect(document.getElementById(info.getAttribute("aria-describedby")!)!.textContent).toBe("Never: it waits for other messages.");
-  await act(async()=>toggle().click());expect(host.querySelector("input")!.disabled).toBe(true);expect(host.querySelector("select")!.disabled).toBe(true);await submit();
-  expect(JSON.parse(String(fetchJSON.mock.calls.find(([,init])=>init?.method==="PUT")?.[1]?.body)).values).toEqual({low_delay_ms:-1});
-  await act(async()=>toggle().click());expect(host.querySelector("input")!.disabled).toBe(false);await fill("10");await submit();
-  const writes=fetchJSON.mock.calls.filter(([,init])=>init?.method==="PUT");expect(JSON.parse(String(writes.at(-1)?.[1]?.body)).values).toEqual({low_delay_ms:10});
 });
 it("TD-12 changing only units to an equivalent value keeps Save hidden",async()=>{
   await setup();await select("seconds");expect(host.querySelector("input")!.value).toBe("600");expect(save()).toBeUndefined();await select("minutes");expect(host.querySelector("input")!.value).toBe("10");

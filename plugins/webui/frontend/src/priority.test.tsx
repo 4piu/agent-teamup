@@ -1,7 +1,7 @@
 import {readFileSync} from "node:fs";
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {composerPriorities, createMessageRequest, priorityAfterSend, priorityExplanation, readLastPriority, rememberPriority, type PriorityDelays} from "./composition";
+import {composerPriorities, createMessageRequest, priorityAfterSend, priorityExplanation, priorityTooltip, readLastPriority, rememberPriority, type PriorityDelays} from "./composition";
 import {LocalValue} from "./local-value";
 import {MessageRow} from "./message-row";
 import {PriorityField} from "./priority-field";
@@ -28,7 +28,7 @@ describe("the composer's priority choice", () => {
     const delays = {normal_delay_ms: 60_000, low_delay_ms: 1_800_000};
     for (const priority of composerPriorities) {
       const markup = field(priority, false, delays);
-      const text = priorityExplanation(priority, delays).replace(/'/g, "&#x27;");
+      const text = priorityTooltip(delays).replace(/'/g, "&#x27;");
       expect(markup).toContain(`data-tooltip="${text}"`);
       expect(markup).toContain(`<span id="priority-explanation" class="visually-hidden">${text}</span>`);
       expect(markup).toContain('aria-describedby="priority-explanation"');
@@ -37,9 +37,19 @@ describe("the composer's priority choice", () => {
     expect(field("low")).not.toMatch(/<option[^>]*title=/);
   });
 
+  it("B-12 lists all three priorities, in order, whichever is selected", () => {
+    const delays = {normal_delay_ms: 60_000, low_delay_ms: 1_800_000};
+    expect(priorityTooltip(delays).split("\n")).toEqual([
+      "Urgent: Arrives now, even mid-task.",
+      "Normal: Arrives in about 1 minute; an agent in the middle of a task gets it when the task ends.",
+      "Low: Arrives in about 30 minutes; an agent in the middle of a task gets it when the task ends.",
+    ]);
+    expect(priorityTooltip({normal_delay_ms: 60_000, low_delay_ms: -1}).split("\n")[2]).toBe("Low: Arrives only with other messages.");
+  });
+
   it("words each priority from the delay settings", () => {
     const at = (normal_delay_ms: number, low_delay_ms: number) => ({normal_delay_ms, low_delay_ms});
-    const after = (when: string) => `Arrives in about ${when}; busy agents get it after their task.`;
+    const after = (when: string) => `Arrives in about ${when}; an agent in the middle of a task gets it when the task ends.`;
     expect(priorityExplanation("urgent", at(60_000, 1_800_000))).toBe("Arrives now, even mid-task.");
     expect(priorityExplanation("normal", at(60_000, 1_800_000))).toBe(after("1 minute"));
     expect(priorityExplanation("low", at(60_000, 1_800_000))).toBe(after("30 minutes"));

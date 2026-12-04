@@ -68,3 +68,11 @@ describe("the locale catalogs", () => {
     });
   }
 });
+
+// AT-500 B-13: no text the page shows says "wake", "wakes", "woken" or "waking", in any catalog.
+describe("the page never says wake", () => {
+  for (const name of files) it(name, () => {
+    const found = Object.entries(read(name)).filter(([, text]) => /\bwak(e|es|ing)\b|\bwoken\b/i.test(String(text))).map(([key]) => key);
+    expect(found).toEqual([]);
+  });
+});

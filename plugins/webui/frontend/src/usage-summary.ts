@@ -50,6 +50,11 @@ export function usageWarnPercent(entries: ReadonlyArray<{key: string; running: u
   return typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 100 ? value : defaultUsageWarnPercent;
 }
 
+/** B-11: the room's usage warning switch from the configuration document's entries; on while it can't be read. */
+export function usageWarningOn(entries: ReadonlyArray<{key: string; running: unknown}> | undefined): boolean {
+  return entries?.find((entry) => entry.key === "usage_warning")?.running !== false;
+}
+
 /** U-7: one line per (`bucket_id`, `slot`) across every member, in the layout sheet's order. */
 export function usageLines(members: ReadonlyArray<Member>, now: number, warnPercent: number): UsageLine[] {
   const groups = new Map<string, RuntimeLimitWindow[]>();

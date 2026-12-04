@@ -88,7 +88,7 @@ it("R-2 presents format_version as a read-only format marker", async()=>{
   expect(field("format_version").querySelector("input,button:not(.ui-info-tip),form")).toBeNull();
   expect(field("format_version").textContent).not.toContain("Default:");expect(field("format_version").querySelector(".config-value")!.textContent).toBe("2");
   expect(field("format_version").querySelector(".ui-form-label-text")!.textContent).toBe("File format");
-  expect(tipText(field("format_version"))).toBe("");
+  expect(tipText(field("format_version"))).toBe("The settings file's format version. It can't be changed here.Default: 2");
 });
 
 it("R-4 field Reload replaces only its draft while page Reload keeps other drafts", async()=>{
@@ -217,20 +217,66 @@ it("W-2 puts a unit suffix inside the field's own line, after its input, never a
   expect(field("plain").querySelector(".config-field-unit")).toBeNull();
 });
 
-it("AT-459 the idle reminder and idle notice settings render from the catalog with their labels, tips and minute units", async () => {
-  const entry = (key: string, label: string, meaning: string, saved: number): ConfigEntry => ({label, group: "delivery", unit: "duration_ms", minimum: 60000, maximum: 86400000, never_value: null, key, saved, running: saved, default: saved, start_only: false, applies_at_next_start: false, meaning});
+it("AT-459 the idle reminder and idle notice rows render from the catalog with their labels, tips and minute units, each under its switch (B-7)", async () => {
+  const entry = (key: string, label: string, meaning: string, saved: number, shown_with: string): ConfigEntry => ({label, group: "delivery", unit: "duration_ms", minimum: 60000, maximum: 86400000, never_value: null, key, saved, running: saved, default: saved, start_only: false, applies_at_next_start: false, meaning, shown_with});
+  const switchEntry = (key: string, saved: boolean): ConfigEntry => ({label: key, group: "delivery", unit: "boolean", minimum: null, maximum: null, never_value: null, key, saved, running: saved, default: true, start_only: false, applies_at_next_start: false, meaning: key, shown_with: null});
   const entries = [
-    entry("idle_reminder_after_ms", "Idle reminder", "Wakes an idle agent that still owes a reply.", 900000),
-    entry("idle_notice_after_ms", "Idle notice", "Tells the sender if the agent stays idle.", 300000),
+    switchEntry("idle_reminder", true), entry("idle_reminder_after_ms", "Idle reminder", "old", 900000, "idle_reminder"),
+    switchEntry("idle_notice", true), entry("idle_notice_after_ms", "Idle notice", "old", 300000, "idle_notice"),
   ];
   const store = new ConfigSettingsStore({fetchJSON: async () => ({...doc(), entries})} as unknown as RoomTransport);
   await act(async () => root.render(<ConfigSettings store={store} />));
   const section = [...host.querySelectorAll(".ui-form-section")].find(item => item.querySelector("legend")?.textContent === "Messages and delivery")!;
   const rows = [...section.querySelectorAll(".ui-form-group > .ui-form-row")];
-  expect(rows.map(row => row.getAttribute("data-config-key"))).toEqual(["idle_reminder_after_ms", "idle_notice_after_ms"]);
-  expect(rows.map(row => row.querySelector(".ui-form-label-text")?.textContent)).toEqual(["Idle reminder", "Idle notice"]);
-  expect(rows.map(tipText)).toEqual(["Wakes an idle agent that still owes a reply.Default: 15 minutes", "Tells the sender if the agent stays idle.Default: 5 minutes"]);
-  expect(rows.map(row => [row.querySelector<HTMLInputElement>("input")!.value, row.querySelector<HTMLSelectElement>("select")!.selectedOptions[0].textContent])).toEqual([["15", "minutes"], ["5", "minutes"]]);
+  expect(rows.map(row => row.getAttribute("data-config-key"))).toEqual(["idle_reminder", "idle_reminder_after_ms", "idle_notice", "idle_notice_after_ms"]);
+  const timed = [rows[1], rows[3]];
+  expect(timed.map(row => row.querySelector(".ui-form-label-text")?.textContent)).toEqual(["Remind after", "Notify after"]);
+  expect(timed.map(tipText)).toEqual(["How long the agent sits idle before it's reminded.Default: 15 minutes", "How long after the reminder the person who asked is told. With reminders off, it counts from when the agent went idle.Default: 5 minutes"]);
+  expect(timed.map(row => [row.querySelector<HTMLInputElement>("input")!.value, row.querySelector<HTMLSelectElement>("select")!.selectedOptions[0].textContent])).toEqual([["15", "minutes"], ["5", "minutes"]]);
+});
+it("B-7 a row shown with a switch follows the switch's current state before Save, keeps its saved value and drops its draft when hidden", async () => {
+  const switchEntry: ConfigEntry = {label: "Remind idle agents", group: "delivery", unit: "boolean", minimum: null, maximum: null, never_value: null, key: "idle_reminder", saved: true, running: true, default: true, start_only: false, applies_at_next_start: false, meaning: "m", shown_with: null};
+  const timed: ConfigEntry = {label: "Remind after", group: "delivery", unit: "duration_ms", minimum: 60000, maximum: 86400000, never_value: null, key: "idle_reminder_after_ms", saved: 900000, running: 900000, default: 900000, start_only: false, applies_at_next_start: false, meaning: "m", shown_with: "idle_reminder"};
+  const fetchJSON = vi.fn(async (_path: string, init?: RequestInit): Promise<unknown> => {
+    if (init?.method === "PUT") {switchEntry.saved = switchEntry.running = JSON.parse(String(init.body)).values.idle_reminder; return {};}
+    return {...doc(), entries: [switchEntry, timed]};
+  });
+  const store = new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async () => root.render(<ConfigSettings store={store} />));
+  expect(field("idle_reminder_after_ms")).not.toBeNull();
+  await edit("idle_reminder_after_ms", "20");
+  await act(async () => field("idle_reminder").querySelector("input")!.click());
+  expect(host.querySelector('[data-config-key="idle_reminder_after_ms"]')).toBeNull();
+  await save("idle_reminder");
+  expect(host.querySelector('[data-config-key="idle_reminder_after_ms"]')).toBeNull();
+  expect(timed.saved).toBe(900000);
+  await act(async () => field("idle_reminder").querySelector("input")!.click());
+  expect(host.querySelector('[data-config-key="idle_reminder_after_ms"]')).not.toBeNull();
+  expect(field("idle_reminder_after_ms").querySelector("input")!.value).toBe("15");
+  expect(fetchJSON.mock.calls.filter(([, init]) => init?.method === "PUT")).toHaveLength(1);
+});
+it("B-8 low priority is a choice: Only with other messages saves -1 at once; After a wait shows the wait row with the default and saves nothing until Save", async () => {
+  const low: ConfigEntry = {label: "Low priority wait", group: "delivery", unit: "duration_ms", minimum: 0, maximum: 86400000, never_value: -1, key: "low_delay_ms", saved: 600000, running: 600000, default: 1800000, start_only: false, applies_at_next_start: false, meaning: "m", shown_with: null};
+  const fetchJSON = vi.fn(async (_path: string, init?: RequestInit): Promise<unknown> => {
+    if (init?.method === "PUT") {low.saved = low.running = JSON.parse(String(init.body)).values.low_delay_ms; return {};}
+    return {...doc(), entries: [low]};
+  });
+  const store = new ConfigSettingsStore({fetchJSON} as unknown as RoomTransport);
+  await act(async () => root.render(<ConfigSettings store={store} />));
+  const choice = () => host.querySelector<HTMLSelectElement>('[data-config-key="low_priority"] select')!;
+  const puts = () => fetchJSON.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(String(init!.body)).values);
+  expect([...choice().options].map(option => option.text)).toEqual(["After a wait", "Only with other messages"]);
+  expect(host.querySelector('[data-config-key="low_priority"] .ui-form-label-text')!.textContent).toBe("Low priority messages");
+  expect(choice().value).toBe("wait"); expect(field("low_delay_ms").querySelector("input")!.value).toBe("10");
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  await act(async () => {choice().value = "only"; choice().dispatchEvent(new Event("change", {bubbles: true}));});
+  expect(puts()).toEqual([{low_delay_ms: -1}]);
+  expect(choice().value).toBe("only"); expect(host.querySelector('[data-config-key="low_delay_ms"]')).toBeNull();
+  await act(async () => {choice().value = "wait"; choice().dispatchEvent(new Event("change", {bubbles: true}));});
+  expect(field("low_delay_ms").querySelector("input")!.value).toBe("30"); expect(puts()).toHaveLength(1);
+  await save("low_delay_ms");
+  expect(puts().at(-1)).toEqual({low_delay_ms: 1800000});
+  expect(choice().value).toBe("wait");
 });
 
 it("marks an entry form that has a unit choice, for its grid layout (AT-472: no :has() rule)", async()=>{
@@ -262,7 +308,7 @@ it("saves the room limit resume policy as the selected wire value", async () => 
   await act(async () => root.render(<ConfigSettings store={store}/>));
   const select = field("limit_resume").querySelector("select")!;
   expect([...select.options].map(option => [option.value, option.text])).toEqual([
-    ["always", "Always"], ["mail", "When mail is waiting"], ["never", "Never"],
+    ["always", "Carry on with its work"], ["mail", "Only if messages are waiting"], ["never", "Wait until I start it"],
   ]);
   await act(async () => {
     select.value = "mail";

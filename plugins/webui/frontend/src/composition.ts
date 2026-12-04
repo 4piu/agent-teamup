@@ -29,6 +29,11 @@ export function priorityExplanation(priority: ComposerPriority, delays?: Priorit
   if (priority === "low" && delays.low_delay_ms === -1) return t("composition.arrivesWithOthers");
   return delayedText(priority === "low" ? delays.low_delay_ms : delays.normal_delay_ms);
 }
+/** B-12: the composer's priority tooltip and description: all three priorities, in this order, whichever is selected. */
+export function priorityTooltip(delays?: PriorityDelays): string {
+  return (["urgent", "normal", "low"] as const)
+    .map((priority) => t("composition.priorityLine", {priority: t(`priority.${priority}`), text: priorityExplanation(priority, delays)})).join("\n");
+}
 /** The refusal shown wherever a person could try to answer Teamup (W5-6). */
 export const teamupRefusalText = (): string => t("composition.teamupRefusal");
 /**

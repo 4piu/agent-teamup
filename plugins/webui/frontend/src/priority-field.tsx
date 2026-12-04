@@ -1,4 +1,4 @@
-import {composerPriorities, priorityExplanation, type ComposerPriority, type PriorityDelays} from "./composition";
+import {composerPriorities, priorityTooltip, type ComposerPriority, type PriorityDelays} from "./composition";
 import {useMemo, useSyncExternalStore} from "react";
 import {priorityDelaysOf, type RoomController} from "./state";
 import {Select} from "./ui";
@@ -21,7 +21,7 @@ const label = (priority: ComposerPriority) => t(`priority.${priority}`);
 /** The composer's priority choice; the selected option's effect is its tooltip and accessible description. */
 export function PriorityField({value, disabled, delays, onChange}: {value: ComposerPriority; disabled: boolean; delays?: PriorityDelays; onChange: (priority: ComposerPriority) => void}) {
   const t = useT();
-  const explanation = priorityExplanation(value, delays);
+  const explanation = priorityTooltip(delays);
   return <>
     <label className="priority-field" data-tooltip={explanation}>
       {t("priority.label")}<Select disabled={disabled} value={value} aria-describedby="priority-explanation" onChange={(event) => onChange(event.target.value as ComposerPriority)}>

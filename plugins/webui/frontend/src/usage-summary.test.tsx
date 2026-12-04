@@ -1,6 +1,6 @@
 import {renderToStaticMarkup} from "react-dom/server";
 import {describe, expect, it} from "vitest";
-import {UsageDismissals, usageLines, usageWarnPercent} from "./usage-summary";
+import {UsageDismissals, usageLines, usageWarnPercent, usageWarningOn} from "./usage-summary";
 import {UsageMeter} from "./usage-ui";
 import type {Member, RuntimeLimitWindow} from "./types";
 
@@ -110,6 +110,11 @@ describe("the usage summary", () => {
     expect(usageWarnPercent(undefined)).toBe(80);
     expect(usageWarnPercent([])).toBe(80);
     expect(usageWarnPercent([{key: "usage_warn_percent", running: "90"}])).toBe(80);
+    // B-11: the warning switch is on unless the room says false; on while it can't be read.
+    expect(usageWarningOn(undefined)).toBe(true);
+    expect(usageWarningOn([])).toBe(true);
+    expect(usageWarningOn([{key: "usage_warning", running: true}])).toBe(true);
+    expect(usageWarningOn([{key: "usage_warning", running: false}])).toBe(false);
     expect(usageWarnPercent([{key: "usage_warn_percent", running: 90}])).toBe(90);
   });
   it("renders the gauge from the fresh maximum, or nothing without windows", () => {
