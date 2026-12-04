@@ -258,7 +258,7 @@ func runInstall(args []string) error {
 		}
 		return installPlugin(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, "", "")
 	}
-	if strings.HasSuffix(source, ".tar.gz") {
+	if strings.HasSuffix(source, ".tar.gz") || strings.HasSuffix(source, ".zip") {
 		return installArchive(selected, absolute, plugininstall.Source{Kind: "local", Reference: absolute}, optionalSHA(args), "", "")
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: absolute,
