@@ -201,6 +201,9 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 			a.modelDeadline = time.Time{}
 			return false, nil
 		}
+		if step == "set_model" && w.State == "limited" && errors.Is(effectErr, claude.ErrNotIdle) {
+			return false, a.beginUndo(ctx, errModelConfirmation.Error())
+		}
 		if step == "set_model" && a.options.ModelStep == nil {
 			op.Steps[index].Status = "done"
 			if err := a.write(ctx, w, &op); err != nil {
@@ -366,6 +369,11 @@ func (a *Actor) capabilityText(kind string) string {
 func (a *Actor) resume(ctx context.Context) error {
 	if a.operation == nil {
 		return nil
+	}
+	if a.worker.State == "limited" && a.operation.Kind == "change_model" && a.operation.Commit.State != "committed" {
+		// L-9 leaves the process down, and MC-2 will apply the old pair
+		// at its next start. There's no live app to read back or restore.
+		return a.failLostModelChange(ctx)
 	}
 	for i := 0; i < len(a.operation.Steps); i++ {
 		step := a.operation.Steps[i]

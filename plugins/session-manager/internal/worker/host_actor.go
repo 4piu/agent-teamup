@@ -294,6 +294,12 @@ func newActor(ctx context.Context, s *HostStore, w WorkerRecord, app adapter.Ada
 		a.operation = &op
 		a.resuming = true
 		a.resumeAfterJoin = options.StartApp == nil && op.Kind == "change_model" && op.Commit.State != "committed"
+		if w.State == "limited" && op.Kind == "change_model" {
+			// L-9 leaves the old process down. The next launch will apply
+			// the last committed pair, including after an interrupted switch.
+			a.worker.LaunchNonce = nil
+			a.resumeAfterJoin = false
+		}
 	}
 	go a.run(actorCtx)
 	return a, nil
@@ -1381,7 +1387,11 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 				reason = "conversation_unavailable"
 			}
 		}
-		refusal, err := admitCommand(a.worker.State, value(a.worker.SubState), reason, c.Kind, func(kind string) string {
+		state := a.worker.State
+		if c.Kind == "start" && state == "limited" && a.limitJoining {
+			state = "starting"
+		}
+		refusal, err := admitCommand(state, value(a.worker.SubState), reason, c.Kind, func(kind string) string {
 			if a.options.CapabilityRefusal != nil {
 				return a.options.CapabilityRefusal(kind)
 			}
@@ -1429,8 +1439,9 @@ func (a *Actor) admit(ctx context.Context, c teamup.HostCommand) error {
 				return a.recordRefusal(ctx, c, err.Error())
 			}
 		}
-		if a.worker.State == "stopped" || a.worker.State == "needs_you" {
-			return a.saveStoppedModel(ctx, c, args.Model, args.Effort)
+		if a.worker.State == "stopped" || a.worker.State == "needs_you" ||
+			a.worker.State == "limited" && a.worker.LaunchNonce == nil {
+			return a.saveStoredModel(ctx, c, args.Model, args.Effort)
 		}
 		if value(a.worker.SubState) == "busy" {
 			c.Args = append(json.RawMessage(nil), c.Args...)
@@ -1542,7 +1553,13 @@ func (a *Actor) complete(ctx context.Context, outcome, text string, result json.
 	op := *a.operation
 	o := outcomeRecord{CommandID: op.CommandID, MemberID: op.MemberID, Outcome: outcome, Text: text, Result: result, RecordedAtUS: a.options.Now().UTC().UnixMicro()}
 	w := cloneWorker(a.worker)
-	if a.dismissalPending() {
+	dismissed := a.dismissalPending()
+	retryOnNewModel := op.Kind == "change_model" && outcome == "done" && w.State == "limited" && !dismissed
+	if retryOnNewModel {
+		w.ResumesAtUS = &o.RecordedAtUS
+		w.UpdatedAtUS = o.RecordedAtUS
+	}
+	if dismissed {
 		if _, err := a.store.db.ExecContext(ctx, `DELETE FROM workers WHERE member_id=?`, op.MemberID); err != nil {
 			return err
 		}
@@ -1559,9 +1576,15 @@ func (a *Actor) complete(ctx context.Context, outcome, text string, result json.
 	if op.CommandID != dismissalID(op.MemberID) {
 		a.reportOutcome(ctx, o)
 	}
+	if op.Kind == "change_model" {
+		a.modelDeadline = time.Time{}
+	}
+	if retryOnNewModel {
+		a.worker = w
+		return a.resumeAfterModelChange(ctx)
+	}
 	if a.applyingModel != nil && a.applyingModel.ID == op.CommandID {
 		a.applyingModel = nil
-		a.modelDeadline = time.Time{}
 		if a.worker.State == "running" {
 			w := cloneWorker(a.worker)
 			w.SubState = stringPtr("idle")

@@ -89,10 +89,13 @@ func (a *Actor) modelStep(ctx context.Context, step string, w WorkerRecord, args
 	}
 }
 
-func (a *Actor) saveStoppedModel(ctx context.Context, c teamup.HostCommand, model string, effort *string) error {
+func (a *Actor) saveStoredModel(ctx context.Context, c teamup.HostCommand, model string, effort *string) error {
 	w := cloneWorker(a.worker)
 	w.Model, w.Effort = &model, effort
 	w.UpdatedAtUS = a.options.Now().UTC().UnixMicro()
+	if w.State == "limited" {
+		w.ResumesAtUS = &w.UpdatedAtUS
+	}
 	o := outcomeRecord{CommandID: c.ID, MemberID: c.MemberID, Outcome: "done", RecordedAtUS: w.UpdatedAtUS}
 	if err := a.store.finish(ctx, &w, operationRecord{MemberID: c.MemberID, CommandID: c.ID}, o, false); err != nil {
 		return err
@@ -100,5 +103,16 @@ func (a *Actor) saveStoppedModel(ctx context.Context, c teamup.HostCommand, mode
 	a.worker = w
 	a.report(ctx)
 	a.reportOutcome(ctx, o)
+	if w.State == "limited" {
+		return a.resumeAfterModelChange(ctx)
+	}
+	return nil
+}
+
+// Run Try now's resume before another queued command is admitted.
+func (a *Actor) resumeAfterModelChange(ctx context.Context) error {
+	if err := a.resumeLimited(ctx); err != nil && !errors.Is(err, errLimitRetry) {
+		return err
+	}
 	return nil
 }

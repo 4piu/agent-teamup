@@ -82,6 +82,9 @@ func commandRefusal(state, subState, reason, kind string) (string, error) {
 	case "recovering":
 		return "The worker is reconnecting. Try again when it's running.", nil
 	case "limited":
+		if kind == "change_model" {
+			return "", nil
+		}
 		return "The worker is waiting for its usage limit to reset. Press Try now, or stop it first.", nil
 	case "stopped", "needs_you":
 		if kind == "change_model" {
