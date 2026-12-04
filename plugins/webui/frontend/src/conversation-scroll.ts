@@ -78,6 +78,8 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   virtualState.current = virtual;
   // The unread anchor can be active even when the view has enough natural range.
   const unreadPlacement = useRef(false);
+  // Where the page itself left the scroller for the unread placement (a reveal, an anchor restore).
+  const unreadTop = useRef<number>(undefined);
   const unreadSpace = useRef<{scroller: HTMLElement; pixels: number}>(undefined);
   const clearUnreadSpace = useCallback(() => {
     unreadSpace.current?.scroller.style.removeProperty(unreadSpaceProperty);
@@ -85,6 +87,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
   }, []);
   const endUnreadPlacement = useCallback(() => {
     unreadPlacement.current = false;
+    unreadTop.current = undefined;
     clearUnreadSpace();
   }, [clearUnreadSpace]);
   const retireUnreadSpace = useCallback((scroller: HTMLElement) => {
@@ -176,6 +179,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     if (unreadPlacement.current) makeRoomForUnread(scroller, offset);
     if (Math.abs(offset - scroller.scrollTop) > 0.5) scroller.scrollTop = offset;
     if (scroller.scrollTop !== before) virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
+    if (unreadPlacement.current) unreadTop.current = scroller.scrollTop;
     return true;
   }, [scrollerRef, makeRoomForUnread]);
 
@@ -371,6 +375,12 @@ export function useConversationScroll(messages: Message[], change: MessageChange
       const arrived = before.lastSequence === undefined ? [] : messages.filter((message) => message.accepted_sequence > before.lastSequence!);
       const own = arrived.some((message) => message.sender_member_id === selfID);
       const others = arrived.filter((message) => message.sender_member_id !== selfID).length;
+      // A scroll the page hasn't been told of yet (its event is still to come) is where the reader is now: restoring the unread anchor
+      // recorded before it would undo it (KA-3). It is told from a layout change by the sizes: the scroller moved off where the page put
+      // it while neither it nor its content changed size. The unread placement ends as with any scroll by the reader.
+      const unseenScroll = unreadPlacement.current && unreadTop.current !== undefined && Math.abs(scroller.scrollTop - unreadTop.current) > 1 &&
+        scroller.scrollHeight === before.scrollHeight && scroller.clientHeight === before.clientHeight;
+      if (unseenScroll && !own && !wasAtBottom) { unreadPlacement.current = false; unreadTop.current = undefined; ownTop.current = undefined; recordPosition(true); }
       if (own || wasAtBottom) scrollToBottom();
       else if (!restoreAnchor()) anchor.current = undefined;
       // The reader's own message is a navigation to the latest: it replaces an earlier one a late reveal would undo.
@@ -385,7 +395,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     }
     recordPosition(before.channelID !== channelID || wasAtBottom);
     previous.current = {channelID, lastSequence: last?.accepted_sequence, scrollHeight: scroller.scrollHeight, scrollTop: scroller.scrollTop, clientHeight: scroller.clientHeight, serial: change?.serial};
-  }, [messages, change, channelID, channelName, selfID, scrollToBottom, recordPosition, restoreAnchor, announce]);
+  }, [messages, change, channelID, channelName, selfID, scrollToBottom, recordPosition, recordPlacement, restoreAnchor, announce]);
 
   // A large native scroll can arrive before the virtual range commits. If
   // none of the old articles intersected the viewport, capture the new range
@@ -475,6 +485,7 @@ export function useConversationScroll(messages: Message[], change: MessageChange
     ownTop.current = undefined;
     makeRoomForUnread(scroller, offset);
     article.scrollIntoView({block: "start"});
+    unreadTop.current = scroller.scrollTop;
     virtualState.current?.followPageScroll?.(scroller.scrollTop - before);
     revealThen.current = revealTarget.current ? "anchor" : null;
     recordPosition(true, article);

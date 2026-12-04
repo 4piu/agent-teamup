@@ -140,7 +140,7 @@ test.each(["native Tab", "focus without scrolling", "focus without scrolling bet
   }
 });
 
-test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pending before unread"] as const)("unread placement in a %s", async mode => {
+test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pending before unread", "unseen native scroll"] as const)("unread placement in a %s", async mode => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("CSS", {escape: (value: string) => value});
   vi.stubGlobal("requestAnimationFrame", vi.fn());
@@ -197,7 +197,14 @@ test.each(["near tail", "short window", "Chromium Tab", "WebKit Tab", "Tab pendi
     if (mode === "Tab pending before unread") await act(async () => laterButton.focus());
     await act(async () => { scroll.revealUnread(target); });
     expect(pane.scrollTop).toBe(192);
-    if (mode === "near tail") {
+    if (mode === "unseen native scroll") {
+      // A scroll the page has not been told about (its event is held) moves the reader 12 px; a later update of the messages must keep that position.
+      pane.scrollTop = 204;
+      await act(async () => root.render(<Conversation arrived/>));
+      expect(pane.scrollTop).toBe(204);
+      await act(async () => pane.dispatchEvent(new Event("scroll")));
+      expect(pane.scrollTop).toBe(204);
+    } else if (mode === "near tail") {
       contentEnd += 50;
       await act(async () => root.render(<Conversation arrived/>));
       expect(pane.scrollTop).toBe(192);
