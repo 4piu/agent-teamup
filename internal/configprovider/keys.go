@@ -180,12 +180,12 @@ var OverrideKeys = []string{"normal_delay_ms", "low_delay_ms", "fetch_interval_m
 // loaded but never used by anything.
 var RemovedKeys = map[string]string{
 	"reply_grace_ms":              "was removed; a deadline acts once, with no grace step; delete the key",
-	"wake_retry_min_ms":           "was removed; agents receive messages directly now, so there is no wake to retry; delete the key",
-	"wake_retry_max_ms":           "was removed; agents receive messages directly now, so there is no wake to retry; delete the key",
-	"wake_inbox_bytes":            "was removed; delivered messages replace the wake summary; delete the key",
-	"amend_ms":                    "was removed; there are no wake amendments any more; delete the key",
-	"max_amendments":              "was removed; there are no wake amendments any more; delete the key",
-	"wake_reminder_interval_ms":   "was removed; there is no periodic reminder wake any more; delete the key",
+	"wake_retry_min_ms":           "was removed; agents receive messages directly now; delete the key",
+	"wake_retry_max_ms":           "was removed; agents receive messages directly now; delete the key",
+	"wake_inbox_bytes":            "was removed; agents receive the messages themselves now; delete the key",
+	"amend_ms":                    "was removed; nothing uses it any more; delete the key",
+	"max_amendments":              "was removed; nothing uses it any more; delete the key",
+	"wake_reminder_interval_ms":   "was removed; there is no repeating reminder any more; delete the key",
 	"wake_coalesce_ms":            "was removed; replaced by normal_delay_ms",
 	"low_wake_after_ms":           "was removed; replaced by low_delay_ms (-1 means never)",
 	"watch_inline_observation_ms": "was removed; nothing used this setting; delete the key",

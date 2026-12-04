@@ -85,7 +85,7 @@ func TestConfigRoutesReadWriteAndReload(t *testing.T) {
 	current := api.request(http.MethodGet, "/v1/config", "", operator, nil)
 	decodeResponse(t, current, &document)
 	invalid := api.request(http.MethodPut, "/v1/config/settings", `{"expected_revision":"`+document.Revision+`","values":{"excerpt_bytes":500,"max_amendments":9999}}`, operator, nil)
-	if invalid.Code != http.StatusUnprocessableEntity || !strings.Contains(invalid.Body.String(), "settings.json: max_amendments: was removed; there are no wake amendments any more; delete the key") {
+	if invalid.Code != http.StatusUnprocessableEntity || !strings.Contains(invalid.Body.String(), "settings.json: max_amendments: was removed; nothing uses it any more; delete the key") {
 		t.Fatalf("invalid=%d %s", invalid.Code, invalid.Body)
 	}
 	assertContractSchema(t, "/components/schemas/ConfigInvalid", invalid.Body.Bytes())
