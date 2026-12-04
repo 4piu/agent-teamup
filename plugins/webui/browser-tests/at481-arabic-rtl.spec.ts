@@ -287,9 +287,15 @@ test.describe("AT-481 A-6/A-7/A-9 RTL behavior", () => {
     await jump.click();
     await expect(page.getByText("وصول جديد", {exact: true})).toBeInViewport();
     expect(await scroller.evaluate(element => ({left: element.scrollLeft, width: element.scrollWidth - element.clientWidth}))).toEqual({left: 0, width: 0});
+    const current = (await page.locator("#messages-heading").textContent())!.trim();
+    const order = (await page.locator(".channel-row .channel-button").allTextContents()).map(name => name.trim());
+    const unread = (await page.locator(".channel-row:has(.channel-unread-action) .channel-button").allTextContents()).map(name => name.trim());
+    const after = order.slice(order.indexOf(current) + 1).find(name => unread.includes(name));
+    const expected = after ?? order.find(name => unread.includes(name));
+    expect(expected, "fixture offers a next unread channel").toBeTruthy();
     await scroller.focus();
     await page.keyboard.press("N");
-    await expect(page.locator("#message-scroller article:focus")).toHaveCount(1);
+    await expect(page.locator("#messages-heading")).toHaveText(expected!);
   });
 
   test("message paragraphs, code and composer keep their own direction", async ({page}, info) => {
