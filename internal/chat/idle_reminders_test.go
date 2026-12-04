@@ -611,6 +611,23 @@ func TestIdleReminderSwitchedOnLiveSendsOnce(t *testing.T) {
 	ir.wantCounts(t, "pass after the notice", 1, 1)
 }
 
+// AT-500 B-4: a sent notice leaves an unsent reminder available once the
+// reminder switch goes on; a later pass changes neither total.
+func TestIdleSentNoticeDoesNotSuppressNewlyEnabledReminder(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.setSwitches(false, true)
+	ir.clock.Advance(5 * time.Minute)
+	ir.pass(t)
+	ir.wantCounts(t, "notice sent, reminders off", 0, 1)
+	ir.clock.Advance(15 * time.Minute)
+	ir.setSwitches(true, true)
+	ir.pass(t)
+	ir.wantCounts(t, "reminders switched on", 1, 1)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "a later pass", 1, 1)
+}
+
 // AT-500 B-4: turning a switch off stops mails not yet sent; with both off the
 // idle timer is not armed.
 func TestIdleSwitchedOffStopsPendingMailsAndTimer(t *testing.T) {

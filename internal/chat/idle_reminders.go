@@ -40,7 +40,7 @@ type idleCandidate struct {
 
 type idleMarks struct {
 	remindedAt time.Time // zero: no reminder yet
-	done       bool      // notice sent or cancelled, or stopped text sent
+	noticed    bool      // the sender's notice or stopped text was sent
 }
 
 func idleKey(messageID, memberID string) string { return messageID + "/" + memberID }
@@ -81,10 +81,10 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 	if start.After(base) {
 		base = start
 	}
-	if marks.done {
-		return idleNone, time.Time{}
-	}
 	if c.state != "running" {
+		if marks.noticed {
+			return idleNone, time.Time{}
+		}
 		// I-5, B-3: the sender's text goes only while the notice is on.
 		if !t.noticeOn {
 			return idleNone, time.Time{}
@@ -110,7 +110,9 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 		}
 		return idleRemind, time.Time{}
 	}
-	if !t.noticeOn {
+	// A sent notice only deduplicates the sender's mail; an unsent reminder
+	// stays available (B-4).
+	if marks.noticed || !t.noticeOn {
 		return idleNone, time.Time{}
 	}
 	// I-4, B-2: the notice goes the first time the member is quiet at or
@@ -249,7 +251,7 @@ func (r *Repository) idlePassLocked(ctx context.Context) error {
 				next = at
 			}
 		} else {
-			marks.done = true
+			marks.noticed = true
 		}
 		r.idleMarks[key] = marks
 	}

@@ -255,6 +255,21 @@ func TestConfigDocumentCarriesDisplayFields(t *testing.T) {
 		if len(decoded.Entries) != len(expected) {
 			t.Fatalf("%s: %d entries, want %d", name, len(decoded.Entries), len(expected))
 		}
+		// AT-500 A-1, S-2: shown_with is on every entry, the switch's key for
+		// the four dependants and an explicit null for the rest.
+		dependants := map[string]string{"idle_timeout_ms": "on_demand", "idle_reminder_after_ms": "idle_reminder",
+			"idle_notice_after_ms": "idle_notice", "usage_warn_percent": "usage_warning"}
+		for _, entry := range decoded.Entries {
+			var key string
+			_ = json.Unmarshal(entry["key"], &key)
+			want := "null"
+			if switchKey, ok := dependants[key]; ok {
+				want = `"` + switchKey + `"`
+			}
+			if got, ok := entry["shown_with"]; !ok || string(got) != want {
+				t.Errorf("%s: %s shown_with = %s, want %s", name, key, got, want)
+			}
+		}
 		for i, entry := range decoded.Entries {
 			for _, field := range fields {
 				if _, ok := entry[field]; !ok {
