@@ -27,7 +27,7 @@ func TestPluginpageLauncherReleaseAPIBase(t *testing.T) {
 	if err := installRelease(p, "webui", "1.2.3"); err == nil {
 		t.Fatal("missing release accepted")
 	}
-	if len(got) != 2 || got[0] != "/releases/tags/v1.2.3" || got[1] != "/releases/tags/1.2.3" {
+	if len(got) != 1 || got[0] != "/releases/tags/v1.2.3" {
 		t.Fatalf("release API requests %q", got)
 	}
 }

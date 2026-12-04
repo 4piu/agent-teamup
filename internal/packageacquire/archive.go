@@ -66,6 +66,10 @@ func Unpack(archivePath, stateDir string) (kind, artifact, digest string, cleanu
 		kind, artifact = "core", filepath.Join(stage, "teamup-core")
 		return
 	}
+	if len(seen) == 1 && seen["teamup"] {
+		kind, artifact = "manager", filepath.Join(stage, "teamup")
+		return
+	}
 	var top string
 	for name := range seen {
 		first, _, _ := strings.Cut(name, "/")

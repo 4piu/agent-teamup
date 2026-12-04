@@ -20,6 +20,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/session"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // PluginPackages owns room-lifetime release caching, operation admission and
@@ -39,6 +40,7 @@ type PluginPackages struct {
 	catalogMu       sync.Mutex
 	catalog         packageacquire.PluginCatalog
 	catalogAt       time.Time
+	catalogChannel  string
 	stageMu         sync.Mutex
 	checking        bool
 	staged          *stagedPluginPackage
@@ -136,16 +138,36 @@ func (p *PluginPackages) locks() (func(), *apiError) {
 	}
 	return func() { lifecycle.Release(); acquisition.Release() }, nil
 }
+
+// channel is the release channel the project follows, read at each use
+// (AT-505 RC-10); a project without a pin yet follows stable.
+func (p *PluginPackages) channel() (string, error) {
+	doc, err := toolchain.Read(p.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return toolchain.ChannelStable, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return doc.ReleaseChannel(), nil
+}
+
 func (p *PluginPackages) releases(ctx context.Context) (any, *apiError) {
 	_, err := project.ReadLocalPolicy(p.root)
 	if err != nil {
 		e := mapError(err)
 		return nil, &e
 	}
+	channel, err := p.channel()
+	if err != nil {
+		e := mapError(err)
+		return nil, &e
+	}
 	p.catalogMu.Lock()
 	defer p.catalogMu.Unlock()
-	if p.catalogAt.IsZero() || time.Since(p.catalogAt) >= 10*time.Minute {
-		p.catalog = packageacquire.ReadPluginCatalog(ctx, p.client, p.apiBase)
+	if p.catalogAt.IsZero() || p.catalogChannel != channel || time.Since(p.catalogAt) >= 10*time.Minute {
+		p.catalogChannel = channel
+		p.catalog = packageacquire.ReadPluginCatalog(ctx, p.client, p.apiBase, channel)
 		if p.catalog.State != "unreachable" {
 			p.catalogAt = time.Now()
 		} else {
@@ -176,7 +198,12 @@ func (p *PluginPackages) install(ctx context.Context, actor session.Session, bod
 		}
 	}
 	name := strings.TrimPrefix(body.PluginID, "teamup.")
-	release, err := packageacquire.ResolveRelease(ctx, p.client, p.apiBase, name, body.Version)
+	channel, err := p.channel()
+	if err != nil {
+		e := mapError(err)
+		return nil, &e
+	}
+	release, err := packageacquire.ResolveRelease(ctx, p.client, p.apiBase, channel, name, body.Version)
 	if err != nil {
 		var status *packageacquire.ReleaseHTTPError
 		if errors.As(err, &status) && status.Status != 404 {

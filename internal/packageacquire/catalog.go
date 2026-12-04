@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -21,7 +20,13 @@ type PluginReleases struct {
 	Versions      []string `json:"versions"`
 }
 
-func ReadPluginCatalog(ctx context.Context, client *http.Client, apiBase string) PluginCatalog {
+// ReadPluginCatalog lists the first-party plugin releases of channel for this
+// computer (RC-5, RC-6).
+func ReadPluginCatalog(ctx context.Context, client *http.Client, apiBase, channel string) PluginCatalog {
+	return readPluginCatalog(ctx, client, apiBase, channel, Platform())
+}
+
+func readPluginCatalog(ctx context.Context, client *http.Client, apiBase, channel, platform string) PluginCatalog {
 	result := PluginCatalog{State: "none", Plugins: []PluginReleases{}}
 	if apiBase == "" {
 		apiBase = GitHubReleaseAPI
@@ -41,18 +46,15 @@ func ReadPluginCatalog(ctx context.Context, client *http.Client, apiBase string)
 			return result
 		}
 		for _, r := range releases {
-			version := strings.TrimPrefix(r.TagName, "v")
-			if r.Draft || r.Prerelease || !versionPattern.MatchString(version) || strings.Contains(version, "-") {
-				continue
-			}
 			for _, name := range []string{"webui", "session-manager"} {
-				if _, ok := releaseAssets(r, name, version); !ok {
+				found, ok := channelRelease(r, channel, name, platform)
+				if !ok {
 					continue
 				}
 				if versions[name] == nil {
 					versions[name] = map[string]bool{}
 				}
-				versions[name][version] = true
+				versions[name][found.Version] = true
 			}
 		}
 		if len(releases) < 100 {
@@ -67,7 +69,7 @@ func ReadPluginCatalog(ctx context.Context, client *http.Client, apiBase string)
 		if len(values) == 0 {
 			continue
 		}
-		sort.Slice(values, func(i, j int) bool { return compareStable(values[i], values[j]) > 0 })
+		sort.Slice(values, func(i, j int) bool { return CompareVersions(values[i], values[j]) > 0 })
 		if len(values) > 20 {
 			values = values[:20]
 		}

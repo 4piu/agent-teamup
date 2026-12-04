@@ -63,7 +63,7 @@ selection only; existing enablement and running services are unchanged.
 	case "setup":
 		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup, connect coding tools and start the room. By default, connect the supported tools on PATH.\n"
 	case "update":
-		page = "Usage: teamup update\n\nInstall the latest Teamup core in this project.\n"
+		page = "Usage: teamup update [--channel stable|nightly]\n\nBring the teamup command, the core and the installed plugins up to the newest release in the project's channel. --channel switches the project to that channel first.\n"
 	case "delete":
 		page = "Usage: teamup delete [--dry-run|--yes]\n\nPreview owned targets, then stop the project server and remove app connections and .teamup. It asks for confirmation first. Native harness conversations are preserved.\n"
 	case "version":
@@ -209,24 +209,11 @@ func runInstall(args []string) error {
 	if err != nil {
 		return fmt.Errorf("install requires an initialized project: %w", err)
 	}
-	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	release, err := acquireProject(selected)
 	if err != nil {
 		return err
 	}
-	// Acquisition precedes lifecycle and toolchain locking. The lock remains
-	// held until Download/Unpack's deferred stage cleanup has run.
-	acquisition, err := localruntime.AcquireLifecycleLock(context.Background(), paths.AcquisitionLock)
-	if err != nil {
-		return fmt.Errorf("acquire project acquisition lock: %w", err)
-	}
-	defer acquisition.Release()
-	removed, err := packageacquire.CleanupStages(filepath.Join(selected.Root, ".teamup"))
-	if err != nil {
-		return fmt.Errorf("inspect abandoned package stages: %w", err)
-	}
-	if len(removed) != 0 {
-		_, _ = fmt.Fprintf(os.Stderr, "Removed %d abandoned package acquisition stage(s).\n", len(removed))
-	}
+	defer release()
 	source := args[0]
 	if source == "" {
 		return usageError("install source is empty")
@@ -265,6 +252,29 @@ func runInstall(args []string) error {
 		ExpectedSHA256: optionalSHA(args), SourceKind: "file", SourceRef: absolute, CallerDir: selected.Root})
 }
 
+// acquireProject takes the project's acquisition lock, which stays held until
+// the returned release runs, after the caller's staged downloads are cleaned.
+func acquireProject(selected project.Project) (func(), error) {
+	paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	// Acquisition precedes lifecycle and toolchain locking.
+	acquisition, err := localruntime.AcquireLifecycleLock(context.Background(), paths.AcquisitionLock)
+	if err != nil {
+		return nil, fmt.Errorf("acquire project acquisition lock: %w", err)
+	}
+	removed, err := packageacquire.CleanupStages(filepath.Join(selected.Root, ".teamup"))
+	if err != nil {
+		acquisition.Release()
+		return nil, fmt.Errorf("inspect abandoned package stages: %w", err)
+	}
+	if len(removed) != 0 {
+		_, _ = fmt.Fprintf(os.Stderr, "Removed %d abandoned package acquisition stage(s).\n", len(removed))
+	}
+	return func() { _ = acquisition.Release() }, nil
+}
+
 func optionalSHA(args []string) string {
 	if len(args) == 3 {
 		return args[2]
@@ -285,14 +295,40 @@ func installURL(selected project.Project, source, expected string) error {
 	return installArchive(selected, path, plugininstall.Source{Kind: "url", Reference: source, ArchiveSHA256: digest}, digest, "", "")
 }
 
+// installOut receives the progress lines of an install; `teamup update`
+// replaces them with its own one line per part.
+var installOut io.Writer = os.Stdout
+
+// projectChannel is the channel the project follows (RC-8); a project without
+// a pin yet follows stable.
+func projectChannel(root string) (string, error) {
+	doc, err := toolchain.Read(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return toolchain.ChannelStable, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return doc.ReleaseChannel(), nil
+}
+
 func installRelease(selected project.Project, name, version string) error {
 	if name == "" || version == "" {
 		return usageError("usage: teamup install PACKAGE@VERSION")
 	}
-	release, err := packageacquire.ResolveRelease(context.Background(), nil, os.Getenv("TEAMUP_RELEASE_API_BASE"), name, version)
+	channel, err := projectChannel(selected.Root)
 	if err != nil {
 		return err
 	}
+	release, err := packageacquire.ResolveRelease(context.Background(), nil, os.Getenv("TEAMUP_RELEASE_API_BASE"), channel, name, version)
+	if err != nil {
+		return err
+	}
+	return installResolved(selected, name, release, name+"@"+version)
+}
+
+// installResolved downloads, verifies and installs one resolved release asset.
+func installResolved(selected project.Project, name string, release packageacquire.Release, selector string) error {
 	expected, err := packageacquire.ReleaseChecksum(context.Background(), nil, release.ChecksumURL, release.ArchiveName)
 	if err != nil {
 		return err
@@ -303,8 +339,8 @@ func installRelease(selected project.Project, name, version string) error {
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(os.Stdout, "Resolved %s@%s; verified published SHA-256 %s.\n", name, release.Version, digest)
-	return installArchive(selected, path, plugininstall.Source{Kind: "release", Reference: name + "@" + version, ArchiveSHA256: digest}, digest, release.Version, name)
+	_, _ = fmt.Fprintf(installOut, "Resolved %s@%s; verified published SHA-256 %s.\n", name, release.Version, digest)
+	return installArchive(selected, path, plugininstall.Source{Kind: "release", Reference: selector, ArchiveSHA256: digest}, digest, release.Version, name)
 }
 
 func installArchive(selected project.Project, archive string, source plugininstall.Source, expected, version, packageName string) error {
@@ -315,6 +351,9 @@ func installArchive(selected project.Project, archive string, source plugininsta
 	}
 	if expected != "" && digest != expected {
 		return errors.New("package archive SHA-256 does not match expected digest")
+	}
+	if kind == "manager" {
+		return errors.New("the teamup command is updated with 'teamup update', not installed into a project")
 	}
 	if kind == "plugin" {
 		if packageName == "core" {
@@ -368,7 +407,7 @@ func installPlugin(selected project.Project, bundle string, source plugininstall
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(os.Stdout, "Selected plugin %s %s (%s); enablement and running services are unchanged. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
+	_, _ = fmt.Fprintf(installOut, "Selected plugin %s %s (%s); enablement and running services are unchanged. Runtime state was not checked; run 'teamup plugin status %s' to inspect the current pin, process, and restart need.\n", result.PluginID, result.Version, result.Digest, result.PluginID)
 	cleanupContext, cancelCleanup := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelCleanup()
 	cleanup, cleanupErr := plugininstall.CleanupSuperseded(cleanupContext, selected.Root)

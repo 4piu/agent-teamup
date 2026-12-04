@@ -133,7 +133,7 @@ func TestResolveLatestReleaseByVersionAndChecksum(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	selected, err := ResolveRelease(context.Background(), server.Client(), server.URL+"/releases", "core", "latest")
+	selected, err := ResolveRelease(context.Background(), server.Client(), server.URL+"/releases", ChannelStable, "core", "latest")
 	if err != nil || selected.Version != "1.10.0" || selected.ArchiveURL != server.URL+"/new" {
 		t.Fatalf("latest release: %#v %v", selected, err)
 	}

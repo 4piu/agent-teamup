@@ -158,3 +158,38 @@ func TestSourcePathRulesPerKind(t *testing.T) {
 		}
 	}
 }
+
+func TestChannelRecordAndRefusal(t *testing.T) {
+	root := t.TempDir()
+	if _, err := project.Init(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	doc := Document{FormatVersion: FormatVersion, Platform: Platform, Core: Core{Source: "local", SourceRef: "/fixture/local", Version: "1", Commit: "a", BuildTime: "n", ExecutableSHA256: strings.Repeat("0", 64)}}
+	if err := Create(root, doc); err != nil {
+		t.Fatal(err)
+	}
+	read, err := Read(root)
+	if err != nil || read.Channel != "" || read.ReleaseChannel() != ChannelStable {
+		t.Fatalf("absent channel is stable: %+v %v", read, err)
+	}
+	if err := Update(root, func(d *Document) error { d.Channel = ChannelNightly; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if read, err = Read(root); err != nil || read.ReleaseChannel() != ChannelNightly {
+		t.Fatalf("recorded channel: %+v %v", read, err)
+	}
+	data, err := os.ReadFile(Path(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(string(data), `"channel": "nightly"`, `"channel": "beta"`, 1)
+	if bad == string(data) {
+		t.Fatalf("channel not in document: %s", data)
+	}
+	if err := os.WriteFile(Path(root), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(root); err == nil || err.Error() != "unsupported channel beta" {
+		t.Fatalf("unsupported channel accepted: %v", err)
+	}
+}

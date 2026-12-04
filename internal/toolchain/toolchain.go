@@ -24,6 +24,13 @@ import (
 
 const FormatVersion = 2
 const Platform = "linux_amd64"
+
+// Release channels a project may follow; an absent channel is stable (AT-505 RC-8).
+const (
+	ChannelStable  = "stable"
+	ChannelNightly = "nightly"
+)
+
 const maxDocumentBytes = 1 << 20
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -39,6 +46,7 @@ var idPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 type Document struct {
 	FormatVersion   int               `json:"format_version"`
 	Platform        string            `json:"platform"`
+	Channel         string            `json:"channel,omitempty"`
 	Core            Core              `json:"core"`
 	Plugins         map[string]Plugin `json:"plugins,omitempty"`
 	PluginRevisions map[string]int64  `json:"plugin_revisions,omitempty"`
@@ -224,7 +232,18 @@ func Create(root string, doc Document) error {
 	return write(root, doc, true)
 }
 
+// ReleaseChannel is the channel the project follows: stable unless recorded.
+func (doc Document) ReleaseChannel() string {
+	if doc.Channel == "" {
+		return ChannelStable
+	}
+	return doc.Channel
+}
+
 func (doc Document) Validate() error {
+	if doc.Channel != "" && doc.Channel != ChannelStable && doc.Channel != ChannelNightly {
+		return fmt.Errorf("unsupported channel %s", doc.Channel)
+	}
 	if len(doc.Plugins) > 256 || len(doc.PluginRevisions) > 256 {
 		return errors.New("toolchain plugin selection limit exceeded")
 	}

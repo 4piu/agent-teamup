@@ -1,0 +1,135 @@
+name: Release
+
+# Stable releases are built from a vX.Y.Z tag; a nightly is built from main
+# every day when main has changed (AT-505 RC-1, RC-2, RC-11). The workflow uses
+# only the GitHub-provided token.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  stable:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the tag
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+            echo "Not a stable release tag: $GITHUB_REF_NAME"
+            exit 1
+          }
+          echo "VERSION=${GITHUB_REF_NAME#v}" >>"$GITHUB_ENV"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.2"
+          cache: npm
+          cache-dependency-path: plugins/webui/package-lock.json
+      - name: Pin npm release toolchain
+        run: |
+          npm install --global npm@10.9.8
+          test "$(npm --version)" = "10.9.8"
+      - name: Release packaging conformance tests
+        shell: bash
+        env:
+          TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE: "1"
+          TEAMUP_RELEASE_STRICT_TOOLCHAIN: "1"
+        run: |
+          go test ./conformance -run '^(TestR8BaseReleaseIsReproducible|TestR8PluginReleasesAreReproducibleAndLocallyInstallable)$' -count=1
+      - name: Build every platform
+        shell: bash
+        run: |
+          scripts/release-assets.sh "$VERSION" "$GITHUB_SHA" "$(git log -1 --format=%ct "$GITHUB_SHA")" dist
+      - name: Publish the release
+        shell: bash
+        run: |
+          # The release is a draft until every asset is uploaded, so a failed
+          # upload publishes nothing.
+          gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
+            --title "Teamup $VERSION" --notes "Teamup $VERSION" --latest
+          gh release edit "$GITHUB_REF_NAME" --draft=false
+
+  nightly:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Start time
+        run: echo "STAMP=$(date -u +%Y%m%d%H%M)" >>"$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Is the nightly current?
+        id: current
+        shell: bash
+        run: |
+          head="$(git rev-parse HEAD)"
+          built="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/nightly" --jq .body 2>/dev/null || true)"
+          if [[ "$built" == "Built from $head." ]]; then
+            echo "Nightly is current."
+            echo "current=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "current=false" >>"$GITHUB_OUTPUT"
+            echo "HEAD_COMMIT=$head" >>"$GITHUB_ENV"
+          fi
+      - uses: actions/setup-go@v5
+        if: steps.current.outputs.current == 'false'
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        if: steps.current.outputs.current == 'false'
+        with:
+          node-version: "22.23.2"
+          cache: npm
+          cache-dependency-path: plugins/webui/package-lock.json
+      - name: Pin npm release toolchain
+        if: steps.current.outputs.current == 'false'
+        run: |
+          npm install --global npm@10.9.8
+          test "$(npm --version)" = "10.9.8"
+      - name: Version
+        if: steps.current.outputs.current == 'false'
+        shell: bash
+        run: |
+          base="$(git tag -l 'v*' | go run ./scripts/nightly-base)"
+          echo "VERSION=$base-nightly.$STAMP" >>"$GITHUB_ENV"
+      - name: Build every platform
+        if: steps.current.outputs.current == 'false'
+        shell: bash
+        run: |
+          scripts/release-assets.sh "$VERSION" "$HEAD_COMMIT" "$(git log -1 --format=%ct "$HEAD_COMMIT")" dist
+      - name: Publish the nightly
+        if: steps.current.outputs.current == 'false'
+        shell: bash
+        run: |
+          # Upload the new nightly as a draft first, so a failed upload leaves
+          # the previous nightly in place; then replace the old release and tag.
+          gh release create nightly dist/* --draft --prerelease --target "$HEAD_COMMIT" \
+            --title "Teamup nightly $VERSION" --notes "Built from $HEAD_COMMIT."
+          draft="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft and .tag_name == "nightly")][0].id')"
+          gh release delete nightly --cleanup-tag --yes || true
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$draft" -F draft=false

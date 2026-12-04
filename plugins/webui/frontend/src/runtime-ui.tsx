@@ -146,6 +146,8 @@ export function pluginName(plugin: Pick<PluginStatus, "plugin_id" | "display_nam
  * and the actions that apply. Versions, manifests and services are in
  * Diagnostics.
  */
+// newerRelease: Semantic Versioning 2.0 precedence (AT-505 RC-7), so a nightly
+// is older than the stable it leads to and newer than the previous one.
 export function newerRelease(release: string, pinned?: string): boolean {
   const parse = (v: string) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);
   const next = parse(release), current = pinned && parse(pinned);
@@ -154,8 +156,16 @@ export function newerRelease(release: string, pinned?: string): boolean {
     const a = BigInt(next[i]), b = BigInt(current[i]);
     if (a !== b) return a > b;
   }
-  // The release list contains stable versions only.
-  return !next[4] && Boolean(current[4]);
+  if (!next[4] || !current[4]) return !next[4] && Boolean(current[4]);
+  const a = next[4].split("."), b = current[4].split(".");
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] === b[i]) continue;
+    const numA = /^\d+$/.test(a[i]), numB = /^\d+$/.test(b[i]);
+    if (numA && numB) return BigInt(a[i]) > BigInt(b[i]);
+    if (numA !== numB) return numB;
+    return a[i] > b[i];
+  }
+  return a.length > b.length;
 }
 
 export function PluginList({runtime, controller,membersAvailable}: {runtime: RuntimeView; controller: RoomController;membersAvailable:boolean}) {

@@ -1,0 +1,125 @@
+package packageacquire
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestVersionPrecedence(t *testing.T) {
+	ordered := []string{
+		"0.1.0-nightly.202612050600", "0.1.0", "0.1.1-nightly.202612060600", "0.1.1", "0.2.0", "0.10.0", "1.0.0-alpha", "1.0.0-alpha.1",
+		"1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
+	}
+	for i := range ordered {
+		for j := range ordered {
+			want := 0
+			if i < j {
+				want = -1
+			} else if i > j {
+				want = 1
+			}
+			if got := CompareVersions(ordered[i], ordered[j]); got != want {
+				t.Fatalf("CompareVersions(%s, %s) = %d, want %d", ordered[i], ordered[j], got, want)
+			}
+		}
+	}
+}
+
+func TestNightlyBase(t *testing.T) {
+	for _, c := range []struct {
+		tags []string
+		want string
+	}{
+		{nil, "0.1.0"},
+		{[]string{"nightly", "v0.0.1-test", "latest"}, "0.1.0"},
+		{[]string{"v0.1.0", "v0.1.2"}, "0.1.3"},
+		{[]string{"v0.1.2", "v0.1.10", "v0.1.9"}, "0.1.11"},
+		{[]string{"v1.2.3", "v0.9.9", "nightly"}, "1.2.4"},
+	} {
+		if got := NightlyBase(c.tags); got != c.want {
+			t.Fatalf("NightlyBase(%v) = %s, want %s", c.tags, got, c.want)
+		}
+	}
+}
+
+func fakeRelease(tag string, prerelease, draft bool, version, platform string, plugins ...string) string {
+	assets := []string{}
+	add := func(name string) {
+		assets = append(assets, fmt.Sprintf(`{"name":%q,"browser_download_url":"https://example.test/%s"}`, name, name))
+	}
+	add("teamup_" + version + "_" + platform + ".tar.gz")
+	add("teamup-core_" + version + "_" + platform + ".tar.gz")
+	add("SHA256SUMS")
+	for _, p := range plugins {
+		add("teamup-" + p + "_" + version + "_" + platform + ".tar.gz")
+		add("teamup-" + p + "_" + version + "_" + platform + ".tar.gz.sha256")
+	}
+	return fmt.Sprintf(`{"tag_name":%q,"prerelease":%t,"draft":%t,"assets":[%s]}`, tag, prerelease, draft, strings.Join(assets, ","))
+}
+
+func releaseServer(t *testing.T, releases ...string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "["+strings.Join(releases, ",")+"]")
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestChannelFiltering(t *testing.T) {
+	server := releaseServer(t,
+		fakeRelease("v0.1.0", false, false, "0.1.0", "linux_amd64", "webui"),
+		fakeRelease("v0.1.1", false, true, "0.1.1", "linux_amd64", "webui"),
+		fakeRelease("v0.2.0-rc.1", true, false, "0.2.0-rc.1", "linux_amd64", "webui"),
+		fakeRelease("v0.1.5", true, false, "0.1.5", "linux_amd64", "webui"),
+		fakeRelease("nightly", true, false, "0.1.1-nightly.202612060600", "linux_amd64", "webui"),
+	)
+	for _, c := range []struct{ channel, want string }{{ChannelStable, "0.1.0"}, {ChannelNightly, "0.1.1-nightly.202612060600"}} {
+		got, err := ResolveRelease(context.Background(), server.Client(), server.URL, c.channel, "webui", "latest")
+		if err != nil || got.Version != c.want {
+			t.Fatalf("%s: %+v %v", c.channel, got, err)
+		}
+		catalog := ReadPluginCatalog(context.Background(), server.Client(), server.URL, c.channel)
+		if catalog.State != "available" || catalog.Plugins[0].NewestVersion != c.want {
+			t.Fatalf("%s catalog: %+v", c.channel, catalog)
+		}
+	}
+	// A nightly older than the newest stable loses to the stable (RC-7).
+	server = releaseServer(t,
+		fakeRelease("v0.1.1", false, false, "0.1.1", "linux_amd64"),
+		fakeRelease("nightly", true, false, "0.1.1-nightly.202612060600", "linux_amd64"),
+	)
+	got, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelNightly, "core", "latest")
+	if err != nil || got.Version != "0.1.1" {
+		t.Fatalf("stable newer than nightly: %+v %v", got, err)
+	}
+}
+
+func TestResolveUsesThisComputersAsset(t *testing.T) {
+	doc := func(platform string) releaseDocument {
+		return releaseDocument{TagName: "v0.1.0", Assets: []releaseAsset{
+			{Name: "teamup-webui_0.1.0_" + platform + ".tar.gz", URL: "a"},
+			{Name: "teamup-webui_0.1.0_" + platform + ".tar.gz.sha256", URL: "s"},
+		}}
+	}
+	for _, platform := range []string{"linux_amd64", "darwin_arm64"} {
+		got, ok := channelRelease(doc(platform), ChannelStable, "webui", platform)
+		if !ok || got.ArchiveName != "teamup-webui_0.1.0_"+platform+".tar.gz" {
+			t.Fatalf("%s: %+v %v", platform, got, ok)
+		}
+	}
+	if _, ok := channelRelease(doc("linux_amd64"), ChannelStable, "webui", "darwin_arm64"); ok {
+		t.Fatal("a release without this platform's asset must not resolve")
+	}
+	server := releaseServer(t, fakeRelease("v0.1.0", false, false, "0.1.0", "plan9_mips"))
+	if _, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelStable, "core", "latest"); err == nil || !strings.Contains(err.Error(), "no stable release for this computer") {
+		t.Fatalf("no asset: %v", err)
+	}
+	if catalog := ReadPluginCatalog(context.Background(), server.Client(), server.URL, ChannelStable); catalog.State != "none" {
+		t.Fatalf("catalog %+v", catalog)
+	}
+}

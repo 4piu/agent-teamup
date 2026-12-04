@@ -4,14 +4,16 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: scripts/build-plugin-release.sh PLUGIN VERSION COMMIT SOURCE_DATE_EPOCH OUTPUT_DIR
+Usage: scripts/build-plugin-release.sh PLUGIN VERSION COMMIT SOURCE_DATE_EPOCH OUTPUT_DIR PLATFORM
 
-Build one deterministic Linux x86-64 first-party Teamup plugin artifact.
+Build one deterministic first-party Teamup plugin artifact for one platform.
 
 PLUGIN is webui or session-manager.
 VERSION must be an unprefixed semantic version such as 1.2.3 or 1.2.3-rc.1.
 COMMIT must be the full lowercase 40-character Git commit.
 SOURCE_DATE_EPOCH must be that commit's non-negative Unix timestamp.
+PLATFORM is <GOOS>_<GOARCH> and must be a line of scripts/platforms.txt. The
+build is a pure-Go cross-compilation, so any listed platform builds on Linux.
 
 If the repository root contains a LICENSE, it is included in the archive.
 Official artifacts require every exact declared toolchain. Set
@@ -25,7 +27,7 @@ fail() {
   exit 1
 }
 
-if [[ $# -ne 5 ]]; then
+if [[ $# -ne 6 ]]; then
   usage
   exit 2
 fi
@@ -35,6 +37,7 @@ version=$2
 commit=$3
 source_epoch=$4
 output_dir=$5
+platform=$6
 
 case "$plugin" in
   webui)
@@ -59,6 +62,15 @@ esac
 
 script_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
+platforms_file=${TEAMUP_RELEASE_PLATFORMS_FILE:-$repo_dir/scripts/platforms.txt}
+[[ -f $platforms_file ]] || fail "cannot locate the platform list: $platforms_file"
+grep -qxF -- "$platform" "$platforms_file" ||
+  fail "PLATFORM $platform is not listed in scripts/platforms.txt"
+goos=${platform%%_*}
+goarch=${platform#*_}
+exe=""
+[[ $goos == windows ]] && exe=".exe"
+host_platform=$(GOTOOLCHAIN=local go env GOHOSTOS)_$(GOTOOLCHAIN=local go env GOHOSTARCH)
 module_dir=$repo_dir/plugins/$plugin
 manifest_source=$module_dir/manifest.json
 notice_source=$module_dir/THIRD_PARTY_NOTICES.txt
@@ -108,8 +120,8 @@ fi
 
 date -u -d "@$source_epoch" '+%Y-%m-%dT%H:%M:%SZ' >/dev/null ||
   fail "SOURCE_DATE_EPOCH is outside the supported date range"
-artifact="${binary_name}_${version}_linux_amd64.tar.gz"
-bundle="${binary_name}_${version}_linux_amd64"
+artifact="${binary_name}_${version}_${platform}.tar.gz"
+bundle="${binary_name}_${version}_${platform}"
 checksum="${artifact}.sha256"
 
 mkdir -p -- "$output_dir"
@@ -151,17 +163,17 @@ stage_parent=$work_dir/stage
 stage_dir=$stage_parent/$bundle
 mkdir -p -- "$stage_dir"
 chmod 0755 -- "$stage_parent" "$stage_dir"
-binary=$stage_dir/$binary_name
+binary=$stage_dir/$binary_name$exe
 
 (
   cd -- "$module_dir"
   env \
     CGO_ENABLED=0 \
-    GOARCH=amd64 \
+    GOARCH=$goarch \
     GOENV=off \
     GOEXPERIMENT= \
     GOFLAGS= \
-    GOOS=linux \
+    GOOS=$goos \
     GOAMD64=v1 \
     GOTOOLCHAIN=local \
     GOWORK=off \
@@ -176,10 +188,13 @@ development_version='"plugin_version": "0.1.0-dev"'
   fail "source manifest must contain exactly one development plugin_version"
 sed "s/\"plugin_version\": \"0.1.0-dev\"/\"plugin_version\": \"$version\"/" \
   "$manifest_source" >"$manifest"
+if [[ -n $exe ]]; then
+  sed -i "s/\"executable\": \"$binary_name\"/\"executable\": \"$binary_name$exe\"/" "$manifest"
+fi
 (
   cd -- "$repo_dir"
   GOTOOLCHAIN=local GOWORK=off go run ./scripts/validate-plugin-release-manifest.go \
-    "$manifest" "$plugin_id" "$component_kind" "$version" "$binary_name"
+    "$manifest" "$plugin_id" "$component_kind" "$version" "$binary_name$exe"
 ) || fail "stamped manifest failed strict release validation"
 
 if [[ $include_license == 1 ]]; then
@@ -191,12 +206,24 @@ if [[ -d $module_dir/schemas ]]; then
 fi
 chmod 0644 -- "$manifest"
 
-file_description=$(file --brief "$binary")
-grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' <<<"$file_description" ||
-  fail "built plugin executable is not a static Linux x86-64 ELF"
-grep -q ', stripped$' <<<"$file_description" || fail "built plugin executable is not stripped"
-if ldd "$binary" >"$work_dir/ldd.stdout" 2>"$work_dir/ldd.stderr"; then
-  fail "built plugin executable unexpectedly has dynamic dependencies"
+if [[ $platform == "$host_platform" ]]; then
+  file_description=$(file --brief "$binary")
+  grep -q 'ELF 64-bit LSB.*x86-64.*statically linked' <<<"$file_description" ||
+    fail "built plugin executable is not a static Linux x86-64 ELF"
+  grep -q ', stripped$' <<<"$file_description" || fail "built plugin executable is not stripped"
+  if ldd "$binary" >"$work_dir/ldd.stdout" 2>"$work_dir/ldd.stderr"; then
+    fail "built plugin executable unexpectedly has dynamic dependencies"
+  fi
+else
+  # A cross-built executable can't run here; check it is the right kind.
+  case "$platform" in
+    linux_*) want_kind='ELF 64-bit' ;;
+    darwin_*) want_kind='Mach-O 64-bit' ;;
+    windows_*) want_kind='PE32+ executable' ;;
+    *) fail "unsupported platform $platform" ;;
+  esac
+  grep -q -- "$want_kind" <<<"$(file --brief "$binary")" ||
+    fail "built plugin executable is not a $want_kind executable for $platform"
 fi
 
 archive_tmp=$work_dir/$artifact

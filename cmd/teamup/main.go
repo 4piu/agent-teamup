@@ -69,10 +69,7 @@ func run(args []string) error {
 	case "setup":
 		return runSetup(args[1:])
 	case "update":
-		if len(args) != 1 {
-			return usageError("usage: teamup update")
-		}
-		return runInstall([]string{"core@latest"})
+		return runUpdate(args[1:])
 	case "delete":
 		return runDestroy(args[1:])
 	case "server":

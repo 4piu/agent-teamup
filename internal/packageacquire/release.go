@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,17 +40,49 @@ type Release struct {
 	ChecksumURL string
 }
 
-// ResolveRelease selects one first-party package asset and its published
-// checksum metadata. An empty apiBase uses the first-party GitHub repository.
-func ResolveRelease(ctx context.Context, client *http.Client, apiBase, packageName, requested string) (Release, error) {
-	if packageName != "core" && packageName != "webui" && packageName != "session-manager" {
+// Release channels (AT-505 RC-6).
+const (
+	ChannelStable  = "stable"
+	ChannelNightly = "nightly"
+)
+
+// nightlyTag is the tag of the one rolling nightly pre-release.
+const nightlyTag = "nightly"
+
+// ValidChannel reports whether value names a release channel.
+func ValidChannel(value string) bool { return value == ChannelStable || value == ChannelNightly }
+
+// Platform is the asset platform of this program, <GOOS>_<GOARCH> (RC-3, RC-5).
+func Platform() string { return runtime.GOOS + "_" + runtime.GOARCH }
+
+var stableTagPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+
+// KnownPackage reports the packages a release carries: the manager, the room
+// core and the first-party plugins.
+func KnownPackage(name string) bool {
+	return name == "teamup" || name == "core" || name == "webui" || name == "session-manager"
+}
+
+// ResolveRelease selects one first-party package asset for this computer and
+// its published checksum metadata. requested is an exact version or "latest",
+// which means the newest release in channel. An empty apiBase uses the
+// first-party GitHub repository.
+func ResolveRelease(ctx context.Context, client *http.Client, apiBase, channel, packageName, requested string) (Release, error) {
+	return resolveRelease(ctx, client, apiBase, channel, packageName, requested, Platform())
+}
+
+func resolveRelease(ctx context.Context, client *http.Client, apiBase, channel, packageName, requested, platform string) (Release, error) {
+	if !KnownPackage(packageName) {
 		return Release{}, fmt.Errorf("unknown first-party package %q", packageName)
+	}
+	if !ValidChannel(channel) {
+		return Release{}, fmt.Errorf("unsupported channel %s", channel)
 	}
 	if apiBase == "" {
 		apiBase = GitHubReleaseAPI
 	}
-	var selected releaseDocument
 	if requested == "latest" {
+		var best Release
 		found := false
 		for page := 1; page <= 5; page++ {
 			var releases []releaseDocument
@@ -57,15 +91,9 @@ func ResolveRelease(ctx context.Context, client *http.Client, apiBase, packageNa
 				return Release{}, err
 			}
 			for _, candidate := range releases {
-				version := strings.TrimPrefix(candidate.TagName, "v")
-				if candidate.Draft || candidate.Prerelease || !versionPattern.MatchString(version) || strings.Contains(version, "-") {
-					continue
-				}
-				if _, ok := releaseAssets(candidate, packageName, version); !ok {
-					continue
-				}
-				if !found || compareStable(version, strings.TrimPrefix(selected.TagName, "v")) > 0 {
-					selected, found = candidate, true
+				result, ok := channelRelease(candidate, channel, packageName, platform)
+				if ok && (!found || CompareVersions(result.Version, best.Version) > 0) {
+					best, found = result, true
 				}
 			}
 			if len(releases) < 100 {
@@ -76,39 +104,66 @@ func ResolveRelease(ctx context.Context, client *http.Client, apiBase, packageNa
 			}
 		}
 		if !found {
-			return Release{}, fmt.Errorf("%w: no eligible stable first-party release contains this package and checksum", ErrReleaseNotFound)
+			return Release{}, fmt.Errorf("%w: no %s release for this computer", ErrReleaseNotFound, channel)
 		}
-	} else {
-		if !versionPattern.MatchString(requested) {
-			return Release{}, fmt.Errorf("%w: release version must be an exact semantic version or latest", ErrReleaseNotFound)
-		}
-		endpoint := apiBase + "/tags/" + url.PathEscape("v"+requested)
-		if err := fetchJSON(ctx, client, endpoint, &selected); err != nil {
-			var status *ReleaseHTTPError
-			if !errors.As(err, &status) || status.Status != 404 {
-				return Release{}, err
-			}
-			// Stable release tags have both documented spellings, vX.Y.Z and X.Y.Z.
-			if err := fetchJSON(ctx, client, apiBase+"/tags/"+url.PathEscape(requested), &selected); err != nil {
-				return Release{}, err
-			}
-		}
-		if selected.Draft || (selected.TagName != "v"+requested && selected.TagName != requested) {
-			return Release{}, fmt.Errorf("%w: requested release tag is unavailable or draft", ErrReleaseNotFound)
-		}
+		return best, nil
 	}
-	version := strings.TrimPrefix(selected.TagName, "v")
-	result, ok := releaseAssets(selected, packageName, version)
+	if !versionPattern.MatchString(requested) {
+		return Release{}, fmt.Errorf("%w: release version must be an exact semantic version or latest", ErrReleaseNotFound)
+	}
+	var selected releaseDocument
+	endpoint := apiBase + "/tags/" + url.PathEscape("v"+requested)
+	if err := fetchJSON(ctx, client, endpoint, &selected); err != nil {
+		return Release{}, err
+	}
+	if selected.Draft || selected.TagName != "v"+requested {
+		return Release{}, fmt.Errorf("%w: requested release tag is unavailable or draft", ErrReleaseNotFound)
+	}
+	result, ok := releaseAssets(selected, packageName, requested, platform)
 	if !ok {
 		return Release{}, fmt.Errorf("%w: release lacks matching archive and checksum asset", ErrReleaseNotFound)
 	}
 	return result, nil
 }
 
-func releaseAssets(document releaseDocument, name, version string) (Release, bool) {
-	archive := "teamup-" + name + "_" + version + "_linux_amd64.tar.gz"
+// channelRelease applies RC-6 to one release and returns its asset for the
+// platform. The nightly release carries its version in its asset names.
+func channelRelease(document releaseDocument, channel, name, platform string) (Release, bool) {
+	if document.Draft {
+		return Release{}, false
+	}
+	if stableTagPattern.MatchString(document.TagName) {
+		if document.Prerelease {
+			return Release{}, false
+		}
+		return releaseAssets(document, name, strings.TrimPrefix(document.TagName, "v"), platform)
+	}
+	if channel == ChannelNightly && document.TagName == nightlyTag {
+		prefix, suffix := archivePrefix(name)+"_", "_"+platform+".tar.gz"
+		for _, asset := range document.Assets {
+			if !strings.HasPrefix(asset.Name, prefix) || !strings.HasSuffix(asset.Name, suffix) || len(asset.Name) <= len(prefix)+len(suffix) {
+				continue
+			}
+			version := asset.Name[len(prefix) : len(asset.Name)-len(suffix)]
+			if versionPattern.MatchString(version) {
+				return releaseAssets(document, name, version, platform)
+			}
+		}
+	}
+	return Release{}, false
+}
+
+func archivePrefix(name string) string {
+	if name == "teamup" {
+		return "teamup"
+	}
+	return "teamup-" + name
+}
+
+func releaseAssets(document releaseDocument, name, version, platform string) (Release, bool) {
+	archive := archivePrefix(name) + "_" + version + "_" + platform + ".tar.gz"
 	checksum := archive + ".sha256"
-	if name == "core" {
+	if name == "core" || name == "teamup" {
 		checksum = "SHA256SUMS"
 	}
 	result := Release{Version: version, ArchiveName: archive}
@@ -126,24 +181,65 @@ func releaseAssets(document releaseDocument, name, version string) (Release, boo
 	return result, archiveCount == 1 && checksumCount == 1 && result.ArchiveURL != "" && result.ChecksumURL != ""
 }
 
-func compareStable(a, b string) int {
-	left, right := strings.Split(a, "."), strings.Split(b, ".")
-	for index := 0; index < 3; index++ {
-		l, r := trimZero(left[index]), trimZero(right[index])
-		if len(l) != len(r) {
-			if len(l) > len(r) {
-				return 1
-			}
-			return -1
-		}
-		if l != r {
-			if l > r {
-				return 1
-			}
-			return -1
+// CompareVersions orders two versions by Semantic Versioning 2.0 precedence
+// (RC-7): it returns 1, 0 or -1.
+func CompareVersions(a, b string) int {
+	coreA, preA, _ := strings.Cut(a, "-")
+	coreB, preB, _ := strings.Cut(b, "-")
+	left, right := strings.Split(coreA, "."), strings.Split(coreB, ".")
+	for index := 0; index < 3 && index < len(left) && index < len(right); index++ {
+		if c := compareNumbers(left[index], right[index]); c != 0 {
+			return c
 		}
 	}
+	switch {
+	case preA == "" && preB == "":
+		return 0
+	case preA == "":
+		return 1
+	case preB == "":
+		return -1
+	}
+	x, y := strings.Split(preA, "."), strings.Split(preB, ".")
+	for index := 0; index < len(x) && index < len(y); index++ {
+		numX, numY := isNumeric(x[index]), isNumeric(y[index])
+		switch {
+		case numX && numY:
+			if c := compareNumbers(x[index], y[index]); c != 0 {
+				return c
+			}
+		case numX:
+			return -1
+		case numY:
+			return 1
+		default:
+			if c := strings.Compare(x[index], y[index]); c != 0 {
+				return c
+			}
+		}
+	}
+	switch {
+	case len(x) > len(y):
+		return 1
+	case len(x) < len(y):
+		return -1
+	}
 	return 0
+}
+
+func isNumeric(value string) bool {
+	return value != "" && strings.Trim(value, "0123456789") == ""
+}
+
+func compareNumbers(a, b string) int {
+	l, r := trimZero(a), trimZero(b)
+	if len(l) != len(r) {
+		if len(l) > len(r) {
+			return 1
+		}
+		return -1
+	}
+	return strings.Compare(l, r)
 }
 
 func trimZero(value string) string {
@@ -152,6 +248,23 @@ func trimZero(value string) string {
 		return "0"
 	}
 	return value
+}
+
+// NightlyBase is the base version of the next nightly (RC-2): the patch after
+// the highest stable tag vX.Y.Z in tags, or 0.1.0 when there is none.
+func NightlyBase(tags []string) string {
+	best := ""
+	for _, tag := range tags {
+		if stableTagPattern.MatchString(tag) && (best == "" || CompareVersions(tag[1:], best) > 0) {
+			best = tag[1:]
+		}
+	}
+	if best == "" {
+		return "0.1.0"
+	}
+	parts := strings.Split(best, ".")
+	patch, _ := strconv.ParseUint(parts[2], 10, 64)
+	return fmt.Sprintf("%s.%s.%d", parts[0], parts[1], patch+1)
 }
 
 // ReleaseChecksum reads an adjacent checksum asset and finds the named archive.

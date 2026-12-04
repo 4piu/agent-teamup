@@ -15,7 +15,7 @@ func TestPluginCatalogStatesAndOrdering(t *testing.T) {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
 			source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }))
 			defer source.Close()
-			result := ReadPluginCatalog(context.Background(), source.Client(), source.URL)
+			result := ReadPluginCatalog(context.Background(), source.Client(), source.URL, ChannelStable)
 			want := "unreachable"
 			if code == 404 {
 				want = "none"
@@ -36,7 +36,7 @@ func TestPluginCatalogStatesAndOrdering(t *testing.T) {
 		fmt.Fprint(w, `]`)
 	}))
 	defer source.Close()
-	result := ReadPluginCatalog(context.Background(), source.Client(), source.URL)
+	result := ReadPluginCatalog(context.Background(), source.Client(), source.URL, ChannelStable)
 	if result.State != "available" || len(result.Plugins) != 1 || len(result.Plugins[0].Versions) != 20 || result.Plugins[0].Versions[0] != "1.0.25" || result.Plugins[0].Versions[19] != "1.0.6" {
 		t.Fatalf("catalog %+v", result)
 	}
@@ -48,7 +48,7 @@ func (f catalogTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 func TestPluginCatalogFilteringAndDeadline(t *testing.T) {
 	for _, body := range []string{`[]`, `[{"tag_name":"v1.0.0","draft":true}]`, `[{"tag_name":"v1.0.0","prerelease":true}]`, `[{"tag_name":"v1.0.0-rc.1"}]`, `[{"tag_name":"v1.0.0","assets":[{"name":"teamup-webui_1.0.0_linux_amd64.tar.gz","browser_download_url":"https://example.test/a"}]}]`} {
 		source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
-		got := ReadPluginCatalog(context.Background(), source.Client(), source.URL)
+		got := ReadPluginCatalog(context.Background(), source.Client(), source.URL, ChannelStable)
 		source.Close()
 		if got.State != "none" || len(got.Plugins) != 0 {
 			t.Fatalf("body %s => %+v", body, got)
@@ -62,7 +62,7 @@ func TestPluginCatalogFilteringAndDeadline(t *testing.T) {
 			}
 			return nil, failure
 		})}
-		if got := ReadPluginCatalog(context.Background(), client, "https://example.test/releases"); got.State != "unreachable" {
+		if got := ReadPluginCatalog(context.Background(), client, "https://example.test/releases", ChannelStable); got.State != "unreachable" {
 			t.Fatalf("network %+v", got)
 		}
 	}
