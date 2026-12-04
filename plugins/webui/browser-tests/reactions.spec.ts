@@ -174,12 +174,33 @@ test("reactions remain local, ordered, retryable, live, paged, accessible, and a
   await message.getByRole("button", {name: "See who reacted 👍", exact: true}).count().then((n) => expect(n).toBe(0));
 
   // A held older reaction read may arrive last, but sequence 20 cannot replace 21.
-  await request.post(`${mock}/test/reactions-hold-next-message`);
-  await request.post(`${mock}/test/reactions-event`, {data: {message_id: "msg_reactions", reactions: {sequence: 20, items: [summary("👍", 4, true)], more_emoji: 0, next_cursor: null}}});
-  await expect.poll(async () => ((await (await request.get(`${mock}/test/reaction-calls`)).json()).calls as Array<{method: string; sequence: number}>).some((call) => call.method === "GET_MESSAGE" && call.sequence === 20)).toBe(true);
-  await request.post(`${mock}/test/reactions-event`, {data: {message_id: "msg_reactions", reactions: {sequence: 21, items: [summary("👍", 5, true)], more_emoji: 0, next_cursor: null}}});
-  await expect(chip(page)).toContainText("5");
-  await request.post(`${mock}/test/reactions-release-message`);
+  const olderRead = (url: URL) => url.pathname.endsWith("/api/v1/messages:batch-get") &&
+    url.searchParams.get("message_ids")?.split(",").includes("msg_reactions") === true;
+  let releaseOlder!: () => void;
+  const holdOlder = new Promise<void>(resolve => { releaseOlder = resolve; });
+  let readSequence: number | undefined;
+  await page.route(olderRead, async route => {
+    const response = await route.fetch();
+    const body = await response.json();
+    readSequence = body.messages.find((row: {id: string}) => row.id === "msg_reactions")?.reactions.sequence;
+    await holdOlder;
+    await route.fulfill({response});
+  }, {times: 1});
+  try {
+    await expect(await request.post(`${mock}/test/reactions-event`, {data: {message_id: "msg_reactions", reactions: {sequence: 20, items: [summary("👍", 4, true)], more_emoji: 0, next_cursor: null}}})).toBeOK();
+    await expect.poll(() => readSequence).toBe(20);
+    await expect(await request.post(`${mock}/test/reactions-event`, {data: {message_id: "msg_reactions", reactions: {sequence: 21, items: [summary("👍", 5, true)], more_emoji: 0, next_cursor: null}}})).toBeOK();
+    // Owed per-message reads are serialized. A cursor reset starts an
+    // independent history read that can publish 21 while the batch is held.
+    await expect(await request.post(`${mock}/test/pagepaths/action`, {data: {cursor_reset: true}})).toBeOK();
+    await expect(chip(page)).toContainText("5");
+    const delivered = page.waitForResponse(response => olderRead(new URL(response.url())));
+    releaseOlder();
+    const response = await delivered;
+    expect(await response.finished()).toBeNull();
+  } finally {
+    releaseOlder();
+  }
   await page.waitForTimeout(150);
   await expect(chip(page)).toContainText("5");
 

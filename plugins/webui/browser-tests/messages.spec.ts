@@ -3,7 +3,7 @@ import {openPaired} from "./auth-helpers";
 import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {actionControl} from "./message-actions";
-import {reachMessage} from "./conversation-window";
+import {demoRoom} from "./demo-room.mjs";
 
 // Phase 2 of the Web UI polish plan: compact message rows, formatting,
 // folding, the per-message actions disclosure and composer keys.
@@ -15,6 +15,18 @@ async function loadDemo(page: Page) {
   await expect(page.locator("#message-scroller li[data-message-id]").first()).toBeVisible();
 }
 const row = (page: Page, id: string) => page.locator(`#message-scroller li[data-message-id="${id}"]`);
+
+async function loadFormattingMessage(page: Page) {
+  const {history, inbox} = demoRoom();
+  // The formatting cases need this message and its reply parent. Paging and
+  // virtual placement have their own cases with a full history.
+  await expect(await page.request.post(`${mock}/test/mailbox`, {data: {
+    history: history.filter(message => message.id === "msg_054" || message.id === "msg_055"),
+    inbox: {...inbox, messages: [], unseen_total: 0, unseen_urgent: 0},
+  }})).toBeOK();
+  await loadDemo(page);
+  return row(page, "msg_055");
+}
 
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
@@ -32,8 +44,7 @@ async function expectInPane(page: Page, locator: ReturnType<Page["locator"]>) {
 
 for (const activation of ["pointer", "keyboard"] as const) {
   test(`a long message folds, keeps its full text, and expands in place (${activation})`, async ({page}) => {
-    await loadDemo(page);
-    const message = await reachMessage(page, "msg_055");
+    const message = await loadFormattingMessage(page);
     await message.evaluate((element) => element.scrollIntoView({block: "start"}));
     const body = message.locator(".message-content");
     const toggle = message.getByRole("button", {name: "Show more"});
@@ -65,11 +76,16 @@ for (const activation of ["pointer", "keyboard"] as const) {
 
 test("tabbing to a link below the fold expands the message and shows the link", async ({page, request}) => {
   const text = Array.from({length: 35}, (_, i) => `Paragraph ${i + 1}.`).join("\n\n") + "\n\n[link at end](https://example.com)";
+  const {inbox} = demoRoom();
+  await expect(await request.post(`${mock}/test/mailbox`, {data: {
+    history: [],
+    inbox: {...inbox, messages: [], unseen_total: 0, unseen_urgent: 0},
+  }})).toBeOK();
   await request.post(`${mock}/test/append-message`, {data: {id: "msg_folded_link", accepted_sequence: 81, sender_member_id: "mem_codex", channel_id: "chn_global",
     recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null,
     created_at: "2026-10-12T10:40:00Z", read_state: [p5Receipt("human_self")]}});
   await loadDemo(page);
-  const message = await reachMessage(page, "msg_folded_link");
+  const message = row(page, "msg_folded_link");
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
   await expect(message.locator(".message-content")).toHaveAttribute("data-folded", "true");
   await (await actionControl(page, message, "Copy text")).focus();
@@ -86,8 +102,7 @@ test("tabbing to a link below the fold expands the message and shows the link", 
 });
 
 test("markdown is rendered for markdown messages", async ({page}) => {
-  await loadDemo(page);
-  const message = await reachMessage(page, "msg_055");
+  const message = await loadFormattingMessage(page);
   await expect(message.locator(".markdown strong").first()).toHaveText("Plan r2 ready for review.");
   await expect(message.locator(".markdown li code").first()).toHaveText("code_1()");
   await expect(message.locator(".markdown pre code")).toContainText("func example() error {");
@@ -96,8 +111,7 @@ test("markdown is rendered for markdown messages", async ({page}) => {
 test("message actions are direct, ordered controls and Copy message copies the full text", async ({page, context}, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "clipboard permission is granted on the desktop project");
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await loadDemo(page);
-  const message = await reachMessage(page, "msg_055");
+  const message = await loadFormattingMessage(page);
   await message.evaluate((element) => element.scrollIntoView({block: "start"}));
   const labels = await message.locator(".actions-anchor > button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
   expect(labels).toEqual(["Add reaction", "Reply", "Reply all", "Copy message"]);
@@ -180,8 +194,7 @@ test("on touch screens the message actions are one 44 px overflow button whose s
 for (const colorScheme of ["light", "dark"] as const) {
 test(`expanded messages and direct actions have no axe violations in the ${colorScheme} theme`, async ({page}) => {
     await page.emulateMedia({colorScheme});
-    await loadDemo(page);
-    const message = await reachMessage(page, "msg_055");
+    const message = await loadFormattingMessage(page);
     await message.evaluate((element) => element.scrollIntoView({block: "start"}));
     await message.getByRole("button", {name: "Show more"}).click();
     await (await actionControl(page, message, "Copy text")).focus();

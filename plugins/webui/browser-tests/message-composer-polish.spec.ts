@@ -3,11 +3,19 @@ import AxeBuilder from "./axe";
 import {expect, test, type APIRequestContext, type Page} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients} from "./composer-helpers";
 import {reachMessage} from "./conversation-window";
+import {demoRoom} from "./demo-room.mjs";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const payload = '  λ & <tag> "quoted" \\path\t\n\n';
 const markdown = `Prose before.\n\n\`\`\`txt\n${payload}\`\`\`\n\nOther prose.\n\n\`\`\`js\nsecond();\n\`\`\`\n\n    indented & code\n`;
 async function append(request: APIRequestContext, text = markdown) {
   await request.post(`${mock}/test/append-message`, {data: {id: "polish_message", accepted_sequence: 201, sender_member_id: "mem_codex", channel_id: "chn_global", recipient_member_ids: ["human_self"], content: {format: "text/markdown", text}, priority: "normal", reply_to_message_id: null, created_at: "2026-10-15T01:00:00Z", read_state: []}});
+}
+async function clearHistory(request: APIRequestContext) {
+  const {inbox} = demoRoom();
+  await expect(await request.post(`${mock}/test/mailbox`, {data: {
+    history: [],
+    inbox: {...inbox, messages: [], unseen_total: 0, unseen_urgent: 0},
+  }})).toBeOK();
 }
 async function load(page: Page, messageID?: string) {
   await openPaired(page);
@@ -199,7 +207,8 @@ for (const theme of ["light", "dark"] as const) {
       snapshot.members.push(member); snapshot.live.members.push({...member});
     }
     await request.post(`${mock}/test/snapshot`,{data:snapshot});
-    await append(request); await load(page, "polish_message"); await clearDefaultRecipients(page);
+    await clearHistory(request);
+    await append(request); await load(page); await clearDefaultRecipients(page);
     const picker = page.getByRole("button",{name:"Add recipient",exact:true});
     await chooseRecipient(page, "mem_codex");
     for(let i=0;i<6;i++)await chooseRecipient(page, `extra_${i}`);
@@ -225,8 +234,9 @@ for (const theme of ["light", "dark"] as const) {
 
 test("overflowing code scrolls with the keyboard inside its named group", async ({page, request}) => {
   await page.setViewportSize({width:320,height:700});
+  await clearHistory(request);
   await append(request, "```txt\n" + "wide_code_".repeat(50) + "\n```\n");
-  await load(page, "polish_message");
+  await load(page);
   const code = row(page).getByRole("group", {name: "Code block", exact: true});
   await code.focus(); await expect(code).toBeFocused();
   const before = await code.evaluate(element => ({left:element.scrollLeft,width:element.clientWidth,content:element.scrollWidth}));
@@ -239,11 +249,17 @@ test("overflowing code scrolls with the keyboard inside its named group", async 
 
 test("fold continuation is before attachments and receipts and preserves the reading anchor", async ({page, request}) => {
   const text = Array.from({length:30},(_,i)=>`Paragraph ${i} with full text.`).join("\n\n");
-  await append(request,text);await load(page, "polish_message");
+  await clearHistory(request);
+  await load(page);
   // Send a real mock attachment so the received row uses the existing file component.
   await page.getByRole("textbox",{name:"Message",exact:true}).fill(text);
   await page.getByLabel("Choose attachments",{exact:true}).setInputFiles({name:"fold.log",mimeType:"text/plain",buffer:Buffer.from("fold attachment")});
+  const admitted = page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith("/api/v1/messages") && response.request().method() === "POST");
   await page.getByRole("button",{name:"Send message",exact:true}).click();
+  const response = await admitted;
+  expect(response.status()).toBe(201);
+  expect((await response.json()).message.id).toBe("msg_upload_1");
   const message=page.locator('[data-message-id="msg_upload_1"]');
   await expect(message).toBeVisible();await message.evaluate(element=>element.scrollIntoView({block:"start"}));
   const toggle=message.getByRole("button",{name:"Show more",exact:true});
