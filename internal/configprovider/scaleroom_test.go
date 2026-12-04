@@ -10,9 +10,9 @@ func TestRoomBoundSettingsHaveDefaultsMeaningsAndRanges(t *testing.T) {
 		meaning string
 		def     int64
 	}{
-		"event_retention_ms": {"How long the room keeps its change log for reconnecting apps and pages. One away longer reloads its whole view.", 604800000},
-		"max_replay_events":  {"The most changes a reconnecting app or page catches up on one by one. Beyond it, it reloads its whole view.", 5000},
-		"idempotency_ttl_ms": {"How long a retried request with the same key returns its first result instead of acting again.", 86400000},
+		"event_retention_ms": {"How long the room keeps its list of recent changes. A page or agent away for longer reloads everything when it returns.", 604800000},
+		"max_replay_events":  {"The most changes a returning page or agent catches up on one by one. With more, it reloads everything instead.", 5000},
+		"idempotency_ttl_ms": {"How long the room recognises a repeated request, such as a send retried after a lost connection, and answers it without doing it twice.", 86400000},
 	}
 	root := newRoot(t)
 	p, problems := Open(root, Options{})

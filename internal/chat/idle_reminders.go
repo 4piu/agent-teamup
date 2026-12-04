@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/settings"
 )
 
 // The idle pass (AT-459, room.md section 11): an agent that is idle with no
@@ -56,9 +58,25 @@ const (
 	idleStoppedNotice
 )
 
+// idleTimes carries the idle settings one evaluation reads: the two waits and
+// the two switches (room.md section 11, I-3 to I-5, B-1 to B-4).
+type idleTimes struct {
+	reminder, notice   time.Duration
+	remindOn, noticeOn bool
+}
+
+func idleTimesFrom(cfg settings.Settings) idleTimes {
+	return idleTimes{
+		reminder: time.Duration(cfg.IdleReminderAfterMS) * time.Millisecond,
+		notice:   time.Duration(cfg.IdleNoticeAfterMS) * time.Millisecond,
+		remindOn: cfg.IdleReminder, noticeOn: cfg.IdleNotice,
+	}
+}
+
 // evalIdle decides what one candidate needs now and, when nothing, when it
-// next needs something (zero: never).
-func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, reminder, notice time.Duration) (idleAction, time.Time) {
+// next needs something (zero: never). It reads the switches on every call, so
+// turning one on or off applies at the next pass as if it had always been so.
+func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, t idleTimes) (idleAction, time.Time) {
 	base := fromUnixMicro(c.admitted)
 	if start.After(base) {
 		base = start
@@ -67,9 +85,17 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 		return idleNone, time.Time{}
 	}
 	if c.state != "running" {
-		at := base.Add(reminder)
-		if !marks.remindedAt.IsZero() {
-			if later := marks.remindedAt.Add(notice); later.Before(at) {
+		// I-5, B-3: the sender's text goes only while the notice is on.
+		if !t.noticeOn {
+			return idleNone, time.Time{}
+		}
+		wait := t.notice
+		if t.remindOn {
+			wait = t.reminder
+		}
+		at := base.Add(wait)
+		if t.remindOn && !marks.remindedAt.IsZero() {
+			if later := marks.remindedAt.Add(t.notice); later.Before(at) {
 				at = later
 			}
 		}
@@ -78,15 +104,23 @@ func evalIdle(c idleCandidate, start time.Time, marks idleMarks, now time.Time, 
 		}
 		return idleStoppedNotice, time.Time{}
 	}
-	if marks.remindedAt.IsZero() {
-		if at := base.Add(reminder); now.Before(at) {
+	if t.remindOn && marks.remindedAt.IsZero() {
+		if at := base.Add(t.reminder); now.Before(at) {
 			return idleNone, at
 		}
 		return idleRemind, time.Time{}
 	}
-	// I-4: the notice goes the first time the member is quiet at or after
-	// the notice wait; a busy turn in between doesn't cancel it.
-	if at := marks.remindedAt.Add(notice); now.Before(at) {
+	if !t.noticeOn {
+		return idleNone, time.Time{}
+	}
+	// I-4, B-2: the notice goes the first time the member is quiet at or
+	// after the notice wait, counted from the reminder, or from the start
+	// point while reminders are off; a busy turn in between doesn't cancel it.
+	from := marks.remindedAt
+	if !t.remindOn || from.IsZero() {
+		from = base
+	}
+	if at := from.Add(t.notice); now.Before(at) {
 		return idleNone, at
 	}
 	return idleNotice, time.Time{}
@@ -155,9 +189,12 @@ func (r *Repository) ReconcileIdleReminders(ctx context.Context) error {
 }
 
 func (r *Repository) idlePassLocked(ctx context.Context) error {
-	cfg := r.settings.Get()
-	reminder := time.Duration(cfg.IdleReminderAfterMS) * time.Millisecond
-	notice := time.Duration(cfg.IdleNoticeAfterMS) * time.Millisecond
+	times := idleTimesFrom(r.settings.Get())
+	if !times.remindOn && !times.noticeOn {
+		// B-4: with both switches off the pass sends nothing and waits on nothing.
+		r.armIdleAt(time.Time{})
+		return nil
+	}
 	rows, err := r.store.DB().QueryContext(ctx, idleCandidatesQuery)
 	if err != nil {
 		r.armIdleRetry()
@@ -192,7 +229,7 @@ func (r *Repository) idlePassLocked(ctx context.Context) error {
 	for _, c := range items {
 		key := idleKey(c.messageID, c.recipientID)
 		marks := r.idleMarks[key]
-		action, at := evalIdle(c, r.idleStartLocked(c), marks, now, reminder, notice)
+		action, at := evalIdle(c, r.idleStartLocked(c), marks, now, times)
 		switch action {
 		case idleNone:
 			if !at.IsZero() && (next.IsZero() || at.Before(next)) {
@@ -208,7 +245,7 @@ func (r *Repository) idlePassLocked(ctx context.Context) error {
 		}
 		if action == idleRemind {
 			marks.remindedAt = now
-			if at := now.Add(notice); next.IsZero() || at.Before(next) {
+			if at := now.Add(times.notice); times.noticeOn && (next.IsZero() || at.Before(next)) {
 				next = at
 			}
 		} else {
@@ -288,9 +325,11 @@ func (r *Repository) scheduleIdlePass() {
 	if r.drainRequested.Load() {
 		return
 	}
-	cfg := r.settings.Get()
-	reminder := time.Duration(cfg.IdleReminderAfterMS) * time.Millisecond
-	notice := time.Duration(cfg.IdleNoticeAfterMS) * time.Millisecond
+	times := idleTimesFrom(r.settings.Get())
+	if !times.remindOn && !times.noticeOn {
+		r.armIdleAt(time.Time{})
+		return
+	}
 	rows, err := r.store.DB().Query(idleCandidatesQuery)
 	if err != nil {
 		r.reportReplyDeadlineError(err)
@@ -314,7 +353,7 @@ func (r *Repository) scheduleIdlePass() {
 	now := r.clock.Now().UTC()
 	var next time.Time
 	for _, c := range items {
-		action, at := evalIdle(c, r.idleStartLocked(c), r.idleMarks[idleKey(c.messageID, c.recipientID)], now, reminder, notice)
+		action, at := evalIdle(c, r.idleStartLocked(c), r.idleMarks[idleKey(c.messageID, c.recipientID)], now, times)
 		if action != idleNone {
 			at = now
 		}

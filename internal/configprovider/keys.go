@@ -30,6 +30,10 @@ type Key struct {
 	// Minimum, Maximum and Never come from settings.RangeOf, the room's one
 	// source for what a setting accepts; nil when the setting has none.
 	Minimum, Maximum, Never *int64
+	// ShownWith is the key of a boolean entry whose true value makes this
+	// entry matter ("" for none). Display only: the room applies a hidden
+	// entry's saved value unchanged.
+	ShownWith string
 	// kind is "int" for a settings.Settings field, otherwise a special key.
 	kind string
 }
@@ -40,79 +44,85 @@ var Keys = buildKeys()
 // displayRows is the order, grouping, friendly name and unit of every key.
 // A key of settings.Settings without a row here makes buildKeys panic, which
 // the room's unit test reports.
-var displayRows = []struct{ Name, Group, Label, Unit string }{
-	{"display_name", "room", "Room name", "text"},
-	{"on_demand", "room", "Auto start/stop", "boolean"},
-	{"idle_timeout_ms", "room", "Idle timeout", "duration_ms"},
-	{"allow_dismissed_rejoin", "room", "Allow rejoin", "boolean"},
-	{"max_message_bytes", "messages", "Max message size", "bytes"},
-	{"land_message_count", "messages", "Messages per delivery", "count"},
-	{"excerpt_bytes", "messages", "Excerpt length", "bytes"},
-	{"max_tool_result_bytes", "messages", "Max tool result", "bytes"},
-	{"normal_delay_ms", "delivery", "Normal priority delay", "duration_ms"},
-	{"low_delay_ms", "delivery", "Low priority delay", "duration_ms"},
-	{"fetch_interval_ms", "delivery", "Message check interval", "duration_ms"},
-	{"limit_resume", "delivery", "Resume agent after limit resets", "choice"},
-	{"limit_retry_interval_ms", "delivery", "Limit retry interval", "duration_ms"},
-	{"idle_reminder_after_ms", "delivery", "Idle reminder", "duration_ms"},
-	{"idle_notice_after_ms", "delivery", "Idle notice", "duration_ms"},
-	{"max_attachment_bytes", "attachments", "Max file size", "bytes"},
-	{"max_message_attachments", "attachments", "Files per message", "count"},
-	{"attachments_warn_bytes", "attachments", "Attachment warning", "bytes"},
-	{"usage_warn_percent", "usage", "Usage warning", "percent"},
-	{"log_max_bytes", "logs_and_backups", "Log file size", "bytes"},
-	{"log_keep", "logs_and_backups", "Logs kept", "count"},
-	{"backup_keep", "logs_and_backups", "Backups kept", "count"},
-	{"connection_timeout_ms", "advanced", "Connection timeout", "duration_ms"},
-	{"dormant_probe_interval_ms", "advanced", "Room check interval", "duration_ms"},
-	{"event_batch_window_ms", "advanced", "Event batch window", "duration_ms"},
-	{"event_retention_ms", "advanced", "Change log retention", "duration_ms"},
-	{"max_replay_events", "advanced", "Replay limit", "count"},
-	{"idempotency_ttl_ms", "advanced", "Retry window", "duration_ms"},
-	{"service_change_rate_per_s", "advanced", "Plugin change rate", "per_second"},
-	{"service_change_burst", "advanced", "Plugin change burst", "count"},
-	{"format_version", "advanced", "File format", "format"},
+var displayRows = []struct{ Name, Group, Label, Unit, ShownWith string }{
+	{"display_name", "room", "Room name", "text", ""},
+	{"on_demand", "room", "Auto start and stop", "boolean", ""},
+	{"idle_timeout_ms", "room", "Stop the room after", "duration_ms", "on_demand"},
+	{"allow_dismissed_rejoin", "room", "Allow rejoin", "boolean", ""},
+	{"max_message_bytes", "messages", "Max message size", "bytes", ""},
+	{"land_message_count", "messages", "Messages per delivery", "count", ""},
+	{"excerpt_bytes", "messages", "Excerpt length", "bytes", ""},
+	{"max_tool_result_bytes", "messages", "Max tool result", "bytes", ""},
+	{"normal_delay_ms", "delivery", "Normal priority wait", "duration_ms", ""},
+	{"low_delay_ms", "delivery", "Low priority wait", "duration_ms", ""},
+	{"idle_reminder", "delivery", "Remind idle agents", "boolean", ""},
+	{"idle_reminder_after_ms", "delivery", "Remind after", "duration_ms", "idle_reminder"},
+	{"idle_notice", "delivery", "Late reply notice", "boolean", ""},
+	{"idle_notice_after_ms", "delivery", "Notify after", "duration_ms", "idle_notice"},
+	{"limit_resume", "delivery", "After a usage limit resets", "choice", ""},
+	{"limit_retry_interval_ms", "delivery", "Limit retry wait", "duration_ms", ""},
+	{"max_attachment_bytes", "attachments", "Max file size", "bytes", ""},
+	{"max_message_attachments", "attachments", "Files per message", "count", ""},
+	{"attachments_warn_bytes", "attachments", "Attachment space warning", "bytes", ""},
+	{"usage_warning", "usage", "Usage warning", "boolean", ""},
+	{"usage_warn_percent", "usage", "Warn at", "percent", "usage_warning"},
+	{"log_max_bytes", "logs_and_backups", "Log file size", "bytes", ""},
+	{"log_keep", "logs_and_backups", "Logs kept", "count", ""},
+	{"backup_keep", "logs_and_backups", "Backups kept", "count", ""},
+	{"fetch_interval_ms", "advanced", "Message check interval", "duration_ms", ""},
+	{"connection_timeout_ms", "advanced", "Connection timeout", "duration_ms", ""},
+	{"dormant_probe_interval_ms", "advanced", "Reconnect check", "duration_ms", ""},
+	{"event_batch_window_ms", "advanced", "Event batch window", "duration_ms", ""},
+	{"event_retention_ms", "advanced", "Change history kept", "duration_ms", ""},
+	{"max_replay_events", "advanced", "Catch-up limit", "count", ""},
+	{"idempotency_ttl_ms", "advanced", "Repeat protection", "duration_ms", ""},
+	{"service_change_rate_per_s", "advanced", "Plugin change rate", "per_second", ""},
+	{"service_change_burst", "advanced", "Plugin change burst", "count", ""},
+	{"format_version", "advanced", "File format", "format", ""},
 }
 
 var specialKinds = map[string]string{
 	"format_version": "format", "on_demand": "bool", "allow_dismissed_rejoin": "bool", "display_name": "display",
+	"idle_reminder": "switch", "idle_notice": "switch", "usage_warning": "switch",
 }
 
-var specialMeanings = map[string]string{
-	"format_version":         "File format; must be 2.",
-	"on_demand":              "Whether the room stops itself when idle and starts when something asks for it.",
-	"allow_dismissed_rejoin": "Whether a dismissed agent may join the room again.",
-	"display_name":           "The room's name shown on the web page. Leave it empty to show none.",
-}
-
-var settingMeanings = map[string]string{
-	"usage_warn_percent":        "Usage percent at which the page warns that an app's limit window is nearly used.",
-	"log_max_bytes":             "Largest size of one Teamup log file before it is rotated.",
-	"log_keep":                  "Rotated files kept for each Teamup log, besides the current one.",
-	"backup_keep":               "Backups kept in the default backup folder; older ones Teamup made there are removed.",
-	"attachments_warn_bytes":    "Attachment space above which Diagnostics shows a notice. Nothing is removed.",
-	"idle_timeout_ms":           "How long an unused room stays up before it stops.",
-	"dormant_probe_interval_ms": "How often an idle agent looks for the room.",
-	"connection_timeout_ms":     "How long a silent connection stays online before the room closes it.",
-	"max_message_bytes":         "Largest message text, in bytes.",
-	"max_tool_result_bytes":     "Largest result shown to a model.",
-	"max_attachment_bytes":      "Largest attached file.",
-	"max_message_attachments":   "Most files one message may carry.",
-	"excerpt_bytes":             "Length of a message excerpt in history and in notices.",
-	"normal_delay_ms":           "How long a normal message waits before it wakes its recipient.",
-	"low_delay_ms":              "The same wait for a low message. Never means it waits until something else wakes its recipient.",
-	"fetch_interval_ms":         "How often an agent checks for waiting messages.",
-	"limit_resume":              "What an agent stopped by its usage limit does once the limit resets: carry on by itself, carry on only when mail is waiting, or wait until you start it.",
-	"limit_retry_interval_ms":   "The longest an agent stopped by its usage limit waits before trying again when its app gives no reset time.",
-	"idle_reminder_after_ms":    "Wakes an idle agent that still owes a reply.",
-	"idle_notice_after_ms":      "Tells the sender if the agent stays idle.",
-	"land_message_count":        "The most messages shown in one delivery; 0 shows only a count.",
-	"service_change_rate_per_s": "Plugin resource changes accepted per second.",
-	"service_change_burst":      "Plugin resource changes accepted in one burst.",
-	"event_batch_window_ms":     "How long events are gathered into one batch.",
-	"event_retention_ms":        "How long the room keeps its change log for reconnecting apps and pages. One away longer reloads its whole view.",
-	"max_replay_events":         "The most changes a reconnecting app or page catches up on one by one. Beyond it, it reloads its whole view.",
-	"idempotency_ttl_ms":        "How long a retried request with the same key returns its first result instead of acting again.",
+// meanings is every entry's English meaning, the text of the page's info
+// icon. The page's catalog carries the same text (AT-500 T-1).
+var meanings = map[string]string{
+	"display_name":              "The name shown at the top of the page and in the browser tab. Leave it empty for no name.",
+	"on_demand":                 "On: the room starts by itself when an agent or the web page needs it, and stops after it has been unused for a while. Off: it runs only while you start it with teamup start.",
+	"idle_timeout_ms":           "How long the room keeps running with no agent or page using it before it stops itself. Applies at the next start.",
+	"allow_dismissed_rejoin":    "On: an agent you removed from the room can join it again. Off: it stays out.",
+	"max_message_bytes":         "The longest message anyone can send. A longer one is refused with a note that gives the limit.",
+	"land_message_count":        "How many waiting messages an agent receives in full at once. Any more are counted, and the agent reads them itself. 0 sends only the count.",
+	"excerpt_bytes":             "How much of a message is quoted in history lists and in notices about it.",
+	"max_tool_result_bytes":     "The most text an agent receives from one Teamup tool call. Longer results come in pages.",
+	"normal_delay_ms":           "How long a normal message waits before it's delivered, so several can arrive together. An agent in the middle of a task gets it when the task ends.",
+	"low_delay_ms":              "How long a low priority message waits before it's delivered.",
+	"idle_reminder":             "On: an agent that was asked to reply by a deadline, and sits idle without replying, gets one reminder.",
+	"idle_reminder_after_ms":    "How long the agent sits idle before it's reminded.",
+	"idle_notice":               "On: when an agent that was asked to reply stays idle, or has stopped, without replying, the person who asked gets one message saying so.",
+	"idle_notice_after_ms":      "How long after the reminder the person who asked is told. With reminders off, it counts from when the agent went idle.",
+	"limit_resume":              "What an agent that stopped at its app's usage limit does once the limit resets.",
+	"limit_retry_interval_ms":   "The longest an agent stopped at its usage limit waits before trying again, if its app's reset time isn't sooner.",
+	"max_attachment_bytes":      "The largest file anyone can attach. A larger one is refused.",
+	"max_message_attachments":   "The most files one message can carry.",
+	"attachments_warn_bytes":    "When attachments take more space than this, Diagnostics shows a notice. Nothing is deleted.",
+	"usage_warning":             "On: when an agent's app has used most of its usage limit, the web page shows a notice, the usage meter turns amber, and the agent is told in its next delivery.",
+	"usage_warn_percent":        "How much of a usage limit is used before the warning shows.",
+	"log_max_bytes":             "How big one Teamup log file grows before a new one is started.",
+	"log_keep":                  "How many older files are kept for each Teamup log. Older ones are deleted.",
+	"backup_keep":               "How many room backups are kept in the backup folder. Older backups Teamup made there are deleted.",
+	"fetch_interval_ms":         "How often each agent's app checks the room for messages that are due. Shorter means messages arrive closer to their wait time; longer means fewer checks.",
+	"connection_timeout_ms":     "How long an agent or page can go silent before the room treats it as disconnected.",
+	"dormant_probe_interval_ms": "While the room is stopped, how often agents check whether it's back, so they reconnect soon after it starts.",
+	"event_batch_window_ms":     "How long the room gathers changes before sending them together to pages and agents. Applies at the next start.",
+	"event_retention_ms":        "How long the room keeps its list of recent changes. A page or agent away for longer reloads everything when it returns.",
+	"max_replay_events":         "The most changes a returning page or agent catches up on one by one. With more, it reloads everything instead.",
+	"idempotency_ttl_ms":        "How long the room recognises a repeated request, such as a send retried after a lost connection, and answers it without doing it twice.",
+	"service_change_rate_per_s": "How many changes from plugins the room accepts per second.",
+	"service_change_burst":      "How many changes from plugins the room accepts at once.",
+	"format_version":            "The settings file's format version. It can't be changed here.",
 }
 
 var startOnlySettings = map[string]bool{"idle_timeout_ms": true, "event_batch_window_ms": true}
@@ -125,16 +135,17 @@ func buildKeys() []Key {
 	}
 	keys := make([]Key, 0, len(displayRows))
 	for _, row := range displayRows {
-		key := Key{Name: row.Name, Label: row.Label, Group: row.Group, Unit: row.Unit}
+		key := Key{Name: row.Name, Label: row.Label, Group: row.Group, Unit: row.Unit, ShownWith: row.ShownWith, Meaning: meanings[row.Name]}
 		if kind, special := specialKinds[row.Name]; special {
-			key.kind, key.Meaning = kind, specialMeanings[row.Name]
+			delete(known, row.Name)
+			key.kind = kind
 			key.StartOnly = row.Name == "on_demand"
 		} else {
 			if !known[row.Name] {
 				panic("configprovider: display row for unknown setting " + row.Name)
 			}
 			delete(known, row.Name)
-			key.kind, key.Meaning, key.StartOnly = "int", settingMeanings[row.Name], startOnlySettings[row.Name]
+			key.kind, key.StartOnly = "int", startOnlySettings[row.Name]
 			if row.Unit == "choice" {
 				key.kind = "choice"
 			}
@@ -218,8 +229,22 @@ func settingPointer(room *Room, name string) *int64 {
 	rt := rv.Type()
 	for i := 0; i < rt.NumField(); i++ {
 		if strings.Split(rt.Field(i).Tag.Get("json"), ",")[0] == name {
-			return rv.Field(i).Addr().Interface().(*int64)
+			p, _ := rv.Field(i).Addr().Interface().(*int64)
+			return p
 		}
+	}
+	return nil
+}
+
+// switchPointer returns the boolean field of a room switch, nil for others.
+func switchPointer(room *Room, name string) *bool {
+	switch name {
+	case "idle_reminder":
+		return &room.IdleReminder
+	case "idle_notice":
+		return &room.IdleNotice
+	case "usage_warning":
+		return &room.UsageWarning
 	}
 	return nil
 }
@@ -240,6 +265,9 @@ func (r Room) Value(name string) any {
 			return nil
 		}
 		return *r.DisplayName
+	}
+	if p := switchPointer(&r, name); p != nil {
+		return *p
 	}
 	if p := settingPointer(&r, name); p != nil {
 		return *p
@@ -267,6 +295,12 @@ func applyKey(room *Room, key Key, raw json.RawMessage) string {
 		} else {
 			room.AllowDismissedRejoin = *v
 		}
+	case "switch":
+		var v *bool
+		if json.Unmarshal(raw, &v) != nil || v == nil {
+			return "must be true or false"
+		}
+		*switchPointer(room, key.Name) = *v
 	case "display":
 		var v *string
 		if json.Unmarshal(raw, &v) != nil {

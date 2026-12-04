@@ -8,7 +8,7 @@ import (
 )
 
 func TestDefaultsAndResolveAreExplicitAndCopied(t *testing.T) {
-	want := Settings{80, 10485760, 3, 5, 5368709120, 600000, 2000, 90000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 30000, "always", 1800000, 900000, 300000, 10, 100, 500, 100, 604800000, 5000, 86400000}
+	want := Settings{true, true, true, 80, 10485760, 3, 5, 5368709120, 600000, 2000, 90000, 16384, 65536, 25 << 20, 10, 2048, 60000, 1800000, 30000, "always", 1800000, 900000, 300000, 10, 100, 500, 100, 604800000, 5000, 86400000}
 	got, err := Resolve(nil)
 	if err != nil || got != want || Defaults() != want {
 		t.Fatalf("defaults=%+v err=%v", got, err)

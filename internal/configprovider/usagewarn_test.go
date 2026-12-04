@@ -45,7 +45,7 @@ func TestUsageWarnPercent(t *testing.T) {
 				t.Fatal("missing entry")
 			}
 			key, ok := keyByName("usage_warn_percent")
-			if !ok || key.StartOnly || key.Meaning != "Usage percent at which the page warns that an app's limit window is nearly used." {
+			if !ok || key.StartOnly || key.Meaning != "How much of a usage limit is used before the warning shows." {
 				t.Fatalf("key: %+v", key)
 			}
 			put(t, root, settingsFile, `{"format_version":2,"usage_warn_percent":90}`)

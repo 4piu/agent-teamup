@@ -528,3 +528,100 @@ func TestIdleNoticeForWorkerStoppedAfterReminder(t *testing.T) {
 	}
 	ir.wantCounts(t, "stopped", 1, 0)
 }
+
+func (ir *idleRoom) setSwitches(remind, notice bool) {
+	ir.repo.settings.UpdateForTest(func(s *settings.Settings) { s.IdleReminder, s.IdleNotice = remind, notice })
+}
+
+// AT-500 A-2 (B-1, B-2): with the reminder off no reminder goes, and the
+// sender's notice goes once, idle_notice_after_ms (5 minutes) after the
+// quiet start rather than after a reminder.
+func TestIdleReminderOffSendsNoReminderAndNoticeFromQuietStart(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.setSwitches(false, true)
+	ir.clock.Advance(5*time.Minute - time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "before notice time", 0, 0)
+	ir.clock.Advance(time.Second)
+	ir.pass(t)
+	ir.wantCounts(t, "at quiet start + notice wait", 0, 1)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "an hour later", 0, 1)
+}
+
+// AT-500 A-3 (B-2, B-3): with the notice off the reminder goes as today and
+// no mail goes to the sender, for a quiet member or a stopped one.
+func TestIdleNoticeOffSendsOnlyTheReminder(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.setSwitches(true, false)
+	ir.clock.Advance(15 * time.Minute)
+	ir.pass(t)
+	ir.wantCounts(t, "at reminder", 1, 0)
+	ir.clock.Advance(day / 2)
+	ir.pass(t)
+	ir.wantCounts(t, "much later", 1, 0)
+
+	stopped := newIdleRoom(t, "stopped", nil, 0, day)
+	stopped.setSwitches(true, false)
+	stopped.clock.Advance(day / 2)
+	stopped.pass(t)
+	if got := len(stopped.stoppedNotices(t)); got != 0 {
+		t.Fatalf("%d stopped texts with the notice off", got)
+	}
+}
+
+// AT-500 B-3: a stopped member's text waits the notice wait while reminders
+// are off, and the reminder wait while they are on.
+func TestIdleStoppedTextWaitFollowsReminderSwitch(t *testing.T) {
+	ir := newIdleRoom(t, "stopped", nil, 0, day)
+	ir.setSwitches(false, true)
+	ir.clock.Advance(5 * time.Minute)
+	ir.pass(t)
+	if got := len(ir.stoppedNotices(t)); got != 1 {
+		t.Fatalf("%d stopped texts at the notice wait with reminders off, want 1", got)
+	}
+	on := newIdleRoom(t, "stopped", nil, 0, day)
+	on.clock.Advance(5 * time.Minute)
+	on.pass(t)
+	if got := len(on.stoppedNotices(t)); got != 0 {
+		t.Fatalf("%d stopped texts at 5 minutes with reminders on, want 0", got)
+	}
+}
+
+// AT-500 A-5 (B-4): a receipt quiet past its reminder point with the switch
+// off gets its reminder once at the pass after the switch goes on.
+func TestIdleReminderSwitchedOnLiveSendsOnce(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.setSwitches(false, false)
+	ir.clock.Advance(20 * time.Minute)
+	ir.pass(t)
+	ir.wantCounts(t, "both off", 0, 0)
+	ir.setSwitches(true, false)
+	ir.pass(t)
+	ir.wantCounts(t, "reminder switched on", 1, 0)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "a later pass", 1, 0)
+	// Turning the notice on later sends it once, for the receipt already past its point.
+	ir.setSwitches(true, true)
+	ir.pass(t)
+	ir.wantCounts(t, "notice switched on", 1, 1)
+	ir.pass(t)
+	ir.wantCounts(t, "pass after the notice", 1, 1)
+}
+
+// AT-500 B-4: turning a switch off stops mails not yet sent; with both off the
+// idle timer is not armed.
+func TestIdleSwitchedOffStopsPendingMailsAndTimer(t *testing.T) {
+	ir := newIdleRoom(t, "running", sp("idle"), 0, day)
+	ir.clock.Advance(14 * time.Minute)
+	ir.pass(t)
+	ir.setSwitches(false, false)
+	ir.clock.Advance(time.Hour)
+	ir.pass(t)
+	ir.wantCounts(t, "both off", 0, 0)
+	if ir.repo.idleTimer != nil {
+		t.Fatal("idle timer still armed with both switches off")
+	}
+}

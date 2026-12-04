@@ -111,7 +111,7 @@ func configShow(ctx context.Context, jsonOutput bool, stdout, stderr io.Writer) 
 		for _, entry := range configprovider.EntriesOf(state.Room) {
 			document.Entries = append(document.Entries, httpapi.ConfigEntry{Key: entry.Key, Saved: entry.Saved, Running: nil,
 				Default: entry.Default, StartOnly: entry.StartOnly, Meaning: entry.Meaning,
-				Label: entry.Label, Group: entry.Group, Unit: entry.Unit, Minimum: entry.Minimum, Maximum: entry.Maximum, NeverValue: entry.Never})
+				Label: entry.Label, Group: entry.Group, Unit: entry.Unit, Minimum: entry.Minimum, Maximum: entry.Maximum, NeverValue: entry.Never, ShownWith: httpapi.ShownWith(entry.ShownWith)})
 		}
 		if len(state.Templates) > 0 {
 			document.Templates = state.Templates

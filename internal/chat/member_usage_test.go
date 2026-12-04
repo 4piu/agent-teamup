@@ -122,6 +122,11 @@ func TestMemberSummaryUsageWindows(t *testing.T) {
 	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarnPercent = 90 })
 	same("managed worker at 90", usageSummary(t, room, managed.Member.ID), []UsageEntry{wantAt80[0], wantAt80[1], wantAt80[3]})
 	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarnPercent = 80 })
+	// AT-500 A-6, B-5: with the warning off the summary carries no usage, read live.
+	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarning = false })
+	same("managed worker at 80, warning off", usageSummary(t, room, managed.Member.ID), []UsageEntry{})
+	room.repo.SettingsHolder().UpdateForTest(func(s *settings.Settings) { s.UsageWarning = true })
+	same("managed worker at 80, warning back on", usageSummary(t, room, managed.Member.ID), wantAt80)
 	// A reading ages out: 16 minutes later every reading is old.
 	room.clock.Advance(16 * time.Minute)
 	same("every reading old", usageSummary(t, room, managed.Member.ID), []UsageEntry{})

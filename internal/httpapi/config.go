@@ -40,6 +40,17 @@ type ConfigEntry struct {
 	Minimum    *int64 `json:"minimum"`
 	Maximum    *int64 `json:"maximum"`
 	NeverValue *int64 `json:"never_value"`
+	// ShownWith is the key of a boolean entry whose true value makes this
+	// entry matter, or null. Display only.
+	ShownWith *string `json:"shown_with"`
+}
+
+// ShownWith is the document value of an entry's shown-with key: null for none.
+func ShownWith(key string) *string {
+	if key == "" {
+		return nil
+	}
+	return &key
 }
 
 // ConfigDocument is the answer to GET /v1/config.

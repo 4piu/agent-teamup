@@ -734,6 +734,8 @@ type Entry struct {
 	// Display fields; see Key.
 	Label, Group, Unit      string
 	Minimum, Maximum, Never *int64
+	// ShownWith is the boolean key that makes the entry matter ("" for none).
+	ShownWith string
 }
 
 // Entries lists every setting with its saved and running value.
@@ -753,7 +755,7 @@ func entries(saved, running Room) []Entry {
 		s, r := saved.Value(key.Name), running.Value(key.Name)
 		out = append(out, Entry{Key: key.Name, Saved: s, Running: r, Default: defaults.Value(key.Name),
 			StartOnly: key.StartOnly, Pending: jsonText(s) != jsonText(r), Meaning: key.Meaning,
-			Label: key.Label, Group: key.Group, Unit: key.Unit, Minimum: key.Minimum, Maximum: key.Maximum, Never: key.Never})
+			Label: key.Label, Group: key.Group, Unit: key.Unit, Minimum: key.Minimum, Maximum: key.Maximum, Never: key.Never, ShownWith: key.ShownWith})
 	}
 	return out
 }

@@ -9,6 +9,12 @@ import (
 )
 
 type Settings struct {
+	// IdleReminder, IdleNotice and UsageWarning are the room's on/off
+	// switches for the idle reminder, the late-reply notice and the usage
+	// warning. Applied live.
+	IdleReminder bool `json:"idle_reminder"`
+	IdleNotice   bool `json:"idle_notice"`
+	UsageWarning bool `json:"usage_warning"`
 	// UsageWarnPercent is the live threshold for page usage warnings.
 	UsageWarnPercent     int64 `json:"usage_warn_percent"`
 	LogMaxBytes          int64 `json:"log_max_bytes"`
@@ -95,6 +101,7 @@ const (
 
 func Defaults() Settings {
 	return Settings{
+		IdleReminder: true, IdleNotice: true, UsageWarning: true,
 		UsageWarnPercent: 80,
 		LogMaxBytes:      10 << 20, LogKeep: 3, BackupKeep: 5, AttachmentsWarnBytes: 5 << 30,
 		IdleTimeoutMS: 600000, DormantProbeIntervalMS: 2000, ConnectionTimeoutMS: 90000,

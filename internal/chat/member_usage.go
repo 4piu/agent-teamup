@@ -79,6 +79,10 @@ func (r *Repository) memberUsage(ctx context.Context, memberID string) ([]UsageE
 	if err != nil {
 		return nil, fmt.Errorf("read usage windows: %w", err)
 	}
+	if !r.settings.Get().UsageWarning {
+		// B-5: while the warning is off, deliveries carry no usage.
+		return []UsageEntry{}, nil
+	}
 	now := r.now()
 	warn := r.settings.Get().UsageWarnPercent
 	mine := map[[2]string]bool{}
