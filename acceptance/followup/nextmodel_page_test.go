@@ -72,7 +72,11 @@ func nmBrowser(t *testing.T, f *fixture, values map[string]any) (string, func(st
 	if err = os.WriteFile(request, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	node := exec.Command("node", filepath.Join(f.repoRoot(), "plugins/webui/browser-tests/nextmodel-journey.mjs"), request)
+	driver := "nextmodel-journey.mjs"
+	if value, ok := values["driver"].(string); ok && value != "" {
+		driver = value
+	}
+	node := exec.Command("node", filepath.Join(f.repoRoot(), "plugins/webui/browser-tests", driver), request)
 	node.Dir = f.project
 	cache := os.Getenv("PLAYWRIGHT_BROWSERS_PATH")
 	if cache == "" {
