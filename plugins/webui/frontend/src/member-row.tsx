@@ -53,7 +53,7 @@ export const MemberRow = memo(function MemberRow({member, controller, room, chan
     <MemberAvatar member={member} controller={controller} />
     <div className="person-body">
       <div className="person-head">
-        <strong className="person-name" dir="auto" title={member.display_name} data-detect-ignore>{member.display_name}</strong>
+        <strong className="person-name" title={member.display_name}><bdi dir="auto" data-detect-ignore>{member.display_name}</bdi></strong>
         <span className="person-dot" data-presence={online ? "online" : "offline"} role="img" aria-label={online ? t("member.online") : t("member.offline")} />
         <MemberMenu rowRef={rowRef} member={member} room={room} controller={controller} channelName={channelName} preload={preload} order={reorder.menuOrder(member.id, () => rowRef.current?.querySelector<HTMLElement>(".member-actions button"))} onMessage={onMessage} onRemove={onRemove} />
       </div>

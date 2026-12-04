@@ -24,6 +24,7 @@ it("MR-1..MR-3 presence is the dot; line 2 holds only what the dot cannot say; a
       const host = render({...member, kind, presence, control_mode: kind === "agent" ? "byoc" : null, activity: idle});
       const head = host.querySelector(".person-head")!;
       expect(Array.from(head.children).map(child => child.className)).toEqual(["person-name", "person-dot", "member-actions"]);
+      expect(head.querySelector('.person-name > bdi[dir="auto"]')?.textContent).toBe(member.display_name);
       expect(head.querySelector(".ui-badge")).toBeNull();
       expect(host.querySelector(".person-line .person-badge")?.textContent ?? null).toBe(badgeText);
       expect(head.querySelector(".person-dot")?.getAttribute("aria-label")).toBe(dot);
