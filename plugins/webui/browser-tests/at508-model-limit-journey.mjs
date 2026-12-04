@@ -57,6 +57,14 @@ try {
     const command = await admitted.json();
     return {command,submittedAt};
   }
+  async function submitOther(dialog) {
+    const select = dialog.getByRole('combobox',{name:'Model',exact:true});
+    const current = await select.inputValue();
+    const options = await select.locator('option').evaluateAll(nodes => nodes.map(node => node.value));
+    const selected = options.find(value => value && value !== current);
+    assert.ok(selected, `expected another offered model beside ${current}; options=${options.join(',')}`);
+    return submit(dialog,selected);
+  }
 
   let {dialog} = await changeDialog();
   let sent = await submit(dialog,model);
@@ -69,7 +77,7 @@ try {
   await waitSignal('failure-ready');
   await expect(badge).toHaveText('Limit reached',{timeout:60000});
   ({dialog} = await changeDialog());
-  sent = await submit(dialog,'opus');
+  sent = await submitOther(dialog);
   await expect(dialog.getByRole('alert')).toContainText("The app didn't confirm the change.",{timeout:60000});
   await expect(dialog).toBeVisible();
   await expect(badge).toHaveText('Limit reached');
@@ -88,7 +96,7 @@ try {
     await route.continue();
   });
   ({dialog} = await changeDialog());
-  sent = await submit(dialog,'opus');
+  sent = await submitOther(dialog);
   await expect(dialog.getByRole('alert')).toContainText("Claude Code doesn't offer the model absent. Choose one of the models it lists.",{timeout:60000});
   await expect(dialog).toBeVisible();
   await expect(badge).toHaveText('Limit reached');
