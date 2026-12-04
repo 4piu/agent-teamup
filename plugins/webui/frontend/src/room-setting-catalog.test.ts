@@ -8,7 +8,7 @@ import {hasKey} from "./i18n";
 const source = readFileSync(new URL("../../../../internal/configprovider/keys.go", import.meta.url), "utf8");
 const labels = new Map([...source.matchAll(/\{"(\w+)", "\w+", "([^"]*)", "\w+"(?:, "\w*")?\},/g)].map(match => [match[1], match[2]] as const));
 const meanings = new Map<string, string>();
-for (const block of source.matchAll(/var (?:special|setting)Meanings = map\[string\]string\{([\s\S]*?)\n\}/g))
+for (const block of source.matchAll(/var (?:meanings|specialMeanings|settingMeanings) = map\[string\]string\{([\s\S]*?)\n\}/g))
   for (const match of block[1].matchAll(/"(\w+)":\s*"((?:[^"\\]|\\.)*)"/g)) meanings.set(match[1], match[2]);
 
 describe("room setting texts in the catalog", () => {
