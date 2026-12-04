@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -200,7 +201,7 @@ func readUpdateCache(root, channel string, now time.Time) (map[string]string, bo
 	var cached updateCheckFile
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&cached) != nil || decoder.More() || cached.Newest == nil || cached.Channel != channel {
+	if decoder.Decode(&cached) != nil || !atEnd(decoder) || cached.Newest == nil || cached.Channel != channel {
 		return nil, false
 	}
 	age := now.Sub(cached.CheckedAt)
@@ -233,4 +234,10 @@ func writeUpdateCache(root string, cached updateCheckFile) {
 		return
 	}
 	_ = os.Rename(name, path)
+}
+
+// atEnd reports whether nothing but the end of the input follows the value.
+func atEnd(decoder *json.Decoder) bool {
+	_, err := decoder.Token()
+	return errors.Is(err, io.EOF)
 }

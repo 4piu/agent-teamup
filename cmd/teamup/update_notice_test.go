@@ -16,6 +16,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/project"
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 // releaseSource serves one release list with the given versions (core and
@@ -327,5 +328,39 @@ func TestStatusCommandWiring(t *testing.T) {
 		if err != nil || errOut != "" || out != want {
 			t.Fatalf("unreachable %v: %q %q %v", args, out, errOut, err)
 		}
+	}
+}
+
+// UN-2, UN-3: the whole check, from `checkForUpdates`, answers within the 5 s
+// bound when the installed teamup command hangs; that part is left out and
+// the others still show.
+func TestUpdateNoticeWholeCheckIsBounded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "teamup"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := project.Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("a", 64)
+	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: "/fixture", Version: "1.0.0", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
+	if err := toolchain.Create(selected.Root, doc); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh cache, so the only slow read is the installed command.
+	writeUpdateCache(selected.Root, updateCheckFile{CheckedAt: time.Now().UTC(), Channel: "stable", Newest: map[string]string{"teamup": "1.2.0", "core": "1.2.0"}})
+	start := time.Now()
+	updates, ok := checkForUpdates(selected.Root)
+	if took := time.Since(start); took > updateCheckTimeout+2*time.Second {
+		t.Fatalf("the check took %v", took)
+	}
+	if !ok || len(updates) != 1 || updates[0] != (updateNotice{"core", "1.0.0", "1.2.0"}) {
+		t.Fatalf("updates %v ok=%v", updates, ok)
 	}
 }
