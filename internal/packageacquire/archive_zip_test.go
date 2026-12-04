@@ -16,13 +16,15 @@ import (
 func TestZIPBundleMatchesTarBundle(t *testing.T) {
 	const folder = "plugin_1.0"
 	files := map[string]string{
-		folder + "/manifest.json": "{}",
-		folder + "/entrypoint":    "#!/bin/sh\n",
+		folder + "/manifest.json":           `{"manifest_version":2,"plugin_id":"fixture.archive","component_kind":"client","display_name":"Archive Fixture","plugin_version":"1.0.0","protocol":{"min":2,"max":2},"entrypoint":{"executable":"entrypoint","arguments":[]},"managed_adapters":[],"operations":[]}`,
+		folder + "/entrypoint":              "#!/bin/sh\nexit 0\n",
+		folder + "/THIRD_PARTY_NOTICES.txt": "none\n",
 	}
 	tarPath := archiveFixture(t, files)
 	zipPath := zipFixture(t, "plugin.zip", func(writer *zip.Writer) {
 		addZIPFixtureEntry(t, writer, folder+"/", os.ModeDir|0o755, zip.Store, "")
 		addZIPFixtureEntry(t, writer, folder+"/manifest.json", 0o755, zip.Store, files[folder+"/manifest.json"])
+		addZIPFixtureEntry(t, writer, folder+"/THIRD_PARTY_NOTICES.txt", 0o755, zip.Store, files[folder+"/THIRD_PARTY_NOTICES.txt"])
 		addZIPFixtureEntry(t, writer, folder+"/entrypoint", 0o641, zip.Deflate, files[folder+"/entrypoint"])
 	})
 	unpack := func(archive string) string {
