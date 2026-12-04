@@ -49,9 +49,18 @@ try {
   }
   async function submit(dialog, selected) {
     await dialog.getByRole('combobox',{name:'Model',exact:true}).selectOption(selected);
+    const effort = dialog.getByRole('combobox',{name:'Effort',exact:true});
+    if (await effort.count()) {
+      const efforts = await effort.locator('option').evaluateAll(nodes => nodes.map(node => node.value));
+      const offered = efforts.find(value => value);
+      assert.ok(offered, `expected an effort for ${selected}; options=${efforts.join(',')}`);
+      await effort.selectOption(offered);
+    }
+    const button = dialog.getByRole('button',{name:'Change model',exact:true});
+    await expect(button).toBeEnabled();
     const response = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/workers/${member}/commands`));
     const submittedAt = Date.now();
-    await dialog.getByRole('button',{name:'Change model',exact:true}).click();
+    await button.click();
     const admitted = await response;
     assert.equal(admitted.status(),201);
     const command = await admitted.json();
