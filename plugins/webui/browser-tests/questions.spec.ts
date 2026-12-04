@@ -3,6 +3,9 @@ import AxeBuilder from "./axe";
 import {expectLayoutBounds} from "./bounds";
 import {expect, test, type APIRequestContext, type Page, type Route} from "./csp-test";
 import {batchMessageIDs, batchReadsMessage} from "./message-batch-route";
+import {message, openHistory} from "./conversation-history-fixture";
+import {messageAction} from "./message-actions";
+import {openPhoneSearch} from "./phone-controls";
 
 // Q&A in the browser (AT-25, contract §3-§6), against the mock room.
 // Decision: drive the real inline form and the Questions view and count what
@@ -547,3 +550,126 @@ for (const width of [1440, 900, 390]) for (const colorScheme of ["light", "dark"
     await check("expanded Questions detail");
   });
 }
+
+const answerSourceID = "msg_at487_source";
+const oldAnswerID = "msg_at487_old_answer";
+const writtenAnswer = "Keep the sapphire wording.";
+const plainAnswer = "Answers to your questions:\n\n1. Which default?\n   Choice: last_state\n\n2. Which platforms?\n   Choice: macOS\n\n3. Anything else?\n   Answer:\nKeep the sapphire wording.\n";
+const answerPayload = [
+  {question_id: "q1", choice_ids: ["a"], text: ""},
+  {question_id: "q2", choice_ids: ["z"], text: ""},
+  {question_id: "q3", choice_ids: [], text: writtenAnswer}
+];
+const answerRow = (page: Page, id: string) => page.locator(`li[data-message-id="${id}"] > article`);
+
+async function watchAnswerFrames(page: Page, id: string) {
+  await page.evaluate(id => {
+    const selector = `li[data-message-id="${CSS.escape(id)}"] > article .message-body .message-content`;
+    const commits: boolean[] = [];
+    const frames: boolean[] = [];
+    const sample = (observations: boolean[], painted: boolean) => {
+      const body = document.querySelector(selector);
+      if (!body?.textContent?.trim()) return;
+      if (painted) {
+        const viewport = document.querySelector("#message-scroller")?.getBoundingClientRect();
+        const box = body.getBoundingClientRect();
+        if (!viewport || !box.width || box.bottom <= viewport.top || box.top >= viewport.bottom) return;
+      }
+      const answered = body.matches(".message-answer") && !!body.querySelector(".question-prompt");
+      if (observations.at(-1) !== answered) observations.push(answered);
+    };
+    const observer = new MutationObserver(() => sample(commits, false));
+    observer.observe(document.body, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class"]});
+    let frame: number;
+    const sampleFrame = () => {
+      sample(frames, true);
+      frame = requestAnimationFrame(sampleFrame);
+    };
+    frame = requestAnimationFrame(sampleFrame);
+    Object.assign(window, {at487Frames: {
+      frames, commits,
+      stop: () => { observer.disconnect(); cancelAnimationFrame(frame); }
+    }});
+  }, id);
+}
+
+async function expectFirstAnswerFrame(page: Page, id: string) {
+  const row = answerRow(page, id);
+  await expect(row).toBeInViewport();
+  const sample = () => page.evaluate(() => {
+    const {frames, commits} = (window as unknown as {at487Frames: {frames: boolean[]; commits: boolean[]}}).at487Frames;
+    return {frames, commits};
+  });
+  await expect.poll(async () => (await sample()).frames.length).toBeGreaterThan(0);
+  expect(await sample(), "the answer body is structured from the first commit and first visible frame").toEqual({commits: [true], frames: [true]});
+  await expect(row.locator(".message-answer .question-prompt")).toHaveText(questions.map(question => question.prompt));
+  await expect(row.locator('.message-answer [data-chosen="true"] .question-label')).toHaveText(["last_state", "macOS"]);
+  await expect(row.locator('.message-answer [data-chosen="false"] .question-label')).toHaveText(["off", "Linux", "Linux"]);
+  await expect(row.locator(".message-answer .question-answer-text")).toContainText(writtenAnswer);
+  await page.evaluate(() => (window as unknown as {at487Frames: {stop: () => void}}).at487Frames.stop());
+}
+
+async function submitInQuestions(page: Page, request: APIRequestContext) {
+  expect((await seed(request, [asked(answerSourceID, {channel_id: "chn_webui"})])).ok()).toBe(true);
+  await load(page);
+  await openQuestions(page);
+  await page.locator(".question-row .ui-list-primary").filter({hasText: "Remote Boss"}).click();
+  const detail = page.locator(".questions-view");
+  await detail.getByRole("radio", {name: /last_state/}).check();
+  await detail.getByRole("checkbox", {name: "macOS"}).check();
+  await detail.getByRole("textbox", {name: "Answer to question 3"}).fill(writtenAnswer);
+  const response = page.waitForResponse(result => result.request().method() === "POST" &&
+    new URL(result.url()).pathname.endsWith(`/${answerSourceID}/question-batch:submit`));
+  await detail.getByRole("button", {name: "Submit answers", exact: true}).click();
+  const submitted = await response;
+  expect(submitted.ok()).toBe(true);
+  const replyID: string = (await submitted.json()).reply_message_id;
+  expect(replyID).toBeTruthy();
+  await expect(answerRow(page, replyID)).toHaveCount(0);
+  await watchAnswerFrames(page, replyID);
+  if (page.viewportSize()!.width < 600) await page.getByRole("button", {name: "Channels", exact: true}).click();
+  await page.locator(".channel-button").filter({hasText: "# webui"}).click();
+  await expectFirstAnswerFrame(page, replyID);
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`AT-487 A-5 submitted answer is structured on first conversation paint in ${colorScheme}`, async ({page, request}, info) => {
+    await page.emulateMedia({colorScheme});
+    await submitInQuestions(page, request);
+    await expectLayoutBounds(page, info, "conversation with an answer row", "#message-scroller");
+    const results = await new AxeBuilder({page}).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(results.violations).toEqual([]);
+  });
+}
+
+test("AT-487 A-5/A-6 old answer paints without its source page and copies and searches plain content", async ({page, request, context}) => {
+  const history = Array.from({length: 380}, (_, index) => message(index + 1));
+  history[0] = message(1, asked(answerSourceID, {}, {
+    state: "answered", answers: answerPayload, closed_by_member_id: "human_self",
+    closed_at: "2026-11-30T12:03:00Z", sequence: 180,
+    reply_message_id: oldAnswerID, reply_status: "sent"
+  }));
+  history[179] = message(180, {
+    id: oldAnswerID, sender_member_id: "human_self", recipient_member_ids: ["human_peer"],
+    content: {format: "text/markdown", text: plainAnswer}, reply_to_message_id: answerSourceID,
+    question_batch_answer: {source_message_id: answerSourceID, questions, answers: answerPayload, closed_by_member_id: "human_self"}
+  });
+  await openHistory(page, request, history);
+  await expect(answerRow(page, oldAnswerID)).toHaveCount(0);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openPhoneSearch(page);
+  const search = page.getByRole("combobox", {name: "Search messages"});
+  await search.fill("sapphire");
+  await search.press("Enter");
+  const result = page.getByRole("dialog", {name: "Search messages", exact: true}).locator(".search-result").filter({hasText: writtenAnswer});
+  await expect(result).toHaveCount(1);
+  await expect(result.locator("mark")).toHaveText("sapphire");
+  await expect(result.locator(".search-excerpt")).toContainText("Answer:");
+  await watchAnswerFrames(page, oldAnswerID);
+  await result.locator(".ui-list-primary").click();
+  await expectFirstAnswerFrame(page, oldAnswerID);
+  await expect(answerRow(page, answerSourceID)).toHaveCount(0);
+  const row = answerRow(page, oldAnswerID);
+  await messageAction(page, row, "Copy text");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(plainAnswer);
+});

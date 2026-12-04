@@ -905,7 +905,8 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
         return `${index + 1}. ${question.prompt}\n${labels ? `   Choice: ${labels}\n` : ""}${answer.text ? `   Answer:\n${answer.text}\n` : ""}`; });
       history.push({id: replyID, accepted_sequence: snapshot.through_sequence, sender_member_id: "human_self", channel_id: message.channel_id, recipient_member_ids: [message.sender_member_id],
         content: {format: "text/markdown", text: `Answers to your questions:\n\n${lines.join("\n")}`}, priority: "normal", reply_to_message_id: messageID, created_at: now,
-        read_state: [{member_id: message.sender_member_id, seen_at: null, reply_state: null, replied_at: null}], attachments: [], question_batch: null});
+        read_state: [{member_id: message.sender_member_id, seen_at: null, reply_state: null, replied_at: null}], attachments: [], question_batch: null,
+        question_batch_answer: {source_message_id: messageID, questions: message.question_batch.questions, answers, closed_by_member_id: "human_self"}});
       for (const stream of roomStreams) stream.write(`event: durable.event\ndata: ${JSON.stringify({sequence: snapshot.through_sequence, event_type: "message.accepted", resource_type: "message", resource_id: replyID})}\n\n`);
       entry.reply_created = true;
       const sequence = close("answered", {answers, reply_status: "sent", reply_message_id: replyID});
