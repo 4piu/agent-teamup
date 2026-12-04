@@ -660,12 +660,12 @@ test("AT-487 A-5/A-6 old answer paints without its source page and copies and se
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await openPhoneSearch(page);
   const search = page.getByRole("combobox", {name: "Search messages"});
-  await search.fill("sapphire");
+  // This heading exists in content.text only, not in the structured answer block.
+  await search.fill("Answers");
   await search.press("Enter");
-  const result = page.getByRole("dialog", {name: "Search messages", exact: true}).locator(".search-result").filter({hasText: writtenAnswer});
+  const result = page.getByRole("dialog", {name: "Search messages", exact: true}).locator(".search-result").filter({hasText: "Answers to your questions:"});
   await expect(result).toHaveCount(1);
-  await expect(result.locator("mark")).toHaveText("sapphire");
-  await expect(result.locator(".search-excerpt")).toContainText("Answer:");
+  await expect(result.locator("mark")).toHaveText("Answers");
   await watchAnswerFrames(page, oldAnswerID);
   await result.locator(".ui-list-primary").click();
   await expectFirstAnswerFrame(page, oldAnswerID);
