@@ -34,7 +34,7 @@ const regexNames: Record<string, string[]> = {
   "^Questions": ["Questions"],
   "Everyone in # global": ["Everyone in # global"],
   "^Usage: [0-9]+% highest$": ["Usage: {{percent}}% highest"],
-  "^Used 2 tools": ["Used {{count}} tools"],
+  "^Used 2 tools": ["Used 2 tools"],
   "^Jump to latest": ["Jump to latest"],
   "^Asked": ["Asked"],
   "Create agent": ["Create agent"],
