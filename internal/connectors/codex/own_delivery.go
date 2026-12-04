@@ -62,7 +62,7 @@ func (p ownQueuePort) Submit(ctx context.Context, prompt connectorchat.Prompt, _
 	switch result.state {
 	case "succeeded":
 		ownQueueIdleDiagnosticOnce.Do(func() {
-			p.room.LogDiagnostic("Codex reads new Teamup messages at its next turn. While Codex is idle, they wait until you send it a message.")
+			p.room.LogDiagnostic("Codex reads new Teamup messages at once while this conversation is open in Codex. While it isn't open, they wait until you next send it a message there.")
 		})
 		return localroom.DeliveryResult{Outcome: localroom.DeliveryAccepted, NativeID: result.submissionID}
 	case "failed":

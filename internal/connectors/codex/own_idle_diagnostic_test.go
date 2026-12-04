@@ -14,7 +14,7 @@ import (
 )
 
 func TestOwnQueueIdleDiagnosticOncePerProcess(t *testing.T) {
-	const diagnostic = "Codex reads new Teamup messages at its next turn. While Codex is idle, they wait until you send it a message."
+	const diagnostic = "Codex reads new Teamup messages at once while this conversation is open in Codex. While it isn't open, they wait until you next send it a message there."
 	// A child process gives the process-lifetime diagnostic its own lifetime,
 	// independent of other queue tests and repeated test runs.
 	if os.Getenv("TEAMUP_R56_UNIT_CHILD") != "1" {
