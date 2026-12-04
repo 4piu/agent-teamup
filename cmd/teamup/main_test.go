@@ -2,10 +2,13 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -198,6 +201,43 @@ func TestManagerDispatchesToProjectCore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("local ZIP checksum", func(t *testing.T) {
+		var archive bytes.Buffer
+		packed := zip.NewWriter(&archive)
+		for name, contents := range files {
+			header := &zip.FileHeader{Name: "plugin-bundle/" + name, Method: zip.Deflate}
+			header.SetMode(0o600)
+			if name == "fixture-client" {
+				header.SetMode(0o700)
+			}
+			entry, err := packed.CreateHeader(header)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := entry.Write([]byte(contents)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := packed.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(projectRoot, "plugin.zip"), archive.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if output, err := run(projectRoot, manager, "install", "./plugin.zip", "--sha256", strings.Repeat("0", 64)); err == nil || !strings.Contains(output, "package archive SHA-256 does not match expected digest") {
+			t.Errorf("wrong ZIP digest: %v\n%s", err, output)
+		}
+		if output, err := run(projectRoot, manager, "plugin", "list", "--json"); err != nil || !strings.Contains(output, `"plugins":[]`) {
+			t.Errorf("wrong ZIP digest changed plugin selection: %v\n%s", err, output)
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
+		if output, err := run(projectRoot, manager, "install", "./plugin.zip", "--sha256", digest); err != nil || !strings.Contains(output, "enablement and running services are unchanged") {
+			t.Fatalf("local ZIP plugin install: %v\n%s", err, output)
+		}
+		if output, err := run(projectRoot, manager, "plugin", "list", "--json"); err != nil || !strings.Contains(output, `"fixture.client"`) {
+			t.Fatalf("local ZIP plugin selection: %v\n%s", err, output)
+		}
+	})
 	if output, err := run(projectRoot, manager, "install", bundle); err != nil || !strings.Contains(output, "enablement and running services are unchanged") {
 		t.Fatalf("manager plugin install: %v\n%s", err, output)
 	}
