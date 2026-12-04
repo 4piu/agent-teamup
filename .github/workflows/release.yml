@@ -62,6 +62,8 @@ jobs:
         shell: bash
         run: |
           scripts/release-assets.sh "$VERSION" "$GITHUB_SHA" "$(git log -1 --format=%ct "$GITHUB_SHA")" dist
+          # Every release carries the install script, listed in SHA256SUMS (AT-506 IS-9).
+          test -f dist/install.sh && grep -q '  install.sh$' dist/SHA256SUMS
       - name: Publish the release
         shell: bash
         run: |
@@ -122,6 +124,7 @@ jobs:
         shell: bash
         run: |
           scripts/release-assets.sh "$VERSION" "$HEAD_COMMIT" "$(git log -1 --format=%ct "$HEAD_COMMIT")" dist
+          test -f dist/install.sh && grep -q '  install.sh$' dist/SHA256SUMS
       - name: Publish the nightly
         if: steps.current.outputs.current == 'false'
         shell: bash

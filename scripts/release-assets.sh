@@ -7,8 +7,8 @@ usage() {
 Usage: scripts/release-assets.sh VERSION COMMIT SOURCE_DATE_EPOCH OUTPUT_DIR
 
 Build every release asset (the manager, the core and each first-party plugin)
-for every platform in scripts/platforms.txt into OUTPUT_DIR, with one
-SHA256SUMS naming every archive.
+for every platform in scripts/platforms.txt into OUTPUT_DIR, with the install
+script (install.sh) and one SHA256SUMS naming every archive and the script.
 EOF2
 }
 
@@ -53,8 +53,12 @@ while read -r platform; do
 done <"$platforms_file"
 [[ $built -gt 0 ]] || fail "no platform in $platforms_file"
 
+# The one-line install script ships with every release (AT-506 IS-9).
+cp -- "$script_dir/install.sh" "$output_dir/install.sh"
+chmod 0755 -- "$output_dir/install.sh"
+
 (
   cd -- "$output_dir"
-  LC_ALL=C sha256sum teamup*.tar.gz >SHA256SUMS
+  LC_ALL=C sha256sum teamup*.tar.gz install.sh >SHA256SUMS
 )
 ls -- "$output_dir"
