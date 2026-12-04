@@ -26,9 +26,9 @@ async function fire(room: PathsRoom, delay: number) {
   timer!.callback();
   await settle(60);
 }
-async function reconnected(room: PathsRoom) {
+async function reconnected(room: PathsRoom, delay = 250) {
   room.sources.at(-1)!.onerror!();
-  await fire(room, 250);
+  await fire(room, delay);
   room.sources.at(-1)!.onopen!();
 }
 
@@ -43,7 +43,7 @@ it("OL-14 a second reconnect abandons the first reconnect's outstanding refresh"
   expect(room.since(from).filter(path => path === snapshot)).toHaveLength(1);
   room.extra.delete(snapshot);
   try {
-    await reconnected(room);
+    await reconnected(room, 500); // the first reconnect's refresh is still out, so the delays have not reset (RB-1)
     await settle(60);
     expect(room.since(from).filter(path => path === snapshot)).toHaveLength(2);
   } finally {

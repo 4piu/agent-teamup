@@ -1057,6 +1057,7 @@ export class RoomController {
       if (reset) {
         // cursor_reset (A9): the whole view is replaced in one patch, so nothing is blanked on the way.
         this.pendingReset = undefined;
+        this.retry = 0; // RB-1: the refresh a cursor_reset starts has answered
         this.durableCursor = Math.max(this.durableCursor, reset.cursor);
         this.patch({snapshot, live: reset.live, personalRefreshRevision:(this.state.personalRefreshRevision??0)+1, selectedChannelID, submission: this.messageSubmission(selectedChannelID), ...keepNewer(historyState(page)), messageChange: this.messageChange(reason)});
       } else if (keepStream) {
@@ -1090,7 +1091,7 @@ export class RoomController {
       this.owed.refreshEnd(owedAtStart, fresh);
       // R-34a: the answer of the refresh a reconnect starts asks again for every read whose last attempt failed.
       // The work belongs to the stream that is still the current one (OL-14).
-      if (this.reconnectOwed !== undefined && this.reconnectOwed === this.source) { this.reconnectOwed = undefined; this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
+      if (this.reconnectOwed !== undefined && this.reconnectOwed === this.source) { this.reconnectOwed = undefined; this.retry = 0; /* RB-1 */ this.owed.requeueFailed(this.clock()); this.retryOriginals(); this.reconnectCover = {stream: this.source, through: snapshot.through_sequence}; }
       this.syncNotice();
       this.scheduleUnreadRead();
       // Every P-1 refresh (a reconnect, cursor_reset, an explicit resync) moves both open lists once. A burst of live arrivals read as one
@@ -1276,7 +1277,8 @@ export class RoomController {
         if (!openReadStarted) { openReadStarted = true; if (!retryOpen) void this.workers.refreshOpen(); }
       }
       opened = true;
-      this.retry = 0;
+      // RB-1: a reconnect's opening starts a refresh; the delays reset when that refresh succeeds, not when the stream opens.
+      if (!reconnected) this.retry = 0;
       this.patch({connection: "connected", error: undefined,...(refreshPersonal&&!reconnected?{personalRefreshRevision:(this.state.personalRefreshRevision??0)+1}:{})});
       void this.resendReadMarks();
       // Every reconnect is one window refresh, whatever the replay holds; what the stream replays meanwhile is absorbed by it (P-1).
@@ -1295,7 +1297,6 @@ export class RoomController {
         const live = parseEvent<LiveSnapshot & {cursor_reset?: boolean; cursor?: number}>(event);
         if (!validLiveSnapshot(live)) throw new Error();
         opened = true;
-        this.retry = 0;
         this.workers.refreshWatched();
         void this.workers.refreshHosts();
         if (live.cursor_reset === true) {
@@ -1313,6 +1314,8 @@ export class RoomController {
           } else if (this.recoveryRefresh !== source) void this.resynchronize("refresh");
           return;
         }
+        // RB-1: a snapshot that starts no refresh makes the connection whole; a reconnect's refresh resets the delays when it answers.
+        if (this.reconnectOwed !== source) this.retry = 0;
         this.patch({live, connection: "connected", error: undefined});
         void this.resendReadMarks();
       } catch {

@@ -472,7 +472,7 @@ describe("BF-4/BF-6 reconnect keeps changes the refresh cannot cover", () => {
       await reconnect(room);
       expect(controller.current().connection).toBe("lost");
       expect(room.since(mark).filter(path => batchPath.test(path))).toHaveLength(0);
-      const retry = room.timers.filter(item => item.delay === 250 && !item.cancelled).at(-1)!;
+      const retry = room.timers.filter(item => item.delay === 500 && !item.cancelled).at(-1)!; // the failed refresh moved the delays on (RB-2)
       await openRetry(room, retry);
       room.runTimers(); await settle(60);
       expect(controller.current().connection).toBe("connected");

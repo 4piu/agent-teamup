@@ -26,9 +26,9 @@ async function fire(room: PathsRoom, delay: number) {
   timer!.callback();
   await settle(60);
 }
-async function reconnected(room: PathsRoom) {
+async function reconnected(room: PathsRoom, delay = 250) {
   room.sources.at(-1)!.onerror!();
-  await fire(room, 250);
+  await fire(room, delay);
   room.sources.at(-1)!.onopen!();
 }
 
@@ -44,7 +44,7 @@ it("an abandoned reconnect cannot drain its replacement's held events", async ()
   room.extra.set(snapshot, () => new Promise(resolve => { oldAnswer = () => resolve(base); }));
   await reconnected(room);
   room.extra.set(snapshot, () => new Promise(resolve => { newAnswer = () => resolve(room.snapshot()); }));
-  await reconnected(room);
+  await reconnected(room, 500); // the first reconnect's refresh is still out, so the delays have not reset (RB-1)
 
   const item = message(41);
   room.channels.get(channelA)!.push(item);

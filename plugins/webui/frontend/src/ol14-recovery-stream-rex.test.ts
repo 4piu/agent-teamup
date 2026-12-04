@@ -58,7 +58,7 @@ it("OL-14 runs recovery duties only for the stream whose refresh answered", asyn
 
     // The next stream still performs its own recovery on reopen, exactly once.
     room.extra.delete(snapshot);
-    await fire(room, 250);
+    await fire(room, 500); // the first reconnect's refresh is still out, so the delays have not reset (RB-1)
     room.sources.at(-1)!.onopen!();
     await settle(60);
     expect(app.current().connection).toBe("connected");
