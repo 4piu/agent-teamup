@@ -10,6 +10,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/claude"
 )
 
 type limitModelApp struct {
@@ -196,6 +197,38 @@ func TestChangeModelAtLimitPreservesWaitOnFailureOrSamePair(t *testing.T) {
 					v.Worker, app.settings, app.catalogReads, app.modelReads, app.landings, len(app.launches))
 			}
 		})
+	}
+}
+
+func TestChangeModelAtLimitClaudeNotIdlePreservesWait(t *testing.T) {
+	a, store, app, _, before := limitModelFixture(t, false, settings.LimitResumeAlways)
+	setCalls := 0
+	app.onSetModel = func(context.Context) error {
+		setCalls++
+		if setCalls == 1 {
+			return claude.ErrNotIdle
+		}
+		return nil
+	}
+
+	change := cmd("change", "change_model")
+	change.Args = []byte(`{"model":"new","effort":"high"}`)
+	view := mustEvent(t, a, ActorEvent{Command: &change})
+	assertLimitModelOutcome(t, store, change.ID, "failed", "The app didn't confirm the change.")
+
+	saved, err := store.loadWorker(context.Background(), change.MemberID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.State != "limited" || value(saved.Model) != value(before.Worker.Model) ||
+		!equalEffort(saved.Effort, before.Worker.Effort) || !reflect.DeepEqual(saved.ResumesAtUS, before.Worker.ResumesAtUS) ||
+		value(saved.LaunchNonce) != value(before.Worker.LaunchNonce) || view.OperationID != "" {
+		t.Fatalf("failed switch changed the limited worker: before = %+v, saved = %+v, operation = %q",
+			before.Worker, saved, view.OperationID)
+	}
+	if setCalls != 1 || app.modelReads != 0 || len(app.landings) != 0 || len(app.launches) != 0 {
+		t.Fatalf("set attempts = %d, read-backs = %d, landings = %v, launches = %d",
+			setCalls, app.modelReads, app.landings, len(app.launches))
 	}
 }
 
