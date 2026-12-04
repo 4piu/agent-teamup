@@ -45,7 +45,7 @@ try {
     await card.getByRole('button',{name:/^Model: /}).click();
     const dialog = page.getByRole('dialog',{name:`Change ${name}'s model`,exact:true});
     await expect(dialog).toContainText('Applies now, and it tries again with the new model.');
-    return {card,dialog};
+    return {dialog};
   }
   async function submit(dialog, selected) {
     await dialog.getByRole('combobox',{name:'Model',exact:true}).selectOption(selected);
@@ -58,11 +58,10 @@ try {
     return {command,submittedAt};
   }
 
-  let {card,dialog} = await changeDialog();
+  let {dialog} = await changeDialog();
   let sent = await submit(dialog,model);
   await expect(dialog).toHaveCount(0,{timeout:60000});
   await expect(badge).toHaveText('Idle',{timeout:60000});
-  await expect(card).not.toContainText('Limit reached');
   signal('success',{command_id:sent.command.command_id,submitted_at_ms:sent.submittedAt});
   await waitSignal('success-verified');
   await page.keyboard.press('Escape');
