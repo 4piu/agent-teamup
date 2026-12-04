@@ -194,7 +194,7 @@ test.describe("AT-481 A-4 mirrored frame", () => {
       const view = language === "ar" ? arabicPage(fresh) : fresh;
       const surface = surfaces.find(item => item.id === surfaceID)!;
       await surface.open(view as Page);
-      const box = await rect(fresh.locator(surface.scope ?? "body").first());
+      const box = await rect(fresh.locator(surface.scope ?? "body").filter({visible: true}).first());
       await fresh.close();
       return box;
     };
@@ -287,6 +287,7 @@ test.describe("AT-481 A-6/A-7/A-9 RTL behavior", () => {
     await jump.click();
     await expect(page.getByText("وصول جديد", {exact: true})).toBeInViewport();
     expect(await scroller.evaluate(element => ({left: element.scrollLeft, width: element.scrollWidth - element.clientWidth}))).toEqual({left: 0, width: 0});
+    await scroller.focus();
     await page.keyboard.press("N");
     await expect(page.locator("#message-scroller article:focus")).toHaveCount(1);
   });

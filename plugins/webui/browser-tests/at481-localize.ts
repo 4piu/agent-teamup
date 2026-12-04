@@ -43,6 +43,10 @@ const regexNames: Record<string, string[]> = {
 
 function localize(name: string | RegExp) {
   if (name instanceof RegExp) {
+    if (name.source === "^Model: ") {
+      const values = translated("Model");
+      return new RegExp(`^(?:${values.map(escape).join("|")}): `);
+    }
     const names = regexNames[name.source];
     if (!names) return name;
     const terms = names.flatMap(value => {
