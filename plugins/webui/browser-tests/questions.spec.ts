@@ -614,7 +614,7 @@ async function submitInQuestions(page: Page, request: APIRequestContext) {
   expect((await seed(request, [asked(answerSourceID, {channel_id: "chn_webui"})])).ok()).toBe(true);
   await load(page);
   await openQuestions(page);
-  await page.locator(".question-row .ui-list-primary").filter({hasText: "Remote Boss"}).click();
+  await page.locator(".question-row .ui-list-primary").filter({hasText: "Reviewer"}).click();
   const detail = page.locator(".questions-view");
   await detail.getByRole("radio", {name: /last_state/}).check();
   await detail.getByRole("checkbox", {name: "macOS"}).check();
