@@ -54,12 +54,17 @@ func runUpdate(args []string) error {
 // installedManagerVersion is the version of the teamup command that
 // `teamup update` replaces, ~/.local/bin/teamup (RC-9), or "none".
 func installedManagerVersion() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return installedManagerVersionCtx(ctx)
+}
+
+// installedManagerVersionCtx is installedManagerVersion inside ctx's deadline.
+func installedManagerVersionCtx(ctx context.Context) string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "none"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	out, err := exec.CommandContext(ctx, filepath.Join(home, ".local", "bin", "teamup"), "version", "--json").Output()
 	if err != nil {
 		return "none"
@@ -82,8 +87,8 @@ type updatePart struct {
 // updateParts lists what `teamup update` and the update notice cover, in
 // order: the teamup command, the core, then installed first-party plugins by
 // ID (install.md §6a).
-func updateParts(doc toolchain.Document, pinned bool) []updatePart {
-	parts := []updatePart{{"teamup", "teamup", installedManagerVersion()}, {"core", "core", ""}}
+func updateParts(ctx context.Context, doc toolchain.Document, pinned bool) []updatePart {
+	parts := []updatePart{{"teamup", "teamup", installedManagerVersionCtx(ctx)}, {"core", "core", ""}}
 	if pinned {
 		parts[1].installed = doc.Core.Version
 		ids := make([]string, 0, len(doc.Plugins))
@@ -116,7 +121,9 @@ func updateProject(selected project.Project, channel string, stdout, stderr io.W
 	if effective == "" {
 		effective = doc.ReleaseChannel()
 	}
-	parts := updateParts(doc, pinned)
+	tenSeconds, cancelParts := context.WithTimeout(context.Background(), 10*time.Second)
+	parts := updateParts(tenSeconds, doc, pinned)
+	cancelParts()
 	savedInstallOut, savedReport := installOut, installReport
 	installOut, installReport = io.Discard, stderr
 	defer func() { installOut, installReport = savedInstallOut, savedReport }()

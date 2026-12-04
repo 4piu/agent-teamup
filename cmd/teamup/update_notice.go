@@ -136,18 +136,21 @@ func checkForUpdates(root string) (updates []updateNotice, ok bool) {
 	if err != nil {
 		return nil, false
 	}
-	return updatesFor(root, doc.ReleaseChannel(), updateParts(doc, true))
+	// One 5 s bound covers the whole check: the installed-version read and
+	// the release read (UN-2, UN-3). A part whose installed version can't be
+	// read inside it is left out.
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
+	defer cancel()
+	return updatesFor(ctx, root, doc.ReleaseChannel(), updateParts(ctx, doc, true))
 }
 
-func updatesFor(root, channel string, parts []updatePart) (updates []updateNotice, ok bool) {
+func updatesFor(ctx context.Context, root, channel string, parts []updatePart) (updates []updateNotice, ok bool) {
 	newest, fresh := readUpdateCache(root, channel, time.Now())
 	if !fresh {
 		names := make([]string, len(parts))
 		for i, part := range parts {
 			names[i] = part.pkg
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
-		defer cancel()
 		read, err := packageacquire.NewestVersions(ctx, nil, os.Getenv("TEAMUP_RELEASE_API_BASE"), channel, names)
 		if err != nil {
 			// The old cache stays; there is no answer this time.

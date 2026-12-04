@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/packageacquire"
+	"github.com/4piu/agent-teamup/internal/project"
 )
 
 // releaseSource serves one release list with the given versions (core and
@@ -60,7 +62,7 @@ func TestUpdateNoticeLine(t *testing.T) {
 	var fail atomic.Bool
 	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, map[string]string{"teamup": "1.2.0", "core": "1.2.0", "webui": "1.2.0"}))
 	root := t.TempDir()
-	updates, ok := updatesFor(root, "stable", noticeParts())
+	updates, ok := updatesFor(testCtx(t), root, "stable", noticeParts())
 	if !ok || len(updates) != 2 || updates[0] != (updateNotice{"teamup", "1.0.0", "1.2.0"}) || updates[1] != (updateNotice{"core", "1.1.0", "1.2.0"}) {
 		t.Fatalf("updates %v ok=%v", updates, ok)
 	}
@@ -78,7 +80,7 @@ func TestUpdateNoticeLine(t *testing.T) {
 	}
 	// All current: no line, an empty array.
 	current := []updatePart{{"teamup", "teamup", "1.2.0"}, {"core", "core", "1.2.0"}}
-	updates, ok = updatesFor(t.TempDir(), "stable", current)
+	updates, ok = updatesFor(testCtx(t), t.TempDir(), "stable", current)
 	if !ok || updateLine(updates) != "" || !strings.Contains(string(withUpdatesField([]byte("{}"), updates, ok)), `"updates":[]`) {
 		t.Fatalf("current: %v %v", updates, ok)
 	}
@@ -95,18 +97,18 @@ func TestUpdateNoticeCache(t *testing.T) {
 	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, map[string]string{"core": "1.2.0"}))
 	root := t.TempDir()
 	parts := noticeParts()
-	if _, ok := updatesFor(root, "stable", parts); !ok || requests.Load() != 1 {
+	if _, ok := updatesFor(testCtx(t), root, "stable", parts); !ok || requests.Load() != 1 {
 		t.Fatalf("first read: requests %d", requests.Load())
 	}
 	info, err := os.Stat(updateCheckPath(root))
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("cache file %v %v", info, err)
 	}
-	if updates, ok := updatesFor(root, "stable", parts); !ok || len(updates) != 1 || requests.Load() != 1 {
+	if updates, ok := updatesFor(testCtx(t), root, "stable", parts); !ok || len(updates) != 1 || requests.Load() != 1 {
 		t.Fatalf("second status read again: requests %d", requests.Load())
 	}
 	// Another channel reads again.
-	updatesFor(root, "nightly", parts)
+	updatesFor(testCtx(t), root, "nightly", parts)
 	if requests.Load() != 2 {
 		t.Fatalf("channel change: requests %d", requests.Load())
 	}
@@ -118,7 +120,7 @@ func TestUpdateNoticeCache(t *testing.T) {
 	}
 	fail.Store(true)
 	before := requests.Load()
-	if updates, ok := updatesFor(root, "stable", parts); ok || updates != nil || requests.Load() != before+1 {
+	if updates, ok := updatesFor(testCtx(t), root, "stable", parts); ok || updates != nil || requests.Load() != before+1 {
 		t.Fatalf("unreachable: %v %v", updates, ok)
 	}
 	if kept, _ := os.ReadFile(updateCheckPath(root)); string(kept) != string(stale) {
@@ -129,7 +131,7 @@ func TestUpdateNoticeCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = requests.Load()
-	updatesFor(root, "stable", parts)
+	updatesFor(testCtx(t), root, "stable", parts)
 	if requests.Load() != before+1 {
 		t.Fatal("a malformed cache was used")
 	}
@@ -150,10 +152,74 @@ func TestUpdateNoticeTimeout(t *testing.T) {
 	trustServer(t, server)
 	t.Setenv("TEAMUP_RELEASE_API_BASE", server.URL)
 	start := time.Now()
-	if _, ok := updatesFor(t.TempDir(), "stable", noticeParts()); ok {
+	if _, ok := updatesFor(testCtx(t), t.TempDir(), "stable", noticeParts()); ok {
 		t.Fatal("expected no answer")
 	}
 	if took := time.Since(start); took > updateCheckTimeout+2*time.Second {
 		t.Fatal(fmt.Sprint("took ", took))
 	}
+}
+
+func testCtx(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), updateCheckTimeout)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// The installed-version read runs inside the check's deadline: a hung
+// teamup command gives "none", so its part is left out, and returns on time.
+func TestInstalledManagerVersionHonoursDeadline(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "teamup"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if got := installedManagerVersionCtx(ctx); got != "none" || time.Since(start) > 3*time.Second {
+		t.Fatalf("got %q after %v", got, time.Since(start))
+	}
+}
+
+// A-2: `teamup update` and `teamup install` remove the cache, whether or not
+// they succeed.
+func TestUpdateAndInstallClearTheCache(t *testing.T) {
+	var requests atomic.Int32
+	var fail atomic.Bool
+	fail.Store(true)
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, nil))
+	t.Setenv("HOME", t.TempDir())
+	selected, err := project.Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(selected.Root)
+	seed := func() {
+		t.Helper()
+		writeUpdateCache(selected.Root, updateCheckFile{CheckedAt: time.Now().UTC(), Channel: "stable", Newest: map[string]string{"core": "9.9.9"}})
+		if _, err := os.Stat(updateCheckPath(selected.Root)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(what string) {
+		t.Helper()
+		if _, err := os.Stat(updateCheckPath(selected.Root)); !os.IsNotExist(err) {
+			t.Fatalf("%s left the cache: %v", what, err)
+		}
+	}
+	seed()
+	_ = runUpdate(nil)
+	gone("update")
+	seed()
+	_ = runInstall([]string{"core@0.0.1"})
+	gone("install")
+	seed()
+	_ = runInstall([]string{"--from", filepath.Join(t.TempDir(), "missing")})
+	gone("install --from")
 }
