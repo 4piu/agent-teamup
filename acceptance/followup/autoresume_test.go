@@ -513,8 +513,9 @@ func TestAutoresumeA6bResumeStartFails(t *testing.T) {
 	}
 }
 
-// A-7 (L-8; failure): clear, compact, change_model, stop_task and stop on a limited
-// worker give the exact texts; stop ends stopped with resumes_at null.
+// A-7 (L-8; failure) and AT-508 LM-1/LM-2: clear, compact and stop_task on a
+// limited worker give the exact refusal texts; change_model applies and retries
+// at once; stop ends stopped with resumes_at null.
 func TestAutoresumeA7CommandsWhileLimited(t *testing.T) {
 	r := newCsRoom(t)
 	m := r.worker("ar-a7")
@@ -528,7 +529,6 @@ func TestAutoresumeA7CommandsWhileLimited(t *testing.T) {
 	}{
 		{"clear", nil, arRefuse},
 		{"compact", nil, arRefuse},
-		{"change_model", map[string]any{"model": "haiku", "effort": nil}, arRefuse},
 		{"stop_task", nil, arNoTask},
 	} {
 		status, state, text := r.arCommand(m, c.kind, c.args)
@@ -539,7 +539,24 @@ func TestAutoresumeA7CommandsWhileLimited(t *testing.T) {
 			t.Errorf("AUTORESUME_PRODUCT_FAILURE: the worker is %q after the refused %s, want limited", got.State, c.kind)
 		}
 	}
-	status, state, text := r.arCommand(m, "stop", nil)
+	r.arControl(m, time.Time{}, time.Time{}, 0) // the new model's immediate retry is free
+	began := time.Now()
+	status, state, text := r.arCommand(m, "change_model", map[string]any{"model": "haiku", "effort": nil})
+	if status != http.StatusCreated || state != "done" {
+		t.Fatalf("AT508_PRODUCT_FAILURE: change_model on a limited worker: status %d, state %q, text %q, want 201 and done", status, state, text)
+	}
+	frames := r.arWaitFrame(t, m, 2, 5*time.Second, "the immediate retry after the model change")
+	if frames[1].Text != arNote {
+		t.Errorf("AT508_PRODUCT_FAILURE: the frame after change_model is %q, want the retry note %q", frames[1].Text, arNote)
+	}
+	if d := frames[1].At.Sub(began); d > time.Second+500*time.Millisecond {
+		t.Errorf("AT508_PRODUCT_FAILURE: the retry note landed %s after change_model, want within 1 s", d)
+	}
+	r.waitIdle(m, 30*time.Second)
+	if got := r.p6RealHost.worker(m); got == nil || got.Model == nil || *got.Model != "haiku" || got.Effort != nil {
+		t.Errorf("AT508_PRODUCT_FAILURE: the committed pair after change_model is %+v, want haiku with no effort", got)
+	}
+	status, state, text = r.arCommand(m, "stop", nil)
 	if status != http.StatusCreated || state != "done" {
 		t.Fatalf("AUTORESUME_PRODUCT_FAILURE: stop on a limited worker: status %d, state %q, text %q, want done", status, state, text)
 	}
