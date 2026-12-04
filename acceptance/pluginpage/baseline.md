@@ -2,6 +2,7 @@
 
 ## Changelog
 
+- 2026-12-04: remove retired bridge evidence from the active acceptance baseline (AT-503).
 - 2026-11-10: retain A-2..A-5 first product failures and distinguish source/sandbox setup corrections.
 - 2026-11-10: first product assertion failure retained.
 
@@ -27,20 +28,17 @@ Additional first product failures on the same unchanged product base:
 |---|---|---|---|---|
 | A-2 | `00e7ad712dc57ce3cb04038b263e7b0a3ea38ebf` | `--grep='A-2'` | Managed agents has no Update to 0.2.0 button (click reaches 120 s test limit). | `20261110T204057Z` |
 | A-3 | `8abe086a92b0d4c5b48c2dbc17a8f8a5c59e7de0` | `--grep='A-[35]'` | Protected command-line update notes are absent. | `20261110T204357Z` |
-| A-4 | `0ad7439c6ffebf87f1050f859d51e4ccee720f12` | `--grep='A-4'` | Protected source-copy Discord bridge row has no Remove button. | `20261110T203730Z` |
 | A-5 | `8abe086a92b0d4c5b48c2dbc17a8f8a5c59e7de0` | `--grep='A-[35]'` | Managed agents has no Update to 0.2.0 button. | `20261110T204357Z` |
 
 Each suffix is under `teamup-work/logs/pluginpage/`, with the exact command,
 input hashes, resource/memory samples, traces/screenshots and cleanup records.
 No run retried a test automatically. The A-3/A-5 run used two isolated workers.
 
-A-2/A-4 positive controls passed first: actual `install --from` provenance,
+A-2 positive controls passed first: actual `install --from` provenance,
 real source-installed core/client, model-free agents through the real managed
-connector, pairing/connection and served shipping-asset identity. A-2 also
+connector, pairing/connection and served shipping-asset identity. It also
 proved both tabs connected, real native conversation identities and the client
-executable in the 0.1.0-dev bundle. A-4 created durable addressed history, enabled
-the bridge, protected/stopped/copied the project and restarted its agents.
-The bridge was never connected to Discord or replaced by a fake bridge.
+executable in the 0.1.0-dev bundle.
 
 Earlier source-copy/bubblewrap attempts are setup evidence only: absent `bin`,
 copy permissions, missing nested dependency mountpoint, an unmapped root owner
@@ -54,7 +52,7 @@ Original failures and setup records remain unchanged.
 Only the first reachable assertion of each journey has run on the base;
 post-mutation lifecycle, preservation and replay checks await the candidate.
 No acceptance verdict is issued. Full exact-head acceptance waits for the
-reviewed composed candidates and runs A-1..A-5 once.
+reviewed composed candidates and runs A-1..A-3 and A-5 once.
 
 Cleanup: run manifests confirm every owned container and scratch root removed;
 room cleanup records show stopped/unreachable rooms and exited foreground clients.

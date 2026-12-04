@@ -34,7 +34,6 @@ export class PluginPageRoom extends W6RealRoom {
     this.release = new PluginReleaseServer(join(this.root, "releases")); await this.release.start();
     this.release.addBundle("webui", this.bundle);
     this.release.addBundle("session-manager", required("PLUGINPAGE_MANAGER_BUNDLE"));
-    this.release.addBundle("discord-bridge", required("PLUGINPAGE_BRIDGE_BUNDLE"));
     await this.start(productRoot);
     if (!sourcePlugins.length) this.teamup("install", required("PLUGINPAGE_MANAGER_BUNDLE"));
   }
@@ -47,7 +46,6 @@ export class PluginPageRoom extends W6RealRoom {
     }
     // The seed was installed by the real --from path without running a room.
     // Each room keeps its freshly initialized binding and starts no shared ID.
-    if (!this.sourcePlugins.includes("discord-bridge")) this.teamup("plugin", "remove", "teamup.discord-bridge");
     const toolchain = JSON.parse(readFileSync(join(this.project, ".teamup/toolchain.json"), "utf8"));
     for (const name of this.sourcePlugins) expect(toolchain.plugins[`teamup.${name}`].source.kind, "source-installed fixture provenance").toBe("dir");
     this.startRoom();

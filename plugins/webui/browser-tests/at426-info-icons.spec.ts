@@ -45,7 +45,7 @@ async function plugins(page: Page, includeWrappedName = false) {
   await page.route(url => url.pathname.endsWith("/api/v1/plugins"), route => route.fulfill({json: {plugins: [
     {plugin_id: "teamup.session-manager", component_kind: "service", state: "running", enabled: true,
       restart_needed: true, observed_version: "2.0.0", running_version: "1.0.0", managed_adapters: []},
-    {plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false,
+    {plugin_id: "fixture.example-service", display_name: "Example service", component_kind: "service", state: "registered", enabled: false,
       restart_needed: false, runtime_state: "stopping", runtime_reason: "stop_unconfirmed", managed_adapters: []},
     ...(includeWrappedName ? [{plugin_id: "fixture.release-workspace", display_name: wrappedPlugin,
       component_kind: "service", state: "running", enabled: true, restart_needed: true,
@@ -145,7 +145,7 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   await plugins(page);
   const panel = await settings(page);
   await panel.getByRole("tab", {name: "Plugins", exact: true}).click();
-  for (const [plugin, description] of [["Agent manager", "Update installed — Restart to apply"], ["Discord bridge", leftover]]) {
+  for (const [plugin, description] of [["Agent manager", "Update installed — Restart to apply"], ["Example service", leftover]]) {
     const name = `Why ${plugin} is unavailable`;
     const warning = tip(panel, name);
     await expect(warning).toBeVisible({timeout: 4000});
@@ -157,7 +157,7 @@ test("AT-426 A-4: distinct plugin warnings in list and details", async ({page}) 
   }
   await expect(panel.getByText("Version 2.0.0 (running 1.0.0)", {exact: true})).toBeVisible();
   await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
-  for (const [plugin, description] of [["Agent manager", "An update is installed. Restarting this plugin applies it."], ["Discord bridge", leftover]]) {
+  for (const [plugin, description] of [["Agent manager", "An update is installed. Restarting this plugin applies it."], ["Example service", leftover]]) {
     const card = panel.locator(".runtime-card").locator("details").filter({has: page.locator("summary").getByText(plugin, {exact: true})});
     const name = `Why ${plugin} is unavailable`;
     const warning = tip(panel, name);
@@ -338,14 +338,14 @@ for (const width of [1440, 900, 390]) {
       await expect(bubble(page, pluginWarning)).toBeVisible();
       await page.screenshot({path: info.outputPath(`plugin-warning-${width}-${theme}.png`), animations: "disabled"});
       await scan("Plugins list", pluginWarning);
-      const discordWarning = "Why Discord bridge is unavailable";
-      await tip(panel, discordWarning).click();
-      await expect(bubble(page, discordWarning)).toBeVisible();
-      await scan("Plugins list leftover process", discordWarning);
+      const leftoverWarning = "Why Example service is unavailable";
+      await tip(panel, leftoverWarning).click();
+      await expect(bubble(page, leftoverWarning)).toBeVisible();
+      await scan("Plugins list leftover process", leftoverWarning);
 
       await panel.getByRole("tab", {name: "Diagnostics", exact: true}).click();
       await labelTipGeometry("Diagnostics");
-      for (const [name, surface] of [[pluginWarning, "details-managed-agents"], [discordWarning, "details-discord"]]) {
+      for (const [name, surface] of [[pluginWarning, "details-managed-agents"], [leftoverWarning, "details-example-service"]]) {
         await tip(panel, name).click();
         await expect(bubble(page, name)).toBeVisible();
         await scan(surface, name);
@@ -384,9 +384,6 @@ for (const width of [1440, 900, 390]) {
         await page.screenshot({path: info.outputPath(`plugin-details-wrapped-390-${theme}.png`), animations: "disabled"});
         await scan("Plugin details wrapped name", warningName);
       }
-      await panel.locator(".runtime-card summary").getByText("Discord bridge", {exact: true}).click();
-      await tip(panel, "About Enable").click();
-      await scan("Plugin details", "About Enable");
     });
   }
 }

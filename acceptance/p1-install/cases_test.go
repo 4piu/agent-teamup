@@ -304,9 +304,9 @@ func TestC11OneInstallTransaction(t *testing.T) {
 	}
 	t.Run("a second plugin build fails", func(t *testing.T) {
 		s, checkout := prepare(t)
-		breakBuild(t, checkout, "plugins/discord-bridge/cmd/teamup-discord-bridge/main.go")
+		breakBuild(t, checkout, "plugins/webui/cmd/teamup-webui/main.go")
 		before, plugins := snapshot(t, s.project), pluginDirs(s)
-		out, errOut, code := s.run(s.project, "install", "--from", checkout, "--plugin", "session-manager", "--plugin", "discord-bridge")
+		out, errOut, code := s.run(s.project, "install", "--from", checkout, "--plugin", "session-manager", "--plugin", "webui")
 		if code == 0 {
 			t.Fatalf("install with a broken second plugin succeeded:\n%s%s", out, errOut)
 		}

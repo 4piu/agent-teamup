@@ -28,7 +28,7 @@ container = suite + "-" + stamp.lower()
 image = "mcr.microsoft.com/playwright:v1.63.0-noble"
 env = {k: v for k, v in os.environ.items() if not k.startswith("TEAMUP_")}
 env.update(CGO_ENABLED="0", GOMAXPROCS="2", GOTMPDIR=str(scratch / "tmp"))
-for name in ["tmp", "inputs", "inputs/session-manager", "inputs/discord-bridge", "rooms", "home"]:
+for name in ["tmp", "inputs", "inputs/session-manager", "rooms", "home"]:
     (scratch / name).mkdir(parents=True, exist_ok=True)
 manifest = {"head": head, "argv": sys.argv, "image": image, "logs": str(logs), "scratch": str(scratch)}
 code = 2
@@ -54,8 +54,7 @@ try:
         out.write(f"HEAD {head}\n"); out.flush()
         for cwd, target, source in [(repo, "teamup", "./cmd/teamup"), (repo, "teamup-core", "./cmd/teamup-core"),
                                     (repo / "plugins/webui", "teamup-webui", "./cmd/teamup-webui"),
-                                    (repo / "plugins/session-manager", "session-manager/teamup-session-manager", "./cmd/teamup-session-manager"),
-                                    (repo / "plugins/discord-bridge", "discord-bridge/teamup-discord-bridge", "./cmd/teamup-discord-bridge")]:
+                                    (repo / "plugins/session-manager", "session-manager/teamup-session-manager", "./cmd/teamup-session-manager")]:
             command = ["go", "build", "-p=2", "-o", str(scratch / "inputs" / target), source]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
@@ -84,12 +83,12 @@ try:
         for key, folder in [("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"), ("XDG_RUNTIME_DIR", "runtime")]:
             (scratch / folder).mkdir(exist_ok=True)
             source_env[key] = str(scratch / folder)
-        for args in [["init", str(source_seed)], ["install", "--from", str(seed_repo), "--core", "--plugin", "webui", "--plugin", "session-manager", "--plugin", "discord-bridge"]]:
+        for args in [["init", str(source_seed)], ["install", "--from", str(seed_repo), "--core", "--plugin", "webui", "--plugin", "session-manager"]]:
             command = [str(scratch / "inputs/teamup"), *args]
             out.write(json.dumps(command) + "\n"); out.flush()
             subprocess.run(command, cwd=source_seed, env=source_env, stdout=out, stderr=subprocess.STDOUT, check=True, timeout=300)
         shutil.copy2(source_seed / ".teamup/toolchain.json", logs / "source-seed-toolchain.json")
-    for plugin in ["session-manager", "discord-bridge"]:
+    for plugin in ["session-manager"]:
         for name in ["manifest.json", "THIRD_PARTY_NOTICES.txt", "schemas"]:
             source = repo / "plugins" / plugin / name
             if not source.exists(): continue
@@ -98,7 +97,7 @@ try:
     (logs / "input-hashes.json").write_text(json.dumps({str(p.relative_to(scratch)): hashlib.sha256(p.read_bytes()).hexdigest() for p in (scratch / "inputs").rglob("*") if p.is_file()}, indent=2))
     runtime_env = {"HOME": "/s/home", "TMPDIR": "/s/tmp", "TEAMUP_W6_MANAGER_BIN": "/s/inputs/teamup",
         "TEAMUP_W6_CORE_BIN": "/s/inputs/teamup-core", "TEAMUP_W6_WEBUI_BIN": "/s/inputs/teamup-webui",
-        "PLUGINPAGE_MANAGER_BUNDLE": "/s/inputs/session-manager", "PLUGINPAGE_BRIDGE_BUNDLE": "/s/inputs/discord-bridge",
+        "PLUGINPAGE_MANAGER_BUNDLE": "/s/inputs/session-manager",
         "PLUGINPAGE_FAKE_CLAUDE": "/s/inputs/fake-claude", "TEAMUP_W6_PRODUCT_PLUGIN_ROOT": "/w/plugins/webui",
         "PLUGINPAGE_SOURCE_SEED": "/s/source-seed", "PLUGINPAGE_SANDBOX": "bubblewrap-network-isolated",
         "TEAMUP_W6_PRODUCT_HEAD": head, "TEAMUP_W6_SCRATCH_ROOT": "/s/rooms", "TEAMUP_W6_EVIDENCE_ROOT": "/e/rooms",

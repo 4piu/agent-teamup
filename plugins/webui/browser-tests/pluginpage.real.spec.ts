@@ -1,5 +1,5 @@
 import {expect, test} from "./csp-test";
-import {cpSync, readFileSync, readlinkSync, renameSync, writeFileSync} from "node:fs";
+import {readFileSync, writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {join} from "node:path";
 import {PluginPageRoom, openPlugins, productRoot} from "./pluginpage-fixture";
@@ -8,9 +8,9 @@ import {pairFromTerminal} from "./auth-helpers";
 
 let room: PluginPageRoom;
 test.beforeEach(async ({}, info) => {
-  test.skip(info.project.name === "phone" && /^A-[245]/.test(info.title), "desktop real-server journey");
+  test.skip(info.project.name === "phone" && /^A-[25]/.test(info.title), "desktop real-server journey");
   room = new PluginPageRoom(`pp-${info.project.name}-${info.testId.replace(/[^\w-]/g, "_")}`, productRoot);
-  const sourcePlugins = info.title.startsWith("A-2") ? ["webui", "session-manager"] : info.title.startsWith("A-4") ? ["webui", "session-manager", "discord-bridge"] : [];
+  const sourcePlugins = info.title.startsWith("A-2") ? ["webui", "session-manager"] : [];
   await room.setup(sourcePlugins);
 });
 
@@ -43,26 +43,6 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   await room.expectWorkersRunning(actors.operator, actors.memberIDs);
   const afterManager = room.nativeConversations();
   expect(afterManager).toEqual(before);
-  const bridge = pluginRow(panel, page, "Discord bridge");
-  const bridgeAnswer = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/plugin-releases:install"));
-  await bridge.getByRole("button", {name: "Install", exact: true}).click();
-  const bridgeInstall = await (await bridgeAnswer).json() as {outcome: string; start_failure?: string};
-  await expect(bridge.getByText("Version 0.2.0", {exact: true})).toBeVisible();
-  const plugins = await room.coreCall<{plugins: PluginWire[]}>("GET", "/v1/plugins", undefined, actors.operator);
-  const bridgeResult = plugins.body.plugins.find(p => p.plugin_id === "teamup.discord-bridge")!;
-  expect(bridgeResult).toMatchObject({observed_version: "0.2.0", enabled: true});
-  const bridgeOutcome = bridgeInstall.outcome;
-  expect(["installed_and_started", "start_failed"]).toContain(bridgeOutcome);
-  // PL-3 / page.md 18.5: display the bridge's own status, including startup failure.
-  const bridgeState = bridgeResult.runtime_state === "running"
-    ? bridgeResult.service_availability && bridgeResult.service_availability !== "ready" ? `On, ${bridgeResult.service_availability}` : "On"
-    : `On, not running${bridgeResult.last_failure ? ` (${bridgeResult.last_failure})` : ""}${bridgeResult.runtime_reason ? ` — ${bridgeResult.runtime_reason}` : ""}`;
-  await expect(bridge.locator(".plugin-state")).toHaveText(bridgeState);
-  if (bridgeOutcome === "start_failed") {
-    const failure = bridgeInstall.start_failure;
-    expect(failure, "bridge's own start failure").toBeTruthy();
-    await expect(panel.getByRole("alert")).toContainText(`Installed, but it didn't start: ${failure}`);
-  }
   const webui = pluginRow(panel, page, "Web UI");
   await webui.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
   const clientDialog = page.getByRole("dialog", {name: "Update the Web UI to 0.2.0?", exact: true});
@@ -91,81 +71,9 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   const operator = await room.operator(); await room.expectWorkersRunning(operator, actors.memberIDs);
   expect(room.clientExecutables()).toEqual(newClient);
   const afterRestart = await room.coreCall<{plugins: PluginWire[]}>("GET", "/v1/plugins", undefined, operator);
-  for (const id of ["teamup.session-manager", "teamup.discord-bridge"]) {
-    expect(afterRestart.body.plugins.find(p => p.plugin_id === id)).toMatchObject({observed_version: "0.2.0", enabled: true});
-  }
+  expect(afterRestart.body.plugins.find(p => p.plugin_id === "teamup.session-manager")).toMatchObject({observed_version: "0.2.0", enabled: true});
   for (const tab of [page, other]) await expect(tab.locator(".connection")).toHaveAttribute("data-state", "connected");
-  writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, bridgeOutcome, bridgeInstall, bridgeResult, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
-});
-
-test("A-4 source project copy: Remove preserves settings, members and history", async ({page}) => {
-  test.skip(test.info().project.name === "phone", "A-4 is the desktop owner-path journey");
-  expect(process.env.PLUGINPAGE_SANDBOX, "A-4 must run inside bubblewrap").toBe("bubblewrap-network-isolated");
-  const namespaces = {network: readlinkSync("/proc/self/ns/net"), outer_network: readFileSync("/e/container-network-namespace", "utf8").trim(), owner_home_hidden: !requireFileExists("/home/foo/.claude.json")};
-  expect(namespaces.owner_home_hidden).toBe(true);
-  expect(namespaces.network).not.toBe(namespaces.outer_network);
-  const actors = await room.startTwoWorkers();
-  const snapshot = await room.coreCall<{channels: Array<{id: string}>; members: Array<{id: string}>}>("GET", "/v1/snapshot", undefined, actors.operator);
-  expect(snapshot.status).toBe(200);
-  const message = await room.coreCall<{message: {id: string}}>("POST", "/v1/messages", {
-    channel_id: snapshot.body.channels[0].id, recipient_member_ids: actors.memberIDs, priority: "normal",
-    content: {format: "text/plain", text: "PLUGINPAGE preserved history sentinel"}}, actors.operator, {"Idempotency-Key": "pp-history"});
-  expect(message.status, `setup: real durable history exists before copy: ${JSON.stringify(message.body)}`).toBe(201);
-  const enabled = await room.coreCall<{plugin: PluginWire}>("PUT", "/v1/plugins/teamup.discord-bridge/enablement", {expected_revision: 0}, actors.operator);
-  expect(enabled.status, "setup: bridge is enabled through the real route").toBe(200);
-  expect(enabled.body.plugin.enabled).toBe(true);
-  const settings = join(room.project, ".teamup/config/plugins/teamup.discord-bridge.json");
-  writeFileSync(settings, "{}\n", {mode: 0o600});
-  const settingsBefore = readFileSync(settings);
-  room.stopRoom();
-  const copy = join(room.root, "project-snapshot"); cpSync(room.project, copy, {recursive: true, verbatimSymlinks: true});
-  renameSync(room.project, join(room.root, "source-project-stopped"));
-  cpSync(copy, room.project, {recursive: true, verbatimSymlinks: true});
-  room.startRoom();
-  let operator = await room.operator();
-  await room.expectWorkersRunning(operator, actors.memberIDs);
-  const panel = await openPlugins(page, room);
-  await assertShippingAssets(page);
-  const manager = pluginRow(panel, page, "Agent manager");
-  await manager.getByRole("button", {name: "Remove", exact: true}).click();
-  const managerDialog = page.getByRole("dialog", {name: "Remove the agent manager?", exact: true});
-  await expect(managerDialog.getByText("Managed agents stop. Conversations and settings are kept.", {exact: true})).toBeVisible();
-  await managerDialog.getByRole("button", {name: "Cancel", exact: true}).click();
-  const bridge = pluginRow(panel, page, "Discord bridge");
-  await expect(bridge.getByRole("button", {name: "Remove", exact: true})).toBeEnabled();
-  let releaseRemove: (() => void) | undefined;
-  const hold = new Promise<void>(done => {releaseRemove = done;});
-  await page.route(url => url.pathname.endsWith("/api/v1/plugins/teamup.discord-bridge:remove"), async route => {await hold; await route.continue();});
-  const beforeRequests = room.release!.requests.length;
-  try {
-    await bridge.getByRole("button", {name: "Remove", exact: true}).click();
-    const dialog = page.getByRole("dialog", {name: "Remove Discord bridge?", exact: true});
-    await expect(dialog.getByText("Its settings are kept.", {exact: true})).toBeVisible();
-    await dialog.getByRole("button", {name: "Remove", exact: true}).click();
-    await expect(bridge.locator(".plugin-state")).toHaveText("Removing…", {timeout: 1000});
-    for (const button of await panel.locator(".plugin-row button").all()) await expect(button).toBeDisabled();
-    releaseRemove!();
-    await expect(bridge).toHaveCount(0);
-    expect(room.release!.requests.length, "Remove never needs a release source").toBe(beforeRequests);
-    expect(room.teamup("plugin", "list", "--json")).not.toContain("teamup.discord-bridge");
-    expect(readFileSync(settings)).toEqual(settingsBefore);
-    room.stopRoom(); room.startRoom(); operator = await room.operator();
-    await room.expectWorkersRunning(operator, actors.memberIDs);
-    const after = await room.coreCall<{plugins: PluginWire[]}>("GET", "/v1/plugins", undefined, operator);
-    expect(after.status).toBe(200);
-    expect(after.body.plugins.some(p => p.plugin_id === "teamup.discord-bridge")).toBe(false);
-    expect(after.body.plugins.find(p => p.plugin_id === "teamup.session-manager")).toMatchObject({enabled: true, runtime_state: "running"});
-    expect(room.browserProcess?.exitCode).toBeNull(); expect(room.browserProcess?.signalCode).toBeNull();
-    const kept = await room.coreCall<{members: Array<{id: string}>}>("GET", "/v1/snapshot", undefined, operator);
-    expect(kept.body.members.map(m => m.id).sort()).toEqual(snapshot.body.members.map(m => m.id).sort());
-    const history = await room.coreCall("GET", `/v1/messages/${message.body.message.id}`, undefined, operator);
-    expect(history.status).toBe(200); expect(JSON.stringify(history.body)).toContain("PLUGINPAGE preserved history sentinel");
-    expect(readFileSync(settings)).toEqual(settingsBefore);
-    writeFileSync(join(room.evidence, "remove-preservation.json"), JSON.stringify({namespaces,
-      member_ids: kept.body.members.map(m => m.id), message_id: message.body.message.id,
-      settings_sha256: createHash("sha256").update(settingsBefore).digest("hex"), plugins: after.body.plugins,
-      client_processes: room.clientExecutables()}, null, 2));
-  } finally {releaseRemove?.(); await page.unrouteAll({behavior: "wait"});}
+  writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
 });
 
 type PluginWire = {plugin_id: string; observed_version?: string; enabled: boolean; runtime_state?: string; running_version?: string;
@@ -173,7 +81,6 @@ type PluginWire = {plugin_id: string; observed_version?: string; enabled: boolea
 function pluginRow(panel: import("@playwright/test").Locator, page: import("@playwright/test").Page, name: string) {
   return panel.locator(".plugin-row").filter({has: page.getByText(name, {exact: true})});
 }
-function requireFileExists(path: string): boolean {try {readFileSync(path); return true;} catch {return false;}}
 async function assertShippingAssets(page: import("@playwright/test").Page): Promise<void> {
   for (const name of ["app.js", "app.css"]) {
     const source = page.locator(name.endsWith("js") ? "script[src]" : 'link[rel="stylesheet"]');
@@ -206,12 +113,6 @@ for (const mode of ["none", "down", "rate-limited", "available"] as ReleaseMode[
       await line.getByRole("button", {name: "Retry", exact: true}).click();
       await expect(webui.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
     } else await expect(webui.getByRole("button", {name: "Update to 0.2.0", exact: true})).toBeVisible();
-    if (mode !== "none") {
-      await expect(panel.getByRole("heading", {name: "Available", exact: true})).toBeVisible();
-      const available = panel.locator(".plugin-row").filter({has: page.getByText("Discord bridge", {exact: true})});
-      await expect(available.getByRole("combobox", {name: "Version", exact: true})).toHaveValue("0.2.0");
-      await expect(available.getByRole("button", {name: "Install", exact: true})).toBeEnabled();
-    }
     await expect(manager.getByRole("button", {name: "Remove", exact: true})).toBeEnabled();
     await manager.getByRole("button", {name: "Enable", exact: true}).click();
     await expect(manager.getByRole("button", {name: "Disable", exact: true})).toBeEnabled();
@@ -232,7 +133,6 @@ test("A-3 every project offers releases: no protection field, no command-line no
   const panel = await openPlugins(page, room);
   await expect(panel.getByText("Updates for this project come from the command line.", {exact: true})).toHaveCount(0);
   await expect(panel.getByRole("button", {name: /^Update to /}).first()).toBeVisible();
-  await expect(panel.getByRole("heading", {name: "Available", exact: true})).toHaveCount(1);
   const op = await room.operator();
   try {
     const read = await room.coreCall<Record<string, unknown>>("GET", "/v1/plugin-releases", undefined, op);

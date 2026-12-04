@@ -84,7 +84,7 @@ export function demoRuntime() {
       {plugin_id: "teamup.session-manager", component_kind: "service", state: "active", service_id: demoHostID, enabled: true, enablement_revision: 1,
         observed_version: "0.9.0", pinned_version: "0.9.0", running_version: "0.9.0", runtime_state: "running", service_availability: "ready", restart_needed: false,
         managed_adapters: [{adapter_id: "codex-app-server", adapter_version: "1", subject_namespace: "thread"}, {adapter_id: "claude-stream-json", adapter_version: "1", subject_namespace: "session"}]},
-      {plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false, restart_needed: false, managed_adapters: []},
+      {plugin_id: "third-party.example", display_name: "Example plugin", component_kind: "service", state: "registered", enabled: false, restart_needed: false, managed_adapters: []},
       {plugin_id: "teamup.webui", component_kind: "client", state: "registered", enabled: false, restart_needed: false, managed_adapters: []}],
     hosts:[{host_id:demoHostID, display_name:"Demo host", reported_at:now, report:{default_folder:"/home/foo/Documents/Project/agent-teamup", adapters:[
       {adapter:"claude-stream-json", available:true, capabilities:{compact:false, stop_task:false, change_model:true}, autocompact:{min:100000,max:1000000}, default_model:"claude-opus-5-5", default_effort:"high", models:[{model:"claude-opus-5-5", efforts:["low", "medium", "high"]}], remove_options:["keep"],

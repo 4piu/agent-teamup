@@ -225,7 +225,7 @@ test("A-8 a channel-dialog save error, a plugin action error and a plugin-list r
   await dialog.getByRole("button", {name: "Close", exact: true}).click();
   // plugin list read, then a plugin action
   let readFails = true, actionFails = true;
-  const list = {plugins: [{plugin_id: "teamup.discord-bridge", component_kind: "service", state: "registered", enabled: false, enablement_revision: 1, restart_needed: false, managed_adapters: []}]};
+  const list = {plugins: [{plugin_id: "third-party.example", display_name: "Example plugin", component_kind: "service", state: "registered", enabled: false, enablement_revision: 1, restart_needed: false, managed_adapters: []}]};
   await page.route(url => /\/api\/v1\/plugins$/.test(url.pathname), route => readFails
     ? route.fulfill({status: 500, contentType: "application/json", body: JSON.stringify({error: {code: "internal_error"}})}) : route.fulfill({json: list}));
   await page.route(url => /\/api\/v1\/plugins\/.+/.test(url.pathname), route => route.request().method() !== "GET" && actionFails
@@ -245,7 +245,7 @@ test("A-8 a channel-dialog save error, a plugin action error and a plugin-list r
   await settings.getByRole("tab", {name: "Plugins", exact: true}).click();
   await expect(settings.locator(".plugin-row").first()).toBeVisible();
   await expect(settings.getByRole("alert")).toHaveCount(0);
-  await settings.locator(".plugin-row").filter({hasText: "Discord bridge"}).getByRole("button", {name: "Enable"}).click();
+  await settings.locator(".plugin-row").filter({hasText: "Example plugin"}).getByRole("button", {name: "Enable"}).click();
   await expect(settings.getByRole("alert")).toBeVisible();
   before = requests.length;
   await settings.getByRole("button", {name: "Dismiss error", exact: true}).click();
