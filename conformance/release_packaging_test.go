@@ -275,7 +275,7 @@ func buildReleaseInto(t *testing.T, repository, version, commit, epoch, output s
 		t.Fatalf("export source: git=%v (%s), tar=%v (%s)", archiveErr, archiveError.String(), extractorErr, extractorError.String())
 	}
 
-	builder := exec.Command(filepath.Join(source, "scripts", "build-release.sh"), version, commit, epoch, output)
+	builder := exec.Command(filepath.Join(source, "scripts", "build-release.sh"), version, commit, epoch, output, "linux_amd64")
 	builder.Dir = source
 	builder.Env = releaseBuilderEnvironment(os.Environ(), os.Getenv("TEAMUP_RELEASE_STRICT_TOOLCHAIN") == "1")
 	if output, err := builder.CombinedOutput(); err != nil {

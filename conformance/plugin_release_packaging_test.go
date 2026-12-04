@@ -64,7 +64,7 @@ func TestR8PluginReleaseBuilderRejectsNonFileLicense(t *testing.T) {
 	}
 	outputDirectory := filepath.Join(root, "output")
 	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"),
-		"session-manager", "0.0.0-conformance", strings.Repeat("0", 40), "0", outputDirectory)
+		"session-manager", "0.0.0-conformance", strings.Repeat("0", 40), "0", outputDirectory, "linux_amd64")
 	builder.Dir = source
 	output, err := builder.CombinedOutput()
 	if err == nil || !bytes.Contains(output, []byte("repository LICENSE must be a regular file when present")) {
@@ -232,7 +232,7 @@ func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, vers
 		t.Fatal(err)
 	}
 	outputDirectory := filepath.Join(root, "output")
-	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"), plugin, version, commit, epoch, outputDirectory)
+	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"), plugin, version, commit, epoch, outputDirectory, "linux_amd64")
 	builder.Dir = source
 	builder.Env = releaseBuilderEnvironment(os.Environ(), os.Getenv("TEAMUP_RELEASE_STRICT_TOOLCHAIN") == "1")
 	if output, err := builder.CombinedOutput(); err != nil {
