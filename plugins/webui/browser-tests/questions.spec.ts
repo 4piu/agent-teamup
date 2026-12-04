@@ -610,6 +610,7 @@ async function expectFirstAnswerFrame(page: Page, id: string) {
 }
 
 async function submitInQuestions(page: Page, request: APIRequestContext) {
+  expect((await request.post(`${mock}/test/seed-demo`)).ok()).toBe(true);
   expect((await seed(request, [asked(answerSourceID, {channel_id: "chn_webui"})])).ok()).toBe(true);
   await load(page);
   await openQuestions(page);
