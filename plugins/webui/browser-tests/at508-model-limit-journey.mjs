@@ -69,7 +69,7 @@ try {
   await waitSignal('failure-ready');
   await expect(badge).toHaveText('Limit reached',{timeout:60000});
   ({dialog} = await changeDialog());
-  sent = await submit(dialog,'sonnet');
+  sent = await submit(dialog,'opus');
   await expect(dialog.getByRole('alert')).toContainText("The app didn't confirm the change.",{timeout:60000});
   await expect(dialog).toBeVisible();
   await expect(badge).toHaveText('Limit reached');
@@ -88,7 +88,7 @@ try {
     await route.continue();
   });
   ({dialog} = await changeDialog());
-  sent = await submit(dialog,'sonnet');
+  sent = await submit(dialog,'opus');
   await expect(dialog.getByRole('alert')).toContainText("Claude Code doesn't offer the model absent. Choose one of the models it lists.",{timeout:60000});
   await expect(dialog).toBeVisible();
   await expect(badge).toHaveText('Limit reached');
