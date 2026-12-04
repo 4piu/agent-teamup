@@ -152,6 +152,29 @@ for (const width of [1440, 900, 390]) test.describe(`AT-481 A-3/A-8 Arabic catal
 
 type Rect = {x: number; y: number; width: number; height: number};
 const rect = async (locator: Locator): Promise<Rect> => (await locator.boundingBox())!;
+const settledRenderedRect = (locator: Locator): Promise<Rect> => locator.evaluate(async element => {
+  const read = (): Rect => {
+    const {x, y, width, height} = element.getBoundingClientRect();
+    return {x, y, width, height};
+  };
+  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  let previous = read();
+  let stableFrames = 0;
+  for (let count = 0; count < 300; count++) {
+    await frame();
+    const current = read();
+    const delta = Math.max(
+      Math.abs(current.x - previous.x),
+      Math.abs(current.y - previous.y),
+      Math.abs(current.width - previous.width),
+      Math.abs(current.height - previous.height),
+    );
+    stableFrames = delta <= 0.01 ? stableFrames + 1 : 0;
+    if (stableFrames >= 8) return current;
+    previous = current;
+  }
+  throw new Error(`rendered geometry did not settle across frames: ${JSON.stringify(previous)}`);
+});
 const mirrored = (english: Rect, arabic: Rect, viewport: number, label: string) => {
   expect(Math.abs(arabic.x - (viewport - english.x - english.width)), label).toBeLessThanOrEqual(2);
 };
@@ -217,8 +240,9 @@ test.describe("AT-481 A-4 phone drawer", () => {
       await openPaired(page);
       const view = language === "ar" ? arabicPage(page) : page;
       await view.getByRole("button", {name: "Channels", exact: true}).click();
-      await expect(page.locator("#channel-panel")).toBeVisible();
-      const box = await rect(page.locator("#channel-panel"));
+      const drawer = page.locator("#channel-panel");
+      await expect(drawer).toBeVisible();
+      const box = await settledRenderedRect(drawer);
       await page.close();
       return box;
     };
