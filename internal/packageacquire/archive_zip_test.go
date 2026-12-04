@@ -60,13 +60,14 @@ func TestZIPBundleMatchesTarBundle(t *testing.T) {
 
 func TestZIPArchiveRefusesInvalidEntries(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		entry  string
-		mode   os.FileMode
-		flags  uint16
-		method uint16
-		repeat int
-		want   string
+		name     string
+		entry    string
+		mode     os.FileMode
+		unixMode uint32
+		flags    uint16
+		method   uint16
+		repeat   int
+		want     string
 	}{
 		{name: "parent", entry: "../outside", want: "unsafe"},
 		{name: "absolute", entry: "/packageacquire-test", want: "unsafe"},
@@ -75,6 +76,7 @@ func TestZIPArchiveRefusesInvalidEntries(t *testing.T) {
 		{name: "duplicate", entry: "plugin/entry", repeat: 2, want: "duplicate"},
 		{name: "symlink", entry: "plugin/entry", mode: os.ModeSymlink, want: "entry type"},
 		{name: "special mode", entry: "plugin/entry", mode: os.ModeNamedPipe, want: "entry type"},
+		{name: "unknown Unix type", entry: "plugin/entry", unixMode: 0o160000 | 0o600, want: "entry type"},
 		{name: "too many entries", entry: "plugin/entry", repeat: 256, want: "too many"},
 		{name: "encrypted", entry: "plugin/entry", flags: 1, want: "encrypted"},
 		{name: "compression", entry: "plugin/entry", method: 12, want: "compression"},
@@ -93,7 +95,13 @@ func TestZIPArchiveRefusesInvalidEntries(t *testing.T) {
 						name = fmt.Sprintf("%s-%d", entry, i)
 					}
 					h := &zip.FileHeader{Name: name, Flags: tc.flags, Method: tc.method}
-					h.SetMode(tc.mode | 0o600)
+					if tc.unixMode != 0 {
+						// SetMode encodes known types only. Set the raw Unix mode for this fixture.
+						h.CreatorVersion = 3 << 8
+						h.ExternalAttrs = tc.unixMode << 16
+					} else {
+						h.SetMode(tc.mode | 0o600)
+					}
 					if _, err := writer.CreateRaw(h); err != nil {
 						t.Fatal(err)
 					}
