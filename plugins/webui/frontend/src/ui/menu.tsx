@@ -76,7 +76,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
             queueMicrotask(() => onSelect(item.id));
           }}
           aria-label={item.ariaLabel} aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
-          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}</span>{item.dot && <span className="update-dot update-dot-tab" aria-hidden="true" />}
+          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}{item.dot && <span className="update-dot update-dot-tab" aria-hidden="true" />}</span>
           {item.value !== undefined && <span className="ui-menu-value">{item.value}</span>}
           {item.detail && <span className="ui-menu-detail">{item.detail}</span>}
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
@@ -86,7 +86,7 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
             queueMicrotask(() => onSelect(item.id));
           }}
           aria-label={item.ariaLabel} aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
-          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}</span>{item.dot && <span className="update-dot update-dot-tab" aria-hidden="true" />}
+          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}{item.dot && <span className="update-dot update-dot-tab" aria-hidden="true" />}</span>
           {item.value !== undefined && <span className="ui-menu-value">{item.value}</span>}
           {item.detail && <span className="ui-menu-detail">{item.detail}</span>}
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
