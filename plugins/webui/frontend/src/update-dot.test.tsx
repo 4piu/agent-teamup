@@ -113,6 +113,17 @@ describe("AT-507 review: the watch's lifetime and ordering", () => {
     expect(dot()).toBe(true);
     runtime.stop();
   });
+  it("a Plugins read that began before a watch read, resolving after it, leaves the dot as the watch read set it", async () => {
+    const pending: ((value: unknown) => void)[] = [];
+    const {runtime, dot} = setup(path => path === "/api/v1/plugin-releases" ? new Promise(resolve => { pending.push(resolve); }) : {plugins: installed("0.1.0")});
+    await runtime.open();
+    const plugins = runtime.refreshReleases(); await new Promise(resolve => setTimeout(resolve, 0)); // the older read, in flight
+    runtime.watchUpdates(); await new Promise(resolve => setTimeout(resolve, 0)); // the newer read
+    pending[1](releases("0.1.0")); await new Promise(resolve => setTimeout(resolve, 0)); // it finds no update
+    pending[0](releases("0.2.0")); await plugins; // the older one answers late
+    expect(dot()).toBe(false);
+    runtime.stop();
+  });
   it("a watch read that began before an install's Plugins read can't bring the dot back", async () => {
     let version = "0.1.0", release: ((value: unknown) => void) | undefined, defer = false;
     const {runtime, dot} = setup(path => path === "/api/v1/plugin-releases" ? (defer ? new Promise(resolve => { release = resolve; }) : releases("0.2.0")) : {plugins: installed(version)});
