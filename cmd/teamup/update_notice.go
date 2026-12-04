@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/internal/packageacquire"
@@ -44,11 +45,23 @@ func updateCheckPath(root string) string {
 // again (UN-4).
 func clearUpdateCheck(root string) { _ = os.Remove(updateCheckPath(root)) }
 
+// Seams for tests: the core that answers `status` and the update check.
+var (
+	statusCore    = prepareCore
+	statusUpdates = checkForUpdates
+)
+
+// childExit is the exit status of a core that `teamup status` ran and that
+// failed; main exits with it without printing anything more.
+type childExit int
+
+func (c childExit) Error() string { return fmt.Sprintf("the core exited with status %d", int(c)) }
+
 // runStatusWithNotice runs the core's `status` and then adds the update
 // notice: one line after the status block, or an `updates` field in --json.
 // The status block is complete before the release read starts (UN-3).
 func runStatusWithNotice(args []string) error {
-	path, err := prepareCore()
+	path, err := statusCore()
 	if err != nil {
 		return err
 	}
@@ -68,14 +81,18 @@ func runStatusWithNotice(args []string) error {
 		}
 		var exit *exec.ExitError
 		if errors.As(runErr, &exit) {
-			os.Exit(exit.ExitCode())
+			// The core's own exit status, or the shell's 128+signal.
+			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				return childExit(128 + int(status.Signal()))
+			}
+			return childExit(exit.ExitCode())
 		}
 		return runErr
 	}
 	var updates []updateNotice
 	answered := false
 	if selected, err := currentProject(); err == nil {
-		updates, answered = checkForUpdates(selected.Root)
+		updates, answered = statusUpdates(selected.Root)
 	}
 	if !jsonOutput {
 		if line := updateLine(updates); answered && line != "" {
@@ -183,7 +200,7 @@ func readUpdateCache(root, channel string, now time.Time) (map[string]string, bo
 	var cached updateCheckFile
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&cached) != nil || cached.Newest == nil || cached.Channel != channel {
+	if decoder.Decode(&cached) != nil || decoder.More() || cached.Newest == nil || cached.Channel != channel {
 		return nil, false
 	}
 	age := now.Sub(cached.CheckedAt)

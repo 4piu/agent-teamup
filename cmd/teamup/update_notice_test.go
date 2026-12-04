@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -222,4 +223,109 @@ func TestUpdateAndInstallClearTheCache(t *testing.T) {
 	seed()
 	_ = runInstall([]string{"--from", filepath.Join(t.TempDir(), "missing")})
 	gone("install --from")
+}
+
+// A checked_at in the future is stale (UN-2).
+func TestUpdateNoticeCacheFromTheFutureIsStale(t *testing.T) {
+	root := t.TempDir()
+	writeUpdateCache(root, updateCheckFile{CheckedAt: time.Now().Add(time.Hour), Channel: "stable", Newest: map[string]string{"core": "9.9.9"}})
+	if _, ok := readUpdateCache(root, "stable", time.Now()); ok {
+		t.Fatal("a cache from the future was used")
+	}
+	writeUpdateCache(root, updateCheckFile{CheckedAt: time.Now(), Channel: "stable", Newest: map[string]string{"core": "9.9.9"}})
+	data, _ := os.ReadFile(updateCheckPath(root))
+	if err := os.WriteFile(updateCheckPath(root), append(data, []byte(`{"x":1}`)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readUpdateCache(root, "stable", time.Now()); ok {
+		t.Fatal("a cache with trailing data was used")
+	}
+}
+
+// runStatus runs `teamup status ARGS` through run() with a stand-in core that
+// executes script, a project in the working folder and the given update
+// check, and returns what it wrote to stdout and stderr and its error.
+func runStatus(t *testing.T, script string, updates func(string) ([]updateNotice, bool), args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	core := filepath.Join(t.TempDir(), "core")
+	if err := os.WriteFile(core, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := project.Init(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(selected.Root)
+	oldCore, oldUpdates := statusCore, statusUpdates
+	statusCore = func() (string, error) { return core, nil }
+	statusUpdates = updates
+	t.Cleanup(func() { statusCore, statusUpdates = oldCore, oldUpdates })
+	outFile, _ := os.CreateTemp(t.TempDir(), "out")
+	errFile, _ := os.CreateTemp(t.TempDir(), "err")
+	realOut, realErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = outFile, errFile
+	err = run(append([]string{"status"}, args...))
+	os.Stdout, os.Stderr = realOut, realErr
+	o, _ := os.ReadFile(outFile.Name())
+	e, _ := os.ReadFile(errFile.Name())
+	return string(o), string(e), err
+}
+
+// A-1, A-2: the command's own output, with the line after the core's block
+// and the field spliced into --json; a core failure keeps its status; an
+// unreachable source changes nothing.
+func TestStatusCommandWiring(t *testing.T) {
+	found := func(string) ([]updateNotice, bool) {
+		return []updateNotice{{"core", "1.0.0", "1.1.0"}}, true
+	}
+	out, errOut, err := runStatus(t, "echo 'Room: x'\n", found)
+	if err != nil || errOut != "" || out != "Room: x\nUpdate available: core 1.0.0 → 1.1.0. Run: teamup update\n" {
+		t.Fatalf("plain: %q %q %v", out, errOut, err)
+	}
+	out, _, err = runStatus(t, `echo '{"state":"running"}'`+"\n", found, "--json")
+	var decoded struct {
+		State   string         `json:"state"`
+		Updates []updateNotice `json:"updates"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &decoded) != nil || decoded.State != "running" || len(decoded.Updates) != 1 {
+		t.Fatalf("json: %q %v", out, err)
+	}
+	// The status block is complete before the release read starts.
+	var seenBefore string
+	probe := func(string) ([]updateNotice, bool) {
+		data, _ := os.ReadFile(filepath.Join(os.Getenv("STATUS_OUT")))
+		seenBefore = string(data)
+		return nil, false
+	}
+	outFile := filepath.Join(t.TempDir(), "block")
+	t.Setenv("STATUS_OUT", outFile)
+	_, _, _ = runStatus(t, "echo 'Room: x' >\"$STATUS_OUT\"\necho 'Room: x'\n", probe)
+	if seenBefore != "Room: x\n" {
+		t.Fatalf("the read started before the block was written: %q", seenBefore)
+	}
+	// The core's exit status stays; nothing is added.
+	out, _, err = runStatus(t, "echo 'Room: x'\nexit 3\n", found)
+	var exit childExit
+	if !errors.As(err, &exit) || int(exit) != 3 || out != "Room: x\n" {
+		t.Fatalf("exit: %q %v", out, err)
+	}
+	// An unreachable source: stdout as the core wrote it, no stderr, no error.
+	var requests atomic.Int32
+	var fail atomic.Bool
+	fail.Store(true)
+	t.Setenv("TEAMUP_RELEASE_API_BASE", releaseSource(t, &requests, &fail, nil))
+	unreachable := func(root string) ([]updateNotice, bool) {
+		return updatesFor(testCtx(t), root, "stable", noticeParts())
+	}
+	for _, args := range [][]string{nil, {"--json"}} {
+		script := "echo 'Room: x'\n"
+		want := "Room: x\n"
+		if args != nil {
+			script, want = `echo '{"state":"running"}'`+"\n", "{\"state\":\"running\"}\n"
+		}
+		out, errOut, err = runStatus(t, script, unreachable, args...)
+		if err != nil || errOut != "" || out != want {
+			t.Fatalf("unreachable %v: %q %q %v", args, out, errOut, err)
+		}
+	}
 }

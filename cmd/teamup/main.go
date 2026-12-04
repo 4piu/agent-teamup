@@ -18,6 +18,10 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var child childExit
+		if errors.As(err, &child) {
+			os.Exit(int(child))
+		}
 		var setup setupFailure
 		if errors.As(err, &setup) {
 			os.Exit(1)
