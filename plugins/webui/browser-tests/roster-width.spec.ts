@@ -35,7 +35,7 @@ test("C-A3.1: at 1440 px every name of 18 characters or fewer shows in full besi
   await expect(long).toHaveAttribute("title", /Alexander-Montgomery-Featherstonehaugh-Cholmondeley/);
   // The cut name is still whole to assistive technology: its own text, and the names of the row's controls.
   const full = (await long.getAttribute("title"))!;
-  expect(await long.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await long.locator("bdi").evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   await expect(long).toHaveText(full);
   const row = page.locator("#roster-panel .person").filter({has: page.locator(".person-name", {hasText: "Alexander-Montgomery"})});
   await expect(row.getByRole("button", {name: new RegExp(`^${full}, (online|offline)$`)})).toHaveCount(1);

@@ -157,11 +157,11 @@ for (const edge of ["Home", "End"] as const) test(`member rows stay 56px high wi
   const panel = (await page.locator("#roster-panel").boundingBox())!;
   for (const name of ["opencode-worker a1b2c3", "claude-live 6b4ffc41"]) {
     const row = page.locator("#roster-panel .person").filter({hasText: name});
-    const strong = row.locator(".person-name");
+    const strong = row.locator(".person-name"), renderedName = strong.locator("bdi");
     expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(55.5);
     expect((await row.boundingBox())!.height).toBeLessThanOrEqual(56.5);
-    expect(await strong.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
-    expect(await strong.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
+    expect(await renderedName.evaluate((element) => getComputedStyle(element).whiteSpace)).toBe("nowrap");
+    expect(await renderedName.evaluate(element => {const range=document.createRange();range.selectNodeContents(element);return new Set([...range.getClientRects()].map(rect=>Math.round(rect.y*2)/2)).size;})).toBe(1);
     await expect(strong).toHaveAttribute("title", name);
     const detail = row.locator(".person-line");
     expect(await detail.locator(":scope > .person-badge, :scope > .person-part").evaluateAll(parts => parts.map(part => part.classList.contains("person-badge") ? "badge" : "part")))

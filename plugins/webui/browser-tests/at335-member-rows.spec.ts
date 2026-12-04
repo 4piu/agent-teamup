@@ -158,7 +158,7 @@ test("AT-335 B-1 / AT-369 MR-2: every member state is one 56px row with only the
         check(box!.height, `${colorScheme} ${width}: ${member.display_name} height`).toBeGreaterThanOrEqual(55.5);
         check(box!.height, `${colorScheme} ${width}: ${member.display_name} height`).toBeLessThanOrEqual(56.5);
         const name = item.locator(".person-name"), line2 = item.locator(".person-line");
-        check(await textLines(name), `${colorScheme} ${width}: ${member.display_name} name line`).toBe(1);
+        check(await textLines(name.locator("bdi")), `${colorScheme} ${width}: ${member.display_name} name line`).toBe(1);
         check(await line2.count(), `${colorScheme} ${width}: ${member.display_name} line-2 presence`).toBe(member.kind === "agent" ? 1 : 0);
         if (member.kind === "agent") check(await staysOnOneLine(line2), `${colorScheme} ${width}: ${member.display_name} detail line`).toBe(true);
         check(await item.getByRole("button", {name: `Drag ${member.display_name} to reorder`, exact: true}).count(), `${colorScheme} ${width}: no drag handle`).toBe(0);

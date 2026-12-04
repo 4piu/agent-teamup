@@ -114,22 +114,24 @@ test("the files line is one ellipsized line at phone width (layout sheet)", asyn
   await page.setViewportSize({width: 360, height: 800});
   await search(page, "verylongreportname*");
   const line = filesLine(results(page).first());
+  const labels = line.locator(".search-file-labels");
   await expect(line).toHaveCount(1);
-  const box = (await line.boundingBox())!;
+  const box = (await labels.boundingBox())!;
   expect(box.height).toBeLessThan(30);
   expect(await panel(page).evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-  expect(await line.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  expect(await labels.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
 });
 
 test("a long file name brings a late match into view with an unclipped mark", async ({page}) => {
   await search(page, "final");
   const line = filesLine(row(page, "long name"));
+  const labels = line.locator(".search-file-labels");
   await expect(results(page)).toHaveCount(2); // message 2 matches "final" too
-  const mark=line.locator("mark");await expect(mark).toHaveText(["final"]);
-  const shown=(await line.textContent())!,lead=Array.from(shown.slice(1,shown.indexOf("final"))).length;
+  const mark=labels.locator("mark");await expect(mark).toHaveText(["final"]);
+  const shown=(await labels.textContent())!,lead=Array.from(shown.slice(1,shown.indexOf("final"))).length;
   expect(shown.startsWith("…")).toBe(true);expect(lead).toBe(16);expect(shown).not.toContain("file-name-start-");
-  expect(await line.evaluate(element => {const style=getComputedStyle(element);return {overflow:style.overflow,textOverflow:style.textOverflow,whiteSpace:style.whiteSpace,clipped:element.scrollWidth>element.clientWidth};})).toEqual({overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",clipped:true});
-  const [lineBox,markBox]=await Promise.all([line.boundingBox(),mark.boundingBox()]);expect(markBox!.x).toBeGreaterThan(lineBox!.x);expect(markBox!.x+markBox!.width).toBeLessThanOrEqual(lineBox!.x+lineBox!.width);
+  expect(await labels.evaluate(element => {const style=getComputedStyle(element);return {overflow:style.overflow,textOverflow:style.textOverflow,whiteSpace:style.whiteSpace,clipped:element.scrollWidth>element.clientWidth};})).toEqual({overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",clipped:true});
+  const [lineBox,markBox]=await Promise.all([labels.boundingBox(),mark.boundingBox()]);expect(markBox!.x).toBeGreaterThan(lineBox!.x);expect(markBox!.x+markBox!.width).toBeLessThanOrEqual(lineBox!.x+lineBox!.width);
 });
 
 test("only the first matched file name windows a late match; the second keeps its start", async ({page}) => {
