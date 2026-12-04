@@ -32,7 +32,7 @@ const regexNames: Record<string, string[]> = {
   "^(Seen by|Sent)": ["Seen by", "Sent"],
   "Who has seen|Seen by": ["Who has seen this message", "Seen by"],
   "^Questions": ["Questions"],
-  "^Everyone in # global": ["Everyone in # global"],
+  "Everyone in # global": ["Everyone in # global"],
   "^Usage: [0-9]+% highest$": ["Usage: {{percent}}% highest"],
   "^Used 2 tools": ["Used {{count}} tools"],
   "^Jump to latest": ["Jump to latest"],

@@ -82,11 +82,22 @@ async function materializeSceneMessage(page: Page, id: string) {
     await scroller.evaluate((element, ratio) => {
       element.scrollTop = Math.round((element.scrollHeight - element.clientHeight) * ratio);
       element.dispatchEvent(new Event("scroll"));
-    }, step / 12);
+    }, 1 - step / 12);
     await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-    if (await row.isVisible()) return;
+    await page.waitForTimeout(100);
+    if (await row.count()) {
+      await row.evaluate(element => element.scrollIntoView({block: "nearest"}));
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      if (await row.isVisible()) return;
+    }
   }
-  throw new Error(`AT-481 scene message ${id} was not materialized`);
+  const state = await scroller.evaluate(element => ({
+    top: element.scrollTop,
+    height: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+    rows: Array.from(element.querySelectorAll<HTMLElement>("[data-message-id]"), row => row.dataset.messageId),
+  }));
+  throw new Error(`AT-481 scene message ${id} was not materialized: ${JSON.stringify(state)}`);
 }
 
 test("AT-481 language choice exposes Arabic and applies lang and dir together", async ({page}, info) => {
