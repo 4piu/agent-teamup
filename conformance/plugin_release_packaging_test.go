@@ -101,9 +101,10 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 	const version = "0.0.0-plugin-conformance"
 	tests := []struct {
 		name, binary, pluginID, kind string
+		schemas                      bool
 	}{
 		{name: "webui", binary: "teamup-webui", pluginID: "teamup.webui", kind: "client"},
-		{name: "session-manager", binary: "teamup-session-manager", pluginID: "teamup.session-manager", kind: "service"},
+		{name: "session-manager", binary: "teamup-session-manager", pluginID: "teamup.session-manager", kind: "service", schemas: true},
 	}
 
 	for _, test := range tests {
@@ -119,8 +120,12 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 				bundle + "/",
 				bundle + "/THIRD_PARTY_NOTICES.txt",
 				bundle + "/manifest.json",
-				bundle + "/" + test.binary,
 			}
+			if test.schemas {
+				// The builder ships the plugin's schemas folder when it has one.
+				wantNames = append(wantNames, bundle+"/schemas/", bundle+"/schemas/plugin.schema.json", bundle+"/schemas/templates.schema.json")
+			}
+			wantNames = append(wantNames, bundle+"/"+test.binary)
 			gotNames := make([]string, 0, len(first.entries))
 			for _, entry := range first.entries {
 				gotNames = append(gotNames, entry.header.Name)
@@ -165,7 +170,14 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			if err := os.Mkdir(bundleRoot, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			for _, name := range []string{"THIRD_PARTY_NOTICES.txt", "manifest.json", test.binary} {
+			files := []string{"THIRD_PARTY_NOTICES.txt", "manifest.json", test.binary}
+			if test.schemas {
+				if err := os.Mkdir(filepath.Join(bundleRoot, "schemas"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				files = append(files, "schemas/plugin.schema.json", "schemas/templates.schema.json")
+			}
+			for _, name := range files {
 				entry := entries[bundle+"/"+name]
 				if err := os.WriteFile(filepath.Join(bundleRoot, name), entry.data, os.FileMode(entry.header.Mode)); err != nil {
 					t.Fatal(err)
@@ -178,7 +190,7 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 			environment := releaseEnvironment(os.Environ(), "HOME="+filepath.Join(extractRoot, "home"))
 			runReleaseCommand(t, managerBinary, project, environment, "init", ".")
 			runReleaseCommand(t, managerBinary, project, environment, "install", baseBinary)
-			selected := filepath.Join(project, ".teamup", "bin", "teamup-core")
+			selected := filepath.Join(project, ".teamup", "programs", "core", "teamup-core")
 			runReleaseCommand(t, managerBinary, project, environment, "install", bundleRoot)
 			listed := exec.Command(selected, "plugin", "list", "--json")
 			listed.Dir, listed.Env = project, environment
