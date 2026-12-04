@@ -74,7 +74,7 @@ export const roomSettings: Array<[string, string, string, string, number | null,
   ["idempotency_ttl_ms", "Repeat protection", "advanced", "duration_ms", 3600000, 31536000000, null, 86400000, "How long the room recognises a repeated request, such as a send retried after a lost connection, and answers it without doing it twice.", null],
   ["service_change_rate_per_s", "Plugin change rate", "advanced", "per_second", 1, 10000, null, 100, "How many changes from plugins the room accepts per second.", null],
   ["service_change_burst", "Plugin change burst", "advanced", "count", 1, 100000, null, 500, "How many changes from plugins the room accepts at once.", null],
-  ["format_version", "File format", "advanced", "format", null, null, null, 1, "The settings file's format version. It can't be changed here.", null]
+  ["format_version", "File format", "advanced", "format", null, null, null, 2, "The settings file's format version. It can't be changed here.", null]
 ];
 /** The Room tab on the nominal catalog: the room's own answer, with one value changed from its default so a Default line shows. */
 const roomTab = async (page: Page) => {
