@@ -289,7 +289,7 @@ func TestPluginPackageRemovePreservesSettings(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, a := packageProject(t)
-			id := "teamup.discord-bridge"
+			id := "teamup.example-bridge"
 			if !tc.missing {
 				installPrior(t, p, id, "service")
 			}
@@ -401,7 +401,7 @@ func TestPluginPackageWireControlsAndRemovedRows(t *testing.T) {
 	operator, _ := bootstrapOperator(t, fixture, false)
 	p, _ := packageProject(t)
 	fixture.server.pluginPackages = p
-	fixture.server.pluginAdministration = &fixturePluginAdministration{status: plugins.PluginStatus{PluginID: "teamup.discord-bridge", Enabled: false, ManagedAdapters: []plugins.ManagedAdapter{}}}
+	fixture.server.pluginAdministration = &fixturePluginAdministration{status: plugins.PluginStatus{PluginID: "teamup.example-bridge", Enabled: false, ManagedAdapters: []plugins.ManagedAdapter{}}}
 	r := fixture.request(http.MethodGet, "/v1/plugins", "", operator, nil)
 	if r.Code != 200 || !bytes.Contains(r.Body.Bytes(), []byte(`"plugins":[]`)) {
 		t.Fatalf("removed tombstone visible %s", r.Body.String())
@@ -412,7 +412,7 @@ func TestPluginPackageWireControlsAndRemovedRows(t *testing.T) {
 	}
 	defer finish()
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.discord-bridge","version":"1.2.3","idempotency_key":"second"}`},
+		{http.MethodPost, "/v1/plugin-releases:install", `{"plugin_id":"teamup.webui","version":"1.2.3","idempotency_key":"second"}`},
 		{http.MethodPost, "/v1/plugins/teamup.webui:remove", `{"idempotency_key":"remove"}`},
 		{http.MethodPut, "/v1/plugins/teamup.webui/enablement", `{"expected_revision":0}`},
 		{http.MethodPost, "/v1/plugins/teamup.webui:disable", ""},
@@ -592,7 +592,7 @@ func TestPluginPackageConcurrentAdmissionAndReplay(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, _, failure := p.begin("teamup.discord-bridge", fmt.Sprint(i), "other"); failure == nil || failure.Code != "plugin_operation_running" {
+			if _, _, failure := p.begin("teamup.example-bridge", fmt.Sprint(i), "other"); failure == nil || failure.Code != "plugin_operation_running" {
 				t.Errorf("concurrent operation %+v", failure)
 			}
 			if _, failure := p.beginControl("teamup.webui"); failure == nil || failure.Code != "plugin_operation_running" {

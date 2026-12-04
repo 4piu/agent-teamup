@@ -7,7 +7,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 status=0
-for module in plugins/session-manager plugins/discord-bridge plugins/webui; do
+for module in plugins/session-manager plugins/webui; do
 	if ! deps="$(cd "$root/$module" && GOWORK=off go list -deps -test ./...)"; then
 		echo "$module: go list failed" >&2
 		exit 1

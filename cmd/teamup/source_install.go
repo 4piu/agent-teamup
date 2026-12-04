@@ -200,7 +200,7 @@ func installFrom(selected project.Project, o fromOptions) error {
 		}
 	}
 	for _, p := range plugins {
-		if p != "session-manager" && p != "webui" && p != "discord-bridge" {
+		if p != "session-manager" && p != "webui" {
 			return fmt.Errorf("Unknown plugin %s.", p)
 		}
 		if p == "webui" {

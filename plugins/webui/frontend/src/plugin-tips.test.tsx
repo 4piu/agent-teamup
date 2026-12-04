@@ -72,13 +72,4 @@ describe("AT-426 plugin details", () => {
     expect(tips("warning")[0].getAttribute("aria-expanded")).toBe("true");
     expect(details.open).toBe(false);
   });
-  it("puts the Discord setup note behind an ⓘ on Enable, only while the plugin is off", async () => {
-    await card(plugin("teamup.discord-bridge", {enabled: false}));
-    expect(tips("info")).toHaveLength(1);
-    expect(tips("info")[0].getAttribute("aria-label")).toBe("About Enable");
-    expect(description(tips("info")[0])).toContain("teamup plugin configure teamup.discord-bridge");
-    expect(host.textContent).not.toContain("Settings are project-local");
-    await card(plugin("teamup.discord-bridge", {enabled: true}));
-    expect(tips("info")).toHaveLength(0);
-  });
 });

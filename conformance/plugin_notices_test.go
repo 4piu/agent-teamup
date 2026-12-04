@@ -40,15 +40,6 @@ func TestR8PluginThirdPartyNoticesAreCurrent(t *testing.T) {
 			plugin:   "session-manager",
 			required: []string{"Component: modernc.org/sqlite"},
 		},
-		{
-			plugin: "discord-bridge",
-			required: []string{
-				"Component: github.com/disgoorg/disgo",
-				"Component: github.com/gorilla/websocket",
-				"Local replacement: third_party/gorilla-websocket",
-				"Patch record: PATCHES.md",
-			},
-		},
 	}
 
 	for _, test := range tests {

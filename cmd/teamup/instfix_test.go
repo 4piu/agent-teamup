@@ -229,14 +229,14 @@ func TestVersionOriginLinesAreSortedAndInTheStatedForm(t *testing.T) {
 		Plugins: map[string]toolchain.Plugin{
 			"teamup.webui":           {Origin: toolchain.Origin{Kind: "release", Path: "webui@1.2.3"}},
 			"teamup.session-manager": {Origin: toolchain.Origin{Kind: "dir", Path: "/src/teamup", Commit: &commit, Dirty: &dirty}},
-			"teamup.discord-bridge":  {Origin: toolchain.Origin{Kind: "local", Path: "/opt/bundles/discord"}},
+			"teamup.example-bridge":  {Origin: toolchain.Origin{Kind: "local", Path: "/opt/bundles/example"}},
 		},
 	}
 	var out bytes.Buffer
 	writeOrigins(&out, doc)
 	want := strings.Join([]string{
 		"core from /src/teamup at 0123456789ab",
-		"teamup.discord-bridge from /opt/bundles/discord (local, origin unknown)",
+		"teamup.example-bridge from /opt/bundles/example (local, origin unknown)",
 		"teamup.session-manager from /src/teamup at 0123456789ab (uncommitted changes)",
 		"teamup.webui from webui@1.2.3 (release, origin unknown)",
 	}, "\n") + "\n"

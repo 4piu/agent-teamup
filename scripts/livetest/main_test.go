@@ -14,7 +14,6 @@ import (
 
 // Gates that are not live harness checks and so have no manifest row.
 var nonHarnessGates = map[string]string{
-	"TEAMUP_RUN_DEFERRED_DISCORD":           "deferred Discord composition, not a harness check",
 	"TEAMUP_RUN_PLUGIN_RELEASE_CONFORMANCE": "model-free release packaging check run by CI",
 }
 

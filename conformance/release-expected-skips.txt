@@ -5,16 +5,13 @@
 # `<package>` is the diff-clean wire spelling of an empty test field and the
 # checker normalizes it to the empty test tuple used by Go package skips.
 # Each adjacent comment records reason, authority boundary, and owning reviewer.
-# Module is the JSONL basename consumed by scripts/check-go-test-skips.py; the
-# discord-bridge-fixture module is the explicit teamup_discord_fixture run.
+# Module is the JSONL basename consumed by scripts/check-go-test-skips.py.
 # Host-dependent tool/permission skips are intentionally absent: the pinned CI
 # toolchain and non-root runner must satisfy them or the exact oracle fails.
 # The release stage sets the packaging opt-in and requires both top-level tests plus all plugin subtests: no skips expected.
 # The privileged stage selects the two root-required security tests under sudo: no skips expected.
 
 
-# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
-cgo	discord-bridge	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
 cgo	fixture-bridge	github.com/4piu/agent-teamup/conformance/fixture-bridge	<package>
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
@@ -39,10 +36,6 @@ cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersistent
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 cgo	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
-# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
-cgo	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
-# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
-cgo	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeOnDemandDoesNotHoldServer
 # reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
 cgo	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
 # reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
@@ -141,10 +134,6 @@ cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/interna
 cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/qwenacp	TestLiveQwenACPModelFreeHandshake
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: session-manager test-fixture owner
 cgo	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog/turnlogtest	<package>
-# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
-plain	discord-bridge	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
-# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
-plain	discord-bridge-fixture	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
 plain	fixture-bridge	github.com/4piu/agent-teamup/conformance/fixture-bridge	<package>
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
@@ -169,10 +158,6 @@ plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersiste
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 plain	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
-# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
-plain	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
-# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
-plain	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeOnDemandDoesNotHoldServer
 # reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
 plain	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
 # reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner
@@ -271,10 +256,6 @@ plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/inter
 plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/qwenacp	TestLiveQwenACPModelFreeHandshake
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: session-manager test-fixture owner
 plain	session-manager	github.com/4piu/agent-teamup/plugins/session-manager/internal/turnlog/turnlogtest	<package>
-# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
-race	discord-bridge	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
-# reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: Discord bridge owner
-race	discord-bridge-fixture	github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge	<package>
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
 race	fixture-bridge	github.com/4piu/agent-teamup/conformance/fixture-bridge	<package>
 # reason: package intentionally contains helpers/entrypoint and no Go tests; authority: package test-file boundary; owner: conformance fixture owner
@@ -299,10 +280,6 @@ race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodePersisten
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestLiveOpenCodeProjectPluginRoundTripResumeAndIsolation
 # reason: credentialed Claude socket probe is opt-in; authority: credential/model grant; owner: connector/live owner
 race	root	github.com/4piu/agent-teamup/cmd/teamup-core	TestProbeClaudeDirectCrossSessionSocketReceipt
-# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
-race	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeComposedProcess
-# reason: deferred Discord composition is opt-in; authority: deferred bridge live/composed grant; owner: bridge owner
-race	root	github.com/4piu/agent-teamup/conformance	TestR7DDiscordBridgeOnDemandDoesNotHoldServer
 # reason: expensive plugin packaging is isolated in the release stage; authority: release-stage opt-in; owner: release owner
 race	root	github.com/4piu/agent-teamup/conformance	TestR8PluginReleasesAreReproducibleAndLocallyInstallable
 # reason: installed Amp plugin probe is opt-in; authority: installed-harness live grant; owner: connector/live owner

@@ -124,7 +124,7 @@ func TestBridgeSendReceiptIncludesSelectorAndSourceBeforeCommit(t *testing.T) {
 	request := basicMessageRequest(room, "bridge-encoded-limit", []string{room.boot.Human.ID})
 	request.SelectorProvenance = []byte(`{"selection":"` + strings.Repeat("<&>", 4500) + `"}`)
 	beforeEvents := queryCount(t, room.store.DB(), "SELECT count(*) FROM durable_events")
-	_, err := room.repo.SendBridgeMessage(room.ctx, bridge, BridgeSource{ExternalSystem: "discord", ExternalActorRef: "external-user"}, request)
+	_, err := room.repo.SendBridgeMessage(room.ctx, bridge, BridgeSource{ExternalSystem: "example", ExternalActorRef: "external-user"}, request)
 	var limit *ErrMessageTooLarge
 	if !errors.As(err, &limit) || limit.Setting != "max_tool_result_bytes" {
 		t.Fatalf("bridge encoded refusal = %v", err)
@@ -138,7 +138,7 @@ func TestBridgeSendReceiptIncludesSelectorAndSourceBeforeCommit(t *testing.T) {
 		t.Fatalf("bridge refusal committed event")
 	}
 	request.SelectorProvenance = []byte(`{"selection":"explicit"}`)
-	result, err := room.repo.SendBridgeMessage(room.ctx, bridge, BridgeSource{ExternalSystem: "discord", ExternalActorRef: strings.Repeat("<", 256)}, request)
+	result, err := room.repo.SendBridgeMessage(room.ctx, bridge, BridgeSource{ExternalSystem: "example", ExternalActorRef: strings.Repeat("<", 256)}, request)
 	if err != nil {
 		t.Fatal(err)
 	}

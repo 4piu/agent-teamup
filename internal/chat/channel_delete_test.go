@@ -203,7 +203,7 @@ func TestDeleteChannelWipesBridgeAttribution(t *testing.T) {
 	request := basicMessageRequest(room, "bridge-source-message", []string{room.boot.Human.ID})
 	request.ChannelID = channel.ID
 	accepted, err := room.repo.SendBridgeMessage(room.ctx, bridge,
-		BridgeSource{ExternalSystem: "discord", ExternalActorRef: "owner-123"}, request)
+		BridgeSource{ExternalSystem: "example", ExternalActorRef: "owner-123"}, request)
 	if err != nil {
 		t.Fatal(err)
 	}

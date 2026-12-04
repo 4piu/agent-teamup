@@ -27,7 +27,7 @@ func menuFixture() *tuiModel {
 		{ID: "worker-member:ren", Label: "Ren", State: "Needs you", Detail: "Needs you", Model: "GPT-6", Managed: true, Online: true, RemoveOptions: []string{"keep"}},
 	}
 	m.plugins = []tuiAction{
-		{ID: "plugin-id:teamup.discord-bridge", Label: "teamup.discord-bridge"},
+		{ID: "plugin-id:teamup.example-bridge", Label: "teamup.example-bridge"},
 		{ID: "plugin-id:teamup.session-manager", Label: "teamup.session-manager", Enabled: true},
 		{ID: "plugin-id:teamup.webui", Label: "teamup.webui", Enabled: true},
 	}
@@ -62,7 +62,7 @@ func verifyMenuContains(t *testing.T, view string, phrases ...string) {
 // T-1.
 func TestTerminalMenuRegions(t *testing.T) {
 	m := menuFixture()
-	for i, body := range []string{"▸ Open the room in your browser", "Name", "▸ teamup.discord-bridge", "▸ Find problems"} {
+	for i, body := range []string{"▸ Open the room in your browser", "Name", "▸ teamup.example-bridge", "▸ Find problems"} {
 		t.Run(tabNames[i], func(t *testing.T) {
 			menuKey(m, rune('1'+i))
 			lines := strings.Split(menuSize(m, 120, 40), "\n")
@@ -381,12 +381,12 @@ func TestTerminalMenuKeys(t *testing.T) {
 	menuSpecial(m, tea.KeyDown)
 	menuKey(m, 'k')
 	menuSpecial(m, tea.KeySpace)
-	if !reflect.DeepEqual(m.action.Argv, []string{"plugin", "enable", "teamup.discord-bridge"}) || m.screen != screenConfirm {
+	if !reflect.DeepEqual(m.action.Argv, []string{"plugin", "enable", "teamup.example-bridge"}) || m.screen != screenConfirm {
 		t.Fatalf("Space did not propose enable: %v", m.action)
 	}
 	menuSpecial(m, tea.KeyEsc)
 	menuSpecial(m, tea.KeyEnter)
-	if !reflect.DeepEqual(m.action.Argv, []string{"plugin", "configure", "teamup.discord-bridge"}) || m.screen != screenConfirm {
+	if !reflect.DeepEqual(m.action.Argv, []string{"plugin", "configure", "teamup.example-bridge"}) || m.screen != screenConfirm {
 		t.Fatalf("Enter did not propose Configure: %v", m.action)
 	}
 	menuSpecial(m, tea.KeyEsc)

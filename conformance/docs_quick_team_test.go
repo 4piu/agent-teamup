@@ -220,7 +220,7 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 			"teamup install --from . --plugin session-manager", "teamup install --from . --plugin webui",
 			"teamup open", "teamup plugin enable teamup.session-manager",
 			"teamup service operations teamup.session-manager",
-			"teamup plugin enable teamup.discord-bridge", "teamup start",
+			"teamup start",
 			"teamup plugin remove teamup.session-manager",
 		},
 		"docs/development.md": {

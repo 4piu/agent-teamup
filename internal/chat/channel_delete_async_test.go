@@ -133,7 +133,7 @@ func TestChannelPurgeBatchesAndConcurrentAdmissions(t *testing.T) {
 	bridge := installBridgeServiceFixture(t, room)
 	req := basicMessageRequest(room, "batch-bridge", []string{agent.Member.ID})
 	req.ChannelID = c.ID
-	bridged, err := room.repo.SendBridgeMessage(room.ctx, bridge, BridgeSource{ExternalSystem: "discord", ExternalActorRef: "batch-owner"}, req)
+	bridged, err := room.repo.SendBridgeMessage(room.ctx, bridge, BridgeSource{ExternalSystem: "example", ExternalActorRef: "batch-owner"}, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestDeletingChannelReleasesMessageKeys(t *testing.T) {
 	old := mustSend(t, room, req)
 	bridgeReq := req
 	bridgeReq.IdempotencyKey = "keys-bridge"
-	source := BridgeSource{ExternalSystem: "discord", ExternalActorRef: "keys-owner"}
+	source := BridgeSource{ExternalSystem: "example", ExternalActorRef: "keys-owner"}
 	if _, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, bridgeReq); err != nil {
 		t.Fatal(err)
 	}

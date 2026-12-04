@@ -125,7 +125,7 @@ func TestSourcePathRulesPerKind(t *testing.T) {
 	}{
 		{"dir", "/src/teamup", true},
 		{"file", "/opt/teamup-core", true},
-		{"local", "/opt/bundles/discord", true},
+		{"local", "/opt/bundles/example", true},
 		{"local", "relative/bundle", false},
 		{"local", "", false},
 		{"dir", "/a/../b", false},

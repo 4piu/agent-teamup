@@ -45,7 +45,7 @@ func ReadPluginCatalog(ctx context.Context, client *http.Client, apiBase string)
 			if r.Draft || r.Prerelease || !versionPattern.MatchString(version) || strings.Contains(version, "-") {
 				continue
 			}
-			for _, name := range []string{"webui", "session-manager", "discord-bridge"} {
+			for _, name := range []string{"webui", "session-manager"} {
 				if _, ok := releaseAssets(r, name, version); !ok {
 					continue
 				}
@@ -59,7 +59,7 @@ func ReadPluginCatalog(ctx context.Context, client *http.Client, apiBase string)
 			break
 		}
 	}
-	for _, name := range []string{"webui", "session-manager", "discord-bridge"} {
+	for _, name := range []string{"webui", "session-manager"} {
 		values := make([]string, 0, len(versions[name]))
 		for v := range versions[name] {
 			values = append(values, v)

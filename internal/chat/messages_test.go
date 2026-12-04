@@ -578,8 +578,8 @@ func TestIdempotencyReplayAcrossStoreAndProcessRestart(t *testing.T) {
 func TestBridgeMessageAdmissionAttributionReplayAndSessionCurrency(t *testing.T) {
 	room := newRoomFixture(t)
 	bridge := installBridgeServiceFixture(t, room)
-	source := BridgeSource{ExternalSystem: "discord", ExternalActorRef: "owner-123"}
-	request := basicMessageRequest(room, "discord-interaction-1", []string{room.boot.Human.ID})
+	source := BridgeSource{ExternalSystem: "example", ExternalActorRef: "owner-123"}
+	request := basicMessageRequest(room, "example-interaction-1", []string{room.boot.Human.ID})
 
 	first, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, request)
 	if err != nil {
@@ -587,7 +587,7 @@ func TestBridgeMessageAdmissionAttributionReplayAndSessionCurrency(t *testing.T)
 	}
 	if first.Message.SenderMemberID != room.boot.Human.ID || first.Message.Source == nil ||
 		first.Message.Source.Kind != "bridge" || first.Message.Source.ServiceID != bridge.ServiceID ||
-		first.Message.Source.PluginID != bridge.PluginID || first.Message.Source.ExternalSystem != "discord" ||
+		first.Message.Source.PluginID != bridge.PluginID || first.Message.Source.ExternalSystem != "example" ||
 		first.Message.Source.ExternalActorRef != "owner-123" {
 		t.Fatalf("bridge message = %#v", first.Message)
 	}
@@ -619,7 +619,7 @@ func TestBridgeMessageAdmissionAttributionReplayAndSessionCurrency(t *testing.T)
 	if _, err := room.store.DB().Exec("DELETE FROM plugin_service_current_sessions WHERE service_id = ?", bridge.ServiceID); err != nil {
 		t.Fatal(err)
 	}
-	request.IdempotencyKey = "discord-interaction-2"
+	request.IdempotencyKey = "example-interaction-2"
 	if _, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, request); !errors.Is(err, ErrBridgeServiceFence) {
 		t.Fatalf("fenced bridge admission = %v", err)
 	}
@@ -633,10 +633,10 @@ func TestBridgeMessageRejectsInvalidExternalAttribution(t *testing.T) {
 	bridge := installBridgeServiceFixture(t, room)
 	request := basicMessageRequest(room, "invalid-source", []string{room.boot.Human.ID})
 	for _, source := range []BridgeSource{
-		{ExternalSystem: "Discord", ExternalActorRef: "owner"},
-		{ExternalSystem: ".discord", ExternalActorRef: "owner"},
-		{ExternalSystem: "discord", ExternalActorRef: " owner"},
-		{ExternalSystem: "discord", ExternalActorRef: ""},
+		{ExternalSystem: "Example", ExternalActorRef: "owner"},
+		{ExternalSystem: ".example", ExternalActorRef: "owner"},
+		{ExternalSystem: "example", ExternalActorRef: " owner"},
+		{ExternalSystem: "example", ExternalActorRef: ""},
 	} {
 		if _, err := room.repo.SendBridgeMessage(room.ctx, bridge, source, request); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("source %#v error = %v", source, err)
@@ -654,7 +654,7 @@ func TestBridgeAdmissionAttributesMessageEventToService(t *testing.T) {
 	bridge := installBridgeServiceFixture(t, room)
 	request := basicMessageRequest(room, "bridge-delivery", []string{agent.Member.ID})
 	result, err := room.repo.SendBridgeMessage(room.ctx, bridge,
-		BridgeSource{ExternalSystem: "discord", ExternalActorRef: "owner"}, request)
+		BridgeSource{ExternalSystem: "example", ExternalActorRef: "owner"}, request)
 	if err != nil {
 		t.Fatal(err)
 	}

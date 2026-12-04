@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -164,7 +163,6 @@ type ownedProcess struct {
 	publication        *ServicePublication
 	version            string
 	manifestPath       string
-	controlSocketPath  string
 	diagnostics        *serviceLog
 }
 
@@ -179,7 +177,6 @@ type bootstrapDocument struct {
 	SessionHandle       string `json:"session_handle"`
 	ExpiresAt           string `json:"expires_at"`
 	HeartbeatIntervalMS int64  `json:"heartbeat_interval_ms"`
-	ControlSocketPath   string `json:"control_socket_path,omitempty"`
 	// MaxMessageBytes is the project's max_message_bytes, which the session
 	// manager applies to a direct message's text. It is fixed for the life of
 	// the server, so the launch carries it.
@@ -510,14 +507,6 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	if bootstrap.PluginID == SessionManagerPluginID {
 		document.Config = host.repository.config(bootstrap.PluginID)
 	}
-	if bootstrap.PluginID == "teamup.discord-bridge" && runtime.GOOS == "linux" {
-		var nonce [16]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "bootstrap_invalid")
-			return ProcessStatus{}, fmt.Errorf("generate private bridge control address: %w", err)
-		}
-		document.ControlSocketPath = fmt.Sprintf("@teamup-discord-delete-v1-u%d-%s", os.Geteuid(), hex.EncodeToString(nonce[:]))
-	}
 	payload, err := encodeServiceBootstrap(document)
 	if err != nil {
 		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "bootstrap_invalid")
@@ -590,8 +579,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		operations:         cloneOperations(bootstrap.Operations),
 		publishedResources: append([]PublishedResource(nil), bootstrap.PublishedResources...),
 		version:            bootstrap.Version, manifestPath: bootstrap.ManifestPath,
-		controlSocketPath: document.ControlSocketPath,
-		diagnostics:       diagnostics,
+		diagnostics: diagnostics,
 	}
 	host.processes[pluginID] = process
 	host.mu.Unlock()

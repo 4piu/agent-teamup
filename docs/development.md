@@ -49,9 +49,7 @@ startup fails.
 
 ## Build and install optional plugins
 
-Choose `session-manager` or `webui`. The `discord-bridge` bundle can also be
-built, but its integration is deferred and unavailable with the current chat
-API; see the [plugins guide](plugins.md#discord-bridge-deferred). A plugin
+Choose `session-manager` or `webui`. A plugin
 build produces a ready-to-install bundle with its manifest, executable, and
 third-party notices. You do not need to copy these files or select a manifest
 yourself:
@@ -81,9 +79,7 @@ teamup open
 ```
 
 The Web UI plugin build automatically runs its npm install and frontend build
-before compiling the Go executable. You need no separate asset step. Discord
-bridge setup notes are retained for future work; do not enable it for current
-testing.
+before compiling the Go executable. You need no separate asset step.
 
 For supported managed harnesses, install the session-manager bundle and use
 `teamup agent add` with the exact native conversation ID. See the

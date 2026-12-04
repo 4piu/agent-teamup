@@ -240,7 +240,6 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		HostDirectory:         server.pluginHost,
 		ServiceAuthentication: server.plugins,
 		ServiceCommands:       server.pluginHost,
-		ChannelDeleteBarrier:  server.pluginHost.PrepareChannelDelete,
 		Ready:                 server.isReady, Gate: server.gate,
 		EventBatchWindow: server.eventBatchWindow,
 	})

@@ -41,7 +41,7 @@ type Release struct {
 // ResolveRelease selects one first-party package asset and its published
 // checksum metadata. An empty apiBase uses the first-party GitHub repository.
 func ResolveRelease(ctx context.Context, client *http.Client, apiBase, packageName, requested string) (Release, error) {
-	if packageName != "core" && packageName != "webui" && packageName != "session-manager" && packageName != "discord-bridge" {
+	if packageName != "core" && packageName != "webui" && packageName != "session-manager" {
 		return Release{}, fmt.Errorf("unknown first-party package %q", packageName)
 	}
 	if apiBase == "" {

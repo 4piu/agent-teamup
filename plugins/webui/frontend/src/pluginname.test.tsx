@@ -69,7 +69,6 @@ describe("PLUGINNAME U-1", () => {
   });
   it.each([
     ["teamup.session-manager", undefined, undefined],
-    ["teamup.discord-bridge", undefined, undefined],
     ["third-party.named", "Named plugin", undefined],
     ["third-party.unnamed", "   ", "third-party.unnamed"],
   ])("shows the Disable context for %s only when its ID is its name", (id, display_name, context) => {

@@ -14,7 +14,6 @@ import {failureShown} from "./failure";
 import {attachmentBytes} from "./bytes";
 import {Presence} from "./presence";
 import {i18n, t, useT} from "./i18n";
-import {Trans} from "react-i18next";
 import {say, valueText, type Text} from "./words";
 
 /** Settings retains plugin administration and diagnostics; worker commands belong to the member controls. */
@@ -112,7 +111,6 @@ export function RuntimeSections({controller, part}: {controller: RoomController;
 
 const pluginNameKeys: Record<string, [string, string]> = {
   "teamup.session-manager": ["runtime.plugin.sessionManager", "runtime.plugin.sessionManagerPurpose"],
-  "teamup.discord-bridge": ["runtime.plugin.discordBridge", "runtime.plugin.discordBridgePurpose"],
   "teamup.webui": ["runtime.plugin.webui", "runtime.plugin.webuiPurpose"]
 };
 /** Teamup's own plugin's plain name and purpose, in the page's language. */
@@ -350,7 +348,7 @@ export function PluginCard({plugin, runtime, controller,membersAvailable}: {plug
     {plugin.resource_disclosures && <details><summary className="ui-details-summary"><Icon name="caret-down" />{t("runtime.resourceDisclosure")}</summary><pre dir="ltr">{JSON.stringify(plugin.resource_disclosures, null, 2)}</pre></details>}
     {plugin.component_kind !== "client" ? <>
     {error && <Alert tone="error" title={say(error)} onDismiss={() => setError(undefined)} dismissLabel={t("runtime.dismissError")} />}{pending && <p role="status">{t("runtime.pendingStatus", {pending: valueText("runtime.pending", pending)})}</p>}
-    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>{t("runtime.enable")}</Button>}{!plugin.enabled && plugin.plugin_id === "teamup.discord-bridge" && <InfoTip kind="info" label={t("runtime.enable")}><Trans i18n={i18n} i18nKey="runtime.discordConfigure" components={{code: <code dir="ltr">teamup plugin configure teamup.discord-bridge</code>}} /></InfoTip>}
+    <div className="message-actions">{!plugin.enabled && <Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => { setError(undefined); void controller.runtime.pluginEnable(plugin).catch((cause) => setError(describe(cause))); }}>{t("runtime.enable")}</Button>}
       {plugin.enabled && <><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("disable")}>{t("runtime.disable")}</Button><Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("stop")}>{t("runtime.stopOwned")}</Button>{plugin.plugin_id==="teamup.session-manager"?<ManagerRestartButton plugin={plugin} controller={controller} disabled={Boolean(pending)} label={t("runtime.restartExplicitly")} membersAvailable={membersAvailable}/>:<Button variant="outline" type="button" disabled={Boolean(pending)} onClick={() => void act("restart")}>{t("runtime.restartExplicitly")}</Button>}</>}</div></> : <p>{t("runtime.clientNote")}</p>}
   </details></div>;
 }

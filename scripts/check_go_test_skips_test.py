@@ -155,17 +155,7 @@ class CheckGoTestSkipsTest(unittest.TestCase):
             for stage in ("cgo", "plain", "race")
         }
         self.assertEqual(by_stage["plain"], by_stage["race"])
-        self.assertEqual(
-            by_stage["cgo"],
-            by_stage["plain"]
-            - {
-                (
-                    "discord-bridge-fixture",
-                    "github.com/4piu/agent-teamup/plugins/discord-bridge/cmd/teamup-discord-bridge",
-                    "",
-                )
-            },
-        )
+        self.assertEqual(by_stage["cgo"], by_stage["plain"])
         for stage in ("cgo", "plain", "privileged", "race", "release"):
             parsed = MODULE.read_expected(inventory, stage)
             self.assertEqual({row for row in rows if row[0] == stage}, parsed)

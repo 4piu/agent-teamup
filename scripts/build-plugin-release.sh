@@ -8,7 +8,7 @@ Usage: scripts/build-plugin-release.sh PLUGIN VERSION COMMIT SOURCE_DATE_EPOCH O
 
 Build one deterministic Linux x86-64 first-party Teamup plugin artifact.
 
-PLUGIN is webui, session-manager, or discord-bridge.
+PLUGIN is webui or session-manager.
 VERSION must be an unprefixed semantic version such as 1.2.3 or 1.2.3-rc.1.
 COMMIT must be the full lowercase 40-character Git commit.
 SOURCE_DATE_EPOCH must be that commit's non-negative Unix timestamp.
@@ -47,12 +47,7 @@ case "$plugin" in
     plugin_id=teamup.session-manager
     component_kind=service
     ;;
-  discord-bridge)
-    binary_name=teamup-discord-bridge
-    plugin_id=teamup.discord-bridge
-    component_kind=service
-    ;;
-  *) fail "PLUGIN must be webui, session-manager, or discord-bridge" ;;
+  *) fail "PLUGIN must be webui or session-manager" ;;
 esac
 
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] ||

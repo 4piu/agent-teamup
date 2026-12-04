@@ -75,9 +75,6 @@ func runPlugin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if parseErr != nil {
 			return pluginUsageError(stderr, jsonRequested, parseErr.Error())
 		}
-		if code := prepareFirstPartySetup(pluginID, jsonOutput, stdin, stdout, stderr); code != ExitOK {
-			return code
-		}
 		return runProjectPluginCommand(ctx, "enable", pluginID, jsonOutput, stdout, stderr)
 	case "configure":
 		pluginID, jsonOutput, parseErr := parsePluginSingle(args[1:], "usage: teamup plugin configure <plugin-id> [--json]")

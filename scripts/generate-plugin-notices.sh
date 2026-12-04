@@ -8,7 +8,7 @@ usage() {
 Usage: scripts/generate-plugin-notices.sh PLUGIN OUTPUT
 
 Generate the deterministic third-party notice inventory for one first-party
-plugin. PLUGIN must be webui, session-manager, or discord-bridge. OUTPUT is
+plugin. PLUGIN must be webui or session-manager. OUTPUT is
 atomically replaced. Web UI generation requires the committed npm lockfile's
 packages to be installed already; generation never accesses the network.
 EOF
@@ -31,9 +31,6 @@ case "$plugin" in
     ;;
   session-manager)
     executable=teamup-session-manager
-    ;;
-  discord-bridge)
-    executable=teamup-discord-bridge
     ;;
   *)
     fail "unsupported plugin: $plugin"

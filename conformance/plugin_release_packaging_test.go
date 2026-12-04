@@ -104,7 +104,6 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 	}{
 		{name: "webui", binary: "teamup-webui", pluginID: "teamup.webui", kind: "client"},
 		{name: "session-manager", binary: "teamup-session-manager", pluginID: "teamup.session-manager", kind: "service"},
-		{name: "discord-bridge", binary: "teamup-discord-bridge", pluginID: "teamup.discord-bridge", kind: "service"},
 	}
 
 	for _, test := range tests {

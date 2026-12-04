@@ -332,7 +332,7 @@ func (server *Server) installPluginRelease(w http.ResponseWriter, r *http.Reques
 		writeError(w, invalidRequest(err))
 		return
 	}
-	if (body.PluginID != "teamup.webui" && body.PluginID != "teamup.session-manager" && body.PluginID != "teamup.discord-bridge") || len(body.Version) == 0 || len(body.Version) > 64 || !packageKeyPattern.MatchString(body.Key) {
+	if (body.PluginID != "teamup.webui" && body.PluginID != "teamup.session-manager") || len(body.Version) == 0 || len(body.Version) > 64 || !packageKeyPattern.MatchString(body.Key) {
 		writeError(w, invalidRequest(errors.New("invalid plugin release request")))
 		return
 	}

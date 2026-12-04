@@ -474,43 +474,6 @@ not yet been verified with every harness installation. Teamup does not reject
 a harness solely because its version differs from a tested profile; check the
 [support matrix](harness-support.md) for tested behavior and current limits.
 
-## Discord bridge (deferred)
-
-The Discord bridge is unavailable with the current chat API: its implementation
-has not been updated for the current member and message formats. Do not enable
-it for current testing. No external Discord integration or live bot behavior
-is claimed. The setup notes below describe the intended configuration if the
-bridge is brought up to date; they are not a supported working path today.
-
-The intended design connects one bot to one guild, one text channel, and one
-owner account; it uses application commands and does not ingest ordinary
-Discord messages. Restrict that channel's Discord ACLs to the intended users.
-
-First create the bot in Discord and store its token in an existing canonical,
-non-symlink regular file owned by your OS user with mode `0600`. Then:
-
-```sh
-teamup install --from . --plugin discord-bridge
-teamup plugin configure teamup.discord-bridge
-teamup start
-teamup plugin enable teamup.discord-bridge
-teamup plugin status teamup.discord-bridge
-```
-
-The guided `configure` command asks for the guild, channel, and owner IDs and
-the path to that private token file. It copies the token into
-`.teamup/plugin-config/teamup.discord-bridge/active/bot-token`, writes a
-private `config.json`, and creates a private state directory under `active/`.
-The source token file is left untouched. Nothing prints the token or passes it
-in an argument. If setup is missing, interactive `enable` offers the same
-guide before it commits enablement. Later configuration changes require an
-explicit disable/re-enable; Teamup does not silently restart the bridge.
-
-The manual server hold keeps the bridge reachable when all room members are
-offline. It lasts only for that server process; Teamup does not provide
-machine-reboot supervision. Never put the bot token in a repository file,
-manifest, argument, or environment variable.
-
 ## Disable or remove
 
 ```sh
@@ -523,6 +486,4 @@ no project enablement. Removing a selection does not delete active plugin
 configuration. `teamup delete --dry-run` previews recognized project-owned
 plugin configuration trees, including private files without printing their
 contents. `teamup delete` requires confirmation and removes those trees with
-the project, while preserving provider-native conversations. Files deliberately
-kept outside `.teamup`, such as the Discord source token file, remain yours to
-remove separately.
+the project, while preserving provider-native conversations. 

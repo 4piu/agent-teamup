@@ -562,7 +562,7 @@ func TestBootstrapMessageLimitIsForTheSessionManagerOnly(t *testing.T) {
 	if got := bootstrapMessageLimit("teamup.session-manager", limits); got != 5000 {
 		t.Fatalf("session manager limit = %d", got)
 	}
-	for _, id := range []string{"teamup.discord-bridge", "teamup.webui", "other.plugin"} {
+	for _, id := range []string{"teamup.example-bridge", "teamup.webui", "other.plugin"} {
 		if got := bootstrapMessageLimit(id, limits); got != 0 {
 			t.Fatalf("%s limit = %d", id, got)
 		}

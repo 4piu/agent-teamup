@@ -168,8 +168,8 @@ func TestBridgeMessageHTTPStrictAttributionAndReplay(t *testing.T) {
 		Channels []channelDocument `json:"channels"`
 	}
 	decodeResponse(t, channels, &channelList)
-	body := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":"remote"},"external_actor":{"external_system":"discord","external_actor_ref":"owner-1"}}`, channelList.Channels[0].ID, humanID)
-	headers := map[string]string{"Idempotency-Key": "discord-1"}
+	body := fmt.Sprintf(`{"channel_id":%q,"recipient_member_ids":[%q],"priority":"normal","content":{"format":"text/plain","text":"remote"},"external_actor":{"external_system":"example","external_actor_ref":"owner-1"}}`, channelList.Channels[0].ID, humanID)
+	headers := map[string]string{"Idempotency-Key": "example-1"}
 	created := fixture.request(http.MethodPost, "/v1/bridge/messages", body, handle, headers)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("bridge create status=%d body=%s", created.Code, created.Body.String())
