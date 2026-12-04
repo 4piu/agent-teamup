@@ -1,17 +1,42 @@
-import {expect, type Locator, type Page, type Request} from "@playwright/test";
+import {expect, test, type Locator, type Page, type Request} from "@playwright/test";
 
 /** READSCROLL R-1/R-2: pass the row's top, or reach the latest bottom. */
 export async function readMessageEnd(page: Page, row: Locator, pausedClock = false) {
   await page.bringToFront();
   await row.scrollIntoViewIfNeeded();
-  await row.evaluate(element => {
-    const scroller = document.querySelector<HTMLElement>("#message-scroller")!;
+  const scroller = page.locator("#message-scroller");
+  const viewport = await scroller.boundingBox();
+  if (!viewport) throw new Error("Messages region is not visible");
+  const reached = () => row.evaluate(element => {
+    const scroller = element.closest("#message-scroller") as HTMLElement;
+    const scrollerBox = scroller.getBoundingClientRect();
     const article = element.querySelector("article") ?? element;
-    scroller.scrollTop += article.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 4;
-    scroller.dispatchEvent(new Event("scroll"));
+    const messageID = (element.closest("li[data-message-id]") as HTMLElement | null)?.dataset.messageId ?? "unknown";
+    const articleTop = article.getBoundingClientRect().top;
+    if (articleTop < scrollerBox.top) return {branch: "top", messageID, articleTop, scrollerTop: scrollerBox.top};
+    const list = scroller.querySelector<HTMLElement>("[data-window-count]");
+    const lastIndex = Number(list?.dataset.windowCount) - 1;
+    const latestDrawn = Boolean(list && Number.isInteger(lastIndex) && lastIndex >= 0
+      && list.querySelector(`li[data-index="${lastIndex}"]`));
+    const remaining = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    return {branch: latestDrawn && remaining <= 1 ? "bottom" : null, messageID,
+      articleTop, scrollerTop: scrollerBox.top, remaining, lastIndex, latestDrawn, scrollTop: scroller.scrollTop};
   });
-  if (pausedClock) await page.clock.runFor(100);
-  else await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  const settle = () => pausedClock
+    ? page.clock.runFor(100)
+    : page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+  for (let step = 0; step < 20 && !(await reached()).branch; step++) {
+    await page.mouse.wheel(0, 48);
+    await settle();
+  }
+  const afterWheel = await reached();
+  await expect.poll(async () => (await reached()).branch,
+    {message: `readMessageEnd did not reach an end: ${JSON.stringify(afterWheel)}`}).not.toBeNull();
+  await settle();
+  const result = await reached();
+  expect(result.branch).not.toBeNull();
+  test.info().annotations.push({type: "read-message-end", description: `${result.messageID}: ${result.branch}`});
 }
 
 const pendingSeen = new WeakMap<Page, {requests: Set<Request>; lastSeenResponse: number}>();
