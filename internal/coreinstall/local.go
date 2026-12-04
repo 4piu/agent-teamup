@@ -33,7 +33,9 @@ type Options struct {
 	SourceCommit                            string
 	SourceDirty                             *bool
 	LifecycleLockHeld                       bool
-	DeferredDocument                        *toolchain.Document
+	// Out receives the install's own report; nil means standard output.
+	Out              io.Writer
+	DeferredDocument *toolchain.Document
 	// Activation receives what a deferred install needs for ReportInstalled.
 	Activation *Activation
 }
@@ -305,10 +307,14 @@ func Install(options Options) error {
 		return fmt.Errorf("finalize installation: %w", err)
 	}
 	plugininstall.MaintainLocked(context.Background(), *projectRoot, os.Stderr)
-	fmt.Printf("installed teamup-core %s (%s) at %s\n", identity.Version, digest, target)
-	refreshOpenCodePlugin(os.Stdout, *projectRoot, target)
+	out := options.Out
+	if out == nil {
+		out = os.Stdout
+	}
+	fmt.Fprintf(out, "installed teamup-core %s (%s) at %s\n", identity.Version, digest, target)
+	refreshOpenCodePlugin(out, *projectRoot, target)
 	if oldExists {
-		reportStaleConnectors(os.Stdout, "/proc", target, activated)
+		reportStaleConnectors(out, "/proc", target, activated)
 	}
 	return nil
 }

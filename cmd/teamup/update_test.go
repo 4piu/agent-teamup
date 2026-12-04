@@ -159,7 +159,28 @@ func TestUpdateBothChannels(t *testing.T) {
 			t.Fatalf("channel %q (%v), want %q", doc.Channel, err, wantChannel)
 		}
 	}
-	step("", "", "teamup: none → "+stable, "core: none → "+stable)
+	// The first update goes through the real command and the real standard
+	// output: only the part lines may appear there, however much the core
+	// install itself reports.
+	t.Chdir(selected.Root)
+	captured, err := os.CreateTemp(t.TempDir(), "stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	realStdout := os.Stdout
+	os.Stdout = captured
+	runErr := runUpdate(nil)
+	os.Stdout = realStdout
+	if runErr != nil {
+		t.Fatal(runErr)
+	}
+	written, err := os.ReadFile(captured.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "teamup: none → " + stable + "\ncore: none → " + stable + "\n"; string(written) != want {
+		t.Fatalf("standard output:\n%s\nwant:\n%s", written, want)
+	}
 	step("", "", "teamup: up to date ("+stable+")", "core: up to date ("+stable+")")
 	step("nightly", "nightly", "teamup: "+stable+" → "+nightly, "core: "+stable+" → "+nightly)
 	step("", "nightly", "teamup: up to date ("+nightly+")", "core: up to date ("+nightly+")")

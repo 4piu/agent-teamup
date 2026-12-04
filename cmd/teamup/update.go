@@ -108,9 +108,9 @@ func updateProject(selected project.Project, channel string, stdout, stderr io.W
 			parts = append(parts, updatePart{id, strings.TrimPrefix(id, "teamup."), doc.Plugins[id].Version})
 		}
 	}
-	savedInstallOut := installOut
-	installOut = io.Discard
-	defer func() { installOut = savedInstallOut }()
+	savedInstallOut, savedReport := installOut, installReport
+	installOut, installReport = io.Discard, stderr
+	defer func() { installOut, installReport = savedInstallOut, savedReport }()
 	failed := false
 	for _, part := range parts {
 		line, err := updateOne(selected, apiBase, effective, part)

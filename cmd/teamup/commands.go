@@ -299,6 +299,11 @@ func installURL(selected project.Project, source, expected string) error {
 // replaces them with its own one line per part.
 var installOut io.Writer = os.Stdout
 
+// installReport receives a core install's own report (what was installed, the
+// OpenCode plugin note, connectors to reconnect); `teamup update` moves it to
+// standard error so standard output keeps one line per part.
+var installReport io.Writer = os.Stdout
+
 // projectChannel is the channel the project follows (RC-8); a project without
 // a pin yet follows stable.
 func projectChannel(root string) (string, error) {
@@ -376,7 +381,7 @@ func installArchive(selected project.Project, archive string, source plugininsta
 		archiveSHA = digest
 	}
 	return coreinstall.Install(coreinstall.Options{ProjectRoot: selected.Root, BinaryPath: artifact,
-		SourceKind: source.Kind, SourceRef: source.Reference, ArchiveSHA256: archiveSHA, CallerDir: selected.Root})
+		SourceKind: source.Kind, SourceRef: source.Reference, ArchiveSHA256: archiveSHA, CallerDir: selected.Root, Out: installReport})
 }
 
 func installPlugin(selected project.Project, bundle string, source plugininstall.Source, version, packageName string) error {
