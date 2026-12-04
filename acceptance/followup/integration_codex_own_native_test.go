@@ -537,7 +537,7 @@ func TestIntegrationCodexOwnNativeIdleLimitDiagnostic(t *testing.T) {
 	}
 	text := strings.Join(lines, "\n")
 	_ = os.WriteFile(filepath.Join(f.root, "idle-limit-status.txt"), []byte(text), 0600)
-	want := "Codex reads new Teamup messages at its next turn. While Codex is idle, they wait until you send it a message."
+	want := "Codex reads new Teamup messages at once while this conversation is open in Codex. While it isn't open, they wait until you next send it a message there."
 	for _, sink := range []struct{ name, text string }{{"status", text}, {"stderr", string(mustReadOwnFile(t, filepath.Join(f.root, "mcp-stderr.log")))}, {"member log", string(mustReadOwnFile(t, filepath.Join(f.project, ".teamup", "logs", "connectors", c.member+".log")))}} {
 		if strings.Count(sink.text, want) != 1 {
 			t.Fatalf("R-56 exact once-only idle limit missing/duplicated in%s: %s", sink.name, sink.text)
