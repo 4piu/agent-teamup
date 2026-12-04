@@ -47,3 +47,10 @@ it("A-4: a message without it, or with null, draws its Markdown", async () => {
     expect(host.querySelector(".message-content.markdown strong")?.textContent).toBe("there");
   }
 });
+
+it("A-4: the generated reply text alone does not make an answer: with the field null it draws Markdown (QA-1)", async () => {
+  await show({...message(3), content: {format: "text/markdown", text: "Answers to your questions:\n\n1. Which default?\n   - off"}, question_batch_answer: null} as never);
+  expect(host.querySelector(".message-answer")).toBeNull();
+  expect(host.querySelector(".message-content.markdown")).toBeTruthy();
+  expect(host.textContent).toContain("Answers to your questions:");
+});
