@@ -36,6 +36,24 @@ const row = (page: Page, id = targetID) => page.locator(`#message-scroller li[da
 const article = (page: Page, id = targetID) => row(page, id).locator("article");
 const banner = (page: Page) => page.getByRole("button", {name: /^Jump to first unread:/});
 const paint = (page: Page) => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+async function readMessageEndWithWheel(page: Page, targetID: string) {
+  const scroller = page.locator("#message-scroller");
+  const target = article(page, targetID);
+  const viewport = await scroller.boundingBox();
+  if (!viewport) throw new Error("Messages region is not visible");
+  const crossed = () => target.evaluate(element => {
+    const scrollerBox = element.closest("#message-scroller")!.getBoundingClientRect();
+    return element.getBoundingClientRect().top < scrollerBox.top;
+  });
+  await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+  for (let step = 0; step < 12 && !(await crossed()); step++) {
+    await page.mouse.wheel(0, 48);
+    await paint(page);
+  }
+  await expect.poll(crossed).toBe(true);
+  await paint(page);
+  expect(await crossed()).toBe(true);
+}
 async function channels(page: Page) {
   const toggle = page.getByRole("button", {name: "Channels", exact: true});
   // Decision: the required phone control must mount before testing its state.
@@ -283,7 +301,9 @@ test("an arrival during held paging cannot erase the captured boundary even when
     await (await badge(page)).click();
     await expect(article(page, "unread_60")).toBeFocused();
     await expect(article(page, "unread_60")).toBeInViewport();
-    await readMessageEnd(page, row(page, "unread_60"));
+    // AT-496: use a trusted scroll and prove the row crossed. The virtual
+    // measurements can settle after a one-shot scrollTop assignment.
+    await readMessageEndWithWheel(page, "unread_60");
     await settleSeen(page);
     await channels(page);
     await expect(page.getByRole("button", {name: /^Jump to first unread in # global:/})).toHaveCount(0);
