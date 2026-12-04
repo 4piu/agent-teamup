@@ -199,7 +199,10 @@ test.describe("AT-481 A-4 mirrored frame", () => {
       return box;
     };
     for (const surface of ["settings-general", "member-card-worker", "usage-popover"]) {
-      mirroredStart(await measure("en", surface), await measure("ar", surface), 1440, `${surface} anchored edge`);
+      const english = await measure("en", surface);
+      const arabic = await measure("ar", surface);
+      if (surface === "usage-popover") mirrored(english, arabic, 1440, `${surface} anchored edge`);
+      else mirroredStart(english, arabic, 1440, `${surface} anchored edge`);
     }
   });
 });
