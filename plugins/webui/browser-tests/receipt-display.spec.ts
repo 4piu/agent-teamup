@@ -31,7 +31,7 @@ async function setDisplay(page: Page, show: boolean) {
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
-  await useDemoHistory(request);
+  await useDemoHistory(request, ["msg_079"]);
   await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 81,
     sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids: ["mem_codex", "mem_claude", "human_peer"],
     content: {format: "text/plain", text: "Display preference fixture"}, priority: "normal", reply_to_message_id: null, created_at: at,
