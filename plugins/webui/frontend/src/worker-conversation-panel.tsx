@@ -300,7 +300,7 @@ const ConversationEntry = memo(function ConversationEntry({item, running, expand
         <CutNote text={tool.output} full={tool.output_bytes}/>
       </div>
     </> : item.kind==="prompt" ? <div className="worker-conversation-request">
-      <p className="worker-conversation-prompt">{item.text}</p><CutNote text={item.text??""} full={item.text_bytes}/>
+      <p className="worker-conversation-prompt" dir="auto">{item.text}</p><CutNote text={item.text??""} full={item.text_bytes}/>
     </div> : <><div className="markdown"><RenderedHTML html={html}/></div><CutNote text={item.text??""} full={item.text_bytes}/></>}
   </li>;
 });

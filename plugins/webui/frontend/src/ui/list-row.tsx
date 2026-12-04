@@ -43,7 +43,7 @@ export interface ListRowProps {
 export function ListRow({media, title, filenameTitle, href, onActivate, meta, body, summary, footer, time, unread, current, trailing, className, dataAttributes}: ListRowProps) {
   const t = useT();
   const label = summary ? `${title}: ${firstLine(summary)}` : filenameTitle ? title : undefined;
-  const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : <bdi dir="auto">{title}</bdi>;
+  const titleNode = filenameTitle || title.length > 40 ? <TruncatedText text={title} filename={filenameTitle} /> : <bdi className="ui-list-name" dir="auto">{title}</bdi>;
   const primary = href !== undefined
     ? <a className="ui-list-primary" href={href} aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate ? (event) => { event.preventDefault(); onActivate(); } : undefined}>{titleNode}</a>
     : onActivate ? <Button variant="ghost" className="ui-list-primary hover:bg-transparent" aria-label={label} aria-current={current ? "true" : undefined} onClick={onActivate}>{titleNode}</Button>
@@ -52,7 +52,7 @@ export function ListRow({media, title, filenameTitle, href, onActivate, meta, bo
     {media && <ItemMedia className="ui-list-media">{media}</ItemMedia>}
     <ItemContent className="ui-list-main min-w-0 gap-0.5">
       <ItemTitle className="ui-list-title-line min-w-0 w-full items-baseline gap-1 line-clamp-none flex"><span className={`ui-list-title min-w-0 ${unread ? "font-bold" : "font-semibold"}`}>{primary}</span>{meta}</ItemTitle>
-      {body !== undefined && <ItemDescription className="ui-list-body text-foreground wrap-anywhere">{body}</ItemDescription>}
+      {body !== undefined && <ItemDescription dir="auto" className="ui-list-body text-foreground wrap-anywhere">{body}</ItemDescription>}
       {footer !== undefined && <p className="ui-list-footer text-xs text-muted-foreground">{footer}</p>}
     </ItemContent>
     {(time !== undefined || unread) && <div className="ui-list-side flex flex-none items-baseline gap-1.5 text-xs text-muted-foreground">{time !== undefined && <span className="ui-list-time">{time}</span>}{unread && <span className="ui-list-dot size-2 rounded-full bg-primary" role="img" aria-label={t("ui.unread")} />}</div>}

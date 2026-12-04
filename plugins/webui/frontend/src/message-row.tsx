@@ -178,10 +178,10 @@ export function ReplyQuote({reply, onShowOriginal, label, mentionContext}: {repl
     : t("message.quote", {sender: reply.senderName ?? t("message.unknown"), snippet: reply.snippet ?? ""});
   return <blockquote className="reply-quote">
     {reply.state === "known" && onShowOriginal && reply.message?.mentions?.length && mentionContext
-      ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" /><bdi dir="auto">{reply.senderName}</bdi></Button>: <MentionPreview message={reply.message} limit={120} {...mentionContext}/>{attachmentsText}</>
+      ? <><Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" /><bdi dir="auto">{reply.senderName}</bdi></Button>: <span dir="auto"><MentionPreview message={reply.message} limit={120} {...mentionContext}/></span>{attachmentsText}</>
       : reply.state === "known" && onShowOriginal
-      ? <Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" />{text}</Button>
-      : <p><span className="visually-hidden">{t("message.labelColon", {label: quoteLabel})}</span><Icon name="reply" />{text}</p>}
+      ? <Button variant="link" type="button" className="reply-link" onClick={() => showOriginal.run(onShowOriginal)}><span className="visually-hidden">{t("message.labelSpace", {label: quoteLabel})}</span><Icon name="reply" /><span dir="auto">{text}</span></Button>
+      : <p><span className="visually-hidden">{t("message.labelColon", {label: quoteLabel})}</span><Icon name="reply" /><span dir="auto">{text}</span></p>}
     {showOriginal.failed && <p className="reply-open-failure">{showOriginal.retry}</p>}
   </blockquote>;
 }

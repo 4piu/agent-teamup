@@ -134,7 +134,8 @@ details[open] > .ui-details-summary > .icon { transform: none; }
 .ui-list-row:not(.attachment-list-row) .ui-list-title-line:has(> :not(.ui-list-title)) > .ui-list-title { max-width: calc(100% - 4rem); }
 .ui-list-row:not(.attachment-list-row) .ui-list-title-line:has(> .ui-badge) > .ui-list-title { max-width: calc(100% - 7.5rem); }
 .ui-list-title-line > .ui-truncated { vertical-align: baseline; }
-.ui-list-primary { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ui-list-primary { max-width: 100%; overflow: hidden; white-space: nowrap; }
+.ui-list-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .ui-list-row:not(.queued-item) .ui-list-primary.ui-button { display: block !important; }
 .ui-list-primary.ui-button { color: var(--foreground); }
 .ui-list-primary.ui-button { opacity: 1; transition: none; }

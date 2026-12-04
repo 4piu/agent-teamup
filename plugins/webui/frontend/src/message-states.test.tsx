@@ -15,6 +15,16 @@ describe("READSCROLL the row carries no end marker", () => {
   });
 });
 
+describe("Reply quote direction", () => {
+  it("lets the visible quote determine its direction independently of the icon and accessible label", () => {
+    const quote = {state: "known" as const, senderName: "Sam", snippet: "Is it ready?"};
+    for (const onShowOriginal of [undefined, () => undefined]) {
+      expect(renderToStaticMarkup(<ReplyQuote reply={quote} onShowOriginal={onShowOriginal} />))
+        .toContain('<span dir="auto">Sam: Is it ready?</span>');
+    }
+  });
+});
+
 describe("W5-4 missing originals", () => {
   it("says the original isn't available", () => {
     const markup = renderToStaticMarkup(<ReplyQuote reply={{state: "missing"}} />);

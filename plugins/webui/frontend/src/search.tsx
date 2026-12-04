@@ -224,6 +224,7 @@ export function SearchResultBody({message, excerpt}: {message: Message; excerpt?
     return file ? [{name: file.file_name, ranges: match.ranges, id: file.id}] : [];
   });
   return <>{message.content.text && excerpt}{files.length > 0 && <span className="search-files" title={files.map(file => file.name).join(", ")}>
-    <Icon name="attachment"/>{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt className="search-file-name" lead={index === 0 ? EXCERPT_LEAD_PHONE : undefined} excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` ${t("search.andMore", {count: files.length - 3})}`}
+    <Icon name="attachment"/>
+    <span className="search-file-labels" dir="auto">{files.slice(0, 3).map((file, index) => <span key={file.id}>{index > 0 && ", "}<Excerpt className="search-file-name" lead={index === 0 ? EXCERPT_LEAD_PHONE : undefined} excerpt={{text: file.name, ranges: file.ranges, text_start: 0, cut_before: false, cut_after: false}}/></span>)}{files.length > 3 && ` ${t("search.andMore", {count: files.length - 3})}`}</span>
   </span>}</>;
 }

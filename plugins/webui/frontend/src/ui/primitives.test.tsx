@@ -44,8 +44,9 @@ describe("ListRow structure", () => {
   it("is a non-interactive li whose one primary target wraps only the title text", () => {
     const html = row();
     expect(html).toMatch(/^<ul><li [^>]*class="[^"]*\bui-list-row\b/);
-    expect(html).toContain('<a class="ui-list-primary" href="#m1" aria-label="Codex-PM: First line"><bdi dir="auto">Codex-PM</bdi></a>');
+    expect(html).toContain('<a class="ui-list-primary" href="#m1" aria-label="Codex-PM: First line"><bdi class="ui-list-name" dir="auto">Codex-PM</bdi></a>');
     expect(html.match(/<a /g)).toHaveLength(1);
+    expect(html).toMatch(/<p [^>]*class="[^"]*ui-list-body[^"]*"[^>]*dir="auto"/);
   });
   it("keeps trailing actions as siblings of the primary target, never inside it", () => {
     const html = row();
@@ -56,7 +57,7 @@ describe("ListRow structure", () => {
   });
   it("uses a ghost Button for an in-place action and names it by the title and the first line", () => {
     const html = renderToStaticMarkup(<ul><ListRow title="Report.pdf" body="2 MB" summary="2 MB" onActivate={noop} /></ul>);
-    expect(html).toMatch(/<button[^>]*data-variant="ghost"[^>]*class="[^"]*ui-button ui-list-primary\b[^"]*"[^>]*><bdi dir="auto">Report\.pdf<\/bdi><\/button>/);
+    expect(html).toMatch(/<button[^>]*data-variant="ghost"[^>]*class="[^"]*ui-button ui-list-primary\b[^"]*"[^>]*><bdi class="ui-list-name" dir="auto">Report\.pdf<\/bdi><\/button>/);
     expect(html).toContain('aria-label="Report.pdf: 2 MB"');
   });
   it("marks unread with a dot and the current row with aria-current", () => {

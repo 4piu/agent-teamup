@@ -4,7 +4,8 @@
 .person { position: relative; display: grid; grid-template-columns: 2.25rem minmax(0, 1fr); align-items: center; gap: var(--space-3); height: 3.5rem; box-sizing: border-box; padding: 0 var(--space-2); border-radius: var(--radius-md); background: transparent; }
 .person-body { min-width: 0; display: grid; grid-auto-rows: 1.25rem; }
 .person-head { position: relative; --head-gap: var(--space-1_5); display: flex; align-items: center; gap: var(--head-gap); min-width: 0; height: 1.25rem; }
-.person-name { flex: 1 1 0; min-width: 5ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
+.person-name { flex: 1 1 0; min-width: 5ch; white-space: nowrap; font-weight: 600; font-size: var(--text-sm); }
+.person-name > bdi { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .person-badge { flex: none; white-space: nowrap; }
 /* The presence dot (AT-369) is the avatar's own dot, drawn 10 px at its bottom-right corner with an even 2 px halo. Online: filled --success; offline: a 2 px --muted-foreground ring, hollow centre.
    The span after the name carries the presence for assistive technology only. */
