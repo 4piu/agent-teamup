@@ -95,7 +95,7 @@ try {
   await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
   await expect(dialog).toHaveCount(0);
 
-  await page.route(`**/workers/${member}/commands`, async route => {
+  await page.route(`**/workers/${member}/commands**`, async route => {
     const request = route.request();
     const body = request.postDataJSON();
     if (request.method() === 'POST' && body?.kind === 'change_model') {
