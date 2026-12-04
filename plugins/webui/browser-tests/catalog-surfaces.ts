@@ -100,6 +100,11 @@ const openCatalogChannel = async (page: Page, name: string, firstUnread: string)
 /** Scrolls one of the seed's awkward messages into view. */
 const message = (id: string) => async (page: Page) => {
   await settleOpening(page);
+  await reachMessage(page, id);
+  // Direction-isolating spans can change the virtual row measurements while
+  // the first scroll is still settling. Reach the row again from the settled
+  // geometry before asserting the catalog scene.
+  await settleScroll(page);
   const row = await reachMessage(page, id);
   await expect(row).toBeVisible();
   // W5: settle after this scroll, before a receipt/reaction/action interaction.
