@@ -267,12 +267,13 @@ for (const delays of [[60000,1800000], [0,0], [1001,61000], [60000,-1], [null,nu
   });
   await load(page); await expect.poll(() => reads).toBeGreaterThan(0);
   const duration = (ms: number) => ms % 60000 === 0 ? `${ms / 60000} minute${ms === 60000 ? "" : "s"}` : `${Math.ceil(ms / 1000)} second${Math.ceil(ms / 1000) === 1 ? "" : "s"}`;
-  const normal = (ms: number | null) => ms === null ? "Arrives after a short wait." : ms === 0 ? "Arrives now." : `Arrives in about ${duration(ms)}; busy agents get it after their task.`;
+  const normal = (ms: number | null) => ms === null ? "Arrives after a short wait." : ms === 0 ? "Arrives now." : `Arrives in about ${duration(ms)}; an agent in the middle of a task gets it when the task ends.`;
   const copy = {urgent: "Arrives now, even mid-task.", normal: normal(delays[0]), low: delays[1] === -1 ? "Arrives only with other messages." : normal(delays[1])};
+  const description = (["urgent", "normal", "low"] as const).map(priority => `${priority[0].toUpperCase()}${priority.slice(1)}: ${copy[priority]}`).join("\n");
   for (const priority of ["urgent", "normal", "low"] as const) {
     const field = page.getByRole("combobox", {name: "Priority", exact: true}); await field.selectOption(priority);
-    await expect(field).toHaveAccessibleDescription(copy[priority]);
-    await expect(page.locator(".priority-field")).toHaveAttribute("data-tooltip", copy[priority]);
+    await expect(field).toHaveAccessibleDescription(description);
+    await expect(page.locator(".priority-field")).toHaveAttribute("data-tooltip", description);
   }
 });
 

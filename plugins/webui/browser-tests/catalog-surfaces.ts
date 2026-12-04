@@ -39,48 +39,51 @@ const settings = async (page: Page, tab: string) => {
   await page.waitForTimeout(300);
 };
 
-/** AT-319: the room's configuration as `GET /v1/config` now answers it (spec table "Room settings"): key, label, group, unit, minimum, maximum, never, default, meaning. */
-export const roomSettings: Array<[string, string, string, string, number | null, number | null, number | null, unknown, string]> = [
-  ["display_name", "Room name", "room", "text", null, null, null, null, "Shown at the top. Leave empty for none."],
-  ["on_demand", "Auto start/stop", "room", "boolean", null, null, null, true, "Stops when idle; starts when needed."],
-  ["idle_timeout_ms", "Idle timeout", "room", "duration_ms", 10000, 86400000, null, 600000, ""],
-  ["allow_dismissed_rejoin", "Allow rejoin", "room", "boolean", null, null, null, false, "Removed agents may join again."],
-  ["max_message_bytes", "Max message size", "messages", "bytes", 1024, 1048576, null, 16384, ""],
-  ["land_message_count", "Messages per delivery", "messages", "count", 0, 100, null, 10, "0 shows only a count."],
-  ["excerpt_bytes", "Excerpt length", "messages", "bytes", 64, 16384, null, 2048, "Used in history and notices."],
-  ["max_tool_result_bytes", "Max tool result", "messages", "bytes", 8192, 16777216, null, 65536, ""],
-  ["normal_delay_ms", "Normal priority delay", "delivery", "duration_ms", 0, 3600000, null, 60000, "Wait before a normal message wakes an agent."],
-  ["low_delay_ms", "Low priority delay", "delivery", "duration_ms", 0, 86400000, -1, 1800000, "Never: it waits for other messages."],
-  ["fetch_interval_ms", "Message check interval", "delivery", "duration_ms", 1000, 600000, null, 30000, "How often an agent checks for waiting messages."],
-  ["idle_reminder_after_ms", "Idle reminder", "delivery", "duration_ms", 60000, 86400000, null, 900000, "Wakes an idle agent that still owes a reply."],
-  ["idle_notice_after_ms", "Idle notice", "delivery", "duration_ms", 60000, 86400000, null, 300000, "Tells the sender if the agent stays idle."],
-  ["limit_resume", "Resume agent after limit resets", "delivery", "choice", null, null, null, "always", "What an agent stopped by its usage limit does once the limit resets: carry on by itself, carry on only when mail is waiting, or wait until you start it."],
-  ["limit_retry_interval_ms", "Limit retry interval", "delivery", "duration_ms", 60000, 86400000, null, 1800000, "The longest an agent stopped by its usage limit waits before trying again when its app gives no reset time."],
-  ["max_attachment_bytes", "Max file size", "attachments", "bytes", 1, 9007199254740991, null, 26214400, ""],
-  ["max_message_attachments", "Files per message", "attachments", "count", 1, null, null, 10, ""],
-  ["attachments_warn_bytes", "Attachment warning", "attachments", "bytes", 1048576, 9007199254740991, null, 5368709120, "Shown in diagnostics. Nothing is deleted."],
-  ["usage_warn_percent", "Usage warning", "usage", "percent", 1, 100, null, 80, "Warns when an app's limit is nearly used."],
-  ["log_max_bytes", "Log file size", "logs_and_backups", "bytes", 65536, 1073741824, null, 10485760, ""],
-  ["log_keep", "Logs kept", "logs_and_backups", "count", 1, 100, null, 3, ""],
-  ["backup_keep", "Backups kept", "logs_and_backups", "count", 1, 1000, null, 5, "Older ones are removed."],
-  ["connection_timeout_ms", "Connection timeout", "advanced", "duration_ms", 10000, 600000, null, 90000, ""],
-  ["dormant_probe_interval_ms", "Room check interval", "advanced", "duration_ms", 250, 60000, null, 2000, "How often an idle agent looks for the room."],
-  ["event_batch_window_ms", "Event batch window", "advanced", "duration_ms", 0, 2000, null, 100, ""],
-  ["event_retention_ms", "Change log retention", "advanced", "duration_ms", 3600000, 31536000000, null, 604800000, "Pages away longer reload fully."],
-  ["max_replay_events", "Replay limit", "advanced", "count", 100, 1000000, null, 5000, "Beyond this, pages reload fully."],
-  ["idempotency_ttl_ms", "Retry window", "advanced", "duration_ms", 3600000, 31536000000, null, 86400000, ""],
-  ["service_change_rate_per_s", "Plugin change rate", "advanced", "per_second", 1, 10000, null, 100, ""],
-  ["service_change_burst", "Plugin change burst", "advanced", "count", 1, 100000, null, 500, ""],
-  ["format_version", "File format", "advanced", "format", null, null, null, 1, ""]
+/** AT-500 S-2/S-3/T-1: the room's `GET /v1/config` catalog: key, label, group, unit, bounds, never, default, meaning, shown_with. */
+export const roomSettings: Array<[string, string, string, string, number | null, number | null, number | null, unknown, string, string | null]> = [
+  ["display_name", "Room name", "room", "text", null, null, null, null, "The name shown at the top of the page and in the browser tab. Leave it empty for no name.", null],
+  ["on_demand", "Auto start and stop", "room", "boolean", null, null, null, true, "On: the room starts by itself when an agent or the web page needs it, and stops after it has been unused for a while. Off: it runs only while you start it with teamup start.", null],
+  ["idle_timeout_ms", "Stop the room after", "room", "duration_ms", 10000, 86400000, null, 600000, "How long the room keeps running with no agent or page using it before it stops itself. Applies at the next start.", "on_demand"],
+  ["allow_dismissed_rejoin", "Allow rejoin", "room", "boolean", null, null, null, false, "On: an agent you removed from the room can join it again. Off: it stays out.", null],
+  ["max_message_bytes", "Max message size", "messages", "bytes", 1024, 1048576, null, 16384, "The longest message anyone can send. A longer one is refused with a note that gives the limit.", null],
+  ["land_message_count", "Messages per delivery", "messages", "count", 0, 100, null, 10, "How many waiting messages an agent receives in full at once. Any more are counted, and the agent reads them itself. 0 sends only the count.", null],
+  ["excerpt_bytes", "Excerpt length", "messages", "bytes", 64, 16384, null, 2048, "How much of a message is quoted in history lists and in notices about it.", null],
+  ["max_tool_result_bytes", "Max tool result", "messages", "bytes", 8192, 16777216, null, 65536, "The most text an agent receives from one Teamup tool call. Longer results come in pages.", null],
+  ["normal_delay_ms", "Normal priority wait", "delivery", "duration_ms", 0, 3600000, null, 60000, "How long a normal message waits before it's delivered, so several can arrive together. An agent in the middle of a task gets it when the task ends.", null],
+  ["low_delay_ms", "Low priority wait", "delivery", "duration_ms", 0, 86400000, -1, 1800000, "How long a low priority message waits before it's delivered.", null],
+  ["idle_reminder", "Remind idle agents", "delivery", "boolean", null, null, null, true, "On: an agent that was asked to reply by a deadline, and sits idle without replying, gets one reminder.", null],
+  ["idle_reminder_after_ms", "Remind after", "delivery", "duration_ms", 60000, 86400000, null, 900000, "How long the agent sits idle before it's reminded.", "idle_reminder"],
+  ["idle_notice", "Late reply notice", "delivery", "boolean", null, null, null, true, "On: when an agent that was asked to reply stays idle, or has stopped, without replying, the person who asked gets one message saying so.", null],
+  ["idle_notice_after_ms", "Notify after", "delivery", "duration_ms", 60000, 86400000, null, 300000, "How long after the reminder the person who asked is told. With reminders off, it counts from when the agent went idle.", "idle_notice"],
+  ["limit_resume", "After a usage limit resets", "delivery", "choice", null, null, null, "always", "What an agent that stopped at its app's usage limit does once the limit resets.", null],
+  ["limit_retry_interval_ms", "Limit retry wait", "delivery", "duration_ms", 60000, 86400000, null, 1800000, "The longest an agent stopped at its usage limit waits before trying again, if its app's reset time isn't sooner.", null],
+  ["max_attachment_bytes", "Max file size", "attachments", "bytes", 1, 9007199254740991, null, 26214400, "The largest file anyone can attach. A larger one is refused.", null],
+  ["max_message_attachments", "Files per message", "attachments", "count", 1, null, null, 10, "The most files one message can carry.", null],
+  ["attachments_warn_bytes", "Attachment space warning", "attachments", "bytes", 1048576, 9007199254740991, null, 5368709120, "When attachments take more space than this, Diagnostics shows a notice. Nothing is deleted.", null],
+  ["usage_warning", "Usage warning", "usage", "boolean", null, null, null, true, "On: when an agent's app has used most of its usage limit, the web page shows a notice, the usage meter turns amber, and the agent is told in its next delivery.", null],
+  ["usage_warn_percent", "Warn at", "usage", "percent", 1, 100, null, 80, "How much of a usage limit is used before the warning shows.", "usage_warning"],
+  ["log_max_bytes", "Log file size", "logs_and_backups", "bytes", 65536, 1073741824, null, 10485760, "How big one Teamup log file grows before a new one is started.", null],
+  ["log_keep", "Logs kept", "logs_and_backups", "count", 1, 100, null, 3, "How many older files are kept for each Teamup log. Older ones are deleted.", null],
+  ["backup_keep", "Backups kept", "logs_and_backups", "count", 1, 1000, null, 5, "How many room backups are kept in the backup folder. Older backups Teamup made there are deleted.", null],
+  ["fetch_interval_ms", "Message check interval", "advanced", "duration_ms", 1000, 600000, null, 30000, "How often each agent's app checks the room for messages that are due. Shorter means messages arrive closer to their wait time; longer means fewer checks.", null],
+  ["connection_timeout_ms", "Connection timeout", "advanced", "duration_ms", 10000, 600000, null, 90000, "How long an agent or page can go silent before the room treats it as disconnected.", null],
+  ["dormant_probe_interval_ms", "Reconnect check", "advanced", "duration_ms", 250, 60000, null, 2000, "While the room is stopped, how often agents check whether it's back, so they reconnect soon after it starts.", null],
+  ["event_batch_window_ms", "Event batch window", "advanced", "duration_ms", 0, 2000, null, 100, "How long the room gathers changes before sending them together to pages and agents. Applies at the next start.", null],
+  ["event_retention_ms", "Change history kept", "advanced", "duration_ms", 3600000, 31536000000, null, 604800000, "How long the room keeps its list of recent changes. A page or agent away for longer reloads everything when it returns.", null],
+  ["max_replay_events", "Catch-up limit", "advanced", "count", 100, 1000000, null, 5000, "The most changes a returning page or agent catches up on one by one. With more, it reloads everything instead.", null],
+  ["idempotency_ttl_ms", "Repeat protection", "advanced", "duration_ms", 3600000, 31536000000, null, 86400000, "How long the room recognises a repeated request, such as a send retried after a lost connection, and answers it without doing it twice.", null],
+  ["service_change_rate_per_s", "Plugin change rate", "advanced", "per_second", 1, 10000, null, 100, "How many changes from plugins the room accepts per second.", null],
+  ["service_change_burst", "Plugin change burst", "advanced", "count", 1, 100000, null, 500, "How many changes from plugins the room accepts at once.", null],
+  ["format_version", "File format", "advanced", "format", null, null, null, 1, "The settings file's format version. It can't be changed here.", null]
 ];
 /** The Room tab on the nominal catalog: the room's own answer, with one value changed from its default so a Default line shows. */
 const roomTab = async (page: Page) => {
   await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch(), document = await response.json();
-    document.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, def, meaning]) => {
+    document.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, def, meaning, shown_with]) => {
       const saved = key === "idle_timeout_ms" ? 900000 : key === "display_name" ? "Teamup demo" : def;
-      return {key, saved, running: saved, default: def, start_only: false, applies_at_next_start: false, meaning, label, group, unit, minimum, maximum, never_value};
+      return {key, saved, running: saved, default: def, start_only: false, applies_at_next_start: false, meaning, label, group, unit, minimum, maximum, never_value, shown_with};
     });
     await route.fulfill({response, json: document});
   });

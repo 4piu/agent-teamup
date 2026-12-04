@@ -221,8 +221,8 @@ for (const width of [1440, 900, 390]) {
       await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
         const response = await route.fetch();
         const config = await response.json();
-        config.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, def, meaning]) => ({
-          key, label, group, unit, minimum, maximum, never_value, meaning,
+        config.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, def, meaning, shown_with]) => ({
+          key, label, group, unit, minimum, maximum, never_value, meaning, shown_with,
           saved: def, running: def, default: def, start_only: false, applies_at_next_start: false,
         }));
         await route.fulfill({response, json: config});

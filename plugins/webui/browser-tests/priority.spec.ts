@@ -1,15 +1,15 @@
 import {openPaired} from "./auth-helpers";
 import {expect, test, type Page} from "./csp-test";
 
-// AT-51: the composer offers Low, Normal and Urgent; the selected option's
-// effect is the field's tooltip and accessible description; the priority
+// AT-51/AT-500: the composer offers Low, Normal and Urgent; all three effects
+// are the field's tooltip and accessible description; the priority
 // is remembered across sends (Urgent applies to one message, then the last non-urgent choice returns) and is kept for an exact retry.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
-const texts = {
-  low: "Arrives in about 30 minutes; busy agents get it after their task.",
-  normal: "Arrives in about 1 minute; busy agents get it after their task.",
-  urgent: "Arrives now, even mid-task."
-};
+const tooltip = [
+  "Urgent: Arrives now, even mid-task.",
+  "Normal: Arrives in about 1 minute; an agent in the middle of a task gets it when the task ends.",
+  "Low: Arrives in about 30 minutes; an agent in the middle of a task gets it when the task ends.",
+].join("\n");
 
 const priority = (page: Page) => page.getByRole("combobox", {name: "Priority", exact: true});
 const lastMessage = async (request: import("@playwright/test").APIRequestContext) => (await (await request.get(`${mock}/test/last-message`)).json());
@@ -31,21 +31,21 @@ test.beforeEach(async ({page, request}) => {
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 
-test("the priority choice offers Low, Normal and Urgent, defaults to Normal and explains the selected one", async ({page}, testInfo) => {
+test("the priority choice offers Low, Normal and Urgent, defaults to Normal and explains all three", async ({page}, testInfo) => {
   await expect(priority(page).locator("option")).toHaveText(["Low", "Normal", "Urgent"]);
   await expect(priority(page)).toHaveValue("normal");
   const described = page.locator("#priority-explanation");
   await expect(priority(page)).toHaveAttribute("aria-describedby", "priority-explanation");
   for (const choice of ["low", "urgent", "normal"] as const) {
     await priority(page).selectOption(choice);
-    await expect(described).toHaveText(texts[choice]);
-    await expect(page.locator(".priority-field")).toHaveAttribute("data-tooltip", texts[choice]);
+    await expect(described).toHaveText(tooltip);
+    await expect(page.locator(".priority-field")).toHaveAttribute("data-tooltip", tooltip);
   }
   await priority(page).selectOption("low");
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
     await page.locator(".priority-field").hover();
-    await expect(page.locator(".tooltip-layer, [role=tooltip]").filter({hasText: texts.low}).first()).toBeVisible();
+    await expect(page.locator(".tooltip-layer, [role=tooltip]").filter({hasText: tooltip}).first()).toBeVisible();
 
 
   }
@@ -101,7 +101,7 @@ for (const choice of ["low", "urgent"] as const) {
     await expect(page.getByRole("textbox", {name: "Message"})).toHaveValue("");
     const after = choice === "low" ? "low" : "normal";
     await expect(priority(page)).toHaveValue(after);
-    await expect(page.locator("#priority-explanation")).toHaveText(texts[after]);
+    await expect(page.locator("#priority-explanation")).toHaveText(tooltip);
   });
 }
 
@@ -173,7 +173,7 @@ test("an older send finishing after a channel switch leaves the newer draft's pr
   // The old send settles: it must not touch the newer draft's choice or text.
   await expect.poll(async () => (await (await request.get(`${mock}/test/message-attempts`)).json()).attempts.length).toBeGreaterThan(0);
   await expect(priority(page)).toHaveValue("urgent");
-  await expect(page.locator("#priority-explanation")).toHaveText(texts.urgent);
+  await expect(page.locator("#priority-explanation")).toHaveText(tooltip);
   await expect(text).toHaveValue("New urgent draft");
   const retarget = page.getByRole("button", {name: /^Retarget draft/});
   if (await retarget.count()) await retarget.click();

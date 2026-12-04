@@ -471,7 +471,7 @@ test("P6 R-30/R-35: BYOC Pause/Resume uses worker commands and leaves native Sto
   await person.getByRole("button",{name:"Actions for BYOC worker"}).click();
   await page.getByRole("menuitem",{name:"Pause room delivery"}).click();
   const confirm=page.getByRole("dialog",{name:"Pause room delivery for BYOC worker?"});
-  await expect(confirm).toContainText("It is not woken for new messages, which stay unread until you resume.");
+  await expect(confirm).toContainText("New messages are not delivered to it; they stay unread until you resume.");
   await confirm.getByRole("button",{name:"Pause room delivery",exact:true}).click();
   await expect(confirm).toHaveCount(0);
   let card=await openMemberCard(page,person);

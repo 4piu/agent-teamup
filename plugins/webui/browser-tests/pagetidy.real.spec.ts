@@ -195,7 +195,7 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Room owns Room na
   expect(tabs.slice(0, 3)).toEqual(["General", "Room", "Access"]);
   await expect(panel.getByRole("tab", {name: "General", exact: true}), "Settings opens on General").toHaveAttribute("aria-selected", "true");
   for (const section of ["Appearance", "Notifications", "Messages"]) await expect(panel.getByText(section, {exact: true}).first(), `General holds ${section}`).toBeVisible();
-  for (const gone of ["Room instructions", "After a restart", "Idle timeout", "Max message size"]) await expect(panel.getByText(gone, {exact: true}), `General holds no ${gone}`).toHaveCount(0);
+  for (const gone of ["Room instructions", "After a restart", "Stop the room after", "Max message size"]) await expect(panel.getByText(gone, {exact: true}), `General holds no ${gone}`).toHaveCount(0);
   await expect(panel.getByRole("group", {name: "Room name", exact: true}), "General has no room-name row").toHaveCount(0);
   await panel.getByRole("tab", {name: "Room", exact: true}).click();
   await expect(panel.getByRole("tab", {name: "Room", exact: true})).toHaveAttribute("aria-selected", "true");
@@ -205,18 +205,20 @@ test("PAGETIDY B-4 Settings tabs and General for the operator; Room owns Room na
 // ---------------------------------------------------------------- B-5: the Room tab on a real room
 
 const GROUPS: Array<[string, Array<[string, string]>]> = [
-  ["", [["display_name", "Room name"], ["on_demand", "Auto start/stop"], ["idle_timeout_ms", "Idle timeout"], ["allow_dismissed_rejoin", "Allow rejoin"]]],
+  ["", [["display_name", "Room name"], ["on_demand", "Auto start and stop"], ["idle_timeout_ms", "Stop the room after"], ["allow_dismissed_rejoin", "Allow rejoin"]]],
   ["Messages and delivery", [["max_message_bytes", "Max message size"], ["land_message_count", "Messages per delivery"], ["excerpt_bytes", "Excerpt length"], ["max_tool_result_bytes", "Max tool result"]]],
-  ["", [["normal_delay_ms", "Normal priority delay"], ["low_delay_ms", "Low priority delay"], ["fetch_interval_ms", "Message check interval"]]],
-  ["Attachments and usage", [["max_attachment_bytes", "Max file size"], ["max_message_attachments", "Files per message"], ["attachments_warn_bytes", "Attachment warning"]]],
-  ["", [["usage_warn_percent", "Usage warning"]]],
+  ["", [["normal_delay_ms", "Normal priority wait"], ["low_priority", "Low priority messages"], ["low_delay_ms", "Low priority wait"],
+    ["idle_reminder", "Remind idle agents"], ["idle_reminder_after_ms", "Remind after"], ["idle_notice", "Late reply notice"],
+    ["idle_notice_after_ms", "Notify after"], ["limit_resume", "After a usage limit resets"], ["limit_retry_interval_ms", "Limit retry wait"]]],
+  ["Attachments and usage", [["max_attachment_bytes", "Max file size"], ["max_message_attachments", "Files per message"], ["attachments_warn_bytes", "Attachment space warning"]]],
+  ["", [["usage_warning", "Usage warning"], ["usage_warn_percent", "Warn at"]]],
   ["Logs and backups", [["log_max_bytes", "Log file size"], ["log_keep", "Logs kept"], ["backup_keep", "Backups kept"]]],
-  ["Advanced", [["connection_timeout_ms", "Connection timeout"], ["dormant_probe_interval_ms", "Room check interval"], ["event_batch_window_ms", "Event batch window"],
-    ["event_retention_ms", "Change log retention"], ["max_replay_events", "Replay limit"], ["idempotency_ttl_ms", "Retry window"],
+  ["Advanced", [["fetch_interval_ms", "Message check interval"], ["connection_timeout_ms", "Connection timeout"], ["dormant_probe_interval_ms", "Reconnect check"], ["event_batch_window_ms", "Event batch window"],
+    ["event_retention_ms", "Change history kept"], ["max_replay_events", "Catch-up limit"], ["idempotency_ttl_ms", "Repeat protection"],
     ["service_change_rate_per_s", "Plugin change rate"], ["service_change_burst", "Plugin change burst"], ["format_version", "File format"]]]
 ];
 
-test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and Default on a real room", async ({page, readscroll: f}) => {
+test("PAGETIDY B-5/AT-500 the Room tab: groups, labels, units, bounds, low-priority choice, Save and Default on a real room", async ({page, readscroll: f}) => {
   await f.open(page);
   const panel = await openSettings(page);
   await expect(panel.getByRole("tab", {name: "Room", exact: true}), "the operator has a Room tab").toBeVisible();
@@ -262,14 +264,14 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
     for (const [key, value] of Object.entries(values)) puts.push({key, value});
   });
 
-  // Opening units (TD-11) and Save hidden until a change (TD-12). AT-444's
-  // approved info column is empty for Idle timeout, so it has no info icon.
+  // Opening units (TD-11) and Save hidden until a change (TD-12). AT-500 B-10
+  // gives every entry its catalog help and Default line in the info bubble.
   await expect(numberOf("idle_timeout_ms")).toHaveValue("10");
   await expect(unitOf("idle_timeout_ms")).toHaveValue(/minutes/);
   await expect(save("idle_timeout_ms")).toHaveCount(0);
   await expect(entry("idle_timeout_ms").getByText(/^Default:/)).toHaveCount(0);
   await expect(entry("log_keep").getByText(/^Default:/)).toHaveCount(0);
-  await expect(entry("idle_timeout_ms").locator(".ui-info-tip")).toHaveCount(0);
+  await expect(entry("idle_timeout_ms").locator(".ui-info-tip")).toHaveCount(1);
 
   // 15 minutes: one PUT of 900000; afterwards Save is gone.
   await numberOf("idle_timeout_ms").fill("15");
@@ -306,16 +308,18 @@ test("PAGETIDY B-5 the Room tab: groups, labels, units, bounds, Never, Save and 
   await expect(save("idle_timeout_ms")).toHaveCount(0);
   expect(puts.length, "still nothing sent for any out-of-range value").toBe(before);
 
-  // Never: the switch disables the number and unit, saves -1; switched off, a number saves its own value.
-  const never = entry("low_delay_ms").getByRole("switch", {name: "Never", exact: true}).or(entry("low_delay_ms").getByRole("checkbox", {name: "Never", exact: true})).first();
-  await expect(never).not.toBeChecked();
-  await never.click();
-  await expect(numberOf("low_delay_ms")).toBeDisabled(); await expect(unitOf("low_delay_ms")).toBeDisabled();
-  await save("low_delay_ms").click();
+  // Low priority: Only with other messages saves -1 at once and hides the wait;
+  // After a wait restores the default as an unsaved draft until its own Save.
+  const low = entry("low_priority").getByRole("combobox", {name: "Low priority messages", exact: true});
+  await expect(low).toHaveValue("wait");
+  await low.selectOption("only");
   await expect.poll(() => puts.filter(put => put.key === "low_delay_ms").map(put => put.value)).toEqual([-1]);
-  await expect(save("low_delay_ms")).toHaveCount(0);
-  await never.click();
-  await expect(numberOf("low_delay_ms")).toBeEnabled();
+  await expect(entry("low_delay_ms")).toHaveCount(0);
+  await low.selectOption("wait");
+  await expect(entry("low_delay_ms")).toBeVisible();
+  await expect(numberOf("low_delay_ms")).toHaveValue("30");
+  await expect(unitOf("low_delay_ms")).toHaveValue(/minutes/);
+  expect(puts.filter(put => put.key === "low_delay_ms").map(put => put.value), "After a wait saves nothing before Save").toEqual([-1]);
   await pick("low_delay_ms", "seconds"); await numberOf("low_delay_ms").fill("30");
   await save("low_delay_ms").click();
   await expect.poll(() => puts.filter(put => put.key === "low_delay_ms").map(put => put.value)).toEqual([-1, 30000]);

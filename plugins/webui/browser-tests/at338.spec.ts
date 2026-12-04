@@ -78,9 +78,9 @@ for (const width of [1440,900,390]) for (const theme of ["light","dark"] as cons
       await page.route(url => url.pathname.endsWith("/api/v1/config"), async route => {
         if (route.request().method() !== "GET") return route.continue();
         const response = await route.fetch(), document = await response.json();
-        document.entries = roomSettings.map(([key,label,group,unit,minimum,maximum,never_value,def,meaning]) => {
+        document.entries = roomSettings.map(([key,label,group,unit,minimum,maximum,never_value,def,meaning,shown_with]) => {
           const saved = key === "display_name" ? "Teamup demo" : def;
-          return {key,saved,running:saved,default:def,start_only:false,applies_at_next_start:false,meaning,label,group,unit,minimum,maximum,never_value};
+          return {key,saved,running:saved,default:def,start_only:false,applies_at_next_start:false,meaning,label,group,unit,minimum,maximum,never_value,shown_with};
         });
         await route.fulfill({response,json:document});
       });

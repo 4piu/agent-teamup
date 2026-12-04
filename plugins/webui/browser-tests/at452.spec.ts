@@ -10,8 +10,8 @@ async function openRoom(page: Page) {
     if (route.request().method() !== "GET") return route.continue();
     const response = await route.fetch();
     const document = await response.json();
-    document.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, value, meaning]) => ({
-      key, label, group, unit, minimum, maximum, never_value, meaning,
+    document.entries = roomSettings.map(([key, label, group, unit, minimum, maximum, never_value, value, meaning, shown_with]) => ({
+      key, label, group, unit, minimum, maximum, never_value, meaning, shown_with,
       saved: value, running: value, default: value, start_only: false, applies_at_next_start: false,
     }));
     await route.fulfill({response, json: document});
