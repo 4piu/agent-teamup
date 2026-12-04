@@ -114,9 +114,25 @@ test("AT-460 F-1 an updating plugin badge is Spanish", async ({page}) => {
     plugins: [{plugin_id: "teamup.session-manager", newest_version: "1.0.0", versions: ["1.0.0"]}],
   }}));
   await openPaired(page);
-  await chooseLanguage(page, "es");
+  const phone = page.viewportSize()!.width <= 640;
+  let settingsButton: ReturnType<typeof page.getByRole>;
+  if (phone) {
+    const more = page.getByRole("button", {name: catalogText("en", "app.moreUpdate"), exact: true});
+    await expect(more).toBeVisible();
+    await expect(more.locator(".update-dot-button")).toBeVisible();
+    await more.click();
+    settingsButton = page.getByRole("menuitem", {name: catalogText("en", "app.settingsUpdate"), exact: true});
+  } else {
+    settingsButton = page.getByRole("button", {name: catalogText("en", "app.settingsUpdate"), exact: true});
+  }
+  await expect(settingsButton).toBeVisible();
+  await expect(settingsButton.locator(phone ? ".update-dot-tab" : ".update-dot-button")).toBeVisible();
+  await settingsButton.click();
   const settings = page.getByRole("dialog").filter({has: page.locator('[role="tablist"]')});
-  await settings.getByRole("tab", {name: catalogText("es", "runtime.tab.plugins"), exact: true}).click();
+  await settings.getByRole("combobox", {name: "Language", exact: true}).selectOption("es");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  await expect(settings).toHaveAccessibleName(catalogText("es", "runtime.settings"));
+  await settings.getByRole("tab", {name: catalogText("es", "runtime.tab.pluginsUpdate"), exact: true}).click();
 
   const update = settings.getByRole("button", {name: catalogText("es", "runtime.updateTo", {version: "1.0.0"}), exact: true});
   const plugin = update.locator("xpath=ancestor::li[contains(@class, 'plugin-row')]");

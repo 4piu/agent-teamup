@@ -5,6 +5,8 @@ import {join} from "node:path";
 import {PluginPageRoom, openPlugins, productRoot} from "./pluginpage-fixture";
 import type {ReleaseMode} from "./pluginpage-release-server";
 import {pairFromTerminal} from "./auth-helpers";
+import AxeBuilder from "./axe";
+import {boundsFindings} from "./bounds";
 
 let room: PluginPageRoom;
 test.beforeEach(async ({}, info) => {
@@ -76,10 +78,88 @@ test("A-2 update services and terminal-owned Web UI with two tabs", async ({page
   writeFileSync(join(room.evidence, "update-lifecycle.json"), JSON.stringify({before, afterManager, initialClient, newClient, afterRestart: afterRestart.body}, null, 2));
 });
 
+test("AT-507 A-4 update dots clear after install on desktop and phone", async ({page}, info) => {
+  room.release!.mode = "available";
+  await pairFromTerminal(page, room.launchURL, () => room.browserOutput);
+  await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");
+  const phone = info.project.name === "phone";
+  const entry = page.getByRole("button", {name: phone ? "More, update available" : "Settings, update available", exact: true});
+  await expect(entry).toBeVisible();
+  await expectDotInside(entry, entry.locator(".update-dot-button"));
+
+  if (phone) {
+    await entry.click();
+    const item = page.getByRole("menuitem", {name: "Settings, update available", exact: true});
+    await expect(item).toBeVisible();
+    await expectDotAfterLabel(item, item.locator(".update-dot-tab"));
+    expect(await boundsFindings(page, "AT-507 phone More update dot", ".topbar, .more-menu")).toEqual([]);
+    expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".topbar, .more-menu").analyze()).violations).toEqual([]);
+    await info.attach("at507-phone-more-with-dot.png", {body: await page.screenshot(), contentType: "image/png"});
+    await item.click();
+  } else await entry.click();
+
+  const panel = page.getByRole("dialog", {name: "Settings", exact: true});
+  const plugins = panel.getByRole("tab", {name: "Plugins, update available", exact: true});
+  await expect(plugins).toBeVisible();
+  await expectDotAfterLabel(plugins, plugins.locator(".update-dot-tab"));
+  await plugins.click();
+  expect(await boundsFindings(page, `AT-507 ${info.project.name} Settings update dot`, ".topbar, .settings-panel")).toEqual([]);
+  expect((await new AxeBuilder({page}).options({resultTypes: ["violations"]}).include(".topbar, .settings-panel").analyze()).violations).toEqual([]);
+  await info.attach(`at507-${info.project.name}-settings-with-dot.png`, {body: await page.screenshot(), contentType: "image/png"});
+
+  const manager = pluginRow(panel, page, "Agent manager");
+  await manager.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
+  const confirm = page.getByRole("dialog", {name: "Update Agent manager to 0.2.0?", exact: true});
+  await confirm.getByRole("button", {name: "Update", exact: true}).click();
+  await expect(manager.getByText("Version 0.2.0", {exact: true})).toBeVisible();
+
+  const webui = pluginRow(panel, page, "Web UI");
+  await webui.getByRole("button", {name: "Update to 0.2.0", exact: true}).click();
+  const webuiConfirm = page.getByRole("dialog", {name: "Update the Web UI to 0.2.0?", exact: true});
+  await webuiConfirm.getByRole("button", {name: "Update", exact: true}).click();
+  await expect(webui.getByText("Version 0.2.0", {exact: true})).toBeVisible();
+  await expect(panel.getByRole("tab", {name: "Plugins", exact: true})).toBeVisible();
+  await expect(panel.locator(".update-dot")).toHaveCount(0);
+  await panel.getByRole("button", {name: "Close", exact: true}).click();
+
+  const cleared = page.getByRole("button", {name: phone ? "More" : "Settings", exact: true});
+  await expect(cleared).toBeVisible();
+  await expect(cleared.locator(".update-dot")).toHaveCount(0);
+  if (phone) {
+    await cleared.click();
+    const item = page.getByRole("menuitem", {name: "Settings", exact: true});
+    await expect(item).toBeVisible();
+    await expect(item.locator(".update-dot")).toHaveCount(0);
+  }
+  await info.attach(`at507-${info.project.name}-dot-cleared.png`, {body: await page.screenshot(), contentType: "image/png"});
+});
+
 type PluginWire = {plugin_id: string; observed_version?: string; enabled: boolean; runtime_state?: string; running_version?: string;
   service_availability?: string; last_failure?: string; runtime_reason?: string; enablement_revision?: number};
 function pluginRow(panel: import("@playwright/test").Locator, page: import("@playwright/test").Page, name: string) {
   return panel.locator(".plugin-row").filter({has: page.getByText(name, {exact: true})});
+}
+async function expectDotInside(owner: import("@playwright/test").Locator, dot: import("@playwright/test").Locator) {
+  const [ownerBox, dotBox] = await Promise.all([owner.boundingBox(), dot.boundingBox()]);
+  expect(ownerBox).not.toBeNull(); expect(dotBox).not.toBeNull();
+  expect(dotBox!.width).toBeCloseTo(8, 0); expect(dotBox!.height).toBeCloseTo(8, 0);
+  expect(dotBox!.x).toBeGreaterThanOrEqual(ownerBox!.x); expect(dotBox!.y).toBeGreaterThanOrEqual(ownerBox!.y);
+  expect(dotBox!.x + dotBox!.width).toBeLessThanOrEqual(ownerBox!.x + ownerBox!.width);
+  expect(dotBox!.y + dotBox!.height).toBeLessThanOrEqual(ownerBox!.y + ownerBox!.height);
+}
+async function expectDotAfterLabel(owner: import("@playwright/test").Locator, dot: import("@playwright/test").Locator) {
+  const [ownerBox, dotBox, labelBox] = await Promise.all([owner.boundingBox(), dot.boundingBox(), dot.evaluate(element => {
+    const label = [...element.parentNode!.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim()).at(-1);
+    if (!label) return null;
+    const range = document.createRange(); range.selectNodeContents(label);
+    const box = range.getBoundingClientRect();
+    return {x: box.x, y: box.y, width: box.width, height: box.height};
+  })]);
+  expect(ownerBox).not.toBeNull(); expect(dotBox).not.toBeNull(); expect(labelBox).not.toBeNull();
+  expect(await dot.evaluate(node => node.parentNode !== null && [...node.parentNode.childNodes].indexOf(node) > 0), "the dot follows its label in the rendered row").toBe(true);
+  expect(dotBox!.width).toBeCloseTo(8, 0); expect(dotBox!.height).toBeCloseTo(8, 0);
+  expect(dotBox!.x - (labelBox!.x + labelBox!.width)).toBeCloseTo(6, 0);
+  expect(Math.abs(dotBox!.y + dotBox!.height / 2 - labelBox!.y - labelBox!.height / 2)).toBeLessThanOrEqual(1);
 }
 async function assertShippingAssets(page: import("@playwright/test").Page): Promise<void> {
   for (const name of ["app.js", "app.css"]) {
