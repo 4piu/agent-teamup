@@ -832,7 +832,7 @@ export function App({controller, browserAccess, locatorNotice = ""}: AppProps) {
 		<IconButton buttonRef={rosterButtonRef} className="members-button" icon="people" label={t("app.members")} aria-expanded={rosterOpen} aria-controls="roster-panel" onClick={() => { setRosterOpen(!rosterOpen); setChannelsOpen(false); }} />
       </div>
       <IconButton buttonRef={phone ? undefined : runtimeButtonRef} className="topbar-settings" icon="settings" label={updateWaiting ? t("app.settingsUpdate") : t("app.settings")} aria-haspopup="dialog" mark={updateWaiting ? <UpdateDot className="update-dot-button" /> : undefined} onClick={() => setRuntimeOpen(true)} />
-      {phone && <Menu className="more-menu" align="end" edge={4} trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label={t("app.more")} />} items={moreMenuItems(notifications, notifications.sound)}
+      {phone && <Menu className="more-menu" align="end" edge={4} trigger={<IconButton buttonRef={runtimeButtonRef} className="more-button" icon="more" label={updateWaiting ? t("app.moreUpdate") : t("app.more")} mark={updateWaiting ? <UpdateDot className="update-dot-button" /> : undefined} />} items={moreMenuItems(notifications, notifications.sound, updateWaiting)}
         onSelect={id => { if (id === "notifications") notifications.toggle(); else if (id === "sound") notifications.toggleSound(); else setRuntimeOpen(true); }} />}
       </div>
     </header>

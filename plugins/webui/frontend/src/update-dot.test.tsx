@@ -81,3 +81,14 @@ describe("AT-507 UN-7 Settings › Plugins reads refresh the dot", () => {
     runtime.stop();
   });
 });
+
+import {moreMenuItems} from "./more-menu";
+describe("AT-507 UN-8 phone width", () => {
+  const notifications = {enabled: false, support: "supported"} as never;
+  it("the More menu's Settings row carries the dot and its own accessible name only while an update waits", () => {
+    const row = (waiting?: boolean) => moreMenuItems(notifications, false, waiting).find(item => item.id === "settings")!;
+    expect(row(true)).toMatchObject({label: "Settings", dot: true, ariaLabel: "Settings, update available"});
+    expect(row(false).dot).toBeUndefined(); expect(row(false).ariaLabel).toBeUndefined();
+    expect(row().dot).toBeUndefined();
+  });
+});

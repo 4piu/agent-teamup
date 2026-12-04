@@ -28,6 +28,9 @@ export interface MenuItem {
   detail?: string;
   /** Selecting the row leaves the menu open, so the person sees the state change. */
   keepOpen?: boolean;
+  /** A small update dot after the label (UN-8); `ariaLabel` then names the row with that fact. */
+  dot?: boolean;
+  ariaLabel?: string;
 }
 
 /**
@@ -72,8 +75,8 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
             // Let the library finish its selection focus before the action moves it.
             queueMicrotask(() => onSelect(item.id));
           }}
-          aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
-          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}</span>
+          aria-label={item.ariaLabel} aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
+          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}</span>{item.dot && <span className="update-dot update-dot-tab" aria-hidden="true" />}
           {item.value !== undefined && <span className="ui-menu-value">{item.value}</span>}
           {item.detail && <span className="ui-menu-detail">{item.detail}</span>}
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
@@ -82,8 +85,8 @@ export function Menu({trigger, items, onSelect, onOpenChange, className, note, o
             // Let the library finish its selection focus before the action moves it.
             queueMicrotask(() => onSelect(item.id));
           }}
-          aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
-          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}</span>
+          aria-label={item.ariaLabel} aria-describedby={item.description ? `${base}-${item.id}` : undefined}>
+          {item.checked !== undefined && <span className="ui-menu-check" aria-hidden="true">{item.checked && <Icon name="check" />}</span>}{item.icon && <Icon name={item.icon} />}<span className="ui-menu-label">{item.label}</span>{item.dot && <span className="update-dot update-dot-tab" aria-hidden="true" />}
           {item.value !== undefined && <span className="ui-menu-value">{item.value}</span>}
           {item.detail && <span className="ui-menu-detail">{item.detail}</span>}
           {item.description && <span id={`${base}-${item.id}`} className="visually-hidden" aria-hidden="true">{item.description}</span>}
