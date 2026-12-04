@@ -6,7 +6,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Page} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {dismissedReceiptMember, p5Receipt, unseenDemoMessage} from "./p5-receipt-fixture";
-import {reachMessage} from "./conversation-window";
+import {reachMessage, useDemoHistory} from "./conversation-window";
 import {batchReadsMessage} from "./message-batch-route";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -31,6 +31,7 @@ async function setDisplay(page: Page, show: boolean) {
 test.beforeEach(async ({page, request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  await useDemoHistory(request);
   await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 81,
     sender_member_id: "human_self", channel_id: "chn_global", recipient_member_ids: ["mem_codex", "mem_claude", "human_peer"],
     content: {format: "text/plain", text: "Display preference fixture"}, priority: "normal", reply_to_message_id: null, created_at: at,

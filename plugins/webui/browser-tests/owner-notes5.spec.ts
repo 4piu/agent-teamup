@@ -7,7 +7,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Page, type APIRequestContext} from "./csp-test";
 import {chooseRecipient,clearDefaultRecipients,defaultEveryone} from "./composer-helpers";
 import {openProjectRename} from "./preference-controls";
-import {reachMessage} from "./conversation-window";
+import {reachMessage, useDemoHistory} from "./conversation-window";
 
 // Decision: assert browser-observable results, including CAS race cuts and
 // audio API calls. Serves: the owner's fifth UI review. Evidence: alias and
@@ -33,9 +33,10 @@ async function rename(page: Page) {
   return openProjectRename(page);
 }
 async function setName(request:APIRequestContext,display_name:string|null){const r=await request.post(`${mock}/test/project-config`,{data:{display_name}});expect(r.ok()).toBe(true);}
-async function focusReload(page: Page) {
+async function configReload(page: Page, request: APIRequestContext) {
   const reply = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/api/v1/config") && response.request().method() === "GET");
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const event = await request.post(`${mock}/test/p6-event`, {data: {event_type: "config.changed", resource_type: "config", resource_id: "settings"}});
+  expect(event.ok()).toBe(true);
   await reply;
 }
 test.beforeEach(async ({request}) => {
@@ -203,24 +204,24 @@ test("theme stays in Settings and sound stays in the app bar after reload", asyn
 });
 
 test("A24: configured room name is shared across pages, reloads and clears to no heading",async({page,context,request})=>{
- await setName(request,"协作 🚀");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("协作 🚀");await expect(page).toHaveTitle("协作 🚀 · Teamup");const dialog=await settings(page);await expect(dialog.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toHaveCount(0);await expect(dialog.getByRole("group",{name:"Room name",exact:true})).toHaveCount(0);const peer=await context.newPage();await load(peer);await expect(peer.getByRole("heading",{level:1})).toHaveText("协作 🚀");await peer.close();await page.reload();await expect(page).toHaveTitle("协作 🚀 · Teamup");await setName(request,null);await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveCount(0);await expect(page).toHaveTitle("Teamup");
+ await setName(request,"协作 🚀");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("协作 🚀");await expect(page).toHaveTitle("协作 🚀 · Teamup");const dialog=await settings(page);await expect(dialog.getByText("Change it with: teamup config set display_name <name>",{exact:true})).toHaveCount(0);await expect(dialog.getByRole("group",{name:"Room name",exact:true})).toHaveCount(0);const peer=await context.newPage();await load(peer);await expect(peer.getByRole("heading",{level:1})).toHaveText("协作 🚀");await peer.close();await page.reload();await expect(page).toHaveTitle("协作 🚀 · Teamup");await setName(request,null);await configReload(page,request);await expect(page.getByRole("heading",{level:1})).toHaveCount(0);await expect(page).toHaveTitle("Teamup");
 });
 
 test("A24: an untouched Room name follows an external config refresh without conflict actions",async({page,request})=>{
- await setName(request,"First");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("First");await setName(request,"Someone else's name");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Someone else's name");await expect(page.getByRole("alert").filter({hasText:"Changed elsewhere"})).toHaveCount(0);
+ await setName(request,"First");await load(page);await expect(page.getByRole("heading",{level:1})).toHaveText("First");await setName(request,"Someone else's name");await configReload(page,request);await expect(page.getByRole("heading",{level:1})).toHaveText("Someone else's name");await expect(page.getByRole("alert").filter({hasText:"Changed elsewhere"})).toHaveCount(0);
 });
 
 test("A24: external name refresh has no editable draft or Cancel and writes nothing",async({page,request})=>{
- const writes:string[]=[];page.on("request",r=>{if(r.method()!=="GET"&&/\/(project|config)$/.test(new URL(r.url()).pathname))writes.push(r.url());});await load(page);await setName(request,"New shared name");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("New shared name");await expect(page.getByRole("button",{name:"Cancel",exact:true})).toHaveCount(0);expect(writes).toEqual([]);
+ const writes:string[]=[];page.on("request",r=>{if(r.method()!=="GET"&&/\/(project|config)$/.test(new URL(r.url()).pathname))writes.push(r.url());});await load(page);await setName(request,"New shared name");await configReload(page,request);await expect(page.getByRole("heading",{level:1})).toHaveText("New shared name");await expect(page.getByRole("button",{name:"Cancel",exact:true})).toHaveCount(0);expect(writes).toEqual([]);
 });
 
 test("A24: delayed older config read cannot roll back a newer running-name read",async({page,request})=>{
  await load(page);let release!:()=>void;const gate=new Promise<void>(r=>release=r);let start!:()=>void;const pending=new Promise<void>(r=>start=r);await page.route(url => /\/api\/v1\/config$/.test(url.pathname),async route=>{const response=await route.fetch();start();await gate;await route.fulfill({response});},{times:1});
- try{await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await pending;await setName(request,"Newest");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");release();await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await expect(page).toHaveTitle("Newest · Teamup");}finally{release();}
+ try{const first=configReload(page,request);await pending;await setName(request,"Newest");const queued=request.post(`${mock}/test/p6-event`,{data:{event_type:"config.changed",resource_type:"config",resource_id:"settings"}});release();await first;expect((await queued).ok()).toBe(true);await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));await expect(page.getByRole("heading",{level:1})).toHaveText("Newest");await expect(page).toHaveTitle("Newest · Teamup");}finally{release();}
 });
 
 test("A24: a failed config name read is logged, keeps the last header name and retries on focus",async({page,request})=>{
- await setName(request,"Last known name");await load(page);const consoleMessages:string[]=[];page.on("console",message=>consoleMessages.push(message.text()));await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}),{times:1});await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Last known name");await expect(page).toHaveTitle("Last known name · Teamup");await expect.poll(()=>consoleMessages).toEqual(expect.arrayContaining([expect.stringContaining("Config read failed")]));await expect(page.getByText("Config read failed",{exact:true})).toHaveCount(0);await setName(request,"Recovered name");await focusReload(page);await expect(page.getByRole("heading",{level:1})).toHaveText("Recovered name");
+ await setName(request,"Last known name");await load(page);const consoleMessages:string[]=[];page.on("console",message=>consoleMessages.push(message.text()));await page.route(url => /\/api\/v1\/config$/.test(url.pathname),route=>route.fulfill({status:500,json:{error:{code:"internal",message:"Config read failed"}}}),{times:1});await configReload(page,request);await expect(page.getByRole("heading",{level:1})).toHaveText("Last known name");await expect(page).toHaveTitle("Last known name · Teamup");await expect.poll(()=>consoleMessages).toEqual(expect.arrayContaining([expect.stringContaining("Config read failed")]));await expect(page.getByText("Config read failed",{exact:true})).toHaveCount(0);await setName(request,"Recovered name");await configReload(page,request);await expect(page.getByRole("heading",{level:1})).toHaveText("Recovered name");
 });
 
 
@@ -243,6 +244,7 @@ test("the owner's composed Markdown is admitted as Markdown and rendered with li
 });
 
 test("same-sender messages to different people show a fresh header; reordered identical recipients continue", async ({page, request}) => {
+  await useDemoHistory(request);
   const room = await (await request.get(`${mock}/test/snapshot`)).json();
   const audience = room.members.filter((member: {id: string}) => member.id !== "human_self");
   const everyone = audience.map((member: {id: string}) => member.id);

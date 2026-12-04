@@ -1,7 +1,22 @@
 import {expect, test, type Page} from "./csp-test";
-import {firstVisibleArticle} from "./conversation-window";
+import {firstVisibleArticle, useDemoHistory} from "./conversation-window";
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`, prefix = "/test-launch/";
 const fixture = async (request: import("@playwright/test").APIRequestContext) => (await request.get(`${mock}/test/auth`)).json();
+async function settleConversationAtLatest(page: Page) {
+  const scroller = page.locator("#message-scroller");
+  const jump = page.getByRole("button", {name: /^Jump to latest/});
+  await scroller.hover();
+  await expect.poll(async () => {
+    await page.mouse.wheel(0, 2_000);
+    const gap = await scroller.evaluate(element => {
+      element.scrollTop = element.scrollHeight;
+      element.dispatchEvent(new Event("scroll"));
+      return element.scrollHeight - element.clientHeight - element.scrollTop;
+    });
+    await page.waitForTimeout(100);
+    return gap <= 2 && !await jump.isVisible();
+  }).toBe(true);
+}
 test.beforeEach(async ({request}) => {await request.post(`${mock}/test/reset`);await request.post(`${mock}/test/seed-demo`);});
 test("one raw code verification precedes naming and retains the ordinary URL through reload", async ({page, request}) => {
   const state = await fixture(request);await page.goto(`${mock}${prefix}`);
@@ -66,6 +81,7 @@ const addressWarningText = "This browser can't save the address. Reloading may n
 const draftWarningText = "This browser can't keep this draft after a reload.";
 
 async function trustedStorageFixture(page: Page) {
+  await useDemoHistory(page.request, Array.from({length: 20}, (_, index) => `msg_${String(index + 60).padStart(3, "0")}`));
   const state = await fixture(page.request);
   const paired = await page.request.post(`${mock}${prefix}pair`, {
     headers: {Origin: mock},
@@ -136,7 +152,7 @@ test("a refused draft write leaves the Send box in place", async ({page}, info) 
     const scroller = tab.locator("#message-scroller");
     const newest = scroller.locator('li[data-message-id="msg_079"]');
     const jumpToLatest = tab.getByRole("button", {name: /^Jump to latest/});
-    await scroller.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await settleConversationAtLatest(tab);
     await expect(jumpToLatest).toBeHidden();
     await expect(newest).toBeVisible();
     const newestBox = (await newest.boundingBox())!;
@@ -186,8 +202,7 @@ test("storage warnings keep the conversation pinned or preserve the reading posi
       if (refuseAddress) await expect(address).toBeVisible();
       else await expect(address).toHaveCount(0);
       await expect(tab.getByText(draftWarningText, {exact: true})).toHaveCount(0);
-      await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; });
-      await expect.poll(gap).toBeLessThanOrEqual(2);
+      await settleConversationAtLatest(tab);
       await expect(jump).toBeHidden();
       const prefix = refuseAddress ? "both warnings" : "draft warning";
       for (const show of [true, false]) {

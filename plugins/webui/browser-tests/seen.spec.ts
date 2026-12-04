@@ -3,7 +3,7 @@ import AxeBuilder from "./axe";
 import {expect, test} from "./csp-test";
 import {receiptList, receiptsTrigger} from "./message-actions";
 import {p5Receipt} from "./p5-receipt-fixture";
-import {reachMessage} from "./conversation-window";
+import {reachMessage, useDemoHistory} from "./conversation-window";
 
 // P5 R-22/R-35: presentation has one Seen fact; acknowledgment/Read is removed.
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
@@ -15,6 +15,7 @@ const message = (readState: unknown) => ({id: "msg_seen", accepted_sequence: 81,
 test.beforeEach(async ({request}) => {
   await request.post(`${mock}/test/reset`);
   await request.post(`${mock}/test/seed-demo`);
+  await useDemoHistory(request);
 });
 test.afterAll(async ({request}) => { await request.post(`${mock}/test/reset`); });
 

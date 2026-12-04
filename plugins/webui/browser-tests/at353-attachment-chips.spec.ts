@@ -2,7 +2,7 @@ import AxeBuilder from "./axe";
 import {expect, test, type Page, type Locator, type APIRequestContext} from "./csp-test";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {boundsFindings} from "./bounds";
-import {reachMessage} from "./conversation-window";
+import {reachMessage, useDemoHistory} from "./conversation-window";
 
 const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
 const long = "quarterly-financial-review-with-the-complete-unabridged-attachment-name.pdf";
@@ -11,6 +11,7 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwM
 const message = '[data-message-id="msg_at353"] .message-attachments';
 async function seed(request: APIRequestContext, names: string[]) {
   for (const path of ["reset", "seed-demo"]) expect((await request.post(`${mock}/test/${path}`)).ok()).toBe(true);
+  await useDemoHistory(request);
   expect((await request.post(`${mock}/test/qa-seed`, {data: [{id: "msg_at353", sender_member_id: "human_peer", channel_id: "chn_global", recipient_member_ids: ["human_self"], content: {format: "text/plain", text: "AT-353 attachment geometry"}, created_at: new Date().toISOString(), attachments: names.map((file_name, i) => ({id: `att_at353_${i}`, file_name, media_type: file_name.endsWith("png") ? "image/png" : "application/octet-stream", size_bytes: 2048, sha256: "0".repeat(64), removed: false}))}]})).ok()).toBe(true);
 }
 async function load(page: Page, names: string[]) {

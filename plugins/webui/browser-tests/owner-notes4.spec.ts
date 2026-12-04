@@ -6,7 +6,7 @@ import {expect, test, type Page, type Request} from "./csp-test";
 import {clearDefaultRecipients} from "./composer-helpers";
 import {togglePreference} from "./preference-controls";
 import {openChannelDetails, receiptList, receiptsTrigger} from "./message-actions";
-import {reachMessage} from "./conversation-window";
+import {reachMessage, useDemoHistory} from "./conversation-window";
 
 // Owner round 4: one channel form, usable sizing and feedback, real avatars,
 // viewport-safe tooltips and notification controls. Check rendered geometry
@@ -282,6 +282,12 @@ test("the last member's menu tooltip is one layer inside the window and above ch
 });
 
 test("member avatars decode successfully and appear only on the first continued message", async ({page, request}) => {
+  await useDemoHistory(request);
+  for (const [index, id] of ["msg_avatar_first", "msg_avatar_next"].entries()) {
+    await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 201 + index, sender_member_id: "mem_codex", channel_id: "chn_global",
+      recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: `Avatar continuation ${index}`}, priority: "normal",
+      reply_to_message_id: null, created_at: `2026-10-13T14:00:0${index}Z`, read_state: [p5Receipt("human_self")]}});
+  }
   await loadDemo(page);
   await members(page);
   const memberAvatar = page.locator("#roster-panel .person").filter({hasText: "Codex 01a0b89d"}).locator("img.member-avatar");
@@ -289,11 +295,6 @@ test("member avatars decode successfully and appear only on the first continued 
   const source = await memberAvatar.getAttribute("src");
   expect(source).toMatch(/^data:image\/svg\+xml/);
   if (page.viewportSize()!.width < 600) await page.locator("#roster-panel").getByRole("button", {name: "Close"}).click();
-  for (const [index, id] of ["msg_avatar_first", "msg_avatar_next"].entries()) {
-    await request.post(`${mock}/test/append-message`, {data: {id, accepted_sequence: 201 + index, sender_member_id: "mem_codex", channel_id: "chn_global",
-      recipient_member_ids: ["human_self"], content: {format: "text/markdown", text: `Avatar continuation ${index}`}, priority: "normal",
-      reply_to_message_id: null, created_at: `2026-10-13T14:00:0${index}Z`, read_state: [p5Receipt("human_self")]}});
-  }
   await reachMessage(page, "msg_avatar_first");
   const first = page.locator('[data-message-id="msg_avatar_first"]');
   const next = page.locator('[data-message-id="msg_avatar_next"]');

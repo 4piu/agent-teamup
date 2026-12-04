@@ -200,11 +200,11 @@ test("P6 R-46a: a closed dialog's late choices cannot replace a reopened form", 
     let release!: () => void, delivered!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; }), delivery = new Promise<void>(resolve => { delivered = resolve; });
     let reads = 0;
-    await page.route(url => url.pathname.endsWith("/api/v1/config"), async (route) => {
+    await page.route(url => url.pathname.endsWith("/api/v1/hosts"), async (route) => {
         if (++reads === 1) {
             await held;
             try {
-                return await route.fulfill({ json: { revision: "discarded", entries: [], templates: { discarded: { adapter: "claude-stream-json", model: "model-a", reasoning_effort: "high" } }, plugins: {} } });
+                return await route.fulfill({ json: { hosts: [] } });
             }
             finally {
                 delivered();
@@ -220,10 +220,14 @@ test("P6 R-46a: a closed dialog's late choices cannot replace a reopened form", 
         await expect(dialog).toHaveCount(0);
         await page.getByRole("button", { name: "Add agent", exact: true }).click();await page.getByRole("menuitem", {name:"Create agent", exact:true}).click();
         dialog = page.getByRole("dialog", { name: "Create agent", exact: true });
-        await expect(select(dialog, "Template")).toHaveValue("first");
+        // Host reads are shared and serialized now. The reopened form keeps
+        // its own draft while the closed form's read and its queued refresh
+        // finish, rather than starting an independent request.
+        await expect(select(dialog, "Template").locator("option")).toHaveText(["Loading…"]);
         await field(dialog, "Name").fill("Replacement draft");
         release();
         await delivery;
+        await expect(select(dialog, "Template")).toHaveValue("first");
         await expect(select(dialog, "Template").locator("option")).toHaveText(["first", "second"]);
         await expect(field(dialog, "Name")).toHaveValue("Replacement draft");
         expect(fixture.posts).toHaveLength(0);

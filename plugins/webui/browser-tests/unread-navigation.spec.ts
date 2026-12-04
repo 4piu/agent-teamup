@@ -187,7 +187,9 @@ test("repeated activation reuses the jump while later arrivals and ack do not re
   const history = Array.from({length: 200}, (_, index) => message(index + 1));
   await request.post(`${mock}/test/mailbox`, {data: {history, inbox: {messages: [], has_more: false,
     next_after_sequence: 200, unseen_total: 0, unseen_urgent: 0}}});
+  const arrivalRead = page.waitForResponse(response => batchReadsMessage(new URL(response.url()), "arrival_during_jump"));
   await request.post(`${mock}/test/append-message`, {data: {...message(201, true), id: "arrival_during_jump"}});
+  await (await arrivalRead).finished();
   await expect(banner(page)).toContainText("2 unread messages");
   release();
   await expect(article(page)).toBeFocused();

@@ -2,7 +2,7 @@ import {expect, test} from "./csp-test";
 import {openPaired} from "./auth-helpers";
 import {openSettings} from "./phone-controls";
 import {seedCatalogRoom, useMock} from "./catalog-surfaces";
-import {reachMessage} from "./conversation-window";
+import {reachMessage, useDemoHistory} from "./conversation-window";
 import {at460Locales, catalog, catalogText, chooseLanguage, languageStorageKey, openInStoredLanguage, pluralText, setStoredLanguage, translated, type AT460Locale} from "./at460-helpers";
 
 const port = Number(process.env.TEAMUP_MOCK_PORT ?? 4179);
@@ -76,7 +76,8 @@ test("AT-460 A-5 a failed Russian catalog is silent before mount, then shows one
   expect(attempts, "the saved choice asks for Russian again").toBeGreaterThanOrEqual(2);
 });
 
-test("AT-460 L-10 a live Spanish switch retranslates a rendered code block and a retained error", async ({page}) => {
+test("AT-460 L-10 a live Spanish switch retranslates a rendered code block and a retained error", async ({page, request}) => {
+  await useDemoHistory(request, ["msg_054", "msg_055"]);
   await page.route(url => url.pathname.endsWith("/api/v1/messages"), route => route.request().method() === "POST"
     ? route.fulfill({status: 500, headers: {"X-Teamup-Proxy-Admission": "unknown"},
       json: {error: {code: "internal", message: "AT-460 uncertain send"}}})

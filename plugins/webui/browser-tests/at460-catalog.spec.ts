@@ -18,7 +18,7 @@ for (const width of [1440, 390]) test.describe(`AT-460 A-8 translated catalog at
   for (const locale of languages) for (const surface of surfaces) {
     test(`${locale} ${surface.id}`, async ({page, request}, info) => {
       test.setTimeout(90_000);
-      await seedCatalogRoom(page, request);
+      await seedCatalogRoom(page, request, surface.history);
       if (surface.id === "member-card-worker") await prepareWorkerCard(page);
       await openPaired(page);
       await expect(page.locator(".connection")).toHaveAttribute("data-state", "connected");

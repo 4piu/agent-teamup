@@ -62,9 +62,9 @@ async function append(request: APIRequestContext, message: unknown) {
 }
 
 test("A-2 Mentions keeps two loaded older pages when a new mention arrives", async ({page, request}, info) => {
-  await ready(page);
   const base = (await (await request.get(`${mock}/test/snapshot`)).json()).through_sequence as number;
   for (let index = 0; index < 45; index++) await append(request, mention(index, base));
+  await ready(page);
   if (info.project.name === "phone") await page.getByRole("button", {name: "Channels", exact: true}).click();
   await page.getByRole("button", {name: "Mentions", exact: true}).click();
   const rows = page.locator(".mentions-view li");

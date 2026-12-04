@@ -21,7 +21,7 @@ for (const width of [1440, 900, 390]) {
         // The walk sets its own widths; the two default projects would run it twice.
         test.skip(info.project.name === "phone", "the walk runs once, at its own widths");
         test.setTimeout(60_000);
-        await seedCatalogRoom(page, request);
+        await seedCatalogRoom(page, request, surface.history);
         if (surface.id === "member-card-worker") await prepareWorkerCard(page);
         await surface.prepare?.(request);
         await openPaired(page);

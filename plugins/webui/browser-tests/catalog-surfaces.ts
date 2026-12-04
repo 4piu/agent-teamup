@@ -7,13 +7,14 @@ import {openPaired} from "./auth-helpers";
 import {cardEdit, openMemberCard, personRow} from "./member-card-helpers";
 import {openChannelDetails} from "./message-actions";
 import {reachMessage} from "./conversation-window";
+import {realRoom} from "./demo-room.mjs";
 
 // The catalog's surfaces (UI-7 7.3), shared by the catalog (screenshots) and the BOUNDS walk (layout bounds, in the default suite).
 // Each suite calls useMock(origin) with its own mock server before opening a surface.
 
 let mock = "";
 export const useMock = (origin: string) => { mock = origin; };
-export interface Surface { id: string; /** The surface's own root, for the detectors; the whole page by default. */ scope?: string; openedMessage?: string; open: (page: Page) => Promise<void> }
+export interface Surface { id: string; /** The surface's own root, for the detectors; the whole page by default. */ scope?: string; openedMessage?: string; history?: string[]; open: (page: Page) => Promise<void> }
 
 const worker = "opencode-worker a1b2c3";
 export const modalScope = "dialog[open], [role=dialog][aria-modal=\"true\"]";
@@ -53,6 +54,8 @@ export const roomSettings: Array<[string, string, string, string, number | null,
   ["fetch_interval_ms", "Message check interval", "delivery", "duration_ms", 1000, 600000, null, 30000, "How often an agent checks for waiting messages."],
   ["idle_reminder_after_ms", "Idle reminder", "delivery", "duration_ms", 60000, 86400000, null, 900000, "Wakes an idle agent that still owes a reply."],
   ["idle_notice_after_ms", "Idle notice", "delivery", "duration_ms", 60000, 86400000, null, 300000, "Tells the sender if the agent stays idle."],
+  ["limit_resume", "Resume agent after limit resets", "delivery", "choice", null, null, null, "always", "What an agent stopped by its usage limit does once the limit resets: carry on by itself, carry on only when mail is waiting, or wait until you start it."],
+  ["limit_retry_interval_ms", "Limit retry interval", "delivery", "duration_ms", 60000, 86400000, null, 1800000, "The longest an agent stopped by its usage limit waits before trying again when its app gives no reset time."],
   ["max_attachment_bytes", "Max file size", "attachments", "bytes", 1, 9007199254740991, null, 26214400, ""],
   ["max_message_attachments", "Files per message", "attachments", "count", 1, null, null, 10, ""],
   ["attachments_warn_bytes", "Attachment warning", "attachments", "bytes", 1048576, 9007199254740991, null, 5368709120, "Shown in diagnostics. Nothing is deleted."],
@@ -142,24 +145,24 @@ export const surfaces: Surface[] = [
   {id: "room-mentions", scope: ".mentions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: "Mentions", exact: true}).click(); await page.waitForTimeout(500); }},
   {id: "room-questions", scope: ".questions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: /^Questions/}).click(); await page.waitForTimeout(500); }},
   {id: "question-detail", scope: ".questions-view", open: async (page) => { await channels(page); await page.getByRole("button", {name: /^Questions/}).click(); await page.locator(".question-row .ui-list-primary").first().click(); await expect(page.locator(".question-detail-heading")).toBeVisible(); await page.waitForTimeout(300); }},
-  {id: "room-long-message", open: message("msg_real_long")},
-  {id: "room-image-attachment", open: message("msg_real_image")},
-  {id: "room-urgent-and-low", open: message("msg_real_urgent")},
+  {id: "room-long-message", history: ["msg_real_long"], open: message("msg_real_long")},
+  {id: "room-image-attachment", history: ["msg_real_image"], open: message("msg_real_image")},
+  {id: "room-urgent-and-low", history: ["msg_real_urgent", "msg_real_low"], open: message("msg_real_urgent")},
   {id: "room-reply-chain", openedMessage: "msg_real_chain1", open: (page) => openCatalogChannel(page, "webui", "msg_real_chain1")},
-  {id: "room-receipts-popover", scope: ".ui-popup, dialog[open]", open: async (page) => { await message("msg_real_eight")(page); await page.locator('[data-message-id="msg_real_eight"]').getByRole("button", {name: /^(Seen by|Sent)/}).click(); await expect(page.getByRole("dialog", {name: /Who has seen|Seen by/})).toBeVisible(); await page.waitForTimeout(300); }},
-  {id: "room-message-actions", scope: ".ui-popup, dialog[open]", open: async (page) => {
+  {id: "room-receipts-popover", history: ["msg_real_eight"], scope: ".ui-popup, dialog[open]", open: async (page) => { await message("msg_real_eight")(page); await page.locator('[data-message-id="msg_real_eight"]').getByRole("button", {name: /^(Seen by|Sent)/}).click(); await expect(page.getByRole("dialog", {name: /Who has seen|Seen by/})).toBeVisible(); await page.waitForTimeout(300); }},
+  {id: "room-message-actions", history: ["msg_real_urgent"], scope: ".ui-popup, dialog[open]", open: async (page) => {
     await message("msg_real_urgent")(page);
     const row = page.locator('[data-message-id="msg_real_urgent"]');
     if (await page.evaluate(() => matchMedia("(hover: none)").matches)) { await row.getByRole("button", {name: "Message actions"}).click(); await expect(page.getByRole("dialog", {name: "Message actions"})).toBeVisible(); }
     else await row.hover();
     await page.waitForTimeout(300); }},
-  {id: "emoji-picker", scope: ".ui-popup", open: async (page) => {
+  {id: "emoji-picker", history: ["msg_real_urgent"], scope: ".ui-popup", open: async (page) => {
     await message("msg_real_urgent")(page);
     const row = page.locator('[data-message-id="msg_real_urgent"]');
     if (await page.evaluate(() => matchMedia("(hover: none)").matches)) { await row.getByRole("button", {name: "Message actions"}).click(); await page.getByRole("button", {name: "Add reaction"}).click(); }
     else { await row.hover(); await row.getByRole("button", {name: "Add reaction", exact: true}).click(); }
     await expect(page.getByRole("dialog", {name: "Reactions"})).toBeVisible(); await page.waitForTimeout(400); }},
-  {id: "room-eight-recipients", open: message("msg_real_eight")},
+  {id: "room-eight-recipients", history: ["msg_real_eight"], open: message("msg_real_eight")},
   {id: "composer-urgent", open: async (page) => { await page.getByLabel("Priority").selectOption("urgent"); await page.waitForTimeout(200); }},
   {id: "recipient-picker", open: async (page) => { await page.getByRole("button", {name: /Everyone in # global/}).click(); await page.getByRole("button", {name: "Add recipient", exact: true}).click(); await page.waitForTimeout(300); }},
   {id: "search-results", scope: ".search-dropdown", open: async (page) => { await openPhoneSearch(page); const box = page.getByRole("combobox", {name: "Search messages"}); await box.fill("dashboard"); await page.waitForTimeout(800); }},
@@ -247,18 +250,25 @@ export const surfaces: Surface[] = [
     await page.getByRole("button", {name: "Restart", exact: true}).first().click();
     await expect(page.getByRole("dialog").last()).toBeVisible();
   }},
-  {id: "dialog-image-viewer", scope: modalScope, open: async (page) => { await message("msg_real_image")(page); await page.locator('[data-message-id="msg_real_image"]').getByRole("button", {name: /screenshot-of-the-release/}).first().click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(500); }},
+  {id: "dialog-image-viewer", history: ["msg_real_image"], scope: modalScope, open: async (page) => { await message("msg_real_image")(page); await page.locator('[data-message-id="msg_real_image"]').getByRole("button", {name: /screenshot-of-the-release/}).first().click(); await expect(page.getByRole("dialog").last()).toBeVisible(); await page.waitForTimeout(500); }},
   {id: "state-disconnected", open: async (page) => { await page.request.post(`${mock}/test/core-down`); await expect(page.locator(".connection")).not.toHaveAttribute("data-state", "connected", {timeout: 15000}); await page.waitForTimeout(500); }},
   {id: "dialog-new-channel", scope: modalScope, open: async (page) => { await channels(page); await page.getByRole("button", {name: "New channel"}).click(); await expect(dialog(page, "New channel")).toBeVisible(); }}
 ];
 
 /** The catalog's room: the real seed at a fixed clock, with OpenCode's runtime label in agreement with its adapter. */
-export const seedCatalogRoom = async (page: Page, request: APIRequestContext) => {
+export const seedCatalogRoom = async (page: Page, request: APIRequestContext, historyIDs?: string[]) => {
   const origin = mock;
   await request.post(`${origin}/test/reset`);
   const time = "2026-10-12T12:30:00Z";
   await request.post(`${origin}/test/clock`, {data:{time}});
   await request.post(`${origin}/test/seed-real`);
+  if (historyIDs) {
+    const seeded = realRoom();
+    await request.post(`${origin}/test/mailbox`, {data: {
+      history: seeded.history.filter(message => historyIDs.includes(message.id)),
+      inbox: {...seeded.inbox, messages: [], unseen_total: 0, unseen_urgent: 0},
+    }});
+  }
   // C-020: OpenCode's runtime label must agree with its adapter and model.
   const room = await (await request.get(`${origin}/test/snapshot`)).json();
   for (const list of [room.members, room.live.members]) {

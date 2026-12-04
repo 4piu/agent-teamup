@@ -1,4 +1,17 @@
-import {expect, type Page} from "./csp-test";
+import {expect, type APIRequestContext, type Page} from "./csp-test";
+import {demoRoom} from "./demo-room.mjs";
+
+const mock = `http://127.0.0.1:${process.env.TEAMUP_MOCK_PORT ?? 4179}`;
+
+/** Keep a fixture's message assertions independent of unrelated virtual-history pages. */
+export async function useDemoHistory(request: APIRequestContext, ids: string[] = []) {
+  const {history, inbox} = demoRoom();
+  const response = await request.post(`${mock}/test/mailbox`, {data: {
+    history: history.filter(message => ids.includes(message.id)),
+    inbox: {...inbox, messages: [], unseen_total: 0, unseen_urgent: 0},
+  }});
+  expect(response.ok()).toBe(true);
+}
 
 export const conversationList = (page: Page) => page.locator("#message-scroller .message-list");
 export const conversationRows = (page: Page) => conversationList(page).locator("li[data-message-id]");
@@ -39,17 +52,17 @@ export async function reachMessage(page: Page, id: string) {
   const row = page.locator(`#message-scroller li[data-message-id="${id}"]`);
   const scroller = page.locator("#message-scroller");
   const scrollMountedRow = async () => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (!await row.count()) return false;
-      try {
-        await row.scrollIntoViewIfNeeded();
-        return true;
-      } catch (error) {
-        if (!(error instanceof Error) || !error.message.includes("not attached to the DOM")) throw error;
-        await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())));
-      }
-    }
-    return false;
+    // A virtual row may be replaced between locator.count() and Playwright's
+    // actionability scroll. Find and scroll it in one DOM turn instead.
+    const found = await scroller.evaluate((element, messageID) => {
+      const mounted = element.querySelector<HTMLElement>(`li[data-message-id="${CSS.escape(messageID)}"]`);
+      if (!mounted) return false;
+      mounted.scrollIntoView({block: "nearest"});
+      return true;
+    }, id);
+    if (!found) return false;
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    return await row.count() > 0;
   };
   for (let pageNumber = 0; pageNumber < 5; pageNumber++) {
     if (await scrollMountedRow()) return row;
