@@ -557,6 +557,10 @@ func TestActorCommandReferenceModel(t *testing.T) {
 			mustEvent(t, a, ActorEvent{Command: &c})
 			mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
 			state, sub, reason := "running", "idle", adapter.Recoverable
+			const requestedModel = "new-model"
+			model := ""
+			modelPending := false
+			resumeNotes := 0
 			rng := rand.New(rand.NewSource(seed))
 			kinds := []string{"start", "stop", "clear", "compact", "change_model", "stop_task"}
 			for i := 0; i < 150; i++ {
@@ -585,9 +589,14 @@ func TestActorCommandReferenceModel(t *testing.T) {
 							}
 						}
 					}
+					if state != "running" {
+						modelPending = false
+					} else if kind == adapter.Idle && modelPending {
+						model, modelPending = requestedModel, false
+					}
 					v := mustEvent(t, a, ActorEvent{App: &event})
-					if v.Worker.State != state || value(v.Worker.SubState) != sub {
-						t.Fatalf("event seed=%d i=%d got=%+v want=%s/%s", seed, i, v.Worker, state, sub)
+					if v.Worker.State != state || value(v.Worker.SubState) != sub || value(v.Worker.Model) != model {
+						t.Fatalf("event seed=%d i=%d got=%+v want=%s/%s model=%q", seed, i, v.Worker, state, sub, model)
 					}
 					continue
 				}
@@ -603,26 +612,43 @@ func TestActorCommandReferenceModel(t *testing.T) {
 				case "compact":
 					allowed = state == "running" && sub == "idle"
 				case "change_model":
-					allowed = state == "running" || state == "stopped" || state == "needs_you"
+					allowed = state == "running" || state == "stopped" || state == "needs_you" || state == "limited"
 				case "stop_task":
 					allowed = state == "running" && sub == "busy"
 				}
 				c := cmd(fmt.Sprintf("command-%d", i), kind)
+				heldChange := false
+				resumeWithNewModel := false
 				if kind == "change_model" {
-					c.Args = []byte(`{"model":"new-model","effort":null}`)
+					c.Args = []byte(`{"model":"` + requestedModel + `","effort":null}`)
+					heldChange = state == "running" && sub == "busy" && model != requestedModel
+					resumeWithNewModel = state == "limited" && model != requestedModel
+					modelPending = heldChange
+					if allowed && !heldChange {
+						model = requestedModel
+					}
 				}
 				mustEvent(t, a, ActorEvent{Command: &c})
 				if allowed {
 					switch kind {
 					case "start", "clear":
+						modelPending = false
 						limited := state == "limited"
 						state, sub = "running", "idle"
 						if limited {
 							sub = "busy"
+							resumeNotes++
 						}
 						mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
 					case "stop":
 						state, sub = "stopped", ""
+						modelPending = false
+					case "change_model":
+						if resumeWithNewModel {
+							state, sub = "running", "busy"
+							resumeNotes++
+							mustEvent(t, a, ActorEvent{Connector: &ConnectorState{Nonce: "nonce", RoomJoined: true, Reachable: true}})
+						}
 					}
 				}
 				v := mustEvent(t, a, ActorEvent{})
@@ -635,18 +661,23 @@ func TestActorCommandReferenceModel(t *testing.T) {
 					want = "done"
 				}
 				// NEXTMODEL's held command has no outcome until a later event.
-				if kind == "change_model" && allowed && sub == "busy" && value(v.Worker.Model) != "new-model" {
+				if heldChange {
 					want = ""
 				}
-				if result.Outcome != want || v.OperationID != "" || v.Worker.State != state || value(v.Worker.SubState) != sub {
-					t.Fatalf("command seed=%d i=%d kind=%s got=%+v/%+v want=%s/%s/%s", seed, i, kind, result, v, want, state, sub)
+				if result.Outcome != want || v.OperationID != "" || v.Worker.State != state ||
+					value(v.Worker.SubState) != sub || value(v.Worker.Model) != model {
+					t.Fatalf("command seed=%d i=%d kind=%s got=%+v/%+v want=%s/%s/%s model=%q", seed, i, kind, result, v, want, state, sub, model)
 				}
 				app.mu.Lock()
-				before := []int{app.stops, app.creates, app.compacts}
+				noteCount := len(app.notes)
+				before := []int{app.stops, app.creates, app.compacts, noteCount}
 				app.mu.Unlock()
+				if noteCount != resumeNotes {
+					t.Fatalf("command seed=%d i=%d kind=%s landed %d resume notes, want %d", seed, i, kind, noteCount, resumeNotes)
+				}
 				mustEvent(t, a, ActorEvent{Command: &c})
 				app.mu.Lock()
-				after := []int{app.stops, app.creates, app.compacts}
+				after := []int{app.stops, app.creates, app.compacts, len(app.notes)}
 				app.mu.Unlock()
 				if !reflect.DeepEqual(before, after) {
 					t.Fatal("duplicate repeated native effect", kind)

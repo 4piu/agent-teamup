@@ -15,7 +15,7 @@ func TestLimitedCommandTable(t *testing.T) {
 		{"start", ""}, {"stop", ""}, {"remove", ""}, {"change_autocompact", ""},
 		{"clear", "The worker is waiting for its usage limit to reset. Press Try now, or stop it first."},
 		{"compact", "The worker is waiting for its usage limit to reset. Press Try now, or stop it first."},
-		{"change_model", "The worker is waiting for its usage limit to reset. Press Try now, or stop it first."},
+		{"change_model", ""},
 		{"stop_task", "The worker has no task running."},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
