@@ -16,7 +16,7 @@ const physicalDrawing: Readonly<Record<string, string>> = {
 function cssFindings(source: string): string[] {
   const findings: string[] = [];
   const css = source.replace(/\/\*[\s\S]*?\*\//g, "");
-  for (const [, property, raw] of css.matchAll(/(?:^|(?<=[;{]))\s*([a-z-]+):\s*([^;}]+)/g)) {
+  for (const [, property, raw] of css.matchAll(/(?:^|(?<=[;{}]))\s*([a-z-]+):\s*([^;{}]+)/g)) {
     const value = raw.trim().replace(/\s*!important$/, "");
     const tokens = value.replace(/\((?:[^()]|\([^()]*\))*\)/g, "()").split(/\s+/);
     const boxShorthand = /^(?:border-(?:width|color|style)|inset|margin|padding|scroll-(?:margin|padding))$/.test(property);
@@ -27,7 +27,7 @@ function cssFindings(source: string): string[] {
     const hasPhysicalOffset = /translateX\((?!calc\(var\(--inline-sign\)|0(?:px)?\))|translate(?:3d)?\((?!calc\(var\(--inline-sign\)|0(?:px)?\s*,)/.test(value)
       || (property === "translate" && !/^(?:none|0(?:px)?(?:\s|$)|calc\(var\(--inline-sign\))/.test(value));
     if (/(?:^|-)(?:left|right)(?:-|$)/.test(property)
-      || (/^(?:text-align|float)$/.test(property) && /^(?:left|right)$/.test(value))
+      || (/^(?:text-align|float|clear|justify-(?:content|items|self))$/.test(property) && /^(?:(?:safe|unsafe)\s+)?(?:left|right)$/.test(value))
       || (boxShorthand && tokens.length === 4 && tokens[1] !== tokens[3])
       || asymmetricRadius || hasPhysicalOffset
       || /(?:gradient\(\s*(?:to\s+(?:left|right)|(?:90|270)deg)|\b(?:left|right)\b)/.test(value) && /^(?:background(?:-position)?|mask-image|transform-origin|object-position)$/.test(property)) {
@@ -37,7 +37,11 @@ function cssFindings(source: string): string[] {
   return findings;
 }
 
-const physicalUtility = /^(?:-?(?:ml|mr|pl|pr|left|right|translate-x|scroll-m[lr]|scroll-p[lr])-.+|text-(?:left|right)|(?:rounded|border)-(?:[lr]|[tb][lr])(?:-.+)?|\[[a-z-]*(?:left|right):.+\])$/;
+const physicalUtility = /^(?:-?(?:ml|mr|pl|pr|left|right|translate-x|scroll-m[lr]|scroll-p[lr])-.+|(?:rounded|border)-(?:[lr]|[tb][lr])(?:-.+)?|bg-(?:gradient|linear)-to-[tb]?[lr]|\[[a-z-]*(?:left|right):.+\])$/;
+const physicalSide = /-(?:left|right)(?:-|$)/;
+const inlineSpacing = /^-?(space|divide)-x(?:-|$)/;
+const utilityName = (name: string): string => name.split(/:(?![^[]*\])/).at(-1)!.replace(/^!|!$/g, "");
+
 function classFindings(source: string, file: string): string[] {
   const found: string[] = [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
@@ -45,8 +49,11 @@ function classFindings(source: string, file: string): string[] {
     if (ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
       const classes = node.text.split(/\s+/).filter(Boolean);
       for (const name of classes) {
-        const utility = name.split(/:(?![^[]*\])/).at(-1)!.replace(/^!|!$/g, "");
-        if (physicalUtility.test(utility) || (/^-?space-x-/.test(utility) && !name.includes("rtl:") && !classes.some(other => other.includes("rtl:") && /space-x-/.test(other)))) {
+        const utility = utilityName(name);
+        const spacing = inlineSpacing.exec(utility)?.[1];
+        const unmirroredSpacing = spacing && !classes.some(other =>
+          other.includes("rtl:") && inlineSpacing.exec(utilityName(other))?.[1] === spacing);
+        if (physicalUtility.test(utility) || physicalSide.test(utility) || unmirroredSpacing) {
           found.push(name);
         }
       }
@@ -64,6 +71,43 @@ function* sourceFiles(folder = ""): Generator<string> {
     else yield file;
   }
 }
+
+it.each([
+  "float-left",
+  "clear-left",
+  "origin-left",
+  "bg-left",
+  "object-right",
+  "slide-in-from-left",
+  "data-[side=left]:slide-in-from-right-2",
+  "bg-gradient-to-r",
+  "bg-linear-to-r",
+  "bg-linear-to-tl",
+  "divide-x",
+  "divide-x-2",
+])("finds the physical utility %s", name => {
+  expect(classFindings(`<div className="${name}" />`, "fixture.tsx")).toEqual([name]);
+});
+
+it.each([
+  ["div { clear: right }", "clear: right"],
+  ["div { justify-content: left }", "justify-content: left"],
+  ["div { justify-self: right }", "justify-self: right"],
+  ["div { justify-items: left }", "justify-items: left"],
+  ["div { justify-self: safe right }", "justify-self: safe right"],
+  [".a { .b { color: red } left: 0 }", "left: 0"],
+])("finds the physical declaration in %s", (source, finding) => {
+  expect(cssFindings(source)).toEqual([finding]);
+});
+
+it("accepts logical utilities and spacing with matching RTL handling", () => {
+  expect(classFindings(
+    '<div className="text-start start-0 rounded-ss-md bg-linear-to-t space-x-2 rtl:space-x-reverse divide-x rtl:divide-x-reverse" />',
+    "fixture.tsx",
+  )).toEqual([]);
+  expect(classFindings('<div className="space-x-2 rtl:space-x-reverse divide-x" />', "fixture.tsx")).toEqual(["divide-x"]);
+  expect(cssFindings(".a { .b { color: red } inset-inline-start: 0; clear: inline-end; justify-self: start }")).toEqual([]);
+});
 
 it("AR-3 allows physical direction only in explicitly listed artwork", () => {
   const unlisted: string[] = [];
