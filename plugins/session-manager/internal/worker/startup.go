@@ -61,6 +61,9 @@ func (a *Actor) startPending(ctx context.Context, start Startup) error {
 		if a.resumeAfterJoin {
 			return a.failLostModelChange(ctx)
 		}
+		if _, missing := err.(missingFolderError); missing {
+			return a.complete(ctx, "done", "", nil, false)
+		}
 		return nil
 	}
 	markStartupLaunch(&w, nonce)

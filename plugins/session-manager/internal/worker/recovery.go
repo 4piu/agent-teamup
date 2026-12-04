@@ -6,6 +6,19 @@ import (
 	"time"
 )
 
+// missingFolderError carries the stored path, which LG-1 logs verbatim.
+type missingFolderError string
+
+func (err missingFolderError) Error() string { return string(err) }
+
+func (a *Actor) markFolderMissing(w *WorkerRecord, err missingFolderError) {
+	reason := fmt.Sprintf("The folder %s no longer exists. Put it back, then press Start, or remove this agent.", err)
+	w.State, w.Reason = "needs_you", &reason
+	w.SubState, w.LaunchNonce, w.RecoveringSinceUS = nil, nil, nil
+	a.joinAlarm.clear()
+	a.joined = false
+}
+
 // nextRecoveryDelay implements R-25 without an attempt counter or retry limit.
 // The actor owns the previous delay and resets it to zero for a new cycle.
 // Scheduling and durable recovery state stay in that actor, not in a second

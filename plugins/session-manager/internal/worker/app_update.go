@@ -92,7 +92,7 @@ func (a *Actor) logStartFailure(class failureClass, err error) {
 		return
 	}
 	detail := "no error text"
-	if err != nil && err.Error() != "" {
+	if err != nil && (class == folderMissing || err.Error() != "") {
 		detail = err.Error()
 	}
 	now := a.options.Now()

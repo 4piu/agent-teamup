@@ -14,6 +14,7 @@ const (
 	modelUnavailable        failureClass = "model_unavailable"
 	modelRefused            failureClass = "model_refused"
 	appChanged              failureClass = "app_changed"
+	folderMissing           failureClass = "folder_missing"
 )
 
 func startFailureClass(class adapter.Class) (failureClass, bool) {

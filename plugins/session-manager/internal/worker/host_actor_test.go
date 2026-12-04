@@ -53,7 +53,7 @@ func (a *actorApp) Create(context.Context, string, map[string]json.RawMessage, s
 	return adapter.Subject{Namespace: "claude", Value: "new"}, a.err
 }
 func (a *actorApp) Adopt(context.Context, string) (adapter.Subject, string, error) {
-	return adapter.Subject{Namespace: "claude", Value: "existing"}, "/project", a.err
+	return adapter.Subject{Namespace: "claude", Value: "existing"}, ".", a.err
 }
 func (a *actorApp) DeleteSession(context.Context, adapter.Subject) error { return a.err }
 func (a *actorApp) ArchiveSession(context.Context, adapter.Subject) error {

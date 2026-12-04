@@ -1267,6 +1267,10 @@ func (a *Actor) failAppStart(ctx context.Context, err error) error {
 }
 
 func (a *Actor) handleAppLoss(ctx context.Context, w WorkerRecord, err error, failedStart bool) error {
+	if missing, ok := err.(missingFolderError); ok {
+		a.markFolderMissing(&w, missing)
+		return a.write(ctx, w, a.operation)
+	}
 	if w.RunSwitch != "run" || w.State == "removed" || w.State == "needs_you" {
 		return nil
 	}
@@ -1598,7 +1602,12 @@ func undoSentence(kind, app string, s journalStep) string {
 			phrase = "restarting the previous conversation"
 		}
 	}
-	reason := map[string]string{"unsupported": app + " doesn't allow it", "app_error": app + " returned an error", "unknown_effect": "the host restarted during this step"}[s.Reason]
+	reason := map[string]string{
+		"unsupported":         app + " doesn't allow it",
+		"app_error":           app + " returned an error",
+		"unknown_effect":      "the host restarted during this step",
+		string(folderMissing): "its folder no longer exists",
+	}[s.Reason]
 	return fmt.Sprintf("Couldn't undo: %s (%s).", phrase, reason)
 }
 func (a *Actor) finishUndo(ctx context.Context) error {

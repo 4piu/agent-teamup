@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/adapter"
@@ -47,6 +49,12 @@ func (a *Actor) cancelTimers() {
 // CommandContext: expiry of the start bound must not kill a successful launch.
 // The separate join timer starts only after Start/Attach has returned.
 func (a *Actor) startApp(ctx context.Context, w WorkerRecord) (string, error) {
+	info, statErr := os.Stat(w.Folder)
+	if errors.Is(statErr, os.ErrNotExist) || errors.Is(statErr, syscall.ENOTDIR) || (statErr == nil && !info.IsDir()) {
+		missing := missingFolderError(w.Folder)
+		a.logStartFailure(folderMissing, missing)
+		return "", missing
+	}
 	a.observeActivity(ctx, nil)
 	a.resetContext()
 	a.backgroundTasks = 0

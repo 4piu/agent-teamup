@@ -21,7 +21,7 @@ func openActorStore(t *testing.T) (*HostStore, string) {
 	return s, path
 }
 func sampleWorker() WorkerRecord {
-	return WorkerRecord{MemberID: "member", Adapter: "claude-stream-json", Folder: "/project", TemplateID: "template", TemplateJSON: []byte(`{}`), RunSwitch: "stopped", State: "stopped", CreatedAtUS: 1, UpdatedAtUS: 1}
+	return WorkerRecord{MemberID: "member", Adapter: "claude-stream-json", Folder: ".", TemplateID: "template", TemplateJSON: []byte(`{}`), RunSwitch: "stopped", State: "stopped", CreatedAtUS: 1, UpdatedAtUS: 1}
 }
 func TestHostStoreRejectsUnsupportedShapeWithoutMutation(t *testing.T) {
 	for _, setup := range []string{`CREATE TABLE old_bindings(id TEXT)`, `CREATE TABLE meta(id INTEGER)`, hostDDL + `; INSERT INTO meta VALUES(1,4,'another-room','host',1)`} {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -82,13 +83,14 @@ func TestClaudeCreateUndoDeletesAfterExit(t *testing.T) {
 	ctx := t.Context()
 	store, _ := openActorStore(t)
 	w := sampleWorker()
-	w.Folder = "/stored/project"
+	w.Folder = t.TempDir()
 	if err := store.save(ctx, &w, nil); err != nil {
 		t.Fatal(err)
 	}
 
 	app := &claudeadapter.Adapter{ConfigDir: t.TempDir(), Project: "/host-root"}
-	targetDir := filepath.Join(app.ConfigDir, "projects", "-stored-project")
+	projectSlug := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(w.Folder, "-")
+	targetDir := filepath.Join(app.ConfigDir, "projects", projectSlug)
 	otherDir := filepath.Join(app.ConfigDir, "projects", "-host-root")
 	for _, dir := range []string{targetDir, otherDir} {
 		if err := os.MkdirAll(dir, 0700); err != nil {

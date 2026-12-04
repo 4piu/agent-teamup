@@ -183,6 +183,10 @@ func (a *Actor) advance(ctx context.Context) (bool, error) {
 	}
 	if effectErr != nil {
 		if step == "start_app" && op.Commit.State != "committed" {
+			if missing, ok := effectErr.(missingFolderError); ok {
+				text := fmt.Sprintf("The folder %s doesn't exist on the machine that runs this agent.", missing)
+				return false, a.beginUndo(ctx, text)
+			}
 			a.logNativeStartFailure(effectErr)
 		}
 		if step == "set_model" && a.applyingModel != nil && errors.Is(effectErr, claude.ErrNotIdle) {
@@ -314,8 +318,10 @@ func (a *Actor) effectFailed(ctx context.Context, err error) (bool, error) {
 	}
 	if op.Commit.State == "committed" {
 		if op.Kind == "start" || op.Kind == "clear" {
-			if e := a.stopApp(ctx, a.subject()); e != nil {
-				return true, e
+			if _, missing := err.(missingFolderError); !missing {
+				if e := a.stopApp(ctx, a.subject()); e != nil {
+					return true, e
+				}
 			}
 			if e := a.failAppStart(ctx, err); e != nil {
 				return true, e
@@ -447,13 +453,20 @@ func (a *Actor) undo(ctx context.Context) error {
 			}
 			attempted = true
 			last = a.undoEffect(ctx, step.Step)
-			if last == nil || errors.Is(last, adapter.ErrUnsupported) {
+			_, missing := last.(missingFolderError)
+			if last == nil || missing || errors.Is(last, adapter.ErrUnsupported) {
 				break
 			}
 		}
 		op = cloneOperation(*a.operation)
 		step = op.Steps[i]
-		if attempted && last == nil {
+		w := cloneWorker(a.worker)
+		if missing, ok := last.(missingFolderError); ok {
+			step.Status = "not_undone"
+			step.Reason = string(folderMissing)
+			step.Detail = stringPtr(missing.Error())
+			a.markFolderMissing(&w, missing)
+		} else if attempted && last == nil {
 			step.Status = "undone"
 			step.Reason = ""
 			step.Detail = nil
@@ -470,7 +483,7 @@ func (a *Actor) undo(ctx context.Context) error {
 			step.Detail = &detail
 		}
 		op.Steps[i] = step
-		if err := a.write(ctx, cloneWorker(a.worker), &op); err != nil {
+		if err := a.write(ctx, w, &op); err != nil {
 			return err
 		}
 	}

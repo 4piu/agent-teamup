@@ -78,6 +78,9 @@ func (a *Actor) resumeLimited(ctx context.Context) error {
 	}
 	nonce, err := a.startApp(ctx, cloneWorker(a.worker))
 	if err != nil {
+		if _, missing := err.(missingFolderError); missing {
+			return a.failAppStart(ctx, err)
+		}
 		if e := a.failLimitResume(ctx, err, true); e != nil {
 			return e
 		}
