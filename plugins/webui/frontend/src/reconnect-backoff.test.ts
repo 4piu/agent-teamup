@@ -20,7 +20,11 @@ const lastDelay = (room: PathsRoom) => room.timers.at(-1)!.delay;
 const lose = async (room: PathsRoom) => { room.sources.at(-1)!.onerror?.(); await settle(); };
 const reopen = async (room: PathsRoom) => {
   const timer = room.timers.at(-1)!; timer.cancelled = true; timer.callback(); await settle(60);
-  room.sources.at(-1)!.onopen?.(); await settle(60);
+  // The room's first frame on every stream is the live snapshot (no cursor_reset); it arrives while the refresh the opening starts is still out,
+  // and a reopening must not reset the delays on it.
+  room.sources.at(-1)!.onopen?.();
+  room.emit("live.snapshot", {members: [], runtime: {state: "ready"}});
+  await settle(60);
 };
 const refuse = (room: PathsRoom) => room.extra.set("/api/v1/snapshot", () => { throw new HTTPError(503, {error: {message: "refused"}}); });
 
@@ -60,9 +64,27 @@ describe("AT-488: the reconnect delays", () => {
     } finally { controller.stop(); }
   });
 
-  it("A-3, RB-1: a page load's first stream (no refresh) resets them: the first loss waits 250 ms", async () => {
-    const {room, controller} = await started();
+  it("A-3, RB-1: a stream that opens needing no refresh resets the backed-off delays: the next loss waits 250 ms", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    // A page load whose room read keeps failing backs off (not resumed: there is no cursor yet), then a read succeeds and the first stream opens.
+    const room = new PathsRoom({[channelA]: range(1, 5)});
+    room.extra.set("/sidebar-order", () => ({revision: 0, channels: [], members: []}));
+    refuse(room);
+    const controller = new RoomController(room);
     try {
+      await controller.start(); await settle(60);
+      expect(controller.current().connection).toBe("lost");
+      const waits = [lastDelay(room)];
+      for (let attempt = 1; attempt < 4; attempt++) {
+        const timer = room.timers.at(-1)!; timer.cancelled = true; timer.callback(); await settle(60);
+        waits.push(lastDelay(room));
+      }
+      expect(waits).toEqual([250, 500, 1000, 2000]);
+      room.extra.delete("/api/v1/snapshot");
+      const timer = room.timers.at(-1)!; timer.cancelled = true; timer.callback(); await settle(60);
+      room.sources.at(-1)!.onopen?.(); await settle(60);
+      room.emit("live.snapshot", {members: [], runtime: {state: "ready"}}); await settle(60);
+      expect(controller.current().connection).toBe("connected");
       await lose(room);
       expect(lastDelay(room)).toBe(250);
     } finally { controller.stop(); }
