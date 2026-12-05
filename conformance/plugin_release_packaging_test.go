@@ -109,99 +109,74 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			first := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText, false)
-			second := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText, false)
-			if !bytes.Equal(first.archive, second.archive) {
-				t.Fatal("identical plugin release inputs produced different archive bytes")
-			}
+			for _, platform := range releasePlatforms(t, repository) {
+				t.Run(platform, func(t *testing.T) {
+					first := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText, platform, false)
+					second := buildPluginReleaseFromExport(t, repository, test.name, test.binary, version, commit, epochText, platform, false)
+					if !bytes.Equal(first.archive, second.archive) {
+						t.Fatal("identical plugin release inputs produced different archive bytes")
+					}
 
-			bundle := fmt.Sprintf("%s_%s_linux_amd64", test.binary, version)
-			wantNames := []string{
-				bundle + "/",
-				bundle + "/THIRD_PARTY_NOTICES.txt",
-				bundle + "/manifest.json",
-			}
-			if test.schemas {
-				// The builder ships the plugin's schemas folder when it has one.
-				wantNames = append(wantNames, bundle+"/schemas/", bundle+"/schemas/plugin.schema.json", bundle+"/schemas/templates.schema.json")
-			}
-			wantNames = append(wantNames, bundle+"/"+test.binary)
-			gotNames := make([]string, 0, len(first.entries))
-			for _, entry := range first.entries {
-				gotNames = append(gotNames, entry.header.Name)
-				if entry.header.Uid != 0 || entry.header.Gid != 0 || entry.header.ModTime.Unix() != epoch {
-					t.Fatalf("entry %q metadata uid=%d gid=%d mtime=%d", entry.header.Name, entry.header.Uid, entry.header.Gid, entry.header.ModTime.Unix())
-				}
-			}
-			if strings.Join(gotNames, "\n") != strings.Join(wantNames, "\n") {
-				t.Fatalf("archive entries = %q, want %q", gotNames, wantNames)
-			}
+					bundle := fmt.Sprintf("%s_%s_%s", test.binary, version, platform)
+					wantNames := []string{
+						bundle + "/",
+						bundle + "/THIRD_PARTY_NOTICES.txt",
+						bundle + "/manifest.json",
+					}
+					if test.schemas {
+						// The builder ships the plugin's schemas folder when it has one.
+						wantNames = append(wantNames, bundle+"/schemas/", bundle+"/schemas/plugin.schema.json", bundle+"/schemas/templates.schema.json")
+					}
+					wantNames = append(wantNames, bundle+"/"+test.binary)
+					gotNames := make([]string, 0, len(first.entries))
+					for _, entry := range first.entries {
+						gotNames = append(gotNames, entry.header.Name)
+						if entry.header.Uid != 0 || entry.header.Gid != 0 || entry.header.ModTime.Unix() != epoch {
+							t.Fatalf("entry %q metadata uid=%d gid=%d mtime=%d", entry.header.Name, entry.header.Uid, entry.header.Gid, entry.header.ModTime.Unix())
+						}
+					}
+					if strings.Join(gotNames, "\n") != strings.Join(wantNames, "\n") {
+						t.Fatalf("archive entries = %q, want %q", gotNames, wantNames)
+					}
 
-			entries := make(map[string]pluginReleaseEntry, len(first.entries))
-			for _, entry := range first.entries {
-				entries[entry.header.Name] = entry
-			}
-			if entries[bundle+"/"].header.Typeflag != tar.TypeDir || entries[bundle+"/"].header.Mode != 0o755 {
-				t.Fatalf("bundle directory metadata = %#v", entries[bundle+"/"].header)
-			}
-			for _, name := range []string{"THIRD_PARTY_NOTICES.txt", "manifest.json"} {
-				entry := entries[bundle+"/"+name]
-				if entry.header.Typeflag != tar.TypeReg || entry.header.Mode != 0o644 || len(entry.data) == 0 {
-					t.Fatalf("data entry %s has type=%d mode=%#o bytes=%d", name, entry.header.Typeflag, entry.header.Mode, len(entry.data))
-				}
-			}
-			binaryEntry := entries[bundle+"/"+test.binary]
-			if binaryEntry.header.Typeflag != tar.TypeReg || binaryEntry.header.Mode != 0o755 || len(binaryEntry.data) == 0 {
-				t.Fatalf("binary entry has type=%d mode=%#o bytes=%d", binaryEntry.header.Typeflag, binaryEntry.header.Mode, len(binaryEntry.data))
-			}
+					entries := make(map[string]pluginReleaseEntry, len(first.entries))
+					for _, entry := range first.entries {
+						entries[entry.header.Name] = entry
+					}
+					if entries[bundle+"/"].header.Typeflag != tar.TypeDir || entries[bundle+"/"].header.Mode != 0o755 {
+						t.Fatalf("bundle directory metadata = %#v", entries[bundle+"/"].header)
+					}
+					for _, name := range []string{"THIRD_PARTY_NOTICES.txt", "manifest.json"} {
+						entry := entries[bundle+"/"+name]
+						if entry.header.Typeflag != tar.TypeReg || entry.header.Mode != 0o644 || len(entry.data) == 0 {
+							t.Fatalf("data entry %s has type=%d mode=%#o bytes=%d", name, entry.header.Typeflag, entry.header.Mode, len(entry.data))
+						}
+					}
+					binaryEntry := entries[bundle+"/"+test.binary]
+					if binaryEntry.header.Typeflag != tar.TypeReg || binaryEntry.header.Mode != 0o755 || len(binaryEntry.data) == 0 {
+						t.Fatalf("binary entry has type=%d mode=%#o bytes=%d", binaryEntry.header.Typeflag, binaryEntry.header.Mode, len(binaryEntry.data))
+					}
+					assertReleaseBinaryPlatform(t, bundle+"/"+test.binary, binaryEntry.data, platform)
 
-			var manifest pluginReleaseManifest
-			if err := json.Unmarshal(entries[bundle+"/manifest.json"].data, &manifest); err != nil {
-				t.Fatalf("decode release manifest: %v", err)
-			}
-			if manifest.ManifestVersion != 2 || manifest.PluginID != test.pluginID || manifest.ComponentKind != test.kind ||
-				manifest.PluginVersion != version || manifest.Protocol.Min != 2 || manifest.Protocol.Max != 2 ||
-				manifest.Entrypoint.Executable != test.binary || manifest.Entrypoint.Arguments == nil {
-				t.Fatalf("unexpected release manifest: %#v", manifest)
-			}
+					var manifest pluginReleaseManifest
+					if err := json.Unmarshal(entries[bundle+"/manifest.json"].data, &manifest); err != nil {
+						t.Fatalf("decode release manifest: %v", err)
+					}
+					if manifest.ManifestVersion != 2 || manifest.PluginID != test.pluginID || manifest.ComponentKind != test.kind ||
+						manifest.PluginVersion != version || manifest.Protocol.Min != 2 || manifest.Protocol.Max != 2 ||
+						manifest.Entrypoint.Executable != test.binary || manifest.Entrypoint.Arguments == nil {
+						t.Fatalf("unexpected release manifest: %#v", manifest)
+					}
 
-			extractRoot := t.TempDir()
-			bundleRoot := filepath.Join(extractRoot, bundle)
-			if err := os.Mkdir(bundleRoot, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			files := []string{"THIRD_PARTY_NOTICES.txt", "manifest.json", test.binary}
-			if test.schemas {
-				if err := os.Mkdir(filepath.Join(bundleRoot, "schemas"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				files = append(files, "schemas/plugin.schema.json", "schemas/templates.schema.json")
-			}
-			for _, name := range files {
-				entry := entries[bundle+"/"+name]
-				if err := os.WriteFile(filepath.Join(bundleRoot, name), entry.data, os.FileMode(entry.header.Mode)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			project := filepath.Join(extractRoot, "project")
-			if err := os.Mkdir(project, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			environment := releaseEnvironment(os.Environ(), "HOME="+filepath.Join(extractRoot, "home"))
-			runReleaseCommand(t, managerBinary, project, environment, "init", ".")
-			runReleaseCommand(t, managerBinary, project, environment, "install", baseBinary)
-			selected := filepath.Join(project, ".teamup", "programs", "core", "teamup-core")
-			runReleaseCommand(t, managerBinary, project, environment, "install", bundleRoot)
-			listed := exec.Command(selected, "plugin", "list", "--json")
-			listed.Dir, listed.Env = project, environment
-			output, err := listed.CombinedOutput()
-			if err != nil || !bytes.Contains(output, []byte(`"observed_version":"`+version+`"`)) {
-				t.Fatalf("list released plugin: %v\n%s", err, output)
+					if platform == "linux_amd64" {
+						installReleasedPlugin(t, managerBinary, baseBinary, bundle, test.binary, version, test.schemas, entries)
+					}
+				})
 			}
 		})
 	}
 	t.Run("session-manager-with-license", func(t *testing.T) {
-		withLicense := buildPluginReleaseFromExport(t, repository, "session-manager", "teamup-session-manager", version, commit, epochText, true)
+		withLicense := buildPluginReleaseFromExport(t, repository, "session-manager", "teamup-session-manager", version, commit, epochText, "linux_amd64", true)
 		bundle := fmt.Sprintf("teamup-session-manager_%s_linux_amd64", version)
 		for _, entry := range withLicense.entries {
 			if entry.header.Name == bundle+"/LICENSE" {
@@ -215,12 +190,49 @@ func TestR8PluginReleasesAreReproducibleAndLocallyInstallable(t *testing.T) {
 	})
 }
 
+func installReleasedPlugin(t *testing.T, managerBinary, baseBinary, bundle, binary, version string, schemas bool, entries map[string]pluginReleaseEntry) {
+	t.Helper()
+	extractRoot := t.TempDir()
+	bundleRoot := filepath.Join(extractRoot, bundle)
+	if err := os.Mkdir(bundleRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"THIRD_PARTY_NOTICES.txt", "manifest.json", binary}
+	if schemas {
+		if err := os.Mkdir(filepath.Join(bundleRoot, "schemas"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, "schemas/plugin.schema.json", "schemas/templates.schema.json")
+	}
+	for _, name := range files {
+		entry := entries[bundle+"/"+name]
+		if err := os.WriteFile(filepath.Join(bundleRoot, name), entry.data, os.FileMode(entry.header.Mode)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := filepath.Join(extractRoot, "project")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	environment := releaseEnvironment(os.Environ(), "HOME="+filepath.Join(extractRoot, "home"))
+	runReleaseCommand(t, managerBinary, project, environment, "init", ".")
+	runReleaseCommand(t, managerBinary, project, environment, "install", baseBinary)
+	selected := filepath.Join(project, ".teamup", "programs", "core", "teamup-core")
+	runReleaseCommand(t, managerBinary, project, environment, "install", bundleRoot)
+	listed := exec.Command(selected, "plugin", "list", "--json")
+	listed.Dir, listed.Env = project, environment
+	output, err := listed.CombinedOutput()
+	if err != nil || !bytes.Contains(output, []byte(`"observed_version":"`+version+`"`)) {
+		t.Fatalf("list released plugin: %v\n%s", err, output)
+	}
+}
+
 type builtPluginRelease struct {
 	archive []byte
 	entries []pluginReleaseEntry
 }
 
-func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, version, commit, epoch string, includeLicense bool) builtPluginRelease {
+func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, version, commit, epoch, platform string, includeLicense bool) builtPluginRelease {
 	t.Helper()
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
@@ -244,14 +256,14 @@ func buildPluginReleaseFromExport(t *testing.T, repository, plugin, binary, vers
 		t.Fatal(err)
 	}
 	outputDirectory := filepath.Join(root, "output")
-	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"), plugin, version, commit, epoch, outputDirectory, "linux_amd64")
+	builder := exec.Command(filepath.Join(source, "scripts", "build-plugin-release.sh"), plugin, version, commit, epoch, outputDirectory, platform)
 	builder.Dir = source
 	builder.Env = releaseBuilderEnvironment(os.Environ(), os.Getenv("TEAMUP_RELEASE_STRICT_TOOLCHAIN") == "1")
 	if output, err := builder.CombinedOutput(); err != nil {
 		t.Fatalf("build %s plugin release: %v\n%s", plugin, err, output)
 	}
 
-	archiveName := fmt.Sprintf("%s_%s_linux_amd64.tar.gz", binary, version)
+	archiveName := fmt.Sprintf("%s_%s_%s.tar.gz", binary, version, platform)
 	archivePath := filepath.Join(outputDirectory, archiveName)
 	archiveData, err := os.ReadFile(archivePath)
 	if err != nil {

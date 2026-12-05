@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
+	"debug/elf"
+	"debug/macho"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -27,12 +29,12 @@ type releaseVersion struct {
 	BuildTime string `json:"build_time"`
 }
 
-type releaseArchive struct {
-	managerArchive []byte
-	coreArchive    []byte
-	core           []byte
-	manager        []byte
-	headers        map[string]tar.Header
+var requiredReleasePlatforms = []string{"linux_amd64", "darwin_arm64"}
+
+type releaseAssets struct {
+	output    string
+	files     map[string][]byte
+	checksums map[string]string
 }
 
 func TestR8BaseReleaseIsReproducible(t *testing.T) {
@@ -49,35 +51,53 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 	}
 
 	const version = "0.0.0-conformance"
+	platforms := releasePlatforms(t, repository)
 	first := buildReleaseFromExport(t, repository, version, commit, epochText)
 	second := buildReleaseFromExport(t, repository, version, commit, epochText)
 
-	if !bytes.Equal(first.managerArchive, second.managerArchive) || !bytes.Equal(first.coreArchive, second.coreArchive) {
-		t.Fatal("identical release inputs produced different manager/core archive bytes")
-	}
-	if !bytes.Equal(first.core, second.core) || !bytes.Equal(first.manager, second.manager) {
-		t.Fatal("identical release inputs produced different executable bytes")
-	}
-	for _, name := range []string{"teamup", "teamup-core"} {
-		header, ok := first.headers[name]
-		if !ok || header.Typeflag != tar.TypeReg {
-			t.Fatalf("archive lacks regular file %s", name)
-		}
-		if header.Mode != 0o755 || header.Uid != 0 || header.Gid != 0 {
-			t.Fatalf("%s metadata mode=%#o uid=%d gid=%d", name, header.Mode, header.Uid, header.Gid)
-		}
-		if header.ModTime.Unix() != epoch {
-			t.Fatalf("%s mtime=%d, want %d", name, header.ModTime.Unix(), epoch)
+	assertReleaseAssetsEqual(t, first, second)
+
+	var manager, core []byte
+	for _, platform := range platforms {
+		for _, binary := range []string{"teamup", "teamup-core"} {
+			archiveName := fmt.Sprintf("%s_%s_%s.tar.gz", binary, version, platform)
+			checksum, ok := first.checksums[archiveName]
+			if !ok {
+				t.Fatalf("SHA256SUMS lacks %s", archiveName)
+			}
+			_, files, headers := readReleaseArchive(t, filepath.Join(first.output, archiveName), checksum)
+			if len(files) != 1 || files[binary] == nil {
+				t.Fatalf("%s file list = %v, want only %s", archiveName, headers, binary)
+			}
+			header, ok := headers[binary]
+			if !ok || header.Typeflag != tar.TypeReg {
+				t.Fatalf("%s lacks regular file %s", archiveName, binary)
+			}
+			if header.Mode != 0o755 || header.Uid != 0 || header.Gid != 0 {
+				t.Fatalf("%s metadata mode=%#o uid=%d gid=%d", archiveName, header.Mode, header.Uid, header.Gid)
+			}
+			if header.ModTime.Unix() != epoch {
+				t.Fatalf("%s mtime=%d, want %d", archiveName, header.ModTime.Unix(), epoch)
+			}
+			assertReleaseBinaryPlatform(t, archiveName, files[binary], platform)
+			if platform == "linux_amd64" {
+				switch binary {
+				case "teamup":
+					manager = files[binary]
+				case "teamup-core":
+					core = files[binary]
+				}
+			}
 		}
 	}
 
 	bin := t.TempDir()
 	binaryPath := filepath.Join(bin, "teamup-core")
-	if err := os.WriteFile(binaryPath, first.core, 0o755); err != nil {
+	if err := os.WriteFile(binaryPath, core, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	managerPath := filepath.Join(bin, "teamup")
-	if err := os.WriteFile(managerPath, first.manager, 0o755); err != nil {
+	if err := os.WriteFile(managerPath, manager, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	command := exec.Command(binaryPath, "version", "--json")
@@ -162,39 +182,134 @@ func TestR8LocalProjectInstallSelectsExecutable(t *testing.T) {
 		t.Fatalf("selected project command did not list empty plugins: %s", listed)
 	}
 }
-func buildReleaseFromExport(t *testing.T, repository, version, commit, epoch string) releaseArchive {
+func buildReleaseFromExport(t *testing.T, repository, version, commit, epoch string) releaseAssets {
 	t.Helper()
 	root := t.TempDir()
 	output := filepath.Join(root, "output")
 	buildReleaseInto(t, repository, version, commit, epoch, output)
 
-	managerName := fmt.Sprintf("teamup_%s_linux_amd64.tar.gz", version)
-	coreName := fmt.Sprintf("teamup-core_%s_linux_amd64.tar.gz", version)
 	checksum, err := os.ReadFile(filepath.Join(output, "SHA256SUMS"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	checksums := parseReleaseChecksums(t, checksum)
+	entries, err := os.ReadDir(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string][]byte, len(entries))
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			t.Fatalf("release output contains non-file %q", entry.Name())
+		}
+		data, err := os.ReadFile(filepath.Join(output, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = data
+		if entry.Name() == "SHA256SUMS" {
+			continue
+		}
+		expected, ok := checksums[entry.Name()]
+		if (strings.HasSuffix(entry.Name(), ".tar.gz") || entry.Name() == "install.sh") && !ok {
+			t.Fatalf("SHA256SUMS lacks release asset %s", entry.Name())
+		}
+		if ok {
+			sum := sha256.Sum256(data)
+			if expected != hex.EncodeToString(sum[:]) {
+				t.Fatalf("SHA256SUMS entry for %s = %s, want %x", entry.Name(), expected, sum)
+			}
+		}
+	}
+	for name := range checksums {
+		if files[name] == nil {
+			t.Fatalf("SHA256SUMS names absent release asset %s", name)
+		}
+	}
+	return releaseAssets{output: output, files: files, checksums: checksums}
+}
+
+func parseReleaseChecksums(t *testing.T, data []byte) map[string]string {
+	t.Helper()
 	checksums := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(checksum)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 {
 			t.Fatalf("checksum record = %q", line)
 		}
+		if _, exists := checksums[fields[1]]; exists {
+			t.Fatalf("duplicate checksum record for %s", fields[1])
+		}
 		checksums[fields[1]] = fields[0]
 	}
-	if len(checksums) != 2 {
-		t.Fatalf("expected two checksums, got %q", checksum)
+	return checksums
+}
+
+func releasePlatforms(t *testing.T, repository string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(repository, "scripts", "platforms.txt"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	managerArchive, managerFiles, managerHeaders := readReleaseArchive(t, filepath.Join(output, managerName), checksums[managerName])
-	coreArchive, coreFiles, coreHeaders := readReleaseArchive(t, filepath.Join(output, coreName), checksums[coreName])
-	if len(managerFiles) != 1 || managerFiles["teamup"] == nil || len(coreFiles) != 1 || coreFiles["teamup-core"] == nil {
-		t.Fatalf("unexpected independent archives: manager=%v core=%v", managerHeaders, coreHeaders)
+	var got []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			if seen[line] {
+				t.Errorf("duplicate release platform %q", line)
+				continue
+			}
+			seen[line] = true
+			got = append(got, line)
+		}
 	}
-	for name, header := range coreHeaders {
-		managerHeaders[name] = header
+	for _, required := range requiredReleasePlatforms {
+		if !seen[required] {
+			t.Errorf("release platforms %v lack required %s", got, required)
+			got = append(got, required)
+		}
 	}
-	return releaseArchive{managerArchive: managerArchive, coreArchive: coreArchive,
-		core: coreFiles["teamup-core"], manager: managerFiles["teamup"], headers: managerHeaders}
+	return got
+}
+
+func assertReleaseAssetsEqual(t *testing.T, first, second releaseAssets) {
+	t.Helper()
+	if len(first.files) != len(second.files) {
+		t.Fatalf("identical release inputs produced %d then %d assets", len(first.files), len(second.files))
+	}
+	for name, firstData := range first.files {
+		secondData, ok := second.files[name]
+		if !ok || !bytes.Equal(firstData, secondData) {
+			t.Fatalf("identical release inputs produced different %s bytes", name)
+		}
+	}
+}
+
+func assertReleaseBinaryPlatform(t *testing.T, name string, data []byte, platform string) {
+	t.Helper()
+	switch platform {
+	case "linux_amd64":
+		binary, err := elf.NewFile(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("%s is not ELF: %v", name, err)
+		}
+		defer binary.Close()
+		if binary.Class != elf.ELFCLASS64 || binary.Machine != elf.EM_X86_64 {
+			t.Fatalf("%s is ELF class %s machine %s, want 64-bit amd64", name, binary.Class, binary.Machine)
+		}
+	case "darwin_arm64":
+		binary, err := macho.NewFile(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("%s is not Mach-O: %v", name, err)
+		}
+		defer binary.Close()
+		if binary.Magic != macho.Magic64 || binary.Cpu != macho.CpuArm64 {
+			t.Fatalf("%s is Mach-O magic %#x cpu %s, want 64-bit arm64", name, binary.Magic, binary.Cpu)
+		}
+	default:
+		t.Fatalf("no binary oracle for release platform %q", platform)
+	}
 }
 
 func readReleaseArchive(t *testing.T, archivePath, checksum string) ([]byte, map[string][]byte, map[string]tar.Header) {
@@ -275,7 +390,7 @@ func buildReleaseInto(t *testing.T, repository, version, commit, epoch, output s
 		t.Fatalf("export source: git=%v (%s), tar=%v (%s)", archiveErr, archiveError.String(), extractorErr, extractorError.String())
 	}
 
-	builder := exec.Command(filepath.Join(source, "scripts", "build-release.sh"), version, commit, epoch, output, "linux_amd64")
+	builder := exec.Command(filepath.Join(source, "scripts", "release-assets.sh"), version, commit, epoch, output)
 	builder.Dir = source
 	builder.Env = releaseBuilderEnvironment(os.Environ(), os.Getenv("TEAMUP_RELEASE_STRICT_TOOLCHAIN") == "1")
 	if output, err := builder.CombinedOutput(); err != nil {
