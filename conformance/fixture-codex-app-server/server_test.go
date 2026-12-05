@@ -7,11 +7,22 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestInitializeReportsHostPlatform(t *testing.T) {
+	ledger := testLedger(t)
+	server, output := testServer(t, ledger, defaultScenario())
+	initializeServer(t, server)
+	result := responseMap(t, responseForID(t, output, "1"))
+	if got := result["platformOs"]; got != runtime.GOOS {
+		t.Fatalf("platformOs = %v, want %q", got, runtime.GOOS)
+	}
+}
 
 func TestNativeReceiptGateRetainsOneDurableEffectBeforeAcknowledgement(t *testing.T) {
 	ledger := testLedger(t)

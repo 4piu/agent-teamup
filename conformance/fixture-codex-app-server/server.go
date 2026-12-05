@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -450,7 +451,7 @@ func (s *server) initialize(request request) error {
 	s.initialized = true
 	return s.writeResult(request.ID, map[string]any{
 		"userAgent":      "teamup-fixture-codex-app-server/0.153.4",
-		"platformFamily": "unix", "platformOs": "linux", "codexHome": s.ledger.dir,
+		"platformFamily": "unix", "platformOs": runtime.GOOS, "codexHome": s.ledger.dir,
 	})
 }
 

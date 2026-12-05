@@ -30,6 +30,7 @@ type mcpProcess struct {
 	stop    chan struct{}
 	nextID  int64
 	closed  bool
+	parent  *parentExitPipe
 }
 
 type mcpRead struct {
@@ -54,7 +55,6 @@ func launchTeamupMCP(raw json.RawMessage) (*mcpProcess, error) {
 	command := exec.Command(launch.Command, launch.Args...)
 	command.Dir = launch.CWD
 	command.Env = selectedEnvironment(launch)
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	input, err := command.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -63,11 +63,17 @@ func launchTeamupMCP(raw json.RawMessage) (*mcpProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	command.Stderr = io.Discard
-	if err = command.Start(); err != nil {
+	parent, err := configureOwnedMCP(command)
+	if err != nil {
 		return nil, err
 	}
-	process := &mcpProcess{command: command, input: input, reads: make(chan mcpRead, 1), stop: make(chan struct{}), nextID: 1}
+	command.Stderr = io.Discard
+	if err = command.Start(); err != nil {
+		parent.close()
+		return nil, err
+	}
+	parent.started()
+	process := &mcpProcess{command: command, input: input, reads: make(chan mcpRead, 1), stop: make(chan struct{}), nextID: 1, parent: parent}
 	reader := bufio.NewReaderSize(output, maxProtocolLine+1)
 	go func() {
 		for {
@@ -229,6 +235,7 @@ func (process *mcpProcess) close() {
 	process.closed = true
 	close(process.stop)
 	_ = process.input.Close()
+	process.parent.close()
 	wait := make(chan error, 1)
 	go func() { wait <- process.command.Wait() }()
 	select {
