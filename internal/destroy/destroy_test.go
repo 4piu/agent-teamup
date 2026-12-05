@@ -422,6 +422,67 @@ func TestGracefulShutdownMayCheckpointSQLite(t *testing.T) {
 	}
 }
 
+func TestPluginStagingInventoryAcrossShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		running    bool
+		staged     bool
+		disappears bool
+	}{
+		{name: "empty staging removed on stop", running: true, disappears: true},
+		{name: "package removed on stop", running: true, staged: true, disappears: true},
+		{name: "crash residue is removed by destroy", staged: true},
+		{name: "stopped room staging drift is refused", staged: true, disappears: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			root := testRoot(t)
+			state := filepath.Join(root, ".teamup")
+			stage := filepath.Join(state, "run", "plugin-packages")
+			descriptor := filepath.Join(state, "run", "runtime.json")
+			if err := os.Mkdir(stage, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tc.staged {
+				writeTestFile(t, filepath.Join(stage, ".upload-test"), "staged package")
+			}
+			if tc.running {
+				writeTestFile(t, descriptor, "descriptor")
+			}
+			plan, err := Preview(ctx, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Retained) != 0 {
+				t.Errorf("room-owned staging was retained: %v", plan.Retained)
+			}
+			if tc.running {
+				if err := os.Remove(descriptor); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.disappears {
+				if err := os.RemoveAll(stage); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = Execute(ctx, plan)
+			if !tc.running && tc.disappears {
+				if err == nil || !strings.Contains(err.Error(), "changed after preview") {
+					t.Fatalf("expected a stopped room to reject drift, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("delete failed: %v", err)
+			}
+			if _, err := os.Lstat(state); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("delete left project state: %v", err)
+			}
+		})
+	}
+}
+
 func TestNewEmptyDirectoryRejectsPreviewDrift(t *testing.T) {
 	root := testRoot(t)
 	plan, err := Preview(context.Background(), root)

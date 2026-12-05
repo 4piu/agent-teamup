@@ -7,11 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/logrotate"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -23,6 +23,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/connectors/codex"
 	"github.com/4piu/agent-teamup/internal/connectors/copilot"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/logrotate"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/plugininstall"
 	"github.com/4piu/agent-teamup/internal/plugins"
@@ -30,6 +31,8 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	opencode "github.com/4piu/agent-teamup/opencodebootstrap"
 )
+
+const pluginStagingDir = "run/plugin-packages"
 
 // Target is one exact path and operation shown by a dry run. Stop targets are
 // removed by the normal server shutdown before Execute, never by this package.
@@ -282,21 +285,30 @@ func sameInventory(before, after Plan) bool {
 }
 
 func sameStateInventory(before, after Plan) bool {
-	filter := func(items []snapshot) []snapshot {
+	// Normal shutdown removes the whole room-owned staging tree. Allow its
+	// disappearance between the running preview and the stopped inventory.
+	stagingPath := filepath.Join(after.Root, ".teamup", pluginStagingDir)
+	stagingRemoved := before.RequiresStop && !after.RequiresStop && !slices.ContainsFunc(after.Targets, func(target Target) bool {
+		return target.Path == stagingPath
+	})
+	omitStaging := func(rel string, remove bool) bool {
+		return remove && (rel == pluginStagingDir || strings.HasPrefix(rel, pluginStagingDir+"/"))
+	}
+	filter := func(items []snapshot, removeStaging bool) []snapshot {
 		out := make([]snapshot, 0, len(items))
 		for _, item := range items {
 			rel, _ := filepath.Rel(filepath.Join(before.Root, ".teamup"), item.path)
-			if rel != filepath.Join("run", "runtime.json") && rel != filepath.Join("run", "lifecycle.lock") && rel != filepath.Join("run", "acquisition.lock") && rel != filepath.Join("run", "toolchain.lock") && !isSQLiteRuntimeFile(rel) {
+			if rel != filepath.Join("run", "runtime.json") && rel != filepath.Join("run", "lifecycle.lock") && rel != filepath.Join("run", "acquisition.lock") && rel != filepath.Join("run", "toolchain.lock") && !isSQLiteRuntimeFile(rel) && !omitStaging(rel, removeStaging) {
 				out = append(out, item)
 			}
 		}
 		return out
 	}
-	filterTargets := func(items []Target) []Target {
+	filterTargets := func(items []Target, removeStaging bool) []Target {
 		out := make([]Target, 0, len(items))
 		for _, item := range items {
 			rel, _ := filepath.Rel(filepath.Join(before.Root, ".teamup"), item.Path)
-			if item.Kind != "project_state" || rel == "run" || rel == filepath.Join("run", "lifecycle.lock") || rel == filepath.Join("run", "acquisition.lock") || rel == filepath.Join("run", "toolchain.lock") || isSQLiteSidecar(rel) {
+			if item.Kind != "project_state" || rel == "run" || rel == filepath.Join("run", "lifecycle.lock") || rel == filepath.Join("run", "acquisition.lock") || rel == filepath.Join("run", "toolchain.lock") || isSQLiteSidecar(rel) || omitStaging(rel, removeStaging) {
 				continue
 			}
 			out = append(out, item)
@@ -305,8 +317,8 @@ func sameStateInventory(before, after Plan) bool {
 	}
 	return reflect.DeepEqual(before.Retained, after.Retained) &&
 		reflect.DeepEqual(before.acquisitionStages, after.acquisitionStages) &&
-		reflect.DeepEqual(filter(before.snapshots), filter(after.snapshots)) &&
-		reflect.DeepEqual(filterTargets(before.Targets), filterTargets(after.Targets))
+		reflect.DeepEqual(filter(before.snapshots, stagingRemoved), filter(after.snapshots, false)) &&
+		reflect.DeepEqual(filterTargets(before.Targets, stagingRemoved), filterTargets(after.Targets, false))
 }
 
 func isSQLiteRuntimeFile(rel string) bool {
@@ -440,7 +452,7 @@ func (plan *Plan) inventory(ctx context.Context) error {
 	state := filepath.Join(plan.Root, ".teamup")
 	allowedDirs := map[string]bool{".": true, "config": true, "config/plugins": true, "data": true, "data/plugins": true,
 		"data/plugins/claude": true, "logs": true, "logs/plugins": true, "logs/connectors": true, "run/dismissed-connector-logs": true, "programs": true, "programs/core": true,
-		"programs/plugins": true, "run": true, "run/exchange": true}
+		"programs/plugins": true, "run": true, "run/exchange": true, pluginStagingDir: true}
 	allowedFiles := map[string]bool{
 		"project.json": true, ".gitignore": true, "config.json": true,
 		"toolchain.json": true, "plugin-bundles.json": true, "programs/core/teamup-core": true,
@@ -453,9 +465,9 @@ func (plan *Plan) inventory(ctx context.Context) error {
 		"run/runtime.json":         true,
 		"run/toolchain.lock":       true, "run/backup.lock": true,
 	}
-	// The configuration, attachment and worker host store folders are
-	// Teamup's own: every entry in them is owned (install.md §13 rule 1).
-	for _, owned := range []string{"config", filepath.Join("data", "attachments"), filepath.Join("data", "host")} {
+	// Configuration, attachments, the worker host store, and room plugin
+	// staging each hold only Teamup-owned files (install.md §§1.2 and 13).
+	for _, owned := range []string{"config", filepath.Join("data", "attachments"), filepath.Join("data", "host"), pluginStagingDir} {
 		if err := claimOwnedTree(state, owned, allowedDirs, allowedFiles); err != nil {
 			return err
 		}
