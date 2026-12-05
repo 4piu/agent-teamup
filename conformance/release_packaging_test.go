@@ -89,6 +89,14 @@ func TestR8BaseReleaseIsReproducible(t *testing.T) {
 				}
 			}
 		}
+		for _, spec := range releasePluginSpecs {
+			archiveName := fmt.Sprintf("%s_%s_%s.tar.gz", spec.binary, version, platform)
+			archiveData := requireReleaseAssetChecksum(t, first, archiveName)
+			sidecarName := archiveName + ".sha256"
+			sidecarData := requireReleaseAssetChecksum(t, first, sidecarName)
+			assertPluginChecksumRecord(t, sidecarData, archiveName, archiveData)
+			assertPluginReleaseArchive(t, readPluginReleaseArchive(t, archiveData), spec, version, platform, epoch)
+		}
 	}
 
 	bin := t.TempDir()
@@ -243,6 +251,23 @@ func parseReleaseChecksums(t *testing.T, data []byte) map[string]string {
 		checksums[fields[1]] = fields[0]
 	}
 	return checksums
+}
+
+func requireReleaseAssetChecksum(t *testing.T, assets releaseAssets, name string) []byte {
+	t.Helper()
+	data, ok := assets.files[name]
+	if !ok {
+		t.Fatalf("release assets lack %s", name)
+	}
+	expected, ok := assets.checksums[name]
+	if !ok {
+		t.Fatalf("SHA256SUMS lacks %s", name)
+	}
+	sum := sha256.Sum256(data)
+	if expected != hex.EncodeToString(sum[:]) {
+		t.Fatalf("SHA256SUMS entry for %s = %s, want %x", name, expected, sum)
+	}
+	return data
 }
 
 func releasePlatforms(t *testing.T, repository string) []string {
