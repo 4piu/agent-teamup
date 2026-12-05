@@ -23,12 +23,16 @@ func TestScrubHostHarnessRemovesInheritedEndpoints(t *testing.T) {
 
 var subprocessPattern = regexp.MustCompile(`exec\.Command|os\.Args\[0\]|mcp\.CommandTransport|os\.StartProcess`)
 
-// Modules outside this guard's scan own their own isolation. Fixtures and the
-// Web UI do not depend on the root module, and none of them currently starts a
-// subprocess from a test.
+// These modules do not depend on the root module and must isolate each test
+// subprocess explicitly.
 var independentModules = []string{
 	"plugins/webui",
 	"conformance/fixture-",
+}
+
+// Limit independent subprocess exceptions to the files that isolate them.
+var isolatedIndependentTests = map[string]string{
+	"plugins/webui/bootstrap_darwin_test.go": "command.Env = []string{}",
 }
 
 func TestEverySubprocessTestPackageScrubsHostHarness(t *testing.T) {
@@ -59,7 +63,10 @@ func TestEverySubprocessTestPackageScrubsHostHarness(t *testing.T) {
 		}
 		directory := filepath.Dir(relative)
 		if subprocessPattern.Match(data) {
-			spawning[directory] = true
+			isolation := isolatedIndependentTests[filepath.ToSlash(relative)]
+			if isolation == "" || !strings.Contains(string(data), isolation) {
+				spawning[directory] = true
+			}
 		}
 		if strings.Contains(string(data), "testenv.ScrubHostHarness()") {
 			scrubbing[directory] = true

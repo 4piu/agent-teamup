@@ -9,7 +9,9 @@ import (
 )
 
 func TestDarwinCoreEndpoint(t *testing.T) {
-	output, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	command := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR")
+	command.Env = []string{}
+	output, err := command.Output()
 	if err != nil {
 		t.Fatal(err)
 	}
