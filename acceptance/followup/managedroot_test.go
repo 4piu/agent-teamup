@@ -332,13 +332,13 @@ func TestMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 			} `json:"hosts"`
 		}
 		f.do(http.MethodGet, "/v1/hosts", owner, nil).decode(t, &d)
-		if len(d.Hosts) != 1 || len(d.Hosts[0].Report.Adapters) != 4 {
+		if len(d.Hosts) != 1 || len(d.Hosts[0].Report.Adapters) != 5 {
 			return false
 		}
 		hostID = d.Hosts[0].ID
 		adapters = d.Hosts[0].Report.Adapters
 		return true
-	}, "four real adapter capability results")
+	}, "five real adapter capability results")
 	folder := managedrootSibling(t, f)
 	for _, app := range managedrootApps {
 		t.Run(app.app, func(t *testing.T) {
