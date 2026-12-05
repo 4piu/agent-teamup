@@ -7,12 +7,22 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
-var validBootstrap = fmt.Sprintf(`{
+const bootstrapProject = "prj_0123456789abcdefghjkmnpqrs"
+
+func bootstrapJSON(t *testing.T) string {
+	t.Helper()
+	endpoint, err := localruntime.Endpoint(bootstrapProject, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf(`{
   "protocol_version":2,
-  "project_id":"prj_0123456789abcdefghjkmnpqrs",
-  "socket_path":"@teamup-v1-u%d-prj_0123456789abcdefghjkmnpqrs",
+  "project_id":%q,
+  "socket_path":%q,
   "plugin_id":"teamup.session-manager",
   "service_id":"svc_0123456789abcdefghjkmnpqrs",
   "config_path":"/tmp/manager.json",
@@ -21,10 +31,11 @@ var validBootstrap = fmt.Sprintf(`{
   "expires_at":"2030-01-02T03:04:05Z",
   "heartbeat_interval_ms":1000,
   "max_message_bytes":16384
-}`, os.Geteuid())
+}`, bootstrapProject, endpoint)
+}
 
 func TestDecodeBootstrap(t *testing.T) {
-	document, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	document, err := DecodeBootstrap(strings.NewReader(bootstrapJSON(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +45,7 @@ func TestDecodeBootstrap(t *testing.T) {
 }
 
 func TestDecodeBootstrapRejectsUnknownFields(t *testing.T) {
+	validBootstrap := bootstrapJSON(t)
 	for name, document := range map[string]string{
 		"unknown":    strings.Replace(validBootstrap, `"heartbeat_interval_ms":1000`, `"heartbeat_interval_ms":1000,"extra":true`, 1),
 		"permission": strings.Replace(validBootstrap, `"heartbeat_interval_ms":1000`, `"heartbeat_interval_ms":1000,"permissions":[]`, 1),
@@ -48,6 +60,7 @@ func TestDecodeBootstrapRejectsUnknownFields(t *testing.T) {
 
 // The message limit is the project setting: 1024 bytes to 1 MiB.
 func TestDecodeBootstrapChecksTheMessageLimitRange(t *testing.T) {
+	validBootstrap := bootstrapJSON(t)
 	with := func(value string) string {
 		return strings.Replace(validBootstrap, `"max_message_bytes":16384`, value, 1)
 	}
@@ -67,6 +80,7 @@ func TestDecodeBootstrapChecksTheMessageLimitRange(t *testing.T) {
 }
 
 func TestReadBootstrapConsumesDescriptorVariable(t *testing.T) {
+	validBootstrap := bootstrapJSON(t)
 	for name, document := range map[string]string{
 		"valid":   validBootstrap,
 		"invalid": `{"protocol_version":1}`,
@@ -109,6 +123,7 @@ func TestReadBootstrapConsumesDescriptorVariable(t *testing.T) {
 }
 
 func TestBootstrapCarriesTheRoomConfigWithinItsBound(t *testing.T) {
+	validBootstrap := bootstrapJSON(t)
 	withConfig := strings.Replace(validBootstrap, `"session_handle"`, `"config":{"revision":"aaaaaaaaaaaa","sections":{"plugin":{"codex_binary":"/opt/codex"}}},"session_handle"`, 1)
 	document, err := DecodeBootstrap(strings.NewReader(withConfig))
 	if err != nil || document.Config == nil || document.Config.Revision != "aaaaaaaaaaaa" || string(document.Config.Sections["plugin"]) != `{"codex_binary":"/opt/codex"}` {
@@ -120,5 +135,13 @@ func TestBootstrapCarriesTheRoomConfigWithinItsBound(t *testing.T) {
 	big := strings.Replace(validBootstrap, `"session_handle"`, `"x":"`+strings.Repeat("a", MaximumBootstrapSize)+`","session_handle"`, 1)
 	if _, err := DecodeBootstrap(strings.NewReader(big)); err == nil {
 		t.Fatal("an oversized bootstrap was accepted")
+	}
+}
+
+func TestDecodeBootstrapRejectsAnotherProjectsSocket(t *testing.T) {
+	const otherProject = "prj_1123456789abcdefghjkmnpqrs"
+	bootstrap := strings.Replace(bootstrapJSON(t), `"project_id":"`+bootstrapProject+`"`, `"project_id":"`+otherProject+`"`, 1)
+	if _, err := DecodeBootstrap(strings.NewReader(bootstrap)); err == nil || !strings.Contains(err.Error(), "bootstrap socket_path") {
+		t.Fatalf("mismatched project endpoint: %v", err)
 	}
 }

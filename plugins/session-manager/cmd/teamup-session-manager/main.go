@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/hostservice"
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/4piu/agent-teamup/internal/parentexit"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/hostservice"
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/teamup"
 )
 
 func main() {
@@ -17,6 +19,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "teamup-session-manager: unsupported mode")
 		os.Exit(2)
 	}
+	ctx, stopWatchingParent, err := parentexit.Notify(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "teamup-session-manager: parent exit pipe: %v\n", err)
+		os.Exit(1)
+	}
+	defer stopWatchingParent()
 	if err := runService(ctx); err != nil && ctx.Err() == nil {
 		fmt.Fprintf(os.Stderr, "teamup-session-manager: service stopped: %v\n", err)
 		os.Exit(1)

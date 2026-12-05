@@ -20,7 +20,7 @@ const workerTestCommand = "cmd_0123456789abcdefghjkmnpqrs"
 
 func workerClient(t *testing.T, transport roundTripFunc) *Client {
 	t.Helper()
-	doc, err := DecodeBootstrap(strings.NewReader(validBootstrap))
+	doc, err := DecodeBootstrap(strings.NewReader(bootstrapJSON(t)))
 	if err != nil {
 		t.Fatal(err)
 	}

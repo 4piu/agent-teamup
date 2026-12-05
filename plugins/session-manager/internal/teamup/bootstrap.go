@@ -1,5 +1,5 @@
 // Package teamup implements the public service protocol used by the session
-// manager. It intentionally imports no Teamup implementation package.
+// manager. The core and manager share local endpoint validation.
 package teamup
 
 import (
@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
 const (
@@ -131,8 +133,8 @@ func (document Bootstrap) Validate() error {
 	if document.SocketPath == "" || document.DataPath == "" || document.SessionHandle == "" {
 		return errors.New("bootstrap omits socket, data, or session authority")
 	}
-	if document.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), document.ProjectID) {
-		return errors.New("bootstrap socket_path is not the bound project abstract address")
+	if err := localruntime.ValidateEndpoint(document.ProjectID, os.Geteuid(), document.SocketPath); err != nil {
+		return fmt.Errorf("bootstrap socket_path: %w", err)
 	}
 	if document.HeartbeatIntervalMS < 100 || document.HeartbeatIntervalMS > int64((5*time.Minute)/time.Millisecond) {
 		return errors.New("bootstrap heartbeat interval is outside the supported bound")
