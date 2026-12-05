@@ -21,15 +21,6 @@ Run the dev installer in the folder you want to use for your Teamup room.
 curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev
 ```
 
-There is no stable release yet. Teamup 0.1.0 will follow macOS and Windows
-support. Once the first stable release is available, use the command below.
-The installer offers a channel choice in a terminal and defaults to stable
-for new projects.
-
-```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
-```
-
 The installer sets up the current folder, installs Teamup, connects supported
 coding tools it finds on your PATH, and starts the room. In a terminal it asks
 whether to add the **Web UI** and **Agent manager**, with both selected by
