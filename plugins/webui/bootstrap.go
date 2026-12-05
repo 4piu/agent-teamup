@@ -79,7 +79,7 @@ func canonicalAbsolutePath(value string) bool {
 }
 
 func validCoreEndpoint(projectID, address string) bool {
-	return validProjectID(projectID) && address == fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), projectID)
+	return address != "" && validProjectID(projectID) && address == coreEndpoint(projectID)
 }
 
 func validProjectID(value string) bool {

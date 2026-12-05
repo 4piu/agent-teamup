@@ -18,13 +18,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	ctx, stopParentWatch, err := notifyParentExit(ctx)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer stopParentWatch()
 	bootstrap, err := webui.ReadInheritedClientBootstrap()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 	options := webui.Options{Output: os.Stdout, Terminal: isTerminal(os.Stdout), Listen: arguments.listen, PublicURL: arguments.publicURL,
 		Wake: webui.ProjectServerWaker(bootstrap.ProjectRoot)}
 	if err := webui.Run(ctx, bootstrap, options); err != nil {
