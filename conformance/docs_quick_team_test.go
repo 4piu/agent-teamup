@@ -245,8 +245,11 @@ func assertDocumentedCommands(t *testing.T, repository string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(readme, []byte("scripts/dev.sh")) || !bytes.Contains(readme, []byte("teamup install --from")) {
-		t.Error("README.md does not describe only the teamup install --from flow")
+	if bytes.Contains(readme, []byte("scripts/dev.sh")) || bytes.Contains(readme, []byte("teamup install --from")) {
+		t.Error("README.md still documents the source-build flow instead of leaving it in docs/development.md")
+	}
+	if !bytes.Contains(readme, []byte("docs/development.md")) {
+		t.Error("README.md does not link the source-build development guide")
 	}
 	if !bytes.Contains(readme, []byte("docs/plugins.md")) {
 		t.Error("README.md does not link the optional plugins guide")
