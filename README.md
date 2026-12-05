@@ -21,8 +21,9 @@ curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/instal
 ```
 
 There is no stable release yet. Teamup 0.1.0 will follow macOS and Windows
-support. The following command installs stable in a new project once the first stable
-release is available.
+support. Once the first stable release is available, use the command below.
+The installer offers a channel choice in a terminal and defaults to stable
+for new projects.
 
 ```sh
 curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
@@ -35,8 +36,8 @@ and setup.
 Run `teamup update` from your project folder to update Teamup and its installed
 first-party plugins. Run `teamup update --channel nightly` to switch the
 project to the nightly channel and update. Check `teamup status` for an update
-notice. The Web UI marks **Settings** with a dot when a plugin update is
-available. See the
+notice. In the Web UI, room operators see a dot on **Settings** when an
+installed first-party plugin has an update. See the
 [release and update guide](docs/quick-team.md#release-channels-and-updates)
 for channel choices and update notices.
 

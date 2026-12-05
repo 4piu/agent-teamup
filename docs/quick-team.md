@@ -26,8 +26,9 @@ curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/instal
 ```
 
 There is no stable release yet. Teamup 0.1.0 will follow macOS and Windows
-support. The following command installs stable in a new project once the first stable
-release is available.
+support. Once the first stable release is available, use the command below.
+The installer offers a channel choice in a terminal and defaults to stable
+for new projects.
 
 ```sh
 curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
@@ -560,8 +561,11 @@ The following command switches the project to nightly and updates it.
 teamup update --channel nightly
 ```
 
-Use `teamup update --channel stable` to switch back. Switching back can
-install an older version.
+Use `teamup update --channel stable` to switch the project to stable. This
+records the channel and installs the newest stable release available for
+your computer, which may be older than your nightly build. Until a stable
+release is available, changing the channel leaves the installed versions in
+place.
 
 When `teamup status` finds a newer version, it adds an `Update available:`
 line with the versions and ends it with `Run: teamup update`. In the Web UI,

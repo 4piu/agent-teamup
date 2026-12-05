@@ -14,7 +14,14 @@ and Agent manager. You can add them later from a release, or use the
 
 ## Install a plugin package from an address
 
-1. In the Web UI, open **Settings → Plugins** and find **Install a plugin**.
+Both the Web UI and the terminal command require an HTTPS address with no
+username or password, query string (`?`), or fragment (`#`). If the address
+contains any of these, such as a signature in the query string, download the
+archive separately and use **Choose a file…** in the Web UI.
+
+Room operators can install packages in the Web UI.
+
+1. Open **Settings → Plugins** and find **Install a plugin**.
 2. Paste the HTTPS address of the `.zip` or `.tar.gz` package into
    **Package address**, then select **Check**.
 3. Review the package name, version, and SHA-256 fingerprint. Select
