@@ -18,7 +18,7 @@ async function snapshot(dir) {
 }
 
 async function checkBuild() {
-  execFileSync("npm", ["run", "build"], {cwd: root, stdio: "inherit"});
+  execFileSync(join(root, "../../scripts/build-webui-assets.sh"), {stdio: "inherit"});
   const assets = await snapshot("assets");
   const maps = await snapshot("sourcemaps");
   const scripts = Object.keys(assets).filter(file => file.endsWith(".js")).sort();

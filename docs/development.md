@@ -139,6 +139,16 @@ does not remove a project's `.teamup` state or its installed plugin copies.
 To preview a project's complete Teamup cleanup, use
 `teamup delete --dry-run` before `teamup delete`.
 
+To rebuild the committed Web UI assets for a handoff or landing, run
+`scripts/build-webui-assets.sh` from the repository root with Docker running.
+It uses Node 22.23.2 and npm 10.9.8 and writes the shipping files to
+`plugins/webui/assets/`. Commit those files and run the same command again
+to verify that the commit leaves no asset diff.
+
+The installer's source-map check, `npm run check:sourcemaps` from
+`plugins/webui`, uses the same build command. It checks the ignored
+`sourcemaps/` directory against the shipping JavaScript.
+
 For Web UI changes, run its unit, mock-browser, and real-room browser checks
 from `plugins/webui`:
 
