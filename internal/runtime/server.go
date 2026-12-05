@@ -189,6 +189,11 @@ func configureProfiling(setBlockProfileRate func(int)) bool {
 }
 
 func (server *childServer) run(handshake *os.File) (runErr error) {
+	parentContext, stopParentWatch, err := parentexit.Notify(context.Background())
+	if err != nil {
+		return err
+	}
+	defer stopParentWatch()
 	if err := server.initializeDomain(); err != nil {
 		return err
 	}
@@ -260,6 +265,9 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 			}
 			return
 		}
+		if parentContext.Err() != nil {
+			return
+		}
 		server.setState("ready")
 		server.gate.SetReady()
 		if server.pluginHost != nil {
@@ -268,11 +276,6 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	}()
 	signalContext, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
-	shutdownContext, stopParentWatch, err := parentexit.Notify(signalContext)
-	if err != nil {
-		return err
-	}
-	defer stopParentWatch()
 	reaper := time.NewTicker(server.reapInterval)
 	defer reaper.Stop()
 	idleTicker := time.NewTicker(server.idleCheckInterval())
@@ -302,7 +305,9 @@ waitForStop:
 				server.beginDrain()
 				break waitForStop
 			}
-		case <-shutdownContext.Done():
+		case <-signalContext.Done():
+			break waitForStop
+		case <-parentContext.Done():
 			break waitForStop
 		case err := <-serveResult:
 			if !errors.Is(err, http.ErrServerClosed) {

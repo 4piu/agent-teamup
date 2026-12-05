@@ -4,14 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
 const environment = "TEAMUP_PARENT_PIPE_FD"
+
+// WithoutMarker returns the command environment without an inherited pipe marker.
+func WithoutMarker(command *exec.Cmd) []string {
+	return slices.DeleteFunc(command.Environ(), func(entry string) bool {
+		return strings.HasPrefix(entry, environment+"=")
+	})
+}
 
 // Attach appends the read end to the command's existing inherited files.
 func Attach(command *exec.Cmd) (*Pipe, error) {
@@ -21,7 +31,7 @@ func Attach(command *exec.Cmd) (*Pipe, error) {
 	}
 	fd := 3 + len(command.ExtraFiles)
 	command.ExtraFiles = append(command.ExtraFiles, reader)
-	command.Env = append(command.Environ(), environment+"="+strconv.Itoa(fd))
+	command.Env = append(WithoutMarker(command), environment+"="+strconv.Itoa(fd))
 	return &Pipe{reader: reader, writer: writer}, nil
 }
 
@@ -31,6 +41,9 @@ func Notify(ctx context.Context) (context.Context, func(), error) {
 	value, present := os.LookupEnv(environment)
 	if !present {
 		return ctx, func() {}, nil
+	}
+	if err := os.Unsetenv(environment); err != nil {
+		return nil, nil, fmt.Errorf("consume parent-exit marker: %w", err)
 	}
 	fd, err := strconv.Atoi(value)
 	if err != nil || fd < 3 {
@@ -43,6 +56,13 @@ func Notify(ctx context.Context) (context.Context, func(), error) {
 	if stat.Mode&unix.S_IFMT != unix.S_IFIFO {
 		return nil, nil, errors.New("parent-exit descriptor is not a pipe")
 	}
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("inspect parent-exit pipe access mode: %w", err)
+	}
+	if flags&unix.O_ACCMODE != unix.O_RDONLY {
+		return nil, nil, errors.New("parent-exit descriptor is not a read end")
+	}
 	unix.CloseOnExec(fd)
 	// Make the inherited pipe pollable so closing it also stops a blocked read.
 	if err := unix.SetNonblock(fd, true); err != nil {
@@ -52,10 +72,13 @@ func Notify(ctx context.Context) (context.Context, func(), error) {
 	watched, cancel := context.WithCancel(ctx)
 	go func() {
 		defer file.Close()
-		defer cancel()
 		var probe [1]byte
 		for {
-			if _, err := file.Read(probe[:]); err != nil {
+			_, err := file.Read(probe[:])
+			if errors.Is(err, io.EOF) {
+				cancel()
+			}
+			if err != nil {
 				return
 			}
 		}

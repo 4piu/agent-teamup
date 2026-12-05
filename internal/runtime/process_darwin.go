@@ -4,12 +4,14 @@ import (
 	"os/exec"
 	"syscall"
 
+	"github.com/4piu/agent-teamup/internal/parentexit"
 	"golang.org/x/sys/unix"
 )
 
 func configureServerChildCommand(command *exec.Cmd, workingDirectory string, foreground bool) {
 	command.Dir = workingDirectory
 	if !foreground {
+		command.Env = parentexit.WithoutMarker(command)
 		command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	}
 }

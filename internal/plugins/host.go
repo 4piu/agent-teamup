@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/4piu/agent-teamup/internal/parentexit"
 	"io"
 	"log"
 	"os"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/logrotate"
+	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
 )

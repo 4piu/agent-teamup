@@ -6,10 +6,42 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestDarwinNotifyRejectsInvalidReadDescriptors(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	defer writer.Close()
+	for _, test := range []struct {
+		name string
+		fd   string
+	}{
+		{"malformed", "bad"},
+		{"closed", "1048576"},
+		{"write end", strconv.FormatUint(uint64(writer.Fd()), 10)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv(environment, test.fd)
+			_, stop, err := Notify(t.Context())
+			if stop != nil {
+				stop()
+			}
+			if err == nil {
+				t.Error("invalid pipe reader accepted")
+			}
+			if _, present := os.LookupEnv(environment); present {
+				t.Error("rejected pipe marker remains in the environment")
+			}
+		})
+	}
+}
 
 func TestDarwinChildExitsWhenParentIsKilled(t *testing.T) {
 	switch os.Getenv("TEAMUP_TEST_PARENT_EXIT") {
@@ -38,6 +70,9 @@ func TestDarwinChildExitsWhenParentIsKilled(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer stop()
+		if _, present := os.LookupEnv(environment); present {
+			t.Fatal("consumed pipe marker remains in the environment")
+		}
 		fmt.Fprintln(os.Stdout, "ready")
 		<-watched.Done()
 		if ctx.Err() != nil {
