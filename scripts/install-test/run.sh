@@ -247,6 +247,12 @@ for invalid_channel in beta "$retired_channel"; do
   expect_line "install.sh: --channel must be stable or dev"
   expect_line 'usage: install.sh [--channel stable|dev] [--plugins LIST|none] [--dir DIR] [--yes]'
 done
+run_install sh --channel "$retired_channel" --channel dev --yes
+expect_rc 2
+expect_line "install.sh: --channel must be stable or dev"
+run_install sh --channel stable --channel dev --yes
+expect_rc 2
+expect_line "install.sh: --channel may only be specified once"
 run_install sh --plugins none,webui --yes
 expect_rc 2
 expect "nothing changed (values)" test ! -e "$home/.local"
@@ -255,10 +261,16 @@ expect "temporary folder removed" no_temp_left
 new_case a3-retired-project-channel
 mkdir -p "$proj/.teamup"
 printf '{}\n' >"$proj/.teamup/project.json"
-printf '{\n  "channel": "%s"\n}\n' "$retired_channel" >"$proj/.teamup/toolchain.json"
+printf '{\n  "channel":\n    "%s"\n}\n' "$retired_channel" >"$proj/.teamup/toolchain.json"
 run_install sh --yes --dir "$proj"
 expect_rc 1
 expect_line "✗ Choose the release channel: unsupported channel $retired_channel"
+expect "launcher not installed" test ! -e "$home/.local"
+
+printf '{"channel": null}\n' >"$proj/.teamup/toolchain.json"
+run_install sh --yes --dir "$proj"
+expect_rc 1
+expect_line "✗ Choose the release channel: unsupported channel null"
 expect "launcher not installed" test ! -e "$home/.local"
 
 new_case a3-tampered
@@ -348,6 +360,18 @@ new_case a8-dev-rerun
 with_dev
 run_install sh --channel dev --plugins webui --yes --dir "$proj"
 expect_rc 0
+# This pin uses both JSON whitespace across lines and an escaped string.
+python3 -I - "$proj/.teamup/toolchain.json" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+pin = Path(sys.argv[1])
+text, count = re.subn(r'"channel": "dev"', lambda _: '"channel":\n    "\\u0064ev"', pin.read_text())
+assert count == 1
+pin.write_text(text)
+PY
+expect "dev pin reformatted" test $? -eq 0
 run_install sh --plugins webui --yes --dir "$proj"
 expect_rc 0
 expect_line "✓ Download teamup $dev"

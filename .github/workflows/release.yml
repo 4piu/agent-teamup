@@ -160,4 +160,9 @@ jobs:
           api "releases/$id" -X PATCH -f tag_name=dev -f target_commitish="$HEAD_COMMIT" -F draft=false -F prerelease=true
       - name: Remove an unpublished draft dev
         if: failure() && env.DRAFT_ID != ''
-        run: gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" -X DELETE || true
+        shell: bash
+        run: |
+          release="repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID"
+          if draft="$(gh api "$release" --jq .draft)" && [[ "$draft" == true ]]; then
+            gh api "$release" -X DELETE || true
+          fi

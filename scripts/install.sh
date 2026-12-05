@@ -50,7 +50,14 @@ while [ $# -gt 0 ]; do
     --channel | --plugins | --dir)
       [ $# -ge 2 ] && [ -n "$2" ] || usage_error "$1 needs a value"
       case $1 in
-        --channel) channel=$2 ;;
+        --channel)
+          case $2 in
+            stable | dev) ;;
+            *) usage_error "--channel must be stable or dev" ;;
+          esac
+          [ -z "$channel" ] || usage_error "--channel may only be specified once"
+          channel=$2
+          ;;
         --plugins) plugins=$2; plugins_given=1 ;;
         --dir) dir=$2 ;;
       esac
@@ -61,13 +68,6 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-
-if [ -n "$channel" ]; then
-  case $channel in
-    stable | dev) ;;
-    *) usage_error "--channel must be stable or dev" ;;
-  esac
-fi
 
 # normalise the plugin list to the two flags
 want_webui=
@@ -106,6 +106,10 @@ case "$os $arch" in
 esac
 
 have() { command -v "$1" >/dev/null 2>&1; }
+
+json_tokens() {
+  grep -oE '"([^"\\]|\\.)*"|[][{}:,]|[^][{}:,"[:space:]]+'
+}
 
 if have curl; then
   downloader=curl
@@ -149,15 +153,92 @@ ask_yes_no() { # PROMPT -> sets $answer to 1 or 0; empty takes yes
   done
 }
 
+read_recorded_channel() {
+  # Tokenize first so JSON whitespace and nested keys do not affect the pin.
+  # shellcheck disable=SC2016  # awk program
+  json_tokens <"$1" | LC_ALL=C awk '
+function hex(s,   i, n) {
+  s = tolower(s)
+  for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
+  return n
+}
+function utf8(n) {
+  if (n < 128) return sprintf("%c", n)
+  if (n < 2048) return sprintf("%c%c", 192 + int(n / 64), 128 + n % 64)
+  if (n < 65536) return sprintf("%c%c%c", 224 + int(n / 4096), 128 + int(n / 64) % 64, 128 + n % 64)
+  return sprintf("%c%c%c%c", 240 + int(n / 262144), 128 + int(n / 4096) % 64, 128 + int(n / 64) % 64, 128 + n % 64)
+}
+function decode(s,   i, c, n, low, out) {
+  decoded_nul = 0
+  for (i = 2; i < length(s); i++) {
+    c = substr(s, i, 1)
+    if (c == "\\") {
+      c = substr(s, ++i, 1)
+      if (c == "u") {
+        n = hex(substr(s, i + 1, 4))
+        i += 4
+        if (n >= 55296 && n <= 56319 && substr(s, i + 1, 2) == "\\u") {
+          low = hex(substr(s, i + 3, 4))
+          if (low >= 56320 && low <= 57343) {
+            n = 65536 + (n - 55296) * 1024 + low - 56320
+            i += 6
+          }
+        }
+        if (n >= 55296 && n <= 57343) n = 65533
+        if (n == 0) decoded_nul = 1
+        c = utf8(n)
+      } else if (index("bfnrt", c)) {
+        c = substr("\b\f\n\r\t", index("bfnrt", c), 1)
+      }
+    }
+    out = out c
+  }
+  return out
+}
+NR == 1 { object = ($0 == "{") }
+{
+  opens = ($0 == "{" || $0 == "[")
+  closes = ($0 == "}" || $0 == "]")
+  if (want_value) {
+    present = 1
+    value = $0
+    quoted = (substr($0, 1, 1) == "\"")
+    composite = opens
+    want_value = 0
+  } else if (composite) {
+    value = value $0
+    if (closes && depth == 2) composite = 0
+  } else if (object && depth == 1 && $0 == ":") {
+    key = tolower(decode(previous))
+    want_value = (!decoded_nul && key == "channel")
+  }
+  depth += opens - closes
+  previous = $0
+}
+END {
+  if (!present) print "=stable"
+  else {
+    if (quoted) value = decode(value)
+    if (quoted && !decoded_nul && (value == "stable" || value == "dev")) print "=" value
+    else printf "!%s.", value
+  }
+}'
+}
+
 # IS-11: in a folder that is already a project, no --channel means the
 # recorded channel, and the question isn't asked.
 if [ -z "$channel" ] && [ -f "${dir:-.}/.teamup/project.json" ]; then
-  recorded=$(sed -n 's/^.*"channel"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/=\1/p' "${dir:-.}/.teamup/toolchain.json" 2>/dev/null | head -n 1)
-  case $recorded in
-    '') channel=stable ;;
-    =stable | =dev) channel=${recorded#=} ;;
-    *) fail "Choose the release channel" "unsupported channel ${recorded#=}" ;;
-  esac
+  pin=${dir:-.}/.teamup/toolchain.json
+  channel=stable
+  if [ -f "$pin" ]; then
+    [ -r "$pin" ] || fail "Choose the release channel" "couldn't read the toolchain."
+    recorded=$(read_recorded_channel "$pin")
+    case $recorded in
+      =stable | =dev) channel=${recorded#=} ;;
+      !*.) value=${recorded#!}; fail "Choose the release channel" "unsupported channel ${value%.}" ;;
+      *) fail "Choose the release channel" "couldn't read the toolchain." ;;
+    esac
+  fi
 fi
 
 if [ -z "$channel" ]; then
@@ -294,7 +375,7 @@ END { if (found) print best, au, su }'
 page=1
 while [ "$page" -le 5 ]; do
   fetch "$api_base?per_page=100&page=$page" "$tmp/page.json" || fail "Download teamup" "couldn't reach the release list."
-  grep -oE '"([^"\\]|\\.)*"|[][{}:,]|[^][{}:,"[:space:]]+' "$tmp/page.json" |
+  json_tokens <"$tmp/page.json" |
     awk -v ch="$channel" -v plat="$platform" "$extract_awk" >"$tmp/page.out"
   grep '^C ' "$tmp/page.out" >>"$tmp/candidates"
   count=$(grep -c '^R' "$tmp/page.out")
