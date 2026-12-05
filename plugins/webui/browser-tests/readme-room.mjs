@@ -103,7 +103,7 @@ export function readmeRoom() {
     }),
     member("mem_codex", "agent", "Codex the Developer", {
       activity: activity("busy"),
-      runtime: runtime("codex", "gpt-6.1-sol", "medium", 95_200, 272_000, "Finishing the dark-mode settings page", [
+      runtime: runtime("codex", "gpt-6.1-sol", "medium", 95_200, 272_000, "Fixing the toggle contrast", [
         limit("five_hour", 35, "2026-12-05T18:00:00Z"),
         limit("weekly", 60, "2026-12-10T00:00:00Z"),
       ]),
@@ -134,15 +134,15 @@ export function readmeRoom() {
       recipient_member_ids: ["mem_claude", "mem_codex", "mem_gemini"],
       read_state: [],
     }),
-    message("msg_readme_02", 2, "mem_claude", "Plan: keep the layout and use the room’s theme colors.", {
+    message("msg_readme_02", 2, "mem_claude", "Plan: keep the layout and use the room's theme colors.", {
       reply_to_message_id: "msg_readme_01",
     }),
-    message("msg_readme_03", 3, "mem_claude", "Keep the contrast check in the hand-off.", {
+    message("msg_readme_03", 3, "mem_claude", "Codex, please take the implementation, and keep the contrast check in the hand-off.", {
       priority: "urgent",
+      recipient_member_ids: ["mem_codex"],
+      read_state: [],
     }),
-    message("msg_readme_04", 4, "mem_claude", "Codex, please take the implementation."),
-    message("msg_readme_05", 5, "mem_codex", "I’ll take it and keep the controls unchanged."),
-    message("msg_readme_06", 6, "mem_codex", "Done — checklist attached.", {
+    message("msg_readme_04", 4, "mem_codex", "First pass is ready, checklist attached.", {
       attachments: [attachment],
       reactions: {sequence: 1, more_emoji: 0, next_cursor: null, items: [
         {emoji: "👍", count: 2, reacted_by_caller: true, member_ids: ["human_sam", "mem_claude"], more_members: 0},
@@ -152,8 +152,7 @@ export function readmeRoom() {
         {member_id: "mem_claude", display_name: "Claude the Designer", membership: "active", created_at: at(3)},
       ]},
     }),
-    message("msg_readme_07", 7, "mem_codex", "The controls are unchanged."),
-    message("msg_readme_08", 8, "mem_gemini", "Desktop, phone and keyboard checks pass. Please confirm by 15:30.", {
+    message("msg_readme_05", 5, "mem_gemini", "Desktop and phone checks pass. The toggle is a little faint in dark mode. Sam, please confirm by 15:30.", {
       recipient_member_ids: ["human_sam", "mem_claude", "mem_codex"],
       reply_by: "2026-12-05T15:30:00Z",
       read_state: recipients(["human_sam", "mem_claude", "mem_codex"], {
@@ -161,6 +160,10 @@ export function readmeRoom() {
         mem_claude: {seen_at: at(1), owes_reply: true},
         mem_codex: {seen_at: at(1), owes_reply: true, reply_state: "replied", replied_at: at(1)},
       }),
+    }),
+    message("msg_readme_06", 6, "mem_codex", "Fixing the toggle contrast now.", {
+      recipient_member_ids: ["mem_gemini"],
+      read_state: [],
     }),
   ];
   const snapshot = {
@@ -174,8 +177,8 @@ export function readmeRoom() {
     caller: {role: "operator", member_id: "human_sam"},
     live: {members: structuredClone(members), runtime: {state: "ready"}},
   };
-  const file = {...attachment, message_id: "msg_readme_06", channel_id: "chn_planning", sender_member_id: "mem_codex",
-    created_at: history[5].created_at, accepted_sequence: 6, base64: Buffer.from("Dark mode checklist: desktop, phone.\n").toString("base64")};
+  const file = {...attachment, message_id: "msg_readme_04", channel_id: "chn_planning", sender_member_id: "mem_codex",
+    created_at: history[3].created_at, accepted_sequence: 4, base64: Buffer.from("Dark mode checklist: desktop, phone.\n").toString("base64")};
   return {
     snapshot,
     history,

@@ -1,4 +1,4 @@
-import {statSync} from "node:fs";
+import {statSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {openPaired, expectPageConnected} from "./auth-helpers";
 import {memberCard, openMemberCard, personRow} from "./member-card-helpers";
@@ -24,19 +24,42 @@ async function openScene(page: Page) {
   for (const name of ["planning", "webui", "core", "ops"]) {
     await expect(page.locator(".channel-row .channel-label", {hasText: name})).toBeVisible();
   }
-  await expect(page.locator('#message-scroller [data-message-id^="msg_readme_"]')).toHaveCount(8);
+  await expect(page.locator('#message-scroller [data-message-id^="msg_readme_"]')).toHaveCount(6);
   await expect(page.locator('[data-message-id="msg_readme_03"]')).toContainText("Urgent");
-  await expect(page.locator('[data-message-id="msg_readme_06"]')).toContainText("dark-mode-checklist.txt");
-  await expect(page.locator('[data-message-id="msg_readme_06"]').getByRole("button", {name: /^👍, 2 reactions/})).toBeVisible();
-  await expect(page.locator('[data-message-id="msg_readme_08"] .reply-deadline')).toContainText("Reply by");
-  await expect(page.locator('[data-message-id="msg_readme_08"] footer')).toBeVisible();
+  await expect(page.locator('[data-message-id="msg_readme_04"]')).toContainText("dark-mode-checklist.txt");
+  await expect(page.locator('[data-message-id="msg_readme_04"]').getByRole("button", {name: /^👍, 2 reactions/})).toBeVisible();
+  await expect(page.locator('[data-message-id="msg_readme_05"] .reply-deadline')).toContainText("Reply by");
+  await expect(page.locator('[data-message-id="msg_readme_05"] footer')).toBeVisible();
   await page.locator("#message-scroller").evaluate(element => {
-    element.scrollTop = Math.max(0, element.scrollTop - 32);
+    element.scrollTop = 58;
   });
+  await expect(page.locator('[data-message-id="msg_readme_01"]')).toContainText("Could we add dark mode");
+  await expect(page.locator('[data-message-id="msg_readme_06"]')).toContainText("Fixing the toggle contrast now.");
 }
 
 function checkPNG(path: string) {
   expect(statSync(path).size, `${path} must be at most 400 KB`).toBeLessThanOrEqual(400 * 1024);
+}
+
+async function plainTopPadding(page: Page, png: Buffer, color: string) {
+  const encoded = await page.evaluate(async ({source, color}) => {
+    const raw = atob(source);
+    const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("The README crop canvas has no 2D context.");
+    context.drawImage(image, 0, 0);
+    context.fillStyle = color;
+    context.fillRect(0, 0, image.width, 24);
+    const output = new Uint8Array(await (await canvas.convertToBlob({type: "image/png"})).arrayBuffer());
+    let result = "";
+    for (let offset = 0; offset < output.length; offset += 8192) {
+      result += String.fromCharCode(...output.subarray(offset, offset + 8192));
+    }
+    return btoa(result);
+  }, {source: png.toString("base64"), color});
+  return Buffer.from(encoded, "base64");
 }
 
 test("the command-line readme seed exposes the frozen scene", async ({page}) => {
@@ -64,11 +87,12 @@ for (const theme of ["light", "dark"] as const) {
     expect(box.x).toBeGreaterThanOrEqual(24);
     expect(box.y).toBeGreaterThanOrEqual(24);
     const cardPath = join(images, `readme-card-${theme}.png`);
-    await page.screenshot({
-      path: cardPath,
+    const panelColor = await page.locator("#roster-panel").evaluate(element => getComputedStyle(element).backgroundColor);
+    const cardWithPadding = await page.screenshot({
       animations: "disabled",
       clip: {x: box.x - 24, y: box.y - 24, width: box.width + 48, height: box.height + 48},
     });
+    writeFileSync(cardPath, await plainTopPadding(page, cardWithPadding, panelColor));
     checkPNG(cardPath);
   });
 }
