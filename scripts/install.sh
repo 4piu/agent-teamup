@@ -107,10 +107,6 @@ esac
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
-json_tokens() {
-  grep -oE '"([^"\\]|\\.)*"|[][{}:,]|[^][{}:,"[:space:]]+'
-}
-
 if have curl; then
   downloader=curl
 elif have wget; then
@@ -154,9 +150,9 @@ ask_yes_no() { # PROMPT -> sets $answer to 1 or 0; empty takes yes
 }
 
 read_recorded_channel() {
-  # Tokenize first so JSON whitespace and nested keys do not affect the pin.
+  # Validate the JSON before selecting a release or installing the launcher.
   # shellcheck disable=SC2016  # awk program
-  json_tokens <"$1" | LC_ALL=C awk '
+  LC_ALL=C awk '
 function hex(s,   i, n) {
   s = tolower(s)
   for (i = 1; i <= length(s); i++) n = n * 16 + index("0123456789abcdef", substr(s, i, 1)) - 1
@@ -195,50 +191,114 @@ function decode(s,   i, c, n, low, out) {
   }
   return out
 }
-NR == 1 { object = ($0 == "{") }
-{
-  opens = ($0 == "{" || $0 == "[")
-  closes = ($0 == "}" || $0 == "]")
-  if (want_value) {
-    present = 1
-    value = $0
-    quoted = (substr($0, 1, 1) == "\"")
-    composite = opens
-    want_value = 0
-  } else if (composite) {
-    value = value $0
-    if (closes && depth == 2) composite = 0
-  } else if (object && depth == 1 && $0 == ":") {
-    key = tolower(decode(previous))
-    want_value = (!decoded_nul && key == "channel")
+function invalid() {
+  print "?malformed toolchain JSON"
+  exit
+}
+function next_token(   rest) {
+  rest = substr(input, position)
+  if (match(rest, /^[ \t\r\n]+/)) {
+    position += RLENGTH
+    rest = substr(rest, RLENGTH + 1)
   }
-  depth += opens - closes
-  previous = $0
+  start = position
+  if (rest == "") { token = ""; return }
+  if (match(rest, /^[][{}:,]/) ||
+      match(rest, /^"([^"\\\000-\037]|\\(["\\\/bfnrt]|u[[:xdigit:]][[:xdigit:]][[:xdigit:]][[:xdigit:]]))*"/) ||
+      match(rest, /^(true|false|null|-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?)/)) {
+    token = substr(rest, 1, RLENGTH)
+    position += RLENGTH
+  } else invalid()
+}
+function consume(expected) {
+  if (token != expected) invalid()
+  next_token()
+}
+function read_value(depth,   object, key, raw_key, channel_key, value_start, quoted) {
+  if (token == "") invalid()
+  if (token == "{") {
+    object = ++objects
+    next_token()
+    if (token != "}") {
+      while (1) {
+        if (substr(token, 1, 1) != "\"") invalid()
+        raw_key = token
+        key = decode(raw_key)
+        channel_key = depth == 0 && !decoded_nul && tolower(key) == "channel"
+        if ((object, key) in seen || (channel_key && present)) {
+          if (channel_key) raw_key = "\"channel\""
+          print "?duplicate JSON key " raw_key
+          exit
+        }
+        seen[object, key] = 1
+        next_token()
+        consume(":")
+        value_start = start
+        quoted = substr(token, 1, 1) == "\""
+        read_value(depth + 1)
+        if (channel_key) {
+          present = 1
+          channel_quoted = quoted
+          value = substr(input, value_start, start - value_start)
+          sub(/[ \t\r\n]+$/, "", value)
+        }
+        if (token != ",") break
+        next_token()
+      }
+    }
+    consume("}")
+  } else if (token == "[") {
+    next_token()
+    if (token != "]") {
+      while (1) {
+        read_value(depth + 1)
+        if (token != ",") break
+        next_token()
+      }
+    }
+    consume("]")
+  } else if (token == "}" || token == "]" || token == ":" || token == ",") invalid()
+  else next_token()
+}
+{
+  if (length(input) + length($0) > 1048576) {
+    oversized = 1
+    exit
+  }
+  input = input $0 "\n"
 }
 END {
+  if (oversized) { print "?toolchain exceeds size limit"; exit }
+  position = 1
+  next_token()
+  if (token != "{") invalid()
+  read_value(0)
+  if (token != "") invalid()
   if (!present) print "=stable"
   else {
-    if (quoted) value = decode(value)
-    if (quoted && !decoded_nul && (value == "stable" || value == "dev")) print "=" value
+    if (channel_quoted) value = decode(value)
+    if (channel_quoted && !decoded_nul && (value == "stable" || value == "dev")) print "=" value
+    # Preserve trailing line breaks in unsupported values through shell substitution.
     else printf "!%s.", value
   }
-}'
+}' <"$1"
 }
 
 # IS-11: in a folder that is already a project, no --channel means the
 # recorded channel, and the question isn't asked.
-if [ -z "$channel" ] && [ -f "${dir:-.}/.teamup/project.json" ]; then
+if [ -f "${dir:-.}/.teamup/project.json" ]; then
   pin=${dir:-.}/.teamup/toolchain.json
-  channel=stable
-  if [ -f "$pin" ]; then
-    [ -r "$pin" ] || fail "Choose the release channel" "couldn't read the toolchain."
-    recorded=$(read_recorded_channel "$pin")
-    case $recorded in
-      =stable | =dev) channel=${recorded#=} ;;
-      !*.) value=${recorded#!}; fail "Choose the release channel" "unsupported channel ${value%.}" ;;
-      *) fail "Choose the release channel" "couldn't read the toolchain." ;;
-    esac
+  recorded='=stable'
+  if [ -e "$pin" ] || [ -L "$pin" ]; then
+    [ -f "$pin" ] && [ -r "$pin" ] || fail "Choose the release channel" "couldn't read the toolchain."
+    recorded=$(read_recorded_channel "$pin") || fail "Choose the release channel" "couldn't read the toolchain."
   fi
+  case $recorded in
+    =stable | =dev) channel=${channel:-${recorded#=}} ;;
+    !*.) value=${recorded#!}; fail "Choose the release channel" "unsupported channel ${value%.}" ;;
+    \?*) fail "Choose the release channel" "${recorded#?}" ;;
+    *) fail "Choose the release channel" "couldn't read the toolchain." ;;
+  esac
 fi
 
 if [ -z "$channel" ]; then
@@ -375,7 +435,7 @@ END { if (found) print best, au, su }'
 page=1
 while [ "$page" -le 5 ]; do
   fetch "$api_base?per_page=100&page=$page" "$tmp/page.json" || fail "Download teamup" "couldn't reach the release list."
-  json_tokens <"$tmp/page.json" |
+  grep -oE '"([^"\\]|\\.)*"|[][{}:,]|[^][{}:,"[:space:]]+' "$tmp/page.json" |
     awk -v ch="$channel" -v plat="$platform" "$extract_awk" >"$tmp/page.out"
   grep '^C ' "$tmp/page.out" >>"$tmp/candidates"
   count=$(grep -c '^R' "$tmp/page.out")

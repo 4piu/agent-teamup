@@ -273,6 +273,28 @@ expect_rc 1
 expect_line "✗ Choose the release channel: unsupported channel null"
 expect "launcher not installed" test ! -e "$home/.local"
 
+new_case a3-invalid-project-pin
+with_dev
+mkdir -p "$proj/.teamup" "$home/.local/bin"
+printf '{}\n' >"$proj/.teamup/project.json"
+launcher=$home/.local/bin/teamup
+printf '#!/bin/sh\nprintf "previous launcher\\n"\n' >"$launcher"
+chmod 755 "$launcher"
+cp "$launcher" "$work/previous-launcher"
+printf '{"format_version":2,"platform":"linux_amd64","channel":"%s","channel":"dev"}\n' "$retired_channel" >"$proj/.teamup/toolchain.json"
+run_install sh --yes --dir "$proj"
+expect_rc 1
+expect_line '✗ Choose the release channel: duplicate JSON key "channel"'
+expect "launcher preserved after duplicate pin" cmp -s "$launcher" "$work/previous-launcher"
+for invalid_pin in '{"channel":"\dev"}' '{"channel":'; do
+  printf '%s\n' "$invalid_pin" >"$proj/.teamup/toolchain.json"
+  run_install sh --yes --dir "$proj"
+  expect_rc 1
+  expect_line '✗ Choose the release channel: malformed toolchain JSON'
+  expect "launcher preserved after malformed pin" cmp -s "$launcher" "$work/previous-launcher"
+done
+only_stable
+
 new_case a3-tampered
 set_releases "[$(rel v$stable1 false $stable1 '"tamper":true')]"
 run_install sh --yes --dir "$proj"
