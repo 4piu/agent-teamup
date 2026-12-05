@@ -1,7 +1,7 @@
 # Quick team
 
-Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
-reply receipts and private Teamup mail.
+Changelog: 2026-10-30 — Seen, reply receipts and private Teamup mail replace
+acknowledgments and notices.
 
 This is the smallest useful Teamup setup: one local room for one project and
 one or more existing coding-agent conversations. Teamup does not own those
@@ -17,19 +17,45 @@ included profiles; it does not check the harness executable in `PATH`.
 
 ## 1. Initialize the room
 
-From the Teamup source checkout, prepare the project with the development
-helper. It builds and installs the local core without adding a development
-executable to your home directory:
+Teamup is available for Linux x86-64.
+
+Run the nightly installer in the folder you want to use for your Teamup room.
 
 ```sh
-go run ./cmd/teamup self-update --from .
-teamup init
-teamup install --from . --core
+curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/install.sh | sh -s -- --channel nightly
 ```
 
-Run the examples below from that checkout. To use another project, add
-`--project /path/to/project` before each helper command. The
-[development guide](development.md) covers builds, plugins, and cleanup.
+There is no stable release yet. Teamup 0.1.0 will follow macOS and Windows
+support. The following command installs stable in a new project once the first stable
+release is available.
+
+```sh
+curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
+```
+
+The installer sets up the current folder, installs Teamup, connects supported
+coding tools it finds on your PATH, and starts the room. In a terminal it asks
+whether to add the **Web UI** and **Agent manager**, with both selected by
+default. For a new project, it asks which channel to follow if you leave out
+`--channel`. The default is stable. Running the installer again in an existing
+project keeps its channel unless you override it with `--channel`.
+
+The installer puts the `teamup` command in `~/.local/bin`. If that folder
+is missing from your PATH, follow the instruction printed at the end. If
+you selected the Web UI, run `teamup open` from your project folder.
+
+This command installs the nightly with only the Web UI and skips the prompts.
+
+```sh
+curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/install.sh | sh -s -- --channel nightly --plugins webui --yes
+```
+
+Pass `--plugins agents` for just the Agent manager, `--plugins webui,agents`
+for both, or `--plugins none` to skip both.
+
+Run the rest of the examples from your project folder. For local builds, see
+the [development guide](development.md). For updates or to switch channels,
+see [Release channels and updates](#release-channels-and-updates).
 
 Initialization is idempotent. The helper turns on on-demand startup for a new
 project and leaves an existing project's preference alone. It creates one
@@ -95,10 +121,10 @@ The local binding is stored at `.teamup/project.json`, room data at
 `.teamup/data/room.sqlite3`, and the selected executable at
 `.teamup/bin/teamup-core`. The `teamup` manager discovers the current project
 and launches that project's selected core. It does not hold project state or
-use a global core as a fallback for a missing or invalid selection. The
-development helper runs the manager for you. `.teamup/.gitignore` contains
-`*`, so the whole directory is ignored by Git by default. Each linked Git
-worktree is a separate Teamup project and must run `teamup init` independently.
+use a global core as a fallback for a missing or invalid selection.
+`.teamup/.gitignore` contains `*`, so Git ignores the whole directory by
+default. Each linked Git worktree is a separate Teamup project and must run
+`teamup init` independently.
 Do not delete `.teamup` with commands such as `git clean -fdx`: the binding
 reconnects this workspace
 to its existing room data.
@@ -115,8 +141,8 @@ setting and does not survive a crash.
 
 ## 2. Install the project connectors
 
-Install any connectors you need. The dry run reports the project files it
-would change.
+Use these commands if you add a coding tool after setup or need to connect one
+manually. The dry run reports the project files it would change.
 
 ```sh
 teamup connector claude install --dry-run
@@ -511,3 +537,35 @@ history.
 Use `teamup config set on_demand false` only when you intend to change the persistent
 activation preference. `teamup stop --force` is an explicit last resort
 when clean drain cannot finish; see the [recovery guide](recovery.md).
+
+## Release channels and updates
+
+- **Stable** follows numbered releases such as `v0.1.0`.
+- **Nightly** also considers the latest preview build from the main branch.
+  Teamup picks the newest version available for your computer in the channel.
+
+Run the update from your project folder.
+
+```sh
+teamup update
+```
+
+This updates the `teamup` command, the project's core, and the installed
+first-party plugins using the project's current channel. If the room is
+running, use `teamup stop` before updating the core.
+
+The following command switches the project to nightly and updates it.
+
+```sh
+teamup update --channel nightly
+```
+
+Use `teamup update --channel stable` to switch back. Switching back can
+install an older version.
+
+When `teamup status` finds a newer version, it adds an `Update available:`
+line with the versions and ends it with `Run: teamup update`. In the Web UI,
+room operators see an update dot on **Settings** and the **Plugins** tab when
+an installed first-party plugin has an update. On phones, look for the dot
+on **More** and its **Settings** item. Open **Settings → Plugins** to see
+which plugin can be updated.

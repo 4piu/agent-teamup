@@ -1,36 +1,49 @@
 # Optional plugins
 
-Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
-reply receipts and private Teamup mail.
+Changelog: 2026-10-30 — Seen, reply receipts and private Teamup mail replace
+acknowledgments and notices.
 
 The `teamup` manager dispatches project commands to that project's
 `.teamup/bin/teamup-core`. Optional components are separate bundles selected
 per project. Installing a bundle does not enable it or grant it access to the
 room. No user-level plugin registry is used.
 
-No release bundles are published yet. From the source checkout, use the
-[development helper](development.md) to build and install the plugins you
-need. It produces complete bundles and keeps generated files in the checkout;
-you do not need to assemble files or set executable paths. Once releases
-exist, the manager will also accept published archives and release selectors.
+The [Teamup installer](quick-team.md#1-initialize-the-room) offers the Web UI
+and Agent manager. You can add them later from a release, or use the
+[development guide](development.md) to build them from a source checkout.
+
+## Install a plugin package from an address
+
+1. In the Web UI, open **Settings → Plugins** and find **Install a plugin**.
+2. Paste the HTTPS address of the `.zip` or `.tar.gz` package into
+   **Package address**, then select **Check**.
+3. Review the package name, version, and SHA-256 fingerprint. Select
+   **Install**, or **Replace** if you already have that plugin.
+
+Use **Choose a file…** in the same section to install a package you already
+downloaded. The review step is the same.
+
+From the terminal, run `teamup install 'https://example.com/my-plugin.zip'`
+in your project folder, substituting the publisher's HTTPS package address.
+If the publisher provides a SHA-256 digest, add `--sha256` followed by the
+digest to check the download before installation.
 
 ## Install and configure a bundle
 
 A bundle contains `manifest.json`, its executable, and
 `THIRD_PARTY_NOTICES.txt`. A `LICENSE` file is optional; Teamup preserves one
-when supplied. From a bootstrapped source project:
+when supplied. Run these commands to install the Agent manager from the
+project's release channel and list your plugins.
 
 ```sh
-teamup install --from . --plugin session-manager
+teamup install session-manager@latest
 teamup plugin list
 ```
 
-The manager copies the bundle to an immutable digest-named location under
-`.teamup/plugins` and records its exact selection in `.teamup/toolchain.json`.
-The generated build directory can then be cleaned without deleting the
-installed copy. You can install or update a plugin while the room server is
-running; installation alone does not start it or change its enablement. A
-running server keeps using its pinned service bundle until that server
+The manager records the selected bundle in `.teamup/toolchain.json`. You can
+install or update a plugin from the terminal while the room server is running.
+The command preserves the plugin's enablement and leaves running services in
+place. A running server keeps using its pinned service bundle until that server
 restarts; `teamup plugin status <plugin-id>` shows when a restart is needed.
 The public manifest and plugin protocol are version 2; older bundles are
 rejected rather than migrated.
@@ -90,7 +103,7 @@ are not accepted as command-line values.
 The Web UI is a foreground client, not an enabled service:
 
 ```sh
-teamup install --from . --plugin webui
+teamup install webui@latest
 teamup open
 ```
 
@@ -271,7 +284,7 @@ its normal user-owned store first; Teamup does not bundle provider credentials.
 Then install and enable the session-manager bundle:
 
 ```sh
-teamup install --from . --plugin session-manager
+teamup install session-manager@latest
 teamup start
 teamup plugin enable teamup.session-manager
 teamup agent hosts

@@ -5,12 +5,40 @@ conversations you already use, then add a Web UI or managed workers when you
 need them. Teamup does not take over conversations you start in a coding
 harness.
 
-The source checkout has project connectors for Codex CLI, Claude Code,
-GitHub Copilot CLI, and OpenCode on Linux x86-64. Chat messages support urgent,
+Teamup is available for Linux x86-64, with project connectors for Codex CLI,
+Claude Code, GitHub Copilot CLI, and OpenCode. Chat messages support urgent,
 normal and low priority with wake-efficient routing; offline or paused agents
 keep durable unread messages. Check the
 [support matrix](docs/harness-support.md) for tested versions and current
-limits. Public release packages are not available yet.
+limits.
+
+## Get started on Linux
+
+Run the nightly installer from the folder you want to use for your Teamup room.
+
+```sh
+curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/install.sh | sh -s -- --channel nightly
+```
+
+There is no stable release yet. Teamup 0.1.0 will follow macOS and Windows
+support. The following command installs stable in a new project once the first stable
+release is available.
+
+```sh
+curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
+```
+
+The installer offers the **Web UI** and **Agent manager**. See the
+[quick-team guide](docs/quick-team.md#1-initialize-the-room) for plugin choices
+and setup.
+
+Run `teamup update` from your project folder to update Teamup and its installed
+first-party plugins. Run `teamup update --channel nightly` to switch the
+project to the nightly channel and update. Check `teamup status` for an update
+notice. The Web UI marks **Settings** with a dot when a plugin update is
+available. See the
+[release and update guide](docs/quick-team.md#release-channels-and-updates)
+for channel choices and update notices.
 
 ## Try it from source
 
