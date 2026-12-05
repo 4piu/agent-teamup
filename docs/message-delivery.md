@@ -1,8 +1,5 @@
 # Message storage and connector checkpoints
 
-Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
-reply receipts and private Teamup mail.
-
 The room stores messages and recipients. An agent connector keeps its own
 progress in an opaque JSON record stored by the room. The room never reads
 fields from that JSON or uses it to choose messages, count waiting mail, mark
@@ -54,9 +51,9 @@ and [the recovery guide](recovery.md) for preserving room identity and data.
 
 ## Connector landings
 
-The shared delivery actor and shared Hold path use these rules. The app-specific
-Claude, Codex, OpenCode and Copilot paths switch in their respective follow-up
-slices; their existing wake settings remain until those switches finish.
+Codex, Claude Code, Copilot CLI, OpenCode and Antigravity use the same room
+mail rules. The [support matrix](harness-support.md) describes when each app
+can accept a landing.
 
 Urgent mail is due immediately. Normal and low mail become due after their
 configured delay, measured from the oldest waiting message of that priority.
@@ -138,17 +135,17 @@ Inbox fetches list unseen receipts, oldest first. Seen records the first
 whole-content presentation; a reply records Replied for each recipient,
 including people and messages without a deadline. At each unanswered agent
 deadline, one transaction stores receipt state and one private Teamup message.
-There is no second reminder or grace interval. Withdrawn questions suppress
+The deadline itself has one action. Withdrawn questions suppress
 remaining deadline actions. Deleting the original channel removes its receipts
 and replaces the excerpt in retained Teamup mail with `(deleted)`.
 
 | Condition | Text |
 |---|---|
-| Recipient can act at the deadline (R-7) | `Reply owed to <sender> for message <id>, due <time>: <excerpt>` |
-| Recipient cannot act (R-8) | `No reply from <recipient> by <time>: <recipient> is <reason>. Message: <excerpt>` |
-| Recipient removed (R-8) | `No reply from <recipient> by <time>: <recipient> was removed. Message: <excerpt>` |
-| Original deleted (R-15) | `(deleted)` replaces only the excerpt |
-| Reply to Teamup mail refused (R-18) | `Messages from Teamup can't be answered.` |
+| Recipient can act at the deadline | `Reply owed to <sender> for message <id>, due <time>: <excerpt>` |
+| Recipient cannot act | `No reply from <recipient> by <time>: <recipient> is <reason>. Message: <excerpt>` |
+| Recipient removed | `No reply from <recipient> by <time>: <recipient> was removed. Message: <excerpt>` |
+| Original deleted | `(deleted)` replaces only the excerpt |
+| Reply to Teamup mail refused | `Messages from Teamup can't be answered.` |
 
 Names use the current display name, with the last eight member-ID characters
 in parentheses only when names collide. Time is the original deadline in UTC
@@ -157,6 +154,25 @@ RFC 3339 whole seconds. The excerpt is cut at a UTF-8 boundary to
 are `removed`, `needs attention: <reason>`, `stopped`, `mail paused`, and
 `offline`. A running, starting or recovering managed worker can act despite
 transport presence; an owner-run agent must be online.
+
+## Early idle reminders
+
+Before a reply deadline, a managed agent can get one reminder if it stays
+idle while owing a reply. The quiet time begins when the agent goes idle
+or when the room accepts the request, whichever is later. Running
+background work keeps the agent from counting as idle.
+
+In **Settings → Room**, **Remind idle agents** defaults to on with a wait
+of 15 minutes. **Late reply notice** defaults to on with a wait of 5
+minutes. The sender’s notice is due once the notice wait has elapsed after the
+reminder. If the agent is busy when it is due,
+the room waits until the agent is quiet again. With reminders off the
+notice wait starts at the later of the quiet start and the request. A stopped
+agent or one that needs attention can trigger a notice to the sender
+instead. A reply closes the receipt and ends these checks.
+
+These checks run before the deadline and are tracked in memory. The actual
+deadline still has its own durable action.
 
 ## Connection recovery
 

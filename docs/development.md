@@ -1,51 +1,45 @@
 # Develop Teamup from source
 
-The development helper builds Teamup in this checkout without installing a
-development executable in your home directory. It keeps generated files under
-the ignored `build/dev` directory. Run these commands from the repository root
-with Go installed. Building the Web UI also requires Node.js and npm.
+Run these commands from the repository root with Go installed. Building the
+Web UI also requires Node.js and npm.
 
 ## Prepare a project
 
 ```sh
 go run ./cmd/teamup self-update --from .
-teamup init
-teamup install --from . --core
-teamup check
+teamup setup --from . --connect codex
+teamup members
 ```
 
-`bootstrap` builds the `teamup` manager and `teamup-core` server, initializes
-the current directory if necessary, installs the core in `.teamup`, and turns
-on on-demand startup for a new project. It does not change an existing
-project's on-demand preference. The helper targets the invoking working
-directory by default. From the source checkout, target another project with:
+The first command builds and installs the manager in `~/.local/bin`. Add that
+directory to your PATH if needed. Setup initializes the project, installs its
+core, connects Codex and starts the room. Replace `codex` with `claude`,
+`copilot`, `opencode` or `antigravity` to connect another app. Start or
+resume that app in the project, then use `teamup snapshot` to see who joined.
+
+To prepare a different folder and install its core separately, run these
+commands from that folder.
 
 ```sh
 cd /path/to/project
 teamup init
 teamup install --from /path/to/checkout --core
-cd /path/to/project && teamup check
+teamup check
 ```
 
-Paths supplied to `--project` may be relative to the current directory. Use
-the same option with later project commands. The `teamup` wrapper runs the
-development manager against the chosen project, so you do not need to adjust
-`PATH` or locate the generated executable:
+To add the optional Web UI from the checkout used in the first example, run
+these commands.
 
 ```sh
-teamup help
-teamup connector codex install
-teamup members
+teamup install --from . --plugin webui
+teamup open
 ```
 
-If you change the manager or core source, stop the project server and close
-active connector sessions before running `bootstrap` again; Teamup refuses to
-replace a core while they are active. The selected core path stays the same,
-but test connector behavior after a source change. Room data remains
-under `.teamup`, and rebuilding does not intentionally create a new room.
-Breaking source changes may reject an older development room database; back
-up `.teamup` before upgrading and see the [recovery guide](recovery.md) if
-startup fails.
+Before replacing the core, stop the project server. Close or reconnect
+existing app connectors when upgrading so their next connection runs the new
+build. Rebuilding preserves the room's identity and data under `.teamup`.
+Back up the room before upgrading and see the [recovery guide](recovery.md)
+if startup fails.
 
 ## Build and install optional plugins
 
@@ -55,7 +49,6 @@ third-party notices. You do not need to copy these files or select a manifest
 yourself:
 
 ```sh
-teamup install --from . --plugin session-manager
 teamup install --from . --plugin session-manager
 teamup start
 teamup plugin enable teamup.session-manager
@@ -68,16 +61,6 @@ worker launch fails, read the worker command result; the session manager's
 service log, `.teamup/logs/plugins/teamup.session-manager.stderr.log`, may
 contain additional diagnostics.
 
-`build-plugin` prints the bundle directory under `build/dev/bundles/`.
-`install-plugin` builds that bundle and installs an independent copy into the
-chosen project's `.teamup/plugins` directory; it does not enable the plugin.
-To try the Web UI:
-
-```sh
-teamup install --from . --plugin webui
-teamup open
-```
-
 The Web UI plugin build automatically runs its npm install and frontend build
 before compiling the Go executable. You need no separate asset step.
 
@@ -85,15 +68,13 @@ For supported managed harnesses, install the session-manager bundle and use
 `teamup agent add` with the exact native conversation ID. See the
 [plugins guide](plugins.md) for enrollment.
 
-To install a plugin into another project, pass `--project` before the helper
-command:
+To add the Web UI to another initialized project, run the install from that
+folder with the source checkout's path.
 
 ```sh
 cd /path/to/project
-teamup init
-teamup install --from /path/to/checkout --core
-cd /path/to/project && teamup install --from /path/to/checkout --plugin webui
-cd /path/to/project && teamup open
+teamup install --from /path/to/checkout --plugin webui
+teamup open
 ```
 
 Installing an updated service bundle preserves enablement. A running server
@@ -123,7 +104,7 @@ The command prints the saved path under `.teamup/logs/profiles/`. Open it with
 text summary. CPU recording defaults to 30 seconds and accepts 1–120 seconds.
 Use `--out PATH` to choose another destination and `--json` for the path and
 size as JSON. The command refuses to overwrite an existing file. Run
-`teamup help diagnostics profile` for syntax. Restart without
+`teamup help check profile` for syntax. Restart without
 `TEAMUP_PROFILING=1` to turn profiling off.
 
 ## Check and clean development builds
@@ -134,8 +115,7 @@ go test ./...
 go clean
 ```
 
-`clean` removes only generated files under this checkout's `build/dev`. It
-does not remove a project's `.teamup` state or its installed plugin copies.
+`go clean` leaves the room and its installed plugins under `.teamup` in place.
 To preview a project's complete Teamup cleanup, use
 `teamup delete --dry-run` before `teamup delete`.
 
@@ -172,7 +152,7 @@ environment. Select them with the runner instead, which reads
 ./scripts/live-test.sh copilot --dry-run
 ./scripts/live-test.sh copilot
 ./scripts/live-test.sh codex --tier extended --yes --max-turns 25
-./scripts/live-test.sh --candidate qwen
+./scripts/live-test.sh --candidate amp --dry-run
 ```
 
 The default tier is `smoke`, a bounded ordinary journey per harness (for
@@ -205,7 +185,7 @@ the boundary before pushing; CI runs the same script:
 ./scripts/check-plugin-boundary.sh
 ```
 
-For packaging and command details beyond the helper, run
+For packaging and command details, run
 `teamup help install` or the relevant contextual help page.
 
 ## Agent message queries and checkpoints

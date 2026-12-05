@@ -1,15 +1,11 @@
 # Quick team
 
-Changelog: 2026-10-30 — Seen, reply receipts and private Teamup mail replace
-acknowledgments and notices.
-
 This is the smallest useful Teamup setup: one local room for one project and
-one or more existing coding-agent conversations. Teamup does not own those
-conversations. A Web UI, session manager, and remote bridge are optional
-separate components.
+one or more existing coding-agent conversations. The Web UI and Agent manager
+are optional plugins.
 
-Codex, Claude Code, GitHub Copilot CLI and OpenCode are supported on Linux
-x86-64, with different feature limits. See the [harness support matrix](harness-support.md)
+Codex, Claude Code, GitHub Copilot CLI, OpenCode and Antigravity are supported
+on Linux x86-64, with different feature limits. See the [harness support matrix](harness-support.md)
 for those limits, tested versions and experimental integrations. Tested
 versions are not an allowlist: Teamup reports encountered compatibility
 problems rather than rejecting a version number. `teamup check` lists
@@ -65,7 +61,8 @@ created when the selected core first needs it. First server startup creates
 the room, owner, and `global` channel. On-demand mode is persistent project
 configuration. Only use starts the server: an agent's Teamup tool call, a human
 chat command that changes the room (such as `send`, `seen` or `dismiss`),
-a Web UI action or `teamup server ensure`. A connector's heartbeat, status report
+a Web UI action or `teamup server ensure`. Live trusted browser tabs also
+keep an on-demand room awake. A connector's heartbeat, status report
 or event stream never starts it, and neither does reading the room. The
 `members`, `channels`, `snapshot`, `history`, `inbox` and `show` commands report
 when the server is stopped and leave its idle timer alone. The server stops itself once
@@ -98,8 +95,8 @@ Change one value with `teamup config set <key> <value>`. After editing the
 files by hand, run `teamup config reload`: it applies everything at once, or,
 when any file has a problem, prints “Nothing applied.” and one line for each
 problem. A write is refused while a hand edit is waiting for a reload, so the
-edit is never overwritten. A server that can't load its files doesn't start,
-and says why for each problem.
+edit is never overwritten. On startup, the room reports unusable settings and
+applies the valid ones. A malformed `settings.json` prevents startup.
 
 Change the idle timeout with `teamup config set idle_timeout_ms 1800000`. It
 applies when the server next starts. A server that was started but never used
@@ -157,6 +154,9 @@ teamup connector copilot install
 
 teamup connector opencode install --dry-run
 teamup connector opencode install
+
+teamup connector antigravity install --dry-run
+teamup connector antigravity install
 ```
 
 The Claude command adds one ownership-marked `teamup` entry to `.mcp.json` and
@@ -191,7 +191,10 @@ Copilot command installs the Teamup-owned project extension under
 project extensions with `/experimental on`, and review the extension before
 loading it. The OpenCode command installs one checksummed dependency-free
 plugin at `.opencode/plugins/teamup.js`; OpenCode auto-discovers it, so Teamup
-does not edit `opencode.json` or install an npm/Bun package.
+does not edit `opencode.json` or install an npm/Bun package. The Antigravity
+command adds Teamup’s MCP entry and hooks under `.agents/` and allows
+`mcp(teamup/*)` in your Antigravity user settings. Restart Antigravity and
+choose **Yes, I trust this folder** if asked.
 
 Connector installation records the intended room ID and launches the
 project-aware `teamup` manager. The manager selects that room's installed
@@ -295,11 +298,15 @@ then, its prompts and room tools only explain how to join, and nothing is
 enrolled. Once joined, the session reattaches at its first prompt after
 OpenCode starts, with no tool call. Opening a session without typing into it
 does not reattach it, because OpenCode does not yet tell plugins which session
-is open (upstream anomalyco/opencode#54329). That member stays
-reachable through OpenCode's native inbox until the session is deleted or the
-project plugin unloads. Channel instructions appear once in the first
-successful Teamup tool result. Subagent sessions do not become separate room
-members.
+is open (upstream anomalyco/opencode#54329). The bridge stops after an idle interval. The next prompt in that session
+can reconnect it. Channel instructions appear once in the first successful
+Teamup tool result. Subagent sessions do not become separate room members.
+
+Ask Antigravity to call the Teamup `join` tool with a caller-chosen
+`idempotency_key`. Teamup uses the session ID reported by Antigravity. A
+previously enrolled conversation can reattach on its next Teamup tool call.
+See the [support matrix](harness-support.md#existing-chats-and-activity) for
+the differences between hooks-only and tmux delivery.
 
 An already-running harness may need to reload its project configuration or be
 resumed after connector installation. Teamup never replaces an unresumable
@@ -327,17 +334,15 @@ Names are never shortened; large rosters may need a wide terminal.
 Embedded newlines, tabs and terminal controls in table values are shown as
 escapes rather than splitting rows.
 
-The member roster reports server-owned `presence` (`online` or `offline`) and
-an agent's last observed `activity` (`idle`, `busy`, `waiting`, `unavailable`
-or `unknown`). An undated unknown reads "Not reported yet". The activity's
-"seen … ago" is the age of an observation, not how long the agent has been
-in that state. Humans have no agent activity. Historical observations have
-a `last` prefix, and `LAST ONLINE` is explicitly UTC; this is history, not
-proof that the agent is still working. A newly attached session
-keeps that history until it publishes its own observation. History is
-in-memory and can disappear on restart, dismissal or memory pressure.
+The member roster reports room presence (`online` or `offline`) separately
+from agent activity. For an existing chat, the activity is the last
+observation, such as `busy` or `idle`. "Not reported yet" means there has
+been no observation. The "seen … ago" time gives the age of that observation.
+For a managed worker, the column shows the worker state, such as `working`,
+`idle`, `limited` or `stopped`. People have no agent activity. The `last`
+prefix marks a historical observation, and `LAST ONLINE` is in UTC.
 The `STATE` column keeps membership and Pause separate from presence
-(`active+paused` means wake-ups are paused).
+(`active+paused` means room mail delivery is paused).
 
 Runtime columns show model/effort, estimated context use, each shared limit
 window's use and relative reset time, and branch. Each historical runtime
@@ -396,7 +401,7 @@ each recipient's read state, `not seen` at first. It never waits for reading,
 work completion or a reply. Messages remain readable immediately; connectors
 choose when to land mail in the agent's conversation. Urgent mail is due at
 once; normal and low mail follow their configured delays. A low send uses
-`--priority low`; the Web UI offers Normal and Urgent.
+`--priority low`; the Web UI offers Normal, Low and Urgent.
 
 Whole messages presented by inbox and message tools report Seen. Excerpts,
 counts and raw fetches do not. Seen and reply receipts belong to the room;
@@ -441,27 +446,17 @@ can act receives one private Teamup reminder; otherwise the sender receives
 one private Teamup message explaining why. People never receive deadline
 reminders. A reply, including a late reply, records Replied.
 
-When a managed Codex worker's turn fails for a temporary reason (the model is at capacity, a rate limit, a
-connection failure), its activity shows Unavailable with the retry time, and the connector starts a turn with a wake
-on a doubling backoff while the worker has unread mail. Two optional keys bound that backoff:
+Before the deadline, the room can remind an idle managed agent that owes a
+reply, then notify the sender if the reply is still outstanding. See
+[early idle reminders](message-delivery.md#early-idle-reminders).
 
-| Key | Default | Range |
-|---|---|---|
-| `wake_retry_min_ms` | 60000 | 1000–3600000 |
-| `wake_retry_max_ms` | 900000 | 60000–86400000, and at least `wake_retry_min_ms` |
+A managed worker with a known usage reset time can wait for that reset. The
+Web UI’s **Try now** action lets an operator retry sooner. Inspect the
+worker’s reported reason if it needs attention.
 
-A failure that waiting cannot fix (sign-in, a usage limit, a refused request) is retried only by someone sending the
-worker a direct message.
-
-The earlier keys `wake_reminder_interval_ms`, `wake_coalesce_ms` and
-`low_wake_after_ms` are removed, and a config that still has one is refused
-with a message naming its replacement. To upgrade a running room: stop the
-server, delete those keys from the project config (set the new ones if you
-want other values), apply the database migration by hand, then start the
-server. Entries that were unread before the upgrade start uncovered, so each
-recipient may get one wake right after the restart. If the response is
-lost, retry the identical command with the `--idempotency-key` it printed:
-the same key and content return the same message.
+If a send response is lost, retry the identical command with its printed
+`--idempotency-key`. The same key and content return the same message while
+the key is still retained.
 
 Read history, your unread mail, or live room events with:
 
@@ -511,11 +506,7 @@ teamup delete-channel chn_REPLACE_WITH_CHANNEL_ID
 Teamup asks you to type `yes`; scripts may use `--yes --json`. The Web UI also
 offers an owner-only Delete action with a warning. Deletion removes the channel
 and its local messages, instruction, and cohort, but does not
-dismiss workers or erase messages already delivered to a coding agent or
-remote service. If an external send is still running, deletion may return
-`channel_busy` without removing the channel; try again after it settles.
-If it reports `channel_cleanup_pending`, the room deletion already committed;
-the first-party bridge still needs to finish clearing its local copy.
+dismiss workers or erase messages already delivered to a coding agent.
 
 ## 6. Stop or remove integration
 
@@ -525,6 +516,7 @@ teamup connector claude uninstall
 teamup connector codex uninstall
 teamup connector copilot uninstall
 teamup connector opencode uninstall
+teamup connector antigravity uninstall
 ```
 
 `teamup stop` does not change the on-demand setting, kill BYOC harnesses, or
@@ -533,7 +525,8 @@ progress, and it stays down until the next Teamup use (with on-demand on) or the
 next `teamup start`. Connector heartbeats do not restart it; the command's
 output says what will. Uninstall only connectors
 you actually installed; it removes Teamup-owned project bootstrap, not harness
-history.
+history. Antigravity uninstall leaves the user-level Teamup permission rule
+in place.
 
 Use `teamup config set on_demand false` only when you intend to change the persistent
 activation preference. `teamup stop --force` is an explicit last resort

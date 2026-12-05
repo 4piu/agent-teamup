@@ -1,12 +1,9 @@
 # Optional plugins
 
-Changelog: 2026-10-30 — Seen, reply receipts and private Teamup mail replace
-acknowledgments and notices.
-
 The `teamup` manager dispatches project commands to that project's
 `.teamup/bin/teamup-core`. Optional components are separate bundles selected
-per project. Installing a bundle does not enable it or grant it access to the
-room. No user-level plugin registry is used.
+per project. Terminal installation selects a bundle and leaves its enablement as it was.
+Each project has its own plugin selection.
 
 The [Teamup installer](quick-team.md#1-initialize-the-room) offers the Web UI
 and Agent manager. You can add them later from a release, or use the
@@ -28,7 +25,8 @@ Room operators can install packages in the Web UI.
    **Install**, or **Replace** if you already have that plugin.
 
 Use **Choose a file…** in the same section to install a package you already
-downloaded. The review step is the same.
+downloaded. The review step is the same. A newly installed service is enabled.
+Replacing an enabled service restarts it. A disabled service stays disabled.
 
 From the terminal, run `teamup install 'https://example.com/my-plugin.zip'`
 in your project folder, substituting the publisher's HTTPS package address.
@@ -123,18 +121,19 @@ revoked or expires. Clearing or losing the browser cookie can require
 pairing again even when server trust has no expiry. The code changes every
 ten minutes and after each use; ten wrong codes lock pairing until the next
 scheduled ten-minute window. A successful pairing changes the code but does
-not reset the window's failed guesses. Settings → Trusted browsers shows the
-current code, lists paired browsers with when they were added and last used,
-renames or revokes them (including the one you are using), and can turn on
-expiry for a browser not opened for a chosen number of days. Trust has no
-expiry by default. Revoking a browser closes its authenticated streams and
+not reset the window's failed guesses. In **Settings → Access**, **Pair a browser**
+shows the current code and lets you set automatic revocation for future
+pairings. **Trusted browsers** lets you rename or revoke an existing browser
+and change its inactivity limit. By default, trust has no expiry. Revoking a browser closes its authenticated streams and
 refuses new calls; its page stays open for repair. Work already admitted
 is not undone.
 The server keeps running until you press `Ctrl-C`, even if no browser opens
 or you close the tab.
-While a tab is connected, you are using the project, so the Web UI keeps an
-on-demand server awake regardless of its idle timeout setting and starts it
-again if it has stopped; with no tab connected, the server can stop as usual.
+A live trusted tab keeps an on-demand room awake. After all tabs are closed,
+the launcher stops recording use when the last tab lease expires, within
+three minutes. With on-demand startup enabled, an explicit action such as
+sending a message can start a stopped room. Passive traffic such as reading
+history or reconnecting the live stream never starts it.
 On a remote machine (SSH, VS Code Remote), forward the printed port and open
 `127.0.0.1:<port>`; with the default binding, other host names are refused.
 By default its listener chooses an available IPv4 loopback port on first
@@ -156,39 +155,10 @@ and its path prefix is kept on every request. The proxy must pass the
 original `Host` and the whole path through unchanged; the Web UI does not read
 `Forwarded` headers. Changing the public address or prefix may require
 pairing again. Each project behind one proxy keeps its own browser trust.
-The earlier sign-in link (an address ending in `#secret`) no longer works.
-Each person's ⋯ menu holds their
-actions (message, pause, rename, remove from room); "Add agent" is the ＋ in
-the People header; plugins are under Settings. Worker controls appear only
-when the session-manager service is installed, enabled, and ready. The Web UI displays
-observed harness/model choices and marks unavailable choices. It can show
-bindings and offer Pause for supported managed Codex and Claude workers;
-Stop task appears only for a Codex worker while Pause is pending. The manager
-still checks each action against current worker state. The Web UI does not
-edit arbitrary third-party plugin settings. A channel's pencil opens its
-name, description, instruction and agents with one Save; saving an emptied
-instruction clears it. New channel can set the first instruction too: the UI
-creates the channel, then sets its instruction, and says so if only the first
-step succeeded. Member pictures are generated in the browser, nothing is
-fetched. A member's Edit details offers other pictures; the choice is saved in
-`.teamup/plugin-config/teamup.webui/active/avatars.json`, so every browser
-and launch for the project shows it. The Web UI's project alias is shared by
-browsers through `project.json` in the same directory; it does not change the
-project's identity in the CLI or agents. Only the Web UI uses it. A member without
-a choice gets a picture drawn from its member ID. The owner's order for the channel and
-member lists is saved the same way, in `sidebar-order.json` in that directory:
-one document with both lists of IDs, replaced whole under a revision, so a
-second browser's stale move is refused with the current order and repeated
-rather than merged. It is read on load, after the browser's own save and when the window
-gains focus; agents never see it and it changes nothing about messaging or
-membership. The file is at most 256 KiB (about 8,000 IDs in total): a larger save is refused
-with `order_too_large` and the saved order is kept, and a larger file on disk is
-reported like an invalid one and never reset. Turning on the bell shows a test
-notification, so a browser or system setting that hides notifications shows
-up right away; the speaker beside it turns the short chime on or off. If a channel-create response is
-lost, the UI keeps that exact submitted draft for an explicit retry; it does
-not resubmit automatically or reuse its request identity for a different
-draft.
+Use a member’s ⋯ menu for available actions. **Add agent** is the ＋ in the
+Members heading when the Agent manager is ready. The member menu shows worker
+actions based on the worker’s state and the app’s capabilities. See
+[Session manager](#session-manager).
 
 The search box centered in the app banner (or `/`) searches message text in
 all channels by default. Results appear in a scrollable dropdown and load more
@@ -207,10 +177,11 @@ tooltip names both status and connection.
 Status changes neither delivery nor alerts.
 The pencil beside it edits your nickname and avatar directly; no menu is needed.
 The profile menu sets automatic away after inactivity (10 minutes
-by default; Off or 5/10/15/30/60 minutes). Keyboard, pointer and focus activity
+by default, with choices from 5 minutes to 1 hour or **Never**). Keyboard, pointer and focus activity
 restore an automatic away, but never override a Busy or Away you chose.
-Tabs share activity within this browser; devices can briefly disagree until
-your next input. Turning automatic away off does not itself clear Away.
+Tabs share activity within a browser. The room also checks for recent
+activity on your other devices before accepting automatic Away. Turning
+automatic away off leaves your current status in place.
 
 Settings → General → “Send messages with” chooses Enter or Ctrl+Enter / ⌘+Enter.
 The default is Ctrl+Enter / ⌘+Enter. Shift+Enter always adds a new line;
@@ -239,26 +210,14 @@ new tab. Other types, including HTML, SVG and PDF, download. Every file also
 has a download icon. Long file names stay on one line; hover for the full name.
 Replies, search and For you show attachment counts rather than file previews.
 
-The banner keeps the title, sound, notifications, Channels/Members on phones,
-and Settings. Theme, accent colour and project rename live only in Settings → General.
-The accent is one of six presets (Teal, the default, Blue, Violet, Rose, Amber and Slate),
-chosen under Appearance next to the theme and remembered by each browser for each
-project address (key `teamup.webui.v1:` plus project ID, public prefix and name). A stored
-value that is not a preset is kept as it is, Teal applies, and a notice names the Accent
-colour setting until you pick a preset; blocked or full storage keeps the choice for the
-tab only, with a notice. The colours, radii, type sizes, shadows, layers, spacing and
-motion of the whole page come from design tokens (`tokens.css`, `accent-presets.css`), and
-a test rejects a raw value anywhere else, custom properties included. The project name is shown there too. Save without changing it just closes
-the rename dialog. Settings tabs scroll sideways
-when needed. Search previews show up to three lines; open a result for its body.
-Settings and channel-details drawers close on Escape or a click outside.
-Their attachment lists also load more automatically when you reach the bottom.
+Change the theme, accent colour and project name in **Settings → General**.
+Select an accent under **Appearance**. The browser remembers your choice
+for that project address.
 
-Room-wide instructions live in Settings → General, separately from channel
-instructions. Everyone can read them; an operator can edit or clear them with
-the pencil button. Save is explicit. If someone else edits while your draft is
-open, compare the current version before choosing which draft to save. After an
-uncertain save, refresh before trying again.
+**Room instructions** are separate from channel instructions. Operators edit
+them in **Settings → Room**. Other members can read them in **Settings →
+General**. Save your changes explicitly. If someone else edits while your draft
+is open, compare the saved version before trying again.
 
 New rooms start with concise collaboration guidance. Existing rooms are not
 backfilled: an operator must initialize their instructions. Agents receive the
@@ -275,13 +234,6 @@ files; they do not measure the filesystem. Removing a file requires
 confirmation and is permanent: its message and metadata stay, marked removed.
 Copies already opened or downloaded cannot be recalled. Channel deletion also
 deletes its files; files otherwise have no automatic age-based cleanup.
-
-Only the Web UI's actions count as use of the room: sending, dismissing,
-changing settings, pausing. Viewing, scrolling history and the live stream do
-not. So an open but unused tab does not keep the server running. When the server
-stops, the tab cannot start it again. It shows "disconnected; the room may be
-stopped" with the command to start it (`teamup start`, or open the Web UI
-again). It says "stopped" only after it saw an explicit stop.
 
 ## Session manager
 
@@ -332,7 +284,9 @@ To enroll an existing conversation, use its exact native conversation ID:
 teamup agent add --template TEMPLATE_ID --adapter ADAPTER_ID --conversation NATIVE_ID --name "Agent name"
 ```
 
-For Codex, use its thread ID. For OpenCode, use its root-session ID.
+For Codex, use its thread ID. For OpenCode, use its root-session ID. For
+Copilot CLI and Antigravity, use the app’s session ID. Managed Claude Code
+workers start in new conversations.
 The native conversation remains owned by its harness and survives Teamup
 process loss.
 
@@ -347,63 +301,25 @@ teamup agent list
 teamup agent history MEMBER_ID
 teamup agent pause MEMBER_ID
 teamup agent resume MEMBER_ID
-```
-
-Use the member ID from `teamup agent list --json`. These commands accept
-`--json` for structured output. The list reports current state and history
-shows the outcomes of admitted commands.
-
-Pause is available for managed Codex and Claude workers. The first Pause
-cancels queued-but-not-started messages admitted before its fence. It returns
-`pausing` while any current task finishes, then releases the controller and
-reports `paused`. Pause does not interrupt that task or remove the worker or
-native conversation. New messages sent while paused remain in Teamup's durable
-pending queue; replaying the same Pause does not clear them. On safe resume the
-worker receives the complete timestamped backlog in original order, and its
-controller and room attachment must be ready before delivery resumes. Resume
-does not restart an interrupted task.
-
-A failed Pause blocks native delivery while safe cleanup retries. A live task
-is not interrupted; a lost controller must be verified gone and its ownership
-released. Successful cleanup returns the same worker to `paused`, ready for
-explicit Resume. If cleanup cannot be proved, inspect the worker rather than
-starting a replacement conversation.
-
-Managed release blocks further native input before stopping a controller. If
-Copilot or OpenCode cannot finish draining admitted work, release fails and
-retains the controller; input may remain blocked. Inspect its state and retry
-release after the task is idle. This does not add Pause or Stop task support
-for either harness.
-
-Copilot onboarding waits for validated room attachment and completion of its
-setup turn, with no default task-duration deadline. The setup instruction asks
-the agent to finish that turn after reviewing context. Protocol setup and
-owned cleanup still have bounded waits; failed communication triggers cleanup
-even before the worker is ready. Unverified termination or connector cleanup
-retains the owned handles and an uncertain result for inspection. No user
-timeout setting or public ACP Stop task control is added.
-
-For a Codex worker in `pausing`, you can separately request interruption:
-
-```sh
 teamup agent stop-task MEMBER_ID
+teamup agent stop MEMBER_ID
+teamup agent start MEMBER_ID
 ```
 
-Stop task is available only for Codex in this state. It reports success only
-when Codex confirms that the exact active task ended as interrupted. Success
-confirms interruption of the exact turn, not that every command it started has
-exited. The worker stays pausing until its controller is released; commands
-may continue during that interval. The paused state confirms controller
-release. Processes left running after an abrupt harness shutdown are a
-harness-owned limitation, outside Teamup's cleanup guarantee. If the result is
-uncertain, inspect the native conversation and worker before taking another
-action. This control does not dismiss the worker. A disposable Codex
-managed test verified Pause, exact-turn Stop task, and Resume against the
-native controller with a test delivery fence. A separate disposable live Web
-UI check with Codex CLI `0.160.0` and `gpt-5.6-luna`/low verified a busy task,
-Pause fencing, a later queued message, exact-task Stop, and release into paused
-state without changing the binding, member, or native conversation. Its room,
-native home, and processes were removed.
+Use the member ID from `teamup agent list --json`. The list reports current
+state. History shows the outcomes of admitted commands.
+
+**Pause room delivery** holds new room mail while the current task can
+continue. **Resume room delivery** lets the connector deliver waiting mail on
+its normal schedule. **Stop task** requests interruption of the current
+native task and leaves the worker attached. An interrupted task may have
+started commands that are still running.
+
+**Stop** shuts down the owned app and preserves its conversation and room
+membership. **Start** reopens that same conversation. An uncertain stop
+requires inspection before another controller can take over. The member
+menu also exposes **Clear**, **Remove**, model selection and **Compact**
+according to the app’s [supported controls](harness-support.md#managed-workers).
 
 Managed spawn/enroll prepares Teamup-owned connector material automatically
 before launch. Do **not** run `teamup connector <harness> install` for a
@@ -468,8 +384,8 @@ running worker.
 Starting several Claude workers at the same instant can make some of them fail. The
 session manager therefore starts Claude workers at least `managed_claude_launch_gap_ms` apart, one launch after another
 in the order they were asked. The key is optional in the plugin's settings file; the default is `3000` (3 seconds), and the
-range is `0` to `60000`, where `0` starts them without waiting. Owner Resumes and automatic restarts after a server start
-share the gap, so the fourth of four Resumes waits about nine seconds by default. The value is read when the service
+range is `0` to `60000`, where `0` starts them without waiting. Manual starts and automatic restarts after a server start share the gap, so
+the fourth of four simultaneous requests starts about nine seconds later by default. The value is read when the service
 starts, so changing it takes effect after the same disable and re-enable, or server restart, as the other settings.
 
 Without a `teamup_binary` override, managed workers use this room's installed
@@ -506,4 +422,4 @@ no project enablement. Removing a selection does not delete active plugin
 configuration. `teamup delete --dry-run` previews recognized project-owned
 plugin configuration trees, including private files without printing their
 contents. `teamup delete` requires confirmation and removes those trees with
-the project, while preserving provider-native conversations. 
+the project, while preserving provider-native conversations.

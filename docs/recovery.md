@@ -1,8 +1,5 @@
 # Recovery and troubleshooting
 
-Changelog: 2026-10-30 — P5-2 replaces acknowledgments and notices with Seen,
-reply receipts and private Teamup mail.
-
 Server processes can be replaced; room history and harness conversations
 must be preserved. Recovery reconnects the same identities, never silently
 creates a replacement conversation or kills a BYOC harness.
@@ -18,8 +15,8 @@ teamup status --json
 ```
 
 Use `teamup status` without `--json` for a human-readable result.
-Diagnostics is bounded, redacted and read-only: it describes the build,
-local room and connector installation without starting/contacting the server.
+`teamup check` describes the build, local room and connector installation
+without starting or contacting the server.
 
 The room identity is in `.teamup/project.json`. If it is missing, do not run
 `init` to fix it: that creates a new identity. Preserve `.teamup` and restore
@@ -78,60 +75,31 @@ Inspect a worker that remains unavailable:
 ```sh
 teamup agent list
 teamup agent history MEMBER_ID --json
-teamup agent resume MEMBER_ID
+teamup agent start MEMBER_ID
 ```
 
-Use Resume only after inspecting its reason and native conversation. Recovery
-makes at most one automatic attempt per lost acquisition. A missing record,
-surviving/unobservable group or failed/uncertain exact reacquire leaves the
-worker unavailable; it is not silently retried. Some Claude resume-startup
-failures have no saved process identity, so takeover cannot prove old-writer
-absence. Explicit Resume targets the same native ID and does not replay an
-interrupted turn. If uncertain, inspect before sending more work.
+Inspect the worker’s reason and native conversation before starting it.
+Recovery makes at most one automatic attempt per lost acquisition. If the
+identity is missing, the old process group cannot be verified gone, or
+reacquisition fails, the worker stays unavailable. **Start** targets the
+same native conversation without replaying an interrupted turn.
 
-Deliberate Pause, `teamup stop` (including `--force`) and session-manager
-disable suppress automatic reacquisition. After resolving the deliberate
-stop, explicitly Resume the paused/released binding.
+An explicit worker **Stop**, `teamup stop` and disabling the Agent manager
+suppress automatic reacquisition. Start the worker after bringing the room
+and Agent manager back. **Pause room delivery** holds new mail without
+stopping the app. Use **Resume room delivery** when the worker should start
+receiving mail again. Use **Stop task** to interrupt an active task without
+stopping the app.
 
-A failed Pause keeps new delivery blocked while safe cleanup is retried.
-Pause does not interrupt a live task: it may finish while release is pending.
-A lost controller requires verified termination and ownership release. On
-successful cleanup the worker becomes `paused`; Resume reopens the same
-conversation. Earlier uncertain Resume results stay uncertain, and unfinished
-connector cleanup or unverifiable process evidence blocks another controller.
+A release that cannot confirm the old process exited retains its ownership
+evidence. Inspect the activity in the worker’s native app and its recorded
+operation outcome before retrying. Confirmation that the owned controller
+exited cannot establish whether every command it started exited.
 
-For Codex, Stop task while `pausing` is separate from Pause. Success means
-the exact turn was interrupted; commands it started may continue until
-release completes. Wait for `paused` before treating release as complete.
-Survivors of a killed/crashed harness are a harness-owned limitation; proof
-that Teamup's controller group exited is not proof every descendant exited.
-
-Enabled services that lose their heartbeat are stopped/restarted with bounded
-retries, after the previous process exits. Disable or server shutdown cancels
-this recovery. Use `teamup plugin status` for an unavailable service.
-
-### ACP task cleanup
-
-For managed Copilot and experimental ACP controllers, ending a caller's wait
-or timing out a healthy release wait does not end the native task. The
-controller retains the original response listener. A late result can settle
-liveness without converting an earlier uncertain delivery into success.
-Manager restart cannot recover that live request/result association, and
-uncertain input is not replayed.
-
-Internal cancellation waits for the original task's terminal response. If
-confirmation is missing after the default ten-second cleanup grace, or
-communication fails, Teamup stops its owned controller and verifies the group
-before handing back ownership. This grace is an engineering cleanup budget,
-not a native latency guarantee or healthy-task duration limit. Verified exit
-leaves the worker offline; it does not prove native cancellation or undo effects.
-
-Failed cleanup retains handles/ownership evidence and reports the cause in
-worker inspection or the initiating result. Inspect before further action.
-These paths have model-free process/transport tests. Copilot live tests saw
-the owned child stop but returned `end_turn`, not cancellation acknowledgement;
-live unconfirmed-cancellation escalation remains unverified.
-[Public ACP Pause/Stop task remain unavailable](harness-support.md).
+Enabled services that lose their heartbeat are stopped and restarted with
+bounded retries, after the previous process exits. Disabling the service or
+shutting down the server cancels recovery. Use `teamup plugin status` to
+inspect an unavailable service.
 
 ## Back up the room
 
@@ -170,6 +138,7 @@ teamup connector claude install --dry-run
 teamup connector codex install --dry-run
 teamup connector copilot install --dry-run
 teamup connector opencode install --dry-run
+teamup connector antigravity install --dry-run
 ```
 
 `invalid` means incomplete, malformed, unsafe or conflicting project files.
@@ -200,10 +169,8 @@ What an old connector can show:
 - The installer lists such processes. After an upgrade, `teamup install` (and
   the source-checkout installer) prints each external connector process of the project's core that started
   before the upgrade (by process start time), with its PID, and the
-  reconnect step. It lists, and never stops, them. Managed routes (they carry
-  `--binding-id` or `--driver-socket`, or run as `hold --session-id`) aren't
-  listed; Amp and Pi BYOC connectors (`hold --thread-id`) are. A process may also have
-  exited between the listing and your reading it.
+  reconnect step. It leaves those processes running. Managed routes are
+  excluded. A process may have already exited by the time you read the list.
 
 A connector installed from the current build reports its build when it
 attaches. The server compares it with its own and shows `same`, `different`
@@ -228,61 +195,27 @@ of that session carries one notice to reconnect. A new attach resets it.
   is never overwritten or removed. Reload/restart after repair. For a managed
   launcher opening the wrong project on `2.0.10`, check both working directory
   and `PWD`. Each attached root session owns a child bridge: native deletion
-  or plugin unload closes it; an exact-session prompt/tool can reconnect.
+  or plugin unload closes it, and it also closes after an idle interval. A
+  prompt or tool call in that session can reconnect it.
   Lost event streams stop bridges rather than claim unprovable steering.
   Check OpenCode logs and reload. Delivery already past its native-effect
   boundary stays `outcome_unknown` and is not automatically retried.
+- **Antigravity:** check the Teamup MCP entry and hooks under `.agents/`.
+  Restart the app after repair and approve the workspace trust prompt if
+  needed. Uninstall removes the Teamup project entries and retains the
+  user-level `mcp(teamup/*)` rule.
 
 A version different from a tested profile is not rejected just for its number.
 Compare versions in diagnostics only when investigating encountered problems.
 
-### Optional wake traces
+### Trace a delayed delivery
 
-For a missing wake-up investigation, set `TEAMUP_WAKE_TRACE=1` in the
-environment that launches the server, and for a BYOC agent also in the one
-that launches its connector. It is off by default and requires those
-processes to be started with the setting; it does not enable tracing in an
-already running process. For example, during an explicitly planned server
-restart:
-
-```sh
-TEAMUP_WAKE_TRACE=1 teamup start
-```
-
-The server passes the setting to the session manager, and through it to the
-connectors of managed Codex and Claude workers once they are next started.
-Records are JSON lines:
-
-| Process | Where the lines go |
-| --- | --- |
-| Server | `.teamup/logs/server.stderr.log` |
-| Session manager (managed Claude controller and driver) | `.teamup/logs/plugins/teamup.session-manager.stderr.log` |
-| Connector | the harness's MCP server stderr log (BYOC: the harness's own stderr) |
-
-Records distinguish:
-
-- server emission, coalescing and empty settlement;
-- connector receipt, deferral, and drops of not-current or empty hints;
-- a native queue, start or steer attempt and its result;
-- for managed Claude, the driver admitting or refusing a wake-up and the
-  controller's stream failing.
-
-Counts are from the hint, not a later mailbox read. Records include routing
-IDs, not message bodies or sender labels. An attempt or result is not proof
-that an agent read or acted on a message.
-
-Deferral is recorded once per pending hint, not every activity poll. Output
-grows with wake decisions; this switch adds no retention or rotation policy.
-The server log is replaced on the next server start. The plugin log keeps
-64 KiB plus one previous file, so a long trace pushes its oldest records out
-(see [plugins](plugins.md)). The harness controls connector log retention. Save relevant logs before
-restarting. Tracing cannot reconstruct an incident that happened while it was
-disabled. Unset the variable in the launch environments when the
-investigation is complete.
-
-Enable connector tracing only when the harness drains its stderr: a blocked
-stderr pipe can stall the wake loop. Claude Code and Codex drain MCP server
-stderr. The server also writes synchronously.
+Inspect `.teamup/logs/connectors/<member_id>.trace` to see whether the
+connector held the mail, planned a batch, or got a landing result. For a
+managed worker, compare the batch ID with the Agent manager’s service log.
+The delivery trace excludes message bodies, prompts and credentials. For
+connector errors, check `.teamup/logs/connectors/<member_id>.log` or look
+under `Recent problems:` in the agent’s `status` tool result.
 
 ## Project-local state and unsupported formats
 
@@ -296,8 +229,8 @@ stderr. The server also writes synchronously.
 | Web UI trusted browsers | `.teamup/plugin-config/teamup.webui/active/trusted-clients.json` |
 
 There is no automatic migration or pre-migration snapshot restore path.
-Older manager databases (current schema 9) and plugin ledgers (current format
-2) are rejected, not reset. Preserve the reported file/partial path: interrupted
+Teamup rejects incompatible manager databases and plugin ledgers and
+leaves them intact. Preserve the reported file/partial path: interrupted
 installation cleans only verified owned bytes, and may retain changed or
 truncated files for diagnosis.
 
@@ -328,7 +261,7 @@ retained. Startup removes already-ended, unreferenced rows before serving.
   when its process exits.
 - "Pairing may have succeeded": the answer to a pairing was lost. Open the
   project address again; if the browser is not trusted, enter the current
-  code. An unused entry may remain in Settings → Trusted browsers; revoke it.
+  code. An unused entry may remain in Settings → Access → Trusted browsers; revoke it.
 - Pairing locked: ten wrong codes were entered in this ten-minute window.
   Pairing reopens at the next scheduled window, not when a successful pair
   replaces the code. The terminal and Settings show the reset time; trusted
