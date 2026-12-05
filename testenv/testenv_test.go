@@ -30,9 +30,19 @@ var independentModules = []string{
 	"conformance/fixture-",
 }
 
-// Limit independent subprocess exceptions to the files that isolate them.
-var isolatedIndependentTests = map[string]string{
-	"plugins/webui/bootstrap_darwin_test.go": "command.Env = []string{}",
+// The independent Web UI test launches this utility with an empty environment.
+var isolatedWebUIGetconf = regexp.MustCompile(`(?m)^\tcommand := exec\.Command\("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"\)
+\tcommand\.Env = \[\]string\{\}
+\toutput, err := command\.Output\(\)$`)
+
+func startsSubprocess(relative string, data []byte) bool {
+	if relative == "plugins/webui/bootstrap_darwin_test.go" {
+		if call := isolatedWebUIGetconf.FindIndex(data); call != nil {
+			// Exclude only the verified call. Check both sides for other launches.
+			return subprocessPattern.Match(data[:call[0]]) || subprocessPattern.Match(data[call[1]:])
+		}
+	}
+	return subprocessPattern.Match(data)
 }
 
 func TestEverySubprocessTestPackageScrubsHostHarness(t *testing.T) {
@@ -62,11 +72,8 @@ func TestEverySubprocessTestPackageScrubsHostHarness(t *testing.T) {
 			return err
 		}
 		directory := filepath.Dir(relative)
-		if subprocessPattern.Match(data) {
-			isolation := isolatedIndependentTests[filepath.ToSlash(relative)]
-			if isolation == "" || !strings.Contains(string(data), isolation) {
-				spawning[directory] = true
-			}
+		if startsSubprocess(filepath.ToSlash(relative), data) {
+			spawning[directory] = true
 		}
 		if strings.Contains(string(data), "testenv.ScrubHostHarness()") {
 			scrubbing[directory] = true
