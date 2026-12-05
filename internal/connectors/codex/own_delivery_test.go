@@ -72,7 +72,7 @@ func TestP4cOwnQueueExecFailureIsRefusedWithDiagnostic(t *testing.T) {
 	if got.state != "failed" || !strings.HasPrefix(got.summary, "Codex couldn't be started: ") || !strings.Contains(got.summary, "no such file") || !strings.HasSuffix(got.summary, ".") {
 		t.Fatalf("exec failure = %+v", got)
 	}
-	got = runNativeQueue(context.Background(), ownQueueScript(t, "exit 0"), testThreadID, strings.Repeat("x", 131072))
+	got = runNativeQueue(context.Background(), ownQueueScript(t, "exit 0"), testThreadID, strings.Repeat("x", 4<<20))
 	if got.state != "failed" || !strings.HasPrefix(got.summary, "Codex couldn't be started: ") || !strings.Contains(got.summary, "argument list too long") {
 		t.Fatalf("E2BIG = %+v", got)
 	}

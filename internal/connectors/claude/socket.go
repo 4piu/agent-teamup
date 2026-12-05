@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package claude
 
@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/connectors/connectorchat"
 )
 
 const (
@@ -73,7 +75,7 @@ func (submitter *SocketSubmitter) Submit(ctx context.Context, prompt string) err
 		return &DriverError{Operation: "verify-peer", DefiniteNoEffect: true, Cause: errors.New("Claude messaging connection is not Unix-domain")}
 	}
 	peer, err := unixPeerCredentials(unixConnection)
-	if err != nil || peer == nil || peer.Uid != uint32(os.Geteuid()) || !processDescendsFrom(os.Getpid(), int(peer.Pid)) {
+	if err != nil || peer.uid != uint32(os.Geteuid()) || !connectorchat.ProcessDescendsFrom(os.Getpid(), peer.pid) {
 		return &DriverError{Operation: "verify-peer", DefiniteNoEffect: true, Cause: errors.New("Claude messaging peer is not the owning ancestor")}
 	}
 	deadline := time.Now().Add(socketSubmitTimeout)
@@ -108,17 +110,7 @@ func (submitter *SocketSubmitter) Submit(ctx context.Context, prompt string) err
 
 var _ TerminalSubmitter = (*SocketSubmitter)(nil)
 
-func unixPeerCredentials(connection *net.UnixConn) (*syscall.Ucred, error) {
-	raw, err := connection.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	var credentials *syscall.Ucred
-	var controlErr error
-	if err = raw.Control(func(fd uintptr) {
-		credentials, controlErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil {
-		return nil, err
-	}
-	return credentials, controlErr
+type socketPeer struct {
+	uid uint32
+	pid int
 }

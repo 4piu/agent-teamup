@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -44,11 +43,6 @@ func IsConversationID(value string) bool {
 	}
 	_, err := uuid.Parse(value)
 	return err == nil
-}
-
-// HookAddress is the abstract Unix socket address of a conversation's hook listener.
-func HookAddress(euid int, roomID, conversationID string) string {
-	return "@teamup-agy-v1-u" + strconv.Itoa(euid) + "-" + roomID + "-" + conversationID
 }
 
 // HookRequest is the one request line the hook command sends.
@@ -174,7 +168,11 @@ func hookExchange(ctx context.Context, stdin io.Reader, deps HookDeps, entry tim
 	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, hookConnectTimeout)
 	defer cancelDial()
-	connection, err := dial(dialCtx, HookAddress(deps.Euid, roomID, request.ConversationID))
+	address, err := resolveHookAddress(deps.Euid, roomID, request.ConversationID)
+	if err != nil {
+		return emptyHookAnswer
+	}
+	connection, err := dial(dialCtx, address)
 	if err != nil {
 		return emptyHookAnswer
 	}

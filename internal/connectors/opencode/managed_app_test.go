@@ -71,7 +71,7 @@ func TestManagedCatalogDiagnosticNamesTheApp(t *testing.T) {
 // answers it, as a host busy in the app's session load would.
 func unansweredLink(t *testing.T) (socket string, hello <-chan struct{}) {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "sf")
+	dir, err := os.MkdirTemp("", "sf")
 	if err != nil {
 		t.Fatal(err)
 	}

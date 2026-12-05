@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -173,32 +172,6 @@ func tmuxFailure(command string, err error) error {
 	}
 	uncertain := command == "send-keys"
 	return &DriverError{Operation: command, DefiniteNoEffect: !uncertain, OutcomeUnknown: uncertain, Cause: fmt.Errorf("Claude Code didn't take the mail: tmux %s failed (exit %d).", command, status)}
-}
-
-func processDescendsFrom(process, ancestor int) bool {
-	for steps := 0; steps < 256 && process > 0; steps++ {
-		if process == ancestor {
-			return true
-		}
-		data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(process), "stat"))
-		if err != nil {
-			return false
-		}
-		closing := bytes.LastIndexByte(data, ')')
-		if closing < 0 {
-			return false
-		}
-		fields := strings.Fields(string(data[closing+1:]))
-		if len(fields) < 2 {
-			return false
-		}
-		parent, err := strconv.Atoi(fields[1])
-		if err != nil || parent == process {
-			return false
-		}
-		process = parent
-	}
-	return false
 }
 
 var _ TerminalSubmitter = (*TmuxSubmitter)(nil)

@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package claude
 
@@ -14,8 +14,18 @@ import (
 	"time"
 )
 
+func testSocketDirectory(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func TestSocketSubmitterWritesAuthenticatedNativeMessage(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "claude.sock")
+	path := filepath.Join(testSocketDirectory(t), "claude.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +83,7 @@ func TestSocketSubmitterWritesAuthenticatedNativeMessage(t *testing.T) {
 }
 
 func TestSocketSubmitterFailsClosedWhenEndpointChanges(t *testing.T) {
-	directory := t.TempDir()
+	directory := testSocketDirectory(t)
 	path := filepath.Join(directory, "claude.sock")
 	first, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {

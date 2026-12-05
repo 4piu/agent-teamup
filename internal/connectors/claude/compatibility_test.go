@@ -39,7 +39,7 @@ case "$1" in
     printf '%%7 %s\n' "$TEAMUP_TEST_TMUX_PID"
     ;;
   load-buffer)
-    /usr/bin/cat >/dev/null
+    cat >/dev/null
     ;;
   paste-buffer)
     [ "${TEAMUP_TEST_TMUX_FAIL-}" != paste-buffer ]

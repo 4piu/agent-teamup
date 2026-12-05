@@ -122,10 +122,11 @@ func TestManagedURLPublishedBeforeHostLink(t *testing.T) {
 func TestManagedCatalogServedBeforeHostWelcome(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	directory := t.TempDir()
-	if err := os.Chmod(directory, 0700); err != nil {
+	directory, err := os.MkdirTemp("", "cp-")
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { os.RemoveAll(directory) })
 	socket := filepath.Join(directory, "s")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {

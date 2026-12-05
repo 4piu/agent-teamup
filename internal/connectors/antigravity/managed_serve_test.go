@@ -18,7 +18,7 @@ import (
 // host cannot answer the link's hello until that load returns. RunManagedMCP
 // must therefore list its 24 tools while the hello is unanswered.
 func TestRunManagedMCPListsToolsWhileTheLinkIsUnanswered(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "ag")
+	dir, err := os.MkdirTemp("", "ag")
 	if err != nil {
 		t.Fatal(err)
 	}

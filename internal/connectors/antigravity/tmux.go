@@ -1,11 +1,9 @@
 package antigravity
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -126,34 +124,8 @@ func newTmuxSubmitter(pane string, parent int) (*tmuxSubmitter, error) {
 		return nil, errors.New("tmux returned a different pane")
 	}
 	ancestor, err := strconv.Atoi(fields[1])
-	if err != nil || ancestor <= 0 || !processDescendsFrom(parent, ancestor) {
+	if err != nil || ancestor <= 0 || !connectorchat.ProcessDescendsFrom(parent, ancestor) {
 		return nil, errors.New("it isn't running this Antigravity")
 	}
 	return &tmuxSubmitter{run: execTmux(executable), pane: pane, settle: tmuxPasteSettleDelay}, nil
-}
-
-func processDescendsFrom(process, ancestor int) bool {
-	for steps := 0; steps < 256 && process > 0; steps++ {
-		if process == ancestor {
-			return true
-		}
-		data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(process), "stat"))
-		if err != nil {
-			return false
-		}
-		closing := bytes.LastIndexByte(data, ')')
-		if closing < 0 {
-			return false
-		}
-		fields := strings.Fields(string(data[closing+1:]))
-		if len(fields) < 2 {
-			return false
-		}
-		parent, err := strconv.Atoi(fields[1])
-		if err != nil || parent == process {
-			return false
-		}
-		process = parent
-	}
-	return false
 }

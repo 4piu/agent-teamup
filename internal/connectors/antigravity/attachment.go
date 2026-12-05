@@ -392,12 +392,14 @@ func (a *attachment) deliverLoop(ctx context.Context, room Room, starter interfa
 	StartDelivery(localroom.DeliveryPort) error
 }, port *port) {
 	defer a.deliverWG.Done()
-	address := HookAddress(a.router.euid, a.router.roomID, a.conversation)
+	address, addressErr := resolveHookAddress(a.router.euid, a.router.roomID, a.conversation)
 	var listener *hookListener
 	lastFailure := ""
 	for listener == nil {
-		var err error
-		listener, err = a.router.listen(address, a.conversation, a.router.euid, port)
+		err := addressErr
+		if err == nil {
+			listener, err = a.router.listen(address, a.conversation, a.router.euid, port)
+		}
 		if err == nil {
 			break
 		}
