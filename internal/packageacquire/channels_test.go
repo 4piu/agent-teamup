@@ -85,11 +85,11 @@ func releaseServer(t *testing.T, releases ...string) *httptest.Server {
 
 func TestChannelFiltering(t *testing.T) {
 	server := releaseServer(t,
-		fakeRelease("v0.1.0", false, false, "0.1.0", "linux_amd64", "webui"),
-		fakeRelease("v0.1.1", false, true, "0.1.1", "linux_amd64", "webui"),
-		fakeRelease("v0.2.0-rc.1", true, false, "0.2.0-rc.1", "linux_amd64", "webui"),
-		fakeRelease("v0.1.5", true, false, "0.1.5", "linux_amd64", "webui"),
-		fakeRelease("dev", true, false, "0.1.1-dev.202612060600", "linux_amd64", "webui"),
+		fakeRelease("v0.1.0", false, false, "0.1.0", Platform(), "webui"),
+		fakeRelease("v0.1.1", false, true, "0.1.1", Platform(), "webui"),
+		fakeRelease("v0.2.0-rc.1", true, false, "0.2.0-rc.1", Platform(), "webui"),
+		fakeRelease("v0.1.5", true, false, "0.1.5", Platform(), "webui"),
+		fakeRelease("dev", true, false, "0.1.1-dev.202612060600", Platform(), "webui"),
 	)
 	for _, c := range []struct{ channel, want string }{{ChannelStable, "0.1.0"}, {ChannelDev, "0.1.1-dev.202612060600"}} {
 		got, err := ResolveRelease(context.Background(), server.Client(), server.URL, c.channel, "webui", "latest")
@@ -103,8 +103,8 @@ func TestChannelFiltering(t *testing.T) {
 	}
 	// A dev older than the newest stable loses to the stable (RC-7).
 	server = releaseServer(t,
-		fakeRelease("v0.1.1", false, false, "0.1.1", "linux_amd64"),
-		fakeRelease("dev", true, false, "0.1.1-dev.202612060600", "linux_amd64"),
+		fakeRelease("v0.1.1", false, false, "0.1.1", Platform()),
+		fakeRelease("dev", true, false, "0.1.1-dev.202612060600", Platform()),
 	)
 	got, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelDev, "core", "latest")
 	if err != nil || got.Version != "0.1.1" {
@@ -120,7 +120,9 @@ func TestResolveUsesThisComputersAsset(t *testing.T) {
 		}}
 	}
 	for _, platform := range []string{"linux_amd64", "darwin_arm64"} {
-		got, ok := channelRelease(doc(platform), ChannelStable, "webui", platform)
+		mixed := doc("linux_amd64")
+		mixed.Assets = append(mixed.Assets, doc("darwin_arm64").Assets...)
+		got, ok := channelRelease(mixed, ChannelStable, "webui", platform)
 		if !ok || got.ArchiveName != "teamup-webui_0.1.0_"+platform+".tar.gz" {
 			t.Fatalf("%s: %+v %v", platform, got, ok)
 		}

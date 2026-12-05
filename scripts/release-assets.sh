@@ -37,6 +37,8 @@ output_dir=$(CDPATH= cd -- "$output_dir" && pwd)
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/teamup-release-assets.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
+assets_dir=$stage/assets
+mkdir -- "$assets_dir"
 
 built=0
 while read -r platform; do
@@ -48,17 +50,18 @@ while read -r platform; do
   done
   # The per-platform SHA256SUMS is replaced by the one over every platform.
   rm -f -- "$platform_dir/SHA256SUMS"
-  mv -- "$platform_dir"/* "$output_dir"/
+  mv -- "$platform_dir"/* "$assets_dir"/
   built=$((built + 1))
 done <"$platforms_file"
 [[ $built -gt 0 ]] || fail "no platform in $platforms_file"
 
 # The one-line install script ships with every release (AT-506 IS-9).
-cp -- "$script_dir/install.sh" "$output_dir/install.sh"
-chmod 0755 -- "$output_dir/install.sh"
+cp -- "$script_dir/install.sh" "$assets_dir/install.sh"
+chmod 0755 -- "$assets_dir/install.sh"
 
 (
-  cd -- "$output_dir"
-  LC_ALL=C sha256sum teamup*.tar.gz install.sh >SHA256SUMS
+  cd -- "$assets_dir"
+  LC_ALL=C sha256sum teamup*.tar.gz teamup*.tar.gz.sha256 install.sh >SHA256SUMS
 )
+mv -- "$assets_dir"/* "$output_dir"/
 ls -- "$output_dir"

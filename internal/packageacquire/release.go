@@ -9,10 +9,11 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
 const GitHubReleaseAPI = "https://api.github.com/repos/4piu/agent-teamup/releases"
@@ -53,7 +54,7 @@ const devTag = "dev"
 func ValidChannel(value string) bool { return value == ChannelStable || value == ChannelDev }
 
 // Platform is the asset platform of this program, <GOOS>_<GOARCH> (RC-3, RC-5).
-func Platform() string { return runtime.GOOS + "_" + runtime.GOARCH }
+func Platform() string { return toolchain.Platform }
 
 var stableTagPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 

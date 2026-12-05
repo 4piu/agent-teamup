@@ -31,7 +31,8 @@ func TestPluginCatalogStatesAndOrdering(t *testing.T) {
 			if i > 1 {
 				fmt.Fprint(w, ",")
 			}
-			fmt.Fprintf(w, `{"tag_name":"v1.0.%d","assets":[{"name":"teamup-webui_1.0.%d_linux_amd64.tar.gz","browser_download_url":"https://example.test/a"},{"name":"teamup-webui_1.0.%d_linux_amd64.tar.gz.sha256","browser_download_url":"https://example.test/s"}]}`, i, i, i)
+			version := fmt.Sprintf("1.0.%d", i)
+			fmt.Fprint(w, fakeRelease("v"+version, false, false, version, Platform(), "webui"))
 		}
 		fmt.Fprint(w, `]`)
 	}))
@@ -46,7 +47,7 @@ type catalogTransport func(*http.Request) (*http.Response, error)
 
 func (f catalogTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestPluginCatalogFilteringAndDeadline(t *testing.T) {
-	for _, body := range []string{`[]`, `[{"tag_name":"v1.0.0","draft":true}]`, `[{"tag_name":"v1.0.0","prerelease":true}]`, `[{"tag_name":"v1.0.0-rc.1"}]`, `[{"tag_name":"v1.0.0","assets":[{"name":"teamup-webui_1.0.0_linux_amd64.tar.gz","browser_download_url":"https://example.test/a"}]}]`} {
+	for _, body := range []string{`[]`, `[{"tag_name":"v1.0.0","draft":true}]`, `[{"tag_name":"v1.0.0","prerelease":true}]`, `[{"tag_name":"v1.0.0-rc.1"}]`, fmt.Sprintf(`[{"tag_name":"v1.0.0","assets":[{"name":"teamup-webui_1.0.0_%s.tar.gz","browser_download_url":"https://example.test/a"}]}]`, Platform())} {
 		source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, body) }))
 		got := ReadPluginCatalog(context.Background(), source.Client(), source.URL, ChannelStable)
 		source.Close()

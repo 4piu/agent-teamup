@@ -123,11 +123,11 @@ func TestResolveLatestReleaseByVersionAndChecksum(t *testing.T) {
 		switch request.URL.Path {
 		case "/releases":
 			_, _ = fmt.Fprintf(writer, `[
-{"tag_name":"v1.9.0","assets":[{"name":"teamup-core_1.9.0_linux_amd64.tar.gz","browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q}]},
-{"tag_name":"v1.10.0","assets":[{"name":"teamup-core_1.10.0_linux_amd64.tar.gz","browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q}]},
-{"tag_name":"v2.0.0-rc.1","prerelease":true,"assets":[]}]`, server.URL+"/old", server.URL+"/sums", server.URL+"/new", server.URL+"/sums")
+{"tag_name":"v1.9.0","assets":[{"name":"teamup-core_1.9.0_%s.tar.gz","browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q}]},
+{"tag_name":"v1.10.0","assets":[{"name":"teamup-core_1.10.0_%s.tar.gz","browser_download_url":%q},{"name":"SHA256SUMS","browser_download_url":%q}]},
+{"tag_name":"v2.0.0-rc.1","prerelease":true,"assets":[]}]`, Platform(), server.URL+"/old", server.URL+"/sums", Platform(), server.URL+"/new", server.URL+"/sums")
 		case "/sums":
-			_, _ = fmt.Fprint(writer, strings.Repeat("a", 64)+"  teamup-core_1.10.0_linux_amd64.tar.gz\n")
+			_, _ = fmt.Fprintf(writer, "%s  teamup-core_1.10.0_%s.tar.gz\n", strings.Repeat("a", 64), Platform())
 		default:
 			http.NotFound(writer, request)
 		}

@@ -1,1 +1,2 @@
 linux_amd64
+darwin_arm64

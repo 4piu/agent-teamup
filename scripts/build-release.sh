@@ -150,7 +150,7 @@ else
   # A cross-built executable can't run here; check it is the right kind.
   case "$platform" in
     linux_*) want_kind='ELF 64-bit' ;;
-    darwin_*) want_kind='Mach-O 64-bit' ;;
+    darwin_arm64) want_kind='Mach-O 64-bit arm64' ;;
     windows_*) want_kind='PE32+ executable' ;;
     *) fail "unsupported platform $platform" ;;
   esac
