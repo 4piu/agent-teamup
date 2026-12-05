@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package plugins
 
@@ -16,12 +16,19 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
 const clientLaunchTestProjectID = "prj_00000000000000000000000000"
 
-func clientLaunchTestSocket() string {
-	return fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), clientLaunchTestProjectID)
+func clientLaunchTestSocket(t *testing.T) string {
+	t.Helper()
+	path, err := localruntime.Endpoint(clientLaunchTestProjectID, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestRegisteredClientReceivesOnlyBoundedNonSecretBootstrap(t *testing.T) {
@@ -30,7 +37,7 @@ func TestRegisteredClientReceivesOnlyBoundedNonSecretBootstrap(t *testing.T) {
 	var stdout, stderr strings.Builder
 	err := RunRegisteredClient(context.Background(), registry, pluginID, ClientLaunchContext{
 		ProjectID: clientLaunchTestProjectID, ProjectRoot: t.TempDir(),
-		SocketPath: clientLaunchTestSocket(),
+		SocketPath: clientLaunchTestSocket(t),
 	}, &stdout, &stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +68,7 @@ func TestRegisteredClientCancellationStopsExactChild(t *testing.T) {
 	go func() {
 		result <- RunRegisteredClient(ctx, registry, pluginID, ClientLaunchContext{
 			ProjectID: clientLaunchTestProjectID, ProjectRoot: projectRoot,
-			SocketPath: clientLaunchTestSocket(),
+			SocketPath: clientLaunchTestSocket(t),
 		}, io.Discard, io.Discard)
 	}()
 	document := waitClientHelperOutput(t, output)
@@ -87,7 +94,7 @@ func TestRegisteredClientCancellationEscalatesAndReapsStubbornChild(t *testing.T
 	go func() {
 		result <- RunRegisteredClient(ctx, registry, pluginID, ClientLaunchContext{
 			ProjectID: clientLaunchTestProjectID, ProjectRoot: projectRoot,
-			SocketPath: clientLaunchTestSocket(),
+			SocketPath: clientLaunchTestSocket(t),
 		}, io.Discard, io.Discard)
 	}()
 	document := waitClientHelperOutput(t, output)
@@ -140,7 +147,7 @@ func TestRegisteredClientRejectsNonClientBeforeExecution(t *testing.T) {
 	registered := selectTestBundle(t, registry, manifestPath)
 	err = RunRegisteredClient(context.Background(), registry, registered.PluginID, ClientLaunchContext{
 		ProjectID: clientLaunchTestProjectID, ProjectRoot: t.TempDir(),
-		SocketPath: clientLaunchTestSocket(),
+		SocketPath: clientLaunchTestSocket(t),
 	}, io.Discard, io.Discard)
 	if !errors.Is(err, ErrRegisteredPluginNotClient) {
 		t.Fatalf("non-client launch error = %v", err)
@@ -302,7 +309,7 @@ func TestRegisteredClientReceivesUserArgumentsAfterManifestArguments(t *testing.
 	var stdout, stderr strings.Builder
 	err := RunRegisteredClient(context.Background(), registry, pluginID, ClientLaunchContext{
 		ProjectID: clientLaunchTestProjectID, ProjectRoot: t.TempDir(),
-		SocketPath: clientLaunchTestSocket(), Arguments: []string{"--listen", "127.0.0.1:7326"},
+		SocketPath: clientLaunchTestSocket(t), Arguments: []string{"--listen", "127.0.0.1:7326"},
 	}, &stdout, &stderr)
 	if err != nil {
 		t.Fatal(err)

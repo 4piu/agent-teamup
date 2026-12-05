@@ -377,7 +377,7 @@ func TestLiveSocketWithoutDescriptorBlocksDestroy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint, err := localruntime.AbstractEndpoint(binding.ProjectID, os.Geteuid())
+	endpoint, err := localruntime.Endpoint(binding.ProjectID, os.Geteuid())
 	if err != nil {
 		t.Fatal(err)
 	}

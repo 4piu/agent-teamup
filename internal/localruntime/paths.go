@@ -1,6 +1,6 @@
-//go:build linux
+//go:build linux || darwin
 
-// Package localruntime provides Linux primitives for coordinating one local
+// Package localruntime provides OS primitives for coordinating one local
 // Teamup runtime per project. It does not start or serve a runtime itself.
 package localruntime
 
@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/4piu/agent-teamup/internal/identity"
@@ -73,7 +71,7 @@ func ResolvePaths(projectRoot, projectID string) (Paths, error) {
 			return Paths{}, fmt.Errorf("local runtime: secure project directory %q: %w", directory, err)
 		}
 	}
-	endpoint, err := AbstractEndpoint(projectID, euid)
+	endpoint, err := Endpoint(projectID, euid)
 	if err != nil {
 		return Paths{}, err
 	}
@@ -120,27 +118,6 @@ func validateProjectRoot(projectRoot, projectID string) (string, error) {
 		return "", errors.New("local runtime: project binding ID does not match selected project")
 	}
 	return projectRoot, nil
-}
-
-// ValidateSocketPath verifies a Linux abstract endpoint (wire name retained).
-func ValidateSocketPath(path string) error {
-	const prefix = "@teamup-v1-u"
-	rest, ok := strings.CutPrefix(path, prefix)
-	if !ok {
-		return errors.New("local runtime: invalid abstract Unix socket address")
-	}
-	uidText, projectID, ok := strings.Cut(rest, "-")
-	if !ok {
-		return errors.New("local runtime: invalid abstract Unix socket address")
-	}
-	uid, err := strconv.Atoi(uidText)
-	if err != nil {
-		return fmt.Errorf("local runtime: invalid endpoint UID: %w", err)
-	}
-	if uid != os.Geteuid() {
-		return errors.New("local runtime: abstract endpoint UID does not match effective UID")
-	}
-	return ValidateAbstractEndpoint(projectID, uid, path)
 }
 
 func ensureSecureDirectory(path string, euid int) error {

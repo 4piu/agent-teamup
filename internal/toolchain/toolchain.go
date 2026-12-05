@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"unicode"
@@ -23,7 +24,7 @@ import (
 )
 
 const FormatVersion = 2
-const Platform = "linux_amd64"
+const Platform = runtime.GOOS + "_" + runtime.GOARCH
 
 // Release channels a project may follow; an absent channel is stable (AT-505 RC-8).
 const (

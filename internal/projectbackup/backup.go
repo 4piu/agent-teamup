@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -24,6 +25,14 @@ import (
 	"github.com/4piu/agent-teamup/internal/storage"
 	_ "modernc.org/sqlite"
 )
+
+// DefaultFolder is the OS-specific backup folder relative to the user's home.
+func DefaultFolder() string {
+	if runtime.GOOS == "darwin" {
+		return "Library/Application Support/Teamup/backups"
+	}
+	return ".local/share/teamup/backups"
+}
 
 var ErrAlreadyRunning = errors.New("A backup is already running.")
 
@@ -71,7 +80,7 @@ func CreateWithSettings(ctx context.Context, projectRoot, projectID, target stri
 	if err != nil {
 		return result, err
 	}
-	defaultFolder := filepath.Join(home, ".local", "share", "teamup", "backups", projectID)
+	defaultFolder := filepath.Join(home, DefaultFolder(), projectID)
 	isDefault := target == ""
 	if isDefault {
 		target = filepath.Join(defaultFolder, now.UTC().Format("20060102T150405.000Z"))

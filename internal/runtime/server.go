@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package runtime
 
@@ -27,6 +27,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/httpapi"
 	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/logrotate"
+	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/session"
 	"github.com/4piu/agent-teamup/internal/settings"
@@ -204,9 +205,7 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 		runErr = errors.Join(runErr, server.shutdownDomain(shutdownContext))
 	}()
 
-	oldUmask := syscall.Umask(0o077)
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: server.socketPath, Net: "unix"})
-	syscall.Umask(oldUmask)
+	listener, err := listenProjectSocket(server.projectID, server.socketPath)
 	if err != nil {
 		return fmt.Errorf("listen on project socket: %w", err)
 	}
@@ -269,6 +268,11 @@ func (server *childServer) run(handshake *os.File) (runErr error) {
 	}()
 	signalContext, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
+	shutdownContext, stopParentWatch, err := parentexit.Notify(signalContext)
+	if err != nil {
+		return err
+	}
+	defer stopParentWatch()
 	reaper := time.NewTicker(server.reapInterval)
 	defer reaper.Stop()
 	idleTicker := time.NewTicker(server.idleCheckInterval())
@@ -298,7 +302,7 @@ waitForStop:
 				server.beginDrain()
 				break waitForStop
 			}
-		case <-signalContext.Done():
+		case <-shutdownContext.Done():
 			break waitForStop
 		case err := <-serveResult:
 			if !errors.Is(err, http.ErrServerClosed) {

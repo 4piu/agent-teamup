@@ -14,6 +14,7 @@ import (
 
 	"github.com/4piu/agent-teamup/internal/identity"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/parentexit"
 )
 
 const (
@@ -140,7 +141,7 @@ func validateClientLaunchContext(launch ClientLaunchContext) error {
 		filepath.Clean(launch.ProjectRoot) != launch.ProjectRoot {
 		return errors.New("client launch project root must be a canonical absolute path")
 	}
-	if err := localruntime.ValidateAbstractEndpoint(launch.ProjectID, os.Geteuid(), launch.SocketPath); err != nil {
+	if err := localruntime.ValidateEndpoint(launch.ProjectID, os.Geteuid(), launch.SocketPath); err != nil {
 		return fmt.Errorf("client launch socket address: %w", err)
 	}
 	return nil
@@ -164,14 +165,22 @@ func startClientProcess(
 	command.ExtraFiles = []*os.File{readPipe}
 	command.Stdout, command.Stderr = stdout, stderr
 	configureOwnedProcess(command)
+	parentPipe, err := parentexit.Attach(command)
+	if err != nil {
+		readPipe.Close()
+		return nil, err
+	}
 	if err := command.Start(); err != nil {
+		parentPipe.Close()
 		readPipe.Close()
 		return nil, fmt.Errorf("start client process: %w", err)
 	}
 	readPipe.Close()
+	parentPipe.Started()
 	process := &clientProcess{command: command, done: make(chan struct{})}
 	go func() {
 		process.waitErr = command.Wait()
+		parentPipe.Close()
 		close(process.done)
 	}()
 

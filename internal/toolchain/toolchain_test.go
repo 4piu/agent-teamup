@@ -91,9 +91,9 @@ func TestReadRejectsUnknownDuplicateAndUnsafeSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{
-		strings.Replace(string(data), `"platform":"linux_amd64"`, `"platform":"linux_amd64","platform":"linux_amd64"`, 1),
-		strings.Replace(string(data), `"platform":"linux_amd64"`, `"platform":"linux_amd64","unknown":1`, 1),
-		strings.Replace(string(data), `"platform":"linux_amd64"`, `"platform":"other"`, 1),
+		strings.Replace(string(data), `"platform":"`+Platform+`"`, `"platform":"`+Platform+`","platform":"`+Platform+`"`, 1),
+		strings.Replace(string(data), `"platform":"`+Platform+`"`, `"platform":"`+Platform+`","unknown":1`, 1),
+		strings.Replace(string(data), `"platform":"`+Platform+`"`, `"platform":"other"`, 1),
 	} {
 		if err := os.WriteFile(Path(root), []byte(invalid), 0o600); err != nil {
 			t.Fatal(err)

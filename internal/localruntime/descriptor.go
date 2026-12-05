@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package localruntime
 
@@ -140,7 +140,7 @@ func (descriptor Descriptor) Validate() error {
 	if !validNonce(descriptor.InstanceNonce) {
 		return errors.New("invalid instance_nonce")
 	}
-	if err := ValidateAbstractEndpoint(descriptor.ProjectID, os.Geteuid(), descriptor.SocketPath); err != nil {
+	if err := ValidateEndpoint(descriptor.ProjectID, os.Geteuid(), descriptor.SocketPath); err != nil {
 		return err
 	}
 	switch descriptor.State {

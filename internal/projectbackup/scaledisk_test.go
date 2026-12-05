@@ -16,7 +16,7 @@ import (
 func TestScaleDiskDefaultRetention(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root, id := backupFixture(t)
-	base := filepath.Join(os.Getenv("HOME"), ".local/share/teamup/backups", id)
+	base := filepath.Join(os.Getenv("HOME"), DefaultFolder(), id)
 	for i := 0; i < 6; i++ {
 		stamp := time.Date(2026, 11, 4, 0, 0, i, 0, time.UTC)
 		if _, err := Create(context.Background(), root, id, "", stamp); err != nil {
@@ -41,7 +41,7 @@ func TestExplicitStampBackupSurvivesLaterDefaultRetention(t *testing.T) {
 	if _, err := Create(context.Background(), root, id, "", now); err != nil {
 		t.Fatal(err)
 	}
-	folder := filepath.Join(os.Getenv("HOME"), ".local/share/teamup/backups", id)
+	folder := filepath.Join(os.Getenv("HOME"), DefaultFolder(), id)
 	explicit := filepath.Join(folder, now.Add(time.Second).Format("20060102T150405.000Z"))
 	if _, err := Create(context.Background(), root, id, explicit, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestExplicitBackupCopiesWhenDefaultFolderCannotBeRead(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root, id := backupFixture(t)
 	rel := seedAttachment(t, root)
-	folder := filepath.Join(os.Getenv("HOME"), ".local/share/teamup/backups", id)
+	folder := filepath.Join(os.Getenv("HOME"), DefaultFolder(), id)
 	if err := os.MkdirAll(filepath.Dir(folder), 0700); err != nil {
 		t.Fatal(err)
 	}

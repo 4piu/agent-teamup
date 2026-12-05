@@ -90,6 +90,11 @@ exit or lost heartbeat, waiting for the old process to exit first. Recovery uses
 the same pinned bundle and active settings and is cancelled by disable or server
 shutdown. Persistent restart failure remains visible in plugin status.
 
+On macOS, Teamup gives service plugins a pipe that closes if the room server
+exits. A third-party plugin that ignores the pipe can stay running after a
+server crash. The next server start handles the leftover process through the
+normal service recovery flow.
+
 A service's standard error output is kept in
 `.teamup/logs/plugins/<plugin-id>.stderr.log`, plus one previous file ending in
 `.1`; each is at most 64 KiB. The files are private to your user. Teamup

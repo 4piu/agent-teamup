@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"os/exec"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +70,7 @@ func TestHTTPClientKeepsTimeoutPolicyWithCaller(t *testing.T) {
 	}
 }
 
-func TestProductionDependenciesAreStandardLibraryOnly(t *testing.T) {
+func TestProductionDependencies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "go", "list", "-deps", "-f", "{{if not .Standard}}{{.ImportPath}}{{end}}", ".")
@@ -76,7 +78,19 @@ func TestProductionDependenciesAreStandardLibraryOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inspect production dependencies: %v\n%s", err, data)
 	}
-	if got := strings.TrimSpace(string(data)); got != "github.com/4piu/agent-teamup/localapi" {
-		t.Fatalf("unexpected production dependencies: %s", got)
+	allowed := []string{"github.com/4piu/agent-teamup/localapi"}
+	if runtime.GOOS == "darwin" {
+		allowed = append(allowed,
+			"github.com/4piu/agent-teamup/internal/identity",
+			"github.com/4piu/agent-teamup/internal/localruntime",
+			"github.com/4piu/agent-teamup/internal/project",
+			"golang.org/x/sys/unix",
+		)
+	}
+	got := strings.Fields(string(data))
+	slices.Sort(got)
+	slices.Sort(allowed)
+	if !slices.Equal(got, allowed) {
+		t.Fatalf("production dependencies = %v, want %v", got, allowed)
 	}
 }

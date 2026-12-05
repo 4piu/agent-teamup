@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/4piu/agent-teamup/internal/parentexit"
 	"io"
 	"log"
 	"os"
@@ -542,6 +543,17 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	command.ExtraFiles = []*os.File{readPipe}
 	command.Stderr, command.WaitDelay = diagnostics, host.stopGrace
 	configureOwnedProcess(command)
+	parentPipe, err := parentexit.Attach(command)
+	if err != nil {
+		readPipe.Close()
+		_ = host.repository.RevokeServiceSessionIfCurrent(ctx, bootstrap.ServiceID, bootstrap.Issued.Session.ID, "process_start_failed")
+		return ProcessStatus{}, err
+	}
+	defer func() {
+		if !started {
+			parentPipe.Close()
+		}
+	}()
 
 	var launchBytes [16]byte
 	if _, err := io.ReadFull(rand.Reader, launchBytes[:]); err != nil {
@@ -572,6 +584,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 		return ProcessStatus{}, fmt.Errorf("start plugin process: %w", err)
 	}
 	started = true
+	parentPipe.Started()
 	process := &ownedProcess{
 		pluginID: pluginID, serviceID: bootstrap.ServiceID, sessionID: bootstrap.Issued.Session.ID,
 		launchID: launchID, cmd: command, done: make(chan struct{}), state: RuntimeStarting,
@@ -584,7 +597,7 @@ func (host *Host) startSerialized(ctx context.Context, pluginID string, purpose 
 	host.processes[pluginID] = process
 	host.mu.Unlock()
 	readPipe.Close()
-	go host.wait(process)
+	go host.wait(process, parentPipe)
 
 	writeDone := make(chan error, 1)
 	go func() {
@@ -694,10 +707,11 @@ func bootstrapEnvironment(environment []string) []string {
 	return append(result, bootstrapFDEnvironment+"=3")
 }
 
-func (host *Host) wait(process *ownedProcess) {
+func (host *Host) wait(process *ownedProcess, parentPipe *parentexit.Pipe) {
 	endContext, deliverEnds := host.repository.collectHostSessionEnds(context.Background())
 	defer deliverEnds()
 	waitErr := process.cmd.Wait()
+	parentPipe.Close()
 	// Close the sole writer after bounded pipe draining, before publishing
 	// exit/removing the launch. A successor may then open the same logs.
 	waitErr = errors.Join(waitErr, process.diagnostics.Close())

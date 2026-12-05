@@ -92,11 +92,15 @@ func Run(args []string) error {
 		SourceKind: "file", CallerDir: callerDir})
 }
 
+func supportedPlatform(goos, goarch string) bool {
+	return (goos == "linux" && goarch == "amd64") || (goos == "darwin" && goarch == "arm64")
+}
+
 // Install validates and activates one exact core artifact in an initialized
 // project. It preserves the prior selected pair on pre-activation failure.
 func Install(options Options) error {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return errors.New("local project installation currently supports only linux_amd64")
+	if !supportedPlatform(runtime.GOOS, runtime.GOARCH) {
+		return errors.New("local project installation currently supports only linux_amd64 and darwin_arm64")
 	}
 	if options.BinaryPath == "" {
 		return errors.New("core binary path is required")

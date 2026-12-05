@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"time"
 )
@@ -72,7 +71,7 @@ func discoverRuntime(teamup, project string) (runtimeDiscovery, error) {
 	}
 	if value.ProjectID == "" || value.State != "running" || value.Phase == nil ||
 		value.Compatibility != "compatible" || !value.Reachable || !value.LiveDataAvailable ||
-		value.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), value.ProjectID) {
+		!validDiscoverySocket(value) {
 		return runtimeDiscovery{}, fmt.Errorf("incomplete teamup server discovery (project=%t state=%q socket=%t)",
 			value.ProjectID != "", value.State, value.SocketPath != "")
 	}
@@ -81,7 +80,7 @@ func discoverRuntime(teamup, project string) (runtimeDiscovery, error) {
 
 func newPublicClient(discovery runtimeDiscovery) *publicClient {
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", discovery.SocketPath)
+		return dialRoomSocket(ctx, discovery.SocketPath)
 	}}
 	return &publicClient{projectID: discovery.ProjectID, http: &http.Client{Transport: transport, Timeout: 5 * time.Second}}
 }

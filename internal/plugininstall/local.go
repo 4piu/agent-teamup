@@ -18,7 +18,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/plugins"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -246,7 +245,7 @@ func installBundle(ctx context.Context, projectRoot, bundlePath string, sourceIn
 			if err := verifyExistingBundle(stage, digest, manifestSHA, executableRel, executableSHA); err != nil {
 				return fmt.Errorf("verify copied plugin bundle: %w", err)
 			}
-			if err := unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, finalDir, unix.RENAME_NOREPLACE); err != nil {
+			if err := localruntime.RenameExclusive(stage, finalDir); err != nil {
 				return err
 			}
 			if err := syncDirectory(filepath.Dir(finalDir)); err != nil {

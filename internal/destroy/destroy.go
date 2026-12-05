@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/4piu/agent-teamup/internal/logrotate"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -30,7 +29,6 @@ import (
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	opencode "github.com/4piu/agent-teamup/opencodebootstrap"
-	"golang.org/x/sys/unix"
 )
 
 // Target is one exact path and operation shown by a dry run. Stop targets are
@@ -126,11 +124,13 @@ func Preview(ctx context.Context, root string) (Plan, error) {
 }
 
 func (plan *Plan) probeRuntimeSocket() error {
-	endpoint, err := localruntime.AbstractEndpoint(plan.ProjectID, os.Geteuid())
+	endpoint, err := localruntime.Endpoint(plan.ProjectID, os.Geteuid())
 	if err != nil {
 		return fmt.Errorf("destroy: runtime endpoint: %w", err)
 	}
-	connection, err := net.DialTimeout("unix", endpoint, 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	connection, err := localruntime.DialVerified(ctx, endpoint)
 	if err == nil {
 		connection.Close()
 		plan.RequiresStop = true
@@ -752,7 +752,7 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 				returnErr = errors.Join(returnErr, fmt.Errorf("destroy: restore project binding in %s: %w", tombstone, err))
 			}
 		}
-		if err := unix.Renameat2(unix.AT_FDCWD, tombstone, unix.AT_FDCWD, state, unix.RENAME_NOREPLACE); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := localruntime.RenameExclusive(tombstone, state); err != nil && !errors.Is(err, os.ErrNotExist) {
 			returnErr = errors.Join(returnErr, fmt.Errorf("destroy: restore interrupted state from %s: %w", tombstone, err))
 		}
 	}()
@@ -761,7 +761,7 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 	// binding, and the .teamup directory.
 	for _, target := range plan.Targets {
 		if target.Action == "stage" && target.Kind == "runtime" {
-			if err := unix.Renameat2(unix.AT_FDCWD, state, unix.AT_FDCWD, tombstone, unix.RENAME_NOREPLACE); err != nil {
+			if err := localruntime.RenameExclusive(state, tombstone); err != nil {
 				return fmt.Errorf("destroy: stage state directory: %w", err)
 			}
 			staged = true
@@ -814,7 +814,7 @@ func removeState(ctx context.Context, plan Plan) (returnErr error) {
 	}
 	if len(plan.Retained) > 0 {
 		// Only the kept entries remain; they return to .teamup.
-		if err := unix.Renameat2(unix.AT_FDCWD, tombstone, unix.AT_FDCWD, state, unix.RENAME_NOREPLACE); err != nil {
+		if err := localruntime.RenameExclusive(tombstone, state); err != nil {
 			return fmt.Errorf("destroy: return kept entries to %s: %w", state, err)
 		}
 		return nil

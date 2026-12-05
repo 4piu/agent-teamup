@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/4piu/agent-teamup/internal/cli/commandset"
+	"github.com/4piu/agent-teamup/internal/projectbackup"
 )
 
 type helpCommand struct {
@@ -141,7 +142,7 @@ the executable or start the room server. Use the standalone manager's
 worktree root.
 `, true
 	case "backup":
-		return simpleHelp(args, "teamup backup [--to <dir>]", "Create a manifested online snapshot. The default private folder is under ~/.local/share/teamup/backups/<project-id>/.")
+		return simpleHelp(args, "teamup backup [--to <dir>]", "Create a manifested online snapshot. The default private folder is under ~/"+projectbackup.DefaultFolder()+"/<project-id>/.")
 	case "delete":
 		return simpleHelp(args, "teamup delete [--dry-run|--yes]", `Preview owned targets, then stop the project server and remove app
 connections and .teamup. Any room history is deleted; native harness conversations

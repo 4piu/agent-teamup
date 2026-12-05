@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package runtime
 
@@ -20,6 +20,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/buildinfo"
 	"github.com/4piu/agent-teamup/internal/configprovider"
 	"github.com/4piu/agent-teamup/internal/localruntime"
+	"github.com/4piu/agent-teamup/internal/parentexit"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/settings"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -218,6 +219,7 @@ func Up(ctx context.Context, start string, foreground bool, onReady func(root st
 	if child == nil || !foreground {
 		return status, nil
 	}
+	defer child.parentPipe.Close()
 	err = child.Wait()
 	if err == nil {
 		status = statusUnlocked(resolved)
@@ -444,7 +446,12 @@ func resolveLifecycle(ctx context.Context, start string) (resolvedProject, error
 	return resolved, nil
 }
 
-func startOrReuse(ctx context.Context, resolved resolvedProject, options startOptions) (Status, *exec.Cmd, error) {
+type foregroundChild struct {
+	*exec.Cmd
+	parentPipe *parentexit.Pipe
+}
+
+func startOrReuse(ctx context.Context, resolved resolvedProject, options startOptions) (Status, *foregroundChild, error) {
 	lock, err := localruntime.AcquireLifecycleLock(ctx, resolved.paths.LifecycleLock)
 	if err != nil {
 		return Status{}, nil, err
@@ -530,11 +537,26 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 	}
 	command.Stderr = stderrLog
 	configureServerChildCommand(command, resolved.project.Root, options.foreground)
+	var parentPipe *parentexit.Pipe
+	keepParentPipe := false
+	defer func() {
+		if !keepParentPipe {
+			parentPipe.Close()
+		}
+	}()
+	if options.foreground {
+		parentPipe, err = parentexit.Attach(command)
+		if err != nil {
+			stderrLog.Close()
+			return Status{}, nil, err
+		}
+	}
 	err = command.Start()
 	stderrLog.Close()
 	if err != nil {
 		return Status{}, nil, err
 	}
+	parentPipe.Started()
 	startupFailed := func(stage string, err error) error {
 		if childExited(command.Process.Pid) {
 			if printed := serverStartupFailure(resolved.paths.StateDir); printed != "" {
@@ -651,16 +673,8 @@ func startOrReuse(ctx context.Context, resolved resolvedProject, options startOp
 		go func() { _ = command.Wait() }()
 		return status, nil, nil
 	}
-	return status, command, nil
-}
-
-func configureServerChildCommand(command *exec.Cmd, workingDirectory string, foreground bool) {
-	command.Dir = workingDirectory
-	if foreground {
-		command.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
-		return
-	}
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	keepParentPipe = true
+	return status, &foregroundChild{Cmd: command, parentPipe: parentPipe}, nil
 }
 
 func inspectLocked(ctx context.Context, resolved resolvedProject, cleanStale bool) (Status, error) {
@@ -917,14 +931,6 @@ func unixHTTPClient(socketPath string) *http.Client {
 	return &http.Client{Transport: transport, Timeout: 2 * time.Second}
 }
 
-func validateSocket(path string) error {
-	return localruntime.ValidateSocketPath(path)
-}
-
-func cleanupSocket(path string) error {
-	return validateSocket(path)
-}
-
 func cleanupPublishedFiles(socketPath, descriptorPath string) error {
 	if err := cleanupSocket(socketPath); err != nil {
 		return err
@@ -953,7 +959,7 @@ func reconcileUnpublishedSocket(ctx context.Context, resolved resolvedProject) e
 	defer cancel()
 	health, healthErr := getHealth(probeContext, path)
 	if connectionRefused(healthErr) {
-		return nil
+		return cleanupSocket(path)
 	}
 	if healthErr == nil {
 		if err := checkHealthRoot(resolved, health); err != nil {
