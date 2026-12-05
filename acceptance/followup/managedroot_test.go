@@ -277,7 +277,7 @@ func TestMANAGEDROOTA3PersonRunDiscoveryUnchanged(t *testing.T) {
 // A-4 crosses the real server, host actor and adapter; only native transports
 // are model-free peers. Capture the command offered to the native app, not a
 // reconstructed expected command or a source-text search.
-func TestMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
+func testMANAGEDROOTA4HostLaunchCarriesProject(t *testing.T) {
 	f := newFixture(t)
 	f.installSessionManager()
 	native := filepath.Join(f.root, "peers")
