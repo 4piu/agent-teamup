@@ -126,7 +126,13 @@ func serve(app string, read func() ([]byte, error), write func(any) error) {
 			case "session/list":
 				result = map[string]any{"sessions": []any{}}
 			case "session/new":
-				result = map[string]any{"sessionId": subject}
+				result = map[string]any{
+					"sessionId": subject,
+					"models": map[string]any{
+						"availableModels": []any{map[string]any{"modelId": "auto", "name": "Auto"}},
+						"currentModelId":  "auto",
+					},
+				}
 			case "session/load":
 				result = map[string]any{}
 			case "session/prompt":
