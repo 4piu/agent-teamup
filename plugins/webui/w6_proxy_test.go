@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,7 +24,7 @@ type w6Core struct {
 
 func newW6Core(t *testing.T) *w6Core {
 	t.Helper()
-	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "core.sock"))
+	listener, err := net.Listen("unix", testCoreSocketPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

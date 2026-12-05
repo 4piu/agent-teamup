@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -110,7 +111,11 @@ func openBrowser(ctx context.Context, target string) error {
 	if os.Getenv("TEAMUP_WEBUI_NO_BROWSER") == "1" {
 		return nil
 	}
-	command := exec.CommandContext(ctx, "xdg-open", target)
+	opener := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		opener = "open"
+	}
+	command := exec.CommandContext(ctx, opener, target)
 	command.Stdin = nil
 	command.Stdout = nil
 	command.Stderr = nil

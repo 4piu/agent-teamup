@@ -73,10 +73,20 @@ func (fixture *coreFixture) recordedIntents() []string {
 	return append([]string(nil), fixture.intents...)
 }
 
+func testCoreSocketPath(t *testing.T) string {
+	t.Helper()
+	// t.TempDir includes the test name, which can exceed the Unix socket path limit.
+	directory, err := os.MkdirTemp("", "webui-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	return filepath.Join(directory, "core.sock")
+}
+
 func newCoreFixture(t *testing.T) *coreFixture {
 	t.Helper()
-	directory := t.TempDir()
-	listener, err := net.Listen("unix", filepath.Join(directory, "core.sock"))
+	listener, err := net.Listen("unix", testCoreSocketPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1468,7 +1478,7 @@ func TestUseWakesStoppedCoreButPassiveDoesNot(t *testing.T) {
 		t.Fatalf("wakes=%d bootstraps=%d", wakes.Load(), fixture.bootstraps.Load())
 	}
 
-	failing := newCoreClient(filepath.Join(t.TempDir(), "absent.sock"), func(context.Context) error { return errors.New("no core") })
+	failing := newCoreClient(testCoreSocketPath(t), func(context.Context) error { return errors.New("no core") })
 	if err := failing.bootstrapOperator(ctx); err == nil || !strings.Contains(err.Error(), "wake the project server") {
 		t.Fatalf("failed wake error = %v", err)
 	}
@@ -1506,7 +1516,7 @@ func TestLiveTabPulsesActivity(t *testing.T) {
 // A wake is bound to the request that needed it: cancelling the request
 // cancels the wake and frees the next one, and a closed client never wakes.
 func TestWakeHonorsCallerCancellation(t *testing.T) {
-	absent := filepath.Join(t.TempDir(), "absent.sock")
+	absent := testCoreSocketPath(t)
 	wakeCancelled := make(chan struct{})
 	var wakes atomic.Int32
 	client := newCoreClient(absent, func(ctx context.Context) error {
