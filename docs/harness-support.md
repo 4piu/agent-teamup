@@ -8,10 +8,9 @@ for versions and the distinction between native and model-free tests.
 
 ## Legend
 
-- ✅ **Available** — enabled in the normal product path and seen working in a live run.
+- ✅ **Available** — enabled in the normal product path and seen working in a live run, including daily use.
 - ☑ **Built** — enabled, tested without a live model; no live run yet.
 - ◐ **Conditional** — limited by profile, platform or verification; read the qualification.
-- 🧪 **Candidate** — integration work exists, but not a supported normal-use path.
 - ⬜ **Not offered** — no support claim.
 - ❔ **Unknown** — no recorded evidence either way.
 - — **Not applicable** to this mode.
@@ -30,8 +29,8 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | **Room connection** | | | | | |
 | Explicit join | ✅ | ✅ | ☑ | ✅ | ✅ [Own-session check](#agy-own) |
 | Same member after the app restarts | ✅ On the first turn or next room call | ✅ Exact resume | ◐ Model-free tested | ◐ At the first prompt or room call | ✅ On a room call for the same conversation ([own-session check](#agy-own)) |
-| Send to the room | ✅ Daily use | ✅ | ☑ | ✅ | ☑ [Room tools](#agy-tools) |
-| Inbox, Seen, history | ✅ Daily use | ✅ Daily use | ☑ | ☑ | ☑ [Room tools](#agy-tools) |
+| Send to the room | ✅ [Daily use](#codex-own-daily) | ✅ [Daily use](#claude-own-daily) | ☑ | ✅ | ☑ [Room tools](#agy-tools) |
+| Inbox, Seen, history | ✅ [Daily use](#codex-own-daily) | ✅ [Daily use](#claude-own-daily) | ☑ | ☑ | ☑ [Room tools](#agy-tools) |
 | Linked reply (`reply_to_message_id`) | ☑ | ✅ | ☑ | ☑ | ☑ [Room tools](#agy-tools) |
 | **New mail** | | | | | |
 | Starts an idle turn on new mail | ⬜ Native queue waits for the next turn | ◐ Native push where the session offers it; otherwise pull-only or opt-in idle tmux | ☑ | ◐ While the session's bridge is active | ◐ In tmux; with hooks only, idle mail waits for your next prompt ([own-session check](#agy-own)) |
@@ -40,13 +39,13 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | Busy / idle | ☑ | ✅ | ☑ | ☑ | ☑ From hooks ([activity tests](#agy-tools)) |
 | Model | ☑ | ✅ From the transcript | ❔ | ◐ Approximate | ❔ |
 | Reasoning effort | ☑ | ✅ From the transcript | ❔ | ❔ | ❔ |
-| Context use | ☑ Estimate | ◐ Usage from the transcript; window size from the terminal status line | ❔ | ❔ | ❔ |
-| Usage limits | ◐ Weekly window observed | ◐ Terminal sessions only | ❔ | ❔ | ❔ |
+| Context use | ☑ Estimate | ✅ Context from the terminal status line ([daily use](#claude-own-daily)); token counts from transcript elsewhere | ❔ | ❔ | ❔ |
+| Usage limits | ◐ Weekly window observed | ✅ 5-hour and weekly windows in terminal sessions ([daily use](#claude-own-daily)) | ❔ | ❔ | ❔ |
 | Session title | ⬜ | ✅ | ❔ | ❔ | ❔ |
 | Running subagents | ⬜ | ✅ | ❔ | ❔ | ❔ |
 | Compaction | ◐ Completion only | ☑ | ❔ | ❔ | ❔ |
 | **Web UI** | | | | | |
-| Roster shows the member and its card | ✅ | ☑ | ☑ | ☑ | ❔ |
+| Roster shows the member and its card | ✅ | ✅ [Daily use](#claude-own-daily) | ☑ | ☑ | ❔ |
 
 ### Managed workers
 
@@ -70,9 +69,9 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | Change model / effort | ✅ Both | ☑ Model and supported effort levels | ⬜ | ✅ Model and supported variants | ✅ Model only ([native lifecycle](#agy-managed)) |
 | Compact from Teamup | ☑ | ⬜ | ⬜ | ☑ | ⬜ |
 | **Member card (runtime)** | | | | | |
-| Busy / idle | ✅ | ☑ | ☑ | ☑ | ✅ [Native lifecycle](#agy-managed) |
-| Context use | ☑ | ☑ | ☑ | ☑ | ☑ [Adapter tests](#agy-runtime) |
-| Usage limits | ☑ | ☑ | ☑ Premium requests when metered | ☑ OpenCode Go when metered | ✅ Reported model usage windows ([daily use](#agy-usage)) |
+| Busy / idle | ✅ [Daily use](#codex-managed-daily) | ✅ [Daily use](#claude-managed-daily) | ☑ | ☑ | ✅ [Native lifecycle](#agy-managed) |
+| Context use | ✅ [Daily use](#codex-managed-daily) | ✅ [Daily use](#claude-managed-daily) | ☑ | ✅ [Daily use](#opencode-managed-daily) | ✅ [Daily use](#agy-usage) |
+| Usage limits | ✅ Weekly window ([daily use](#codex-managed-daily)) | ✅ 5-hour and weekly windows ([daily use](#claude-managed-daily)) | ☑ Premium requests when metered | ✅ 5-hour, weekly and monthly OpenCode Go windows ([daily use](#opencode-managed-daily)) | ✅ 5-hour and weekly model usage windows ([daily use](#agy-usage)) |
 | Session title | ❔ | ❔ | ❔ | ❔ | ❔ |
 | Running subagents | ❔ | ❔ | ❔ | ❔ | ❔ |
 | Compaction status | ❔ | ❔ | ❔ | ❔ | ❔ |
@@ -81,7 +80,7 @@ and **managed**, a worker the session-manager plugin starts and owns.
 | Asks you by Teamup message | ☑ | ✅ | ☑ | ☑ | ❔ |
 | Built-in ask-the-user tool switched off | — Offered only in plan mode | ✅ | — Not offered over ACP | ◐ On sessions Teamup creates | ❔ |
 | **Web UI** | | | | | |
-| Roster shows the worker and its card | ✅ | ☑ | ☑ | ☑ | ✅ [Daily use](#agy-usage) |
+| Roster shows the worker and its card | ✅ [Daily use](#codex-managed-daily) | ✅ [Daily use](#claude-managed-daily) | ☑ | ✅ [Daily use](#opencode-managed-daily) | ✅ [Daily use](#agy-usage) |
 | Pause room delivery / Stop task menus | ☑ Both | ☑ Both | ☑ Both | ☑ Both | ☑ Both ([room controls](#agy-room)) |
 | Open conversation history | ☑ | ☑ | ☑ | ☑ | ☑ [Transcript test](#agy-history) |
 
@@ -192,23 +191,6 @@ ACP-based workers retain the original submitted task when a caller stops
 waiting. A cancellation request alone does not prove cancellation. Check the worker's native conversation if a result is uncertain. See
 [recovery](recovery.md).
 
-## Experimental candidates
-
-These entries describe code or evidence, not features for normal use.
-
-| Harness | Candidate state | Existing chat (BYOC) | Native delivery | Managed lifecycle | Adopt existing chat | Exact managed reacquire | Model/effort controls |
-|---|---|---|---|---|---|---|---|
-| **Cursor CLI `2026.09.18-9a7762b`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial mode/model/effort |
-| **Gemini CLI `0.60.0`** | 🧪 Model-free ACP preflight only | ⬜ Not offered | ⬜ Not offered | ⬜ Not offered | ⬜ Not offered | ⬜ Not offered | ⬜ No Teamup profile |
-| **Grok Build `1.0.41`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/effort |
-| **Kimi Code `2.0.2`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/thinking |
-| **Qwen Code `0.24.4`** | 🧪 Prototype manager, disabled by default | ⬜ Root invocation identity unproven | 🧪 Terminal prompt | 🧪 Spawn/release | 🧪 Candidate | 🧪 Candidate | 🧪 Initial model/effort |
-| **Pi `0.87.1`** | 🧪 RPC controller and explicit extension | 🧪 Extension room tools after an explicit join | ◐ Managed follow-up and queued steer; existing chats get opt-in wake hints (dispatch tested; native acceptance unconfirmed) | 🧪 Controller prototype only | ⬜ Not offered | ⬜ Persisted resume needs a live test | 🧪 RPC model/thinking changes |
-| **Amp `0.0.1790152370-gb14497`** | 🧪 Project-plugin candidate | 🧪 Root-thread room tools after an explicit join | 🧪 Accepted append and queued steer | ⬜ Deliberately not planned | ⬜ Not offered | ⬜ Not offered | ⬜ Not offered |
-
-Normal-use support requires live identity, attachment, delivery-result,
-process-loss and exact-resume checks. Protocol connection alone is insufficient.
-
 ## Identity and accounts
 
 Identity is pinned to the harness-native conversation, not nickname, model,
@@ -226,25 +208,30 @@ or contacting a provider.
 
 ## Verification evidence
 
-Versions below record test coverage, not installation requirements. Disposable
-verification is distinct from real-work dogfooding.
+Versions below identify the native tests or the locally installed apps at the
+time of the observation. Daily use refers to real work in the Teamup project
+room.
 
-| Harness / version | Native evidence and remaining limits |
+| Harness / version | Evidence and remaining limits |
 | --- | --- |
 | **Codex CLI `0.153.4`, `0.154.0`, `0.155.0-alpha.16.3`, `0.160.0`** | Older BYOC/managed checks include explicit reacquire after manager crash on `0.155.0-alpha.16.3`. Historical `0.160.0`, `gpt-5.6-luna`/low checks (before the mailbox model) cover spawn, priority steering, Pause/Stop/Resume, Configure, BYOC queue acceptance and same-member exact enrollment/reconnect. Real-core Web UI checks cover a send to the pinned conversation and busy Pause→queued send→Stop→release while retaining identity. Automatic recovery after killing the manager reacquired the same conversation/member; three paused messages became one native input with original texts, IDs and timestamps (pre-mailbox delivery). Owned sessions/processes were cleaned. **Core-crash recovery and large backlog capacity remain unverified.** |
 | **Claude Code `2.1.288` managed and existing chats; older `2.1.277`–`2.1.281`** | Managed spawn had been failing at onboarding since the bounded-text tool results of 2026-10-10; fixed 2026-10-12. Disposable `2.1.288` Haiku/low checks on 2026-10-12 then verified managed spawn, a mailbox wake, the worker's room reply, release and exact reacquire of the same conversation and member, and a worker asking the human through a Teamup message and finishing the task with the reply. That ask-and-reply pass used an earlier, weaker check that accepted any worker message; the stricter check (a later message to the human, in the task's channel, asking for the missing information) has not had a paid re-run. A disposable `2.1.288` BYOC check on 2026-10-05 verified an attached member's send, exact resume of the same session and member, and a linked reply. |
 | **Copilot CLI `1.0.95`** | On 2026-10-12, one `--acp --allow-all` turn ran shell, edit, read and fetch tools with no permission request; the account offers only the `auto` model. |
 | **Copilot CLI `1.0.86`** | Historical (before the mailbox model): real-core normal delivery, exact successful receipt, separately attributed human-directed reply, spawn/release/exact reacquire and process-group absence/ownership handback. Requested `gpt-5-mini`/low; ACP did not independently report effective settings. Separate task tests retained busy/result correlation after caller departure. Internal Cancel and a supplied 30-second deadline each stopped the exact owned shell child and allowed a normal successor on the same conversation; both responses were `end_turn`, **not `cancelled` acknowledgement**. That run did not cover unconfirmed-cancellation cleanup or partial writes. |
 | **OpenCode `2.0.10`, `2.0.22`** | Historical native queue/steer/interrupt receipts (before the mailbox model); current routing model-free tested. The supported managed adapter's current launch path also has model-free tests. On `2.0.22` (free model, 2026-10-12), a session with the question permission denied offered no question tool and completed its turn normally. |
-| <a id="agy-own"></a> Antigravity CLI `1.5.20`, own session | Native acceptance on 2026-11-30 exercised explicit join, exact reconnect, urgent handover through hooks, and queued delivery in tmux. See the [own-session cases](../acceptance/at348/CASES.md). The model-free [port tests](../internal/connectors/antigravity/port_test.go) also cover the hooks-only idle limitation. |
-| <a id="agy-tools"></a> Antigravity, room tools and activity | Model-free [connector tests](../internal/connectors/antigravity/connector_test.go) exercise the shared room-tool surface, conversation identity, join and hook delivery. [Activity tests](../internal/connectors/antigravity/port_test.go) cover the busy and idle reports. The shared [send and reply tests](../internal/connectors/connectorchat/tools_test.go), [inbox tests](../internal/connectors/connectorchat/mailbox_tools_test.go) and [history tests](../internal/connectors/connectorchat/history_render_test.go) check the room tools Antigravity uses. |
-| <a id="agy-managed"></a> Antigravity CLI `1.5.19`, managed | Native acceptance on 2026-11-29 exercised Create, Add existing, mail delivery, Stop task with a native cancellation result, reacquiring the same conversation after restart, model switching, and native deletion. See the [native lifecycle cases](../acceptance/followup/antigravity_native_test.go). |
-| <a id="agy-room"></a> Antigravity, managed room controls | Model-free [host tests](../plugins/session-manager/internal/worker/host_actor_test.go), the [managed connection test](../internal/connectors/antigravity/managed_serve_test.go) and the [member action rules](../plugins/webui/frontend/src/member-row-state.ts) cover the shared worker commands, room tools and UI capability gating. |
-| <a id="agy-runtime"></a> Antigravity, managed adapter | Model-free [adapter tests](../plugins/session-manager/internal/antigravityadapter/adapter_test.go) verify context reporting, usage parsing, prompt activity, model selection and the ACP permission response. |
-| <a id="agy-usage"></a> Antigravity CLI, managed daily use | Daily use in the Teamup project room on 2026-12-05 showed two online managed Antigravity members reporting models, context use, and both 5-hour and weekly usage windows. The [usage polling tests](../plugins/session-manager/internal/antigravityadapter/adapter_test.go) exercise the reporting path with recorded provider output. |
-| <a id="agy-history"></a> Antigravity, saved conversation | The model-free [transcript test](../plugins/session-manager/internal/antigravityadapter/history_test.go) reads the saved conversation without starting the app. |
+| <a id="codex-own-daily"></a> Codex CLI, own session | Daily use recorded on 2026-10-12 covered sending, inbox, Seen and history in a native session. The daily-use record does not name the CLI version. |
+| <a id="claude-own-daily"></a> Claude Code `2.1.332`, own session | Daily use on 2026-12-05 showed an online member with activity, model, effort, context use, and both 5-hour and weekly usage windows on its card. Room tools have also been used for sending, inbox, Seen and history in everyday work. |
+| <a id="codex-managed-daily"></a> Codex CLI `0.172.0`, managed | Daily use on 2026-12-05 showed online workers with busy and idle states, model, context use, and a weekly usage window. |
+| <a id="claude-managed-daily"></a> Claude Code `2.1.332`, managed | Daily use on 2026-12-05 showed online workers with busy and idle states, model, context use, and 5-hour and weekly usage windows. |
+| <a id="opencode-managed-daily"></a> OpenCode `2.4.2`, managed | Daily use on 2026-12-05 showed an online OpenCode Go worker with model, context use, and 5-hour, weekly and monthly usage windows. |
+| <a id="agy-own"></a> Antigravity CLI `1.5.20`, own session | Native acceptance on 2026-11-30 exercised explicit join, exact reconnect, urgent handover through hooks, and queued delivery in tmux. Model-free checks also exercised the hooks-only idle behaviour. |
+| <a id="agy-tools"></a> Antigravity, room tools and activity | Model-free evidence reviewed on 2026-12-05 covers the tool surface, conversation identity, join, hook delivery and busy and idle reports. The shared room-tool checks cover send, linked replies, inbox, Seen and history. |
+| <a id="agy-managed"></a> Antigravity CLI `1.5.19`, managed | Native acceptance on 2026-11-29 exercised Create, Add existing, mail delivery, Stop task with a native cancellation result, reacquiring the same conversation after restart, model switching, and native deletion. |
+| <a id="agy-room"></a> Antigravity, managed room controls | Model-free evidence reviewed on 2026-12-05 covers the shared worker commands, managed room tools and when the Web UI offers worker actions. |
+| <a id="agy-runtime"></a> Antigravity, managed adapter | Model-free evidence reviewed on 2026-12-05 covers context reporting, usage parsing, prompt activity, model selection and one-time ACP permission responses. |
+| <a id="agy-usage"></a> Antigravity CLI `1.5.25`, managed | Daily use on 2026-12-05 showed online workers with model, context use, and both 5-hour and weekly usage windows. |
+| <a id="agy-history"></a> Antigravity, saved conversation | A model-free check reviewed on 2026-12-05 reads the saved conversation without launching the app. |
 
 Local transport/process and race tests separately cover long Codex
 notification streams, failed-Pause cleanup/recovery, automatic recovery races,
-Copilot/OpenCode release admission, and ACP retained-task/cancellation ordering. The table distinguishes native
-acceptance from those model-free checks.
+Copilot/OpenCode release admission, and ACP retained-task/cancellation ordering.

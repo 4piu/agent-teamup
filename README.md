@@ -34,6 +34,8 @@ curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh
 
 There is no stable release yet, and Teamup 0.1.0 will follow macOS and Windows support.
 
+Then open the Web UI.
+
 ```sh
 teamup open
 ```

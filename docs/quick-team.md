@@ -6,7 +6,7 @@ are optional plugins.
 
 Codex, Claude Code, GitHub Copilot CLI, OpenCode and Antigravity are supported
 on Linux x86-64, with different feature limits. See the [harness support matrix](harness-support.md)
-for those limits, tested versions and experimental integrations. Tested
+for those limits and tested versions. Tested
 versions are not an allowlist: Teamup reports encountered compatibility
 problems rather than rejecting a version number. `teamup check` lists
 included profiles; it does not check the harness executable in `PATH`.
