@@ -147,7 +147,7 @@ func (r *serviceRoom) ListPendingHostCommands(ctx context.Context) ([]teamup.Hos
 }
 func serviceFixture(t *testing.T) (teamup.Bootstrap, *serviceRoom, *serviceApp) {
 	t.Helper()
-	project, err := os.MkdirTemp("/tmp", "p6-host-")
+	project, err := os.MkdirTemp("", "p6-host-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func serviceFixture(t *testing.T) (teamup.Bootstrap, *serviceRoom, *serviceApp) 
 	if err = os.MkdirAll(active, 0700); err != nil {
 		t.Fatal(err)
 	}
-	b := teamup.Bootstrap{DataPath: active, ProjectID: "room", ServiceID: "host", HeartbeatIntervalMS: 100}
+	b := teamup.Bootstrap{SocketPath: filepath.Join(project, "room.sock"), DataPath: active, ProjectID: "room", ServiceID: "host", HeartbeatIntervalMS: 100}
 	room := &serviceRoom{service: teamup.ServiceContext{ServiceID: "host", LaunchPurpose: "requested", Config: &teamup.PluginConfig{Sections: map[string]json.RawMessage{"templates": json.RawMessage(`{"template":{"adapter":"claude-stream-json"}}`)}}}, reports: make(chan teamup.WorkerReport, 64), results: make(chan teamup.WorkerCommandResult, 64), watch: make(chan func(teamup.Event), 1), fetches: make(chan int, 16)}
 	app := &serviceApp{launches: make(chan adapter.Launch, 8), events: make(chan adapter.Event, 8)}
 	return b, room, app
@@ -195,7 +195,11 @@ func TestExecutableServiceUsesHostStoreNativePairAndCurrentNonce(t *testing.T) {
 			path = v
 		}
 	}
-	if len(nonce) != 64 || path != filepath.Join(project, ".teamup", "runtime", "host-link.sock") {
+	wantPath, err := managedlink.SocketPath(project, b.SocketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nonce) != 64 || path != wantPath {
 		t.Fatal("launch authority missing")
 	}
 	c, err := net.Dial("unix", path)
@@ -554,7 +558,7 @@ func TestHelloOperationalFailureDoesNotClaimUnknownMember(t *testing.T) {
 
 func TestHelloOperationalFailureClosesSocketWithoutFrame(t *testing.T) {
 	logs := captureLog(t)
-	dir, err := os.MkdirTemp("/tmp", "p6-error-")
+	dir, err := os.MkdirTemp("", "p6-error-")
 	if err != nil {
 		t.Fatal(err)
 	}

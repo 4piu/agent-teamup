@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -67,7 +68,7 @@ type Controller struct {
 	usageUnauthorized    func(error)
 	usageFailure         func(error)
 	usagePoll            *usagepoll.Poller
-	cmd                  *exec.Cmd
+	cmd                  *nativeprocess.Command
 	transport            messageTransport
 	writeSlot            chan struct{}
 	writeSlotSet         sync.Once
@@ -116,10 +117,10 @@ func (c *Controller) UnixSocketPath() string {
 // for private acquisition lifecycle evidence; it is not a conversation or
 // member identity and must never be persisted as one.
 func (c *Controller) ProcessID() int {
-	if c == nil || c.cmd == nil || c.cmd.Process == nil {
+	if c == nil || c.cmd == nil {
 		return 0
 	}
-	return c.cmd.Process.Pid
+	return c.cmd.PID()
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchErr error) {
@@ -136,15 +137,11 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		return nil, errors.New("close grace exceeds 30 seconds")
 	}
 	expectedVersion := options.ExpectedVersion
-	cmd := exec.Command(options.Executable, options.Args...)
+	cmd := nativeprocess.NewCommand(options.Executable, options.Args...)
 	cmd.Dir = options.Directory
 	if len(options.Environment) > 0 {
 		cmd.Env = append([]string(nil), options.Environment...)
 	}
-	// A managed App Server must not outlive the manager after an unclean exit.
-	// The process group still lets orderly shutdown cover descendants; the
-	// parent-death signal closes the crash window for the direct child.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -166,7 +163,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		return nil, err
 	}
 	started = true
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
+	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	go controller.readLoop()
 	go func() {
@@ -214,12 +211,19 @@ func connectTransportController(ctx context.Context, transport messageTransport,
 	return controller, nil
 }
 
+func hostPlatformOS() string {
+	if runtime.GOOS == "darwin" {
+		return "macos"
+	}
+	return "linux"
+}
+
 func (c *Controller) initialize(ctx context.Context) error {
 	var initialized struct{ UserAgent, PlatformFamily, PlatformOs, CodexHome string }
 	if err := c.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "teamup-session-manager", "version": "1"}, "capabilities": map[string]any{"experimentalApi": true}}, &initialized, false); err != nil {
 		return err
 	}
-	if initialized.UserAgent == "" || initialized.PlatformOs != "linux" || !filepath.IsAbs(initialized.CodexHome) {
+	if initialized.UserAgent == "" || initialized.PlatformOs != hostPlatformOS() || !filepath.IsAbs(initialized.CodexHome) {
 		return &ControllerError{Kind: ErrorProtocol, Method: "initialize", Message: "incompatible App Server identity"}
 	}
 	if err := c.write(ctx, map[string]any{"method": "initialized", "params": map[string]any{}}); err != nil {
@@ -553,8 +557,8 @@ func (c *Controller) Close(ctx context.Context) error {
 			}
 			return
 		}
-		if c.terminateOnClose && c.cmd.Process != nil {
-			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
+		if c.terminateOnClose && c.cmd.PID() != 0 {
+			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGTERM)
 		}
 		timer := time.NewTimer(c.closeGrace)
 		defer timer.Stop()
@@ -565,8 +569,8 @@ func (c *Controller) Close(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-timer.C:
 		}
-		if c.cmd.Process != nil {
-			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
+		if c.cmd.PID() != 0 {
+			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGTERM)
 		}
 		timer.Reset(c.closeGrace)
 		select {
@@ -576,8 +580,8 @@ func (c *Controller) Close(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-timer.C:
 		}
-		if c.cmd.Process != nil {
-			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		if c.cmd.PID() != 0 {
+			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGKILL)
 		}
 		select {
 		case err := <-c.wait:

@@ -17,8 +17,9 @@ const fixtureSessionID = "11111111-1111-4111-8111-111111111111"
 
 func TestControllerCreateLoadPromptPermissionAndClose(t *testing.T) {
 	controller := launchFixture(t, "normal")
-	if pid := controller.ProcessID(); pid <= 0 || pid != controller.cmd.Process.Pid {
-		t.Fatalf("native process identity=%d, want %d", pid, controller.cmd.Process.Pid)
+	pid := controller.ProcessID()
+	if group, err := syscall.Getpgid(pid); pid <= 0 || err != nil || group != pid {
+		t.Fatalf("native process %d group=%d: %v", pid, group, err)
 	}
 	capabilities, err := controller.Initialize(testContext(t))
 	if err != nil {

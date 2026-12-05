@@ -58,7 +58,7 @@ func TestUnexpectedSignalDeathIsStillACloseError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Kill(controller.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(controller.ProcessID(), syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	select {

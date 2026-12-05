@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package codex
 
@@ -138,7 +138,7 @@ func TestUnixLaunchHelperProcess(t *testing.T) {
 					"id": json.RawMessage(requestEnvelope.ID),
 					"result": map[string]any{
 						"userAgent": "codex-cli/" + PinnedVersion, "platformFamily": "unix",
-						"platformOs": "linux", "codexHome": os.Getenv("TEAMUP_TEST_CODEX_UNIX_HOME"),
+						"platformOs": hostPlatformOS(), "codexHome": os.Getenv("TEAMUP_TEST_CODEX_UNIX_HOME"),
 					},
 				})
 				if writeErr != nil {

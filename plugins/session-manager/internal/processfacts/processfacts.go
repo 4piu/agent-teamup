@@ -1,4 +1,4 @@
-// Package processfacts observes Linux processes belonging to managed workers.
+// Package processfacts observes local processes belonging to managed workers.
 package processfacts
 
 import (
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -413,7 +414,7 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 		byPID[p.pid] = p
 	}
 	for _, t := range targets {
-		snap := Snapshot{ScanID: newScanID(t.BindingID, now), ScannedAt: now.Format(time.RFC3339Nano), OS: "linux", Rows: []Row{}, Unreadable: unreadable}
+		snap := Snapshot{ScanID: newScanID(t.BindingID, now), ScannedAt: now.Format(time.RFC3339Nano), OS: runtime.GOOS, Rows: []Row{}, Unreadable: unreadable}
 		descendants := map[int]bool{}
 		if root, ok := byPID[t.Root.PID]; ok && root.start == t.Root.StartTicks {
 			q := []int{root.pid}
@@ -464,7 +465,8 @@ func (s Scanner) Scan(targets []Target) (map[string]Snapshot, error) {
 					class = "helper"
 				}
 			}
-			started := boot.Add(time.Duration(p.start) * time.Second / time.Duration(clockTicks))
+			started := boot.Add(time.Duration(p.start/clockTicks)*time.Second +
+				time.Duration(p.start%clockTicks)*time.Second/time.Duration(clockTicks))
 			redactedArgv := RedactArgv(p.argv)
 			row := Row{PID: p.pid, StartTicks: p.start, StartTime: started.Format(time.RFC3339Nano), ElapsedSeconds: max64(0, int64(now.Sub(started)/time.Second)), Argv: preview(redactedArgv, choose(s.ArgvBytes)), CWD: preview(p.cwd, choose(s.CWDBytes)), Relation: rel, Class: class}
 			snap.Rows = append(snap.Rows, row)

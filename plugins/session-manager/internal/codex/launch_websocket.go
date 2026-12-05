@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package codex
 
@@ -9,9 +9,7 @@ import (
 	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -54,12 +52,11 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 
 	args := append([]string(nil), options.Args...)
 	args = append(args, "--listen", "unix://"+socketPath)
-	cmd := exec.Command(options.Executable, args...)
+	cmd := nativeprocess.NewCommand(options.Executable, args...)
 	cmd.Dir = options.Directory
 	if len(options.Environment) > 0 {
 		cmd.Env = append([]string(nil), options.Environment...)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -79,7 +76,7 @@ func LaunchUnix(ctx context.Context, options LaunchOptions) (_ *Controller, laun
 		return nil, err
 	}
 	started = true
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
+	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
 	go func() { _, _ = io.Copy(io.Discard, stdout) }()
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	go func() {

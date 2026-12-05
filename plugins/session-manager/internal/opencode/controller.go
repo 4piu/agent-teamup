@@ -111,7 +111,7 @@ type CreateOptions struct {
 }
 
 type Controller struct {
-	cmd        *exec.Cmd
+	cmd        *nativeprocess.Command
 	stdin      io.WriteCloser
 	workspace  string
 	baseURL    *url.URL
@@ -128,10 +128,10 @@ type Controller struct {
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
 func (controller *Controller) ProcessID() int {
-	if controller == nil || controller.cmd == nil || controller.cmd.Process == nil {
+	if controller == nil || controller.cmd == nil {
 		return 0
 	}
-	return controller.cmd.Process.Pid
+	return controller.cmd.PID()
 }
 
 type startupLine struct {
@@ -165,14 +165,13 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if options.Environment == nil {
 		options.Environment = os.Environ()
 	}
-	cmd := exec.Command(options.Executable, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
+	cmd := nativeprocess.NewCommand(options.Executable, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0")
 	cmd.Dir = options.Directory
 	cmd.Env = replaceEnvironment(options.Environment,
 		"PWD", options.Directory,
 		"OPENCODE_PASSWORD", password,
 		"OPENCODE_SERVER_PASSWORD", "",
 	)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -194,7 +193,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		return nil, err
 	}
 	started = true
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
+	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	startup := make(chan startupResult, 1)
 	readDone := make(chan struct{})
@@ -487,7 +486,7 @@ func (controller *Controller) Close(ctx context.Context) error {
 		select {
 		case <-controller.done:
 		case <-time.After(500 * time.Millisecond):
-			_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL)
+			_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGKILL)
 			<-controller.done
 		}
 	})
@@ -495,10 +494,10 @@ func (controller *Controller) Close(ctx context.Context) error {
 }
 
 func (controller *Controller) abort() {
-	if controller.cmd.Process == nil {
+	if controller.cmd.PID() == 0 {
 		return
 	}
-	_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGTERM)
+	_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGTERM)
 }
 
 func (controller *Controller) stopFailedLaunch() {
@@ -507,8 +506,8 @@ func (controller *Controller) stopFailedLaunch() {
 	select {
 	case <-controller.done:
 	case <-time.After(500 * time.Millisecond):
-		if controller.cmd.Process != nil {
-			_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL)
+		if controller.cmd.PID() != 0 {
+			_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGKILL)
 		}
 		<-controller.done
 	}

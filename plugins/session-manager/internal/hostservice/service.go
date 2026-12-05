@@ -139,7 +139,10 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 	defer s.Close()
 	trace := newDeliveryTrace(base.Workspace)
 	defer trace.close()
-	socket := filepath.Join(base.Workspace, ".teamup", "runtime", "host-link.sock")
+	socket, err := managedlink.SocketPath(base.Workspace, b.SocketPath)
+	if err != nil {
+		return err
+	}
 	var linkServer atomic.Pointer[managedlink.Server]
 	makeLoadedOrReserved := func(ctx context.Context, w worker.WorkerRecord) (*worker.Actor, error) {
 		factory, ok := factories[w.Adapter]

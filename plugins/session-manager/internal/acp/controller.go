@@ -51,7 +51,7 @@ type envelope struct {
 }
 
 type Controller struct {
-	cmd                   *exec.Cmd
+	cmd                   *nativeprocess.Command
 	stdin                 io.WriteCloser
 	writeMu               sync.Mutex
 	mu                    sync.Mutex
@@ -83,10 +83,10 @@ type Controller struct {
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
 func (controller *Controller) ProcessID() int {
-	if controller == nil || controller.cmd == nil || controller.cmd.Process == nil {
+	if controller == nil || controller.cmd == nil {
 		return 0
 	}
-	return controller.cmd.Process.Pid
+	return controller.cmd.PID()
 }
 
 func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchErr error) {
@@ -113,12 +113,11 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		}
 		acceptedNotifications[method] = true
 	}
-	command := exec.Command(options.Executable, options.Args...)
+	command := nativeprocess.NewCommand(options.Executable, options.Args...)
 	command.Dir = options.Directory
 	if options.Environment != nil {
 		command.Env = append([]string(nil), options.Environment...)
 	}
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -147,7 +146,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		return nil, err
 	}
 	started = true
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(command.Process.Pid)
+	processIdentity, _ = nativeprocess.LocalObserver().Capture(command.PID())
 	go func() { _, _ = io.Copy(controller.stderr, stderr) }()
 	readDone := make(chan struct{})
 	go func() {
@@ -612,7 +611,7 @@ func (controller *Controller) Close(ctx context.Context) error {
 		case err := <-controller.wait:
 			controller.closeErr = normalizeExit(err)
 		case <-time.After(controller.closeGrace):
-			_ = syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGTERM)
+			_ = syscall.Kill(-controller.cmd.PID(), syscall.SIGTERM)
 			select {
 			case err := <-controller.wait:
 				controller.closeErr = normalizeExit(err)
@@ -627,7 +626,7 @@ func (controller *Controller) Close(ctx context.Context) error {
 }
 
 func (controller *Controller) killAndWait(ctx context.Context) error {
-	if err := syscall.Kill(-controller.cmd.Process.Pid, syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(-controller.cmd.PID(), syscall.SIGKILL); err != nil {
 		select {
 		case waitErr := <-controller.wait:
 			return errors.Join(ctx.Err(), err, normalizeExit(waitErr))

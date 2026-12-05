@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,8 +27,9 @@ var fixtureBuild struct {
 func TestSubmitAndTerminalLifecycle(t *testing.T) {
 	controller := launchFixture(t, "happy", "")
 	defer controller.Close(context.Background())
-	if pid := controller.ProcessID(); pid <= 0 || pid != controller.cmd.Process.Pid {
-		t.Fatalf("native process identity=%d, want %d", pid, controller.cmd.Process.Pid)
+	pid := controller.ProcessID()
+	if group, err := syscall.Getpgid(pid); pid <= 0 || err != nil || group != pid {
+		t.Fatalf("native process %d group=%d: %v", pid, group, err)
 	}
 	first := "11111111-1111-4111-8111-111111111111"
 	receipt, err := controller.Submit(testContext(t), first, "first prompt")

@@ -1,0 +1,105 @@
+package nativeprocess
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestKeeperManagerProcess(t *testing.T) {
+	if os.Getenv("TEAMUP_TEST_KEEPER_MANAGER") != "1" {
+		return
+	}
+	command := NewCommand("/bin/sh", "-c", `trap "" TERM; /bin/sleep 30 & echo "$$ $!"; wait`)
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("%d %d %s", command.PID(), command.Process.Pid, line)
+	_ = command.Wait()
+}
+
+func TestKeeperStopsGroupAfterManagerSIGKILL(t *testing.T) {
+	parent := exec.Command(os.Args[0], "-test.run=^TestKeeperManagerProcess$")
+	parent.Env = append(os.Environ(), "TEAMUP_TEST_KEEPER_MANAGER=1")
+	parent.Stderr = os.Stderr
+	stdout, err := parent.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = parent.Process.Kill()
+		_ = parent.Wait()
+	}()
+	type report struct {
+		line string
+		err  error
+	}
+	ready := make(chan report, 1)
+	go func() {
+		line, err := bufio.NewReader(stdout).ReadString('\n')
+		ready <- report{line, err}
+	}()
+	var appPID, keeperPID, launchedPID, descendant int
+	select {
+	case got := <-ready:
+		if n, err := fmt.Sscan(got.line, &appPID, &keeperPID, &launchedPID, &descendant); got.err != nil || err != nil || n != 4 {
+			t.Fatalf("keeper setup: %q (%v, %v)", got.line, got.err, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the test app")
+	}
+	if appPID <= 0 || appPID != launchedPID || appPID == keeperPID || descendant <= 0 {
+		t.Fatalf("app identity mismatch: app=%d keeper=%d shell=%d child=%d", appPID, keeperPID, launchedPID, descendant)
+	}
+	defer syscall.Kill(-appPID, syscall.SIGKILL)
+	if group, err := syscall.Getpgid(descendant); err != nil || group != appPID {
+		t.Fatalf("child group=%d want %d: %v", group, appPID, err)
+	}
+	killed := time.Now()
+	if err := parent.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	for time.Since(killed) < 2*time.Second {
+		if syscall.Kill(-appPID, 0) == syscall.ESRCH {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("app group survived two seconds after the manager died")
+}
+
+func TestKeeperPassesStdioAndExitStatus(t *testing.T) {
+	command := NewCommand("/bin/sh", "-c", `read line; echo "$line"; echo "$$" >&2; exit 27`)
+	command.Stdin = strings.NewReader("test stdin\n")
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := command.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 27 {
+		t.Fatalf("keeper returned %v, want exit 27", err)
+	}
+	if stdout.String() != "test stdin\n" || stderr.String() != strconv.Itoa(command.PID())+"\n" {
+		t.Fatalf("keeper did not preserve app stdio: stdout=%q stderr=%q", &stdout, &stderr)
+	}
+}

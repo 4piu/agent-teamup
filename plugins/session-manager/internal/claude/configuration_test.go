@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -481,31 +480,23 @@ func newPipedClaude(t *testing.T, configure ...func(*Controller)) *pipedClaude {
 	return piped
 }
 
-// capacity is the pipe's buffer size (F_GETPIPE_SZ). It reads the
-// descriptor through SyscallConn: os.File.Fd would switch the pipe to
-// blocking mode and disable its write deadline.
-func (p *pipedClaude) capacity(t *testing.T) int {
-	t.Helper()
-	raw, err := p.pipe.SyscallConn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var size uintptr
-	var errno syscall.Errno
-	if err = raw.Control(func(fd uintptr) { size, _, errno = syscall.Syscall(syscall.SYS_FCNTL, fd, 1032, 0) }); err != nil || errno != 0 {
-		t.Fatal(err, errno)
-	}
-	return int(size)
-}
-
-// fill writes filler bytes that fit, leaving free bytes of buffer space.
+// fill saturates a real pipe and then reads back the requested space.
 func (p *pipedClaude) fill(t *testing.T, free int) int {
 	t.Helper()
-	filler := p.capacity(t) - free
-	if count, err := p.pipe.Write(make([]byte, filler)); err != nil || count != filler {
-		t.Fatalf("fill: %d %v", count, err)
+	if err := p.pipe.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
 	}
-	return filler
+	full, writeErr := p.pipe.Write(make([]byte, 1<<20))
+	if err := p.pipe.SetWriteDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(writeErr, os.ErrDeadlineExceeded) || full <= free {
+		t.Fatalf("saturate pipe: %d bytes, %v (need %d bytes free)", full, writeErr, free)
+	}
+	if _, err := io.ReadFull(p.input, make([]byte, free)); err != nil {
+		t.Fatal(err)
+	}
+	return full - free
 }
 
 // drain reads whatever the pipe holds now, up to its read deadline.

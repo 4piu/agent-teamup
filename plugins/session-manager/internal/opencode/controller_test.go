@@ -29,7 +29,7 @@ password=false
 legacy=false
 [ -n "${OPENCODE_PASSWORD-}" ] && password=true
 [ -n "${OPENCODE_SERVER_PASSWORD-}" ] && legacy=true
-printf '{"pwd":"%s","password":%s,"legacy":%s}\n' "$PWD" "$password" "$legacy" > "$TEAMUP_TEST_OBSERVED"
+printf '{"pwd":"%s","password":%s,"legacy":%s,"pid":%s}\n' "$PWD" "$password" "$legacy" "$$" > "$TEAMUP_TEST_OBSERVED"
 printf '%s\n' '{"url":"http://127.0.0.1:43123"}'
 while IFS= read -r line; do :; done
 `
@@ -49,9 +49,7 @@ while IFS= read -r line; do :; done
 	if controller.URL() != "http://127.0.0.1:43123" {
 		t.Fatalf("url = %q", controller.URL())
 	}
-	if pid := controller.ProcessID(); pid <= 0 || pid != controller.cmd.Process.Pid {
-		t.Fatalf("native process identity=%d, want %d", pid, controller.cmd.Process.Pid)
-	}
+	defer controller.Close(context.Background())
 	select {
 	case <-controller.Done():
 		t.Fatal("owned server exited before controller close")
@@ -64,6 +62,9 @@ while IFS= read -r line; do :; done
 	var values map[string]any
 	if err := json.Unmarshal(data, &values); err != nil {
 		t.Fatal(err)
+	}
+	if pid := controller.ProcessID(); pid <= 0 || values["pid"] != float64(pid) {
+		t.Fatalf("native process identity=%d, want %v", pid, values["pid"])
 	}
 	if values["pwd"] != root || values["password"] != true || values["legacy"] != false {
 		t.Fatalf("environment evidence = %#v", values)

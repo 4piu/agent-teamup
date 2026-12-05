@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 )
 
 // Bounds of the CLI reads (host.md §29). The usage read's bound is
@@ -45,10 +47,9 @@ func (e *CommandError) Error() string {
 }
 
 func runCommand(ctx context.Context, dir, binary string, args ...string) (CommandResult, error) {
-	cmd := exec.Command(binary, args...)
+	cmd := nativeprocess.NewCommand(binary, args...)
 	cmd.Dir = dir
 	cmd.Env = os.Environ()
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	var stdout, stderr limitedBuffer
 	stdout.limit, stderr.limit = commandOutput, commandOutput
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -69,7 +70,7 @@ func runCommand(ctx context.Context, dir, binary string, args ...string) (Comman
 		}
 		return CommandResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: code}, nil
 	case <-ctx.Done():
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = syscall.Kill(-cmd.PID(), syscall.SIGKILL)
 		<-exited
 		return CommandResult{}, ctx.Err()
 	}

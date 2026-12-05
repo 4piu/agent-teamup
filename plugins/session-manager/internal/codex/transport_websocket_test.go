@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package codex
 
@@ -111,7 +111,7 @@ func TestUnixWebSocketTransportRejectsUnsafeEndpoints(t *testing.T) {
 	if _, err := dialUnixWebSocket(testContext(t), server.socketPath, time.Second); err == nil {
 		t.Fatal("world-accessible endpoint was accepted")
 	}
-	insecureParent := t.TempDir()
+	insecureParent := privateDir(t)
 	if err := os.Chmod(insecureParent, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestPrivateUnixSocketLinkValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	insecureDirectory := t.TempDir()
+	insecureDirectory := privateDir(t)
 	if err := os.Chmod(insecureDirectory, 0o755); err != nil {
 		t.Fatal(err)
 	}

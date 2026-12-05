@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package codex
 
@@ -430,7 +430,7 @@ func (fixture *sharedAppServerFixture) handleRequest(peer *sharedFixturePeer, id
 	switch method {
 	case "initialize":
 		return peer.write(map[string]any{"id": json.RawMessage(id), "result": map[string]any{
-			"userAgent": "codex-cli/" + PinnedVersion, "platformFamily": "unix", "platformOs": "linux", "codexHome": fixture.home,
+			"userAgent": "codex-cli/" + PinnedVersion, "platformFamily": "unix", "platformOs": hostPlatformOS(), "codexHome": fixture.home,
 		}}) == nil
 	case "thread/start":
 		var params struct {

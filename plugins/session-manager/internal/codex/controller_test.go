@@ -700,10 +700,11 @@ func fixtureBinary(t *testing.T) string {
 }
 func privateDir(t *testing.T) string {
 	t.Helper()
-	directory := t.TempDir()
-	if err := os.Chmod(directory, 0o700); err != nil {
+	directory, err := os.MkdirTemp("", "cw-")
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
 	return directory
 }
 func scenarioFile(t *testing.T, methods map[string][]string) string {

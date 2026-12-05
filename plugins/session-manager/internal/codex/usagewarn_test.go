@@ -83,7 +83,7 @@ func usageController(t *testing.T) (*Controller, *usageTransport, <-chan []Runti
 	initialized := make(chan error, 1)
 	go func() { initialized <- c.initialize(context.Background()) }()
 	id := p.next(t, "initialize")
-	p.answer(id, `{"userAgent":"codex/0.165.0","platformOs":"linux","codexHome":"/home/test/.codex"}`)
+	p.answer(id, `{"userAgent":"codex/0.165.0","platformOs":"`+hostPlatformOS()+`","codexHome":"/home/test/.codex"}`)
 	p.next(t, "initialized")
 	if err := <-initialized; err != nil {
 		t.Fatal(err)

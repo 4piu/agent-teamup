@@ -24,7 +24,7 @@ type signalLink struct {
 // each land frame, before its result is written, as an adapter's signal can.
 func signalServer(t *testing.T, receipt string, onLand func(*Server, Frame)) *signalLink {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "seen-link-")
+	dir, err := os.MkdirTemp("", "seen-link-")
 	if err != nil {
 		t.Fatal(err)
 	}

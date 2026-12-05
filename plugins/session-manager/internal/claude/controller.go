@@ -42,7 +42,7 @@ type delivery struct {
 }
 
 type Controller struct {
-	cmd *exec.Cmd
+	cmd *nativeprocess.Command
 	// turn is the record of the turn in progress (limit.go), guarded by mu.
 	turn  turnRecord
 	stdin io.WriteCloser
@@ -98,10 +98,10 @@ type Controller struct {
 
 // ProcessID returns the launched native controller's PID, or zero before launch.
 func (c *Controller) ProcessID() int {
-	if c == nil || c.cmd == nil || c.cmd.Process == nil {
+	if c == nil || c.cmd == nil {
 		return 0
 	}
-	return c.cmd.Process.Pid
+	return c.cmd.PID()
 }
 
 type streamEnvelope struct {
@@ -181,12 +181,11 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 	if closeGrace > 30*time.Second {
 		return nil, errors.New("close grace exceeds 30 seconds")
 	}
-	cmd := exec.Command(options.Executable, options.Args...)
+	cmd := nativeprocess.NewCommand(options.Executable, options.Args...)
 	cmd.Dir = options.Directory
 	if len(options.Environment) > 0 {
 		cmd.Env = append([]string(nil), options.Environment...)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -214,7 +213,7 @@ func Launch(ctx context.Context, options LaunchOptions) (_ *Controller, launchEr
 		return nil, err
 	}
 	started = true
-	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.Process.Pid)
+	processIdentity, _ = nativeprocess.LocalObserver().Capture(cmd.PID())
 	stderrComplete := make(chan struct{})
 	go func() { _, _ = io.Copy(c.stderr, stderr); close(stderrComplete) }()
 	if options.Usage != nil {
@@ -547,15 +546,15 @@ func (c *Controller) Close(ctx context.Context) error {
 		if c.waitForExit(ctx, c.closeGrace) {
 			return
 		}
-		if c.cmd.Process != nil {
+		if c.cmd.PID() != 0 {
 			c.terminated.Store(true)
-			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
+			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGTERM)
 		}
 		if c.waitForExit(ctx, c.closeGrace) {
 			return
 		}
-		if c.cmd.Process != nil {
-			_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
+		if c.cmd.PID() != 0 {
+			_ = syscall.Kill(-c.cmd.PID(), syscall.SIGKILL)
 		}
 		if !c.waitForExit(context.Background(), c.closeGrace) {
 			c.closeErr = errors.New("Claude process did not exit after SIGKILL")
@@ -1111,7 +1110,7 @@ func (c *Controller) fail(err error) bool {
 // deadlock. It stops once Done shows the leader was reaped. Outcomes stay as
 // they were: an exit does not prove that Claude had no effect.
 func (c *Controller) terminate() {
-	if c.cmd == nil || c.cmd.Process == nil {
+	if c.cmd == nil || c.cmd.PID() == 0 {
 		return
 	}
 	c.terminated.Store(true)
@@ -1121,7 +1120,7 @@ func (c *Controller) terminate() {
 			return
 		default:
 		}
-		_ = syscall.Kill(-c.cmd.Process.Pid, signal)
+		_ = syscall.Kill(-c.cmd.PID(), signal)
 		timer := time.NewTimer(c.closeGrace)
 		select {
 		case <-c.done:
