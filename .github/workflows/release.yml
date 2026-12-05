@@ -91,8 +91,13 @@ jobs:
         shell: bash
         run: |
           head="$(git rev-parse HEAD)"
-          built="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/dev" --jq .body 2>/dev/null || true)"
-          if [[ "$built" == "Built from $head." ]]; then
+          release_commit=
+          body_pattern='^Built from ([0-9a-f]{40})\.$'
+          if built="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/dev" --jq .body 2>/dev/null)" &&
+            [[ "$built" =~ $body_pattern ]]; then
+            release_commit="${BASH_REMATCH[1]}"
+          fi
+          if scripts/dev-build-current.sh "$release_commit" "$head"; then
             echo "Dev build is current."
             echo "current=true" >>"$GITHUB_OUTPUT"
           else
