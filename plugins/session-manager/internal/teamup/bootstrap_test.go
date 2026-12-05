@@ -11,7 +11,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/localruntime"
 )
 
-const bootstrapProject = "prj_0123456789abcdefghjkmnpqrs"
+const bootstrapProject = "prj_0123456789abcdefghjkmnpqr8"
 
 func bootstrapJSON(t *testing.T) string {
 	t.Helper()
@@ -139,7 +139,7 @@ func TestBootstrapCarriesTheRoomConfigWithinItsBound(t *testing.T) {
 }
 
 func TestDecodeBootstrapRejectsAnotherProjectsSocket(t *testing.T) {
-	const otherProject = "prj_1123456789abcdefghjkmnpqrs"
+	const otherProject = "prj_1123456789abcdefghjkmnpqr8"
 	bootstrap := strings.Replace(bootstrapJSON(t), `"project_id":"`+bootstrapProject+`"`, `"project_id":"`+otherProject+`"`, 1)
 	if _, err := DecodeBootstrap(strings.NewReader(bootstrap)); err == nil || !strings.Contains(err.Error(), "bootstrap socket_path") {
 		t.Fatalf("mismatched project endpoint: %v", err)

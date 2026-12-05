@@ -40,10 +40,11 @@ func TestLimitedTracePreservesTheNativeEnvelope(t *testing.T) {
 	script := `#!/usr/bin/env python3
 import json,sys
 frames=json.load(open("frames.json"))
+platform_os = "macos" if sys.platform == "darwin" else "linux"
 for line in sys.stdin:
     msg=json.loads(line)
     if msg.get("method")=="initialize":
-        print(json.dumps({"id":msg["id"],"result":{"userAgent":"codex/0.165.0","platformOs":"linux","codexHome":"/scratch"}}),flush=True)
+        print(json.dumps({"id":msg["id"],"result":{"userAgent":"codex/0.165.0","platformOs":platform_os,"codexHome":"/scratch"}}),flush=True)
     elif msg.get("method")=="initialized":
         for frame in frames: print(json.dumps(frame,separators=(",",":")),flush=True)
 `
