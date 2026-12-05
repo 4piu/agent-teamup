@@ -70,20 +70,34 @@ func (*serviceApp) Classify(error) adapter.Class               { return adapter.
 func (*serviceApp) Land(context.Context, string, string) error { return nil }
 
 type serviceRoom struct {
-	mu         sync.Mutex
-	service    teamup.ServiceContext
-	commands   []teamup.HostCommand
-	order      []string
-	reports    chan teamup.WorkerReport
-	results    chan teamup.WorkerCommandResult
-	watch      chan func(teamup.Event)
-	fetches    chan int
-	blockFetch chan struct{}
-	fetchCount int
+	mu          sync.Mutex
+	service     teamup.ServiceContext
+	configReads chan int64
+	commands    []teamup.HostCommand
+	order       []string
+	reports     chan teamup.WorkerReport
+	results     chan teamup.WorkerCommandResult
+	watch       chan func(teamup.Event)
+	fetches     chan int
+	blockFetch  chan struct{}
+	fetchCount  int
 }
 
 func (r *serviceRoom) ServiceContext(context.Context) (teamup.ServiceContext, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.configReads != nil {
+		r.configReads <- r.service.Config.Sequence
+	}
 	return r.service, nil
+}
+func (r *serviceRoom) setCandidateRefresh(ms string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.service.Config = &teamup.PluginConfig{Sections: map[string]json.RawMessage{
+		"templates": r.service.Config.Sections["templates"],
+		"plugin":    json.RawMessage(`{"candidate_refresh_ms":` + ms + `}`),
+	}}
 }
 func (r *serviceRoom) Publish(context.Context, bool, []teamup.PublishedOperation) error { return nil }
 func (r *serviceRoom) WatchEvents(ctx context.Context, _ int64, handle func(teamup.Event), _ func(int64)) (int64, error) {
@@ -439,6 +453,7 @@ func TestConfigurationWakeFailuresKeepHostAndRetry(t *testing.T) {
 			}
 			p.probeMu.Unlock()
 			r.refreshMu.Unlock()
+			r.setCandidateRefresh("60000")
 			watch(teamup.Event{EventType: "config.changed", Sequence: 1})
 			// Observe the injected refresh failure before restoring the dependency.
 			deadline := time.NewTimer(3 * time.Second)
@@ -622,6 +637,7 @@ func TestCapabilityRefreshFailureKeepsRunningWorkerAlive(t *testing.T) {
 	p.probeMu.Lock()
 	p.probeErr = errors.New("probe unavailable")
 	p.probeMu.Unlock()
+	base.setCandidateRefresh("60000")
 	watch(teamup.Event{EventType: "config.changed", Sequence: 1})
 	if err = receive(t, p.calls); err == nil {
 		t.Fatal("fault not applied")
@@ -673,6 +689,48 @@ func (*serviceApp) Static() adapter.Capabilities {
 }
 func (*serviceApp) Candidates(context.Context) ([]adapter.Candidate, error) {
 	return []adapter.Candidate{}, nil
+}
+
+func TestStreamOpeningWithUnchangedConfigurationReadsOnlyCandidates(t *testing.T) {
+	frozenClock(t)
+	b, room, _ := serviceFixture(t)
+	room.configReads = make(chan int64, 8)
+	app := &overlapApp{entered: make(chan string, 8), release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, b, room, func() adapter.Adapter { return app }) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := receive(t, done); err != nil {
+			t.Error(err)
+		}
+	})
+	watch := receive(t, room.watch)
+	if got := receive(t, room.configReads); got != 0 {
+		t.Fatalf("startup read configuration at sequence %d, want 0", got)
+	}
+	room.mu.Lock()
+	startup := room.service.Config
+	room.service.Config = &teamup.PluginConfig{
+		Sequence: 9,
+		Revision: "unrelated-room-change",
+		Sections: map[string]json.RawMessage{"templates": append(json.RawMessage(nil), startup.Sections["templates"]...)},
+	}
+	room.mu.Unlock()
+
+	watch(teamup.Event{EventType: teamup.StreamOpenedEvent})
+	if got := receive(t, room.configReads); got != 9 {
+		t.Fatalf("opening read configuration at sequence %d, want 9", got)
+	}
+	if got := receive(t, app.entered); got != "candidates" {
+		t.Fatalf("opening started a %s read, want candidates", got)
+	}
+	close(app.release)
+	select {
+	case got := <-app.entered:
+		t.Fatalf("opening started a second read (%s) with unchanged configuration", got)
+	case <-time.After(200 * time.Millisecond):
+	}
 }
 
 func TestStreamOpeningCountsAsAWakeOfEachKind(t *testing.T) {

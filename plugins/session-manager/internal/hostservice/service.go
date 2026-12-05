@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -71,13 +72,13 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		RetryIntervalMS int64  `json:"limit_retry_interval_ms"`
 	}
 	var currentLimitPolicy atomic.Pointer[limitPolicy]
+	var appliedSections map[string]json.RawMessage
 	apply := func(c *teamup.PluginConfig) error {
-		var templates, plugin json.RawMessage
+		var sections map[string]json.RawMessage
 		policy := limitPolicy{Mode: settings.LimitResumeAlways, RetryIntervalMS: settings.DefaultLimitRetryIntervalMS}
 		if c != nil {
-			templates = c.Sections["templates"]
-			plugin = c.Sections["plugin"]
-			if raw := c.Sections["limit_resume"]; raw != nil {
+			sections = c.Sections
+			if raw := sections["limit_resume"]; raw != nil {
 				if err := json.Unmarshal(raw, &policy); err != nil {
 					return err
 				}
@@ -88,12 +89,13 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 				}
 			}
 		}
-		d, e := base.WithSections(templates, plugin)
+		d, e := base.WithSections(sections["templates"], sections["plugin"])
 		if e != nil {
 			return e
 		}
 		current.Store(&d)
 		currentLimitPolicy.Store(&policy)
+		appliedSections = sections
 		return nil
 	}
 	service, err := room.ServiceContext(ctx)
@@ -431,6 +433,7 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 		}
 	}
 	refreshConfiguration := func() {
+		previousSections := appliedSections
 		next, e := room.ServiceContext(ctx)
 		if e == nil {
 			e = apply(next.Config)
@@ -440,7 +443,9 @@ func run(ctx context.Context, b teamup.Bootstrap, room Client, factory Factory) 
 			log.Printf("Host configuration refresh failed: %v", e)
 			return
 		}
-		requestCapabilityRead()
+		if !maps.EqualFunc(previousSections, appliedSections, slices.Equal[json.RawMessage]) {
+			requestCapabilityRead()
+		}
 	}
 	// Conversation lists are read on request, when an app is due, and at the
 	// capability build; never per heartbeat (SCALEHOST R-1, R-2).

@@ -58,6 +58,7 @@ func TestCapabilityAndCandidateReadsOfAnAppAreSerialized(t *testing.T) {
 			watch := receive(t, room.watch)
 			event := func(kind string, seq int64) {
 				if kind == "capability" {
+					room.setCandidateRefresh("60000")
 					watch(teamup.Event{EventType: "config.changed", Sequence: seq})
 				} else {
 					watch(teamup.Event{EventType: "host.candidates_requested", Sequence: seq})

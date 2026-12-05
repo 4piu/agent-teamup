@@ -69,6 +69,7 @@ func TestSlowCapabilityReadKeepsHeartbeatSchedule(t *testing.T) {
 			watch := receive(t, r.watch)
 			last := receive(t, r.beats)
 			if trigger == "configuration change" {
+				base.setCandidateRefresh("60000")
 				watch(teamup.Event{EventType: "config.changed", Sequence: 1})
 			}
 			_ = receive(t, p.started)
