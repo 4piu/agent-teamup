@@ -36,7 +36,6 @@ func (command *Command) Start() error {
 		writer.Close()
 		return err
 	}
-	defer ackReader.Close()
 	defer ackWriter.Close()
 
 	parentFD := 3 + len(command.ExtraFiles)
@@ -45,6 +44,7 @@ func (command *Command) Start() error {
 	command.Path = keeper
 	command.Args = append([]string{keeper, "keep", "--parent-fd", strconv.Itoa(parentFD), "--", appPath}, command.Args[1:]...)
 	if err := command.Cmd.Start(); err != nil {
+		ackReader.Close()
 		writer.Close()
 		return err
 	}
@@ -54,12 +54,19 @@ func (command *Command) Start() error {
 		_, err = io.ReadFull(ackReader, ack[:])
 		if err == nil {
 			command.appPID = int(binary.BigEndian.Uint32(ack[:]))
-			if command.appPID > 0 {
-				command.parent = writer
+			if command.appPID > 0 && ackReader.SetReadDeadline(time.Time{}) == nil {
+				go func() {
+					// A keeper can hand a surviving group to another process.
+					// Its acknowledgement pipe stays open until supervision ends.
+					_, _ = io.Copy(io.Discard, ackReader)
+					_ = ackReader.Close()
+					_ = writer.Close()
+				}()
 				return nil
 			}
 		}
 	}
+	ackReader.Close()
 	writer.Close()
 	_ = command.Cmd.Wait()
 	return errors.New("keeper did not report the app PID")

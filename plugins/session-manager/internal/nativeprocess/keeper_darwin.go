@@ -25,7 +25,7 @@ func init() {
 }
 
 func runKeeper(args []string) int {
-	if len(args) < 4 || args[0] != "--parent-fd" || args[2] != "--" {
+	if len(args) < 4 || args[0] != "--parent-fd" || (args[2] != "--" && args[2] != "--watch-group") {
 		fmt.Fprintln(os.Stderr, "usage: teamup-session-manager keep --parent-fd <n> -- <app> <args…>")
 		return 2
 	}
@@ -44,6 +44,14 @@ func runKeeper(args []string) int {
 	parent := os.NewFile(uintptr(parentFD), "manager lifetime")
 	defer parent.Close()
 	syscall.CloseOnExec(parentFD)
+	if args[2] == "--watch-group" {
+		group, err := strconv.Atoi(args[3])
+		if err != nil || len(args) != 4 || group < 1 {
+			return 2
+		}
+		watchKeeperGroup(parent, group)
+		return 0
+	}
 
 	var ack *os.File
 	if value, ok := os.LookupEnv(keeperAckEnv); ok {
@@ -75,7 +83,6 @@ func runKeeper(args []string) int {
 			_ = app.Wait()
 			return 1
 		}
-		_ = ack.Close()
 	}
 
 	parentExited := make(chan struct{})
@@ -91,13 +98,51 @@ func runKeeper(args []string) int {
 		stopKeeperGroup(app.Process.Pid)
 		return keeperExitCode(<-appExited)
 	case err := <-appExited:
-		// The kernel can report the pipe closure before the reader
-		// goroutine runs when the app and its manager both exit.
-		poll := []unix.PollFd{{Fd: int32(parentFD)}}
-		if _, err := unix.Poll(poll, 0); err == nil && poll[0].Revents&unix.POLLHUP != 0 {
-			stopKeeperGroup(app.Process.Pid)
+		if syscall.Kill(-app.Process.Pid, 0) != syscall.ESRCH {
+			if err := handOffKeeperGroup(parent, ack, app.Process.Pid); err != nil {
+				stopKeeperGroup(app.Process.Pid)
+			}
 		}
 		return keeperExitCode(err)
+	}
+}
+
+// The app's exit status and streams must be available to the manager even
+// while descendants from a clean exit remain in the group.
+func handOffKeeperGroup(parent, ack *os.File, group int) error {
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	watcher := exec.Command(executable, "keep", "--parent-fd", "3", "--watch-group", strconv.Itoa(group))
+	watcher.ExtraFiles = []*os.File{parent}
+	if ack != nil {
+		// The watcher holds this open until it exits, keeping the manager's
+		// lifetime pipe open across the original keeper's exit.
+		watcher.ExtraFiles = append(watcher.ExtraFiles, ack)
+	}
+	if err := watcher.Start(); err != nil {
+		return err
+	}
+	_ = watcher.Process.Release()
+	return nil
+}
+
+func watchKeeperGroup(parent *os.File, group int) {
+	managerExited := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, parent)
+		close(managerExited)
+	}()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for syscall.Kill(-group, 0) != syscall.ESRCH {
+		select {
+		case <-managerExited:
+			stopKeeperGroup(group)
+			return
+		case <-ticker.C:
+		}
 	}
 }
 

@@ -3,7 +3,6 @@
 package nativeprocess
 
 import (
-	"os"
 	"os/exec"
 )
 
@@ -11,7 +10,6 @@ import (
 type Command struct {
 	*exec.Cmd
 	appPID int
-	parent *os.File
 }
 
 func NewCommand(path string, args ...string) *Command {
@@ -23,12 +21,4 @@ func (command *Command) PID() int {
 		return 0
 	}
 	return command.appPID
-}
-
-func (command *Command) Wait() error {
-	err := command.Cmd.Wait()
-	if command.parent != nil {
-		_ = command.parent.Close()
-	}
-	return err
 }

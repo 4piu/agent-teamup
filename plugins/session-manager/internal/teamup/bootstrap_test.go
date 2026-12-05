@@ -3,6 +3,7 @@ package teamup
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -141,7 +142,11 @@ func TestBootstrapCarriesTheRoomConfigWithinItsBound(t *testing.T) {
 func TestDecodeBootstrapRejectsAnotherProjectsSocket(t *testing.T) {
 	const otherProject = "prj_1123456789abcdefghjkmnpqr8"
 	bootstrap := strings.Replace(bootstrapJSON(t), `"project_id":"`+bootstrapProject+`"`, `"project_id":"`+otherProject+`"`, 1)
-	if _, err := DecodeBootstrap(strings.NewReader(bootstrap)); err == nil || !strings.Contains(err.Error(), "bootstrap socket_path") {
+	_, err := DecodeBootstrap(strings.NewReader(bootstrap))
+	if err == nil || !strings.HasPrefix(err.Error(), "bootstrap socket_path") {
 		t.Fatalf("mismatched project endpoint: %v", err)
+	}
+	if runtime.GOOS == "linux" && err.Error() != "bootstrap socket_path is not the bound project abstract address" {
+		t.Fatalf("Linux refusal changed: %v", err)
 	}
 }

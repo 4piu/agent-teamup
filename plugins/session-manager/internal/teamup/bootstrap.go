@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -133,7 +134,11 @@ func (document Bootstrap) Validate() error {
 	if document.SocketPath == "" || document.DataPath == "" || document.SessionHandle == "" {
 		return errors.New("bootstrap omits socket, data, or session authority")
 	}
-	if err := localruntime.ValidateEndpoint(document.ProjectID, os.Geteuid(), document.SocketPath); err != nil {
+	if runtime.GOOS == "linux" {
+		if document.SocketPath != fmt.Sprintf("@teamup-v1-u%d-%s", os.Geteuid(), document.ProjectID) {
+			return errors.New("bootstrap socket_path is not the bound project abstract address")
+		}
+	} else if err := localruntime.ValidateEndpoint(document.ProjectID, os.Geteuid(), document.SocketPath); err != nil {
 		return fmt.Errorf("bootstrap socket_path: %w", err)
 	}
 	if document.HeartbeatIntervalMS < 100 || document.HeartbeatIntervalMS > int64((5*time.Minute)/time.Millisecond) {

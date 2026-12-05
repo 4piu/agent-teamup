@@ -15,10 +15,17 @@ import (
 )
 
 func TestKeeperManagerProcess(t *testing.T) {
-	if os.Getenv("TEAMUP_TEST_KEEPER_MANAGER") != "1" {
+	mode := os.Getenv("TEAMUP_TEST_KEEPER_MANAGER")
+	if mode == "" {
 		return
 	}
-	command := NewCommand("/bin/sh", "-c", `trap "" TERM; /bin/sleep 30 & echo "$$ $!"; wait`)
+	script := `trap "" TERM; /bin/sleep 30 & echo "$$ $!";`
+	if mode == "exited-leader" {
+		script += " exit 27"
+	} else {
+		script += " wait"
+	}
+	command := NewCommand("/bin/sh", "-c", script)
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -32,11 +39,24 @@ func TestKeeperManagerProcess(t *testing.T) {
 	}
 	fmt.Printf("%d %d %s", command.PID(), command.Process.Pid, line)
 	_ = command.Wait()
+	if mode == "exited-leader" {
+		// Keep the manager alive until the supervising test kills it.
+		time.Sleep(15 * time.Second)
+	}
 }
 
 func TestKeeperStopsGroupAfterManagerSIGKILL(t *testing.T) {
+	testKeeperGroupAfterManagerSIGKILL(t, "live-leader")
+}
+
+func TestKeeperStopsGroupWhenAppLeaderExitsFirst(t *testing.T) {
+	testKeeperGroupAfterManagerSIGKILL(t, "exited-leader")
+}
+
+func testKeeperGroupAfterManagerSIGKILL(t *testing.T, mode string) {
+	t.Helper()
 	parent := exec.Command(os.Args[0], "-test.run=^TestKeeperManagerProcess$")
-	parent.Env = append(os.Environ(), "TEAMUP_TEST_KEEPER_MANAGER=1")
+	parent.Env = append(os.Environ(), "TEAMUP_TEST_KEEPER_MANAGER="+mode)
 	parent.Stderr = os.Stderr
 	stdout, err := parent.StdoutPipe()
 	if err != nil {
@@ -73,6 +93,21 @@ func TestKeeperStopsGroupAfterManagerSIGKILL(t *testing.T) {
 	defer syscall.Kill(-appPID, syscall.SIGKILL)
 	if group, err := syscall.Getpgid(descendant); err != nil || group != appPID {
 		t.Fatalf("child group=%d want %d: %v", group, appPID, err)
+	}
+	if mode == "exited-leader" {
+		deadline := time.Now().Add(time.Second)
+		for syscall.Kill(keeperPID, 0) != syscall.ESRCH {
+			if time.Now().After(deadline) {
+				t.Fatal("keeper did not return the app’s exit status before the manager was killed")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if syscall.Kill(appPID, 0) != syscall.ESRCH {
+			t.Fatal("app leader was not reaped before the manager was killed")
+		}
+		if err := syscall.Kill(descendant, 0); err != nil {
+			t.Fatalf("clean app exit ended the descendant before manager death: %v", err)
+		}
 	}
 	killed := time.Now()
 	if err := parent.Process.Kill(); err != nil {
