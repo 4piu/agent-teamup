@@ -17,27 +17,36 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	os.Exit(runCommand(os.Args[1:]))
+}
+
+func runCommand(args []string) int {
+	if err := run(args); err != nil {
+		if len(args) > 0 && args[0] == "update" {
+			_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
+			return 1
+		}
 		var child childExit
 		if errors.As(err, &child) {
-			os.Exit(int(child))
+			return int(child)
 		}
 		var setup setupFailure
 		if errors.As(err, &setup) {
-			os.Exit(1)
+			return 1
 		}
 		var unknown unknownCommandError
 		if errors.As(err, &unknown) {
 			_, _ = fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
+			return 2
 		}
 		_, _ = fmt.Fprintf(os.Stderr, "teamup: %v\n", err)
 		var invalid usageError
 		if errors.As(err, &invalid) {
-			os.Exit(2)
+			return 2
 		}
-		os.Exit(4)
+		return 4
 	}
+	return 0
 }
 
 type usageError string

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/4piu/agent-teamup/internal/localruntime"
 	"github.com/4piu/agent-teamup/internal/packageacquire"
 	"github.com/4piu/agent-teamup/internal/project"
 	"github.com/4piu/agent-teamup/internal/toolchain"
@@ -217,4 +218,56 @@ func TestUpdateBothChannels(t *testing.T) {
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("a failed update changed the teamup command (%v)", err)
 	}
+
+	t.Run("running room exits 1", func(t *testing.T) {
+		failing = false
+		t.Setenv("PATH", filepath.Dir(target)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		paths, err := localruntime.ResolvePaths(selected.Root, selected.Binding.ProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The install guard checks the descriptor's process identity.
+		descriptor, err := localruntime.NewDescriptor(paths.ProjectRoot, paths.ProjectID, paths.SocketPath, localruntime.StateReady)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(descriptor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(paths.DescriptorPath, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		errFile, err := os.CreateTemp(t.TempDir(), "stderr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer errFile.Close()
+		originalStderr := os.Stderr
+		os.Stderr = errFile
+		defer func() { os.Stderr = originalStderr }()
+		code := runCommand([]string{"update", "--channel", "dev"})
+		output, err := os.ReadFile(errFile.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = "core: project server is active; stop it before installing\nteamup: update did not finish\n"
+		if string(output) != want {
+			t.Fatalf("stderr = %q, want %q", output, want)
+		}
+		if code != 1 {
+			t.Fatalf("running-room update exit = %d, want 1", code)
+		}
+		doc, err := toolchain.Read(selected.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc.Core.Version != broken {
+			t.Fatalf("core changed to %q, want %q", doc.Core.Version, broken)
+		}
+		if got := installedManagerVersion(); got != devVersion {
+			t.Fatalf("launcher version = %q, want %q", got, devVersion)
+		}
+	})
 }
