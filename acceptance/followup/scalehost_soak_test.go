@@ -276,7 +276,7 @@ func TestSCALEHOSTA3NativeListsLaunchAtMostSixPerHour(t *testing.T) {
 	start := time.Now()
 	for time.Since(start) < 10*time.Minute {
 		time.Sleep(time.Second)
-		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"codex", "copilot", "opencode"}, map[string]bool{"thread/list": true, "session/list": true, "/api/session": true}, "A-3")
+		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"codex", "copilot", "opencode"}, map[string]bool{"thread/list": true, "session/list": true, "/api/session": true}, "A-3", 1)
 	}
 }
 
@@ -292,7 +292,7 @@ func TestSCALEHOSTA11UnavailableCapabilityBackoff(t *testing.T) {
 	start := time.Now()
 	for time.Since(start) < 10*time.Minute {
 		time.Sleep(time.Second)
-		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"fail-codex"}, map[string]bool{"launch": true}, "A-11")
+		scaleAssertNativeReadBound(t, scaleReadRows(t, h), []string{"fail-codex"}, map[string]bool{"launch": true}, "A-11", 0)
 		if w := h.worker(c.MemberID); w == nil || w.State != "running" {
 			t.Fatalf("unrelated Claude worker affected: %+v", w)
 		}
@@ -301,19 +301,28 @@ func TestSCALEHOSTA11UnavailableCapabilityBackoff(t *testing.T) {
 
 // Count each list-bearing temporary native process once, including startup;
 // compare its actual launch timestamp for the interval oracle.
-func scaleAssertNativeReadBound(t *testing.T, rows []map[string]any, apps []string, methods map[string]bool, label string) {
+func scaleAssertNativeReadBound(t *testing.T, rows []map[string]any, apps []string, methods map[string]bool, label string, openingReads int) {
 	t.Helper()
 	for _, app := range apps {
 		first := map[float64]time.Time{}
+		seenMethods := map[float64]map[string]bool{}
 		for _, row := range rows {
-			if row["app"] != app || !methods[row["method"].(string)] {
+			if row["app"] != app {
+				continue
+			}
+			pid := row["pid"].(float64)
+			if seenMethods[pid] == nil {
+				seenMethods[pid] = map[string]bool{}
+			}
+			method := row["method"].(string)
+			seenMethods[pid][method] = true
+			if !methods[method] {
 				continue
 			}
 			at, err := time.Parse(time.RFC3339Nano, row["at"].(string))
 			if err != nil {
 				t.Fatal(err)
 			}
-			pid := row["pid"].(float64)
 			prior, ok := first[pid]
 			if !ok || at.Before(prior) {
 				first[pid] = at
@@ -338,18 +347,46 @@ func scaleAssertNativeReadBound(t *testing.T, rows []map[string]any, apps []stri
 		if len(launches) != len(first) {
 			t.Fatalf("%s %s missing raw launch records for list-bearing processes", label, app)
 		}
-		if len(first) > 11 {
-			t.Fatalf("%s %s native list/read processes=%d; bound11 including startup over10min", label, app, len(first))
+		if len(first) > 11+openingReads {
+			t.Fatalf("%s %s native list/read processes=%d; bound11 plus %d event-stream opening read(s) over10min", label, app, len(first), openingReads)
 		}
-		times := make([]time.Time, 0, len(first))
-		for _, at := range first {
-			times = append(times, at)
+		type nativeRead struct {
+			pid float64
+			at  time.Time
 		}
-		sort.Slice(times, func(i, j int) bool { return times[i].Before(times[j]) })
-		for i := 1; i < len(times); i++ {
-			if gap := times[i].Sub(times[i-1]); gap < 60*time.Second {
-				t.Fatalf("%s %s consecutive native list/read starts %s apart; require >=60s (%s, %s)", label, app, gap, times[i-1], times[i])
+		reads := make([]nativeRead, 0, len(first))
+		for pid, at := range first {
+			reads = append(reads, nativeRead{pid: pid, at: at})
+		}
+		sort.Slice(reads, func(i, j int) bool { return reads[i].at.Before(reads[j].at) })
+		remainingOpeningReads := openingReads
+		for i := 1; i < len(reads); i++ {
+			gap := reads[i].at.Sub(reads[i-1].at)
+			if gap >= 60*time.Second {
+				continue
 			}
+			if remainingOpeningReads > 0 && scaleListOnlyProcess(app, seenMethods[reads[i].pid]) {
+				remainingOpeningReads--
+				t.Logf("%s %s accepted event-stream opening list read %s after the prior read", label, app, gap)
+				continue
+			}
+			t.Fatalf("%s %s consecutive native list/read starts %s apart; require >=60s except one list-only read per event-stream opening (%s, %s)", label, app, gap, reads[i-1].at, reads[i].at)
 		}
+	}
+}
+
+func scaleListOnlyProcess(app string, methods map[string]bool) bool {
+	switch app {
+	case "codex":
+		return methods["thread/list"] && !methods["model/list"]
+	case "opencode":
+		return methods["/api/session"] && !methods["/api/model"]
+	case "copilot":
+		// Copilot's static model catalog means its capability and list-only
+		// processes have the same native calls. The per-opening allowance and
+		// total bound still admit only one extra process.
+		return methods["session/list"]
+	default:
+		return false
 	}
 }
