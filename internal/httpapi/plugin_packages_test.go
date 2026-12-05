@@ -660,7 +660,7 @@ func TestNoProtectReleaseShape(t *testing.T) {
 // A-4: the room's release read follows the project's channel at each read.
 func TestPluginReleaseReadFollowsProjectChannel(t *testing.T) {
 	p, _ := packageProject(t)
-	const nightly = "0.1.1-nightly.202612060600"
+	const dev = "0.1.1-dev.202612060600"
 	release := func(tag string, pre bool, version string) map[string]any {
 		name := "teamup-webui_" + version + "_" + packageacquire.Platform() + ".tar.gz"
 		return map[string]any{"tag_name": tag, "prerelease": pre, "assets": []any{
@@ -669,7 +669,7 @@ func TestPluginReleaseReadFollowsProjectChannel(t *testing.T) {
 		}}
 	}
 	source := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]any{release("nightly", true, nightly), release("v0.1.0", false, "0.1.0")})
+		json.NewEncoder(w).Encode([]any{release("dev", true, dev), release("v0.1.0", false, "0.1.0")})
 	}))
 	defer source.Close()
 	p.client, p.apiBase = source.Client(), source.URL
@@ -684,7 +684,7 @@ func TestPluginReleaseReadFollowsProjectChannel(t *testing.T) {
 	if got := newest(); got != "0.1.0" {
 		t.Fatalf("stable project offered %s", got)
 	}
-	for channel, want := range map[string]string{toolchain.ChannelNightly: nightly, toolchain.ChannelStable: "0.1.0"} {
+	for channel, want := range map[string]string{toolchain.ChannelDev: dev, toolchain.ChannelStable: "0.1.0"} {
 		if err := toolchain.Update(p.root, func(d *toolchain.Document) error { d.Channel = channel; return nil }); err != nil {
 			t.Fatal(err)
 		}

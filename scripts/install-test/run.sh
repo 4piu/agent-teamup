@@ -73,8 +73,8 @@ build() { # VERSION
 }
 stable1=0.1.0
 stable2=0.1.1
-nightly=0.1.1-nightly.202612050600
-for v in "$stable1" "$stable2" "$nightly"; do build "$v"; done
+dev=0.1.1-dev.202612050600
+for v in "$stable1" "$stable2" "$dev"; do build "$v"; done
 
 state=$work/state.json
 set_releases() { # JSON
@@ -84,8 +84,8 @@ rel() { # TAG PRERELEASE VERSION [EXTRA JSON FIELDS]
   printf '{"tag":"%s","prerelease":%s,"dir":"%s"%s}' "$1" "$2" "$work/r-$3" "${4:+,$4}"
 }
 only_stable() { set_releases "[$(rel v$stable1 false $stable1)]"; }
-with_nightly() { set_releases "[$(rel nightly true $nightly),$(rel v$stable1 false $stable1)]"; }
-with_newer() { set_releases "[$(rel nightly true $nightly),$(rel v$stable2 false $stable2),$(rel v$stable1 false $stable1)]"; }
+with_dev() { set_releases "[$(rel dev true $dev),$(rel v$stable1 false $stable1)]"; }
+with_newer() { set_releases "[$(rel dev true $dev),$(rel v$stable2 false $stable2),$(rel v$stable1 false $stable1)]"; }
 
 only_stable
 python3 -I "$here/fake_release_source.py" "$state" "$work/cert.pem" "$work/key.pem" "$work/port" &
@@ -181,22 +181,22 @@ for sh_name in $shells; do
 done
 
 # A-2: options and questions (IS-3)
-new_case a2-nightly-webui
-with_nightly
-run_install sh --channel nightly --plugins webui --yes --dir "$proj"
+new_case a2-dev-webui
+with_dev
+run_install sh --channel dev --plugins webui --yes --dir "$proj"
 expect_rc 0
-expect_line "✓ Download teamup $nightly"
+expect_line "✓ Download teamup $dev"
 expect_line "✓ Install Web UI"
 expect_no_line "✓ Install Agent manager"
-expect "nightly channel recorded" test "$(toolchain 'd["channel"]')" = nightly
-expect "core at the nightly version" test "$(toolchain 'd["core"]["version"]')" = "$nightly"
-expect "Web UI at the nightly version" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$nightly"
+expect "dev channel recorded" test "$(toolchain 'd["channel"]')" = dev
+expect "core at the dev version" test "$(toolchain 'd["core"]["version"]')" = "$dev"
+expect "Web UI at the dev version" test "$(toolchain 'd["plugins"]["teamup.webui"]["version"]')" = "$dev"
 expect "no Agent manager" test "$(toolchain '"teamup.session-manager" in d["plugins"]')" = False
 stop_rooms
 only_stable
 
 new_case a2-tty
-with_nightly
+with_dev
 mkdir -p "$proj"
 mode='tty:stable,,n'
 run_install sh --dir "$proj"
@@ -204,18 +204,18 @@ expect_rc 0
 expect_line "✓ Install Web UI"
 expect_no_line "✓ Install Agent manager"
 expect "the questions were asked" grep -q 'Install the Agent manager (starts and runs agents for you)? \[Y/n\]' "$out"
-expect "the channel was asked" grep -q 'Channel: stable or nightly? \[stable\]' "$out"
+expect "the channel was asked" grep -q 'Channel: stable or dev? \[stable\]' "$out"
 expect "stable chosen by the answer" test "$(toolchain 'd.get("channel","stable")')" = stable
 stop_rooms
 mode=plain
 only_stable
 
-new_case a2-tty-channel-nightly
-with_nightly
-mode='tty:nightly,,'
+new_case a2-tty-channel-dev
+with_dev
+mode='tty:dev,,'
 run_install sh --dir "$proj"
 expect_rc 0
-expect_line "✓ Download teamup $nightly"
+expect_line "✓ Download teamup $dev"
 expect_line "✓ Install Agent manager"
 stop_rooms
 mode=plain
@@ -240,12 +240,26 @@ expect "usage line" grep -q '^usage: install.sh ' "$out"
 expect "nothing changed" test ! -e "$home/.local" -a ! -e "$proj"
 run_install sh --plugins webui,bogus --yes
 expect_rc 2
-run_install sh --channel beta --yes
-expect_rc 2
+retired_channel=night'ly'
+for invalid_channel in beta "$retired_channel"; do
+  run_install sh --channel "$invalid_channel" --yes
+  expect_rc 2
+  expect_line "install.sh: --channel must be stable or dev"
+  expect_line 'usage: install.sh [--channel stable|dev] [--plugins LIST|none] [--dir DIR] [--yes]'
+done
 run_install sh --plugins none,webui --yes
 expect_rc 2
 expect "nothing changed (values)" test ! -e "$home/.local"
 expect "temporary folder removed" no_temp_left
+
+new_case a3-retired-project-channel
+mkdir -p "$proj/.teamup"
+printf '{}\n' >"$proj/.teamup/project.json"
+printf '{\n  "channel": "%s"\n}\n' "$retired_channel" >"$proj/.teamup/toolchain.json"
+run_install sh --yes --dir "$proj"
+expect_rc 1
+expect_line "✗ Choose the release channel: unsupported channel $retired_channel"
+expect "launcher not installed" test ! -e "$home/.local"
 
 new_case a3-tampered
 set_releases "[$(rel v$stable1 false $stable1 '"tamper":true')]"
@@ -329,16 +343,16 @@ expect "no stdout line named as the reason" bash -c '! grep -q "^✗.*teamup.web
 expect "temporary folder removed" no_temp_left
 only_stable
 
-# A-8: a plain re-run in a nightly project stays nightly (IS-11)
-new_case a8-nightly-rerun
-with_nightly
-run_install sh --channel nightly --plugins webui --yes --dir "$proj"
+# A-8: a plain re-run in a dev project stays dev (IS-11)
+new_case a8-dev-rerun
+with_dev
+run_install sh --channel dev --plugins webui --yes --dir "$proj"
 expect_rc 0
 run_install sh --plugins webui --yes --dir "$proj"
 expect_rc 0
-expect_line "✓ Download teamup $nightly"
-expect "still nightly" test "$(toolchain 'd["channel"]')" = nightly
-expect "core still at the nightly version" test "$(toolchain 'd["core"]["version"]')" = "$nightly"
+expect_line "✓ Download teamup $dev"
+expect "still dev" test "$(toolchain 'd["channel"]')" = dev
+expect "core still at the dev version" test "$(toolchain 'd["core"]["version"]')" = "$dev"
 run_install sh --channel stable --plugins webui --yes --dir "$proj"
 expect_rc 0
 expect "an explicit channel changes it" test "$(toolchain 'd.get("channel","stable")')" = stable

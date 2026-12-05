@@ -110,7 +110,7 @@ func TestUpdateNoticeCache(t *testing.T) {
 		t.Fatalf("second status read again: requests %d", requests.Load())
 	}
 	// Another channel reads again.
-	updatesFor(testCtx(t), root, "nightly", parts)
+	updatesFor(testCtx(t), root, "dev", parts)
 	if requests.Load() != 2 {
 		t.Fatalf("channel change: requests %d", requests.Load())
 	}

@@ -1,4 +1,4 @@
-// Command nightly-base prints the base version of the next nightly release
+// Command dev-base prints the base version of the next dev release
 // (AT-505 RC-2) from the repository's tags, one per line on standard input.
 // It is release tooling, not a shipped Teamup command.
 package main
@@ -21,8 +21,8 @@ func main() {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		fmt.Fprintf(os.Stderr, "nightly-base: %v\n", err)
+		fmt.Fprintf(os.Stderr, "dev-base: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Println(packageacquire.NightlyBase(tags))
+	fmt.Println(packageacquire.DevBase(tags))
 }

@@ -10,7 +10,7 @@ export interface StorageDiagnostics {
 }
 export interface PluginRelease { plugin_id: string; newest_version: string; versions: string[] }
 export interface PluginReleases { releases_state: "available" | "none" | "unreachable"; plugins: PluginRelease[] }
-// newerRelease: Semantic Versioning 2.0 precedence (AT-505 RC-7), so a nightly
+// newerRelease: Semantic Versioning 2.0 precedence (AT-505 RC-7), so a dev
 // is older than the stable it leads to and newer than the previous one.
 export function newerRelease(release: string, pinned?: string): boolean {
   const parse = (v: string) => /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(v);

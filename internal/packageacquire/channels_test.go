@@ -9,9 +9,22 @@ import (
 	"testing"
 )
 
+func TestChannelValues(t *testing.T) {
+	// The retired channel is only a rejection fixture.
+	const retiredChannel = "night" + "ly"
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{{"stable", true}, {"dev", true}, {retiredChannel, false}} {
+		if got := ValidChannel(tc.value); got != tc.valid {
+			t.Errorf("ValidChannel(%q) = %t, want %t", tc.value, got, tc.valid)
+		}
+	}
+}
+
 func TestVersionPrecedence(t *testing.T) {
 	ordered := []string{
-		"0.1.0-nightly.202612050600", "0.1.0", "0.1.1-nightly.202612060600", "0.1.1", "0.2.0", "0.10.0", "1.0.0-alpha", "1.0.0-alpha.1",
+		"0.1.0-dev.202612050600", "0.1.0", "0.1.1-dev.202612060600", "0.1.1", "0.2.0", "0.10.0", "1.0.0-alpha", "1.0.0-alpha.1",
 		"1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
 	}
 	for i := range ordered {
@@ -29,19 +42,19 @@ func TestVersionPrecedence(t *testing.T) {
 	}
 }
 
-func TestNightlyBase(t *testing.T) {
+func TestDevBase(t *testing.T) {
 	for _, c := range []struct {
 		tags []string
 		want string
 	}{
 		{nil, "0.1.0"},
-		{[]string{"nightly", "v0.0.1-test", "latest"}, "0.1.0"},
+		{[]string{"dev", "v0.0.1-test", "latest"}, "0.1.0"},
 		{[]string{"v0.1.0", "v0.1.2"}, "0.1.3"},
 		{[]string{"v0.1.2", "v0.1.10", "v0.1.9"}, "0.1.11"},
-		{[]string{"v1.2.3", "v0.9.9", "nightly"}, "1.2.4"},
+		{[]string{"v1.2.3", "v0.9.9", "dev"}, "1.2.4"},
 	} {
-		if got := NightlyBase(c.tags); got != c.want {
-			t.Fatalf("NightlyBase(%v) = %s, want %s", c.tags, got, c.want)
+		if got := DevBase(c.tags); got != c.want {
+			t.Fatalf("DevBase(%v) = %s, want %s", c.tags, got, c.want)
 		}
 	}
 }
@@ -76,9 +89,9 @@ func TestChannelFiltering(t *testing.T) {
 		fakeRelease("v0.1.1", false, true, "0.1.1", "linux_amd64", "webui"),
 		fakeRelease("v0.2.0-rc.1", true, false, "0.2.0-rc.1", "linux_amd64", "webui"),
 		fakeRelease("v0.1.5", true, false, "0.1.5", "linux_amd64", "webui"),
-		fakeRelease("nightly", true, false, "0.1.1-nightly.202612060600", "linux_amd64", "webui"),
+		fakeRelease("dev", true, false, "0.1.1-dev.202612060600", "linux_amd64", "webui"),
 	)
-	for _, c := range []struct{ channel, want string }{{ChannelStable, "0.1.0"}, {ChannelNightly, "0.1.1-nightly.202612060600"}} {
+	for _, c := range []struct{ channel, want string }{{ChannelStable, "0.1.0"}, {ChannelDev, "0.1.1-dev.202612060600"}} {
 		got, err := ResolveRelease(context.Background(), server.Client(), server.URL, c.channel, "webui", "latest")
 		if err != nil || got.Version != c.want {
 			t.Fatalf("%s: %+v %v", c.channel, got, err)
@@ -88,14 +101,14 @@ func TestChannelFiltering(t *testing.T) {
 			t.Fatalf("%s catalog: %+v", c.channel, catalog)
 		}
 	}
-	// A nightly older than the newest stable loses to the stable (RC-7).
+	// A dev older than the newest stable loses to the stable (RC-7).
 	server = releaseServer(t,
 		fakeRelease("v0.1.1", false, false, "0.1.1", "linux_amd64"),
-		fakeRelease("nightly", true, false, "0.1.1-nightly.202612060600", "linux_amd64"),
+		fakeRelease("dev", true, false, "0.1.1-dev.202612060600", "linux_amd64"),
 	)
-	got, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelNightly, "core", "latest")
+	got, err := ResolveRelease(context.Background(), server.Client(), server.URL, ChannelDev, "core", "latest")
 	if err != nil || got.Version != "0.1.1" {
-		t.Fatalf("stable newer than nightly: %+v %v", got, err)
+		t.Fatalf("stable newer than dev: %+v %v", got, err)
 	}
 }
 

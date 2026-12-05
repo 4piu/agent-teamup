@@ -23,14 +23,22 @@ import (
 )
 
 func TestUpdateUsage(t *testing.T) {
-	for _, args := range [][]string{{"--channel"}, {"--channel", "beta"}, {"--channel", "stable", "--channel", "nightly"}, {"x"}} {
+	for _, args := range [][]string{{"--channel"}, {"--channel", "beta"}, {"--channel", "stable", "--channel", "dev"}, {"x"}} {
 		err := runUpdate(args)
-		if err == nil || !strings.Contains(err.Error(), "usage") && !strings.Contains(err.Error(), "--channel must be stable or nightly") {
+		if err == nil || !strings.Contains(err.Error(), "usage") && !strings.Contains(err.Error(), "--channel must be stable or dev") {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	if err := runUpdate([]string{"--channel", "beta"}); err == nil || err.Error() != "--channel must be stable or nightly" {
+	if err := runUpdate([]string{"--channel", "beta"}); err == nil || err.Error() != "--channel must be stable or dev" {
 		t.Fatalf("bad channel: %v", err)
+	}
+}
+
+func TestUpdateRejectsRetiredChannel(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const retiredChannel = "night" + "ly"
+	if err := runUpdate([]string{"--channel", retiredChannel}); err == nil || err.Error() != "--channel must be stable or dev" {
+		t.Fatalf("retired channel: %v", err)
 	}
 }
 
@@ -75,17 +83,17 @@ func tarGz(t *testing.T, path, name string) []byte {
 }
 
 // TestUpdateBothChannels is AT-505 A-3: a fake release source serves v0.1.0 and
-// a newer nightly; update follows, records and leaves the channel.
+// a newer dev; update follows, records and leaves the channel.
 func TestUpdateBothChannels(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping release builds")
 	}
 	work := t.TempDir()
 	platform := packageacquire.Platform()
-	const stable, nightly = "0.1.0", "0.1.1-nightly.202612060600"
+	const stable, devVersion = "0.1.0", "0.1.1-dev.202612060600"
 	files := map[string][]byte{}
 	sums := map[string]string{}
-	for _, version := range []string{stable, nightly} {
+	for _, version := range []string{stable, devVersion} {
 		for _, part := range []struct{ pkg, binary, archive string }{{"./cmd/teamup", "teamup", "teamup"}, {"./cmd/teamup-core", "teamup-core", "teamup-core"}} {
 			built := filepath.Join(work, part.binary+"-"+version)
 			buildVersioned(t, part.pkg, built, version)
@@ -121,7 +129,7 @@ func TestUpdateBothChannels(t *testing.T) {
 	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/releases":
-			list := []any{release("nightly", true, nightly), release("v0.1.0", false, stable)}
+			list := []any{release("dev", true, devVersion), release("v0.1.0", false, stable)}
 			if failing {
 				list = append(list, release("v"+broken, false, broken))
 			}
@@ -182,9 +190,9 @@ func TestUpdateBothChannels(t *testing.T) {
 		t.Fatalf("standard output:\n%s\nwant:\n%s", written, want)
 	}
 	step("", "", "teamup: up to date ("+stable+")", "core: up to date ("+stable+")")
-	step("nightly", "nightly", "teamup: "+stable+" → "+nightly, "core: "+stable+" → "+nightly)
-	step("", "nightly", "teamup: up to date ("+nightly+")", "core: up to date ("+nightly+")")
-	step("stable", "stable", "teamup: "+nightly+" → "+stable, "core: "+nightly+" → "+stable)
+	step("dev", "dev", "teamup: "+stable+" → "+devVersion, "core: "+stable+" → "+devVersion)
+	step("", "dev", "teamup: up to date ("+devVersion+")", "core: up to date ("+devVersion+")")
+	step("stable", "stable", "teamup: "+devVersion+" → "+stable, "core: "+devVersion+" → "+stable)
 	step("stable", "stable", "teamup: up to date ("+stable+")", "core: up to date ("+stable+")")
 
 	// A part that fails is reported, leaves its file untouched and fails the

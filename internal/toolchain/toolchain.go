@@ -27,8 +27,8 @@ const Platform = "linux_amd64"
 
 // Release channels a project may follow; an absent channel is stable (AT-505 RC-8).
 const (
-	ChannelStable  = "stable"
-	ChannelNightly = "nightly"
+	ChannelStable = "stable"
+	ChannelDev    = "dev"
 )
 
 const maxDocumentBytes = 1 << 20
@@ -165,12 +165,24 @@ func Read(root string) (Document, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	var doc Document
-	if err := decoder.Decode(&doc); err != nil {
+	wire := struct {
+		*Document
+		Channel json.RawMessage `json:"channel"`
+	}{Document: &doc}
+	if err := decoder.Decode(&wire); err != nil {
 		return Document{}, fmt.Errorf("decode toolchain: %w", err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return Document{}, errors.New("toolchain has trailing data")
+	}
+	if wire.Channel != nil {
+		if err := json.Unmarshal(wire.Channel, &doc.Channel); err != nil || bytes.Equal(wire.Channel, []byte("null")) {
+			return Document{}, fmt.Errorf("unsupported channel %s", wire.Channel)
+		}
+		if doc.Channel == "" {
+			return Document{}, errors.New("unsupported channel ")
+		}
 	}
 	if err := doc.Validate(); err != nil {
 		return Document{}, err
@@ -241,7 +253,7 @@ func (doc Document) ReleaseChannel() string {
 }
 
 func (doc Document) Validate() error {
-	if doc.Channel != "" && doc.Channel != ChannelStable && doc.Channel != ChannelNightly {
+	if doc.Channel != "" && doc.Channel != ChannelStable && doc.Channel != ChannelDev {
 		return fmt.Errorf("unsupported channel %s", doc.Channel)
 	}
 	if len(doc.Plugins) > 256 || len(doc.PluginRevisions) > 256 {

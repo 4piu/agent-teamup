@@ -18,7 +18,7 @@ import (
 	"github.com/4piu/agent-teamup/internal/toolchain"
 )
 
-const updateUsage = "usage: teamup update [--channel stable|nightly]"
+const updateUsage = "usage: teamup update [--channel stable|dev]"
 
 // runUpdate brings the teamup command, the core and every installed
 // first-party plugin up to the newest release in the project's channel
@@ -30,11 +30,11 @@ func runUpdate(args []string) error {
 			return usageError(updateUsage)
 		}
 		if i+1 == len(args) {
-			return usageError("--channel must be stable or nightly")
+			return usageError("--channel must be stable or dev")
 		}
 		i++
 		if !packageacquire.ValidChannel(args[i]) {
-			return usageError("--channel must be stable or nightly")
+			return usageError("--channel must be stable or dev")
 		}
 		channel = args[i]
 	}

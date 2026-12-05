@@ -13,7 +13,7 @@ describe("AT-507 UN-5 when the dot shows", () => {
     ["0.1.0", "0.2.0", "available", true],
     ["0.2.0", "0.2.0", "available", false],
     ["0.3.0", "0.2.0", "available", false],
-    ["0.1.0-nightly.1", "0.1.0", "available", true],
+    ["0.1.0-dev.1", "0.1.0", "available", true],
     ["0.1.0", "0.2.0", "none", false],
     ["0.1.0", "0.2.0", "unreachable", false],
   ] as const)("installed %s, newest %s, %s → %s", (have, newest, state, dot) => {

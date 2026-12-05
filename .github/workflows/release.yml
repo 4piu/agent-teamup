@@ -1,14 +1,16 @@
 name: Release
 
-# Stable releases are built from a vX.Y.Z tag; a nightly is built from main
-# every day when main has changed (AT-505 RC-1, RC-2, RC-11). The workflow uses
-# only the GitHub-provided token.
+# Stable releases build from vX.Y.Z tags. Dev builds from main on push or
+# manual dispatch when the release's commit differs (AT-511).
 on:
   push:
+    branches:
+      - main
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
-  schedule:
-    - cron: "0 6 * * *"
+      - "!v0[0-9]+.[0-9]+.[0-9]+"
+      - "!v[0-9]+.0[0-9]+.[0-9]+"
+      - "!v[0-9]+.[0-9]+.0[0-9]+"
   workflow_dispatch:
 
 permissions:
@@ -23,7 +25,7 @@ env:
 
 jobs:
   stable:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -73,8 +75,8 @@ jobs:
             --title "Teamup $VERSION" --notes "Teamup $VERSION" --latest
           gh release edit "$GITHUB_REF_NAME" --draft=false
 
-  nightly:
-    if: github.event_name != 'push'
+  dev:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -84,14 +86,14 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Is the nightly current?
+      - name: Is the dev build current?
         id: current
         shell: bash
         run: |
           head="$(git rev-parse HEAD)"
-          built="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/nightly" --jq .body 2>/dev/null || true)"
+          built="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/dev" --jq .body 2>/dev/null || true)"
           if [[ "$built" == "Built from $head." ]]; then
-            echo "Nightly is current."
+            echo "Dev build is current."
             echo "current=true" >>"$GITHUB_OUTPUT"
           else
             echo "current=false" >>"$GITHUB_OUTPUT"
@@ -117,46 +119,45 @@ jobs:
         if: steps.current.outputs.current == 'false'
         shell: bash
         run: |
-          base="$(git tag -l 'v*' | go run ./scripts/nightly-base)"
-          echo "VERSION=$base-nightly.$STAMP" >>"$GITHUB_ENV"
+          base="$(git tag -l 'v*' | go run ./scripts/dev-base)"
+          echo "VERSION=$base-dev.$STAMP" >>"$GITHUB_ENV"
       - name: Build every platform
         if: steps.current.outputs.current == 'false'
         shell: bash
         run: |
           scripts/release-assets.sh "$VERSION" "$HEAD_COMMIT" "$(git log -1 --format=%ct "$HEAD_COMMIT")" dist
           test -f dist/install.sh && grep -q '  install.sh$' dist/SHA256SUMS
-      - name: Publish the nightly
+      - name: Publish the dev build
         if: steps.current.outputs.current == 'false'
         shell: bash
         run: |
-          # The new nightly is built as a draft under a unique tag name, so a
-          # failed upload leaves the previous nightly untouched. Only then are
+          # The new dev release is built as a draft under a unique tag name, so a
+          # failed upload leaves the previous dev untouched. Only then are
           # the old release and tag replaced.
           fail() { echo "$*" >&2; exit 1; }
           api() { gh api "repos/$GITHUB_REPOSITORY/$1" "${@:2}"; }
           # Drafts left by an earlier run that died.
-          for stale in $(api "releases?per_page=100" --jq '.[] | select(.draft and (.tag_name | startswith("nightly-"))) | .id'); do
+          for stale in $(api "releases?per_page=100" --jq '.[] | select(.draft and (.tag_name | startswith("dev-"))) | .id'); do
             api "releases/$stale" -X DELETE
           done
-          draft_tag="nightly-$STAMP"
+          draft_tag="dev-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           id="$(api releases -X POST -f tag_name="$draft_tag" -f target_commitish="$HEAD_COMMIT" \
-            -f name="Teamup nightly $VERSION" -f body="Built from $HEAD_COMMIT." \
+            -f name="Teamup dev $VERSION" -f body="Built from $HEAD_COMMIT." \
             -F draft=true -F prerelease=true --jq .id)"
-          [[ "$id" =~ ^[0-9]+$ ]] || fail "creating the draft nightly returned no release id"
+          [[ "$id" =~ ^[0-9]+$ ]] || fail "creating the draft dev returned no release id"
           echo "DRAFT_ID=$id" >>"$GITHUB_ENV"
           gh release upload "$draft_tag" dist/*
-          # Replace the old nightly: only "not found" is tolerated, and the tag
-          # must be gone before the draft takes the name.
-          if api releases/tags/nightly >/dev/null 2>&1; then
-            gh release delete nightly --cleanup-tag --yes
+          # Remove the old release and any remaining tag before publishing.
+          if api releases/tags/dev >/dev/null 2>&1; then
+            gh release delete dev --cleanup-tag --yes
           fi
-          if api git/ref/tags/nightly >/dev/null 2>&1; then
-            api git/refs/tags/nightly -X DELETE
+          if api git/ref/tags/dev >/dev/null 2>&1; then
+            api git/refs/tags/dev -X DELETE
           fi
-          if api git/ref/tags/nightly >/dev/null 2>&1; then
-            fail "the old nightly tag could not be removed"
+          if api git/ref/tags/dev >/dev/null 2>&1; then
+            fail "the old dev tag could not be removed"
           fi
-          api "releases/$id" -X PATCH -f tag_name=nightly -f target_commitish="$HEAD_COMMIT" -F draft=false -F prerelease=true
-      - name: Remove an unpublished draft nightly
+          api "releases/$id" -X PATCH -f tag_name=dev -f target_commitish="$HEAD_COMMIT" -F draft=false -F prerelease=true
+      - name: Remove an unpublished draft dev
         if: failure() && env.DRAFT_ID != ''
         run: gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_ID" -X DELETE || true

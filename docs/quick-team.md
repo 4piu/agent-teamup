@@ -19,10 +19,10 @@ included profiles; it does not check the harness executable in `PATH`.
 
 Teamup is available for Linux x86-64.
 
-Run the nightly installer in the folder you want to use for your Teamup room.
+Run the dev installer in the folder you want to use for your Teamup room.
 
 ```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/install.sh | sh -s -- --channel nightly
+curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev
 ```
 
 There is no stable release yet. Teamup 0.1.0 will follow macOS and Windows
@@ -45,10 +45,10 @@ The installer puts the `teamup` command in `~/.local/bin`. If that folder
 is missing from your PATH, follow the instruction printed at the end. If
 you selected the Web UI, run `teamup open` from your project folder.
 
-This command installs the nightly with only the Web UI and skips the prompts.
+This command installs the dev build with only the Web UI and skips the prompts.
 
 ```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/install.sh | sh -s -- --channel nightly --plugins webui --yes
+curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev --plugins webui --yes
 ```
 
 Pass `--plugins agents` for just the Agent manager, `--plugins webui,agents`
@@ -542,7 +542,7 @@ when clean drain cannot finish; see the [recovery guide](recovery.md).
 ## Release channels and updates
 
 - **Stable** follows numbered releases such as `v0.1.0`.
-- **Nightly** also considers the latest preview build from the main branch.
+- **Dev** also considers the preview build published when `main` is pushed to GitHub.
   Teamup picks the newest version available for your computer in the channel.
 
 Run the update from your project folder.
@@ -555,15 +555,15 @@ This updates the `teamup` command, the project's core, and the installed
 first-party plugins using the project's current channel. If the room is
 running, use `teamup stop` before updating the core.
 
-The following command switches the project to nightly and updates it.
+The following command switches the project to the dev channel and updates it.
 
 ```sh
-teamup update --channel nightly
+teamup update --channel dev
 ```
 
 Use `teamup update --channel stable` to switch the project to stable. This
 records the channel and installs the newest stable release available for
-your computer, which may be older than your nightly build. Until a stable
+your computer, which may be older than your dev build. Until a stable
 release is available, changing the channel leaves the installed versions in
 place.
 

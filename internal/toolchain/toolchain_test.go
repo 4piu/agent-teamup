@@ -172,24 +172,27 @@ func TestChannelRecordAndRefusal(t *testing.T) {
 	if err != nil || read.Channel != "" || read.ReleaseChannel() != ChannelStable {
 		t.Fatalf("absent channel is stable: %+v %v", read, err)
 	}
-	if err := Update(root, func(d *Document) error { d.Channel = ChannelNightly; return nil }); err != nil {
+	if err := Update(root, func(d *Document) error { d.Channel = ChannelDev; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if read, err = Read(root); err != nil || read.ReleaseChannel() != ChannelNightly {
+	if read, err = Read(root); err != nil || read.ReleaseChannel() != ChannelDev {
 		t.Fatalf("recorded channel: %+v %v", read, err)
 	}
 	data, err := os.ReadFile(Path(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := strings.Replace(string(data), `"channel": "nightly"`, `"channel": "beta"`, 1)
-	if bad == string(data) {
-		t.Fatalf("channel not in document: %s", data)
-	}
-	if err := os.WriteFile(Path(root), []byte(bad), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Read(root); err == nil || err.Error() != "unsupported channel beta" {
-		t.Fatalf("unsupported channel accepted: %v", err)
+	const retiredChannel = "night" + "ly"
+	for _, channel := range []string{"beta", retiredChannel, ""} {
+		bad := strings.Replace(string(data), `"channel": "dev"`, `"channel": "`+channel+`"`, 1)
+		if bad == string(data) {
+			t.Fatalf("channel not in document: %s", data)
+		}
+		if err := os.WriteFile(Path(root), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(root); err == nil || err.Error() != "unsupported channel "+channel {
+			t.Fatalf("unsupported channel %q: %v", channel, err)
+		}
 	}
 }

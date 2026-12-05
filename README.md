@@ -14,10 +14,10 @@ limits.
 
 ## Get started on Linux
 
-Run the nightly installer from the folder you want to use for your Teamup room.
+Run the dev installer from the folder you want to use for your Teamup room.
 
 ```sh
-curl -fsSL https://github.com/4piu/agent-teamup/releases/download/nightly/install.sh | sh -s -- --channel nightly
+curl -fsSL https://github.com/4piu/agent-teamup/releases/download/dev/install.sh | sh -s -- --channel dev
 ```
 
 There is no stable release yet. Teamup 0.1.0 will follow macOS and Windows
@@ -34,8 +34,8 @@ The installer offers the **Web UI** and **Agent manager**. See the
 and setup.
 
 Run `teamup update` from your project folder to update Teamup and its installed
-first-party plugins. Run `teamup update --channel nightly` to switch the
-project to the nightly channel and update. Check `teamup status` for an update
+first-party plugins. Run `teamup update --channel dev` to switch the
+project to the dev channel and update. Check `teamup status` for an update
 notice. In the Web UI, room operators see a dot on **Settings** when an
 installed first-party plugin has an update. See the
 [release and update guide](docs/quick-team.md#release-channels-and-updates)

@@ -63,7 +63,7 @@ selection only; existing enablement and running services are unchanged.
 	case "setup":
 		page = "Usage: " + setupUsage + "\n\nSet up the folder, install Teamup, connect coding tools and start the room. By default, connect the supported tools on PATH.\n"
 	case "update":
-		page = "Usage: teamup update [--channel stable|nightly]\n\nBring the teamup command, the core and the installed plugins up to the newest release in the project's channel. --channel switches the project to that channel first.\n"
+		page = "Usage: teamup update [--channel stable|dev]\n\nBring the teamup command, the core and the installed plugins up to the newest release in the project's channel. --channel switches the project to that channel first.\n"
 	case "delete":
 		page = "Usage: teamup delete [--dry-run|--yes]\n\nPreview owned targets, then stop the project server and remove app connections and .teamup. It asks for confirmation first. Native harness conversations are preserved.\n"
 	case "version":

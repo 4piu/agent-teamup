@@ -3,14 +3,14 @@
 # connects the coding tools it finds and installs the plugins you tick.
 #
 #   curl -fsSL https://github.com/4piu/agent-teamup/releases/latest/download/install.sh | sh
-#   ... | sh -s -- --channel nightly --plugins webui --dir ~/work --yes
+#   ... | sh -s -- --channel dev --plugins webui --dir ~/work --yes
 #
 # POSIX sh. It never uses sudo and writes only ~/.local/bin/teamup, a
 # temporary folder and what `teamup` itself writes.
 
 set -u
 
-usage='usage: install.sh [--channel stable|nightly] [--plugins LIST|none] [--dir DIR] [--yes]'
+usage='usage: install.sh [--channel stable|dev] [--plugins LIST|none] [--dir DIR] [--yes]'
 api_base=${TEAMUP_RELEASE_API_BASE:-https://api.github.com/repos/4piu/agent-teamup/releases}
 
 channel=
@@ -64,8 +64,8 @@ done
 
 if [ -n "$channel" ]; then
   case $channel in
-    stable | nightly) ;;
-    *) usage_error "--channel must be stable or nightly" ;;
+    stable | dev) ;;
+    *) usage_error "--channel must be stable or dev" ;;
   esac
 fi
 
@@ -152,10 +152,11 @@ ask_yes_no() { # PROMPT -> sets $answer to 1 or 0; empty takes yes
 # IS-11: in a folder that is already a project, no --channel means the
 # recorded channel, and the question isn't asked.
 if [ -z "$channel" ] && [ -f "${dir:-.}/.teamup/project.json" ]; then
-  channel=$(sed -n 's/^.*"channel"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*$/\1/p' "${dir:-.}/.teamup/toolchain.json" 2>/dev/null | head -n 1)
-  case $channel in
-    stable | nightly) ;;
-    *) channel=stable ;;
+  recorded=$(sed -n 's/^.*"channel"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/=\1/p' "${dir:-.}/.teamup/toolchain.json" 2>/dev/null | head -n 1)
+  case $recorded in
+    '') channel=stable ;;
+    =stable | =dev) channel=${recorded#=} ;;
+    *) fail "Choose the release channel" "unsupported channel ${recorded#=}" ;;
   esac
 fi
 
@@ -163,10 +164,10 @@ if [ -z "$channel" ]; then
   channel=stable
   if [ "$have_tty" = 1 ]; then
     while :; do
-      ask "Channel: stable or nightly? [stable]"
+      ask "Channel: stable or dev? [stable]"
       case $reply in
         '' | stable) channel=stable; break ;;
-        nightly) channel=nightly; break ;;
+        dev) channel=dev; break ;;
       esac
     done
   fi
@@ -209,7 +210,7 @@ function finish(   i, n, v, suffix, archive, ac, sc, au, su, ver) {
   if (tag ~ /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) {
     if (pre == "true") return
     ver = substr(tag, 2)
-  } else if (ch == "nightly" && tag == "nightly") {
+  } else if (ch == "dev" && tag == "dev") {
     suffix = "_" plat ".tar.gz"
     for (i = 1; i <= na && ver == ""; i++) {
       n = aname[i]

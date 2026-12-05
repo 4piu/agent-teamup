@@ -42,15 +42,15 @@ type Release struct {
 
 // Release channels (AT-505 RC-6).
 const (
-	ChannelStable  = "stable"
-	ChannelNightly = "nightly"
+	ChannelStable = "stable"
+	ChannelDev    = "dev"
 )
 
-// nightlyTag is the tag of the one rolling nightly pre-release.
-const nightlyTag = "nightly"
+// devTag is the tag of the one rolling dev pre-release.
+const devTag = "dev"
 
 // ValidChannel reports whether value names a release channel.
-func ValidChannel(value string) bool { return value == ChannelStable || value == ChannelNightly }
+func ValidChannel(value string) bool { return value == ChannelStable || value == ChannelDev }
 
 // Platform is the asset platform of this program, <GOOS>_<GOARCH> (RC-3, RC-5).
 func Platform() string { return runtime.GOOS + "_" + runtime.GOARCH }
@@ -167,7 +167,7 @@ func NewestVersions(ctx context.Context, client *http.Client, apiBase, channel s
 }
 
 // channelRelease applies RC-6 to one release and returns its asset for the
-// platform. The nightly release carries its version in its asset names.
+// platform. The dev release carries its version in its asset names.
 func channelRelease(document releaseDocument, channel, name, platform string) (Release, bool) {
 	if document.Draft {
 		return Release{}, false
@@ -178,7 +178,7 @@ func channelRelease(document releaseDocument, channel, name, platform string) (R
 		}
 		return releaseAssets(document, name, strings.TrimPrefix(document.TagName, "v"), platform)
 	}
-	if channel == ChannelNightly && document.TagName == nightlyTag {
+	if channel == ChannelDev && document.TagName == devTag {
 		prefix, suffix := archivePrefix(name)+"_", "_"+platform+".tar.gz"
 		for _, asset := range document.Assets {
 			if !strings.HasPrefix(asset.Name, prefix) || !strings.HasSuffix(asset.Name, suffix) || len(asset.Name) <= len(prefix)+len(suffix) {
@@ -290,9 +290,9 @@ func trimZero(value string) string {
 	return value
 }
 
-// NightlyBase is the base version of the next nightly (RC-2): the patch after
+// DevBase is the base version of the next dev (RC-2): the patch after
 // the highest stable tag vX.Y.Z in tags, or 0.1.0 when there is none.
-func NightlyBase(tags []string) string {
+func DevBase(tags []string) string {
 	best := ""
 	for _, tag := range tags {
 		if stableTagPattern.MatchString(tag) && (best == "" || CompareVersions(tag[1:], best) > 0) {
