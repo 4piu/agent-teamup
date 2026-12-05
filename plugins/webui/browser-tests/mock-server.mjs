@@ -5,6 +5,7 @@ import {createHash} from "node:crypto";
 import {fileURLToPath} from "node:url";
 import {dirname, join} from "node:path";
 import {demoRoom, realRoom} from "./demo-room.mjs";
+import {readmeNow, readmeRoom} from "./readme-room.mjs";
 import {searchMessage} from "./mock-search.mjs";
 import {pagepathsRoom, unreadSummary} from "./pagepaths-fixture.mjs";
 import {browserCatalogAllowed, browserRouteAllowed} from "./mock-allowlist.mjs";
@@ -440,6 +441,7 @@ createServer({keepAliveTimeout: 0}, async (request, response) => {
     return json(response, {ok: true});
   }
   if (url.pathname === "/test/seed-demo" && request.method === "POST") { seedDemo(); return json(response, {ok: true}); }
+  if (url.pathname === "/test/seed-readme" && request.method === "POST") { seedReadme(); return json(response, {ok: true}); }
   if (url.pathname === "/test/seed-command-budget" && request.method === "POST") {
     seedDemo();
     const agents = snapshot.members.filter(member => member.kind === "agent");
@@ -1256,5 +1258,19 @@ function seedDemo() {
   history = room.history;
   inbox = room.inbox;
 }
+function seedReadme() {
+  paginate = false;
+  fixtureClock = Date.parse(readmeNow);
+  const room = readmeRoom();
+  workerRoom = {...emptyWorkerRoom(), ...room.runtime};
+  publishSnapshot(room.snapshot);
+  history = room.history;
+  inbox = room.inbox;
+  attachmentFiles = new Map(room.attachments.map(({base64, ...entry}) => [
+    entry.id,
+    {...entry, bytes: Buffer.from(base64, "base64")},
+  ]));
+}
 if (process.argv.includes("--seed") && process.argv[process.argv.indexOf("--seed") + 1] === "demo") seedDemo();
 if (process.argv.includes("--seed") && process.argv[process.argv.indexOf("--seed") + 1] === "real") seedReal();
+if (process.argv.includes("--seed") && process.argv[process.argv.indexOf("--seed") + 1] === "readme") seedReadme();

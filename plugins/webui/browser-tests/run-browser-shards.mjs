@@ -257,8 +257,8 @@ async function main() {
         ? [{name: suite, config: 'playwright.at428.config.ts'}]
         : suite === 'at445-webkit'
           ? [{name: suite, config: 'playwright.at445.config.ts'}]
-        : [{name: suite, config: suite === 'catalog' ? 'playwright.catalog.config.ts' : 'playwright.config.ts'}];
-  if (!['browser', 'catalog', 'at367', 'at367-touch', 'at428-webkit', 'at445-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
+        : [{name: suite, config: suite === 'catalog' ? 'playwright.catalog.config.ts' : suite === 'readme' ? 'browser-tests/playwright.readme.config.ts' : 'playwright.config.ts'}];
+  if (!['browser', 'catalog', 'readme', 'at367', 'at367-touch', 'at428-webkit', 'at445-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
   // Distribution, output and reporter switches belong to the runner. Other
   // Playwright filters/options pass through to the selected-test shards.
   if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');

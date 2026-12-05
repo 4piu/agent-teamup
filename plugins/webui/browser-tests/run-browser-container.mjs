@@ -15,7 +15,7 @@ const settingError = 'TEAMUP_BROWSER_SHARDS must be a whole number from 1 to 16.
 const raw = process.env.TEAMUP_BROWSER_SHARDS ?? '2';
 if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16) {console.error(settingError); process.exit(2);}
 const [suite = 'browser', ...extra] = process.argv.slice(2);
-if (!['browser', 'catalog', 'at367', 'at367-touch', 'at428-webkit', 'at445-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
+if (!['browser', 'catalog', 'readme', 'at367', 'at367-touch', 'at428-webkit', 'at445-webkit'].includes(suite)) throw new Error(`Unknown browser suite: ${suite}`);
 if (extra.some(arg => /^--(?:shard|output|reporter|config)(?:=|$)/.test(arg))) throw new Error('Shard, config, output and reporter options are owned by the browser runner.');
 process.umask(0o077);
 mkdirSync(output, {recursive: true});
@@ -113,7 +113,7 @@ try {
     try {const value = resources(); if (!enough(value, 12)) {floorFailure = value; stop();}}
     catch (error) {failure = `Resource recording failed: ${error.message}`; stop();}
   }, 5000);
-  if (suite !== 'catalog') {
+  if (!['catalog', 'readme'].includes(suite)) {
     const result = await run('python3', [join(plugin, 'browser-tests/prepare-browser-inputs.py'), repo, scratch]);
     if (result.code !== 0) throw new Error(`Fixture build failed: ${result.code ?? result.signal}.`);
   }
@@ -122,9 +122,12 @@ try {
     WORKERVIEW_HOST_BIN: '/inputs/session-manager/teamup-session-manager', WORKERVIEW_FAKE_CLAUDE: '/inputs/fake-claude', PLAINWORDS_CLOCK_BIN: '/inputs/clock-webui', PLAINWORDS_MISSING_BIN: '/inputs/missing-webui', PLAINWORDS_HOST_DRIVER: '/inputs/plainwords-host-test'};
   if (process.env.TEAMUP_MOCK_PORT !== undefined) env.TEAMUP_MOCK_PORT = process.env.TEAMUP_MOCK_PORT;
   if (process.env.TEAMUP_MOCK_HOST !== undefined) env.TEAMUP_MOCK_HOST = process.env.TEAMUP_MOCK_HOST;
+  const readmeImages = join(repo, 'docs/images');
+  if (suite === 'readme') {mkdirSync(readmeImages, {recursive: true}); env.TEAMUP_README_IMAGES = '/screenshots';}
   container = `teamup-browser-${randomUUID()}`;
   command = ['run', '--rm', '--init', '--name', container, '--network', 'host', '--cpus', '4', '--memory', process.env.TEAMUP_BROWSER_MEMORY ?? '10g', '--shm-size', '1g', '--user', `${process.getuid()}:${process.getgid()}`,
-    '-v', `${repo}:/w:ro`, '-v', `${realpathSync(join(plugin, 'node_modules'))}:/w/plugins/webui/node_modules:ro`, '-v', `${output}:/w/plugins/webui/test-results`, '-v', `${scratch}/inputs:/inputs:ro`, '-v', `${scratch}:/s`, '-w', '/w/plugins/webui',
+    '-v', `${repo}:/w:ro`, '-v', `${realpathSync(join(plugin, 'node_modules'))}:/w/plugins/webui/node_modules:ro`, '-v', `${output}:/w/plugins/webui/test-results`, '-v', `${scratch}/inputs:/inputs:ro`, '-v', `${scratch}:/s`,
+    ...(suite === 'readme' ? ['-v', `${readmeImages}:/screenshots`] : []), '-w', '/w/plugins/webui',
     ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]), imageID, 'node', 'browser-tests/run-browser-shards.mjs', suite, ...extra];
   const result = await run('docker', command);
   code = result.code ?? 1;
