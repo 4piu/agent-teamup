@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestKeeperManagerProcess(t *testing.T) {
@@ -38,8 +40,13 @@ func TestKeeperManagerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("%d %d %s", command.PID(), command.Process.Pid, line)
-	_ = command.Wait()
+	waitErr := command.Wait()
 	if mode == "exited-leader" {
+		var exit *exec.ExitError
+		if !errors.As(waitErr, &exit) || exit.ExitCode() != 27 {
+			t.Fatalf("keeper returned %v after the app leader exited, want exit 27", waitErr)
+		}
+		fmt.Println("exit 27")
 		// Keep the manager alive until the supervising test kills it.
 		time.Sleep(15 * time.Second)
 	}
@@ -73,14 +80,19 @@ func testKeeperGroupAfterManagerSIGKILL(t *testing.T, mode string) {
 		line string
 		err  error
 	}
-	ready := make(chan report, 1)
+	reports := make(chan report, 2)
 	go func() {
-		line, err := bufio.NewReader(stdout).ReadString('\n')
-		ready <- report{line, err}
+		reader := bufio.NewReader(stdout)
+		line, err := reader.ReadString('\n')
+		reports <- report{line, err}
+		if mode == "exited-leader" && err == nil {
+			line, err := reader.ReadString('\n')
+			reports <- report{line, err}
+		}
 	}()
 	var appPID, keeperPID, launchedPID, descendant int
 	select {
-	case got := <-ready:
+	case got := <-reports:
 		if n, err := fmt.Sscan(got.line, &appPID, &keeperPID, &launchedPID, &descendant); got.err != nil || err != nil || n != 4 {
 			t.Fatalf("keeper setup: %q (%v, %v)", got.line, got.err, err)
 		}
@@ -95,12 +107,13 @@ func testKeeperGroupAfterManagerSIGKILL(t *testing.T, mode string) {
 		t.Fatalf("child group=%d want %d: %v", group, appPID, err)
 	}
 	if mode == "exited-leader" {
-		deadline := time.Now().Add(time.Second)
-		for syscall.Kill(keeperPID, 0) != syscall.ESRCH {
-			if time.Now().After(deadline) {
-				t.Fatal("keeper did not return the app’s exit status before the manager was killed")
+		select {
+		case got := <-reports:
+			if got.err != nil || got.line != "exit 27\n" {
+				t.Fatalf("keeper status: %q (%v)", got.line, got.err)
 			}
-			time.Sleep(10 * time.Millisecond)
+		case <-time.After(time.Second):
+			t.Fatal("keeper did not return the app's exit status before the manager was killed")
 		}
 		if syscall.Kill(appPID, 0) != syscall.ESRCH {
 			t.Fatal("app leader was not reaped before the manager was killed")
@@ -108,6 +121,23 @@ func testKeeperGroupAfterManagerSIGKILL(t *testing.T, mode string) {
 		if err := syscall.Kill(descendant, 0); err != nil {
 			t.Fatalf("clean app exit ended the descendant before manager death: %v", err)
 		}
+		processes, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", appPID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The watcher must own membership after the leader is reaped.
+		// Even if the descendant exits at EOF, the group cannot be reused.
+		var watcherPID int
+		for _, process := range processes {
+			pid := int(process.Proc.P_pid)
+			if pid != descendant {
+				watcherPID = pid
+			}
+		}
+		if len(processes) != 2 || watcherPID <= 0 {
+			t.Fatalf("group %d has %d members, want the descendant and its watcher", appPID, len(processes))
+		}
+
 	}
 	killed := time.Now()
 	if err := parent.Process.Kill(); err != nil {
@@ -120,6 +150,35 @@ func testKeeperGroupAfterManagerSIGKILL(t *testing.T, mode string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("app group survived two seconds after the manager died")
+}
+
+func TestWatcherChecksForRemainingMembersAtEachSignal(t *testing.T) {
+	for _, disappearBefore := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		t.Run(disappearBefore.String(), func(t *testing.T) {
+			var sent []syscall.Signal
+			polls := 0
+			hasMembers := func() bool {
+				polls++
+				if disappearBefore == syscall.SIGTERM {
+					// The last app member left between polling and EOF.
+					return false
+				}
+				// The last app member left as the escalation timer fired.
+				return polls < 3
+			}
+			grace := make(chan time.Time, 1)
+			grace <- time.Now()
+			stopWatchedGroup(hasMembers, func(signal syscall.Signal) {
+				sent = append(sent, signal)
+			}, nil, grace)
+			if disappearBefore == syscall.SIGTERM && len(sent) != 0 {
+				t.Fatalf("sent %v to the empty group at manager EOF", sent)
+			}
+			if disappearBefore == syscall.SIGKILL && (len(sent) != 1 || sent[0] != syscall.SIGTERM) {
+				t.Fatalf("sent %v, want only SIGTERM before the last app member left", sent)
+			}
+		})
+	}
 }
 
 func TestKeeperPassesStdioAndExitStatus(t *testing.T) {

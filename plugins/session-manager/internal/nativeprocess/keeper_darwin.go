@@ -2,6 +2,7 @@ package nativeprocess
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -45,12 +46,10 @@ func runKeeper(args []string) int {
 	defer parent.Close()
 	syscall.CloseOnExec(parentFD)
 	if args[2] == "--watch-group" {
-		group, err := strconv.Atoi(args[3])
-		if err != nil || len(args) != 4 || group < 1 {
+		if len(args) != 4 || args[3] != "--ready" || parentFD != 3 {
 			return 2
 		}
-		watchKeeperGroup(parent, group)
-		return 0
+		return runGroupWatcher(parent)
 	}
 
 	var ack *os.File
@@ -75,89 +74,141 @@ func runKeeper(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	if ack != nil {
-		var pid [4]byte
-		binary.BigEndian.PutUint32(pid[:], uint32(app.Process.Pid))
-		if _, err := ack.Write(pid[:]); err != nil {
-			stopKeeperGroup(app.Process.Pid)
+	// Join the original group before reaping its leader. The unreaped
+	// child's PID prevents reuse even if the app exited during startup.
+	watcher, err := startGroupWatcher(parent, ack, app.Process.Pid)
+	if err != nil {
+		if syscall.Kill(-app.Process.Pid, 0) != syscall.ESRCH {
+			fmt.Fprintln(os.Stderr, err)
+			_ = syscall.Kill(-app.Process.Pid, syscall.SIGKILL)
 			_ = app.Wait()
 			return 1
 		}
 	}
-
-	parentExited := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(io.Discard, parent)
-		close(parentExited)
-	}()
-	appExited := make(chan error, 1)
-	go func() { appExited <- app.Wait() }()
-
-	select {
-	case <-parentExited:
-		stopKeeperGroup(app.Process.Pid)
-		return keeperExitCode(<-appExited)
-	case err := <-appExited:
-		if syscall.Kill(-app.Process.Pid, 0) != syscall.ESRCH {
-			if err := handOffKeeperGroup(parent, ack, app.Process.Pid); err != nil {
-				stopKeeperGroup(app.Process.Pid)
-			}
+	if ack != nil {
+		var pid [4]byte
+		binary.BigEndian.PutUint32(pid[:], uint32(app.Process.Pid))
+		if _, err := ack.Write(pid[:]); err != nil {
+			// The manager closes its lifetime pipe on startup failure.
+			_ = app.Wait()
+			return 1
 		}
-		return keeperExitCode(err)
 	}
+	appErr := app.Wait()
+	if watcher != nil {
+		if appGroupHasOtherMembers(app.Process.Pid, watcher.Process.Pid) {
+			// A clean app exit may leave descendants under supervision.
+			_ = watcher.Process.Release()
+		} else {
+			// When the group is finished, report the app exit after the
+			// watcher leaves too so callers can prove group absence.
+			_ = watcher.Wait()
+		}
+	}
+	return keeperExitCode(appErr)
 }
 
-// The app's exit status and streams must be available to the manager even
-// while descendants from a clean exit remain in the group.
-func handOffKeeperGroup(parent, ack *os.File, group int) error {
+func startGroupWatcher(parent, ack *os.File, group int) (*exec.Cmd, error) {
 	executable, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	watcher := exec.Command(executable, "keep", "--parent-fd", "3", "--watch-group", strconv.Itoa(group))
-	watcher.ExtraFiles = []*os.File{parent}
+	ready, readyWriter, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer ready.Close()
+	defer readyWriter.Close()
+	if err := ready.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		return nil, err
+	}
+	watcher := exec.Command(executable, "keep", "--parent-fd", "3", "--watch-group", "--ready")
+	watcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: group}
+	watcher.ExtraFiles = []*os.File{parent, readyWriter}
 	if ack != nil {
-		// The watcher holds this open until it exits, keeping the manager's
-		// lifetime pipe open across the original keeper's exit.
+		// Hold the acknowledgement pipe open until supervision ends so the
+		// manager keeps its lifetime pipe after it reaps the keeper.
 		watcher.ExtraFiles = append(watcher.ExtraFiles, ack)
 	}
 	if err := watcher.Start(); err != nil {
-		return err
+		return nil, err
 	}
-	_ = watcher.Process.Release()
-	return nil
+	_ = readyWriter.Close()
+	var started [1]byte
+	if _, err := io.ReadFull(ready, started[:]); err != nil || started[0] != 1 {
+		_ = watcher.Process.Kill()
+		_ = watcher.Wait()
+		return nil, errors.New("app group watcher did not start")
+	}
+	return watcher, nil
 }
 
-func watchKeeperGroup(parent *os.File, group int) {
+func runGroupWatcher(parent *os.File) int {
+	// The watcher is a member throughout both signals, so its own group ID
+	// cannot be reused between the last member check and signal delivery.
+	group := syscall.Getpgrp()
+	if group <= 1 || group == os.Getpid() {
+		return 2
+	}
+	signal.Ignore(syscall.SIGTERM)
+	ready := os.NewFile(4, "group watcher readiness")
+	_, err := ready.Write([]byte{1})
+	_ = ready.Close()
+	if err != nil {
+		return 1
+	}
+
 	managerExited := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(io.Discard, parent)
 		close(managerExited)
 	}()
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	for syscall.Kill(-group, 0) != syscall.ESRCH {
+	hasMembers := func() bool { return appGroupHasOtherMembers(group, os.Getpid()) }
+	for hasMembers() {
 		select {
 		case <-managerExited:
-			stopKeeperGroup(group)
-			return
+			stopWatchedGroup(hasMembers, func(signal syscall.Signal) {
+				_ = syscall.Kill(-group, signal)
+			}, ticker.C, time.After(time.Second))
+			return 0
 		case <-ticker.C:
 		}
 	}
+	return 0
 }
 
-func stopKeeperGroup(pid int) {
-	if err := syscall.Kill(-pid, syscall.SIGTERM); err == syscall.ESRCH {
+func appGroupHasOtherMembers(group, watcherPID int) bool {
+	processes, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", group)
+	if err != nil {
+		// The watcher pins this group even if a kernel read fails.
+		return true
+	}
+	const zombie = 5 // XNU SZOMB, sys/proc.h.
+	for _, process := range processes {
+		if int(process.Proc.P_pid) != watcherPID && process.Proc.P_stat != zombie {
+			return true
+		}
+	}
+	return false
+}
+
+func stopWatchedGroup(hasMembers func() bool, signal func(syscall.Signal), poll, grace <-chan time.Time) {
+	if !hasMembers() {
 		return
 	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if syscall.Kill(-pid, 0) == syscall.ESRCH {
+	signal(syscall.SIGTERM)
+	for hasMembers() {
+		select {
+		case <-grace:
+			if hasMembers() {
+				signal(syscall.SIGKILL)
+			}
 			return
+		case <-poll:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
 func keeperExitCode(err error) int {
