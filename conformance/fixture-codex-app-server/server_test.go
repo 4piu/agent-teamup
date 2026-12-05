@@ -19,8 +19,12 @@ func TestInitializeReportsHostPlatform(t *testing.T) {
 	server, output := testServer(t, ledger, defaultScenario())
 	initializeServer(t, server)
 	result := responseMap(t, responseForID(t, output, "1"))
-	if got := result["platformOs"]; got != runtime.GOOS {
-		t.Fatalf("platformOs = %v, want %q", got, runtime.GOOS)
+	want := runtime.GOOS
+	if want == "darwin" {
+		want = "macos"
+	}
+	if got := result["platformOs"]; got != want {
+		t.Fatalf("platformOs = %v, want %q", got, want)
 	}
 }
 

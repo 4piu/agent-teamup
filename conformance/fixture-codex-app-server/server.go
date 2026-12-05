@@ -451,8 +451,15 @@ func (s *server) initialize(request request) error {
 	s.initialized = true
 	return s.writeResult(request.ID, map[string]any{
 		"userAgent":      "teamup-fixture-codex-app-server/0.153.4",
-		"platformFamily": "unix", "platformOs": runtime.GOOS, "codexHome": s.ledger.dir,
+		"platformFamily": "unix", "platformOs": appServerPlatformOS(), "codexHome": s.ledger.dir,
 	})
+}
+
+func appServerPlatformOS() string {
+	if runtime.GOOS == "darwin" {
+		return "macos"
+	}
+	return runtime.GOOS
 }
 
 func (s *server) threadStart(request request, action string) error {
