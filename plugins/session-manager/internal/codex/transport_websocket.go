@@ -185,17 +185,3 @@ func (c *contextWriteConn) Write(frame []byte) (int, error) {
 	}
 	return writeNativeContext(ctx, c.Conn, frame)
 }
-
-func unixIdentity(path string) (uint64, uint64, error) {
-	// Codex may expose a private Unix socket through a private symlink. Pin
-	// the socket itself, not the symlink inode, so retargeting is detected.
-	info, err := os.Stat(path)
-	if err != nil {
-		return 0, 0, err
-	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, 0, fmt.Errorf("Unix identity is unavailable")
-	}
-	return uint64(stat.Dev), stat.Ino, nil
-}
