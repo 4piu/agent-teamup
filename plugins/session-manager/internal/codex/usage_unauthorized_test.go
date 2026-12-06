@@ -58,7 +58,7 @@ func TestUsagePollerReportsSignInRefusalOnce(t *testing.T) {
 		t.Cleanup(func() { c.Close(context.Background()); c.usagePoll.Wait() })
 		initialized := make(chan error, 1)
 		go func() { initialized <- c.initialize(context.Background()) }()
-		p.answer(p.next(t, "initialize"), `{"userAgent":"codex/0.165.0","platformOs":"`+hostPlatformOS()+`","codexHome":"/home/test/.codex"}`)
+		p.answer(p.next(t, "initialize"), usageInitializeResult())
 		p.next(t, "initialized")
 		if err := <-initialized; err != nil {
 			t.Fatal(err)
@@ -96,7 +96,7 @@ func TestUsagePollerReportsSignedOutRefusalOnce(t *testing.T) {
 		t.Cleanup(func() { c.Close(context.Background()); c.usagePoll.Wait() })
 		initialized := make(chan error, 1)
 		go func() { initialized <- c.initialize(context.Background()) }()
-		p.answer(p.next(t, "initialize"), `{"userAgent":"codex/0.165.0","platformOs":"`+hostPlatformOS()+`","codexHome":"/home/test/.codex"}`)
+		p.answer(p.next(t, "initialize"), usageInitializeResult())
 		p.next(t, "initialized")
 		if err := <-initialized; err != nil {
 			t.Fatal(err)

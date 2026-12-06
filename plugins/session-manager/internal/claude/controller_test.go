@@ -12,8 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 	"time"
+
+	"github.com/4piu/agent-teamup/plugins/session-manager/internal/nativeprocess"
 
 	"github.com/4piu/agent-teamup/internal/toolchain"
 	"github.com/4piu/agent-teamup/testenv"
@@ -325,6 +326,9 @@ const defaultFixtureSession = "00000000-0000-4000-8000-000000000001"
 
 func TestMain(m *testing.M) {
 	testenv.ScrubHostHarness()
+	if mode := os.Getenv("TEAMUP_CLAUDE_LIMIT_FIXTURE"); mode != "" {
+		os.Exit(runClaudeLimitFixture(mode))
+	}
 	code := m.Run()
 	if fixtureBuild.dir != "" {
 		_ = os.RemoveAll(fixtureBuild.dir)
@@ -335,8 +339,15 @@ func TestMain(m *testing.M) {
 func launchFixture(t *testing.T, scenario, expectedSession string) *Controller {
 	t.Helper()
 	workspace := privateDir(t)
+	var executable string
+	var args, environment []string
+	if runtime.GOOS == "windows" && strings.HasPrefix(scenario, "malformed-alive") {
+		executable, environment = limitFixture(t, "malformed-alive", "", "")
+	} else {
+		executable, args = fixtureBinary(t), []string{"--scenario", scenario}
+	}
 	controller, err := Launch(testContext(t), LaunchOptions{
-		Executable: fixtureBinary(t), Args: []string{"--scenario", scenario},
+		Executable: executable, Args: args, Environment: environment,
 		Directory: workspace, ExpectedSessionID: expectedSession,
 		CloseGrace: 500 * time.Millisecond,
 	})

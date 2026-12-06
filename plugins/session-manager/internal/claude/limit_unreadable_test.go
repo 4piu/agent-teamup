@@ -69,11 +69,10 @@ func TestTranscriptUnreadableOrShorterAtTurnEnd(t *testing.T) {
 					}
 				}
 				// Turn 1: the refusal is written, the file can't be judged.
+				unlock := func() {}
 				appendTranscript(t, transcript, fiveHourRecord(t))
 				if fault == "unreadable" {
-					if err := os.Chmod(transcript, 0); err != nil {
-						t.Fatal(err)
-					}
+					unlock = denyTranscriptRead(t, transcript)
 				} else {
 					if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
 						t.Fatal(err)
@@ -98,9 +97,7 @@ func TestTranscriptUnreadableOrShorterAtTurnEnd(t *testing.T) {
 				}
 				// Turn 2 reads from the end seen then: the old refusal is
 				// not counted; a new one is.
-				if err := os.Chmod(transcript, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				unlock()
 				write(result)
 				if got := next("turn 2"); got != "idle" {
 					t.Fatalf("turn 2 = %s, want idle (the unread refusal must not move forward)", got)
@@ -122,15 +119,10 @@ func TestLaunchRefusedWhenTranscriptUnreadable(t *testing.T) {
 	if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(transcript, 0); err != nil {
-		t.Fatal(err)
-	}
+	denyTranscriptRead(t, transcript)
 	marker := filepath.Join(dir, "started")
-	script := filepath.Join(dir, "app.sh")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	_, err := Launch(t.Context(), LaunchOptions{Executable: script, Directory: dir, ExpectedSessionID: scriptedSession, Managed: true, Transcript: func(string) string { return transcript }})
+	executable, environment := limitFixture(t, "mark-start", transcript, marker)
+	_, err := Launch(t.Context(), LaunchOptions{Executable: executable, Environment: environment, Directory: dir, ExpectedSessionID: scriptedSession, Managed: true, Transcript: func(string) string { return transcript }})
 	var unreadable *TranscriptUnreadableError
 	if err == nil || !asUnreadable(err, &unreadable) {
 		t.Fatalf("Launch error = %v, want a TranscriptUnreadableError", err)
@@ -181,9 +173,7 @@ func TestTranscriptUnreadableOnErrorResult(t *testing.T) {
 			c.idle = func(_, note string) { outcome <- "idle:" + note }
 			c.observe = func(kind string, _ error) { outcome <- kind + ":" }
 		})
-		if err := os.Chmod(transcript, 0); err != nil {
-			t.Fatal(err)
-		}
+		denyTranscriptRead(t, transcript)
 		if stream {
 			p.answers.Write([]byte(streamLimit + "\n"))
 		}

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -68,6 +70,11 @@ func (p *usageTransport) next(t *testing.T, method string) json.RawMessage {
 func (p *usageTransport) answer(id json.RawMessage, result string) {
 	p.incoming <- []byte(`{"id":` + string(id) + `,"result":` + result + `}`)
 }
+func usageInitializeResult() string {
+	home, _ := json.Marshal(filepath.Join(filepath.VolumeName(os.TempDir())+string(filepath.Separator), "fake-codex-home"))
+	return `{"userAgent":"codex/0.165.0","platformOs":"` + hostPlatformOS() + `","codexHome":` + string(home) + `}`
+}
+
 func usageController(t *testing.T) (*Controller, *usageTransport, <-chan []RuntimeLimitWindow) {
 	p := &usageTransport{incoming: make(chan []byte, 16), sent: make(chan map[string]json.RawMessage, 16), closed: make(chan struct{})}
 	c := newController(p, "", time.Second, true)
@@ -83,7 +90,7 @@ func usageController(t *testing.T) (*Controller, *usageTransport, <-chan []Runti
 	initialized := make(chan error, 1)
 	go func() { initialized <- c.initialize(context.Background()) }()
 	id := p.next(t, "initialize")
-	p.answer(id, `{"userAgent":"codex/0.165.0","platformOs":"`+hostPlatformOS()+`","codexHome":"/home/test/.codex"}`)
+	p.answer(id, usageInitializeResult())
 	p.next(t, "initialized")
 	if err := <-initialized; err != nil {
 		t.Fatal(err)
