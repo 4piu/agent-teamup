@@ -1,25 +1,13 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestS12TUIWorkerUsesMemberAndBadge(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "teamup")
-	script := `#!/bin/sh
-if [ "$2" = hosts ]; then
- echo '{"hosts":[{"host_id":"svc_host","display_name":"Machine","adapters":[]}]}'
-else
- echo '{"members":[{"id":"mem_worker","kind":"agent","display_name":"Developer","control_mode":"managed","mail_paused":false,"worker":{"state":"running","sub_state":"busy","host_id":"svc_host"}}]}'
-fi
-`
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	path := testCommand(t, commandFixture{Default: `{"members":[{"id":"mem_worker","kind":"agent","display_name":"Developer","control_mode":"managed","mail_paused":false,"worker":{"state":"running","sub_state":"busy","host_id":"svc_host"}}]}`, Hosts: `{"hosts":[{"host_id":"svc_host","display_name":"Machine","adapters":[]}]}`})
 	m := newTUIModel(path)
 	m.cwd = dir
 	actions := m.workerActions()
@@ -57,7 +45,7 @@ func TestS12TUIPanelActionsRespectHostAndOwnership(t *testing.T) {
 	if err != nil || strings.Join(argv, " ") != "agent model mem_worker --model sonnet --effort high" {
 		t.Fatalf("%v %v", argv, err)
 	}
-	m := newTUIModel("/bin/false")
+	m := newTUIModel(testCommand(t, commandFixture{Exit: 1}))
 	m.tab, m.screen = agentsTab, screenHome
 	if !strings.Contains(m.View(), "+ Add an agent") {
 		t.Fatal("missing creation action")

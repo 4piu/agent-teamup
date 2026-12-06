@@ -51,9 +51,7 @@ func TestReviewerCopyguardTUIShowsRootRefusal(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(core), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(core, []byte("#!/bin/sh\necho '{\"name\":\"teamup\",\"version\":\"1.2.3\",\"commit\":\"abc\",\"build_time\":\"now\"}'\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
+			copyTestCommand(t, core, commandFixture{Default: "{\"name\":\"teamup\",\"version\":\"1.2.3\",\"commit\":\"abc\",\"build_time\":\"now\"}\n"})
 			digest, err := toolchain.SHA256File(core)
 			if err != nil {
 				t.Fatal(err)

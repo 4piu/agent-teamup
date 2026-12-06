@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -137,14 +136,7 @@ func TestActionMappingsResolveThroughRealCLIHelpParser(t *testing.T) {
 }
 
 func TestChildCancellationInterruptsAndWaits(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("interrupt fixture")
-	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "child")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\ntrap 'exit 7' INT\nwhile :; do sleep 1; done\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	path := testCommand(t, commandFixture{Interrupt: true, Exit: 7})
 	r, err := startChild(path, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +160,7 @@ func TestChildCancellationInterruptsAndWaits(t *testing.T) {
 }
 
 func TestConnectorBatchConfirmsEveryArgvAndClearsOnExit(t *testing.T) {
-	m := newTUIModel("/bin/true")
+	m := newTUIModel(testCommand(t, commandFixture{}))
 	m.screen, m.setupIndex = screenSetup, 2
 	m.harnesses = []harnessChoice{{id: "claude", available: true, selected: true}, {id: "codex", available: true, selected: true}}
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
@@ -187,7 +179,7 @@ func TestConnectorBatchConfirmsEveryArgvAndClearsOnExit(t *testing.T) {
 }
 
 func TestSetupCoreSourceChooserReopensAfterEscape(t *testing.T) {
-	m := newTUIModel("/bin/true")
+	m := newTUIModel(testCommand(t, commandFixture{}))
 	m.screen, m.setupIndex = screenSetup, 1
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if m.screen != screenSelect || m.panels[0].purpose != "core-source" {
@@ -200,7 +192,7 @@ func TestSetupCoreSourceChooserReopensAfterEscape(t *testing.T) {
 }
 
 func TestSessionManagerDisableUsesTypedConfirmationAndYesArg(t *testing.T) {
-	m := newTUIModel("/bin/true")
+	m := newTUIModel(testCommand(t, commandFixture{}))
 	m.tab, m.screen = pluginsTab, screenHome
 	m.plugins = []tuiAction{{Label: "teamup.session-manager", Enabled: true}}
 	m.Update(tea.KeyMsg{Type: tea.KeySpace})

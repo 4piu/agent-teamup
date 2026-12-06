@@ -3,8 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,8 +11,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func menuFixture() *tuiModel {
-	m := newTUIModel("/bin/true")
+func menuFixture(t *testing.T) *tuiModel {
+	t.Helper()
+	m := newTUIModel(testCommand(t, commandFixture{}))
 	m.status = tuiStatus{
 		ProjectPath: "/work/Room project", Initialized: true, CoreInstalled: true,
 		Server: "running", WebUI: "http://127.0.0.1:6767/",
@@ -61,7 +60,7 @@ func verifyMenuContains(t *testing.T, view string, phrases ...string) {
 
 // T-1.
 func TestTerminalMenuRegions(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	for i, body := range []string{"▸ Open the room in your browser", "Name", "▸ teamup.example-bridge", "▸ Find problems"} {
 		t.Run(tabNames[i], func(t *testing.T) {
 			menuKey(m, rune('1'+i))
@@ -89,7 +88,7 @@ func TestTerminalMenuRegions(t *testing.T) {
 
 // T-2.
 func TestTerminalMenuMinimumSize(t *testing.T) {
-	m := newTUIModel("/bin/false")
+	m := newTUIModel(testCommand(t, commandFixture{Exit: 1}))
 	m.Update(tea.WindowSizeMsg{Width: 39, Height: 10})
 	if got := m.View(); strings.TrimSpace(got) != "Make the terminal larger (40×10)" {
 		t.Fatalf("small terminal view = %q", got)
@@ -122,7 +121,7 @@ func TestTerminalMenuSizeBounds(t *testing.T) {
 				{"setup", func(m *tuiModel) { m.setupActive = true; m.showTab() }},
 			} {
 				t.Run(screen.name, func(t *testing.T) {
-					m := menuFixture()
+					m := menuFixture(t)
 					m.noColor = false
 					m.status.ProjectPath = "/work/" + strings.Repeat("入力👩‍💻", 40)
 					m.agents[0].Label = strings.Repeat("世界", 50)
@@ -153,7 +152,7 @@ func TestTerminalMenuSizeBounds(t *testing.T) {
 
 // T-3 and T-4.
 func TestTerminalMenuPanelAndFormResize(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	menuKey(m, '2')
 	menuKey(m, 'j')
 	menuSpecial(m, tea.KeyEnter)
@@ -201,7 +200,7 @@ func TestTerminalMenuPanelAndFormResize(t *testing.T) {
 }
 
 func TestTerminalMenuOutputResizeAndScroll(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	m.result, m.screen = "Completed successfully.", screenResult
 	for i := range 30 {
 		fmt.Fprintf(&m.output, "line %02d %s\n", i, strings.Repeat("ready ", 8))
@@ -226,7 +225,7 @@ func TestTerminalMenuOutputResizeAndScroll(t *testing.T) {
 
 // T-5.
 func TestTerminalMenuHomeStates(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	m.cwd = t.TempDir()
 	m.status = tuiStatus{ProjectPath: m.cwd}
 	m.setupActive, m.setupIndex = true, 0
@@ -239,10 +238,10 @@ func TestTerminalMenuHomeStates(t *testing.T) {
 	menuSpecial(m, tea.KeyEnter)
 	verifyMenuContains(t, m.View(), "Setup guide", "→ Initialise this folder")
 
-	m = menuFixture()
+	m = menuFixture(t)
 	verifyMenuContains(t, m.View(), "Stop the room")
 	menuKey(m, 'o')
-	verifyMenuContains(t, m.View(), "Confirm command", "/bin/true open")
+	verifyMenuContains(t, m.View(), "Confirm command", m.executable+" open")
 	menuSpecial(m, tea.KeyEsc)
 	m.status.Server = "stopped"
 	view = menuSize(m, 60, 20)
@@ -263,7 +262,7 @@ func TestTerminalMenuHomeStates(t *testing.T) {
 func TestTerminalMenuNonrunningRoomAgents(t *testing.T) {
 	for _, state := range []string{"stopped", "starting", "stopping", "unknown"} {
 		t.Run(state, func(t *testing.T) {
-			m := menuFixture()
+			m := menuFixture(t)
 			status := m.status
 			status.Server = state
 			m.Update(tuiSnapshot{status: status, plugins: m.plugins})
@@ -291,7 +290,7 @@ func TestTerminalMenuNonrunningRoomAgents(t *testing.T) {
 }
 
 func TestTerminalMenuFailedSetupPrerequisite(t *testing.T) {
-	m := newTUIModel("/bin/false")
+	m := newTUIModel(testCommand(t, commandFixture{Exit: 1}))
 	m.cwd = t.TempDir()
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	menuSpecial(m, tea.KeyEnter)
@@ -306,7 +305,7 @@ func TestTerminalMenuFailedSetupPrerequisite(t *testing.T) {
 
 // T-6.
 func TestTerminalMenuHomeSummary(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	for _, a := range []tuiAction{
 		{Label: "Zed", State: "Working", Detail: "Working"},
 		{Label: "Bea", State: "Needs you", Detail: "Needs you"},
@@ -337,7 +336,7 @@ func TestTerminalMenuHomeSummary(t *testing.T) {
 }
 
 func TestTerminalMenuHomeNeedsYouWording(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	for _, want := range []string{"Agents   3 online · 1 needs you", "Agents   3 online"} {
 		for _, line := range strings.Split(menuSize(m, 120, 40), "\n") {
 			if strings.HasPrefix(line, "Agents   ") && line != want {
@@ -351,7 +350,7 @@ func TestTerminalMenuHomeNeedsYouWording(t *testing.T) {
 
 // T-7.
 func TestTerminalMenuKeys(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	for _, key := range []struct {
 		key tea.KeyType
 		tab tuiTab
@@ -365,7 +364,7 @@ func TestTerminalMenuKeys(t *testing.T) {
 		for _, shortcut := range []struct {
 			key  rune
 			want string
-		}{{'o', "/bin/true open"}, {'a', "Create an agent in the room page"}, {'s', "/bin/true stop"}} {
+		}{{'o', m.executable + " open"}, {'a', "Create an agent in the room page"}, {'s', m.executable + " stop"}} {
 			menuKey(m, rune('1'+tab))
 			menuKey(m, shortcut.key)
 			verifyMenuContains(t, m.View(), shortcut.want)
@@ -448,7 +447,7 @@ func TestTerminalMenuKeys(t *testing.T) {
 func TestTerminalMenuReadOnlyActionsStartDirectly(t *testing.T) {
 	for row, verb := range []string{"check", "version", "help"} {
 		t.Run(verb, func(t *testing.T) {
-			m := menuFixture()
+			m := menuFixture(t)
 			menuKey(m, '4')
 			for range row {
 				menuKey(m, 'j')
@@ -467,7 +466,7 @@ func TestTerminalMenuReadOnlyActionsStartDirectly(t *testing.T) {
 
 // T-8.
 func TestTerminalMenuRefreshKeepsMemberSelection(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	menuKey(m, '2')
 	menuKey(m, 'j')
 	old := m.agents[m.index[agentsTab]].ID
@@ -482,7 +481,7 @@ func TestTerminalMenuRefreshKeepsMemberSelection(t *testing.T) {
 }
 
 func TestTerminalMenuRefreshClampsAfterAgentListShrinks(t *testing.T) {
-	m := menuFixture()
+	m := menuFixture(t)
 	menuKey(m, '2')
 	for range 3 {
 		menuKey(m, 'j')
@@ -497,19 +496,12 @@ func TestTerminalMenuRefreshClampsAfterAgentListShrinks(t *testing.T) {
 // T-9.
 func TestTerminalMenuWorkerFailureLeavesPluginsUsable(t *testing.T) {
 	dir := t.TempDir()
-	exe := filepath.Join(dir, "fake-teamup")
-	script := `#!/bin/sh
-case "$1 $2" in
-  "agent list") echo 'worker endpoint refused' >&2; exit 1 ;;
-  "plugin list") echo '{"plugins":[{"plugin_id":"test.off"},{"plugin_id":"test.on"},{"plugin_id":"test.new"}]}' ;;
-  "plugin status") echo '{"plugins":[{"plugin_id":"test.on","enabled":true},{"plugin_id":"test.off","enabled":false}]}' ;;
-  *) exit 2 ;;
-esac
-`
-	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	m := menuFixture()
+	m := menuFixture(t)
+	exe := testCommand(t, commandFixture{Exit: 2, Cases: []commandFixtureCase{
+		{Contains: "agent list", Output: "worker endpoint refused\n", Exit: 1},
+		{Contains: "plugin list", Output: `{"plugins":[{"plugin_id":"test.off"},{"plugin_id":"test.on"},{"plugin_id":"test.new"}]}`},
+		{Contains: "plugin status", Output: `{"plugins":[{"plugin_id":"test.on","enabled":true},{"plugin_id":"test.off","enabled":false}]}`},
+	}})
 	m.cwd, m.executable = dir, exe
 	m.Update(tuiSnapshot{status: m.status, agents: m.workerActions(), plugins: m.pluginActions()})
 	menuKey(m, '2')
@@ -532,10 +524,10 @@ esac
 // T-10.
 func TestTerminalMenuPlainTextMatchesColour(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	if !newTUIModel("/bin/false").noColor {
+	if !newTUIModel(testCommand(t, commandFixture{Exit: 1})).noColor {
 		t.Fatal("NO_COLOR did not disable ANSI styling")
 	}
-	m := menuFixture()
+	m := menuFixture(t)
 	for server, state := range map[string]string{"running": "● Running", "stopped": "○ Stopped", "starting": "◌ Starting…", "stopping": "◌ Stopping…", "unknown": "? Can't tell if the room is running"} {
 		m.status.Server = server
 		for i := range tabNames {

@@ -174,13 +174,7 @@ func testCtx(t *testing.T) context.Context {
 func TestInstalledManagerVersionHonoursDeadline(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	bin := filepath.Join(home, ".local", "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "teamup"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	copyTestCommand(t, filepath.Join(home, ".local", "bin", "teamup"), commandFixture{Sleep: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -244,14 +238,12 @@ func TestUpdateNoticeCacheFromTheFutureIsStale(t *testing.T) {
 }
 
 // runStatus runs `teamup status ARGS` through run() with a stand-in core that
-// executes script, a project in the working folder and the given update
+// executes fixture, a project in the working folder and the given update
 // check, and returns what it wrote to stdout and stderr and its error.
-func runStatus(t *testing.T, script string, updates func(string) ([]updateNotice, bool), args ...string) (stdout, stderr string, err error) {
+func runStatus(t *testing.T, fixture commandFixture, updates func(string) ([]updateNotice, bool), args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	core := filepath.Join(t.TempDir(), "core")
-	if err := os.WriteFile(core, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	copyTestCommand(t, core, fixture)
 	selected, err := project.Init(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -279,11 +271,11 @@ func TestStatusCommandWiring(t *testing.T) {
 	found := func(string) ([]updateNotice, bool) {
 		return []updateNotice{{"core", "1.0.0", "1.1.0"}}, true
 	}
-	out, errOut, err := runStatus(t, "echo 'Room: x'\n", found)
+	out, errOut, err := runStatus(t, commandFixture{Default: "Room: x\n"}, found)
 	if err != nil || errOut != "" || out != "Room: x\nUpdate available: core 1.0.0 → 1.1.0. Run: teamup update\n" {
 		t.Fatalf("plain: %q %q %v", out, errOut, err)
 	}
-	out, _, err = runStatus(t, `echo '{"state":"running"}'`+"\n", found, "--json")
+	out, _, err = runStatus(t, commandFixture{Default: "{\"state\":\"running\"}\n"}, found, "--json")
 	var decoded struct {
 		State   string         `json:"state"`
 		Updates []updateNotice `json:"updates"`
@@ -300,12 +292,12 @@ func TestStatusCommandWiring(t *testing.T) {
 	}
 	outFile := filepath.Join(t.TempDir(), "block")
 	t.Setenv("STATUS_OUT", outFile)
-	_, _, _ = runStatus(t, "echo 'Room: x' >\"$STATUS_OUT\"\necho 'Room: x'\n", probe)
+	_, _, _ = runStatus(t, commandFixture{Default: "Room: x\n", WriteStatus: true}, probe)
 	if seenBefore != "Room: x\n" {
 		t.Fatalf("the read started before the block was written: %q", seenBefore)
 	}
 	// The core's exit status stays; nothing is added.
-	out, _, err = runStatus(t, "echo 'Room: x'\nexit 3\n", found)
+	out, _, err = runStatus(t, commandFixture{Default: "Room: x\n", Exit: 3}, found)
 	var exit childExit
 	if !errors.As(err, &exit) || int(exit) != 3 || out != "Room: x\n" {
 		t.Fatalf("exit: %q %v", out, err)
@@ -319,12 +311,12 @@ func TestStatusCommandWiring(t *testing.T) {
 		return updatesFor(testCtx(t), root, "stable", noticeParts())
 	}
 	for _, args := range [][]string{nil, {"--json"}} {
-		script := "echo 'Room: x'\n"
+		fixture := commandFixture{Default: "Room: x\n"}
 		want := "Room: x\n"
 		if args != nil {
-			script, want = `echo '{"state":"running"}'`+"\n", "{\"state\":\"running\"}\n"
+			fixture.Default, want = "{\"state\":\"running\"}\n", "{\"state\":\"running\"}\n"
 		}
-		out, errOut, err = runStatus(t, script, unreachable, args...)
+		out, errOut, err = runStatus(t, fixture, unreachable, args...)
 		if err != nil || errOut != "" || out != want {
 			t.Fatalf("unreachable %v: %q %q %v", args, out, errOut, err)
 		}
@@ -337,13 +329,7 @@ func TestStatusCommandWiring(t *testing.T) {
 func TestUpdateNoticeWholeCheckIsBounded(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	bin := filepath.Join(home, ".local", "bin")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "teamup"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	copyTestCommand(t, filepath.Join(home, ".local", "bin", "teamup"), commandFixture{Sleep: true})
 	selected, err := project.Init(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)

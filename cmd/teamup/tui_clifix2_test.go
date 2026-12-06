@@ -2,15 +2,12 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestCLIFIX2MenuListsOnlyAgents(t *testing.T) {
 	root := t.TempDir()
-	exe := filepath.Join(root, "query")
 	for _, tc := range []struct {
 		members string
 		count   string
@@ -19,10 +16,7 @@ func TestCLIFIX2MenuListsOnlyAgents(t *testing.T) {
 		{`{"kind":"human"},{"id":"mem_a","kind":"agent","display_name":"A"},{"id":"mem_b","kind":"agent","display_name":"B","membership":"active"}`, "2"},
 		{`{"kind":"human"},{"id":"mem_a","kind":"agent","display_name":"A"},{"id":"mem_b","kind":"agent","display_name":"B","membership":"dismissed"}`, "1"},
 	} {
-		script := fmt.Sprintf("#!/bin/sh\ncase \"$2\" in hosts) echo '{\"hosts\":[]}' ;; *) echo '{\"members\":[%s]}' ;; esac\n", tc.members)
-		if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-			t.Fatal(err)
-		}
+		exe := testCommand(t, commandFixture{Default: `{"members":[` + tc.members + `]}`, Hosts: `{"hosts":[]}`})
 		m := newTUIModel(exe)
 		m.cwd = root
 		actions := m.workerActions()
@@ -40,7 +34,6 @@ func TestCLIFIX2MenuListsOnlyAgents(t *testing.T) {
 
 func TestCLIFIX2TUIBadgeSequence(t *testing.T) {
 	root := t.TempDir()
-	exe := filepath.Join(root, "query")
 	worker := `null`
 	history := `[{"kind":"create","state":"pending"}]`
 	hosts := `[{"host_id":"svc_h"}]`
@@ -56,10 +49,7 @@ func TestCLIFIX2TUIBadgeSequence(t *testing.T) {
 		default:
 			worker = fmt.Sprintf(`{"state":%q,"sub_state":%q,"host_id":"svc_h"}`, stage.state, stage.sub)
 		}
-		script := fmt.Sprintf("#!/bin/sh\ncase \"$2\" in hosts) echo '{\"hosts\":%s}' ;; history) echo '{\"items\":%s}' ;; *) echo '{\"members\":[{\"id\":\"mem_w\",\"kind\":\"agent\",\"display_name\":\"Dev\",\"control_mode\":\"managed\",\"worker\":%s}]}' ;; esac\n", hosts, history, worker)
-		if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-			t.Fatal(err)
-		}
+		exe := testCommand(t, commandFixture{Default: fmt.Sprintf(`{"members":[{"id":"mem_w","kind":"agent","display_name":"Dev","control_mode":"managed","worker":%s}]}`, worker), Hosts: `{"hosts":` + hosts + `}`, History: `{"items":` + history + `}`})
 		m := newTUIModel(exe)
 		m.cwd = root
 		actions := m.workerActions()

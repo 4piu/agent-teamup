@@ -12,7 +12,7 @@ func TestReviewerChildOutputIsComplete(t *testing.T) {
 	want := 200000
 	short := 0
 	for i := 0; i < 50; i++ {
-		r, err := startChild("/bin/sh", []string{"-c", "head -c 200000 /dev/zero"})
+		r, err := startChild(testCommand(t, commandFixture{Bytes: want}), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -32,7 +32,7 @@ func TestReviewerChildOutputIsComplete(t *testing.T) {
 // Leaving the multi-connector confirm screen must not leave queued commands
 // that a later, unrelated confirmed action then runs.
 func TestReviewerAbandonedConnectorQueueDoesNotLeak(t *testing.T) {
-	m := newTUIModel("/bin/true")
+	m := newTUIModel(testCommand(t, commandFixture{}))
 	m.screen, m.setupIndex = screenSetup, 2
 	m.harnesses = []harnessChoice{{id: "claude", available: true, selected: true}, {id: "codex", available: true, selected: true}}
 	m.Update(tea.KeyMsg{Type: tea.KeyEnter})

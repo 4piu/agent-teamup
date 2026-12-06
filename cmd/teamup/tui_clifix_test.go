@@ -1,9 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -17,11 +14,7 @@ func TestCLIFIXTUIBadgesAndEmptyGuidance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			exe := filepath.Join(dir, "teamup")
-			script := fmt.Sprintf("#!/bin/sh\ncase \"$2\" in hosts) echo '{\"hosts\":[]}' ;; history) echo '{\"items\":%s}' ;; *) echo '{\"members\":[%s]}' ;; esac\n", tc.history, tc.member)
-			if err := os.WriteFile(exe, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
+			exe := testCommand(t, commandFixture{Default: `{"members":[` + tc.member + `]}`, Hosts: `{"hosts":[]}`, History: `{"items":` + tc.history + `}`})
 			m := newTUIModel(exe)
 			m.cwd = dir
 			actions := m.workerActions()
