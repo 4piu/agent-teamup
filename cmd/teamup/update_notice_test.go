@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -103,7 +104,7 @@ func TestUpdateNoticeCache(t *testing.T) {
 		t.Fatalf("first read: requests %d", requests.Load())
 	}
 	info, err := os.Stat(updateCheckPath(root))
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("cache file %v %v", info, err)
 	}
 	if updates, ok := updatesFor(testCtx(t), root, "stable", parts); !ok || len(updates) != 1 || requests.Load() != 1 {
@@ -173,8 +174,8 @@ func testCtx(t *testing.T) context.Context {
 // teamup command gives "none", so its part is left out, and returns on time.
 func TestInstalledManagerVersionHonoursDeadline(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	copyTestCommand(t, filepath.Join(home, ".local", "bin", "teamup"), commandFixture{Sleep: true})
+	localAppData := setInstallFixtureHome(t, home)
+	copyTestCommand(t, installedLauncherFixturePath(home, localAppData), commandFixture{Sleep: true})
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -242,7 +243,7 @@ func TestUpdateNoticeCacheFromTheFutureIsStale(t *testing.T) {
 // check, and returns what it wrote to stdout and stderr and its error.
 func runStatus(t *testing.T, fixture commandFixture, updates func(string) ([]updateNotice, bool), args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	core := filepath.Join(t.TempDir(), "core")
+	core := filepath.Join(t.TempDir(), programName("core"))
 	copyTestCommand(t, core, fixture)
 	selected, err := project.Init(context.Background(), t.TempDir())
 	if err != nil {
@@ -259,6 +260,12 @@ func runStatus(t *testing.T, fixture commandFixture, updates func(string) ([]upd
 	os.Stdout, os.Stderr = outFile, errFile
 	err = run(append([]string{"status"}, args...))
 	os.Stdout, os.Stderr = realOut, realErr
+	if closeErr := outFile.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if closeErr := errFile.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
 	o, _ := os.ReadFile(outFile.Name())
 	e, _ := os.ReadFile(errFile.Name())
 	return string(o), string(e), err
@@ -328,14 +335,14 @@ func TestStatusCommandWiring(t *testing.T) {
 // the others still show.
 func TestUpdateNoticeWholeCheckIsBounded(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	copyTestCommand(t, filepath.Join(home, ".local", "bin", "teamup"), commandFixture{Sleep: true})
+	localAppData := setInstallFixtureHome(t, home)
+	copyTestCommand(t, installedLauncherFixturePath(home, localAppData), commandFixture{Sleep: true})
 	selected, err := project.Init(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := strings.Repeat("a", 64)
-	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: "/fixture", Version: "1.0.0", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
+	doc := toolchain.Document{FormatVersion: toolchain.FormatVersion, Platform: toolchain.Platform, Core: toolchain.Core{Source: "local", SourceRef: t.TempDir(), Version: "1.0.0", Commit: "abc", BuildTime: "now", ExecutableSHA256: digest}}
 	if err := toolchain.Create(selected.Root, doc); err != nil {
 		t.Fatal(err)
 	}
