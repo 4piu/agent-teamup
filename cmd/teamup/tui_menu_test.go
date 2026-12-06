@@ -54,6 +54,13 @@ func menuSize(m *tuiModel, width, height int) string {
 	return m.View()
 }
 
+func menuCommandLine(executable, verb string) string {
+	if runtime.GOOS == "windows" {
+		executable = "'" + executable + "'"
+	}
+	return executable + " " + verb
+}
+
 func verifyMenuContains(t *testing.T, view string, phrases ...string) {
 	t.Helper()
 	for _, phrase := range phrases {
@@ -246,7 +253,7 @@ func TestTerminalMenuHomeStates(t *testing.T) {
 	m = menuFixture(t)
 	verifyMenuContains(t, m.View(), "Stop the room")
 	menuKey(m, 'o')
-	verifyMenuContains(t, m.View(), "Confirm command", m.executable+" open")
+	verifyMenuContains(t, m.View(), "Confirm command", menuCommandLine(m.executable, "open"))
 	menuSpecial(m, tea.KeyEsc)
 	m.status.Server = "stopped"
 	view = menuSize(m, 60, 20)
@@ -369,7 +376,7 @@ func TestTerminalMenuKeys(t *testing.T) {
 		for _, shortcut := range []struct {
 			key  rune
 			want string
-		}{{'o', m.executable + " open"}, {'a', "Create an agent in the room page"}, {'s', m.executable + " stop"}} {
+		}{{'o', menuCommandLine(m.executable, "open")}, {'a', "Create an agent in the room page"}, {'s', menuCommandLine(m.executable, "stop")}} {
 			menuKey(m, rune('1'+tab))
 			menuKey(m, shortcut.key)
 			verifyMenuContains(t, m.View(), shortcut.want)
