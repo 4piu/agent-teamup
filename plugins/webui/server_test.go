@@ -73,20 +73,9 @@ func (fixture *coreFixture) recordedIntents() []string {
 	return append([]string(nil), fixture.intents...)
 }
 
-func testCoreSocketPath(t *testing.T) string {
-	t.Helper()
-	// t.TempDir includes the test name, which can exceed the Unix socket path limit.
-	directory, err := os.MkdirTemp("", "webui-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(directory) })
-	return filepath.Join(directory, "core.sock")
-}
-
 func newCoreFixture(t *testing.T) *coreFixture {
 	t.Helper()
-	listener, err := net.Listen("unix", testCoreSocketPath(t))
+	listener, err := listenTestCore(testCoreSocketPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1314,9 +1303,6 @@ func TestMainPackageBuildInputsRemainCredentialFree(t *testing.T) {
 func TestCoreClientIntentAndGoneServerClose(t *testing.T) {
 	fixture := newCoreFixture(t)
 	client := newCoreClient(fixture.socketPath, nil)
-	client.httpClient.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", fixture.socketPath)
-	}}
 	ctx, cancel := context.WithTimeout(testBrowserContext(), time.Second)
 	defer cancel()
 	if err := client.bootstrapOperator(ctx); err != nil {
@@ -1453,7 +1439,7 @@ func TestUseWakesStoppedCoreButPassiveDoesNot(t *testing.T) {
 	var wakes atomic.Int32
 	wake := func(context.Context) error {
 		wakes.Add(1)
-		listener, err := net.Listen("unix", fixture.socketPath)
+		listener, err := listenTestCore(fixture.socketPath)
 		if err != nil {
 			return err
 		}

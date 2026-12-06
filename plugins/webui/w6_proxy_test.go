@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -24,7 +23,7 @@ type w6Core struct {
 
 func newW6Core(t *testing.T) *w6Core {
 	t.Helper()
-	listener, err := net.Listen("unix", testCoreSocketPath(t))
+	listener, err := listenTestCore(testCoreSocketPath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

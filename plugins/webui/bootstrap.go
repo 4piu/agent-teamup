@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -108,11 +107,7 @@ func requireJSONEOF(decoder *json.Decoder) error {
 
 func ReadInheritedClientBootstrap() (ClientBootstrap, error) {
 	value := os.Getenv(clientBootstrapEnvironment)
-	fd, err := strconv.Atoi(value)
-	if err != nil || fd < 3 {
-		return ClientBootstrap{}, errors.New("client bootstrap descriptor is unavailable")
-	}
-	file := os.NewFile(uintptr(fd), "teamup-client-bootstrap")
+	file := inheritedClientBootstrapFile(value)
 	if file == nil {
 		return ClientBootstrap{}, errors.New("client bootstrap descriptor is unavailable")
 	}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,7 +126,7 @@ func TestTrustedClientsHideCredentials(t *testing.T) {
 		t.Fatalf("store = %s", stored)
 	}
 	info, err := os.Stat(running.instance.trustPath())
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("store mode = %v, %v", info, err)
 	}
 	request := browserRequest(t, http.MethodGet, running.baseURL+"/trusted-clients", cookie, nil)
@@ -475,10 +476,7 @@ func TestVersion1ConversionWriteFailure(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(directory, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
+	restore := restrictConfigWrites(t, directory)
 	instance, err := newLauncher(bootstrap, Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -490,9 +488,7 @@ func TestVersion1ConversionWriteFailure(t *testing.T) {
 	if data, _ := os.ReadFile(path); string(data) != content {
 		t.Fatalf("file changed: %s", data)
 	}
-	if err := os.Chmod(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 
 	// Started on a version 2 file, then a version 1 file with the same
 	// namespace appears: the next change converts it, and a failed write is
@@ -509,18 +505,14 @@ func TestVersion1ConversionWriteFailure(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(directory, 0o500); err != nil {
-		t.Fatal(err)
-	}
+	restore = restrictConfigWrites(t, directory)
 	if status, document := settingsRequest(t, running, cookie, csrf, http.MethodPut, "/trusted-clients/policy", `{"expected_revision":1,"default_expire_after_days":3}`); status != http.StatusInternalServerError || errorCode(document) != "trust_unwritable" {
 		t.Fatalf("policy over an unwritable conversion = %d %v", status, document)
 	}
 	if data, _ := os.ReadFile(path); string(data) != content {
 		t.Fatalf("file changed: %s", data)
 	}
-	if err := os.Chmod(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	if status, document := settingsRequest(t, running, cookie, csrf, http.MethodPut, "/trusted-clients/policy", `{"expected_revision":1,"default_expire_after_days":3}`); status != http.StatusOK {
 		t.Fatalf("policy once writable = %d %v", status, document)
 	}
@@ -585,10 +577,7 @@ func TestUnwritableStoreTrustsNothing(t *testing.T) {
 	cookie, csrf := signInBrowser(t, running)
 	directory := *running.instance.bootstrap.ConfigPath
 	before := readTrustFile(t, running)
-	if err := os.Chmod(directory, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
+	restrictConfigWrites(t, directory)
 
 	code := currentPairingCode(running)
 	response := pairRequest(t, nil, running, "Blocked", code)

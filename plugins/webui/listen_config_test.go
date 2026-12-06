@@ -229,10 +229,7 @@ func TestPersistentListenReadOnlyConfigKeepsSavedPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-first.serveDone
-	if err := os.Chmod(*bootstrap.ConfigPath, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(*bootstrap.ConfigPath, 0o700) })
+	restrictConfigWrites(t, *bootstrap.ConfigPath)
 	second := startTestLauncherFor(t, bootstrap, Options{})
 	if second.origin != first.origin {
 		t.Fatalf("saved port ignored: %s -> %s", first.origin, second.origin)
@@ -263,10 +260,7 @@ func TestPersistentListenSaveFailureClosesListenerBeforeAdvertising(t *testing.T
 		t.Fatal(err)
 	}
 	release()
-	if err := os.Chmod(*bootstrap.ConfigPath, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(*bootstrap.ConfigPath, 0o700) })
+	restore := restrictConfigWrites(t, *bootstrap.ConfigPath)
 	var output bytes.Buffer
 	var opens atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
@@ -296,9 +290,7 @@ func TestPersistentListenSaveFailureClosesListenerBeforeAdvertising(t *testing.T
 			t.Fatalf("failed save left temporary file %s", entry.Name())
 		}
 	}
-	if err := os.Chmod(*bootstrap.ConfigPath, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	restore()
 	release, err = acquireServerLock(*bootstrap.ConfigPath)
 	if err != nil {
 		t.Fatalf("failed save retained server lock: %v", err)

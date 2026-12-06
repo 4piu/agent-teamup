@@ -94,7 +94,11 @@ func writeStartup(instance *launcher) {
 // project-local core, as any Teamup use would ("server ensure" reuses a
 // running server and records one use). It is bounded by ctx.
 func ProjectServerWaker(projectRoot string) func(context.Context) error {
-	core := filepath.Join(projectRoot, ".teamup", "programs", "core", "teamup-core")
+	name := "teamup-core"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	core := filepath.Join(projectRoot, ".teamup", "programs", "core", name)
 	return func(ctx context.Context) error {
 		command := exec.CommandContext(ctx, core, "server", "ensure")
 		command.Dir = projectRoot
@@ -111,13 +115,5 @@ func openBrowser(ctx context.Context, target string) error {
 	if os.Getenv("TEAMUP_WEBUI_NO_BROWSER") == "1" {
 		return nil
 	}
-	opener := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		opener = "open"
-	}
-	command := exec.CommandContext(ctx, opener, target)
-	command.Stdin = nil
-	command.Stdout = nil
-	command.Stderr = nil
-	return command.Run()
+	return openDefaultBrowser(ctx, target)
 }
